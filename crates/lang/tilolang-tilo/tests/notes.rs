@@ -9,14 +9,8 @@ use crate::fixtures::call;
 use crate::fixtures::{Replica, target};
 
 const NOTES_APP: &str = "so.tilo.notes";
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use crate::common::DISCUSSION_PKG as DISCUSSION;
+use crate::common::NOTES_PKG as NOTES;
 
 /// Ada's workspace with the notes app, and its notebook.
 fn workspace() -> (Replica, ResourceRef) {

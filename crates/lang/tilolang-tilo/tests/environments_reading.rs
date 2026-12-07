@@ -2,13 +2,6 @@
 //! an environment made after it opened, without the window being reopened. The reading is the
 //! device's to make again; a view holds no copy of it.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use serde_json::json;
 use tilolang_tilo::host::Host;
 use tilolang_tilo::runtime::{Actor, ResourceRef, Value, ViewInstance};
@@ -30,9 +23,7 @@ view panel() {
 }
 "#;
 
-fn ada() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// The root the platform's package publishes the environments at.
 fn environments() -> ResourceRef {

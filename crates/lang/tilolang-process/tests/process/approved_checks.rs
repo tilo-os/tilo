@@ -58,9 +58,7 @@ fn checked() -> Bundle {
 
 /// The descriptor the instance publishes the approved check under.
 fn the_check(host: &TilolangProcess) -> tilo_actions::ActionDescriptor {
-    host.instances()
-        .next()
-        .expect("the app runs")
+    super::sole_hosted(&host)
         .published()
         .iter()
         .find(|published| {

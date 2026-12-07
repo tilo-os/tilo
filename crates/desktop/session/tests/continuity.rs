@@ -21,7 +21,6 @@
 )]
 
 use serde_json::json;
-use tilo_actions::remote::CatalogueRow;
 
 use crate::common::people::{
     Device, Person, Site, join_together, seed_the_apps, two_devices_of_one_person_running, waited,
@@ -35,13 +34,7 @@ const TASKS: &str = "so.tilo.tasks";
 /// What the laptop calls itself in the offer.
 const LAPTOP: &str = "Ada's laptop";
 
-/// Whether the shell on `device` says `words`, as assistive technology reads it.
-fn shows(device: &Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as shows;
 
 /// The words the phone's chip carries for `app`: "Continue Notes from Ada's laptop".
 fn chip(app: &str) -> String {
@@ -60,18 +53,7 @@ fn shown_resource(device: &Device, app: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The root record of `app`, as the session publishes it: the note a person opens from search or
-/// Files, by the same address the app's own rows carry.
-fn root_of(device: &Device, app: &str) -> String {
-    let wanted = format!("tl:{app}:root-");
-    tilo_test_env::wait_for(format!("{}'s list of {app}'s roots", device.label), || {
-        device
-            .actions()
-            .into_iter()
-            .map(|row: CatalogueRow| row.resource.id)
-            .find(|id| id.starts_with(&wanted))
-    })
-}
+use crate::common::helpers::root_of_device as root_of;
 
 /// Open `resource` on `device`, as a person opening it from search or Files does: the layout's
 /// own `open`, whose window shows the resource. A resource the layout cannot place yet is asked
@@ -103,18 +85,7 @@ fn tab_showing(device: &Device, app: &str, resource: &str) -> Option<String> {
         .map(|row| row["tab"].to_string())
 }
 
-/// The named controls on `device`'s shell whose name ends with `suffix`.
-fn targets_ending(device: &Device, suffix: &str) -> Vec<String> {
-    let listed = device.ask(&json!({"op": "list_targets"}));
-    listed["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|target| target["name"].as_str())
-        .filter(|name| name.ends_with(suffix))
-        .map(str::to_owned)
-        .collect()
-}
+use crate::common::helpers::targets_ending;
 
 /// The apps a session runs itself are installed in the workspace before their records move there,
 /// through the workspace's own install, as opening one installs it: a site that founded its

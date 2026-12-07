@@ -74,24 +74,7 @@ fn shot(session: &mut Session) -> (Vec<u8>, u32) {
     (shot.rgba, shot.width)
 }
 
-/// How many pixels differ between two frames, in the rows `from..to` .
-fn changed(before: &[u8], after: &[u8], width: u32, from: u32, to: u32) -> usize {
-    let width = usize::try_from(width).expect("a display with columns");
-    let stride = width * 4;
-    let mut count = 0;
-    for row in usize::try_from(from).expect("a row of the display")
-        ..usize::try_from(to).expect("a row of the display")
-    {
-        let at = row * stride;
-        for pixel in 0..width {
-            let p = at + pixel * 4;
-            if before[p..p + 4] != after[p..p + 4] {
-                count += 1;
-            }
-        }
-    }
-    count
-}
+use crate::common::helpers::changed_rows as changed;
 
 /// A session on a display `width` wide, for the shell a phone shows.
 fn session_wide(width: i32) -> Session {

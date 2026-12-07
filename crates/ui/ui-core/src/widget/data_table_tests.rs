@@ -1149,30 +1149,7 @@ use winit::event::{ElementState, MouseButton};
 /// Inside a 300×400 flex-column root so the table's auto width stretches
 /// to 300 and rows get real hit rects.
 fn lay_out(table: &mut DataTable<R>) -> (TaffyTree<()>, NodeId) {
-    let mut tree = TaffyTree::<()>::new();
-    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-    let theme = Theme::dark();
-    let tnode = table.build_layout(&mut tree, &theme, &mut node_map);
-    let root = tree.parent_node(
-        Style {
-            display: taffy::Display::Flex,
-            flex_direction: taffy::FlexDirection::Column,
-            size: Size::from_lengths(300.0, 400.0),
-            ..Default::default()
-        },
-        &[tnode],
-    );
-    tilo_ui_base::widget::solve_test_layout(
-        &mut tree,
-        root,
-        Some((
-            taffy::AvailableSpace::Definite(300.0),
-            taffy::AvailableSpace::Definite(400.0),
-        )),
-    )
-    .unwrap();
-    table.apply_layout(&tree, tnode, Point::ZERO);
-    (tree, tnode)
+    crate::test_support::lay_out_in_column(table, 300.0, 400.0, &Theme::dark())
 }
 
 fn rows4() -> Vec<R> {
@@ -1227,25 +1204,12 @@ fn bar_x(t: &DataTable<R>) -> f64 {
 }
 
 pub(super) fn table_color_fills(t: &mut DataTable<R>) -> usize {
-    use vello::Scene;
-    use vello_encoding::DrawTag;
     let _laid = lay_out(t);
-    let theme = Theme::dark();
-    let mut tr = TextRenderer::new();
-    let presence = tilo_ui_base::presence::PresenceCtx::default();
-    let mut scene = Scene::new();
-    t.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut scene,
-        vello::kurbo::Affine::IDENTITY,
-        &mut tr,
-        &theme,
-        presence.draw_env(),
-    ));
-    scene
+    crate::test_support::draw_widget(t, &Theme::dark())
         .encoding()
         .draw_tags
         .iter()
-        .filter(|tag| **tag == DrawTag::COLOR)
+        .filter(|tag| **tag == vello_encoding::DrawTag::COLOR)
         .count()
 }
 

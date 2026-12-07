@@ -1,13 +1,6 @@
 //! Settings' People and access page: the workspace in front's people and their roles, the agents
 //! that work there, what it grants beyond those roles, and which app opens each kind of file.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::rc::Rc;
 
 use tilolang_runtime::{Actor, Value};
@@ -16,10 +9,7 @@ use crate::fixtures::invoker::{Answered as _, Sent};
 use crate::fixtures::texts;
 use crate::settings_panes::{invoke, open_window, settings};
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The workspace's access as the session publishes it: the workspace in front with its people,
 /// its roles and which app opens what, one grant beyond their roles, and one agent at work.

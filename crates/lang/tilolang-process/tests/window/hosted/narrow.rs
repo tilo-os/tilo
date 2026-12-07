@@ -32,13 +32,7 @@ fn chat_at_a_phones_width(messages: usize) -> Session {
             &send,
             &serde_json::json!({ "to": to, "body": format!("Message {said}") }),
         );
-        assert!(
-            matches!(
-                written,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "bo's message was written: {written:?}"
-        );
+        super::assert_succeeded(&written, "bo's message was written");
     }
     let (x, y) = shown_at(&mut session, "design");
     session.window.click_at(x, y);
@@ -137,10 +131,7 @@ fn a_note_opened_from_search_in_a_narrow_window_lands_in_front_at_once() {
         &file,
         &serde_json::json!({ "title": "Groceries", "tag": "home" }),
     );
-    assert!(
-        matches!(filed, ui::tilo_actions::InvocationUpdate::Succeeded { .. }),
-        "the note was filed: {filed:?}"
-    );
+    super::assert_succeeded(&filed, "the note was filed");
     session.settle();
     assert!(
         !session

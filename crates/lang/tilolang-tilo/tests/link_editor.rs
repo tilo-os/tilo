@@ -124,14 +124,7 @@ fn offered(editor: &tilo_app_window::UiNode) -> Vec<(String, String)> {
     }
 }
 
-/// Names, as a window no workspace named anybody to reads them.
-struct Names;
-
-impl NameHost for Names {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone as Names;
 
 /// The view of the note `note`, and the tree the window receives of it: its `[[` picker closed,
 /// as a note opens.

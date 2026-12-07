@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_compositor::{InputEvent, OutputConfig, Screenshot};
+use tilo_compositor::{OutputConfig, Screenshot};
 use tilo_projector::control::{self, ConnectStage, ProjectorEvent, ProjectorRequest};
 use tilo_projector::{ProjectionDevice, ProjectionMode, ProjectionProtocol};
 use tilo_session::{Options, Session};
@@ -66,19 +66,9 @@ fn docked() -> Vec<OutputConfig> {
     }]
 }
 
-/// Press or release `keycode` and let the session carry it out.
-fn key(session: &mut Session, keycode: u32, pressed: bool) {
-    session
-        .compositor()
-        .input(InputEvent::Key { keycode, pressed })
-        .expect("the key");
-    session.step(Duration::from_millis(1)).expect("step");
-}
+use crate::common::helpers::key_edge as key;
 
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 /// Press `keys` together, then let go of them in reverse.
 fn chord(session: &mut Session, keys: &[u32]) {
@@ -90,16 +80,7 @@ fn chord(session: &mut Session, keys: &[u32]) {
     }
 }
 
-/// Step the session until `done` holds.
-/// Counting steps would not do: the projector answers on its own socket and thread, and a busy
-/// machine can take many steps' worth of time to get to it.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
-    let at = std::panic::Location::caller();
-    crate::common::wait_for(session, format!("the condition at {at}"), |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ok as until;
 
 /// The sheet as the session publishes it: whether it is up and what it shows.
 fn shown(session: &Session) -> Value {

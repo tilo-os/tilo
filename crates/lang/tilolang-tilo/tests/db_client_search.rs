@@ -107,9 +107,7 @@ impl Engine {
     }
 }
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 struct Installed {
     host: Host,

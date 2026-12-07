@@ -263,6 +263,7 @@ fn a_press_on_the_bar_hands_its_effect_to_the_session() {
     let (mut part, link) = part();
     click(&mut part, "Notifications");
     let effects = part
+        .host
         .instance
         .host()
         .map(|host| host.store().pending_effects().len());
@@ -390,7 +391,7 @@ fn each_change_is_one_turn() {
 fn the_part_covers_the_screen_at_rest_and_while_its_menu_is_up() {
     let (mut part, _link) = part();
     assert_eq!(
-        part.widgets.placement().size,
+        part.host.widgets.placement().size,
         (1280, 800),
         "the whole screen at rest"
     );
@@ -400,7 +401,7 @@ fn the_part_covers_the_screen_at_rest_and_while_its_menu_is_up() {
     );
     click(&mut part, "Home");
     assert_eq!(
-        part.widgets.placement().size,
+        part.host.widgets.placement().size,
         (1280, 800),
         "still the whole screen"
     );
@@ -510,8 +511,8 @@ fn a_command_the_catalogue_says_cannot_run_is_drawn_disabled_with_its_reason() {
 fn a_press_on_a_dock_app_asks_the_session_to_open_it() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let (mut part, link) = part();
-    let host = part.instance.host().expect("the shell runs");
-    let app = part.instance.app().to_owned();
+    let host = part.host.instance.host().expect("the shell runs");
+    let app = part.host.instance.app().to_owned();
     let meta = host.package(&app).expect("the shell's package").meta;
     let shell = meta
         .named_roots
@@ -602,7 +603,7 @@ fn a_part_steps_aside_only_for_a_window_fullscreen_on_its_own_display() {
             "no window owns the display: the part stands ({here:?} up)"
         );
         assert_eq!(
-            part.widgets.placement().size,
+            part.host.widgets.placement().size,
             (1280, 800),
             "the screen ({here:?} up)"
         );
@@ -615,7 +616,7 @@ fn a_part_steps_aside_only_for_a_window_fullscreen_on_its_own_display() {
         if aside {
             // The window took the display the part stands on: it draws nothing there.
             assert_eq!(
-                part.widgets.placement().size.1,
+                part.host.widgets.placement().size.1,
                 1,
                 "nothing of the part covers the window on {fullscreen:?}"
             );
@@ -630,7 +631,7 @@ fn a_part_steps_aside_only_for_a_window_fullscreen_on_its_own_display() {
             );
         } else {
             assert_eq!(
-                part.widgets.placement().size,
+                part.host.widgets.placement().size,
                 (1280, 800),
                 "the part stands over its screen with {fullscreen:?} fullscreen and {here:?} up"
             );
@@ -639,7 +640,7 @@ fn a_part_steps_aside_only_for_a_window_fullscreen_on_its_own_display() {
         part.set_fullscreen(Vec::new());
         assert!(!part.aside(), "back after {fullscreen:?}");
         assert_eq!(
-            part.widgets.placement().size,
+            part.host.widgets.placement().size,
             (1280, 800),
             "back over the screen after {fullscreen:?}"
         );
@@ -714,7 +715,7 @@ fn a_direction_the_views_have_nothing_left_for_is_the_desktops() {
     // The first direction seats the ring on the shell's first control: the key stays the views'.
     ShellSurface::key(&mut part, &super::tests_support::key(0xff54, true));
     assert!(
-        part.widgets.takes_keys(),
+        part.host.widgets.takes_keys(),
         "the direction seated the ring on a control of the shell's"
     );
     assert!(
@@ -741,7 +742,7 @@ fn a_direction_the_views_have_nothing_left_for_is_the_desktops() {
         steps.borrow()
     );
     assert!(
-        part.widgets.takes_keys(),
+        part.host.widgets.takes_keys(),
         "with no window to go to the shell keeps its ring: the desktop takes it away when one takes the focus"
     );
 }
@@ -790,7 +791,7 @@ fn a_part_whose_display_went_stands_nowhere_until_it_comes_back() {
     assert_eq!(part.placement(), Some(display));
     assert!(tilo_session_core::surfaces::Published::offered(&part));
     assert_eq!(
-        part.widgets.placement().size,
+        part.host.widgets.placement().size,
         (1280, 800),
         "its whole screen"
     );
@@ -965,8 +966,8 @@ fn a_part_draws_its_own_displays_strips_and_no_others() {
 /// the commands of the place the window shows. The menu is the control of that name, not a group,
 /// whose centre the frame (the largest of them) holds. A window named by its frame alone has none.
 fn window_menu(part: &mut ShellPart, name: &str) -> Option<(f64, f64, f64, f64)> {
-    let (ox, oy) = part.widgets.placement().origin;
-    let host = part.widgets.host_mut();
+    let (ox, oy) = part.host.widgets.placement().origin;
+    let host = part.host.widgets.host_mut();
     let ids: std::collections::HashSet<_> = host.a11y_nodes_named(name).into_iter().collect();
     let named: Vec<_> = host
         .a11y_nodes()
@@ -1588,7 +1589,7 @@ fn with_a_short_surface_up_the_dock_rides_the_outputs_bottom_edge() {
             part.prepare_frame();
         }
         assert_eq!(
-            part.widgets.placement().size,
+            part.host.widgets.placement().size,
             (width, height),
             "the surface covers the output"
         );
@@ -2327,6 +2328,7 @@ fn the_shells_preset_reaches_the_screen() {
         "the desktop's dock rides its foot: {labels:?}"
     );
     let view = part
+        .host
         .instance
         .view(tilo_render_protocol::patch::Level::Root)
         .unwrap();
@@ -2860,7 +2862,7 @@ fn a_question_asked_in_a_window_stands_over_the_windows() {
     }
     assert!(part.below_windows(), "nothing is asked yet");
 
-    let person = match part.instance.host().expect("the shell runs").viewer() {
+    let person = match part.host.instance.host().expect("the shell runs").viewer() {
         tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
         other => panic!("the shell looks as its person, not {other:?}"),
     };
@@ -2957,7 +2959,7 @@ fn a_program_s_question_stands_over_the_window_of_the_app_that_asked() {
     }
     assert!(part.below_windows(), "nothing is asked yet");
 
-    let person = match part.instance.host().expect("the shell runs").viewer() {
+    let person = match part.host.instance.host().expect("the shell runs").viewer() {
         tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
         other => panic!("the shell looks as its person, not {other:?}"),
     };
@@ -3048,7 +3050,7 @@ fn a_program_s_question_asked_on_another_device_stands_with_the_banners() {
     for _ in 0..4 {
         part.prepare_frame();
     }
-    let person = match part.instance.host().expect("the shell runs").viewer() {
+    let person = match part.host.instance.host().expect("the shell runs").viewer() {
         tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
         other => panic!("the shell looks as its person, not {other:?}"),
     };
@@ -3137,7 +3139,7 @@ fn a_chosen_folder_answers_the_file_question_with_the_folder() {
     for _ in 0..4 {
         part.prepare_frame();
     }
-    let person = match part.instance.host().expect("the shell runs").viewer() {
+    let person = match part.host.instance.host().expect("the shell runs").viewer() {
         tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
         other => panic!("the shell looks as its person, not {other:?}"),
     };

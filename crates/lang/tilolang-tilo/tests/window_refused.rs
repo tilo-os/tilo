@@ -49,27 +49,6 @@ view tall(p: Panel) {
 }
 "#;
 
-struct Loaded(String);
-
-impl Platform for Loaded {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(SOURCE, &self.0).unwrap();
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-28T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
-}
-
 /// The window's end of its app's connection, with what the app sent read on its way: the test
 /// learns the keys of the view calls that read their space, and puts a batch of its own in the
 /// app's stream as a broken app would send it.
@@ -99,15 +78,7 @@ impl Transport for Wire {
 }
 
 fn ids() -> String {
-    tilolang::compile_package_with(
-        SOURCE,
-        &tilolang::IdsLock::new(),
-        &[],
-        &mut tilolang::SeededEntropy(7),
-    )
-    .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-    .ids
-    .to_text()
+    crate::common::compiled_ids(SOURCE, 7)
 }
 
 /// What the window shows of its app now.
@@ -141,7 +112,16 @@ fn a_window_that_refused_an_update_shows_why_then_takes_its_apps_views_again() {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Loaded(ids())),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader({
+                let ids = ids();
+                move |host| {
+                    host.load_builtin(SOURCE, &ids).unwrap();
+                    0
+                }
+            })
+            .with_now("2026-11-28T12:00:00Z"),
+        ),
         Rc::new(tilolang_tilo::names::Installed),
         Box::new(app_end),
     );

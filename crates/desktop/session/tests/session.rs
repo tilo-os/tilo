@@ -349,13 +349,7 @@ fn invoke_with(session: &mut Session, resource: &str, action: &str, arguments: &
     session.step(Duration::from_millis(1)).unwrap();
 }
 
-/// Invoke `action` of `resource` with no arguments, then let the session run a frame.
-fn invoke(session: &mut Session, resource: &str, action: &str) {
-    session
-        .invoke(resource, action, &serde_json::Map::new())
-        .unwrap_or_else(|error| panic!("{resource} {action}: {error:?}"));
-    session.step(Duration::from_millis(1)).unwrap();
-}
+use crate::common::helpers::invoke_empty as invoke;
 
 #[test]
 fn a_window_becomes_a_tab_of_the_strip_and_shows_where_the_strip_lays_it_out() {
@@ -731,18 +725,9 @@ mod keys {
     pub const F21: u32 = 191;
 }
 
-fn key(session: &mut Session, keycode: u32, pressed: bool) {
-    session
-        .compositor()
-        .input(InputEvent::Key { keycode, pressed })
-        .unwrap();
-    session.step(Duration::from_millis(1)).unwrap();
-}
+use crate::common::helpers::key_edge as key;
 
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 fn find_resource(resources: &[ResourceSpec], id: &str) -> Option<ResourceSpec> {
     resources.iter().find_map(|resource| {
@@ -1106,17 +1091,7 @@ impl Published for Player {
 }
 
 /// Unlocks with "sesame" only.
-struct Sesame;
-
-impl tilo_session::unlock::PasswordVerifier for Sesame {
-    fn verify(&self, _user: &str, password: &str) -> tilo_session::unlock::Verdict {
-        if password == "sesame" {
-            tilo_session::unlock::Verdict::Unlocks
-        } else {
-            tilo_session::unlock::Verdict::Wrong
-        }
-    }
-}
+use crate::common::helpers::Sesame;
 
 /// A session action runner that records what it was asked to do, so a test can say nothing reached
 /// the machine it runs on.

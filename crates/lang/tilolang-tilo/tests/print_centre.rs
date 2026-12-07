@@ -111,9 +111,7 @@ impl tilolang_runtime::pdf::PdfHost for Pdf {
     }
 }
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn printers() -> ResourceRef {
     ResourceRef::parse_id("printers", "so.tilo.device#Printers").expect("a resource id")

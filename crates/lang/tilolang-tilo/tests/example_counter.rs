@@ -105,13 +105,7 @@ fn actions_validate_and_a_refusal_changes_nothing() {
     );
 }
 
-struct NoPlanner;
-
-impl Planner for NoPlanner {
-    fn plan(&self, _: &PlanRequest<'_>) -> Result<DynAction, String> {
-        Err("this test reads what is published".to_owned())
-    }
-}
+use crate::common::NoPlanner;
 
 /// The published surface is what the palette, agents and scripts see: each action with its label
 /// and typed parameters, and the reset marked as losing the count.

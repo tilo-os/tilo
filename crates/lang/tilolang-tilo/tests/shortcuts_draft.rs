@@ -1,13 +1,6 @@
 //! Shortcuts' draft editor opens from New shortcut: the control the walk presses starts a draft,
 //! and the trigger form stands in it.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use tilolang_runtime::{Actor, ViewInstance};

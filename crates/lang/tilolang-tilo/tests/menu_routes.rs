@@ -5,13 +5,6 @@
 //! one a layout check names.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -32,10 +25,7 @@ const APP: &str = "so.tilo.lang.menu_route";
 /// as they are.
 const EXCHANGES: usize = 8;
 
-/// The person the window opens as.
-fn ada() -> Actor {
-    Actor::from(MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// The fixture app and what it uses, compiled from `tests/menu_route` as `tilolang build` compiles
 /// an app: the packages it publishes beside it, and the one it is.
@@ -70,28 +60,6 @@ fn load(host: &Host) {
     }
 }
 
-/// The fixture's packages, as an instance loads them.
-struct Fixture;
-
-impl tilolang_tilo::instance::Platform for Fixture {
-    fn load(&self, host: &Host) -> u64 {
-        load(host);
-        0
-    }
-
-    fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-28T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> tilolang_tilo::background::Waker {
-        std::sync::Arc::new(|| {})
-    }
-}
-
 /// The fixture's note in a window, laid out at 900×600 and at rest.
 fn opened() -> (Instance, Driver) {
     let (app_end, window_end) = tilo_render_protocol::patch::local::pair();
@@ -106,7 +74,13 @@ fn opened() -> (Instance, Driver) {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Fixture),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                load(host);
+                0
+            })
+            .with_now("2026-11-28T12:00:00Z"),
+        ),
         Rc::new(Installed),
         Box::new(app_end),
     );
@@ -132,27 +106,7 @@ fn opened() -> (Instance, Driver) {
 /// Let the window and its instance answer each other until neither has more to say, laying the
 /// window out after each answer.
 fn exchange(instance: &mut Instance, harness: &mut Driver) {
-    for _ in 0..EXCHANGES {
-        instance.settle_pending();
-        let (moved, received, owing) = {
-            let Some(window) = harness
-                .root_widget_mut()
-                .as_any_mut()
-                .and_then(|widget| widget.downcast_mut::<AppWindow>())
-            else {
-                break;
-            };
-            window.flush();
-            let received = window.receive();
-            let moved = instance.update();
-            (moved, received, window.owes() || instance.pending())
-        };
-        harness.relayout();
-        if !moved && !received && !owing {
-            break;
-        }
-    }
-    harness.relayout();
+    crate::common::exchange_driver(instance, harness, EXCHANGES);
 }
 
 /// The app's root note, filed into `folder` through the app's own `file` action.

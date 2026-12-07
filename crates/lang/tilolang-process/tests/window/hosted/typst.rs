@@ -109,12 +109,7 @@ fn press_anywhere(session: &mut Session, name: &str) {
 
 /// Every label the window's tree says to a reader.
 fn said(session: &mut Session) -> Vec<String> {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
-        .collect()
+    session.a11y_labels()
 }
 
 /// A new document whose source holds the heading `= A letter` over `body`, typeset as the

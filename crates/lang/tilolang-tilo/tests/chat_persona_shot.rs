@@ -26,28 +26,6 @@ const IDS: &str = include_str!("../../../../apps/tl/chat/app.ids");
 const MEMBER: &str = ui::headless::FIXTURE_PICTURE;
 const PERSONA: &str = ui::headless::FIXTURE_PICTURE;
 
-/// The Chat package, and the clock the capture shows.
-struct Chat;
-
-impl Platform for Chat {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(SOURCE, IDS).expect("the Chat package");
-        0
-    }
-
-    fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-23T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        std::sync::Arc::new(|| {})
-    }
-}
-
 /// `action` of Chat run as `actor`, with `args`.
 fn call(instance: &Instance, actor: &Actor, action: &str, args: Vec<Value>) -> Value {
     let host = instance.host().expect("the host");
@@ -141,7 +119,10 @@ fn a_chat_reply_by_an_agent_with_a_persona_and_a_members_face_in_both_themes() {
             sink: None,
             link_home: None,
         },
-        Rc::new(Chat),
+        Rc::new(crate::common::StaticPlatform::with_loader(|host| {
+            host.load_builtin(SOURCE, IDS).expect("the Chat package");
+            0
+        })),
         Rc::new(Installed),
         Box::new(app_end),
     );

@@ -68,9 +68,7 @@ const MISSING: &str = r#"{
   "pending": []
 }"#;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn reading() -> ResourceRef {
     ResourceRef::parse_id("firewall", "so.tilo.device#Firewall").expect("a resource id")

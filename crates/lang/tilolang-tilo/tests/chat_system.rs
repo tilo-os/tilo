@@ -10,32 +10,7 @@ use tilolang_runtime::{InvokeOutcome, UiNode, Value};
 
 const APP: &str = "so.tilo.chat";
 
-/// The device's content store: a file is kept under its own name, and what it holds is the
-/// recording a report carries.
-struct Device;
-
-impl BlobHost for Device {
-    fn read(&self, _hash: &str) -> Option<Vec<u8>> {
-        Some(b"a recording".to_vec())
-    }
-
-    fn choose(&self, _request: &FileRequest) -> Result<Vec<FileValue>, String> {
-        Ok(Vec::new())
-    }
-
-    fn save(&self, _request: &SaveRequest, _content: &[u8]) -> Result<Saved, String> {
-        Err("this test writes no files out".to_owned())
-    }
-
-    fn keep(&self, name: &str, media: &str, bytes: &[u8]) -> Result<FileValue, String> {
-        Ok(FileValue::new(
-            name,
-            media,
-            i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-            "cd".repeat(32),
-        ))
-    }
-}
+use crate::common::FixedBlobs;
 
 /// The card a person's popover holds in `node`, by the popover's label.
 fn card<'a>(node: &'a UiNode, label: &str) -> Option<&'a UiNode> {
@@ -44,13 +19,7 @@ fn card<'a>(node: &'a UiNode, label: &str) -> Option<&'a UiNode> {
         .find(|b| b.props.get("label") == Some(&Value::text(label)))
 }
 
-/// The key of the button in `node` labelled `label`.
-fn button(node: &UiNode, label: &str) -> Option<String> {
-    node.of_kind("ui.Button")
-        .into_iter()
-        .find(|b| b.props.get("label") == Some(&Value::text(label)))
-        .map(|b| b.key.clone())
-}
+use crate::common::button_key_opt as button;
 
 /// Choosing a message's author opens their card: their face and name, what they are in the
 /// workspace, and what Chat does with someone: writing to them, reporting them and, for a
@@ -157,7 +126,7 @@ fn a_problem_report_carries_its_recording_and_its_row_replays_it() {
             refusals: Vec::new(),
             host_person: None,
         });
-    ada.host.runtime().set_blobs(Device);
+    ada.host.runtime().set_blobs(FixedBlobs(b"a recording"));
     let all = Value::resource(&root);
     let video = |name: &str, media: &str| {
         Value::file(FileValue::new(name, media, 4 * 1_048_576, "cd".repeat(32)))

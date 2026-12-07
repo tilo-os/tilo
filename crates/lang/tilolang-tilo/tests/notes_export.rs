@@ -22,135 +22,14 @@ use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
 use tilolang_tilo::runtime::ids::MemberId;
 
 const NOTES_APP: &str = "so.tilo.notes";
-const LOCALE: &str = include_str!("../../../sdk/tilo-app-window/locales/en-US.ftl");
-
-/// A file the person saved: the name it was offered under, its media type and what it holds.
-#[derive(Debug)]
-struct Saved {
-    name: String,
-    media: String,
-    content: String,
-}
-
-/// A device that keeps the content an action makes and saves files, running `packages`,
-/// speaking the platform's English words.
-struct Device {
-    packages: &'static [(&'static str, &'static str)],
-    saved: RefCell<Vec<Saved>>,
-    /// The content store: what an action made, by the address it was kept under.
-    kept: RefCell<BTreeMap<String, Vec<u8>>>,
-    next: Cell<u64>,
-}
-
-impl Platform for Device {
-    fn load(&self, host: &Host) -> u64 {
-        for (source, ids) in self.packages {
-            host.load_builtin(source, ids).expect("the package loads");
-        }
-        0
-    }
-
-    fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-        LOCALE
-            .lines()
-            .find_map(|line| line.strip_prefix(id)?.trim_start().strip_prefix('='))
-            .map_or_else(|| id.to_owned(), |words| words.trim().to_owned())
-    }
-
-    fn now(&self) -> String {
-        "2026-11-24T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        std::sync::Arc::new(|| {})
-    }
-
-    fn save_file(
-        &self,
-        request: &SaveRequest,
-        content: &[u8],
-    ) -> Result<tilolang_runtime::blob::Saved, String> {
-        self.saved.borrow_mut().push(Saved {
-            name: request.name.clone(),
-            media: request.media.clone(),
-            content: String::from_utf8(content.to_vec()).expect("an export is text"),
-        });
-        Ok(tilolang_runtime::blob::Saved::At {
-            to: request.name.clone(),
-            reference: None,
-        })
-    }
-
-    fn read_content(&self, hash: &str) -> Option<Vec<u8>> {
-        self.kept.borrow().get(hash).cloned()
-    }
-
-    fn keep_content(&self, name: &str, media: &str, bytes: &[u8]) -> Result<FileValue, String> {
-        let next = self.next.get().saturating_add(1);
-        self.next.set(next);
-        let hash = format!("kept-{next}");
-        self.kept.borrow_mut().insert(hash.clone(), bytes.to_vec());
-        Ok(FileValue::new(
-            name,
-            media,
-            i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-            hash,
-        ))
-    }
-}
+use crate::common::{ExportDevice as Device, instance_call_as as call};
 
 /// Ada's window of `app` on a device running `packages`.
 fn window(
     app: &str,
     packages: &'static [(&'static str, &'static str)],
 ) -> (Instance, End, Rc<Device>) {
-    let (app_end, far) = pair();
-    let device = Rc::new(Device {
-        packages,
-        saved: RefCell::new(Vec::new()),
-        kept: RefCell::new(BTreeMap::new()),
-        next: Cell::new(0),
-    });
-    let mut instance = Instance::new(
-        Config {
-            app: app.to_owned(),
-            me: "ada".into(),
-            mode: Mode::Live,
-            device: None,
-            store: tilolang_tilo::resources::ResourceStore::in_memory(),
-            root: RootView::default(),
-            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
-            link_home: None,
-        },
-        Rc::clone(&device) as Rc<dyn Platform>,
-        Rc::new(tilolang_tilo::names::Installed),
-        Box::new(app_end),
-    );
-    instance.sync();
-    (instance, far, device)
-}
-
-/// `action` of `app` run by `who` with `args`: what it answered.
-fn call(instance: &Instance, app: &str, who: &str, action: &str, args: Vec<Value>) -> Value {
-    let host = instance.host().expect("the host");
-    let id = host
-        .package(app)
-        .expect("the package")
-        .meta
-        .actions
-        .iter()
-        .find(|declared| declared.name == action)
-        .unwrap_or_else(|| panic!("no action {action}"))
-        .id
-        .clone();
-    match host
-        .runtime()
-        .invoke_action(&Actor::from(MemberId::person(who)), (id.as_str(), args))
-        .unwrap_or_else(|error| panic!("{action}: {error}"))
-    {
-        InvokeOutcome::Done(value) => value,
-        other => panic!("{action}: {other:?}"),
-    }
+    Device::open_window(app, packages)
 }
 
 /// The formats the window lists under the system's one Export…, in the order the app declares
@@ -242,7 +121,7 @@ fn a_notes_window_exports_each_format_its_app_publishes() {
         "new_note",
         vec![nb, Value::text("Q3 plan")],
     ));
-    call(
+    let _ = call(
         &instance,
         NOTES_APP,
         "ada",

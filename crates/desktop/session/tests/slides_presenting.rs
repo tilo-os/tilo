@@ -18,18 +18,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use tilo_actions::remote::RemoteActionTarget;
-
 use crate::common::people::{Device, Person};
 
 const SLIDES: &str = "so.tilo.slides";
 
-/// The window of `app` as the device lists it now.
-fn window(device: &Device, app: &str) -> Option<Value> {
-    device.ask(&json!({"op": "windows"}))["answer"]["windows"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["app_id"] == app).cloned())
-}
+use crate::common::helpers::device_window as window;
 
 /// Each window the device lists, by its app and where it stands: what a failed step says of them.
 fn windows(device: &Device) -> Vec<String> {
@@ -106,14 +99,7 @@ fn displays(picture: &image::RgbaImage, laptop: Laptop) -> (image::RgbaImage, im
     )
 }
 
-/// The controls `device` shows whose name is `name` or starts with it, drawn or not.
-fn named(device: &Device, name: &str) -> Vec<Value> {
-    let answer = device.ask(&json!({"op": "list_targets", "prefixes": [name]}));
-    answer["targets"]
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| panic!("the laptop lists its controls: {answer}"))
-}
+use crate::common::helpers::device_named as named;
 
 /// The control `name` as the laptop draws it now, if it is drawn.
 fn drawn(device: &Device, name: &str) -> Option<Value> {
@@ -152,27 +138,7 @@ fn press(device: &Device, name: &str) {
     assert!(answer.get("err").is_none(), "the deck's {name}: {answer}");
 }
 
-/// Install `app`, as this run built it, in the workspace this device holds and shows, as the
-/// Store installs it: its package handed to the workspace's own install action. A workspace takes
-/// the writes of the apps it runs, so a deck's slides are kept only once it runs Slides.
-fn install_in_workspace(device: &Device, app: &str) {
-    let workspace = tilo_test_env::wait_for("the workspace the laptop holds", || {
-        device.ask(&json!({"op": "state_dump"}))["state"]["held_workspaces"]
-            .as_array()
-            .and_then(|held| held.first())
-            .and_then(|held| held["workspace"].as_str().map(str::to_owned))
-    });
-    let package = crate::common::dev_apps::package(app);
-    tilo_runtime::device::install_package(&package, &mut |verb, arguments| {
-        let target = RemoteActionTarget::workspace_governance(&workspace, verb);
-        let answer = device.act_wait(&target, &arguments);
-        if answer.get("err").is_some() || answer["update"]["state"] == "failed" {
-            return Err(answer.to_string());
-        }
-        Ok(answer)
-    })
-    .unwrap_or_else(|error| panic!("the person installs {app} in the workspace: {error}"));
-}
+use crate::common::helpers::install_in_workspace;
 
 /// The colour the television shows near its lower left corner, below every word on a slide.
 fn television_ground(picture: &image::RgbaImage, laptop: Laptop) -> [u8; 3] {

@@ -45,39 +45,9 @@ action hold(r: Run, text: Text) {
 }
 "#;
 
-fn me() -> Actor {
-    Actor::from(MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
-/// This device's content store, in memory: what a large value is kept in, by its address.
-#[derive(Clone, Default)]
-struct MemoryBlobs(Rc<RefCell<HashMap<String, Vec<u8>>>>);
-
-impl BlobHost for MemoryBlobs {
-    fn read(&self, hash: &str) -> Option<Vec<u8>> {
-        self.0.borrow().get(hash).cloned()
-    }
-
-    fn choose(&self, _: &FileRequest) -> Result<Vec<FileValue>, String> {
-        Err("no chooser here".to_owned())
-    }
-
-    fn save(&self, _: &SaveRequest, _: &[u8]) -> Result<Saved, String> {
-        Err("no chooser here".to_owned())
-    }
-
-    fn keep(&self, _: &str, _: &str, bytes: &[u8]) -> Result<FileValue, String> {
-        let mut held = self.0.borrow_mut();
-        let hash = format!("{:064x}", held.len().saturating_add(1));
-        held.insert(hash.clone(), bytes.to_vec());
-        Ok(FileValue::new(
-            "bytes",
-            "application/octet-stream",
-            i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-            hash,
-        ))
-    }
-}
+use crate::common::MemoryBlobs;
 
 /// A host with the app loaded, and the bytes of its records in `blobs`.
 fn host(blobs: &MemoryBlobs) -> (Host, tilolang_tilo::host::Package) {

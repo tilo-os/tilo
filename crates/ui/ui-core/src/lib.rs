@@ -259,6 +259,9 @@ pub mod retained_widgets;
 #[cfg(any(test, feature = "test-support"))]
 pub mod component_testing;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod test_support;
+
 /// The settings model and store an app's settings tests declare their schema and write through.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

@@ -2,14 +2,6 @@
 //! (`settings/apps/<app>`) in its views, and changed through the fields' setters, exactly as
 //! Settings changes a section. An app reaches no other app's preferences.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;

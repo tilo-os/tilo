@@ -7,30 +7,11 @@ fn text_card(text: &str) -> Element {
 }
 
 fn lay_out_grid(mut g: CardGrid, w: f64, h: f64) -> CardGrid {
-    let theme = Theme::dark();
-    let mut taffy = TaffyTree::<()>::new();
-    let mut map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-    let mut tr = TextRenderer::new();
-    let node = g.build_layout(&mut taffy, &theme, &mut map);
-    let mut bindings = tilo_ui_base::widget::bound_nodes::BoundNodeMap::new();
-    unsafe {
-        bindings.rebuild(&g, &taffy, node, &map);
-    }
-    unsafe {
-        tilo_ui_base::widget::compute_widget_layout(
-            &mut taffy,
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(tilo_ui_base::num::f32_of_f64(w)),
-                height: taffy::AvailableSpace::Definite(tilo_ui_base::num::f32_of_f64(h)),
-            },
-            &map,
-            &bindings,
-            &mut tr,
-        )
-    }
-    .unwrap();
-    g.apply_layout(&taffy, node, Point::ZERO);
+    crate::test_support::host_solve(
+        &mut g,
+        tilo_ui_base::num::f32_of_f64(w),
+        tilo_ui_base::num::f32_of_f64(h),
+    );
     g
 }
 

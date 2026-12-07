@@ -53,17 +53,7 @@ fn live_session_of(device: &Device, workspace: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// What `device` says of who hosts `workspace`: `Null` while it does not hold it.
-fn hosting_of(device: &Device, workspace: &str) -> Value {
-    device.ask(&json!({"op": "keeping_devices"}))["answer"]["workspaces"]
-        .as_array()
-        .and_then(|held| {
-            held.iter()
-                .find(|row| row["workspace"].as_str() == Some(workspace))
-                .cloned()
-        })
-        .unwrap_or(Value::Null)
-}
+use crate::common::helpers::hosting_of;
 
 /// How each of `devices` says the live session of `workspace` stands, and what its session's live session
 /// logged last: what a step that did not happen fails with.

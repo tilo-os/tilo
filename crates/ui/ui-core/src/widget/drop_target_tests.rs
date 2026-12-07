@@ -2,15 +2,12 @@
 //! has rested long enough, so a view can open what the target stands for — a folder's row opens
 //! its folder under the hand carrying a file.
 
-use std::collections::HashMap;
-
 use super::*;
+use crate::test_support::Laid as BaseLaid;
 use crate::widget::arrange::{Row, Stack};
 use crate::widget::drag_bus;
-use taffy::{AvailableSpace, TaffyTree};
 use tilo_process_services::time::Duration;
 use tilo_process_services::time::Instant;
-use tilo_ui_base::Theme;
 use tilo_ui_base::component::Event;
 use tilo_ui_base::component::{Fired, Intent};
 use tilo_ui_base::widget::Spacer;
@@ -18,81 +15,49 @@ use tilo_ui_base::widget::Widget;
 use tilo_ui_controls::widget::Container;
 use vello::kurbo::{Point, Rect};
 
-/// A widget laid out at 200 by 120, read through the `Widget` trait alone: a target is a
-/// decorator too, and the trait's own deadline and update are the ones a window calls.
-struct Laid {
-    widget: Box<dyn Widget>,
-}
+/// A widget laid out at 200 by 120, read through the `Widget` trait alone.
+struct Laid(BaseLaid<Box<dyn Widget>>);
 
 impl Laid {
-    fn of(mut widget: impl Widget + 'static) -> Self {
-        let mut taffy = TaffyTree::<()>::new();
-        let mut nodes = HashMap::new();
-        let node = widget.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-        tilo_ui_base::widget::solve_test_layout(
-            &mut taffy,
-            node,
-            Some((
-                AvailableSpace::Definite(200.0),
-                AvailableSpace::Definite(120.0),
-            )),
-        )
-        .expect("the widget solves its layout");
-        widget.apply_layout(&taffy, node, Point::ZERO);
-        Self {
-            widget: Box::new(widget),
-        }
+    fn of(widget: impl Widget + 'static) -> Self {
+        Self(BaseLaid::boxed(widget, 200.0, 120.0))
     }
 
     fn update(&mut self) -> bool {
-        self.widget.update(&(), &())
+        self.0.update()
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.widget.next_wake_deadline()
+        self.0.deadline()
     }
 
     fn serve(&mut self, now: Instant) -> bool {
-        self.widget.serve_deadline(now)
+        self.0.serve(now)
     }
 
-    /// The drawing tags the widget records into a fresh scene: what it paints, counted. A theme
-    /// that lands at once shows the target's whole answer in the one frame it is drawn.
     fn drawn_tags(&mut self) -> usize {
-        use tilo_ui_base::presence::PresenceCtx;
-        let mut scene = vello::Scene::new();
-        let mut text = tilo_ui_base::text_render::TextRenderer::new();
-        let mut theme = Theme::dark();
-        theme.reduce_motion = true;
-        self.widget.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-            &mut scene,
-            vello::kurbo::Affine::IDENTITY,
-            &mut text,
-            &theme,
-            PresenceCtx::empty().draw_env(),
-        ));
-        scene.encoding().draw_tags.len()
+        self.0.drawn_tags_reduced_motion()
+    }
+
+    fn target(&self) -> &DropTarget {
+        self.0
+            .widget
+            .as_any()
+            .and_then(|any| any.downcast_ref::<DropTarget>())
+            .expect("the wrapper holds its target")
     }
 
     /// The target the wrapper holds, the slot its last draw painted, and the line it stood at a
     /// drop's insertion boundary.
     fn answer(&mut self) -> (Rect, Option<Rect>, Option<(bool, f64)>) {
         self.drawn_tags();
-        let target = self
-            .widget
-            .as_any()
-            .and_then(|any| any.downcast_ref::<DropTarget>())
-            .expect("the wrapper holds its target");
+        let target = self.target();
         (target.extent(), target.drawn_slot(), target.drawn_line())
     }
 
     /// The places the target's content holds, as its answer reads them.
     fn places(&self) -> Vec<Rect> {
-        self.widget
-            .as_any()
-            .and_then(|any| any.downcast_ref::<DropTarget>())
-            .expect("the wrapper holds its target")
-            .drawn_places()
+        self.target().drawn_places()
     }
 }
 

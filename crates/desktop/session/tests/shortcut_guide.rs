@@ -111,19 +111,9 @@ fn docked() -> Session {
     )
 }
 
-/// Press or release `keycode` and let the session carry it out.
-fn key(session: &mut Session, keycode: u32, pressed: bool) {
-    session
-        .compositor()
-        .input(InputEvent::Key { keycode, pressed })
-        .expect("the key");
-    session.step(Duration::from_millis(1)).expect("step");
-}
+use crate::common::helpers::key_edge as key;
 
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 /// Press `keys` together, then let go of them in reverse.
 fn chord(session: &mut Session, keys: &[u32]) {
@@ -135,13 +125,7 @@ fn chord(session: &mut Session, keys: &[u32]) {
     }
 }
 
-/// Step the session until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, "what the test asked for", |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ref_ok as until;
 
 /// One shortcut of a navigation row, as the guide publishes it.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -265,13 +249,7 @@ fn focus(session: &mut Session, index: usize) {
     session.step(Duration::from_millis(1)).expect("step");
 }
 
-/// A frame of `output` , once the session has drawn what it has.
-fn shot(session: &mut Session, output: &str) -> Screenshot {
-    session
-        .compositor()
-        .screenshot(output)
-        .unwrap_or_else(|error| panic!("a frame of {output}: {error}"))
-}
+use crate::common::helpers::shot_of as shot;
 
 fn pixel(frame: &Screenshot, x: i32, y: i32) -> [u8; 4] {
     let x = u32::try_from(x).expect("on the output");

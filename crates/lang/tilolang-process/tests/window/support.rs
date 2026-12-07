@@ -40,16 +40,22 @@ pub fn mount() -> &'static dyn Mounted {
 ///
 /// # Panics
 /// Another package is installed in this process, or the package does not compile.
+fn compile_and_install(dirs: &[PathBuf], platform: &[tilolang::PackageMeta]) {
+    let built = tilolang::source::compile_dirs(dirs, platform, &mut tilolang::OsEntropy::default())
+        .expect("the packages compile");
+    let (package, used) = built.split_last().expect("the package is built last");
+    let imports = used.iter().map(|used| &used.compiled);
+    let bundle = tilolang_tilo::bundle::Bundle::new(&package.compiled, imports);
+    tilolang_process::window::install(bundle).expect("nothing else is installed");
+}
+
 #[allow(dead_code, reason = "each test binary uses part of the support")]
 pub fn installed(name: &str) -> &'static dyn Mounted {
     static INSTALLED: OnceLock<String> = OnceLock::new();
     let installed = INSTALLED.get_or_init(|| {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        // An app package, or a package only the tests use.
         let shipped = root.join("../../../apps/tl").join(name);
         let fixture = root.join("tests/window").join(name);
-        // Neither: say both places, rather than the fixture's path a reader would not connect to
-        // the app the test names (a job whose tree lacks apps/tl gets this and nothing else).
         assert!(
             shipped.is_dir() || fixture.is_dir(),
             "{name} is neither an app at {} nor a test package at {}",
@@ -61,25 +67,13 @@ pub fn installed(name: &str) -> &'static dyn Mounted {
         let provided = tilolang::source::apps_of(&platform);
         let dirs = tilolang::source::dependency_order_with(&dir, &[], &provided)
             .expect("the packages resolve");
-        let built =
-            tilolang::source::compile_dirs(&dirs, &platform, &mut tilolang::OsEntropy::default())
-                .expect("the packages compile");
-        let (package, used) = built.split_last().expect("the package is built last");
-        let imports = used.iter().map(|used| &used.compiled);
-        let bundle = tilolang_tilo::bundle::Bundle::new(&package.compiled, imports);
-        tilolang_process::window::install(bundle).expect("nothing else is installed");
+        compile_and_install(&dirs, &platform);
         name.to_owned()
     });
     assert_eq!(installed, name, "a process runs one package");
     tilolang_process::window::mount::mount()
 }
 
-/// [`installed`] for a package that draws the person's own views, which the session hands every
-/// installed app (`with_every_installed_app` in the shell's launcher): `apps/tl/<name>` with the
-/// packages `beside` loaded next to it, as the apps the workspace has.
-///
-/// # Panics
-/// As [`installed`].
 #[allow(dead_code, reason = "each test binary uses part of the support")]
 pub fn installed_beside(name: &str, beside: &[&str]) -> &'static dyn Mounted {
     static INSTALLED: OnceLock<String> = OnceLock::new();
@@ -87,13 +81,7 @@ pub fn installed_beside(name: &str, beside: &[&str]) -> &'static dyn Mounted {
         let mut apps: Vec<&str> = beside.to_vec();
         apps.push(name);
         let (dirs, platform) = ordered(&apps);
-        let built =
-            tilolang::source::compile_dirs(&dirs, &platform, &mut tilolang::OsEntropy::default())
-                .expect("the packages compile");
-        let (package, used) = built.split_last().expect("the package is built last");
-        let imports = used.iter().map(|used| &used.compiled);
-        let bundle = tilolang_tilo::bundle::Bundle::new(&package.compiled, imports);
-        tilolang_process::window::install(bundle).expect("nothing else is installed");
+        compile_and_install(&dirs, &platform);
         name.to_owned()
     });
     assert_eq!(installed, name, "a process runs one package");

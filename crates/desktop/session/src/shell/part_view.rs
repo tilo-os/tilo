@@ -46,12 +46,9 @@ use tilolang_tilo::instance::{Config, Instance, Mode};
 use tilolang_tilo::runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_tilo::runtime::{Meta, ResourceRef, Value};
 
+use super::surface_host::{EXCHANGES, TilolangSurfaceHost, load_platform_packages, outputs_bounds};
 use crate::platform::session_platform::{Loads, OnSession};
 use crate::platform::surfaces::{Placement, WidgetSurface};
-
-/// How often the instance and its window may answer each other in one frame before the frame
-/// is drawn as it is: a press, the invocation it asked for, the answer, the next view run.
-const EXCHANGES: usize = 8;
 
 /// The part's state as a view of it written in tilolang reads it: the resource the session
 /// publishes for the part, and the surface a package drawing the part is compiled against.
@@ -203,20 +200,15 @@ impl Loads for PartPlatform {
         // shell's package reads `so.tilo.session` and `so.tilo.device` beside the part's state.
         // The part's own app is loaded below, from the surface the session publishes for it, and
         // the session's is loaded from the description the view was compiled against.
-        if let Ok(packages) = tilolang_tilo::platform::platform_packages() {
-            for meta in packages {
-                if meta.app == self.meta.app
-                    || meta.app == self.bundle.meta.app
-                    || meta.app == super::part::SESSION_APP
-                {
-                    continue;
-                }
-                let app = meta.app.clone();
-                if let Err(error) = host.runtime().load_foreign(meta) {
-                    tracing::warn!(%app, %error, "a platform package did not load");
-                }
-            }
-        }
+        load_platform_packages(
+            host,
+            &[
+                self.meta.app.as_str(),
+                self.bundle.meta.app.as_str(),
+                super::part::SESSION_APP,
+            ],
+            false,
+        );
         // The state the view reads exists as an app it does not run, and the package it runs is
         // linked against it: both before either is asked anything. The session's own state is
         // the session's package, loaded below.
@@ -247,11 +239,7 @@ impl Loads for PartPlatform {
 struct Open {
     /// The part it draws, as the settings and the overlay stack name it.
     part: &'static str,
-    instance: Instance,
-    widgets: WidgetSurface,
-    /// What moved since the view last ran in what it keeps of its own, in memory: nothing,
-    /// unless its package declares resources of its own.
-    moved: tilolang_tilo::resources::Watch,
+    host: TilolangSurfaceHost,
     /// The part's resource, as the view reads it.
     target: ResourceRef,
     /// The package's own root, when the view opens over one: what its actions change and
@@ -266,41 +254,12 @@ struct Open {
     asked: Rc<RefCell<Vec<Asked>>>,
     /// A reading the view has not read yet.
     fresh: bool,
-    /// The person's press the view took since it last ran, as the compositor serialed it: what
-    /// its next run answers.
-    press: Option<u32>,
 }
 
 impl Open {
-    /// Hand the part's window to `change`, which says whether it changed what the window shows:
-    /// only then does the next frame lay the tree out again, so a turn that brought nothing
-    /// does no work. Without a window, nothing changed.
-    fn change_window(&mut self, change: impl FnOnce(&mut AppWindow) -> bool) -> bool {
-        self.widgets.host_mut().change_root(|root| {
-            root.as_any_mut()
-                .and_then(|any| any.downcast_mut::<AppWindow>())
-                .is_some_and(change)
-        })
-    }
-
-    /// Write what the instance planned to the package's own store, and bring the instance up to
-    /// date with it. Whether anything was written.
-    fn commit(&mut self) -> bool {
-        self.instance.commit_planned();
-        if self.moved.take().is_empty() {
-            return false;
-        }
-        self.instance.sync();
-        true
-    }
-
     /// What the view said that a part has no window to show.
     fn hear_notices(&mut self) {
-        let mut notices = Vec::new();
-        self.change_window(|window| {
-            notices = window.take_notices();
-            false
-        });
+        let (notices, _) = self.host.take_notices();
         for (kind, text) in notices {
             match kind {
                 tilo_render_protocol::patch::NoticeKind::Error => {
@@ -319,48 +278,34 @@ impl Open {
         }
     }
 
-    fn owes(&self) -> bool {
-        self.widgets
-            .host()
-            .root_widget()
-            .as_any()
-            .and_then(|any| any.downcast_ref::<AppWindow>())
-            .is_some_and(AppWindow::owes)
-    }
-
     fn due(&self) -> bool {
-        self.fresh || self.press.is_some() || self.owes()
+        self.fresh || self.host.press.is_some() || self.host.owes()
     }
 
     /// Let the window and the instance answer each other until neither has more to say, and lay
     /// out what the window took, as the person's press the view took since it last ran.
     fn turn(&mut self) {
-        let press = self
-            .press
-            .take()
-            .or_else(tilo_session_core::surface::handled_press);
+        let press = self.host.take_press();
         tilo_session_core::surface::handling_press(press, || self.turn_once());
     }
 
     /// The input the view takes now is the person's press the compositor is answering, when it
     /// is one: its next run answers it.
     fn took_press(&mut self) {
-        if let Some(press) = tilo_session_core::surface::handled_press() {
-            self.press = Some(press);
-        }
+        self.host.took_press(false);
     }
 
     fn turn_once(&mut self) {
         let mut shown = false;
         for _ in 0..EXCHANGES {
-            self.change_window(AppWindow::flush);
+            self.host.change_window(AppWindow::flush);
             if std::mem::take(&mut self.fresh) {
                 // The reading moved: the view runs again over it.
-                self.instance.sync();
+                self.host.instance.sync();
             }
-            let updated = self.instance.update();
-            let committed = self.commit();
-            let received = self.change_window(AppWindow::receive);
+            let updated = self.host.instance.update();
+            let committed = self.host.commit().is_some();
+            let received = self.host.change_window(AppWindow::receive);
             self.hear_notices();
             shown |= received;
             if !(updated || committed || received) {
@@ -368,16 +313,15 @@ impl Open {
             }
         }
         if shown {
-            self.widgets.relayout();
+            self.host.widgets.relayout();
         }
     }
 
     /// Draw a frame of the view's tree when it owes one, and say whether it drew or changed
     /// what it shows.
     fn draw(&mut self) -> bool {
-        let before = tilo_session_core::surfaces::Published::revision(&self.widgets);
-        let drew = self.widgets.prepare_frame();
-        drew || tilo_session_core::surfaces::Published::revision(&self.widgets) != before
+        let (drew, changed, _) = self.host.draw_surface();
+        drew || changed
     }
 }
 
@@ -425,7 +369,7 @@ impl PartView {
     /// reads now when it next draws, so a language chosen while it runs reaches what it says.
     pub(crate) fn person_changed(&mut self) {
         if let Some(open) = self.open.as_mut() {
-            open.instance.person_changed();
+            open.host.person_changed();
         }
     }
 
@@ -434,7 +378,7 @@ impl PartView {
     pub fn set_theme(&mut self, theme: tilo_ui_base::Theme) {
         self.theme = theme.clone();
         if let Some(open) = self.open.as_mut() {
-            open.widgets.set_theme(theme);
+            open.host.set_theme(theme);
         }
     }
 
@@ -621,16 +565,13 @@ impl PartView {
         self.anchor = anchor_of(reading);
         self.open = Some(Open {
             part: self.part,
-            instance,
-            widgets,
-            moved: store.watch(),
+            host: TilolangSurfaceHost::new(instance, widgets, store.watch()),
             target,
             root,
             actions,
             last_change: None,
             asked,
             fresh,
-            press: None,
         });
         self.place();
         if let Some(open) = self.open.as_mut() {
@@ -650,6 +591,7 @@ impl PartView {
     pub fn read(&self, at: &ResourceRef, field: &str) -> Option<tilolang_tilo::runtime::Value> {
         self.open
             .as_ref()?
+            .host
             .instance
             .host()?
             .runtime()
@@ -690,6 +632,7 @@ impl PartView {
         all.extend(args);
         let outcome = {
             let host = open
+                .host
                 .instance
                 .host()
                 .ok_or_else(|| "the view has no runtime".to_owned())?;
@@ -702,8 +645,9 @@ impl PartView {
         };
         // The action's writes are planned until the instance commits them: the change it made is
         // the store's last once they are.
-        open.instance.commit_planned();
+        open.host.instance.commit_planned();
         open.last_change = open
+            .host
             .instance
             .host()
             .and_then(|host| host.store().last_written());
@@ -715,7 +659,7 @@ impl PartView {
                 ));
             }
         }
-        open.instance.sync();
+        open.host.instance.sync();
         Ok(())
     }
 
@@ -735,7 +679,7 @@ impl PartView {
         let Some(open) = self.open.as_mut() else {
             return false;
         };
-        let Some(host) = open.instance.host() else {
+        let Some(host) = open.host.instance.host() else {
             return false;
         };
         let invoker = tilolang_tilo::personal::actor(person);
@@ -756,7 +700,7 @@ impl PartView {
         match stepped {
             Ok(stepped) => {
                 if stepped {
-                    open.instance.sync();
+                    open.host.instance.sync();
                 }
                 stepped
             }
@@ -799,7 +743,11 @@ impl PartView {
     /// binds to one draws disabled, with the reason, and is enabled when the catalogue says it can
     /// run. The action layer refuses such a press either way.
     pub fn set_unavailable_actions(&mut self, unavailable: tilolang_tilo::runtime::Unavailable) {
-        let Some(host) = self.open.as_ref().and_then(|open| open.instance.host()) else {
+        let Some(host) = self
+            .open
+            .as_ref()
+            .and_then(|open| open.host.instance.host())
+        else {
             return;
         };
         host.runtime().set_unavailable_actions(unavailable);
@@ -818,7 +766,7 @@ impl PartView {
         let Some(open) = self.open.as_mut() else {
             return false;
         };
-        let Some(host) = open.instance.host() else {
+        let Some(host) = open.host.instance.host() else {
             return false;
         };
         match host.runtime().set_reading(&open.target, reading) {
@@ -871,14 +819,14 @@ impl PartView {
     /// draws.
     pub fn labels(&mut self) -> Vec<String> {
         self.open.as_mut().map_or_else(Vec::new, |open| {
-            tilo_session_core::surfaces::Published::accessible_labels(&mut open.widgets)
+            tilo_session_core::surfaces::Published::accessible_labels(&mut open.host.widgets)
         })
     }
 
     /// Where the control assistive technology names `name` stands, in the desktop's logical
     /// layout `(x, y, width, height)`: what a test or a tool presses it by.
     pub fn control_bounds(&mut self, name: &str) -> Option<(f64, f64, f64, f64)> {
-        self.open.as_mut()?.widgets.control_bounds(name)
+        self.open.as_mut()?.host.widgets.control_bounds(name)
     }
 
     /// Stand where the reading puts the view: at its anchor, with the space from there to the
@@ -886,7 +834,7 @@ impl PartView {
     fn place(&mut self) {
         if let Some((x, y, w, h)) = self.dock {
             if let Some(open) = self.open.as_mut() {
-                open.widgets.set_placement(Placement {
+                open.host.widgets.set_placement(Placement {
                     origin: (x, y),
                     size: (w.max(1), h.max(1)),
                     scale: self.scale,
@@ -914,8 +862,8 @@ impl PartView {
         let (x, w) = space(ax, x0, width);
         let (y, h) = space(ay, y0, height);
         if let Some(open) = self.open.as_mut() {
-            open.widgets.set_theme(self.theme.clone());
-            open.widgets.set_placement(Placement {
+            open.host.widgets.set_theme(self.theme.clone());
+            open.host.widgets.set_placement(Placement {
                 origin: (x, y),
                 size: (w, h),
                 scale: self.scale,
@@ -933,7 +881,7 @@ impl ShellSurface for PartView {
     fn layers(&self) -> Vec<SurfaceLayer> {
         self.open
             .as_ref()
-            .map(|open| open.widgets.layers())
+            .map(|open| open.host.widgets.layers())
             .unwrap_or_default()
     }
 
@@ -944,7 +892,7 @@ impl ShellSurface for PartView {
             return self
                 .open
                 .as_ref()
-                .is_some_and(|open| open.widgets.accepts_pointer(x, y));
+                .is_some_and(|open| open.host.widgets.accepts_pointer(x, y));
         }
         // Window-modal: while the part is over the desktop it takes every press, and one away
         // from what it drew closes it rather than reaching what lies under it.
@@ -958,7 +906,7 @@ impl ShellSurface for PartView {
             && self
                 .open
                 .as_ref()
-                .is_some_and(|open| open.widgets.takes_fingers(x, y))
+                .is_some_and(|open| open.host.widgets.takes_fingers(x, y))
     }
 
     fn finger(
@@ -970,20 +918,20 @@ impl ShellSurface for PartView {
     ) {
         if let Some(open) = self.open.as_mut() {
             open.took_press();
-            open.widgets.finger(slot, phase, x, y);
+            open.host.widgets.finger(slot, phase, x, y);
         }
     }
 
     fn pointer_motion(&mut self, x: f64, y: f64) {
         self.at = Some((x, y));
         if let Some(open) = self.open.as_mut() {
-            open.widgets.pointer_motion(x, y);
+            open.host.widgets.pointer_motion(x, y);
         }
     }
 
     fn pointer_leave(&mut self) {
         if let Some(open) = self.open.as_mut() {
-            open.widgets.pointer_leave();
+            open.host.widgets.pointer_leave();
         }
     }
 
@@ -992,52 +940,33 @@ impl ShellSurface for PartView {
             let away = self
                 .at
                 .zip(self.open.as_ref())
-                .is_some_and(|((x, y), open)| !open.widgets.accepts_pointer(x, y));
+                .is_some_and(|((x, y), open)| !open.host.widgets.accepts_pointer(x, y));
             self.pressed_outside |= away;
         }
         if let Some(open) = self.open.as_mut() {
             open.took_press();
-            open.widgets.pointer_button(button, pressed);
+            open.host.widgets.pointer_button(button, pressed);
         }
     }
 
     fn pointer_axis(&mut self, scroll: Scroll) {
         if let Some(open) = self.open.as_mut() {
-            open.widgets.pointer_axis(scroll);
+            open.host.widgets.pointer_axis(scroll);
         }
     }
 
     fn pointer_modifiers(&mut self, held: tilo_session_core::surface::KeyModifiers) {
         if let Some(open) = self.open.as_mut() {
-            open.widgets.pointer_modifiers(held);
+            open.host.widgets.pointer_modifiers(held);
         }
     }
 
     fn outputs_changed(&mut self, outputs: &[tilo_session_core::surface::SurfaceOutput]) {
-        let Some((x0, y0, x1, y1)) = outputs
-            .iter()
-            .map(|output| {
-                let (x, y, w, h) = output.rect;
-                (x, y, x.saturating_add(w), y.saturating_add(h))
-            })
-            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
-        else {
+        let Some((rect, scale)) = outputs_bounds(outputs) else {
             return;
         };
-        let (Ok(width), Ok(height)) = (
-            u32::try_from(x1.saturating_sub(x0)),
-            u32::try_from(y1.saturating_sub(y0)),
-        ) else {
-            return;
-        };
-        self.outputs = Some((x0, y0, width, height));
-        self.scale = tilo_session_core::surface::SurfaceOutput::scale_at(
-            outputs,
-            (
-                f64::from(x0) + f64::from(width) / 2.0,
-                f64::from(y0) + f64::from(height) / 2.0,
-            ),
-        );
+        self.outputs = Some(rect);
+        self.scale = scale;
         self.place();
     }
 
@@ -1086,24 +1015,24 @@ impl ShellSurface for PartView {
     fn key(&mut self, key: &SurfaceKey) {
         if let Some(open) = self.open.as_mut() {
             open.took_press();
-            open.widgets.key(key);
+            open.host.widgets.key(key);
         }
     }
 
     fn text_input(&self) -> Option<SurfaceTextInput> {
-        self.open.as_ref()?.widgets.text_input()
+        self.open.as_ref()?.host.widgets.text_input()
     }
 
     fn ime(&mut self, event: SurfaceIme) {
         if let Some(open) = self.open.as_mut() {
-            open.widgets.ime(event);
+            open.host.widgets.ime(event);
         }
     }
 
     fn cursor(&self) -> CursorIcon {
         self.open
             .as_ref()
-            .map_or(CursorIcon::Default, |open| open.widgets.cursor())
+            .map_or(CursorIcon::Default, |open| open.host.widgets.cursor())
     }
 
     fn phase(&self) -> &'static str {
@@ -1117,12 +1046,12 @@ impl ShellSurface for PartView {
         };
         // This view is the surface the compositor gave the keys to (or not): the tree draws its
         // carets and the app behind it hears the focus by that answer, never by one of its own.
-        open.widgets.hold_keyboard(wanted);
+        open.host.widgets.hold_keyboard(wanted);
         if open.due() {
             open.turn();
         }
         let mut drew = open.draw();
-        if open.owes() {
+        if open.host.owes() {
             open.turn();
             drew |= open.draw();
         }
@@ -1130,25 +1059,25 @@ impl ShellSurface for PartView {
     }
 
     fn next_deadline(&self) -> Option<std::time::Instant> {
-        self.open.as_ref()?.widgets.next_deadline()
+        self.open.as_ref()?.host.widgets.next_deadline()
     }
 
     fn backdrops(&self) -> Vec<tilo_session_core::surface::BackdropRequest> {
         self.open
             .as_ref()
-            .map(|open| open.widgets.backdrops())
+            .map(|open| open.host.widgets.backdrops())
             .unwrap_or_default()
     }
 
     fn set_backdrops(&mut self, images: Vec<Option<tilo_session_core::surface::BackdropImage>>) {
         if let Some(open) = self.open.as_mut() {
-            open.widgets.set_backdrops(images);
+            open.host.widgets.set_backdrops(images);
         }
     }
 
     fn set_frame_interval(&mut self, interval: std::time::Duration) {
         if let Some(open) = self.open.as_mut() {
-            open.widgets.set_frame_interval(interval);
+            open.host.widgets.set_frame_interval(interval);
         }
     }
 }
@@ -1182,7 +1111,7 @@ impl tilo_session_core::surfaces::Published for PartView {
     fn revision(&self) -> Option<u64> {
         self.open
             .as_ref()
-            .and_then(|open| tilo_session_core::surfaces::Published::revision(&open.widgets))
+            .and_then(|open| tilo_session_core::surfaces::Published::revision(&open.host.widgets))
     }
 
     fn accessible_labels(&mut self) -> Vec<String> {
@@ -1191,7 +1120,7 @@ impl tilo_session_core::surfaces::Published for PartView {
 
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
         self.open.as_mut().map_or_else(Vec::new, |open| {
-            tilo_session_core::surfaces::Published::controls(&mut open.widgets)
+            tilo_session_core::surfaces::Published::controls(&mut open.host.widgets)
         })
     }
 
@@ -1201,7 +1130,7 @@ impl tilo_session_core::surfaces::Published for PartView {
             .as_mut()
             .ok_or_else(|| format!("the {} part shows nothing", self.part))?;
         open.took_press();
-        tilo_session_core::surfaces::Published::press(&mut open.widgets, name)
+        tilo_session_core::surfaces::Published::press(&mut open.host.widgets, name)
     }
 
     fn press_identity(
@@ -1216,7 +1145,7 @@ impl tilo_session_core::surfaces::Published for PartView {
             .ok_or_else(|| format!("the {} part shows nothing", self.part))?;
         open.took_press();
         tilo_session_core::surfaces::Published::press_identity(
-            &mut open.widgets,
+            &mut open.host.widgets,
             identity,
             action,
             by,
@@ -1224,7 +1153,7 @@ impl tilo_session_core::surfaces::Published for PartView {
     }
 
     fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {
-        tilo_session_core::surfaces::Published::a11y_tree(&mut self.open.as_mut()?.widgets)
+        tilo_session_core::surfaces::Published::a11y_tree(&mut self.open.as_mut()?.host.widgets)
     }
 
     fn a11y_name(&self) -> Option<String> {
@@ -1238,7 +1167,11 @@ impl tilo_session_core::surfaces::Published for PartView {
     ) -> bool {
         self.open.as_mut().is_some_and(|open| {
             open.took_press();
-            tilo_session_core::surfaces::Published::a11y_action(&mut open.widgets, target, action)
+            tilo_session_core::surfaces::Published::a11y_action(
+                &mut open.host.widgets,
+                target,
+                action,
+            )
         })
     }
 

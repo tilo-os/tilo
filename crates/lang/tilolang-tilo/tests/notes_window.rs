@@ -18,10 +18,7 @@ const NOTES: &str = "so.tilo.notes";
 const SOURCE: &str = include_str!("../../../../apps/tl/notes/app.tl");
 const IDS: &str = include_str!("../../../../apps/tl/notes/app.ids");
 /// The Discussion package Notes draws a note's thread from.
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
+use crate::common::DISCUSSION_PKG as DISCUSSION;
 /// The room the shell gives Notes when it opens beside another window: the surface the walk's
 /// Notes window has on a 1280-wide desktop.
 const SIZE: (u32, u32) = (629, 636);
@@ -31,29 +28,6 @@ const NARROW: (u32, u32) = (320, 640);
 /// How many times the window and its instance may answer each other before the frames are taken
 /// as they are.
 const EXCHANGES: usize = 24;
-
-struct Notes;
-
-impl Platform for Notes {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(DISCUSSION.0, DISCUSSION.1)
-            .expect("the Discussion package");
-        host.load_builtin(SOURCE, IDS).expect("the Notes package");
-        0
-    }
-
-    fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-12-01T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        std::sync::Arc::new(|| {})
-    }
-}
 
 fn opened() -> (Instance, Driver) {
     let (app_end, window_end) = pair();
@@ -68,7 +42,15 @@ fn opened() -> (Instance, Driver) {
             sink: None,
             link_home: None,
         },
-        Rc::new(Notes),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                host.load_builtin(DISCUSSION.0, DISCUSSION.1)
+                    .expect("the Discussion package");
+                host.load_builtin(SOURCE, IDS).expect("the Notes package");
+                0
+            })
+            .with_now("2026-12-01T09:00:00Z"),
+        ),
         Rc::new(Installed),
         Box::new(app_end),
     );
@@ -90,27 +72,7 @@ fn opened() -> (Instance, Driver) {
 }
 
 fn exchange(instance: &mut Instance, harness: &mut Driver) {
-    for _ in 0..EXCHANGES {
-        instance.settle_pending();
-        let (moved, received, owing) = {
-            let Some(window) = harness
-                .root_widget_mut()
-                .as_any_mut()
-                .and_then(|widget| widget.downcast_mut::<AppWindow>())
-            else {
-                break;
-            };
-            window.flush();
-            let received = window.receive();
-            let moved = instance.update();
-            (moved, received, window.owes() || instance.pending())
-        };
-        harness.relayout();
-        if !moved && !received && !owing {
-            break;
-        }
-    }
-    harness.relayout();
+    crate::common::exchange_driver(instance, harness, EXCHANGES);
 }
 
 /// Where the window draws what reads `name`, as assistive technology and the pointer find it.
@@ -196,7 +158,15 @@ fn the_notebooks_file_menu_stands_with_the_first_frame_that_shows_the_notebook()
             sink: None,
             link_home: None,
         },
-        Rc::new(Notes),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                host.load_builtin(DISCUSSION.0, DISCUSSION.1)
+                    .expect("the Discussion package");
+                host.load_builtin(SOURCE, IDS).expect("the Notes package");
+                0
+            })
+            .with_now("2026-12-01T09:00:00Z"),
+        ),
         Rc::new(Installed),
         Box::new(app_end),
     );

@@ -28,7 +28,7 @@ use crate::common::window::{Client, pump};
 use os_actions::{ForwardedGamepadEvent, GamepadButton};
 use serde_json::json;
 use settings_store::hardware::ShortcutConfig;
-use tilo_compositor::{Compositor, InputEvent};
+use tilo_compositor::Compositor;
 use tilo_session::controller_nav::NavDirection;
 use tilo_session::controllers::{ControllerId, ControllerWake, GamepadSources, Source};
 use tilo_session::{Options, Session, SessionConfig};
@@ -157,27 +157,9 @@ fn session_with(fake: &Fake) -> Session {
     session
 }
 
-/// Step the session until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, "what the test asked for", |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ref_ok as until;
 
-/// Press or release `keycode` on the keyboard and let the session carry it out.
-fn key(session: &mut Session, keycode: u32, pressed: bool) {
-    session
-        .compositor()
-        .input(InputEvent::Key { keycode, pressed })
-        .expect("the key");
-    session.step(Duration::from_millis(1)).expect("step");
-}
-
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 /// Whether the window menu of the window in front is up: the shell draws its rows while it is.
 fn window_menu_up(session: &Session) -> bool {

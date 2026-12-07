@@ -1,42 +1,15 @@
 use taffy::NodeId;
 use taffy::TaffyTree;
 use taffy::style_helpers::length;
-use taffy::{AvailableSpace, Size};
-use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::SpacingStep;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::spacer::*;
 use tilo_ui_controls::{widget::Column, widget::Row, widget::Text};
-use vello::kurbo::Point;
 use vello::kurbo::Rect;
 
-/// Same five-pass layout the `Column` tests use, with the real text
-/// renderer measuring the `Text` siblings.
 fn lay_out(root: &mut dyn Widget, width: f32, height: f32) -> (TaffyTree<()>, NodeId) {
-    let mut taffy: TaffyTree<()> = TaffyTree::new();
-    let mut nodes: std::collections::HashMap<NodeId, *mut dyn Widget> =
-        std::collections::HashMap::new();
-    let mut tr = TextRenderer::new();
-    let node = root.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-    taffy
-        .compute_layout_with_measure(
-            node,
-            Size {
-                width: AvailableSpace::Definite(width),
-                height: AvailableSpace::Definite(height),
-            },
-            |known, available, node_id, _, _| {
-                if let Some(&ptr) = nodes.get(&node_id) {
-                    unsafe { (*ptr).measure(known, available, &mut tr) }
-                } else {
-                    Size::ZERO
-                }
-            },
-        )
-        .unwrap();
-    root.apply_layout(&taffy, node, Point::ZERO);
-    (taffy, node)
+    crate::test_support::lay_out_measured(root, width, height, &Theme::dark())
 }
 
 fn child_rects(root: &dyn Widget) -> Vec<Rect> {

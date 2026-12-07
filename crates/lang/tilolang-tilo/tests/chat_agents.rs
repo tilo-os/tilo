@@ -13,10 +13,7 @@ use tilolang_runtime::{ResourceRef, Value, ViewInstance};
 use crate::fixtures::{Replica, Sent, Workspace, nodes, target};
 
 const CHAT_APP: &str = "so.tilo.chat";
-const CHAT: (&str, &str) = (
-    include_str!("../../../../apps/tl/chat/app.tl"),
-    include_str!("../../../../apps/tl/chat/app.ids"),
-);
+use crate::common::CHAT_PKG as CHAT;
 
 /// The workspace's record of its agents, as a view of Chat names it: the session publishes it
 /// at this id, typed by the workspace's package.

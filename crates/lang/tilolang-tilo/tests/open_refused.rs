@@ -45,17 +45,7 @@ const NOT_INSTALLED: &str = "Shelf isn't installed in this workspace, so it can'
 
 fn ids() -> &'static str {
     static IDS: OnceLock<String> = OnceLock::new();
-    IDS.get_or_init(|| {
-        tilolang::compile_package_with(
-            SOURCE,
-            &tilolang::IdsLock::new(),
-            &[],
-            &mut tilolang::SeededEntropy(23),
-        )
-        .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-        .ids
-        .to_text()
-    })
+    IDS.get_or_init(|| crate::common::compiled_ids(SOURCE, 23))
 }
 
 struct Shelf;
@@ -82,13 +72,7 @@ impl Platform for Shelf {
     }
 }
 
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// The workspace's store as it stands to an app it does not run: it reads, and refuses every
 /// write, in the words the workspace writes for the person, as its actions answer a refusal.

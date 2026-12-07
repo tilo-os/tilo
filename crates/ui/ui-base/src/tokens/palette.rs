@@ -530,6 +530,24 @@ impl Tone {
 }
 
 #[cfg(test)]
+pub(crate) fn all_presets_for_test() -> [Palette; 12] {
+    [
+        Palette::dark(),
+        Palette::light(),
+        Palette::paper_dark(),
+        Palette::paper_light(),
+        Palette::moss_dark(),
+        Palette::moss_light(),
+        Palette::dusk_dark(),
+        Palette::dusk_light(),
+        Palette::mono_dark(),
+        Palette::mono_light(),
+        Palette::high_contrast_dark(),
+        Palette::high_contrast_light(),
+    ]
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -540,20 +558,7 @@ mod tests {
 
         phase shipped_palettes_are_structurally_sound_and_follow_the_design_language;
         {
-            for palette in [
-                Palette::dark(),
-                Palette::light(),
-                Palette::paper_dark(),
-                Palette::paper_light(),
-                Palette::moss_dark(),
-                Palette::moss_light(),
-                Palette::dusk_dark(),
-                Palette::dusk_light(),
-                Palette::mono_dark(),
-                Palette::mono_light(),
-                Palette::high_contrast_dark(),
-                Palette::high_contrast_light(),
-            ] {
+            for palette in all_presets_for_test() {
                 assert_eq!(palette.validate(), Ok(()), "{palette:?}");
                 assert_eq!(palette.stock_presence().validate_presence(), Ok(()));
                 // Five levels the eye registers on its own: ground below region below

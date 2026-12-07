@@ -8,14 +8,8 @@ use tilolang_runtime::{ResourceRef, Value};
 
 use crate::fixtures::{Replica, field_id};
 
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use crate::common::DISCUSSION_PKG as DISCUSSION;
+use crate::common::NOTES_PKG as NOTES;
 const APP: &str = "so.tilo.notes";
 
 fn packages() -> [(&'static str, &'static str); 2] {

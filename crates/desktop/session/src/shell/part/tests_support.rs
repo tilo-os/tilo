@@ -319,7 +319,7 @@ pub(super) fn part_beside(
     first: &ShellPart,
     reading: impl Into<Staged>,
 ) -> (ShellPart, Rc<SessionLink>) {
-    let store = first.instance.host().map(|host| host.store().clone());
+    let store = first.host.instance.host().map(|host| host.store().clone());
     part_at(compiled(), reading, None, (1280, 800), store)
 }
 

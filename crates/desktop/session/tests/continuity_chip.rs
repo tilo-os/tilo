@@ -117,13 +117,7 @@ fn session(calls: &Rc<RefCell<Vec<Press>>>) -> Session {
     session
 }
 
-/// Whether the shell says `words` anywhere: what a screen reader hears of the bar.
-fn says(session: &Session, words: &str) -> bool {
-    session
-        .accessible_labels()
-        .iter()
-        .any(|label| label.contains(words))
-}
+use crate::common::helpers::says;
 
 /// Draw the shell until it says `words`, and settle it there.
 fn until(session: &mut Session, words: &str) {

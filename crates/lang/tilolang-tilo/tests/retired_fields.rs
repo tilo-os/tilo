@@ -351,14 +351,7 @@ impl tilolang_tilo::instance::Platform for Loads {
     }
 }
 
-/// The one person the window's host names.
-struct Alone;
-
-impl tilolang_tilo::runtime::NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// A store answer on its way is a wait, not a fault: the window asks again when it comes, and
 /// the retired fields drop then rather than a warning or a retire being sent for each pass or

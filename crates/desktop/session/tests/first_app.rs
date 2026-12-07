@@ -23,13 +23,7 @@ use crate::common::people::Person;
 /// is.
 const APP: &str = "so.tilo.passwords";
 
-/// Whether the shell on `device` says `words` anywhere, as a screen reader reads it.
-fn says(device: &crate::common::people::Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as says;
 
 /// Keep what `device` draws now as `name`.png in `TL_SHELL_SHOTS`, when a run asks for pictures.
 fn shot(device: &crate::common::people::Device, name: &str) {

@@ -20,87 +20,28 @@ use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
 use tilolang_tilo::runtime::NameHost;
 use tilolang_tilo::runtime::ids::MemberId;
 
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use crate::common::DISCUSSION_PKG as DISCUSSION;
+use crate::common::NOTES_PKG as NOTES;
 const APP: &str = "so.tilo.notes";
 const WORKSPACE: &str = "workspace";
 
-struct Notes;
-
-impl Platform for Notes {
-    fn load(&self, host: &Host) -> u64 {
-        for (source, ids) in [DISCUSSION, NOTES] {
-            host.load_builtin(source, ids).unwrap();
-        }
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-23T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
-}
-
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// Ada's notebook window, and the window's end of what it sends.
 fn window() -> (Instance, End) {
-    let (app_end, window_end) = pair();
-    let mut instance = Instance::new(
-        Config {
-            app: APP.to_owned(),
-            me: "ada".into(),
-            mode: Mode::Live,
-            device: None,
-            store: tilolang_tilo::resources::ResourceStore::in_memory(),
-            root: RootView::default(),
-            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
-            link_home: None,
-        },
-        Rc::new(Notes),
-        Rc::new(Alone),
-        Box::new(app_end),
-    );
-    instance.sync();
-    (instance, window_end)
+    crate::common::open_live_window(
+        APP,
+        crate::common::StaticPlatform::with_loader(|host| {
+            for (source, ids) in [DISCUSSION, NOTES] {
+                host.load_builtin(source, ids).unwrap();
+            }
+            0
+        }),
+    )
 }
 
-/// What the notes action `action` answered, run by Ada.
 fn call(host: &Host, action: &str, args: Vec<Value>) -> Value {
-    let id = host
-        .package(APP)
-        .expect("the notes package")
-        .meta
-        .actions
-        .iter()
-        .find(|held| held.name == action)
-        .unwrap_or_else(|| panic!("the action `{action}`"))
-        .id
-        .clone();
-    let ada = Actor::from(MemberId::person("ada"));
-    match host.runtime().invoke_action(&ada, (id.as_str(), args)) {
-        Ok(InvokeOutcome::Done(value)) => value,
-        other => panic!("`{action}` answered {other:?}"),
-    }
+    crate::common::host_call(host, APP, action, args)
 }
 
 /// A note Ada writes, titled `title`, of the paragraphs `paragraphs`.

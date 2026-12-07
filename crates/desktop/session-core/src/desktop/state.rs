@@ -516,13 +516,6 @@ impl DesktopHandle {
         self.shared.borrow_mut().wake.set(wake);
     }
 
-    /// Have `publish` save and share the tree as soon as a pass changed it: right after the
-    /// commands of a pass applied, before the windows they opened are built and drawn, and once
-    /// more at the end of the pass.
-    pub fn set_publish(&self, publish: Rc<dyn Fn(&DesktopHandle)>) {
-        self.shared.borrow_mut().publish = Some(publish);
-    }
-
     /// The apps whose windows keep what they show to themselves: a password manager's, an app that
     /// asked for the same while it shows a secret. The host names them — it is the one that knows
     /// what a window may not be shown to — and from then on nothing makes a picture of their

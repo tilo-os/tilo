@@ -5,13 +5,6 @@
 //! that drew one tree and then another would be how.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::Value;
 
 use crate::shell_staged::{SHELL, StagedWindow, ada};

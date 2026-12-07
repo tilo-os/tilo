@@ -44,12 +44,7 @@ fn open_place(app: &mut TestApp, label: &str) {
 
 /// Every accessible node of the window.
 fn accessible(app: &mut TestApp) -> Vec<ui::a11y::AccessNode> {
-    let snapshot = app.harness().inspection();
-    (snapshot.root.nodes().into_iter())
-        .filter_map(|node| node.semantics.as_ref())
-        .flat_map(ui::a11y::AccessNode::nodes)
-        .cloned()
-        .collect()
+    crate::change_marks::accessible(app)
 }
 
 /// Where the accessible node named `name` (of `role`, when given) is drawn.

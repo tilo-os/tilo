@@ -81,9 +81,7 @@ d-tintlamp = Licht tönen
     }
 ";
 
-fn ada() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// The lamp, switched on and off, set bright, made cold, and dimmed.
 fn used() -> Pane {

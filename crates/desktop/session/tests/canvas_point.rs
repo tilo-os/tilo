@@ -1641,16 +1641,7 @@ fn turn_box(session: &Session, question: &str) -> Option<(i64, i64, i64, i64)> {
     canvas_box(session, &format!("chat.workspace.turns:{question}"))
 }
 
-/// A tilolang app's root, as the session publishes it.
-fn root_of(session: &Session, app: &str) -> String {
-    let prefix = format!("tl:{app}:root-");
-    session
-        .resources()
-        .into_iter()
-        .map(|spec| spec.id.as_str().to_owned())
-        .find(|id| id.starts_with(&prefix))
-        .unwrap_or_else(|| panic!("{app}'s root is published"))
-}
+use crate::common::helpers::root_of_session as root_of;
 
 /// Whether the box `what` fills the room under the turn at `turn`.
 fn in_room(what: (i64, i64, i64, i64), turn: (i64, i64, i64, i64)) -> bool {

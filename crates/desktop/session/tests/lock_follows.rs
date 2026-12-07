@@ -27,24 +27,9 @@ use tilo_workspace_service::workspaces::person_workspace::wake::{
 };
 
 /// A password the session can check: the lock this device follows is one the person can lift.
-struct Sesame;
+use crate::common::helpers::Sesame;
 
-impl tilo_session::unlock::PasswordVerifier for Sesame {
-    fn verify(&self, _user: &str, password: &str) -> tilo_session::unlock::Verdict {
-        if password == "sesame" {
-            tilo_session::unlock::Verdict::Unlocks
-        } else {
-            tilo_session::unlock::Verdict::Wrong
-        }
-    }
-}
-
-/// The 32 bytes that name `device` in the record of the person's devices.
-fn owner_id(device: &str) -> [u8; 32] {
-    let mut raw = [0; 32];
-    raw[..device.len()].copy_from_slice(device.as_bytes());
-    raw
-}
+use crate::common::helpers::owner_id;
 
 /// An interface on the network `last` octet names, 192.168.`last`.0/24.
 fn on_network(mac: u8, last: u8) -> WakeRoute {

@@ -3,13 +3,6 @@
 //! its inputs are declared once, a shortcut opened from the library or a copy of it keeps what it
 //! came with, and a shortcut imported from outside starts nothing until it is saved.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use serde_json::json;

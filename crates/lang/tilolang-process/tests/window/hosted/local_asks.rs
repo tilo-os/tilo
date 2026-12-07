@@ -10,19 +10,9 @@ const ASKING: &str = "so.tilo.lang.asking";
 const SIGN_IN: &str = "This needs your OK. Sign in to allow it.";
 
 /// Whether the window says `text` anywhere.
-fn says(session: &mut Session, text: &str) -> bool {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .any(|(_, node)| node.label().is_some_and(|label| label.trim() == text))
-}
-
-/// Whether the window tells the person how to allow what did not run: on its bar's notice,
-/// standing in the desktop's bar, or in the window itself.
 fn says_to_sign_in(session: &mut Session) -> bool {
     ui::window_toolbar::notice().is_some_and(|notice| notice.text == SIGN_IN)
-        || says(session, SIGN_IN)
+        || session.says(SIGN_IN)
 }
 
 // USER REQUIREMENT: on a phone nobody signed in to, the person's own press of what confirms
@@ -32,11 +22,11 @@ fn says_to_sign_in(session: &mut Session) -> bool {
 fn a_press_that_confirms_says_to_sign_in_and_runs_nothing() {
     let mut session = Session::local(ASKING, "ada");
     session.window.harness().present_in_window_bar();
-    assert!(says(&mut session, "Page"), "the desk is drawn");
+    assert!(session.says("Page"), "the desk is drawn");
     session.window.press_named("Shred");
     settle(&mut session);
     assert!(
-        !says(&mut session, "Page Shredded"),
+        !session.says("Page Shredded"),
         "nothing is shredded without the yes"
     );
     assert!(
@@ -57,12 +47,12 @@ fn the_same_press_in_a_workspace_asks_and_runs_on_the_yes() {
     session.window.press_named("Shred");
     settle(&mut session);
     assert!(
-        !says(&mut session, "Page Shredded"),
+        !session.says("Page Shredded"),
         "nothing is shredded before the yes"
     );
     assert_eq!(session.allow_asked(), 1, "the press is asked");
     settle(&mut session);
-    assert!(says(&mut session, "Page Shredded"), "the yes ran the press");
+    assert!(session.says("Page Shredded"), "the yes ran the press");
 }
 
 // USER REQUIREMENT: the person's own press of what reaches outside but takes nothing away is
@@ -72,7 +62,7 @@ fn a_press_that_reaches_outside_runs_as_in_a_workspace() {
     for mut session in [Session::local(ASKING, "ada"), Session::new(ASKING, "ada")] {
         session.window.press_named("Copy out");
         settle(&mut session);
-        assert!(says(&mut session, "Page Copied"), "the press ran");
+        assert!(session.says("Page Copied"), "the press ran");
         assert_eq!(session.allow_asked(), 0, "nothing was asked");
     }
 }
@@ -95,7 +85,7 @@ fn an_unproven_call_that_reaches_outside_runs_nothing() {
         .a11y_action(node, &ui::a11y::Action::Activate);
     settle(&mut session);
     assert!(
-        !says(&mut session, "Page Copied"),
+        !session.says("Page Copied"),
         "nothing went out on a call no press proves"
     );
     assert!(

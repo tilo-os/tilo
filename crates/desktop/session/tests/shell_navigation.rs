@@ -83,11 +83,7 @@ fn session_with(asked: Rc<Asked>, apps: &[(&str, &str)]) -> Session {
     session
 }
 
-/// Run frames until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, what: &str, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, what, done);
-}
+use crate::common::until;
 
 /// The arguments of an action call.
 fn arguments(value: Value) -> Map<String, Value> {

@@ -15,9 +15,7 @@ const IDS: &str = include_str!("../../../../apps/tl/word-processor/app.ids");
 const DISCUSSION: &str = include_str!("../../../../apps/tl/discussion/app.tl");
 const DISCUSSION_IDS: &str = include_str!("../../../../apps/tl/discussion/app.ids");
 
-fn ada() -> Actor {
-    Actor::from(MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// One paragraph of `words`, as a rich-text editor reports the value its gesture made.
 fn paragraphs(words: &[&str]) -> tilo_ui_graph::rich::RichText {

@@ -94,11 +94,7 @@ fn standing(session: &mut Session, name: &str) -> (f64, f64, f64, f64) {
     })
 }
 
-/// Run frames until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, what: &str, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, what, done);
-}
+use crate::common::until;
 
 fn pointer(session: &mut Session, (x, y): (f64, f64)) {
     session

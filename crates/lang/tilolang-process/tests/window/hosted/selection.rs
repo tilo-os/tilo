@@ -43,11 +43,7 @@ fn selected(session: &mut Session) -> Option<String> {
 
 /// Whether the window says `text` anywhere: the grid's own reports of what its keys did.
 fn says(session: &mut Session, text: &str) -> bool {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .any(|(_, node)| node.label().is_some_and(|label| label.trim() == text))
+    session.says(text)
 }
 
 /// Press `key` and let the window settle.

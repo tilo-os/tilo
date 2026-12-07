@@ -35,14 +35,7 @@ const CHROME: &str = "desktop:chrome";
 const BASICS: &str = "Rich text and a quote";
 const CONTROLS: &str = "Boxes and switches";
 
-/// Whether `target` is drawn anywhere.
-fn drawn(target: &Value) -> bool {
-    target["rect"].as_array().is_some_and(|rect| {
-        rect.len() == 4
-            && rect[2].as_f64().is_some_and(|width| width > 0.0)
-            && rect[3].as_f64().is_some_and(|height| height > 0.0)
-    })
-}
+use crate::common::helpers::target_drawn as drawn;
 
 /// The control `device` draws named `name`, if it draws one now.
 fn shown(device: &Device, name: &str) -> Option<Value> {
@@ -63,22 +56,7 @@ fn wait_shown(device: &Device, name: &str) -> Value {
     })
 }
 
-/// Click `target` where it is drawn, as the person at `device` does.
-fn click(device: &Device, target: &Value) {
-    let rect = &target["rect"];
-    let at = |index: usize| rect[index].as_f64().expect("a rect of numbers");
-    let answer = device.ask(&json!({
-        "op": "click_at",
-        "x": at(0) + at(2) / 2.0,
-        "y": at(1) + at(3) / 2.0,
-    }));
-    assert!(
-        answer.get("err").is_none(),
-        "{} clicks {}: {answer}",
-        device.label,
-        target["name"]
-    );
-}
+use crate::common::helpers::device_click_target as click;
 
 /// The tab of the app's window, while the device shows one.
 fn tab(device: &Device) -> Option<u64> {

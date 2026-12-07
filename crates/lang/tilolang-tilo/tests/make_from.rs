@@ -55,26 +55,7 @@ fn ref_of(node: &UiNode, prop: &str) -> Option<ResourceRef> {
     }
 }
 
-/// The transcript's rows as the list builds them, each with its menu: each row's node.
-fn rows(view: &mut ViewInstance) -> Vec<UiNode> {
-    view.poll_patches().unwrap();
-    let list = view
-        .tree()
-        .first_of_kind("ui.VirtualList")
-        .expect("a transcript")
-        .key
-        .clone();
-    let len = view.list_len(&list).unwrap_or(0);
-    (0..len)
-        .filter_map(|i| {
-            // The menu of each row, asked for as the window asks when the person opens it.
-            let key = view.row_key(&list, i);
-            view.menu_row(&list, key.as_deref());
-            view.poll_patches().unwrap();
-            view.row(&list, i).unwrap().cloned()
-        })
-        .collect()
-}
+use crate::common::transcript_rows as rows;
 
 /// The items the transcript's rows stand for: the messages, in order.
 fn messages(view: &mut ViewInstance) -> Vec<ResourceRef> {

@@ -55,12 +55,7 @@ fn session_with(ceremony: Ceremony) -> Session {
     session
 }
 
-fn says(session: &Session, words: &str) -> bool {
-    session
-        .accessible_labels()
-        .iter()
-        .any(|label| label.contains(words))
-}
+use crate::common::helpers::says;
 
 fn offers(session: &Session, name: &str) -> bool {
     session

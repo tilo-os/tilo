@@ -161,18 +161,14 @@ fn pressed_caller() -> (TilolangProcess, Window, Sent, Inbox) {
 
 /// Press the caller's action `name`, as the palette or a menu does.
 fn press(host: &mut TilolangProcess, window: &mut Window, name: &str) {
-    let address = published_at(host.instances().next().expect("the instance runs"), name);
-    window.send(&[ToApp::Invoke {
-        address,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    let address = published_at(super::sole_hosted(&host), name);
+    window.invoke_pressed(address);
     settle(host, window);
 }
 
 /// What the caller's counter holds, in the instance `host` runs.
 fn count(host: &TilolangProcess) -> i64 {
-    counter(host.instances().next().expect("the instance runs"))
+    counter(super::sole_hosted(&host))
 }
 
 /// The first node of `tree`, depth first, that `which` picks.
@@ -196,7 +192,7 @@ tilo_test_env::scenario! {
         let (mut host, mut window, sent, inbox) = pressed_caller();
         press(&mut host, &mut window, "bump");
         assert_eq!(count(&host), 1, "the press ran at once, before the dispatch answered");
-        let bump = published_at(host.instances().next().unwrap(), "bump");
+        let bump = published_at(super::sole_hosted(&host), "bump");
         let call = the_press(&sent);
         assert_eq!(call.target.address, bump, "the call is of the pressed action");
         assert_eq!(
@@ -235,7 +231,7 @@ tilo_test_env::scenario! {
             "its call waits until the dispatch has the press it continues"
         );
 
-        let address = published_at(host.instances().next().unwrap(), "twice");
+        let address = published_at(super::sole_hosted(&host), "twice");
         hand_back(&inbox, 22, call.invocation, &address);
         settle(&mut host, &mut window);
         let children = children_of(&sent, call.invocation);
@@ -406,7 +402,7 @@ tilo_test_env::scenario! {
             &Rc::default(),
         );
         settle(&mut host, &mut window);
-        let address = twice(host.instances().next().expect("the instance runs"));
+        let address = twice(super::sole_hosted(&host));
         let served = InvocationId::new();
 
         // The broker delivers the caller's action: the app's code writes, calls the other app,
@@ -419,7 +415,7 @@ tilo_test_env::scenario! {
             "the call continues the served invocation: {child:?}"
         );
         assert_eq!(
-            counter(host.instances().next().unwrap()),
+            counter(super::sole_hosted(&host)),
             1,
             "what it wrote before the call is held, not published"
         );
@@ -446,7 +442,7 @@ tilo_test_env::scenario! {
         receipt(&inbox, child.invocation, completed(serde_json::json!(2)));
         settle(&mut host, &mut window);
         assert_eq!(
-            counter(host.instances().next().unwrap()),
+            counter(super::sole_hosted(&host)),
             3,
             "the run went on with the answer and added it"
         );
@@ -457,9 +453,7 @@ tilo_test_env::scenario! {
             other => panic!("the served invocation is answered succeeded: {other:?}"),
         }
         assert!(
-            host.instances()
-                .next()
-                .unwrap()
+            super::sole_hosted(&host)
                 .store()
                 .open_runs()
                 .is_empty(),
@@ -482,12 +476,12 @@ tilo_test_env::scenario! {
             &Rc::default(),
         );
         settle(&mut host, &mut window);
-        let address = twice(host.instances().next().expect("the instance runs"));
+        let address = twice(super::sole_hosted(&host));
         let served = InvocationId::new();
         serve(&inbox, 8, served, &address);
         settle(&mut host, &mut window);
         let child = child_sent(&sent).expect("the call went through the dispatch");
-        assert_eq!(counter(host.instances().next().unwrap()), 1);
+        assert_eq!(counter(super::sole_hosted(&host)), 1);
 
         // The dispatch refuses the call: the app's code traps after the call, and what the run
         // wrote before it is taken back.
@@ -500,7 +494,7 @@ tilo_test_env::scenario! {
         );
         settle(&mut host, &mut window);
         assert_eq!(
-            counter(host.instances().next().unwrap()),
+            counter(super::sole_hosted(&host)),
             0,
             "what the run wrote before the call is taken back"
         );
@@ -527,14 +521,14 @@ tilo_test_env::scenario! {
             &bus,
         );
         settle(&mut host, &mut window);
-        let address = twice(host.instances().next().expect("the instance runs"));
+        let address = twice(super::sole_hosted(&host));
         let served = InvocationId::new();
         serve(&inbox, 9, served, &address);
         settle(&mut host, &mut window);
         let child = child_sent(&sent).expect("the call went through the dispatch");
-        assert_eq!(counter(host.instances().next().unwrap()), 1);
+        assert_eq!(counter(super::sole_hosted(&host)), 1);
         // The store keeps the waiting run: it is what a host starting over it waits on.
-        let store = host.instances().next().unwrap().store().clone();
+        let store = super::sole_hosted(&host).store().clone();
         assert_eq!(store.open_runs().len(), 1, "the run waits on its call");
         drop(host);
 
@@ -545,7 +539,7 @@ tilo_test_env::scenario! {
         let (mut window, sent, inbox) =
             instance_with_store(&mut restarted, attributes, bundles(), &route, &bus, store);
         settle(&mut restarted, &mut window);
-        let restarted_instance = restarted.instances().next().unwrap();
+        let restarted_instance = super::sole_hosted(&restarted);
         assert_eq!(
             restarted_instance.store().open_runs().len(),
             0,
@@ -566,7 +560,7 @@ tilo_test_env::scenario! {
         receipt(&inbox, child.invocation, completed(serde_json::json!(2)));
         settle(&mut restarted, &mut window);
         assert_eq!(
-            counter(restarted.instances().next().unwrap()),
+            counter(super::sole_hosted(&restarted)),
             0,
             "a failed run's writes are taken back, and nothing of it went on"
         );
@@ -751,10 +745,7 @@ fn answers() -> (TilolangProcess, Window, Sent, Inbox, (String, String)) {
         &Rc::default(),
     );
     settle(&mut host, &mut window);
-    let answer = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let answer = super::sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.address.action == "answer")
@@ -802,7 +793,7 @@ tilo_test_env::scenario! {
             ]),
             "the card reads the draft the answer wrote, and never the secret"
         );
-        assert_eq!(drafts(host.instances().next().unwrap()), [false]);
+        assert_eq!(drafts(super::sole_hosted(&host)), [false]);
 
         // The dispatch asks the person, who allows it: it delivers the send again with her yes,
         // and the app runs it as the answer it was given, without asking again.
@@ -838,7 +829,7 @@ tilo_test_env::scenario! {
             Some(child.invocation),
             "nobody is asked again"
         );
-        assert_eq!(drafts(host.instances().next().unwrap()), [true]);
+        assert_eq!(drafts(super::sole_hosted(&host)), [true]);
         receipt(&inbox, child.invocation, completed(serde_json::Value::Null));
         settle(&mut host, &mut window);
         assert!(
@@ -873,7 +864,7 @@ tilo_test_env::scenario! {
             "the approved answer runs to its end: {:?}",
             answered(&sent, 7)
         );
-        assert_eq!(drafts(host.instances().next().unwrap()), [true], "the draft went");
+        assert_eq!(drafts(super::sole_hosted(&host)), [true], "the draft went");
     }
 
     phase a_pressed_call_that_reaches_outside_asks_the_person;
@@ -904,7 +895,7 @@ tilo_test_env::scenario! {
             Some(child.invocation),
             "nobody is asked about the send"
         );
-        assert_eq!(drafts(host.instances().next().unwrap()), [true], "the draft went");
+        assert_eq!(drafts(super::sole_hosted(&host)), [true], "the draft went");
         receipt(&inbox, child.invocation, completed(serde_json::Value::Null));
         settle(&mut host, &mut window);
         assert!(
@@ -920,10 +911,7 @@ tilo_test_env::scenario! {
         // dispatch attested. Her press is her answer: it runs at once, and nothing goes back to
         // the dispatch to ask her.
         let (mut host, mut window, sent, inbox, _) = answers();
-        let draft = host
-            .instances()
-            .next()
-            .expect("the instance runs")
+        let draft = super::sole_hosted(&host)
             .published()
             .iter()
             .find(|action| action.address.action == "draft")
@@ -943,7 +931,7 @@ tilo_test_env::scenario! {
             "her press runs it: {:?}",
             answered(&sent, 8)
         );
-        assert_eq!(drafts(host.instances().next().unwrap()), [false], "the draft stands");
+        assert_eq!(drafts(super::sole_hosted(&host)), [false], "the draft stands");
     }
 
     phase a_pressed_call_of_a_destructive_action_asks;
@@ -952,10 +940,7 @@ tilo_test_env::scenario! {
         // on the mail server: Undo cannot take that back, so a press of it asks even though she
         // pressed it. The call it hands back to the dispatch asks her itself.
         let (mut host, mut window, sent, inbox, answer) = answers();
-        let for_good = host
-            .instances()
-            .next()
-            .expect("the instance runs")
+        let for_good = super::sole_hosted(&host)
             .published()
             .iter()
             .find(|action| action.address.action.starts_with("answer") && action.address.action != answer.1)
@@ -986,7 +971,7 @@ tilo_test_env::scenario! {
         );
         settle(&mut host, &mut window);
         let child = child_sent(&sent).expect("the send went through the dispatch");
-        assert_eq!(drafts(host.instances().next().unwrap()), [false]);
+        assert_eq!(drafts(super::sole_hosted(&host)), [false]);
         receipt(
             &inbox,
             child.invocation,
@@ -1007,7 +992,7 @@ tilo_test_env::scenario! {
         );
         settle(&mut host, &mut window);
         assert!(
-            drafts(host.instances().next().unwrap()).is_empty(),
+            drafts(super::sole_hosted(&host)).is_empty(),
             "declining takes the draft back"
         );
         assert!(
@@ -1100,7 +1085,7 @@ fn an_app_using_accounts_through_both_paths_opens() {
         &Rc::default(),
     );
     settle(&mut host, &mut window);
-    let hosted = host.instances().next().expect("the instance runs");
+    let hosted = super::sole_hosted(&host);
     let instance = hosted.instance();
     assert!(
         instance.refused().is_none(),
@@ -1136,7 +1121,7 @@ tilo_test_env::scenario! {
             &Rc::default(),
         );
         settle(&mut host, &mut window);
-        let address = published_at(host.instances().next().expect("the instance runs"), "renew");
+        let address = published_at(super::sole_hosted(&host), "renew");
         let served = InvocationId::new();
         serve(&inbox, 9, served, &(address.resource, address.action));
         settle(&mut host, &mut window);

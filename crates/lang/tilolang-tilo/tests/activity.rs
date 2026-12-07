@@ -9,9 +9,7 @@ use tilolang_runtime::{Actor, ResourceRef, UiNode, Value, ViewInstance};
 
 const SOURCE: &str = include_str!("../../../../apps/tl/activity/app.tl");
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The activity's own reading: the feed and summary the window opens on.
 fn activity() -> ResourceRef {
@@ -178,19 +176,7 @@ fn pick(window: &mut ViewInstance, state: &str, value: Value) {
     window.poll_patches().expect("the window runs again");
 }
 
-fn of_kind<'a>(tree: &'a UiNode, kind: &str) -> Vec<&'a UiNode> {
-    fn walk<'a>(node: &'a UiNode, kind: &str, found: &mut Vec<&'a UiNode>) {
-        if node.kind == kind {
-            found.push(node);
-        }
-        for child in &node.children {
-            walk(child, kind, found);
-        }
-    }
-    let mut found = Vec::new();
-    walk(tree, kind, &mut found);
-    found
-}
+use crate::common::of_kind;
 
 fn has(view: &ViewInstance, wanted: &str) -> bool {
     shown(view).iter().any(|text| text == wanted)

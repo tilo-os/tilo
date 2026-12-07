@@ -27,12 +27,7 @@ fn the_note(session: &Session) -> tilolang_tilo::runtime::ResourceRef {
 
 /// Every label the window's tree says to a reader.
 fn said(session: &mut Session) -> Vec<String> {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
-        .collect()
+    session.a11y_labels()
 }
 
 #[test]

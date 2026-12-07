@@ -35,26 +35,7 @@ pub(crate) fn call(r: &Replica, action: &str, args: Vec<Value>) -> Value {
     r.call(APP, action, args)
 }
 
-/// The transcript's rows as the list builds them, each with its menu: each row's node.
-fn rows(view: &mut ViewInstance) -> Vec<UiNode> {
-    view.poll_patches().unwrap();
-    let list = view
-        .tree()
-        .first_of_kind("ui.VirtualList")
-        .expect("a transcript")
-        .key
-        .clone();
-    let len = view.list_len(&list).unwrap_or(0);
-    (0..len)
-        .filter_map(|i| {
-            // The menu of each row, asked for as the window asks when the person opens it.
-            let key = view.row_key(&list, i);
-            view.menu_row(&list, key.as_deref());
-            view.poll_patches().unwrap();
-            view.row(&list, i).unwrap().cloned()
-        })
-        .collect()
-}
+use crate::common::transcript_rows as rows;
 
 /// The item the transcript is told the person's unread part starts at (`unseen_from`): the list
 /// draws its "New messages" divider over the row that shows it. `None` when nothing is unseen.
@@ -103,13 +84,7 @@ fn said(view: &mut ViewInstance) -> Vec<String> {
         .collect()
 }
 
-/// The key of the button in `node` labelled `label`.
-fn button(node: &UiNode, label: &str) -> Option<String> {
-    let all = node.of_kind("ui.Button");
-    all.iter()
-        .find(|b| b.props.get("label") == Some(&Value::text(label)))
-        .map(|b| b.key.clone())
-}
+use crate::common::button_key_opt as button;
 
 /// The key of the menu item in `node` labelled `label`.
 fn menu_item(node: &UiNode, label: &str) -> String {
@@ -1790,17 +1765,7 @@ impl tilo_resource_store::Port for AsAppProcess {
         tilo_resource_store::Port::command(&self.0, command)
     }
 
-    fn declare(&self, schema: tilo_resource_store::Schema) {
-        tilo_resource_store::Port::declare(&self.0, schema);
-    }
-
-    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
-        tilo_resource_store::Port::set_record_reader(&self.0, reader);
-    }
-
-    fn held(&self, document: &str) -> Option<Vec<(String, String)>> {
-        tilo_resource_store::Port::held(&self.0, document)
-    }
+    crate::delegate_port_methods!(0);
 }
 
 /// Opening a channel makes the person's draft from Chat's own process, so the workspace stamps
@@ -2201,23 +2166,7 @@ fn a_message_is_found_by_search_and_a_read_holds_what_it_says() {
     );
 }
 
-/// Words that say a phrase's id and arguments, so a count shows in what a chip says; a
-/// declaration's words stay the source's.
-struct EchoWords;
-
-impl tilolang_runtime::Words for EchoWords {
-    fn add(&self, _catalogues: &[(String, String)]) {}
-
-    fn add_used(&self, _catalogues: &[(String, String)]) {}
-
-    fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
-        if key.starts_with("d-") {
-            source.to_owned()
-        } else {
-            format!("{key} {args:?}")
-        }
-    }
-}
+use crate::common::EchoWords;
 
 /// Sending is an action on a channel, a thread or a direct conversation: the change a send in a
 /// channel commits names the channel's kind, and the package's surface publishes the send there,

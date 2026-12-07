@@ -22,14 +22,8 @@ use crate::window_reads::told as sent;
 
 const MAIL_APP: &str = "so.tilo.mail";
 const NOTES_APP: &str = "so.tilo.notes";
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use crate::common::DISCUSSION_PKG as DISCUSSION;
+use crate::common::NOTES_PKG as NOTES;
 
 /// The packages a window of this app loads.
 struct Apps(Vec<(&'static str, &'static str)>);

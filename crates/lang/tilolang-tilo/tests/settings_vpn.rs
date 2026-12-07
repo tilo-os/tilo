@@ -1,13 +1,6 @@
 //! Settings' VPN section: the profiles' honest transitions, their traffic and last handshake in
 //! Activity, Tor routing, and adding a profile through the device's own action.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::delegate::Invocation;
 use tilolang_runtime::{Actor, Value};
 
@@ -15,10 +8,7 @@ use crate::fixtures::invoker::{Answered as _, Sent};
 use crate::fixtures::{control_under, labelled, texts};
 use crate::settings_panes::{invoke, open_window, settings};
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// This device's VPN profiles as its network service publishes them: one connected and carrying
 /// traffic, one coming up, and one down after a failed attempt, routed over Tor.

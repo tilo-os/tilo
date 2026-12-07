@@ -448,3 +448,44 @@ pub(crate) fn text_field(app: &mut impl Driven, text: &str) -> [f64; 4] {
         })
         .map_or_else(|| panic!("no field holds {text}"), |node| node.rect)
 }
+
+/// Every accessible node of the window.
+pub(crate) fn accessible(app: &mut impl Driven) -> Vec<ui::a11y::AccessNode> {
+    let snapshot = app.harness().inspection();
+    snapshot
+        .root
+        .nodes()
+        .into_iter()
+        .filter_map(|node| node.semantics.as_ref())
+        .flat_map(ui::a11y::AccessNode::nodes)
+        .cloned()
+        .collect()
+}
+
+/// Recursively collect non-empty string values from an inspection JSON subtree.
+pub(crate) fn json_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) if !text.is_empty() => out.push(text.clone()),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| json_strings(item, out)),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "path" | "widget" | "test_id"))
+            .for_each(|(_, item)| json_strings(item, out)),
+        _ => {}
+    }
+}
+
+/// Every text the window shows, as its inspection JSON reads it, deduplicated and newline-joined.
+pub(crate) fn inspection_text(app: &mut impl Driven) -> String {
+    let json = app
+        .harness()
+        .inspection_json()
+        .expect("the window is inspected");
+    let mut out = Vec::new();
+    json_strings(
+        &serde_json::from_str(&json).expect("inspection is JSON"),
+        &mut out,
+    );
+    out.dedup();
+    out.join("\n")
+}

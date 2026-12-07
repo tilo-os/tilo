@@ -2,13 +2,6 @@
 //! desktop's shortcuts, and each ring and strip is set in every mode the pad reports, as the
 //! section's own verbs take them.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use crate::fixtures::Sent;
 use crate::fixtures::invoker::Answered as _;
 use std::cell::RefCell;
@@ -23,10 +16,7 @@ const PAD: &str = "056a:0374:Wacom Intuos Pro M Pad";
 
 use crate::fixtures::settings_host as settings;
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The reading a resource of the platform is served as, by what its id names: the pad with three
 /// buttons and one ring of three modes, the desktop's shortcut table, and the choices the settings

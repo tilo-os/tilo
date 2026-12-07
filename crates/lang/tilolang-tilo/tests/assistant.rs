@@ -14,10 +14,7 @@ use crate::fixtures::{Replica, Sent, Workspace, drawn, nodes, rows, target};
 
 const CHAT_APP: &str = "so.tilo.chat";
 const ASSISTANT_APP: &str = "so.tilo.assistant";
-const CHAT: (&str, &str) = (
-    include_str!("../../../../apps/tl/chat/app.tl"),
-    include_str!("../../../../apps/tl/chat/app.ids"),
-);
+use crate::common::CHAT_PKG as CHAT;
 const ASSISTANT: (&str, &str) = (
     include_str!("../../../../apps/tl/assistant/app.tl"),
     include_str!("../../../../apps/tl/assistant/app.ids"),
@@ -439,12 +436,7 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
 fn the_window_of_a_root_that_keeps_nothing_publishes_its_actions() {
     use tilolang_tilo::publish::{PlanRequest, Planner, Publications};
 
-    struct Refusing;
-    impl Planner for Refusing {
-        fn plan(&self, _: &PlanRequest<'_>) -> Result<tilolang_tilo::action::DynAction, String> {
-            Err("nothing runs while this test publishes".into())
-        }
-    }
+    use crate::common::NoPlanner as Refusing;
 
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     let root = ada.host.root_of(ASSISTANT_APP).expect("the app's root");

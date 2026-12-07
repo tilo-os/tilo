@@ -200,17 +200,7 @@ fn press_in_the_title(device: &Device) {
     );
 }
 
-/// Press the key `key` on `device`, as the person at its keyboard does.
-#[track_caller]
-fn press_key(device: &Device, key: &str) {
-    let answer = device.ask(&json!({"op": "key", "key": key}));
-    assert!(
-        answer.get("err").is_none(),
-        "{} presses {key}: {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::press_key;
 
 /// One version of the checklist as its history lists it: who made it (`who`), the action it was
 /// (`action`), and, once an undo took it back, the fields it had changed (`taken_back`).
@@ -275,17 +265,7 @@ fn undo(device: &Device) {
     }
 }
 
-/// A picture of `device`'s screen, kept at `path`.
-#[track_caller]
-fn snapshot(device: &Device, path: &Path) {
-    let answer = device.ask(&json!({"op": "snapshot", "path": path.display().to_string()}));
-    assert!(
-        answer.get("err").is_none(),
-        "{} takes a picture: {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::device_snapshot as snapshot;
 
 /// The pixels of the picture at `path`.
 #[track_caller]

@@ -17,43 +17,13 @@
 
 use serde_json::{Value, json};
 
-use tilo_actions::remote::RemoteActionTarget;
-
 use crate::common::people::{Device, Person};
 
 const SLIDES: &str = "so.tilo.slides";
 
-/// Install `app`, as this run built it, in the workspace this device holds and shows, as the
-/// Store installs it: its package handed to the workspace's own install action. A workspace
-/// takes the writes of the apps it runs, so a deck's slides are kept only once it runs Slides.
-fn install_in_workspace(device: &Device, app: &str) {
-    let workspace = tilo_test_env::wait_for("the workspace the laptop holds", || {
-        device.ask(&json!({"op": "state_dump"}))["state"]["held_workspaces"]
-            .as_array()
-            .and_then(|held| held.first())
-            .and_then(|held| held["workspace"].as_str().map(str::to_owned))
-    });
-    let package = crate::common::dev_apps::package(app);
-    tilo_runtime::device::install_package(&package, &mut |verb, arguments| {
-        let target = RemoteActionTarget::workspace_governance(&workspace, verb);
-        let answer = device.act_wait(&target, &arguments);
-        if answer.get("err").is_some() || answer["update"]["state"] == "failed" {
-            return Err(answer.to_string());
-        }
-        Ok(answer)
-    })
-    .unwrap_or_else(|error| panic!("the person installs {app} in the workspace: {error}"));
-}
+use crate::common::helpers::install_in_workspace;
 
-/// Whether `target` is drawn anywhere: a control a window holds open but shows nowhere (a menu's
-/// items while its menu is closed) stands nowhere, and a press aimed at it lands on nothing.
-fn drawn(target: &Value) -> bool {
-    target["rect"].as_array().is_some_and(|rect| {
-        rect.len() == 4
-            && rect[2].as_f64().is_some_and(|width| width > 0.0)
-            && rect[3].as_f64().is_some_and(|height| height > 0.0)
-    })
-}
+use crate::common::helpers::target_drawn as drawn;
 
 /// The controls `device` shows whose name is `name`.
 fn named(device: &Device, name: &str) -> Vec<Value> {
@@ -64,30 +34,9 @@ fn named(device: &Device, name: &str) -> Vec<Value> {
         .unwrap_or_else(|| panic!("{} lists its controls: {answer}", device.label))
 }
 
-/// The window of `app` as the device lists it now.
-fn window(device: &Device, app: &str) -> Option<Value> {
-    device.ask(&json!({"op": "windows"}))["answer"]["windows"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["app_id"] == app).cloned())
-}
+use crate::common::helpers::device_window as window;
 
-/// Wait until `device` draws a control whose name is `name`.
-#[track_caller]
-fn wait_drawn(device: &Device, name: &str) -> Value {
-    let deadline = tilo_test_env::hang_deadline();
-    loop {
-        if let Some(target) = named(device, name).into_iter().find(drawn) {
-            return target;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{} never drew {name:?}\n{}",
-            device.label,
-            device.diagnostic()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
+use crate::common::helpers::device_wait_drawn as wait_drawn;
 
 /// Wait until the session shows two drawn controls named `Close`: the window's chrome, and the
 /// reference's footer. The session knows the reference's by name from the moment the window told
@@ -111,19 +60,7 @@ fn wait_two_closes(device: &Device) -> Vec<Value> {
     }
 }
 
-/// Press the control named `name`, as a person's screen reader activates it: by its words,
-/// wherever the window draws it.
-#[track_caller]
-fn press(device: &Device, name: &str) {
-    wait_drawn(device, name);
-    let answer = device.ask(&json!({"op": "click_named", "name": name}));
-    assert!(
-        answer.get("err").is_none(),
-        "{} presses {name:?}: {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::device_press as press;
 
 /// A chord sent the moment after a press reaches what the press opened: the window's keys wait
 /// for it to read the press, in order, never dropped. Text pressed, then Shift+F10 within a

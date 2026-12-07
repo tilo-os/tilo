@@ -3,7 +3,9 @@
 #![allow(dead_code, reason = "each test file uses part of the fixtures")]
 
 pub mod device;
+pub mod stubs;
 pub use device::{Clipboard, DeviceEngine, Files, Started};
+pub use stubs::*;
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -1418,10 +1420,57 @@ pub trait Reads {
             other => panic!("{field} reads {other:?}"),
         }
     }
+
+    /// The single resource a direct or optional ref field holds, or `None` when empty.
+    fn of(
+        &self,
+        r: &tilolang_runtime::ResourceRef,
+        field: &str,
+    ) -> Option<tilolang_runtime::ResourceRef> {
+        match self.rt().read(r, field).unwrap() {
+            Value::Ref(r) => Some(Rc::unwrap_or_clone(r.target)),
+            Value::Opt(Some(tag)) => match *tag {
+                Value::Ref(r) => Some(Rc::unwrap_or_clone(r.target)),
+                _ => None,
+            },
+            Value::Opt(None) => None,
+            other => panic!("{field} reads {other:?}"),
+        }
+    }
+
+    /// One projected field of a record held in `field` of `r`.
+    fn nested(&self, r: &tilolang_runtime::ResourceRef, field: &str, name: &str) -> Json {
+        let held = self.rt().read(r, field).unwrap();
+        let whole = self.rt().project(&held);
+        whole
+            .get("fields")
+            .and_then(|fields| fields.get(name))
+            .cloned()
+            .unwrap_or(Json::Null)
+    }
 }
 
 impl Reads for Runtime {
     fn rt(&self) -> &Runtime {
         self
+    }
+}
+
+/// Common action-invocation helpers for app test benches that hold a `Runtime` and an `App`.
+pub trait AppBench: Reads {
+    fn app(&self) -> &App;
+
+    fn call(&self, action: &str, args: Vec<Value>) -> InvokeOutcome {
+        let id = self.app().action(action);
+        self.rt()
+            .invoke_action(&me(), (id.as_str(), args))
+            .unwrap_or_else(|error| panic!("{action}: {error:?}"))
+    }
+
+    fn done(&self, action: &str, args: Vec<Value>) -> Value {
+        match self.call(action, args) {
+            InvokeOutcome::Done(value) => value,
+            other => panic!("{action}: {other:?}"),
+        }
     }
 }

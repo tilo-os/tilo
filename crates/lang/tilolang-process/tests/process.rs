@@ -375,6 +375,69 @@ impl Window {
         let event = plus.events.keys().next().expect("the button fires").clone();
         (plus.key.clone(), event)
     }
+
+    fn fire(&mut self, key: String, event: String) {
+        self.send(&[ToApp::Fire {
+            level: Level::Root,
+            key,
+            event,
+            value: None,
+            gesture: None,
+        }]);
+    }
+
+    fn invoke_pressed(&mut self, address: tilo_actions::ActionAddress) {
+        self.send(&[ToApp::Invoke {
+            address,
+            argument: None,
+            by: patch::InvokedBy::Pressed(1),
+        }]);
+    }
+}
+
+fn sole_hosted(host: &TilolangProcess) -> &Hosted {
+    host.instances().next().expect("the instance runs")
+}
+
+fn sole_hosted_mut(host: &mut TilolangProcess) -> &mut Hosted {
+    host.instances_mut().next().expect("the instance runs")
+}
+
+fn connect_hello(
+    broker: impl PeerTransport + 'static,
+    route: &RouteSpec,
+    handle: &str,
+) -> (CollaborationManager, Vec<CollabEvent>) {
+    let mut manager = CollaborationManager::with_peer_transport(broker);
+    assert!(manager.send(CollabRequest::Hello {
+        app_id: route.app_id.clone(),
+        cluster_id: route.cluster_id,
+        record: route.document.clone(),
+        resource_type: None,
+        handle: Some(handle.to_owned()),
+    }));
+    let early = manager.poll();
+    (manager, early)
+}
+
+fn child_sent(sent: &Sent) -> Option<tilo_actions::remote::InvokeRequest> {
+    sent.borrow()
+        .iter()
+        .rev()
+        .find_map(|request| match request {
+            CollabRequest::RemoteAction {
+                message: tilo_actions::remote::RemoteActionMessage::Invoke(call),
+                ..
+            } => Some(call.clone()),
+            _ => None,
+        })
+}
+
+fn assert_succeeded(update: &tilo_actions::InvocationUpdate, context: &str) {
+    assert!(
+        matches!(update, tilo_actions::InvocationUpdate::Succeeded { .. }),
+        "{context}: {update:?}"
+    );
 }
 
 fn value_of(hosted: &Hosted) -> i64 {
@@ -464,15 +527,7 @@ fn instance_on(
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let broker = Broker::on(bus, route.clone(), &attributes.person).with_directory(directory);
     let (sent, inbox) = (broker.sent(), broker.inbox());
-    let mut manager = CollaborationManager::with_peer_transport(broker);
-    assert!(manager.send(CollabRequest::Hello {
-        app_id: route.app_id.clone(),
-        cluster_id: route.cluster_id,
-        record: route.document.clone(),
-        resource_type: None,
-        handle: Some(attributes.person.clone()),
-    }));
-    let _ = manager.poll();
+    let (manager, _) = connect_hello(broker, route, &attributes.person);
     let connection = Connection::new(manager).expect("the connection joined its route");
     // The store is the workspace's, over the connection: every command waits for the broker's
     // answer (`testing::Workspace`).
@@ -597,7 +652,7 @@ tilo_test_env::scenario! {
         let (mut host, mut window, sent, _inbox, _route) = running("ada");
         settle(&mut host, &mut window);
         assert!(window.root.is_some(), "the window shows the counter");
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         assert_eq!(value_of(hosted), 0);
         assert!(
             hosted
@@ -624,7 +679,7 @@ tilo_test_env::scenario! {
         // store as their step.
         let before = writes_sent(&sent);
         press_increment(&mut host, &mut window);
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         assert_eq!(value_of(hosted), 1, "the press reached the runtime");
         assert!(
             writes_sent(&sent) > before,
@@ -644,7 +699,7 @@ tilo_test_env::scenario! {
         let before = writes_sent(&sent);
         window.send(&[ToApp::Undo]);
         settle(&mut host, &mut window);
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         assert_eq!(value_of(hosted), 0, "undo took the press back");
         assert!(
             writes_sent(&sent) > before,
@@ -656,7 +711,7 @@ tilo_test_env::scenario! {
         window.send(&[ToApp::Redo]);
         settle(&mut host, &mut window);
         assert_eq!(
-            value_of(host.instances().next().unwrap()),
+            value_of(sole_hosted(&host)),
             1,
             "redo brought the press back"
         );
@@ -723,26 +778,19 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, _sent, _inbox, _route) = running("ada");
         settle(&mut host, &mut window);
-        let address = host
-            .instances()
-            .next()
-            .unwrap()
+        let address = sole_hosted(&host)
             .published()
             .iter()
             .find(|action| action.action_label == "Increment")
             .expect("the instance publishes the action the button runs")
             .address
             .clone();
-        window.send(&[ToApp::Invoke {
-            address,
-            argument: None,
-            by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-        }]);
+        window.invoke_pressed(address);
         let patched = window.patched;
         host.turn();
         window.take();
         assert_eq!(
-            value_of(host.instances().next().unwrap()),
+            value_of(sole_hosted(&host)),
             1,
             "the press ran"
         );
@@ -758,21 +806,21 @@ tilo_test_env::scenario! {
         let (mut host, mut window, _sent, _inbox, _route) =
             running_on("ada", APP, counter(), Rc::default(), &bus);
         settle(&mut host, &mut window);
-        assert_eq!(value_of(host.instances().next().unwrap()), 0);
+        assert_eq!(value_of(sole_hosted(&host)), 0);
 
         // Grace presses + in her window, on the same workspace: her write is the store's.
         let (mut elsewhere, mut graces, _sent, _inbox, _route) =
             running_on("grace", APP, counter(), Rc::default(), &bus);
         settle(&mut elsewhere, &mut graces);
         press_increment(&mut elsewhere, &mut graces);
-        assert_eq!(value_of(elsewhere.instances().next().unwrap()), 1);
+        assert_eq!(value_of(sole_hosted(&elsewhere)), 1);
 
         // The broker tells ada's connection which records grace's write moved, as it does when
         // another device wrote them; ada's window reads them again.
         settle(&mut host, &mut window);
 
         assert_eq!(
-            value_of(host.instances().next().unwrap()),
+            value_of(sole_hosted(&host)),
             1,
             "grace's press shows in ada's window"
         );
@@ -782,7 +830,7 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, sent, inbox, _route) = running("ada");
         settle(&mut host, &mut window);
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         let increment = hosted
             .published()
             .iter()
@@ -813,7 +861,7 @@ tilo_test_env::scenario! {
             context: None,
         });
         settle(&mut host, &mut window);
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         assert_eq!(value_of(hosted), 1, "the delivered action ran");
         assert!(
             sent.borrow().iter().any(|request| matches!(
@@ -835,21 +883,14 @@ tilo_test_env::scenario! {
 
 /// The person at `window` presses the counter's +: the instance runs the action it publishes.
 fn press_increment(host: &mut TilolangProcess, window: &mut Window) {
-    let address = host
-        .instances()
-        .next()
-        .unwrap()
+    let address = sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "Increment")
         .expect("the instance publishes the action the button runs")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(address);
     settle(host, window);
 }
 
@@ -887,7 +928,7 @@ tilo_test_env::scenario! {
     {
         let (mut process, mut window, sent, inbox, _route) = running("ada");
         settle(&mut process, &mut window);
-        let hosted = process.instances().next().unwrap();
+        let hosted = sole_hosted(&process);
         let find = |label: &str| {
             hosted
                 .published()
@@ -922,7 +963,7 @@ tilo_test_env::scenario! {
         // Grace increments through the broker, then undoes through the broker: her own step.
         deliver(&inbox, 1, &increment, "grace");
         settle(&mut process, &mut window);
-        assert_eq!(value_of(process.instances().next().unwrap()), 1);
+        assert_eq!(value_of(sole_hosted(&process)), 1);
         assert_eq!(
             last_writer(&sent).as_deref(),
             Some(writer("grace").as_str()),
@@ -930,7 +971,7 @@ tilo_test_env::scenario! {
         );
         deliver(&inbox, 2, &undo, "grace");
         settle(&mut process, &mut window);
-        let hosted = process.instances().next().unwrap();
+        let hosted = sole_hosted(&process);
         assert_eq!(value_of(hosted), 0, "grace's undo took her step back");
         match answered(&sent, 2) {
             Some(tilo_actions::InvocationUpdate::Succeeded { output, .. }) => {
@@ -944,10 +985,7 @@ tilo_test_env::scenario! {
         // housekeeping about the record. Grace counted in it and took that back, so ada has no
         // step of her own to take back, and her Undo says so. What a person's undo takes back is
         // what they did, never the record the whole workspace reads.
-        let root = process
-            .instances()
-            .next()
-            .unwrap()
+        let root = sole_hosted(&process)
             .instance()
             .host()
             .expect("the runtime")
@@ -965,10 +1003,7 @@ tilo_test_env::scenario! {
             other => panic!("ada's undo says there is nothing to take back: {other:?}"),
         }
         assert!(
-            process
-                .instances()
-                .next()
-                .unwrap()
+            sole_hosted(&process)
                 .store()
                 .contains(&root),
             "the counter stays: its making is no one's step"
@@ -979,16 +1014,13 @@ tilo_test_env::scenario! {
         deliver(&inbox, 4, &redo, "grace");
         settle(&mut process, &mut window);
         assert!(
-            process
-                .instances()
-                .next()
-                .unwrap()
+            sole_hosted(&process)
                 .store()
                 .contains(&root),
             "the counter is still there"
         );
         assert_eq!(
-            value_of(process.instances().next().unwrap()),
+            value_of(sole_hosted(&process)),
             1,
             "the count grace took back is back, and nothing of ada's went with it"
         );
@@ -1005,7 +1037,7 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, sent, inbox, _route) = running("ada");
         settle(&mut host, &mut window);
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         let find = |id: &str| {
             hosted
                 .published()
@@ -1051,7 +1083,7 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, sent, inbox, _route) = running("ada");
         settle(&mut host, &mut window);
-        let hosted = host.instances().next().unwrap();
+        let hosted = sole_hosted(&host);
         // Each view is published with the action that opens it, under the words the app calls
         // it: a view's label is the app's own word for it, as every label the app publishes is.
         let opens = |label: &str| {
@@ -1160,13 +1192,7 @@ tilo_test_env::scenario! {
         // The first instance's window presses +: its next frame comes at once, while the second
         // instance still waits for its workspace.
         let (key, event) = window.increment();
-        window.send(&[ToApp::Fire {
-            level: Level::Root,
-            key,
-            event,
-            value: None,
-            gesture: None,
-        }]);
+        window.fire(key, event);
         let started = std::time::Instant::now();
         while shown(&window) == before {
             assert!(
@@ -1403,7 +1429,7 @@ tilo_test_env::scenario! {
             [APP],
             "the instance offers its directory on its connection, under its app, once"
         );
-        let published = host.instances().next().unwrap().published().to_vec();
+        let published = sole_hosted(&host).published().to_vec();
 
         // The top level names the app's resources: what makes the instance browsable.
         let top = page(&mut host, &mut window, &directory, query());
@@ -1601,7 +1627,7 @@ fn every_shipped_package_publishes_a_surface_the_host_does_not_refuse() {
         let (app, bundle) = shipped(&dir);
         let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", &app, bundle);
         settle(&mut host, &mut window);
-        let hosted = host.instances().next().expect("the instance runs");
+        let hosted = sole_hosted(&host);
         assert!(
             hosted.refused().is_empty(),
             "{app}: the host refused its surface: {:#?}",
@@ -1680,20 +1706,12 @@ struct Typed {
 
 /// How many records the instance's publication has looked at so far.
 fn visited(host: &TilolangProcess) -> u64 {
-    host.instances()
-        .next()
-        .expect("the app runs")
-        .instance()
-        .visited_documents()
+    sole_hosted(&host).instance().visited_documents()
 }
 
 /// How many times the instance's publication has read every document in full so far.
 fn swept(host: &TilolangProcess) -> u64 {
-    host.instances()
-        .next()
-        .expect("the app runs")
-        .instance()
-        .sweeps()
+    sole_hosted(&host).instance().sweeps()
 }
 
 /// The resource labels of the surface the broker holds once it applied every delta the
@@ -1774,13 +1792,7 @@ fn press_new_note(window: &mut Window) {
         .next()
         .expect("the button fires")
         .clone();
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key: button.key,
-        event,
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(button.key, event);
 }
 
 /// A notebook of `held` notes, an instance of `notes`, the first of them open in the window as
@@ -1796,10 +1808,7 @@ fn typing(notes: &Bundle, held: usize, field: &str, typed: &str) -> Typed {
     press_new_note(&mut window);
     settle(&mut host, &mut window);
     // An agent adds the rest, which moves nobody's view.
-    let new_note = host
-        .instances()
-        .next()
-        .unwrap()
+    let new_note = sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "New note")
@@ -1865,10 +1874,7 @@ fn typing(notes: &Bundle, held: usize, field: &str, typed: &str) -> Typed {
     let edits_taken = window.acked.get(&input).copied().unwrap_or(0);
     // What the keys read: the search below reads the notes to find the words it typed.
     let listed = notebook_listed(&sent).saturating_sub(listed_before);
-    let labels = host
-        .instances()
-        .next()
-        .unwrap()
+    let labels = sole_hosted(&host)
         .published()
         .iter()
         .map(|action| action.resource_label.clone())
@@ -2058,7 +2064,7 @@ fn keys_cost_what_they_show(typed: &Typed, keys: usize, held: usize) {
 
 /// The title of the note `target` names, as the instance's runtime reads it.
 fn title_of(host: &TilolangProcess, target: &patch::ResourceRef) -> String {
-    let instance = host.instances().next().unwrap().instance();
+    let instance = sole_hosted(&host).instance();
     let resource = tilolang_tilo::instance::wire::runtime_resource(target).unwrap();
     match instance
         .host()
@@ -2330,9 +2336,7 @@ fn deliver_as(
 
 /// The `label` action the instance running in `host` publishes.
 fn published_as(host: &TilolangProcess, label: &str) -> tilo_actions::ActionAddress {
-    host.instances()
-        .next()
-        .expect("the instance runs")
+    sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == label)
@@ -2351,9 +2355,7 @@ tilo_test_env::scenario! {
         settle_with_no_view(&mut host);
         // An instance that shows nothing has no window to bring forward: it offers no such verb.
         assert!(
-            host.instances()
-                .next()
-                .expect("the instance runs")
+            sole_hosted(&host)
                 .published()
                 .iter()
                 .all(|action| action.action_label != "Show this window"),
@@ -2366,10 +2368,7 @@ tilo_test_env::scenario! {
         deliver_as(&inbox, 1, invocation, &new_task, actor, context);
         settle_with_no_view(&mut host);
         let answer = answered(&sent, 1).expect("the broker hears how the step ended");
-        assert!(
-            matches!(answer, tilo_actions::InvocationUpdate::Succeeded { .. }),
-            "the agent's step ran: {answer:?}"
-        );
+        assert_succeeded(&answer, "the agent's step ran");
         // What it wrote reached the workspace, and says whose step it is: the agent that
         // invoked it, and the invocation the broker admitted.
         let written = workspace.written();
@@ -2398,15 +2397,9 @@ tilo_test_env::scenario! {
             deliver_as(&inbox, id, tilo_actions::InvocationId::new(), &new_task, actor, context);
             settle_with_no_view(&mut host);
             let answer = answered(&sent, id).expect("the broker hears how the step ended");
-            assert!(
-                matches!(answer, tilo_actions::InvocationUpdate::Succeeded { .. }),
-                "the agent's step ran: {answer:?}"
-            );
+            assert_succeeded(&answer, "the agent's step ran");
         }
-        let renamed: std::collections::BTreeSet<String> = host
-            .instances()
-            .next()
-            .expect("the instance runs")
+        let renamed: std::collections::BTreeSet<String> = sole_hosted(&host)
             .published()
             .iter()
             .filter(|action| action.address.action == "retitle")
@@ -2525,10 +2518,7 @@ tilo_test_env::scenario! {
             "a resource's `open` is bound to the resource it opens"
         );
         // The root the window opens holds the pane the call chose: a read of the root says so.
-        let read = host
-            .instances()
-            .next()
-            .expect("the instance runs")
+        let read = sole_hosted(&host)
             .published()
             .iter()
             .find(|action| {
@@ -2656,9 +2646,7 @@ fn a_mails_message_is_found_by_a_word_of_its_body_through_the_system_index() {
 
     // A live Mail instance, its room filled by the package's own scenario, runs its frames.
     let (mut host, mut window, sent, _inbox, _route) = running_app("ada", MAIL, mail());
-    host.instances_mut()
-        .next()
-        .expect("the instance runs")
+    sole_hosted_mut(&mut host)
         .stage("a busy inbox")
         .unwrap_or_else(|why| panic!("{why}"));
     settle(&mut host, &mut window);
@@ -2675,7 +2663,7 @@ fn a_mails_message_is_found_by_a_word_of_its_body_through_the_system_index() {
     // What the daemon reads of the app's store, as the session's one index keeps it.
     let index = std::sync::Arc::new(AppContentIndex::in_memory());
     {
-        let running = host.instances_mut().next().expect("the instance runs");
+        let running = sole_hosted_mut(&mut host);
         let instance_host = running.instance().host().expect("the instance's store");
         published_index(&index, &instance_host);
     }
@@ -2763,9 +2751,7 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", CLOCKED, clocked());
         assert!(host.set_formats(with_clock(tilo_formats::TimeStyle::H12)));
-        host.instances_mut()
-            .next()
-            .expect("the instance runs")
+        sole_hosted_mut(&mut host)
             .stage("fetched")
             .unwrap_or_else(|why| panic!("{why}"));
         settle(&mut host, &mut window);
@@ -2777,9 +2763,7 @@ tilo_test_env::scenario! {
 
         let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", CLOCKED, clocked());
         assert!(host.set_formats(with_clock(tilo_formats::TimeStyle::H24)));
-        host.instances_mut()
-            .next()
-            .expect("the instance runs")
+        sole_hosted_mut(&mut host)
             .stage("fetched")
             .unwrap_or_else(|why| panic!("{why}"));
         settle(&mut host, &mut window);
@@ -2794,9 +2778,7 @@ tilo_test_env::scenario! {
     {
         let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", CLOCKED, clocked());
         assert!(host.set_formats(with_clock(tilo_formats::TimeStyle::H24)));
-        host.instances_mut()
-            .next()
-            .expect("the instance runs")
+        sole_hosted_mut(&mut host)
             .stage("fetched")
             .unwrap_or_else(|why| panic!("{why}"));
         settle(&mut host, &mut window);
@@ -2825,9 +2807,7 @@ tilo_test_env::scenario! {
     // with them: the session says so on the host's api, and the instance writes the day again.
     {
         let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", WEEKS, weeks());
-        host.instances_mut()
-            .next()
-            .expect("the instance runs")
+        sole_hosted_mut(&mut host)
             .stage("this week")
             .unwrap_or_else(|why| panic!("{why}"));
         settle(&mut host, &mut window);
@@ -3279,7 +3259,7 @@ fn notes_made(host: &TilolangProcess) -> Vec<(String, String)> {
             other => panic!("a note's {field} reads as {other:?}"),
         }
     }
-    let hosted = host.instances().next().expect("the window's instance runs");
+    let hosted = sole_hosted(&host);
     let live = hosted.instance().host().expect("the instance's host");
     let root = live.root_of(NOTES).unwrap();
     let notes = match live.runtime().read(&root, "notes").unwrap() {
@@ -3375,18 +3355,13 @@ fn a_window_opened_with_a_markdown_file_imports_it_into_notes() {
 fn a_window_opened_with_a_tube_link_shows_the_video_it_names() {
     let (_, tube) = shipped(&shipped_dir().join("tube"));
     let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", "so.tilo.tube", tube);
-    host.instances_mut()
-        .next()
-        .expect("the instance runs")
+    sole_hosted_mut(&mut host)
         .stage("a subscriptions feed")
         .unwrap_or_else(|why| panic!("{why}"));
     settle(&mut host, &mut window);
     // The root offers the system's `open-link`, which is what a shell delivers a link through
     // when it hands one to the app rather than to a window.
-    let open_link = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let open_link = sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.address.action == "open-link")
@@ -3395,21 +3370,14 @@ fn a_window_opened_with_a_tube_link_shows_the_video_it_names() {
         open_link.address.resource, "tl:so.tilo.tube:root-thwdswkk",
         "the action a shell delivers a link through is on the root"
     );
-    host.instances_mut()
-        .next()
-        .expect("the instance runs")
-        .open_link("tube:watch?v=v-phone".into());
+    sole_hosted_mut(&mut host).open_link("tube:watch?v=v-phone".into());
     settle(&mut host, &mut window);
     let shown = window
         .detail_target
         .clone()
         .expect("the window shows the video the link names");
     let at = tilolang_tilo::instance::wire::runtime_resource(&shown).expect("a resource");
-    let instance = host
-        .instances()
-        .next()
-        .expect("the instance runs")
-        .instance();
+    let instance = sole_hosted(&host).instance();
     let live = instance.host().expect("the instance's host");
     match live
         .runtime()
@@ -3530,11 +3498,7 @@ fn a_window_of_video_opened_with_a_clip_makes_and_shows_its_clip() {
     for _ in 0..8 {
         answer_waiting_calls(&mut host, &mut window, &sent, &inbox, &mut answered);
     }
-    let instance = host
-        .instances()
-        .next()
-        .expect("the window's instance runs")
-        .instance();
+    let instance = sole_hosted(&host).instance();
     let live = instance.host().expect("the instance's host");
     let root = live.root_of("so.tilo.video").expect("the library");
     let clips = match live.runtime().read(&root, "clips").unwrap() {
@@ -3746,7 +3710,7 @@ fn opening_with(stub: &ToolsStub, bytes: &[u8], name: &str) -> (TilolangProcess,
 
 /// What the opener's panel says after its action ran.
 fn opener_said(host: &TilolangProcess) -> String {
-    let instance = host.instances().next().expect("the window's instance runs");
+    let instance = sole_hosted(&host);
     let live = instance.instance().host().expect("the instance's host");
     let root = live.root_of(OPENER).expect("the opener's root");
     match live.runtime().read(&root, "said").unwrap() {
@@ -3833,7 +3797,7 @@ fn an_open_the_session_refuses_says_why() {
 
 /// The note `target` names stands under, as the instance's runtime reads it.
 fn parent_of(host: &TilolangProcess, target: &patch::ResourceRef) -> Option<String> {
-    let instance = host.instances().next().unwrap().instance();
+    let instance = sole_hosted(&host).instance();
     let resource = tilolang_tilo::instance::wire::runtime_resource(target).unwrap();
     match instance
         .host()
@@ -3865,21 +3829,14 @@ fn a_note_an_action_made_opens_where_the_window_shows_it() {
         .clone()
         .expect("the first note shows beside the tree");
     // The action the window's bar and palette offer: a note under the note the window shows.
-    let address = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let address = sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "New sub-note")
         .expect("New sub-note is published")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(address);
     settle(&mut host, &mut window);
     let made = window
         .in_place
@@ -3898,7 +3855,7 @@ fn a_note_an_action_made_opens_where_the_window_shows_it() {
 
 /// The tags the note `note` carries, as the runtime reads them.
 fn tags_of(host: &TilolangProcess, note: &patch::ResourceRef) -> Vec<String> {
-    let notes = host.instances().next().unwrap().instance();
+    let notes = sole_hosted(&host).instance();
     let live = notes.host().expect("the runtime");
     let resource = tilolang_tilo::instance::wire::runtime_resource(note).unwrap();
     match live
@@ -3926,21 +3883,14 @@ fn a_form_asking_for_a_required_text_takes_it_before_it_answers() {
         .in_place
         .clone()
         .expect("the press showed the note beside the list");
-    let address = host
-        .instances()
-        .next()
-        .expect("the runs")
+    let address = sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "Tag…")
         .expect("Tag… is published")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(address);
     settle(&mut host, &mut window);
     let form = window.form.as_ref().expect("the action asks for a tag");
     assert!(
@@ -4064,7 +4014,7 @@ fn a_german_person_in_an_english_only_hosted_app_sees_english_and_parses_german_
         );
         settle(&mut host, &mut german_window);
         {
-            let hosted = host.instances().next().expect("probe runs");
+            let hosted = sole_hosted(&host);
             let live = hosted.instance().host().expect("runtime");
             let entry = live.root_of(PROBE_APP).expect("root");
             let grace = Actor::Member(MemberId::person("grace"));
@@ -4113,7 +4063,7 @@ fn a_hosted_window_advances_words_revision_and_republishes_translated_labels() {
         running_app("ada", NOTES, notes());
     settle(&mut notes_host, &mut notes_window);
     let rev_en = {
-        let hosted = notes_host.instances().next().expect("notes runs");
+        let hosted = sole_hosted(&notes_host);
         assert!(
             hosted
                 .published()
@@ -4130,15 +4080,11 @@ fn a_hosted_window_advances_words_revision_and_republishes_translated_labels() {
             .revision()
     };
     assert!(
-        notes_host
-            .instances_mut()
-            .next()
-            .expect("notes runs")
-            .speak("de-DE"),
+        sole_hosted_mut(&mut notes_host).speak("de-DE"),
         "notes ships German, so speaking de-DE switches its language"
     );
     settle(&mut notes_host, &mut notes_window);
-    let hosted = notes_host.instances().next().expect("notes runs");
+    let hosted = sole_hosted(&notes_host);
     let rev_de = hosted
         .instance()
         .host()
@@ -4372,13 +4318,7 @@ fn a_platform_packages_reading_reaches_the_app_and_its_verb_goes_to_the_session(
 
     // The press is the device's verb, asked of the session.
     let (key, event) = button_labelled(&window, "Mute");
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key,
-        event,
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(key, event);
     settle(&mut host, &mut window);
     tilo_test_env::wait_until("the mute reached the session", || {
         published.invoked() == [("sound".to_owned(), "toggle-muted".to_owned())]
@@ -4440,13 +4380,7 @@ fn the_workspaces_activity_reaches_the_app_that_reads_it() {
     );
 
     let (key, event) = button_labelled(&window, "Seen");
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key,
-        event,
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(key, event);
     settle(&mut host, &mut window);
     tilo_test_env::wait_until("marking it seen reached the session", || {
         published
@@ -4485,13 +4419,7 @@ fn the_activity_app_marks_what_it_showed_as_seen() {
     );
 
     let (key, event) = button_labelled(&window, "Mark as viewed");
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key,
-        event,
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(key, event);
     settle(&mut host, &mut window);
     tilo_test_env::wait_until("the briefs' changes are marked seen", || {
         published
@@ -4598,12 +4526,7 @@ fn a_listing_no_service_publishes_reads_unreadable_in_the_view_and_opens() {
         "the view says why: {rendered}"
     );
     assert!(
-        host.instances()
-            .next()
-            .expect("the app runs")
-            .instance()
-            .open_failed()
-            .is_none(),
+        sole_hosted(&host).instance().open_failed().is_none(),
         "an unreadable listing is no app that failed to open"
     );
 }
@@ -4632,12 +4555,7 @@ fn a_listings_first_reading_held_back_shows_no_unreadable_row() {
         "a reading still on its way is no failure: {held}"
     );
     assert!(
-        host.instances()
-            .next()
-            .expect("the app runs")
-            .instance()
-            .open_failed()
-            .is_none(),
+        sole_hosted(&host).instance().open_failed().is_none(),
         "the window opened while its listing was pending"
     );
     published.publish("tilo.invocations", &invocation("Tidy the inbox"));

@@ -25,9 +25,7 @@ fn read(
 
 /// The address the running app publishes `action` at.
 fn published(host: &TilolangProcess, action: &str) -> tilo_actions::ActionAddress {
-    host.instances()
-        .next()
-        .expect("the app runs")
+    super::sole_hosted(&host)
         .published()
         .iter()
         .find(|published| published.address.action == action)

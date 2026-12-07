@@ -94,9 +94,7 @@ const MISSING: &str = r#"{
   "pending": [], "problem": null
 }"#;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn reading() -> ResourceRef {
     ResourceRef::parse_id("containers", "so.tilo.device#Containers").expect("a resource id")
@@ -382,27 +380,7 @@ impl Installed {
     }
 }
 
-/// The toolkit's words, as a host resolves them: the catalogues a package carries and the one
-/// installed for the person's language.
-struct Toolkit;
-
-impl tilolang_runtime::Words for Toolkit {
-    fn add(&self, catalogues: &[(String, String)]) {
-        tilo_app_window::i18n::add_catalogues(catalogues);
-    }
-
-    fn add_used(&self, catalogues: &[(String, String)]) {
-        tilo_app_window::i18n::add_shared_catalogues(catalogues);
-    }
-
-    fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
-        tilo_app_window::i18n::word(key, args, source)
-    }
-
-    fn revision(&self) -> u64 {
-        tilo_app_window::i18n::revision()
-    }
-}
+use crate::common::ToolkitWords as Toolkit;
 
 fn has(view: &ViewInstance, wanted: &str) -> bool {
     shown(view).iter().any(|text| text == wanted)

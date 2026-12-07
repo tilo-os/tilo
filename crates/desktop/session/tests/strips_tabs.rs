@@ -51,40 +51,7 @@ fn session() -> (Session, Vec<String>) {
     (session, notes)
 }
 
-/// Place `resource` on the workspace in front, in a strip of its own: the place's id and the
-/// strip's.
-///
-/// The place names only its resource, not a workspace, a row, a strip or a place id: the session
-/// mints those against the surface in front. A device's ids reach past what a JSON number holds (a
-/// person's own key salts them), so they travel as the shell's own, never through the call
-/// (`place_here` in `shell_screen` places the same way, and the layout's own `place` reads
-/// them from the surface when the call names none).
-fn place(session: &mut Session, resource: &str) -> (u64, u64) {
-    let before: Vec<String> = crate::common::places(session)
-        .into_iter()
-        .map(|place| place.key)
-        .collect();
-    let arguments: Map<String, Value> = json!({
-        "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 480,
-        "height": 360,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    let made = crate::common::wait_for(session, "the place is in the record", |session| {
-        crate::common::places(session)
-            .into_iter()
-            .find(|place| !before.contains(&place.key))
-    });
-    let id = crate::common::number(&made.key);
-    (id, crate::common::number(&made.strip))
-}
+use crate::common::helpers::place_resource as place;
 
 /// The strip the place `place` stands in, by the record's ids.
 fn strip_of(session: &Session, place: u64) -> Option<u64> {
@@ -119,24 +86,7 @@ fn shown_as(session: &Session, title: &str) -> String {
         )
 }
 
-/// What the tab of the place under `title` says on its pill: the place's own title, without the
-/// app's name joined after it.
-fn tab_of(session: &Session, title: &str) -> String {
-    crate::common::layout(session)
-        .places
-        .into_iter()
-        .find(|place| place.title == title)
-        .map_or_else(
-            || panic!("the shell holds a place for {title}"),
-            |place| {
-                if place.title.is_empty() {
-                    place.name
-                } else {
-                    place.title
-                }
-            },
-        )
-}
+use crate::common::helpers::tab_of_title as tab_of;
 
 /// Tab the place `place` into the strip `strip`, as letting its window's bar go over that
 /// window's bar does: the layout's published `move` with the strip it becomes a tab of.

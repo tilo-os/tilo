@@ -193,20 +193,7 @@ fn number(key: &str) -> u64 {
     key.parse().expect("an id reads as its number")
 }
 
-/// Where the window `tab` floats, as the shell's record keeps it; `None` when it stands in its
-/// strip.
-fn float_of(session: &Session, tab: u64) -> Option<tilo_desktop_model::FloatPlace> {
-    session.handle().read(|tree| {
-        tree.workspaces.iter().find_map(|workspace| {
-            let group = workspace
-                .strips
-                .iter()
-                .flat_map(|strip| &strip.window_groups)
-                .find(|group| group.tabs.iter().any(|shown| shown.id == tab))?;
-            workspace.layout.float_of(group.id)
-        })
-    })
-}
+use crate::common::helpers::float_of;
 
 /// The row of the workspace in front, as the canvas place action names it.
 fn front_row(session: &Session) -> u64 {

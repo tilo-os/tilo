@@ -484,18 +484,7 @@ impl PublishedSource for Platform {
     }
 }
 
-/// One window's end of a followed resource: each reading once.
-struct Followed(Arc<Mutex<Option<String>>>);
-
-impl Reading for Followed {
-    fn latest(&self) -> Option<Seen> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .map(Seen::Reading)
-    }
-}
+use super::FollowedReading as Followed;
 
 /// The account's health in the words the accounts reading names it by.
 fn health_word(health: &str) -> &str {

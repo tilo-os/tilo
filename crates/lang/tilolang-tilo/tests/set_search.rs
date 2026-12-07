@@ -31,9 +31,7 @@ action make(n: Note) {
 }
 "#;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 #[test]
 fn the_members_of_a_text_set_are_found_with_the_resource() {

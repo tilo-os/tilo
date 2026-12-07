@@ -55,11 +55,7 @@ fn session_with_store(install: impl FnOnce(&std::path::Path)) -> (Session, std::
     (session, store)
 }
 
-/// Run frames until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, "the shell's answer", done);
-}
+use crate::common::helpers::until_ok as until;
 
 /// Choose the style `style` (`so.tilo.shell:frames`) the way the bar's switch does: the shell's
 /// `show_style` action, which every row of its menu runs.

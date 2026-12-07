@@ -60,24 +60,7 @@ fn session(count: usize) -> Session {
     )
 }
 
-/// The monitors attached now, as Settings sees them, and the set they make.
-fn attached(session: &mut Session) -> (Vec<String>, DisplaySet) {
-    let snapshot = session
-        .compositor()
-        .display_snapshot()
-        .cloned()
-        .expect("the displays are published");
-    let descriptors: Vec<_> = snapshot
-        .outputs
-        .iter()
-        .map(|output| output.descriptor.clone())
-        .collect();
-    let connectors = descriptors
-        .iter()
-        .map(|descriptor| descriptor.connector.clone())
-        .collect();
-    (connectors, DisplaySet::of_descriptors(&descriptors))
-}
+use crate::common::helpers::attached;
 
 /// Whether the display `connector` is on.
 fn lit(session: &mut Session, connector: &str) -> bool {
@@ -103,16 +86,7 @@ fn scale(session: &mut Session, connector: &str) -> Option<f64> {
         })
 }
 
-/// Let the session run until `done` holds.
-/// Counting steps would not do: the display tool answers on its own socket and thread, and a loaded
-/// machine can take many steps' worth of time to get to it.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
-    let at = std::panic::Location::caller();
-    crate::common::wait_for(session, format!("the condition at {at}"), |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ok as until;
 
 /// What the question about a display change says now, as the session publishes it to the shell.
 #[derive(Debug)]
@@ -152,13 +126,7 @@ fn tap(session: &mut Session, keycode: u32) {
     }
 }
 
-/// A frame of `output` , once the session has drawn what it has.
-fn shot(session: &mut Session, output: &str) -> Screenshot {
-    session
-        .compositor()
-        .screenshot(output)
-        .unwrap_or_else(|error| panic!("a frame of {output}: {error}"))
-}
+use crate::common::helpers::shot_of as shot;
 
 fn pixel(frame: &Screenshot, x: i32, y: i32) -> [u8; 4] {
     let x = u32::try_from(x).expect("on the display");

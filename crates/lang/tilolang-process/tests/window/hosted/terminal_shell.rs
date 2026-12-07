@@ -79,18 +79,7 @@ struct Preferences {
     fresh: Arc<Mutex<Option<String>>>,
 }
 
-/// What a window follows of one app's preferences: each new reading once.
-struct Followed(Arc<Mutex<Option<String>>>);
-
-impl tilolang_tilo::platform_apps::Reading for Followed {
-    fn latest(&self) -> Option<tilolang_tilo::platform_apps::Seen> {
-        self.0
-            .lock()
-            .unwrap()
-            .take()
-            .map(tilolang_tilo::platform_apps::Seen::Reading)
-    }
-}
+use super::FollowedReading as Followed;
 
 const NOTHING_READ: &str = "nothing reads the platform's resources here";
 

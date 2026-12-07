@@ -574,20 +574,7 @@ fn agents_tab<T>(session: &mut Session, mut done: impl FnMut(&Session) -> Option
     wait_for(session, "the workspace's agents", |session| done(session))
 }
 
-/// Press `effect` on the sheet publishing it, as the person would.
-#[track_caller]
-fn press(session: &mut Session, effect: &str, args: Value) {
-    let Value::Object(args) = args else {
-        panic!("not an object: {args}");
-    };
-    let sheet = wait_for(
-        session,
-        format!("the sheet publishing {effect}"),
-        |session| crate::common::publisher(session, effect),
-    );
-    session.invoke(&sheet, effect, &args).expect("press");
-    session.step(Duration::from_millis(1)).expect("step");
-}
+use crate::common::helpers::press_sheet as press;
 
 /// Ask for a state on the control protocol and read the refusal: it names the protocol as served to
 /// a program inside an app this session started, and to nothing else.

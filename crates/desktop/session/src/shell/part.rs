@@ -32,11 +32,11 @@ use tilolang_tilo::background::Waker;
 use tilolang_tilo::host::{Host, RootView};
 use tilolang_tilo::instance::{Config, Instance, Mode};
 use tilolang_tilo::origin::{Origin, OriginCx, Polled};
-use tilolang_tilo::platform::platform_packages;
-use tilolang_tilo::resources::{ResourceStore, Watch};
+use tilolang_tilo::resources::ResourceStore;
 use tilolang_tilo::runtime::Delivery;
 use tilolang_tilo::tilolang::Compiled;
 
+use super::surface_host::{EXCHANGES, TilolangSurfaceHost, load_platform_packages, outputs_bounds};
 use crate::platform::session_platform::{Loads, OnSession};
 use crate::platform::surfaces::{Placement, WidgetSurface};
 
@@ -152,10 +152,6 @@ pub fn installed_shell() -> Result<Option<Vec<Compiled>>, String> {
         .map_err(|error| format!("{SHELL_APP}: {error}"))?;
     tilolang_tilo::shell::installed(&bundle).map(Some)
 }
-
-/// How often the instance and its window may answer each other in one frame before the frame
-/// is drawn as it is: a press, the action it ran, the change it committed, the effect settled.
-const EXCHANGES: usize = 8;
 
 /// How long the turn answering a press may take before it says where it went: past it, the
 /// person sees the press wait.
@@ -673,26 +669,9 @@ impl Loads for ShellPlatform {
         // The device's and Settings' packages first: the shell's views read their resources
         // (`device.sound`) from the readings the session publishes, and pressing their actions
         // asks the session, as a place's composed view does.
-        match platform_packages() {
-            Ok(packages) => {
-                for meta in packages {
-                    // The session's package is loaded below, from the copy the shell was built
-                    // against, which is the only description whose action ids its code calls.
-                    if meta.app == SESSION_APP {
-                        continue;
-                    }
-                    let app = meta.app.clone();
-                    if let Err(error) = host.runtime().load_foreign(meta) {
-                        tracing::error!(%app, %error, "a platform package did not load");
-                        // A view that names this package's resources while it is missing draws
-                        // a failed state: it says which package failed and why, never a blank
-                        // card with no reason.
-                        host.runtime().app_failed(&app, error.to_string());
-                    }
-                }
-            }
-            Err(why) => tracing::error!(why, "the platform's packages do not read"),
-        }
+        // The session's package is loaded below, from the copy the shell was built against,
+        // which is the only description whose action ids its code calls.
+        load_platform_packages(host, &[SESSION_APP], true);
         // Other apps' packages come as places show their resources ([`SessionOrigin`]): their
         // records are the ones their apps keep, read through the session
         // ([`SessionLink::follow_places`]), and what their views change goes to those records'
@@ -796,21 +775,13 @@ pub struct ShellWork {
 
 /// One part of a tilolang shell on the desktop. See the module docs.
 pub struct ShellPart {
-    widgets: WidgetSurface,
-    instance: Instance,
-    /// What moved in the shell's store since the part last drew it: a write of another part
-    /// (every display draws the same store, so a change any part writes is the whole shell's),
-    /// or of a connection the session admits (a REPL, an agent).
-    moved: Watch,
+    host: TilolangSurfaceHost,
     origin: Rc<RefCell<SessionOrigin>>,
     /// Whether the shell's own records are kept in the person's workspace, so a change of them is
     /// handed to the session to run there ([`ShellIdentity::kept_elsewhere`]).
     kept_elsewhere: bool,
     /// Input reached the part since its last turn.
     input: bool,
-    /// The person's press that input was, as the compositor serialed it: what the next turn
-    /// answers, so what its views ask runs as that press ([`SessionLink::ask`]).
-    press: Option<u32>,
     /// The last turn changed something: the next looks again, for what that started.
     again: bool,
     work: ShellWork,
@@ -1077,13 +1048,10 @@ impl ShellPart {
             .with_root_role(root_role);
         widgets.install_wells(wells.clone());
         let mut part = Self {
-            widgets,
-            instance,
-            moved: store.watch(),
+            host: TilolangSurfaceHost::new(instance, widgets, store.watch()),
             origin,
             kept_elsewhere,
             input: false,
-            press: None,
             again: true,
             work: ShellWork::default(),
             refusals: Vec::new(),
@@ -1115,7 +1083,7 @@ impl ShellPart {
         }
         part.turn();
         // The runtime is up after the first turn, when the host is made.
-        if let Some(host) = part.instance.host() {
+        if let Some(host) = part.host.instance.host() {
             // The shell's record is kept in the person's own workspace, never the one whose
             // people its bar shows: who is in the workspace in front comes to it as the
             // session's reading of that workspace's members.
@@ -1123,7 +1091,7 @@ impl ShellPart {
         }
         // What a composed view opens is a place on the canvas, never a level of the shell's own
         // window.
-        part.instance.place_opens(true);
+        part.host.instance.place_opens(true);
         part
     }
 
@@ -1140,23 +1108,23 @@ impl ShellPart {
     /// The session runs it once the shell's record answered: a root made before its reading came
     /// would be one the person's workspace may hold already.
     pub(super) fn seed(&mut self) -> Result<usize, String> {
-        let Some(host) = self.instance.host() else {
+        let Some(host) = self.host.instance.host() else {
             return Ok(0);
         };
-        let made = tilolang_tilo::shell::make_roots(self.instance.app(), &host)
+        let made = tilolang_tilo::shell::make_roots(self.host.instance.app(), &host)
             .map_err(|error| format!("the shell's roots: {error}"))?;
         if made == 0 {
             return Ok(0);
         }
         // The roots' making first, then the seed that runs once they are had.
         for _ in 0..3 {
-            self.instance.sync();
+            self.host.instance.sync();
             if !self.commit() {
                 break;
             }
         }
         // What the seed wrote is drawn: the part starts from it, not from a move.
-        let _ = self.moved.take();
+        let _ = self.host.moved.take();
         Ok(made)
     }
 
@@ -1174,20 +1142,20 @@ impl ShellPart {
             // Nothing of the part stands there: the smallest placement keeps its layout cheap,
             // and `hidden` hands the compositor no layer and takes no pointer, so not a row of
             // it lies over the window.
-            self.widgets.set_placement(Placement {
+            self.host.widgets.set_placement(Placement {
                 origin: (x, y),
                 size: (width.max(1), 1),
                 scale,
             });
-            self.widgets.relayout();
+            self.host.widgets.relayout();
             return;
         }
-        self.widgets.set_placement(Placement {
+        self.host.widgets.set_placement(Placement {
             origin: (x, y),
             size: (width.max(1), output_height.max(1)),
             scale,
         });
-        self.widgets.relayout();
+        self.host.widgets.relayout();
     }
 
     /// Follow whether the part stands over the whole outputs: while a menu it opened is up,
@@ -1196,7 +1164,7 @@ impl ShellPart {
     fn follow_cover(&mut self) {
         // Only an open menu counts, never the closed one a place's frame carries: that would stand
         // the part over every window, so no press or key would reach one.
-        let menu = (self.widgets.host_mut().root_widget().modal_capture()).is_some();
+        let menu = (self.host.widgets.host_mut().root_widget().modal_capture()).is_some();
         let surface = {
             let origin = self.origin.borrow();
             let shown = !matches!(origin.link.surface().as_str(), "" | "none");
@@ -1251,14 +1219,14 @@ impl ShellPart {
     /// Where the control assistive technology names `name` stands, in the desktop's logical
     /// layout `(x, y, width, height)`: what a test or a tool presses it by.
     pub fn control_bounds(&mut self, name: &str) -> Option<(f64, f64, f64, f64)> {
-        self.widgets.control_bounds(name)
+        self.host.widgets.control_bounds(name)
     }
 
     /// Where the bar of the window frame named `name` stands, in the desktop's logical layout
     /// `(x, y, width, height)`: what a gesture carrying the strip under that window aims at,
     /// read from the tree the frame laid out, never the accessibility tree.
     pub fn bar_bounds(&mut self, name: &str) -> Option<(f64, f64, f64, f64)> {
-        self.widgets.bar_bounds(name)
+        self.host.widgets.bar_bounds(name)
     }
 
     /// The middle of this part's own place, when it takes the pointer there: where a strip carried
@@ -1280,14 +1248,16 @@ impl ShellPart {
     /// Where every control assistive technology names `name` stands: a menu item repeats the
     /// name of the row it moves a place to, which a chip of that row elsewhere says too.
     pub fn control_bounds_all(&mut self, name: &str) -> Vec<(f64, f64, f64, f64)> {
-        let (ox, oy) = self.widgets.placement().origin;
+        let (ox, oy) = self.host.widgets.placement().origin;
         let ids: std::collections::HashSet<_> = self
+            .host
             .widgets
             .host_mut()
             .a11y_nodes_named(name)
             .into_iter()
             .collect();
-        self.widgets
+        self.host
+            .widgets
             .host_mut()
             .a11y_nodes()
             .into_iter()
@@ -1308,13 +1278,14 @@ impl ShellPart {
     /// frame whose layout failed and was skipped, or a part that did not settle and was drawn
     /// as it last stood.
     pub fn take_layout_report(&mut self) -> Option<String> {
-        self.widgets.host_mut().take_skip_report()
+        self.host.widgets.host_mut().take_skip_report()
     }
 
     /// Whether anything the shell lays out for assistive technology says `text`: a node's
     /// name, description or value holds it. What a test reads a composed view's content by.
     pub fn says(&mut self, text: &str) -> bool {
-        self.widgets
+        self.host
+            .widgets
             .host_mut()
             .a11y_nodes()
             .into_iter()
@@ -1341,8 +1312,8 @@ impl ShellPart {
     /// and the screen — so a test asks what the person sees, never where the layout put a row
     /// that the view cuts off. `None` where the node says `text` but is drawn nowhere.
     pub fn drawn_text_bounds(&mut self, text: &str) -> Option<(f64, f64, f64, f64)> {
-        let (ox, oy) = self.widgets.placement().origin;
-        let root = self.widgets.host_mut().root_widget_mut();
+        let (ox, oy) = self.host.widgets.placement().origin;
+        let root = self.host.widgets.host_mut().root_widget_mut();
         let found = drawn_text(root, text)?;
         let rect = match found.clip {
             Some(cut) => found.rect.intersect(cut),
@@ -1363,8 +1334,9 @@ impl ShellPart {
     /// carries — a strip's name, which the bar's pill and nothing on the shell says — is read by all
     /// of them, so what a test asks of a name is what the whole shell says of it.
     pub fn text_bounds_all(&mut self, text: &str) -> Vec<(f64, f64, f64, f64)> {
-        let (ox, oy) = self.widgets.placement().origin;
-        self.widgets
+        let (ox, oy) = self.host.widgets.placement().origin;
+        self.host
+            .widgets
             .host_mut()
             .a11y_nodes()
             .into_iter()
@@ -1411,7 +1383,7 @@ impl ShellPart {
     /// change of mode (dark mode in the quick settings, a theme chosen in Settings) redraws
     /// the bar and every surface over the shell in it.
     pub fn set_theme(&mut self, theme: tilo_ui_base::Theme) {
-        self.widgets.set_theme(theme);
+        self.host.widgets.set_theme(theme);
         self.again = true;
     }
 
@@ -1432,8 +1404,8 @@ impl ShellPart {
         previews: tilo_ui_window_widgets::Previews,
         windows: WindowLookup,
     ) {
-        self.widgets.install_previews(Some(previews.clone()));
-        self.widgets.install_drawn(Some(self.drawn.clone()));
+        self.host.widgets.install_previews(Some(previews.clone()));
+        self.host.widgets.install_drawn(Some(self.drawn.clone()));
         self.previews = Some((previews, windows));
     }
 
@@ -1504,14 +1476,14 @@ impl ShellPart {
     /// drawing it.
     #[must_use]
     pub fn composition(&self) -> ui::composition::Composition {
-        self.widgets.composition()
+        self.host.widgets.composition()
     }
 
     /// The scene the part's last drawn frame encoded: what a display with no working GPU
     /// replays on the CPU (`tilo_cpu_raster`).
     #[must_use]
     pub fn scene(&self) -> &vello::Scene {
-        self.widgets.scene()
+        self.host.widgets.scene()
     }
 
     /// When the session has something of its own to draw, which the part does not know: it
@@ -1531,7 +1503,7 @@ impl ShellPart {
     /// Give the keyboard up: no control of the part's views holds the focus any more, so the
     /// window the desktop moved it to answers the keys.
     pub fn release_focus(&mut self) {
-        self.widgets.clear_focus();
+        self.host.widgets.clear_focus();
         self.input = true;
     }
 
@@ -1572,7 +1544,7 @@ impl ShellPart {
             wells.for_part(gone.id.to_string()).clear();
         }
         self.screen.clone_from(&display);
-        self.widgets.install_wells(
+        self.host.widgets.install_wells(
             self.wells
                 .clone()
                 .map(|wells| wells.for_part(id.map(|id| id.to_string()).unwrap_or_default())),
@@ -1612,10 +1584,10 @@ impl ShellPart {
             return false;
         }
         self.work.measuring = self.work.measuring.wrapping_add(1);
-        let (width, height) = self.widgets.placement().size;
+        let (width, height) = self.host.widgets.placement().size;
         let display = (0.0, 0.0, f64::from(width.max(1)), f64::from(height.max(1)));
         let mut chrome = Vec::new();
-        collect_chrome(self.widgets.host().root_widget(), &mut chrome);
+        collect_chrome(self.host.widgets.host().root_widget(), &mut chrome);
         let room = tilo_device_surfaces::room::Room::of(display, &chrome);
         let Ok(reading) = serde_json::to_value(room) else {
             return false;
@@ -1633,7 +1605,7 @@ impl ShellPart {
         let reading = room.as_ref()?;
         let y = reading.get("y")?.as_f64()?;
         let height = reading.get("height")?.as_f64()?;
-        let (_, display_height) = self.widgets.placement().size;
+        let (_, display_height) = self.host.widgets.placement().size;
         let dock = (f64::from(display_height) - (y + height)).max(0.0);
         #[allow(
             clippy::cast_possible_truncation,
@@ -1683,44 +1655,21 @@ impl ShellPart {
     /// The package the part shows, as it was compiled: its types and their fields.
     #[must_use]
     pub fn package(&self) -> Option<tilolang_tilo::host::Package> {
-        self.instance.host()?.package(self.instance.app())
+        self.host.instance.host()?.package(self.host.instance.app())
     }
 
     /// The toolkit's host of the part's widget tree, to drive it directly.
     pub fn widgets_mut(&mut self) -> &mut WidgetSurface {
-        &mut self.widgets
-    }
-
-    /// Hand the shell's window to `change`, which says whether it changed what the window shows:
-    /// only then does the next frame lay the tree out again, so a turn that brought nothing
-    /// does no work. Without a window, nothing changed.
-    fn change_window(&mut self, change: impl FnOnce(&mut AppWindow) -> bool) -> bool {
-        self.widgets.host_mut().change_root(|root| {
-            root.as_any_mut()
-                .and_then(|any| any.downcast_mut::<AppWindow>())
-                .is_some_and(change)
-        })
-    }
-
-    fn window_ref(&self) -> Option<&AppWindow> {
-        self.widgets
-            .host()
-            .root_widget()
-            .as_any()?
-            .downcast_ref::<AppWindow>()
+        &mut self.host.widgets
     }
 
     /// Write what the instance planned to the shell's store, and bring the instance up to date
     /// with it. Whether anything was written.
     fn commit(&mut self) -> bool {
-        self.instance.commit_planned();
-        if self.moved.peek().is_empty() {
+        let Some(elapsed) = self.host.commit() else {
             return false;
-        }
-        let _ = self.moved.take();
-        let at = std::time::Instant::now();
-        self.instance.sync();
-        self.work.syncing = self.work.syncing.saturating_add(at.elapsed());
+        };
+        self.work.syncing = self.work.syncing.saturating_add(elapsed);
         true
     }
 
@@ -1728,10 +1677,7 @@ impl ShellPart {
     /// person's press the part took since its last turn, when it took one. Whether the window
     /// took anything.
     fn turn(&mut self) -> bool {
-        let press = self
-            .press
-            .take()
-            .or_else(tilo_session_core::surface::handled_press);
+        let press = self.host.take_press();
         // The turn that answers a press is what the person waits on: one past the bar says which
         // of the views' scopes it went to.
         let observing = press.is_some() && tilo_actions::profiling::begin_live();
@@ -1765,16 +1711,16 @@ impl ShellPart {
         };
         for _ in 0..EXCHANGES {
             let mut at = std::time::Instant::now();
-            self.change_window(AppWindow::flush);
+            self.host.change_window(AppWindow::flush);
             tilo_startup_metrics::launch_present_phase("the shell's flush");
-            let updated = self.instance.update();
+            let updated = self.host.instance.update();
             tilo_startup_metrics::launch_present_phase("the shell's views");
             self.hand_own_calls();
             self.work.updating = self.work.updating.saturating_add(lap(&mut at));
             let committed = self.commit();
             tilo_startup_metrics::launch_present_phase("the shell's commit");
             self.work.committing = self.work.committing.saturating_add(lap(&mut at));
-            let received = self.change_window(AppWindow::receive);
+            let received = self.host.change_window(AppWindow::receive);
             tilo_startup_metrics::launch_present_phase("the shell's patches");
             self.hear_notices();
             self.work.receiving = self.work.receiving.saturating_add(lap(&mut at));
@@ -1786,7 +1732,7 @@ impl ShellPart {
         }
         if shown {
             let at = std::time::Instant::now();
-            self.widgets.draw_changes();
+            self.host.widgets.draw_changes();
             tilo_startup_metrics::launch_present_phase("the shell's changes");
             self.work.laying_out = self.work.laying_out.saturating_add(at.elapsed());
         }
@@ -1794,25 +1740,25 @@ impl ShellPart {
         // shares moved, and it draws the shell as it is now. Nothing else changed, so no other
         // frame is owed.
         if self.record_moved() {
-            let _ = self.moved.take();
-            self.instance.sync();
+            let _ = self.host.moved.take();
+            self.host.instance.sync();
             // The views that read a bound field run again in this turn, so the part draws the
             // shell's change now rather than a frame late.
             let mut at = std::time::Instant::now();
-            self.instance.update();
+            self.host.instance.update();
             self.work.updating = self.work.updating.saturating_add(at.elapsed());
             at = std::time::Instant::now();
-            shown |= self.change_window(AppWindow::receive);
+            shown |= self.host.change_window(AppWindow::receive);
             self.work.receiving = self.work.receiving.saturating_add(at.elapsed());
             if shown {
-                self.widgets.draw_changes();
+                self.host.widgets.draw_changes();
                 self.work.laying_out = self.work.laying_out.saturating_add(at.elapsed());
             }
         }
         // What the views composed in places read of other apps' resources before their
         // readings came: the session is asked to publish those. What they read of a type no
         // loaded package declared: the session is asked for that app's package.
-        if let Some(host) = self.instance.host() {
+        if let Some(host) = self.host.instance.host() {
             let wanted = host.runtime().take_wanted();
             if !wanted.is_empty() {
                 self.origin.borrow().link.want(wanted);
@@ -1856,7 +1802,7 @@ impl ShellPart {
     /// Hand the session what the person pressed of the shell's own records, to run on the
     /// device's dispatch.
     fn hand_own_calls(&mut self) {
-        let calls = self.instance.take_own_record_calls();
+        let calls = self.host.instance.take_own_record_calls();
         if calls.is_empty() {
             return;
         }
@@ -1869,16 +1815,7 @@ impl ShellPart {
     /// What the shell's views said that a part has no window to show: a refusal is the
     /// session's to hear and is kept for whoever asks ([`Self::refusals`]).
     fn hear_notices(&mut self) {
-        let mut heard = None;
-        // A window that refused what the view sent shows the platform's error state: that
-        // is the shell refusing to show itself, heard once.
-        self.change_window(|window| {
-            heard = Some((window.take_notices(), window.failed().map(str::to_owned)));
-            false
-        });
-        let Some((notices, failed)) = heard else {
-            return;
-        };
+        let (notices, failed) = self.host.take_notices();
         for (kind, text) in notices {
             match kind {
                 tilo_render_protocol::patch::NoticeKind::Error => {
@@ -1909,7 +1846,7 @@ impl ShellPart {
     /// read now, on this part's next frame, so a language chosen while the shell runs reaches
     /// what it says without a restart.
     pub fn person_changed(&mut self) {
-        self.instance.person_changed();
+        self.host.instance.person_changed();
         self.again = true;
     }
 
@@ -1917,7 +1854,7 @@ impl ShellPart {
     /// waiting state for it run again, and the part draws what the store answered. An action
     /// pressed while its root was on its way runs now, on the record the answer brought.
     pub(crate) fn store_answered(&mut self) {
-        self.instance.store_answered();
+        self.host.instance.store_answered();
         self.again = true;
         self.origin.borrow().link.store_answered();
         self.run_waiting_actions();
@@ -1939,7 +1876,7 @@ impl ShellPart {
     /// gave a view, or what the person did. The part turns to hand it over, so a view is told
     /// the space it has without anything being touched, rather than at the person's next press.
     fn owes(&self) -> bool {
-        self.window_ref().is_some_and(AppWindow::owes)
+        self.host.owes()
     }
 
     fn due(&self) -> bool {
@@ -1950,7 +1887,7 @@ impl ShellPart {
     /// shell wrote them, or a connection the session admits (a REPL, an agent) changed the
     /// resources the shell's own actions are published on, and the part draws them next frame.
     fn record_moved(&self) -> bool {
-        !self.moved.peek().is_empty()
+        self.host.record_moved()
     }
 }
 
@@ -1961,11 +1898,11 @@ impl tilo_session_core::surfaces::Published for ShellPart {
     }
 
     fn resources(&mut self) -> Vec<ui::tilo_actions::ResourceSpec> {
-        tilo_session_core::surfaces::Published::resources(&mut self.widgets)
+        tilo_session_core::surfaces::Published::resources(&mut self.host.widgets)
     }
 
     fn revision(&self) -> Option<u64> {
-        tilo_session_core::surfaces::Published::revision(&self.widgets)
+        tilo_session_core::surfaces::Published::revision(&self.host.widgets)
     }
 
     fn invoke(
@@ -1976,15 +1913,20 @@ impl tilo_session_core::surfaces::Published for ShellPart {
     ) -> Result<tilo_ui_base::host_operation::ResourceOperationStart, ui::tilo_actions::ApiError>
     {
         self.input = true;
-        tilo_session_core::surfaces::Published::invoke(&mut self.widgets, address, arguments, look)
+        tilo_session_core::surfaces::Published::invoke(
+            &mut self.host.widgets,
+            address,
+            arguments,
+            look,
+        )
     }
 
     fn accessible_labels(&mut self) -> Vec<String> {
-        tilo_session_core::surfaces::Published::accessible_labels(&mut self.widgets)
+        tilo_session_core::surfaces::Published::accessible_labels(&mut self.host.widgets)
     }
 
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
-        tilo_session_core::surfaces::Published::controls(&mut self.widgets)
+        tilo_session_core::surfaces::Published::controls(&mut self.host.widgets)
     }
 
     fn press(&mut self, name: &str) -> Result<(), String> {
@@ -1994,7 +1936,7 @@ impl tilo_session_core::surfaces::Published for ShellPart {
         // input alone, so a press that did not say so waited for the next deadline — the
         // clock — the shell drawing the style the person left until then.
         self.input = true;
-        tilo_session_core::surfaces::Published::press(&mut self.widgets, name)
+        tilo_session_core::surfaces::Published::press(&mut self.host.widgets, name)
     }
 
     fn press_identity(
@@ -2008,7 +1950,7 @@ impl tilo_session_core::surfaces::Published for ShellPart {
         // called too.
         self.input = true;
         tilo_session_core::surfaces::Published::press_identity(
-            &mut self.widgets,
+            &mut self.host.widgets,
             identity,
             action,
             by,
@@ -2018,15 +1960,15 @@ impl tilo_session_core::surfaces::Published for ShellPart {
     fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
         // The press takes the part into its turn, as a press of the pointer does.
         self.input = true;
-        tilo_session_core::surfaces::Published::press_inside(&mut self.widgets, name, area)
+        tilo_session_core::surfaces::Published::press_inside(&mut self.host.widgets, name, area)
     }
 
     fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {
-        tilo_session_core::surfaces::Published::a11y_tree(&mut self.widgets)
+        tilo_session_core::surfaces::Published::a11y_tree(&mut self.host.widgets)
     }
 
     fn a11y_name(&self) -> Option<String> {
-        tilo_session_core::surfaces::Published::a11y_name(&self.widgets)
+        tilo_session_core::surfaces::Published::a11y_name(&self.host.widgets)
     }
 
     fn a11y_action(
@@ -2035,7 +1977,7 @@ impl tilo_session_core::surfaces::Published for ShellPart {
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
         self.input = true;
-        tilo_session_core::surfaces::Published::a11y_action(&mut self.widgets, target, action)
+        tilo_session_core::surfaces::Published::a11y_action(&mut self.host.widgets, target, action)
     }
 
     fn wants_keyboard(&self) -> bool {
@@ -2115,13 +2057,7 @@ impl ShellPart {
     /// The input the part takes now is the person's press the compositor is answering, when it
     /// is one: the part's next turn answers it.
     fn took_press(&mut self) {
-        if let Some(press) = tilo_session_core::surface::handled_press() {
-            self.press = Some(press);
-            // The press is the shell's own window's, so the window notes the control it answered
-            // beside what the views run of it: a popover a press opens stands under that control,
-            // not at the window's corner. The views run in this process, where the note is read.
-            tilo_ui_base::press::note(press);
-        }
+        self.host.took_press(true);
     }
 
     /// Ask the session for the surface action `action` with `arguments`: what a key of the part's
@@ -2143,7 +2079,7 @@ impl ShellPart {
     /// layout's own `place`, one arranging step of the person's: a video row pressed on a
     /// channel's page stands the video beside it (one-app-model.md §2, shell.md §8).
     fn place_opens(&mut self) {
-        let opened = self.instance.take_opens_to_place();
+        let opened = self.host.instance.take_opens_to_place();
         if opened.is_empty() {
             return;
         }
@@ -2177,16 +2113,13 @@ impl ShellPart {
             self.work.drawn = self.work.drawn.wrapping_add(1);
             return true;
         }
-        if !self.widgets.wants_frame() {
+        if !self.host.widgets.wants_frame() {
             return false;
         }
-        let before = tilo_session_core::surfaces::Published::revision(&self.widgets);
-        let started = std::time::Instant::now();
-        let drew = self.widgets.prepare_frame();
-        let changed = tilo_session_core::surfaces::Published::revision(&self.widgets) != before;
+        let (drew, changed, elapsed) = self.host.draw_surface();
         if changed {
             self.work.drawn = self.work.drawn.wrapping_add(1);
-            self.work.drawing = self.work.drawing.saturating_add(started.elapsed());
+            self.work.drawing = self.work.drawing.saturating_add(elapsed);
         }
         drew || changed
     }

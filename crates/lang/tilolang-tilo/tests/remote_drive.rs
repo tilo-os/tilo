@@ -13,9 +13,7 @@ const APP: &str = "so.tilo.remote";
 /// The other device, by its key.
 const DESKTOP: &str = "0202020202020202020202020202020202020202020202020202020202020202";
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// What the session publishes of the person's devices: this laptop and their desktop.
 fn devices() -> String {

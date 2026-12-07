@@ -1009,34 +1009,3 @@ fn fixed_row_shortcut(id: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-impl crate::Session {
-    /// The rows of the window menu the session shows now, in order, as a
-    /// harness reads them: a submenu's rows read after the row that opens it,
-    /// a rule between groups is no row at all, and the list is empty while the
-    /// menu is closed.
-    #[must_use]
-    pub fn window_menu_rows(&self) -> Vec<String> {
-        fn walked(rows: &[serde_json::Value], into: &mut Vec<String>) {
-            for row in rows {
-                if row.get("separator").and_then(serde_json::Value::as_bool) == Some(true) {
-                    continue;
-                }
-                if let Some(label) = row.get("label").and_then(serde_json::Value::as_str) {
-                    into.push(label.to_owned());
-                }
-                if let Some(children) = row.get("children").and_then(serde_json::Value::as_array) {
-                    walked(children, into);
-                }
-            }
-        }
-        let Some(reading) = self.read(crate::shell::state::WINDOW_MENU) else {
-            return Vec::new();
-        };
-        let mut rows = Vec::new();
-        if let Some(top) = reading.get("rows").and_then(serde_json::Value::as_array) {
-            walked(top, &mut rows);
-        }
-        rows
-    }
-}

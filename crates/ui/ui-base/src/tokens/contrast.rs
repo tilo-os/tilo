@@ -474,26 +474,9 @@ mod tests {
     use crate::tokens::colors::PresenceHue;
     use crate::tokens::palette::{Emphasis, Palette};
 
-    fn presets() -> [Palette; 12] {
-        [
-            Palette::dark(),
-            Palette::light(),
-            Palette::paper_dark(),
-            Palette::paper_light(),
-            Palette::moss_dark(),
-            Palette::moss_light(),
-            Palette::dusk_dark(),
-            Palette::dusk_light(),
-            Palette::mono_dark(),
-            Palette::mono_light(),
-            Palette::high_contrast_dark(),
-            Palette::high_contrast_light(),
-        ]
-    }
-
     #[test]
     fn every_preset_keeps_every_floor_at_every_temperature_for_everyone() {
-        for preset in presets() {
+        for preset in crate::tokens::palette::all_presets_for_test() {
             let no_temperature = std::iter::once(None);
             for hue in no_temperature.chain((0..36_u16).map(|step| Some(f32::from(step) * 10.0))) {
                 let palette = Palette { hue, ..preset };

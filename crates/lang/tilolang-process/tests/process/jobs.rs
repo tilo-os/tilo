@@ -87,7 +87,7 @@ fn opened(
 
 /// Invoke the app's own `action` on its root in the instance `host` runs, as `ada`.
 fn invoke(host: &TilolangProcess, action: &str, args: Vec<Value>) {
-    let hosted = host.instances().next().expect("the app runs");
+    let hosted = super::sole_hosted(&host);
     let id = hosted
         .bundle()
         .meta
@@ -111,7 +111,7 @@ fn invoke(host: &TilolangProcess, action: &str, args: Vec<Value>) {
 
 /// The text field `field` of the app's root, as the instance `host` runs reads it.
 fn root_text(host: &TilolangProcess, field: &str) -> String {
-    let hosted = host.instances().next().expect("the app runs");
+    let hosted = super::sole_hosted(&host);
     let running = hosted.instance().host().expect("the instance runs");
     let root = running.root_of(&hosted.spec().app).expect("the app's root");
     text_of(&running, &root, field)
@@ -132,7 +132,7 @@ fn text_of(
 /// The text field `field` of the first of the root's `list`, as the instance `host` runs reads
 /// it.
 fn first_text(host: &TilolangProcess, list: &str, field: &str) -> String {
-    let hosted = host.instances().next().expect("the app runs");
+    let hosted = super::sole_hosted(&host);
     let running = hosted.instance().host().expect("the instance runs");
     let root = running.root_of(&hosted.spec().app).expect("the app's root");
     let Ok(Value::List(items)) = running.runtime().read(&root, list) else {
@@ -898,10 +898,7 @@ fn a_job_in_the_apps_process_answers_its_call_and_runs_its_done() {
         &bus,
     );
     settle(&mut process, &mut window);
-    let begin = process
-        .instances()
-        .next()
-        .expect("the app runs")
+    let begin = super::sole_hosted(&process)
         .published()
         .iter()
         .find(|action| action.action_label == "Begin")
@@ -1056,10 +1053,7 @@ fn work_waited_on(
         &bus,
     );
     settle(&mut process, &mut window);
-    let work = process
-        .instances()
-        .next()
-        .expect("the app runs")
+    let work = super::sole_hosted(&process)
         .published()
         .iter()
         .find(|action| action.action_label == "Work")
@@ -1113,7 +1107,7 @@ fn an_agents_run_that_waited_on_its_job_keeps_its_record_for_its_person() {
         "the call ends with the run: {:?}",
         answered(&sent, 7)
     );
-    let hosted = process.instances().next().expect("the app runs");
+    let hosted = super::sole_hosted(&process);
     let running = hosted.instance().host().expect("the instance runs");
     let root = running.root_of(&hosted.spec().app).expect("the app's root");
     let Ok(Value::List(kept)) = running.runtime().read(&root, "kept") else {

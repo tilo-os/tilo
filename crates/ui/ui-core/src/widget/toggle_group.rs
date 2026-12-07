@@ -3106,47 +3106,13 @@ impl ToggleGroup {
 pub mod test_support {
     #![allow(
         dead_code,
-        unused_imports,
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_methods,
-        clippy::expect_used,
-        clippy::float_cmp,
-        clippy::implicit_hasher,
-        clippy::indexing_slicing,
-        clippy::must_use_candidate,
-        clippy::needless_pass_by_value,
-        clippy::panic,
-        clippy::unused_self,
         clippy::unwrap_used,
         clippy::wildcard_imports,
-        reason = "test-support helpers are compiled for every test build whether or not a test uses this one"
+        reason = "shared test-support helpers"
     )]
     use super::*;
-    use std::cell::*;
-    use std::collections::*;
-    use std::path::*;
-    use std::rc::*;
-    use std::sync::atomic::*;
-    use std::sync::*;
-    use std::time::*;
-    use taffy::{AvailableSpace, Size};
-    use tilo_ui::widget::*;
-    use tilo_ui::*;
-    use tilo_ui_base::a11y::*;
-    use tilo_ui_base::component::Event;
-    use tilo_ui_base::component::*;
-    use tilo_ui_base::icons::*;
-    use tilo_ui_base::interaction::*;
-    use tilo_ui_base::paint::*;
-    use tilo_ui_base::presence::*;
-    use tilo_ui_base::tokens::*;
-    use tilo_ui_base::widget::*;
-    use tilo_ui_base::*;
-    use tilo_ui_controls::testing::Dispatch;
-    use vello::kurbo::*;
-    use vello::*;
-    use winit::event::*;
-    use winit::keyboard::*;
+    use vello::kurbo::{Point, Rect};
+    use winit::event::WindowEvent;
     /// The appearance setting's choose action, which a strip of its cases runs.
     pub fn appearance_binding() -> crate::tilo_actions::ActionBinding<usize> {
         let spec = crate::tilo_actions::ActionSpec::typed_operation(
@@ -3189,13 +3155,7 @@ pub mod test_support {
         g
     }
     pub fn touch(phase: winit::event::TouchPhase, point: Point) -> WindowEvent {
-        WindowEvent::Touch(winit::event::Touch {
-            device_id: winit::event::DeviceId::dummy(),
-            phase,
-            location: winit::dpi::PhysicalPosition::new(point.x, point.y),
-            force: None,
-            id: 7,
-        })
+        crate::test_support::touch_event(7, phase, point)
     }
 }
 

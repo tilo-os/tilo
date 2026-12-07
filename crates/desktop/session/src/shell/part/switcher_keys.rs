@@ -264,7 +264,7 @@ fn a_surface_up_makes_the_part_cover_the_outputs() {
     "launcher".clone_into(&mut reading.here);
     let (part, _link) = part_with(reading);
     assert_eq!(
-        part.widgets.placement().size,
+        part.host.widgets.placement().size,
         (1280, 800),
         "the launcher has the shell's room"
     );

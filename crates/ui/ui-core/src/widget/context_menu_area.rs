@@ -1633,36 +1633,17 @@ mod tests {
 pub mod test_support {
     #![allow(
         dead_code,
-        unused_imports,
         clippy::disallowed_methods,
         clippy::wildcard_imports,
-        reason = "test-support helpers are compiled for every test build whether or not a test uses this one"
+        reason = "shared test-support helpers"
     )]
     use super::*;
-    use std::cell::*;
-    use std::collections::*;
-    use std::path::*;
-    use std::rc::*;
-    use std::sync::atomic::*;
-    use std::sync::*;
-    use std::time::*;
-    use tilo_ui::automerge::*;
-    use tilo_ui::widget::*;
-    use tilo_ui_base::a11y::*;
-    use tilo_ui_base::component::*;
-    use tilo_ui_base::icons::*;
-    use tilo_ui_base::interaction::*;
-    use tilo_ui_base::paint::*;
-    use tilo_ui_base::presence::*;
-    use tilo_ui_base::synthetic_input::*;
+    use std::rc::Rc;
     use tilo_ui_base::theme::Theme;
-    use tilo_ui_base::tokens::*;
-    use tilo_ui_base::widget::*;
-    use tilo_ui_controls::testing::*;
-    use vello::Scene;
-    use vello::kurbo::{Affine, Point, Rect};
-    use winit::event::*;
-    use winit::keyboard::*;
+    use tilo_ui_base::widget::{Spacer, Widget};
+    use vello::kurbo::{Point, Rect};
+    use winit::event::{ElementState, MouseButton, WindowEvent};
+    use winit::keyboard::{Key, NamedKey};
     pub fn moved(at: Point) -> WindowEvent {
         tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y)
     }

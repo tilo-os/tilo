@@ -179,13 +179,7 @@ fn until_pressed(session: &mut Session, calls: &Rc<RefCell<Vec<Press>>>, row: &s
     });
 }
 
-/// Whether the shell says `words` anywhere: what a screen reader hears.
-fn says(session: &Session, words: &str) -> bool {
-    session
-        .accessible_labels()
-        .iter()
-        .any(|label| label.contains(words))
-}
+use crate::common::helpers::says;
 
 #[test]
 fn a_device_asking_for_the_sound_is_allowed_and_turned_down_where_it_stands() {
@@ -335,10 +329,7 @@ fn key(session: &mut Session, keycode: u32, pressed: bool) {
     session.step(REFRESH).expect("step");
 }
 
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 /// Super+V, the chord that opens the panel to paste.
 fn press_paste(session: &mut Session) {

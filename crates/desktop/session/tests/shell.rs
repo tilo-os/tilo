@@ -160,20 +160,9 @@ fn waiting(session: &Session) -> usize {
         .count()
 }
 
-/// Run frames until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, "the shell's answer", done);
-}
+use crate::common::helpers::until_ok as until;
 
-/// Whether the bar says `words` : a control's label carries what it shows and what it opens ("Show
-/// strips, now on Main", "Pat (you): your profile"), so naming the words is what the bar does.
-fn says(session: &Session, words: &str) -> bool {
-    session
-        .accessible_labels()
-        .iter()
-        .any(|label| label.contains(words))
-}
+use crate::common::helpers::says;
 
 /// Keep the screen as `name.png` where `TL_SHELL_SHOTS` names, and its bar's band as `name-bar.png`
 /// .

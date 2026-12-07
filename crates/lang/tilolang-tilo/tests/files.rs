@@ -26,9 +26,7 @@ const SOURCE: &str = concat!(
     include_str!("../../../../apps/tl/files/access.tl")
 );
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The device's disk: a temporary home folder the app reads and changes by path, with a trash
 /// that keeps what was put in it until it is restored or emptied.

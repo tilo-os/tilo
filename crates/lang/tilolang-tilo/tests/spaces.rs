@@ -47,36 +47,7 @@ view tall(p: Panel) {
 "#;
 
 fn ids() -> String {
-    tilolang::compile_package_with(
-        SOURCE,
-        &tilolang::IdsLock::new(),
-        &[],
-        &mut tilolang::SeededEntropy(7),
-    )
-    .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-    .ids
-    .to_text()
-}
-
-struct Loaded(String);
-
-impl Platform for Loaded {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(SOURCE, &self.0).unwrap();
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-22T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
+    crate::common::compiled_ids(SOURCE, 7)
 }
 
 /// Ada's window of the desk, and the window's end of it.
@@ -93,7 +64,16 @@ fn window() -> (Instance, End) {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Loaded(ids())),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader({
+                let ids = ids();
+                move |host| {
+                    host.load_builtin(SOURCE, &ids).unwrap();
+                    0
+                }
+            })
+            .with_now("2026-11-22T12:00:00Z"),
+        ),
         Rc::new(tilolang_tilo::names::Installed),
         Box::new(app_end),
     );

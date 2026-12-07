@@ -1,59 +1,17 @@
-use std::collections::HashMap;
-use tilo_ui_base::text_render::TextRenderer;
-use vello::Scene;
-use vello::kurbo::Affine;
-
-use taffy::TaffyTree;
-use vello::kurbo::Point;
-
 use super::*;
+use crate::test_support::{Laid as BaseLaid, present_widget};
 use tilo_ui_controls::widget::Button;
 
-fn laid_out(bar: &mut HoverToolbar) -> (TaffyTree<()>, taffy::NodeId) {
-    let mut taffy = TaffyTree::<()>::new();
-    let mut nodes = HashMap::new();
-    let node = Widget::build_layout(bar, &mut taffy, &Theme::dark(), &mut nodes);
-    tilo_ui_base::widget::solve_test_layout(
-        &mut taffy,
-        node,
-        Some((
-            taffy::AvailableSpace::Definite(600.0),
-            taffy::AvailableSpace::Definite(200.0),
-        )),
-    )
-    .expect("it lays out");
-    Widget::apply_layout(bar, &taffy, node, Point::ZERO);
-    (taffy, node)
-}
-
 fn drawn(bar: &mut HoverToolbar) {
-    let mut scene = Scene::new();
-    let mut text = TextRenderer::new();
-    Widget::draw(
-        bar,
-        &mut tilo_ui_base::draw::DrawCtx::new(
-            &mut scene,
-            Affine::IDENTITY,
-            &mut text,
-            &Theme::dark(),
-            tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-        ),
-    );
-    Widget::mark_drawn(bar);
+    present_widget(bar, &Theme::dark());
 }
 
-struct Laid {
-    bar: HoverToolbar,
-    taffy: TaffyTree<()>,
-    node: taffy::NodeId,
-}
+type Laid = BaseLaid<HoverToolbar>;
 
-impl Laid {
-    fn send(&mut self, event: &WindowEvent) {
-        tilo_ui_controls::testing::Dispatch::new()
-            .layout(&self.taffy, self.node)
-            .send(&mut self.bar, event);
-    }
+fn laid_bar(bar: HoverToolbar) -> Laid {
+    let mut laid = BaseLaid::of(bar, 600.0, 200.0);
+    laid.present(&Theme::dark());
+    laid
 }
 
 fn message() -> Laid {
@@ -63,7 +21,7 @@ fn message() -> Laid {
             .with_width(560.0)
             .with_child(Box::new(tilo_ui_base::widget::Spacer::fixed(64.0))),
     );
-    let mut bar = HoverToolbar::new(
+    laid_bar(HoverToolbar::new(
         row,
         vec![
             Box::new(Button::icon_only(
@@ -77,10 +35,7 @@ fn message() -> Laid {
                 "Reply",
             )),
         ],
-    );
-    let (taffy, node) = laid_out(&mut bar);
-    drawn(&mut bar);
-    Laid { bar, taffy, node }
+    ))
 }
 
 tilo_test_env::scenario! {
@@ -90,18 +45,18 @@ tilo_test_env::scenario! {
     {
         let _settled = tilo_ui_base::motion::testing::settled();
         let mut laid = message();
-        assert!(!laid.bar.is_shown(), "hidden until the pointer comes");
-        let row = Widget::get_rect(&laid.bar);
+        assert!(!laid.is_shown(), "hidden until the pointer comes");
+        let row = Widget::get_rect(&*laid);
         laid.send(&tilo_ui_base::synthetic_input::cursor_moved(
             row.center().x,
             row.center().y,
         ));
-        assert!(laid.bar.is_shown());
+        assert!(laid.is_shown());
         laid.send(&tilo_ui_base::synthetic_input::cursor_moved(
             row.center().x,
             row.y1 + 40.0,
         ));
-        assert!(!laid.bar.is_shown(), "and goes when it leaves");
+        assert!(!laid.is_shown(), "and goes when it leaves");
     }
 
     phase focus_in_the_toolbar_shows_it_for_the_keyboard;
@@ -109,26 +64,32 @@ tilo_test_env::scenario! {
         let _settled = tilo_ui_base::motion::testing::settled();
         let mut laid = message();
         let mut focused = false;
-        for child in Widget::children_mut(&mut laid.bar) {
-            focus_first(child, &mut focused);
+        for child in Widget::children_mut(&mut *laid) {
+            focus_button(child, None, &mut focused);
         }
         assert!(focused, "the toolbar's buttons are in the focus order");
-        drawn(&mut laid.bar);
-        assert!(laid.bar.is_shown(), "focus in it shows it");
+        drawn(&mut laid);
+        assert!(laid.is_shown(), "focus in it shows it");
     }
 }
 
-fn focus_first(widget: &mut dyn Widget, done: &mut bool) {
+fn focus_button(widget: &mut dyn Widget, label: Option<&str>, done: &mut bool) {
     if *done {
         return;
     }
-    if widget.is_focusable() && widget.name() == "Button" {
+    let matches_label = label.is_none_or(|want| {
+        widget
+            .accessibility()
+            .and_then(|node| node.name)
+            .is_some_and(|name| name == want)
+    });
+    if widget.is_focusable() && widget.name() == "Button" && matches_label {
         widget.set_focus(true);
         *done = true;
         return;
     }
     for child in widget.children_mut() {
-        focus_first(child, done);
+        focus_button(child, label, done);
     }
 }
 
@@ -141,7 +102,7 @@ fn place() -> Laid {
             .with_width(560.0)
             .with_child(Box::new(Button::new("inside", "Inside the place"))),
     );
-    let mut bar = HoverToolbar::above(
+    laid_bar(HoverToolbar::above(
         content,
         vec![Box::new(Button::icon_only(
             "close",
@@ -149,31 +110,7 @@ fn place() -> Laid {
             "Close",
         ))],
         44.0,
-    );
-    let (taffy, node) = laid_out(&mut bar);
-    drawn(&mut bar);
-    Laid { bar, taffy, node }
-}
-
-/// Focus `name`'s button under `widget`.
-fn focus_named(widget: &mut dyn Widget, label: &str, done: &mut bool) {
-    if *done {
-        return;
-    }
-    if widget.is_focusable()
-        && widget.name() == "Button"
-        && widget
-            .accessibility()
-            .and_then(|node| node.name)
-            .is_some_and(|name| name == label)
-    {
-        widget.set_focus(true);
-        *done = true;
-        return;
-    }
-    for child in widget.children_mut() {
-        focus_named(child, label, done);
-    }
+    ))
 }
 
 /// A place's handle never shows at rest (`canvas.md` §2, §7): focus in what the place holds — a
@@ -184,20 +121,20 @@ fn a_places_handle_stays_away_for_focus_in_its_content() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut laid = place();
     let mut focused = false;
-    for child in Widget::children_mut(&mut laid.bar) {
-        focus_named(child, "Inside the place", &mut focused);
+    for child in Widget::children_mut(&mut *laid) {
+        focus_button(child, Some("Inside the place"), &mut focused);
     }
     assert!(focused, "the content's button took focus");
-    drawn(&mut laid.bar);
+    drawn(&mut laid);
     assert!(
-        !laid.bar.is_shown(),
+        !laid.is_shown(),
         "focus in the place's content leaves its handle away"
     );
     let mut on_handle = false;
-    for child in Widget::children_mut(&mut laid.bar) {
-        focus_named(child, "Close", &mut on_handle);
+    for child in Widget::children_mut(&mut *laid) {
+        focus_button(child, Some("Close"), &mut on_handle);
     }
     assert!(on_handle, "the handle's control is in the focus order");
-    drawn(&mut laid.bar);
-    assert!(laid.bar.is_shown(), "focus in the handle shows it");
+    drawn(&mut laid);
+    assert!(laid.is_shown(), "focus in the handle shows it");
 }

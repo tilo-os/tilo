@@ -967,7 +967,6 @@ impl Widget for ColorSwatchPicker {
 mod tests {
     use super::*;
     use automerge::AutoCommit;
-    use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_controls::testing::dispatch;
 
     fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -1031,9 +1030,7 @@ mod tests {
             assert_eq!(picker.selected, Some(0));
             assert_eq!(*chosen.borrow(), vec![2]);
 
-            let mut scene = Scene::new();
-            let mut text = TextRenderer::new();
-            picker.draw(&mut tilo_ui_base::draw::DrawCtx::new(&mut scene, Affine::IDENTITY, &mut text, &Theme::dark(), PresenceCtx::default().draw_env()));
+            let _ = crate::test_support::draw_widget(&mut picker, &Theme::dark());
             assert_eq!(painted.get(), 3, "every cell is painted by the sampler");
         }
 

@@ -8,20 +8,9 @@ use crate::change_marks::TestApp;
 /// Every text the rich text in the window shows and says, as its inspection reads it, a line
 /// each.
 fn said(app: &mut TestApp) -> String {
-    fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
-        match value {
-            serde_json::Value::String(text) if !text.is_empty() => out.push(text.clone()),
-            serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
-            serde_json::Value::Object(fields) => fields
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "path" | "widget" | "test_id"))
-                .for_each(|(_, item)| strings(item, out)),
-            _ => {}
-        }
-    }
     fn rich(value: &serde_json::Value, out: &mut Vec<String>) {
         if value.get("widget").and_then(serde_json::Value::as_str) == Some("BlockEditor") {
-            strings(value, out);
+            crate::change_marks::json_strings(value, out);
             return;
         }
         if let Some(children) = value.get("children").and_then(serde_json::Value::as_array) {

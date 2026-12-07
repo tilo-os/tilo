@@ -1,13 +1,6 @@
 //! The Mobile data pane: the operators a modem reaches and choosing one, and the codes an
 //! operator answers, each through the modem resource's own actions.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use tilolang_runtime::{Actor, ResourceRef, Value, ViewInstance};
@@ -25,9 +18,7 @@ const TETHERING: &str = r#"{"available": false, "hotspot": false, "name": null, 
 const VPN: &str =
     r#"{"profiles": [], "plugins": [], "generated-key": null, "pending": [], "problem": null}"#;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn reading(resource: &str, name: &str) -> ResourceRef {
     ResourceRef::parse_id(resource, format!("so.tilo.device#{name}")).expect("a resource id")
@@ -42,26 +33,7 @@ struct Pane {
 impl Pane {
     /// The Mobile data pane open on a device that reads `network` and `modem`.
     fn new(network: &str, modem: &str) -> Self {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-        let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-        let ids = tilolang::IdsLock::parse(
-            &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-        )
-        .expect("its ids parse");
-        let metas = crate::fixtures::settings_packages().expect("the platform's packages read");
-        let host = Host::new(me(), || None).expect("a host");
-        // The device's own resources are the platform's packages this package names, loaded
-        // here as a window's process loads them: what a read of `device.network` answers from.
-        for meta in tilolang_tilo::platform::named_platform_packages_of(&source)
-            .expect("the platform's packages read")
-        {
-            host.runtime()
-                .load_foreign(meta)
-                .expect("the device is loaded");
-        }
-        let compiled =
-            tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
-        host.load_compiled(&compiled).expect("the package loads");
+        let (host, compiled) = crate::common::load_settings_with_platform_packages();
         host.root_of(APP).expect("the app's root");
         let view = compiled
             .meta

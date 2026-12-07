@@ -22,13 +22,7 @@ fn a_new_note_is_invoked_at_the_api_by_what_its_control_does() {
         "the notebook starts with no note"
     );
     let answered = session.invoke_doing(&new_note, &serde_json::json!({}));
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the API ran what the control does: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the API ran what the control does");
     assert_eq!(
         session.titles(),
         ["Untitled".to_owned()],
@@ -80,13 +74,7 @@ fn a_new_task_is_invoked_at_the_api_by_what_its_control_does_and_its_argument() 
         &new_task,
         &serde_json::json!({ "title": "Water the plants" }),
     );
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the API ran what the control does: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the API ran what the control does");
     assert!(
         super::task_in_workspace(&session, "Water the plants", false),
         "the task named by the argument is in the document"
@@ -105,26 +93,14 @@ fn a_tasks_complete_completes_the_task_its_row_names() {
             &new_task,
             &serde_json::json!({ "title": title, "due": today() }),
         );
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "the API made {title:?}: {answered:?}"
-        );
+        super::assert_succeeded(&answered, &format!("the API made {title:?}"));
     }
     // The second row's menu, opened where the row stands.
     session.window.show_context_menu("Call the plumber");
     session.settle();
     let complete = session.identity_named("Complete");
     let answered = session.invoke_doing(&complete, &serde_json::json!({}));
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the API ran what the row's Complete does: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the API ran what the row's Complete does");
     assert!(
         super::task_in_workspace(&session, "Call the plumber", true),
         "the second task is done: {:?}",
@@ -151,13 +127,7 @@ fn todays_cleanup_runs_at_the_api_by_what_its_control_does() {
         &cleanup,
         &serde_json::json!({ "list": list, "nb": notebook }),
     );
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the API ran what the control does: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the API ran what the control does");
 }
 
 /// Today's date, as the window's own clock reads it: a task due by then stands in the day's list.
@@ -248,13 +218,7 @@ fn a_field_bound_checkbox_says_which_field_it_edits_and_marks_it_by_that_identit
         "the press marked the field the box edits"
     );
     let answered = session.invoke_doing(&done.encode(), &serde_json::json!({}));
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the API ran the edit the box names: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the API ran the edit the box names");
     assert_eq!(
         session.field_value("done"),
         Some(tilo_app_window::Value::Bool(false)),
@@ -264,13 +228,7 @@ fn a_field_bound_checkbox_says_which_field_it_edits_and_marks_it_by_that_identit
     // A task's row holds a box bound to a field of its own, with no action either.
     let add = session.identity_doing("Page", "add");
     let answered = session.invoke_doing(&add, &serde_json::json!({ "title": "Water the plants" }));
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the API added a task: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the API added a task");
     let boxed = session
         .controls()
         .into_iter()
@@ -383,13 +341,7 @@ mod access {
             &new_task,
             &serde_json::json!({ "title": "Water the plants" }),
         );
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "an editor's change runs: {answered:?}"
-        );
+        crate::hosted::assert_succeeded(&answered, "an editor's change runs");
         assert!(task_in_workspace(&session, "Water the plants", false));
     }
 
@@ -437,13 +389,7 @@ mod access {
             &new_task,
             &serde_json::json!({ "title": "Water the plants" }),
         );
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "Bob makes the task: {answered:?}"
-        );
+        crate::hosted::assert_succeeded(&answered, "Bob makes the task");
         bob.settle();
         ada.settle();
         // A task with no day is the inbox's.
@@ -587,13 +533,7 @@ fn each_rows_control_is_named_and_pressed_apart() {
             &new_task,
             &serde_json::json!({ "title": title, "due": today() }),
         );
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "the API made {title:?}: {answered:?}"
-        );
+        super::assert_succeeded(&answered, &format!("the API made {title:?}"));
     }
     let water = session.identity_named("Mark Water the plants done");
     let plumber = session.identity_named("Mark Call the plumber done");
@@ -696,13 +636,7 @@ fn a_sidebar_place_a_menu_command_and_a_row_are_pressed_by_their_keys_in_another
             &new_task,
             &serde_json::json!({ "title": title, "due": today() }),
         );
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "the API made {title:?}: {answered:?}"
-        );
+        super::assert_succeeded(&answered, &format!("the API made {title:?}"));
     }
     session.settle();
 
@@ -826,13 +760,7 @@ fn commands_of_one_action_say_apart_their_arguments_and_keep_them_after_a_restar
             &new_task,
             &serde_json::json!({ "title": "Water the plants", "due": today() }),
         );
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "the API made the task: {answered:?}"
-        );
+        super::assert_succeeded(&answered, "the API made the task");
         session.settle();
         moves(&mut session)
     };

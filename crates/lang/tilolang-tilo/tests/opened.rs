@@ -59,47 +59,10 @@ view thread(t: Thread) {
 
 fn ids() -> &'static str {
     static IDS: OnceLock<String> = OnceLock::new();
-    IDS.get_or_init(|| {
-        tilolang::compile_package_with(
-            SOURCE,
-            &tilolang::IdsLock::new(),
-            &[],
-            &mut tilolang::SeededEntropy(11),
-        )
-        .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-        .ids
-        .to_text()
-    })
+    IDS.get_or_init(|| crate::common::compiled_ids(SOURCE, 11))
 }
 
-struct Opening;
-
-impl Platform for Opening {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(SOURCE, ids()).unwrap();
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-22T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
-}
-
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// Ada's window of the inbox, over a store of its own.
 fn window() -> Instance {
@@ -131,7 +94,13 @@ fn inbox() -> Instance {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Opening),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                host.load_builtin(SOURCE, ids()).unwrap();
+                0
+            })
+            .with_now("2026-11-22T12:00:00Z"),
+        ),
         Rc::new(Alone),
         Box::new(app_end),
     )

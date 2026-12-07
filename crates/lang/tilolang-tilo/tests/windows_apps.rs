@@ -11,9 +11,7 @@ use tilolang_tilo::host::{Host, RootView};
 
 const SOURCE: &str = include_str!("../../../../apps/tl/windows/app.tl");
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn windows() -> ResourceRef {
     ResourceRef::parse_id("windows-apps", "so.tilo.device#WindowsApps").expect("a resource id")
@@ -667,41 +665,6 @@ fn what_the_service_reports_as_wrong_is_said() {
     );
 }
 
-/// The window as the system opens it: an instance of the app over this computer's reading, so
-/// what search asks of the app (its `open`, told a program's anchor) reaches the window.
-struct Session;
-
-impl tilolang_tilo::instance::Platform for Session {
-    fn load(&self, host: &Host) -> u64 {
-        let metas = tilolang_tilo::platform::named_platform_packages(SOURCE)
-            .expect("the platform's packages read");
-        for meta in &metas {
-            host.runtime()
-                .load_foreign(meta.clone())
-                .expect("the device is loaded");
-        }
-        let compiled = tilolang::compile_package(SOURCE, &IdsLock::new(), &metas)
-            .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
-        host.load_compiled(&compiled).expect("the app loads");
-        host.runtime()
-            .set_reading(&windows(), &full())
-            .expect("the Windows programs read");
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-22T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> tilolang_tilo::background::Waker {
-        std::sync::Arc::new(|| {})
-    }
-}
-
 struct Named;
 
 impl tilolang_tilo::runtime::NameHost for Named {
@@ -725,7 +688,25 @@ fn open_session() -> tilolang_tilo::instance::Instance {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Session),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                let metas = tilolang_tilo::platform::named_platform_packages(SOURCE)
+                    .expect("the platform's packages read");
+                for meta in &metas {
+                    host.runtime()
+                        .load_foreign(meta.clone())
+                        .expect("the device is loaded");
+                }
+                let compiled = tilolang::compile_package(SOURCE, &IdsLock::new(), &metas)
+                    .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
+                host.load_compiled(&compiled).expect("the app loads");
+                host.runtime()
+                    .set_reading(&windows(), &full())
+                    .expect("the Windows programs read");
+                0
+            })
+            .with_now("2026-11-22T12:00:00Z"),
+        ),
         Rc::new(Named),
         Box::new(app_end),
     );

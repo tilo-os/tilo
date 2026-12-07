@@ -25,12 +25,7 @@ const URL: &str = "http://127.0.0.1:9/users";
 /// The words the window says when the request could not be completed.
 const WHY: &str = "Couldn't complete the request";
 
-fn says(device: &Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as says;
 
 fn drawn(device: &Device, prefixes: &[&str]) -> Value {
     tilo_test_env::wait_for(format!("{} draws {prefixes:?}", device.label), || {
@@ -42,29 +37,7 @@ fn drawn(device: &Device, prefixes: &[&str]) -> Value {
     })
 }
 
-/// Press `target` where it is drawn, as the person's pointer presses it.
-fn press_at(device: &Device, target: &Value) {
-    let rect = target["rect"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the control's rect: {target}"));
-    let (x, y, width, height) = (
-        rect[0].as_f64().expect("the rect's x"),
-        rect[1].as_f64().expect("the rect's y"),
-        rect[2].as_f64().expect("the rect's width"),
-        rect[3].as_f64().expect("the rect's height"),
-    );
-    let answer = device.ask(&json!({
-        "op": "click_at",
-        "x": x + width / 2.0,
-        "y": y + height / 2.0,
-    }));
-    assert!(
-        answer.get("err").is_none(),
-        "{} presses {target} at ({x}, {y}): {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::device_click_target as press_at;
 
 /// Press the first control named one of `prefixes`, once it is drawn.
 fn press_any(device: &Device, prefixes: &[&str]) {

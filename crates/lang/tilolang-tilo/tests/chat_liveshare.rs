@@ -112,13 +112,7 @@ fn pictured(row: &UiNode) -> Vec<String> {
         .collect()
 }
 
-/// The key of the node of `kind` in `node` labelled `label`.
-fn labelled(node: &UiNode, kind: &str, label: &str) -> Option<String> {
-    node.of_kind(kind)
-        .iter()
-        .find(|n| n.props.get("label") == Some(&Value::text(label)))
-        .map(|n| n.key.clone())
-}
+use crate::common::labelled_key_opt as labelled;
 
 /// Run what the control `key` of `view` does on `event`, as the person does, answering the
 /// system's confirm where what it does leaves the system.
