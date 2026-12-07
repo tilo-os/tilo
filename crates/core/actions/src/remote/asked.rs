@@ -960,8 +960,9 @@ pub struct KeptAsk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<crate::InvocationUpdate>,
     /// The call's arguments as its person changed them when they approved it
-    /// ([`Resolve::edits`]), beside the call as it was asked ([`Self::request`]): what runs, and
-    /// what a device that takes it again after a restart runs.
+    /// ([`Resolve::edits`]), beside the call as it was asked ([`Self::request`]): what ran.
+    /// Written by this device with the end, and never read back to run a call: a mark beside a
+    /// record is any member's to write, so an edit there runs nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<serde_json::Map<String, serde_json::Value>>,
     /// The window a person's press asked it in ([`AskedDispatch::pressed`]), and the control it

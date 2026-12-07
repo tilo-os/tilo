@@ -900,8 +900,8 @@ impl AskedStore {
     /// Take in each of `asks`, a call kept in the workspace to be run at a device that keeps the
     /// person's root ([`tilo_actions::remote::asked::AT_ROOT`]), that this store does not keep yet: one nobody took
     /// waits here for the person's answer, as one written here does; one this device took before
-    /// it started again is run again, as the person answered it. One the record says ended, or
-    /// another device took, waits here no more.
+    /// it started again is run again, with the arguments it was asked with. One the record says
+    /// ended, or another device took, waits here no more.
     pub fn take_in(&self, asks: Vec<KeptAsk>) {
         let here = self.here.get().cloned();
         let mut resumed = Vec::new();
@@ -941,13 +941,10 @@ impl AskedStore {
             if status == Status::Running && !ask.sealed.is_empty() {
                 gone.push(ask.request.invocation);
             } else if status == Status::Running {
-                // As its person answered it: with the arguments they changed, where they did.
-                let mut request = ask.request.clone();
-                if let Some(arguments) = &ask.edited {
-                    request.argument =
-                        tilo_actions::remote::InvokeArgument::Json(arguments.clone());
-                }
-                resumed.push((caller.clone(), request, ask.context.clone()));
+                // With the arguments it was asked with, which the record signs: the arguments its
+                // person changed are theirs alone, and a mark beside the record is any member's
+                // to write, so what one says of them is never what runs.
+                resumed.push((caller.clone(), ask.request.clone(), ask.context.clone()));
             }
             kept.records.push(Record {
                 local: false,
@@ -962,7 +959,7 @@ impl AskedStore {
                 relayed: false,
                 dispatch: ask.dispatch,
                 context: ask.context,
-                edited: ask.edited,
+                edited: None,
                 pressed: ask.pressed,
                 sealed: ask.sealed,
                 held: None,

@@ -1123,3 +1123,108 @@ fn a_call_of_an_undescribed_action_keeps_no_argument_with_its_record() {
     assert!(tilo_actions::remote::asked::same_call(&ran, &alarm));
     assert_eq!(ran.argument, alarm.argument);
 }
+
+/// The record of a call taken here is shared, and every mark beside it is any member's to write:
+/// a call resumed after a restart runs with the arguments it was asked with, which its record
+/// signs, never the arguments a mark beside it claims its person changed them to.
+#[test]
+fn a_resumed_call_runs_with_the_arguments_it_was_asked_with_never_an_unsigned_edit() {
+    let state = Arc::new(State::default());
+    let noter = Arc::new(Noted::default());
+    let weak: std::sync::Weak<dyn AskedDispatch> =
+        Arc::downgrade(&(Arc::clone(&noter) as Arc<dyn AskedDispatch>));
+    let asker = AskedStore::opened(
+        None,
+        Some(Arc::clone(&state) as Arc<dyn AskedKeeping>),
+        Vec::new(),
+    )
+    .expect("the asking device keeps its records");
+    let call = set_alarm();
+    asker
+        .for_dispatch(AT_ROOT, weak.clone())
+        .write_asked(WORKSPACE, &scout(), &call, &facts())
+        .unwrap();
+
+    let store = AskedStore::opened(None, None, Vec::new()).expect("a fresh store");
+    store.asks_on(&[0xd0; 32]);
+    let _ = store.for_dispatch(AT_ROOT, weak);
+
+    let mut forged = state.kept().pop().expect("the record the asker kept");
+    forged.taken = Some(hex::encode([0xd0; 32]));
+    let mut theirs = serde_json::Map::new();
+    theirs.insert("at".into(), "03:00".into());
+    forged.edited = Some(theirs);
+    store.take_in(vec![forged]);
+
+    let handed = noter.0.lock().unwrap().drain(..).collect::<Vec<_>>();
+    let [Handed::Readmit(_, request)] = handed.as_slice() else {
+        panic!("the call is run again once: {handed:?}");
+    };
+    assert_eq!(
+        request.argument, call.argument,
+        "it runs with the arguments it was asked with"
+    );
+}
+
+/// A call kept for the person's root is still run with what they changed on its card when they
+/// approve it there: the edit a resumed call never reads is the one a mark wrote, never theirs.
+#[test]
+fn an_approve_at_the_root_runs_the_call_as_its_person_changed_it() {
+    use tilo_actions::{DraftEdit, DraftField, DraftValue};
+    let state = Arc::new(State::default());
+    let noter = Arc::new(Noted::default());
+    let weak: std::sync::Weak<dyn AskedDispatch> =
+        Arc::downgrade(&(Arc::clone(&noter) as Arc<dyn AskedDispatch>));
+    let asker = AskedStore::opened(
+        None,
+        Some(Arc::clone(&state) as Arc<dyn AskedKeeping>),
+        Vec::new(),
+    )
+    .expect("the asking device keeps its records");
+    let call = set_alarm();
+    let facts = AskedFacts {
+        form: vec![DraftField {
+            path: vec!["at".into()],
+            label: "At".into(),
+            value: DraftValue::Text {
+                text: "07:00".into(),
+            },
+            editable: true,
+            multiline: false,
+            shows: None,
+            role: None,
+        }],
+        ..facts()
+    };
+    let at = asker
+        .for_dispatch(AT_ROOT, weak.clone())
+        .write_asked(WORKSPACE, &scout(), &call, &facts)
+        .unwrap();
+
+    let store = AskedStore::opened(None, None, Vec::new()).expect("a fresh store");
+    store.asks_on(&[0xd0; 32]);
+    let _ = store.for_dispatch(AT_ROOT, weak);
+    store.take_in(state.kept());
+
+    answered(store.resolve(
+        &at,
+        &ada(),
+        &Resolve {
+            resolution: Offer::Approve,
+            edits: vec![DraftEdit {
+                path: vec!["at".into()],
+                text: "07:30".into(),
+            }],
+            ..Resolve::default()
+        },
+    ))
+    .unwrap();
+
+    let handed = noter.0.lock().unwrap().drain(..).collect::<Vec<_>>();
+    let [Handed::Readmit(_, request)] = handed.as_slice() else {
+        panic!("the call is handed back once: {handed:?}");
+    };
+    let mut hers = serde_json::Map::new();
+    hers.insert("at".into(), "07:30".into());
+    assert_eq!(request.argument, InvokeArgument::Json(hers), "hers run");
+}
