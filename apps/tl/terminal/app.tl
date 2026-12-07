@@ -145,7 +145,8 @@ type Session (title: title, untitled: "Terminal") {
     /// The window's title, as the program set it; empty shows the app's.
     title: Text = ""
     /// Where the session runs, encoded: `host`, `environment`, `environment:<record>` or
-    /// `linux-vm:<vm>`. It outlives every shell that runs in it, so reopening goes back to it.
+    /// `linux-vm:<vm>`, and the shell engine's own encoding of the same place from the open that
+    /// ran there on. It outlives every shell that runs in it, so reopening goes back to it.
     target: Text = ""
     /// The session on a relay this one re-attaches to, when it was carried.
     relay: Text = ""
@@ -388,7 +389,7 @@ fn runs_elsewhere(s: Session, me: Actor) -> Bool {
 
 /// Opens a shell where the session says it runs and shows it in the window.
 action open_shell(s: Session) uses shell {
-    require s.target != "host" or invoker.kind() != .agent "an agent never opens the device's own shell"
+    require target_place(s.target) != "host" or invoker.kind() != .agent "an agent never opens the device's own shell"
     s.state = .opening
     s.trouble = ""
     s.held = ""
@@ -497,8 +498,30 @@ destructive action open_in(s: Session, target: Text) uses shell (
     open_shell(s)
 }
 
+/// A target as the shell's engine encodes it in the answer to an open: its kind and, when it has
+/// one, the environment's record or the Linux VM.
+type EngineTarget {
+    kind: Text
+    record: Text = ""
+    vm: Text = ""
+}
+
+/// Where a session runs, in the words the app writes it: the record holds the app's form until a
+/// shell opens, and from then the engine's encoding of the same place.
+fn target_place(raw: Text) -> Text {
+    match json.decode<EngineTarget>(raw) {
+        .ok(seen) => if seen.kind == "linux-vm" {
+            "linux-vm:{seen.vm}"
+        } else if seen.kind == "environment" and seen.record != "" {
+            "environment:{seen.record}"
+        } else { seen.kind },
+        .err(_) => raw,
+    }
+}
+
 /// What a person calls where `target` runs: an environment by the name it was given.
-fn target_name(target: Text, all: environment.Environments) -> Text {
+fn target_name(raw: Text, all: environment.Environments) -> Text {
+    let target = target_place(raw)
     if target == "host" {
         "Your shell on this device"
     } else if target == "workspace" {
@@ -1285,29 +1308,28 @@ view target_menu(s: Session) {
     state folder: Text = ""
     state writable: Bool = true
     let all = environment.environments
+    let place = target_place(s.target)
     ui.MenuButton(
         target_name(s.target, all),
-        icon: if s.target == "host" {
+        icon: if place == "host" {
             .laptop
-        } else if s.target.starts_with("linux-vm:") { .server } else { .terminal },
+        } else if place.starts_with("linux-vm:") { .server } else { .terminal },
         icon_only: space.compact,
     ) {
         ui.MenuItem(
             "Default environment",
-            checked: s.target == "environment"
-                or s.target == ""
-                or s.target == "environment:default",
+            checked: place == "environment" or place == "" or place == "environment:default",
             disabled: not here.available,
         ) {
             on choose: open_in(s, "environment")
         }
         for entry in all.environments.filter(e -> e.record != "default") {
-            ui.MenuItem(entry.name, checked: s.target == "environment:{entry.record}") {
+            ui.MenuItem(entry.name, checked: place == "environment:{entry.record}") {
                 on choose: open_in(s, "environment:{entry.record}")
             }
         }
         if invoker.kind() != .agent {
-            ui.MenuItem("Your shell on this device", checked: s.target == "host") {
+            ui.MenuItem("Your shell on this device", checked: place == "host") {
                 on choose: open_in(s, "host")
             }
         }
@@ -1529,7 +1551,7 @@ view session_body(s: Session) {
 }
 
 fn opening_line(s: Session) -> Text {
-    if s.target == "host" {
+    if target_place(s.target) == "host" {
         "Opening your shell on this device…"
     } else {
         "Opening the shell where this workspace runs…"

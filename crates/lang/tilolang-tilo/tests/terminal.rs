@@ -75,6 +75,29 @@ mod cases {
         format!("no session `{shell}` is live on this device")
     }
 
+    /// Whether `target` names the device's own shell, as the app writes it or as the device
+    /// encoded it in an open answer.
+    fn is_host(target: &str) -> bool {
+        target == "host" || target.contains(r#""kind":"host""#)
+    }
+
+    /// Where a session runs, as the terminal engine encodes a target in its open answer: the
+    /// app's words for it, as JSON.
+    fn encoded_target(target: &str) -> String {
+        if target.starts_with('{') {
+            // Already the device's own encoding, as a session that already opened asks again.
+            return target.to_owned();
+        }
+        match target.split_once(':') {
+            Some(("environment", record)) if record != "default" => {
+                json!({"kind": "environment", "record": record}).to_string()
+            }
+            Some(("environment", _)) => json!({"kind": "environment"}).to_string(),
+            Some(("linux-vm", vm)) => json!({"kind": "linux-vm", "vm": vm}).to_string(),
+            _ => json!({"kind": target}).to_string(),
+        }
+    }
+
     /// A `cargo test` run with the failing test a session's rows show.
     fn failing_test_run(ended_ms: i64) -> String {
         reported(
@@ -189,7 +212,9 @@ mod cases {
                     Ok(json!({
                         "shell": shell,
                         "shell_name": "ush",
-                        "target": target,
+                        // The device answers where it ran as its own encoding of the target,
+                        // never as the words the app asked it with.
+                        "target": encoded_target(target),
                         "relay_session": self
                             .carries
                             .borrow()
@@ -217,7 +242,7 @@ mod cases {
                 "refuses_agent" => {
                     let shell = asked["shell"].as_str().unwrap_or_default();
                     match self.live.borrow().iter().find(|(live, _)| live == shell) {
-                        Some((_, target)) if agent && target == "host" => Ok(no_such_shell(shell)),
+                        Some((_, target)) if agent && is_host(target) => Ok(no_such_shell(shell)),
                         Some(_) => Ok(String::new()),
                         None => Ok(no_such_shell(shell)),
                     }
@@ -930,7 +955,11 @@ mod cases {
             assert_eq!(history.len(), 1);
             assert_eq!(t.text(&history[0], "command"), "cargo test");
             assert_eq!(t.text(&history[0], "cwd"), "/home/ada/src/tilo");
-            assert_eq!(t.text(&history[0], "environment"), "environment");
+            // A run keeps where its shell ran as the open answered it.
+            assert_eq!(
+                t.text(&history[0], "environment"),
+                r#"{"kind":"environment"}"#
+            );
             assert_eq!(t.int(&history[0], "exit"), 101);
             assert_eq!(t.text(&history[0], "session"), t.session.id_string());
         }
@@ -1113,7 +1142,11 @@ mod cases {
                 InvokeOutcome::Done(_)
             ));
             assert_eq!(t.text(&t.session, "shell"), "shell-2");
-            assert_eq!(t.text(&t.session, "target"), "environment");
+            // A real open writes where the shell ran as the device encoded it.
+            assert_eq!(
+                t.text(&t.session, "target"),
+                r#"{"kind":"environment"}"#
+            );
             // Letting a held command go reaches it as well.
             let t = Term::opened();
             t.call(
@@ -1598,7 +1631,11 @@ mod cases {
                 &[("s", t.s()), ("target", Value::text("environment:work"))],
             );
             assert_eq!(t.text(&t.here, "recent"), "environment:work");
-            assert_eq!(t.text(&t.session, "target"), "environment:work");
+            assert_eq!(
+                t.text(&t.session, "target"),
+                r#"{"kind":"environment","record":"work"}"#,
+                "the open wrote the device's encoding of the target it ran"
+            );
             let second = t.new_session();
             t.call("attach", &[("s", Value::resource(&second))]);
             assert_eq!(
@@ -1618,7 +1655,7 @@ mod cases {
             t.call("attach", &[("s", Value::resource(&third))]);
             assert_eq!(
                 t.text(&third, "target"),
-                "environment:work",
+                r#"{"kind":"environment","record":"work"}"#,
                 "a new window opens the environment, never the device's shell"
             );
         }
@@ -1642,7 +1679,7 @@ mod cases {
             t.call("attach", &[("s", Value::resource(&next))]);
             assert_eq!(
                 t.text(&next, "target"),
-                "environment",
+                r#"{"kind":"environment"}"#,
                 "a refused shell is no place for the next window"
             );
             assert_eq!(
@@ -1683,6 +1720,13 @@ mod cases {
                 "the shell it ran before is let go"
             );
             assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            // The device answers where a shell ran as its own encoding of the target, which the
+            // session keeps from the open on: what the window draws is still the person's words.
+            assert_eq!(
+                t.text(&t.session, "target"),
+                r#"{"kind":"host"}"#,
+                "the open wrote the device's encoding of the target"
+            );
             assert_eq!(t.state(), "open: Your shell on this device");
             let window = t.window();
             assert_eq!(
@@ -1926,7 +1970,15 @@ mod cases {
                 "open_in",
                 &[("s", t.s()), ("target", Value::text("host"))],
             );
+            // A window really open on the device's own shell keeps the device's encoding of the
+            // target; the app's own guard still names the shell as the device's and refuses an
+            // agent before the device is asked.
             let host = Term::at("host");
+            assert_eq!(
+                host.text(&host.session, "target"),
+                r#"{"kind":"host"}"#,
+                "the open wrote the device's encoding of the target"
+            );
             let before = host.engine.count("open");
             host.refused_as(&one, "open_shell", &[("s", host.s())]);
             assert_eq!(
@@ -2241,6 +2293,22 @@ mod cases {
             );
             assert_eq!(t.engine.asks("open").last().unwrap()["target"], "host");
             assert_eq!(t.state(), "open: Your shell on this device");
+            // The menu shows the person's own shell as where the session runs, though the record
+            // holds the device's encoding of it.
+            let menu = t.target_menu(&me(), &t.session);
+            let host = node_with(menu.tree(), "ui.MenuItem", "label", "Your shell on this device");
+            assert!(
+                flag(host, "checked"),
+                "the menu marks the person's shell: {}",
+                dump(menu.tree())
+            );
+            let default =
+                node_with(menu.tree(), "ui.MenuItem", "label", "Default environment");
+            assert!(
+                !flag(default, "checked"),
+                "and marks no environment: {}",
+                dump(menu.tree())
+            );
         }
 
         phase input_the_device_cannot_review_is_refused_before_it_is_written;

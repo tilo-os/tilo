@@ -1042,3 +1042,16 @@ d-iczcarsu = Abgewiesen
     .w-the-device-did-not-answer = das Gerät hat nicht geantwortet
 
 d-6yerqhcb = Zurückholen~present
+
+d-gfw45w7t = Ziel der Shell
+    .doc = Ein Ziel, wie die Engine der Shell es in der Antwort auf ein Öffnen kodiert: seine Art und, wenn es eines hat, die Kennung der Umgebung oder die Linux-VM.
+    .noun = { $count ->
+        [one] Ziel der Shell
+       *[other] Ziele der Shell
+    }
+
+d-z2q5hhpy = Art
+
+d-m6y7hqp5 = Umgebungskennung
+
+d-qwcy6ymy = Linux-VM
