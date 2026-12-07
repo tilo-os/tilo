@@ -1094,7 +1094,6 @@ doc = false
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
 "tilo-compositor" = { path = "../../crates/desktop/compositor", default-features = false, features = ["test-support"] }
 "tilo-connectivity-service" = { path = "../../crates/os/connectivity-service", default-features = false, features = [] }
-"tilo-connector" = { path = "../../crates/integrations/connector", default-features = false, features = [] }
 "tilo-contact-directory" = { path = "../../crates/core/tilo-contact-directory", default-features = false, features = [] }
 "tilo-content" = { path = "../../crates/core/content", default-features = false, features = ["default", "dir"] }
 "tilo-content-blocker" = { path = "../../crates/engines/content-blocker", default-features = false, features = [] }
@@ -3599,7 +3598,6 @@ doc = false
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
 "tilo-compositor" = { path = "../../crates/desktop/compositor", default-features = false, features = ["test-support"] }
 "tilo-connectivity-service" = { path = "../../crates/os/connectivity-service", default-features = false, features = [] }
-"tilo-connector" = { path = "../../crates/integrations/connector", default-features = false, features = [] }
 "tilo-contact-directory" = { path = "../../crates/core/tilo-contact-directory", default-features = false, features = [] }
 "tilo-content" = { path = "../../crates/core/content", default-features = false, features = ["default", "dir"] }
 "tilo-content-blocker" = { path = "../../crates/engines/content-blocker", default-features = false, features = [] }

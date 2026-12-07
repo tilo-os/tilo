@@ -97,6 +97,10 @@ fn child_object(doc: &mut AutoCommit, parent: &ObjId, key: &str, kind: ObjType) 
     }
 }
 
+fn warn_doc_error(op: &str, key: impl std::fmt::Display, error: &automerge::AutomergeError) {
+    eprintln!("tilo-desktop-model: desktop_doc {op} `{key}` failed: {error}");
+}
+
 /// Compared as JSON values rather than bytes: a map inside `value`
 /// serialises in a different order once it has been read back, and that is
 /// not a change. `false` when `value` does not serialise.
@@ -114,15 +118,18 @@ fn put_json_if_changed<T: serde::Serialize>(
         .and_then(|blob| serde_json::from_slice::<serde_json::Value>(&blob).ok());
     if current.as_ref() != Some(&wanted)
         && let Ok(blob) = serde_json::to_vec(value)
+        && let Err(error) = doc.put(parent, key, ScalarValue::Bytes(blob))
     {
-        let _ = doc.put(parent, key, ScalarValue::Bytes(blob));
+        warn_doc_error("put", key, &error);
     }
     true
 }
 
 fn delete_if_present(doc: &mut AutoCommit, parent: &ObjId, key: &str) {
-    if doc.get(parent, key).ok().flatten().is_some() {
-        let _ = doc.delete(parent, key);
+    if doc.get(parent, key).ok().flatten().is_some()
+        && let Err(error) = doc.delete(parent, key)
+    {
+        warn_doc_error("delete", key, &error);
     }
 }
 
@@ -145,7 +152,9 @@ fn sync_blob_map<T: serde::Serialize>(
     }
     let stale: Vec<String> = doc.keys(&map).filter(|k| !wanted.contains(k)).collect();
     for item_key in stale {
-        let _ = doc.delete(&map, item_key.as_str());
+        if let Err(error) = doc.delete(&map, item_key.as_str()) {
+            warn_doc_error("delete", &item_key, &error);
+        }
     }
 }
 
@@ -201,7 +210,9 @@ fn sync_list<T, K: EntryId>(
         }
     }
     for index in doomed.into_iter().rev() {
-        let _ = doc.delete(list, index);
+        if let Err(error) = doc.delete(list, index) {
+            warn_doc_error("delete", index, &error);
+        }
     }
     for (index, item) in items.iter().enumerate() {
         let id = id_of(item);
@@ -213,38 +224,50 @@ fn sync_list<T, K: EntryId>(
         }
         let later = (index.saturating_add(1)..doc.length(list))
             .find(|&j| entry_id(doc, list, j) == Some(id));
-        if let Some(later) = later {
-            let _ = doc.delete(list, later);
+        if let Some(later) = later
+            && let Err(error) = doc.delete(list, later)
+        {
+            warn_doc_error("delete", later, &error);
         }
         let at = index.min(doc.length(list));
         let Ok(entry) = doc.insert_object(list, at, ObjType::Map) else {
             continue;
         };
-        let _ = doc.put(&entry, "id", id.scalar());
+        if let Err(error) = doc.put(&entry, "id", id.scalar()) {
+            warn_doc_error("put", "id", &error);
+        }
         write(doc, &entry, item);
     }
     for index in (items.len()..doc.length(list)).rev() {
-        let _ = doc.delete(list, index);
+        if let Err(error) = doc.delete(list, index) {
+            warn_doc_error("delete", index, &error);
+        }
     }
 }
 
 fn write_tab(doc: &mut AutoCommit, entry: &ObjId, tab: &Tab) {
-    let _ = doc.put_str_if_changed(entry, "title", &tab.title);
+    if let Err(error) = doc.put_str_if_changed(entry, "title", &tab.title) {
+        warn_doc_error("put", "title", &error);
+    }
     match &tab.app_title {
         Some(app_title) => {
-            let _ = doc.put_str_if_changed(entry, "app_title", app_title);
+            if let Err(error) = doc.put_str_if_changed(entry, "app_title", app_title) {
+                warn_doc_error("put", "app_title", &error);
+            }
         }
         None => delete_if_present(doc, entry, "app_title"),
     }
     put_json_if_changed(doc, entry, "tile_json", &tab.tile);
     if tab.view.is_empty() {
         delete_if_present(doc, entry, "view");
-    } else {
-        let _ = doc.put_str_if_changed(entry, "view", &tab.view);
+    } else if let Err(error) = doc.put_str_if_changed(entry, "view", &tab.view) {
+        warn_doc_error("put", "view", &error);
     }
     if tab.pinned {
-        if doc.bool_at(entry, "pinned") != Some(true) {
-            let _ = doc.put(entry, "pinned", true);
+        if doc.bool_at(entry, "pinned") != Some(true)
+            && let Err(error) = doc.put(entry, "pinned", true)
+        {
+            warn_doc_error("put", "pinned", &error);
         }
     } else {
         delete_if_present(doc, entry, "pinned");
@@ -258,7 +281,9 @@ fn write_group(doc: &mut AutoCommit, entry: &ObjId, group: &WindowGroup) {
 }
 
 fn write_strip(doc: &mut AutoCommit, entry: &ObjId, strip: &Strip) {
-    let _ = doc.put_str_if_changed(entry, "name", &strip.name);
+    if let Err(error) = doc.put_str_if_changed(entry, "name", &strip.name) {
+        warn_doc_error("put", "name", &error);
+    }
     if let Some(groups) = child_object(doc, entry, GROUPS_KEY, ObjType::List) {
         sync_list(
             doc,
@@ -273,7 +298,9 @@ fn write_strip(doc: &mut AutoCommit, entry: &ObjId, strip: &Strip) {
 fn write_workspace(doc: &mut AutoCommit, entry: &ObjId, ws: &Workspace) {
     match ws.policy.owner() {
         Some(owner) => {
-            let _ = doc.put_str_if_changed(entry, "owner", owner);
+            if let Err(error) = doc.put_str_if_changed(entry, "owner", owner) {
+                warn_doc_error("put", "owner", &error);
+            }
         }
         None => delete_if_present(doc, entry, "owner"),
     }
@@ -349,7 +376,10 @@ fn write_layout(doc: &mut AutoCommit, entry: &ObjId, layout: &WorkspaceLayout) {
     match layout.kind {
         LayoutKind::Strips => delete_if_present(doc, entry, KIND_KEY),
         LayoutKind::Canvas => {
-            let _ = doc.put_str_if_changed(entry, KIND_KEY, LayoutKind::Canvas.as_str());
+            if let Err(error) = doc.put_str_if_changed(entry, KIND_KEY, LayoutKind::Canvas.as_str())
+            {
+                warn_doc_error("put", KIND_KEY, &error);
+            }
         }
     }
     if !layout.places.is_empty() || obj(doc, entry, CANVAS_KEY).is_some() {
@@ -511,7 +541,9 @@ pub fn seed(doc: &mut AutoCommit, desktop: &Layout) {
 pub fn seed_of_the_view(doc: &mut AutoCommit, desktop: &Layout) -> bool {
     let before = doc.pending_ops();
     let active = desktop.active.to_string();
-    let _ = doc.put_str_if_changed(&ROOT, ACTIVE_KEY, &active);
+    if let Err(error) = doc.put_str_if_changed(&ROOT, ACTIVE_KEY, &active) {
+        warn_doc_error("put", ACTIVE_KEY, &error);
+    }
     put_json_if_changed(doc, &ROOT, VIEW_KEY, &View::of(desktop));
     let after_view = doc.pending_ops();
     write_workspaces(doc, desktop);
@@ -929,7 +961,9 @@ pub fn note_record(doc: &mut AutoCommit, tab: TabId, record: &str) -> bool {
     let Some(map) = child_object(doc, &ROOT, RECORDS_KEY, ObjType::Map) else {
         return false;
     };
-    let _ = doc.put_str_if_changed(&map, tab.to_string(), record);
+    if let Err(error) = doc.put_str_if_changed(&map, tab.to_string(), record) {
+        warn_doc_error("put", tab, &error);
+    }
     doc.pending_ops() > before
 }
 
@@ -941,12 +975,16 @@ pub fn set_records(doc: &mut AutoCommit, records: &[(TabId, String)]) {
     let mut wanted = HashSet::new();
     for (tab, record) in records {
         let key = tab.to_string();
-        let _ = doc.put_str_if_changed(&map, &key, record);
+        if let Err(error) = doc.put_str_if_changed(&map, &key, record) {
+            warn_doc_error("put", &key, &error);
+        }
         wanted.insert(key);
     }
     let stale: Vec<String> = doc.keys(&map).filter(|key| !wanted.contains(key)).collect();
     for key in stale {
-        let _ = doc.delete(&map, key.as_str());
+        if let Err(error) = doc.delete(&map, key.as_str()) {
+            warn_doc_error("delete", &key, &error);
+        }
     }
 }
 
@@ -975,12 +1013,16 @@ pub fn set_items(doc: &mut AutoCommit, items: &[(TabId, String)]) {
     let mut wanted = HashSet::new();
     for (tab, item) in items {
         let key = tab.to_string();
-        let _ = doc.put_str_if_changed(&map, &key, item);
+        if let Err(error) = doc.put_str_if_changed(&map, &key, item) {
+            warn_doc_error("put", &key, &error);
+        }
         wanted.insert(key);
     }
     let stale: Vec<String> = doc.keys(&map).filter(|key| !wanted.contains(key)).collect();
     for key in stale {
-        let _ = doc.delete(&map, key.as_str());
+        if let Err(error) = doc.delete(&map, key.as_str()) {
+            warn_doc_error("delete", &key, &error);
+        }
     }
 }
 
@@ -1006,12 +1048,16 @@ pub fn set_window_authors(doc: &mut AutoCommit, authors: &crate::ownership::Auth
     let mut wanted = HashSet::new();
     for (id, author) in authors {
         let key = id.to_string();
-        let _ = doc.put_str_if_changed(&map, &key, author);
+        if let Err(error) = doc.put_str_if_changed(&map, &key, author) {
+            warn_doc_error("put", &key, &error);
+        }
         wanted.insert(key);
     }
     let stale: Vec<String> = doc.keys(&map).filter(|key| !wanted.contains(key)).collect();
     for key in stale {
-        let _ = doc.delete(&map, key.as_str());
+        if let Err(error) = doc.delete(&map, key.as_str()) {
+            warn_doc_error("delete", &key, &error);
+        }
     }
 }
 
@@ -1052,8 +1098,10 @@ pub fn note_opened_by(
         return false;
     };
     for (tab, run) in opened {
-        if let Ok(text) = serde_json::to_string(run) {
-            let _ = doc.put_str_if_changed(&map, tab.to_string(), &text);
+        if let Ok(text) = serde_json::to_string(run)
+            && let Err(error) = doc.put_str_if_changed(&map, tab.to_string(), &text)
+        {
+            warn_doc_error("put", tab, &error);
         }
     }
     let mut tree = Layout::default();
@@ -1067,7 +1115,9 @@ pub fn note_opened_by(
         })
         .collect();
     for key in gone {
-        let _ = doc.delete(&map, key.as_str());
+        if let Err(error) = doc.delete(&map, key.as_str()) {
+            warn_doc_error("delete", &key, &error);
+        }
     }
     doc.pending_ops() > before
 }
@@ -1116,7 +1166,9 @@ pub(crate) fn put_window_state(
     match state {
         Some(state) => {
             let map = child_object(doc, &ROOT, WINDOW_STATES_KEY, ObjType::Map)?;
-            let _ = doc.put_str_if_changed(&map, tab.to_string(), state);
+            if let Err(error) = doc.put_str_if_changed(&map, tab.to_string(), state) {
+                warn_doc_error("put", tab, &error);
+            }
         }
         None => {
             if let Some(map) = obj(doc, &ROOT, WINDOW_STATES_KEY) {
@@ -1142,8 +1194,10 @@ fn keep_window_states(
         return;
     };
     for (tab, state) in carried {
-        if tree.tab(tab).is_some() {
-            let _ = doc.put_str_if_changed(&map, tab.to_string(), &state);
+        if tree.tab(tab).is_some()
+            && let Err(error) = doc.put_str_if_changed(&map, tab.to_string(), &state)
+        {
+            warn_doc_error("put", tab, &error);
         }
     }
     let gone: Vec<String> = doc
@@ -1155,7 +1209,9 @@ fn keep_window_states(
         })
         .collect();
     for key in gone {
-        let _ = doc.delete(&map, key.as_str());
+        if let Err(error) = doc.delete(&map, key.as_str()) {
+            warn_doc_error("delete", &key, &error);
+        }
     }
 }
 
@@ -1187,9 +1243,7 @@ pub fn write_shared(
     set_window_authors(doc, authors);
     keep_window_states(doc, tree, carried);
     for key in ENTRY_KEYS.into_iter().chain([ACTIVE_KEY, VIEW_KEY]) {
-        if doc.get(&ROOT, key).ok().flatten().is_some() {
-            let _ = doc.delete(&ROOT, key);
-        }
+        delete_if_present(doc, &ROOT, key);
     }
     doc.pending_ops() > before
 }

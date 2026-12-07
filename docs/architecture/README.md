@@ -157,5 +157,3 @@ is deleted.
 - [Several actors in one web page](web-page-actors.md): agents, people and
   devices working in one Browser tab, the tab's record, review, and a form as
   typed actions.
-- [Session UI inventory](ui-inventory.md): which shell surfaces still lay
-  themselves out by hand, and what replaces each.

@@ -372,8 +372,12 @@ impl HostedVm {
     /// beyond that, so stopping is never billed for a slow shutdown.
     pub fn stop(&mut self) -> Result<(), VmError> {
         if let Some(process) = self.process.take() {
-            let _ = self.agent(&HostMessage::MountFiles { shares: Vec::new() });
-            let _ = self.sync_guest();
+            if let Err(error) = self.agent(&HostMessage::MountFiles { shares: Vec::new() }) {
+                eprintln!("tilo-linux-vm hosted: unmounting shares before stop: {error}");
+            }
+            if let Err(error) = self.sync_guest() {
+                eprintln!("tilo-linux-vm hosted: syncing guest before stop: {error}");
+            }
             self.finish(process);
             self.ended(RunEnd::Stopped)?;
         }
@@ -403,7 +407,10 @@ impl HostedVm {
                 }
                 Action::SyncShares => self.sync_shares()?,
                 Action::DetachShares => {
-                    let _ = self.agent(&HostMessage::MountFiles { shares: Vec::new() });
+                    if let Err(error) = self.agent(&HostMessage::MountFiles { shares: Vec::new() })
+                    {
+                        eprintln!("tilo-linux-vm hosted: detaching shares: {error}");
+                    }
                     self.stop_servers();
                     self.desired.clear();
                 }
@@ -526,7 +533,7 @@ impl HostedVm {
         std::fs::create_dir_all(&self.files.run)?;
         std::fs::create_dir_all(self.files.vmm())?;
         for socket in [self.files.api_socket(), self.files.vsock_socket()] {
-            let _ = std::fs::remove_file(socket);
+            remove_file_if_present(&socket, "stale socket");
         }
         self.restoring = snapshot.valid();
         if !self.restoring {
@@ -593,13 +600,15 @@ impl HostedVm {
                 return Err(error.into());
             }
         };
-        let _ = std::fs::write(
+        if let Err(error) = std::fs::write(
             self.pid_file(),
             match self.slot {
                 Some(slot) => format!("{} {slot}", process.id()),
                 None => process.id().to_string(),
             },
-        );
+        ) {
+            eprintln!("tilo-linux-vm hosted: writing pid file: {error}");
+        }
         self.process = Some(process);
         self.meter
             .started((self.clock)(), std::mem::take(&mut self.bill_next));
@@ -639,10 +648,12 @@ impl HostedVm {
             if let Err(error) = jail.helper.stop(slot) {
                 eprintln!("tilo-linux-vm hosted: stopping slot {slot}: {error}");
             }
-        } else {
-            let _ = process.kill();
+        } else if let Err(error) = process.kill() {
+            eprintln!("tilo-linux-vm hosted: killing VM process: {error}");
         }
-        let _ = process.wait();
+        if let Err(error) = process.wait() {
+            eprintln!("tilo-linux-vm hosted: waiting for VM process: {error}");
+        }
         self.release();
     }
 
@@ -678,7 +689,9 @@ impl HostedVm {
         let started = Instant::now();
         loop {
             if let Ok(mut stream) = link.connect(AGENT_PORT) {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                if let Err(error) = stream.set_read_timeout(Some(Duration::from_secs(10))) {
+                    eprintln!("tilo-linux-vm hosted: setting agent handshake timeout: {error}");
+                }
                 if client::handshake(&mut stream).is_ok() {
                     break;
                 }
@@ -747,7 +760,7 @@ impl HostedVm {
             .find(|port| !self.servers.iter().any(|server| server.port == *port))
             .ok_or_else(|| std::io::Error::other("too many shares for one VM"))?;
         let listener_path = AgentLink::hybrid_listener(&self.files.vsock_socket(), port);
-        let _ = std::fs::remove_file(&listener_path);
+        remove_file_if_present(&listener_path, "stale share listener");
         let listener = tilo_files::native::socket::bind(&listener_path)?;
         // A jailed Firecracker runs as the VM's uid: it may connect. The
         // directory holds only this VM's sockets and is closed to others.
@@ -792,12 +805,16 @@ impl HostedVm {
 
     fn stop_servers(&mut self) {
         for mut server in self.servers.drain(..) {
-            let _ = server.process.kill();
-            let _ = server.process.wait();
-            let _ = std::fs::remove_file(AgentLink::hybrid_listener(
-                &self.files.vsock_socket(),
-                server.port,
-            ));
+            if let Err(error) = server.process.kill() {
+                eprintln!("tilo-linux-vm hosted: killing share server: {error}");
+            }
+            if let Err(error) = server.process.wait() {
+                eprintln!("tilo-linux-vm hosted: waiting for share server: {error}");
+            }
+            remove_file_if_present(
+                &AgentLink::hybrid_listener(&self.files.vsock_socket(), server.port),
+                "share listener",
+            );
         }
     }
 
@@ -805,7 +822,7 @@ impl HostedVm {
         let snapshot = self.files.snapshot();
         let api = Api::new(self.files.api_socket());
         api.pause()?;
-        let _ = std::fs::remove_file(&snapshot.diff);
+        remove_file_if_present(&snapshot.diff, "stale snapshot diff");
         api.snapshot(
             &self.files.for_vmm(&snapshot.new_state),
             &self.files.for_vmm(snapshot.next_memory_target()),
@@ -825,7 +842,7 @@ impl HostedVm {
     }
 
     fn ended(&mut self, how: RunEnd) -> Result<Option<UsageEntry>, VmError> {
-        let _ = std::fs::remove_file(self.pid_file());
+        remove_file_if_present(&self.pid_file(), "pid file");
         self.link = None;
         let record = self.meter.stopped((self.clock)(), how);
         resource_in(self.log.as_ref(), record.as_ref())?;
@@ -852,10 +869,14 @@ impl HostedVm {
         if let Some(process) = self.process.take() {
             self.finish(process);
         }
-        let _ = self.ended(RunEnd::Crashed);
+        if let Err(error) = self.ended(RunEnd::Crashed) {
+            eprintln!("tilo-linux-vm hosted: recording crashed run: {error}");
+        }
         self.stop_servers();
         self.desired.clear();
-        let _ = self.observe();
+        if let Err(error) = self.observe() {
+            eprintln!("tilo-linux-vm hosted: observing crashed VM: {error}");
+        }
         false
     }
 
@@ -864,11 +885,15 @@ impl HostedVm {
     fn fail(&mut self) {
         if let Some(process) = self.process.take() {
             self.finish(process);
-            let _ = self.ended(RunEnd::Crashed);
+            if let Err(error) = self.ended(RunEnd::Crashed) {
+                eprintln!("tilo-linux-vm hosted: recording failed run: {error}");
+            }
         }
         self.stop_servers();
         self.desired.clear();
-        let _ = self.observe();
+        if let Err(error) = self.observe() {
+            eprintln!("tilo-linux-vm hosted: observing failed VM: {error}");
+        }
     }
 
     fn observe(&mut self) -> Result<Phase, VmError> {
@@ -1078,7 +1103,18 @@ fn kill_stray(files: &VmFiles, jail: Option<&Jail>) {
             }
         }
     }
-    let _ = std::fs::remove_file(pid_file);
+    remove_file_if_present(&pid_file, "stray pid file");
+}
+
+fn remove_file_if_present(path: &Path, label: &str) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "tilo-linux-vm hosted: removing {label} {}: {error}",
+            path.display()
+        );
+    }
 }
 
 #[cfg(test)]

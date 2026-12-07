@@ -16743,34 +16743,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-connector"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "blake3",
- "hex",
- "opus",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tilo-action-line",
- "tilo-action-line-serve",
- "tilo-actions",
- "tilo-clock",
- "tilo-collab-types",
- "tilo-files",
- "tilo-key-group",
- "tilo-live",
- "tilo-secrets",
- "tilo-test-env",
- "tilo-wire-frame",
- "tokio",
- "workspace-hack",
- "zeroize",
-]
-
-[[package]]
 name = "tilo-contact-directory"
 version = "0.1.0"
 dependencies = [
@@ -20823,7 +20795,6 @@ dependencies = [
  "tilo-canonical-json",
  "tilo-capabilities",
  "tilo-captures",
- "tilo-cli-kit",
  "tilo-clipboard",
  "tilo-clock",
  "tilo-collab-types",
@@ -29076,7 +29047,6 @@ dependencies = [
  "tilo-component-scan",
  "tilo-compositor",
  "tilo-connectivity-service",
- "tilo-connector",
  "tilo-contact-directory",
  "tilo-content",
  "tilo-content-blocker",

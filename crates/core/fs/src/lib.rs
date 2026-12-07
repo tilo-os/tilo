@@ -61,7 +61,6 @@ pub mod content {
     }
 }
 #[cfg(feature = "filesystem")]
-#[cfg(feature = "filesystem")]
 #[cfg(feature = "document-media")]
 pub mod document_media;
 #[cfg(feature = "filesystem")]
@@ -81,9 +80,7 @@ pub mod hydration;
 #[cfg(feature = "filesystem")]
 pub mod identity;
 #[cfg(feature = "filesystem")]
-#[cfg(feature = "filesystem")]
 pub mod kept_documents;
-#[cfg(feature = "filesystem")]
 #[cfg(feature = "filesystem")]
 pub mod namespace;
 #[cfg(feature = "filesystem")]

@@ -187,7 +187,7 @@ fn collect_index_diffs(repo: &Repository, model: &mut RepoModel, diffs: &mut Dif
 
 fn fold_diff(diff: &git2::Diff, model: &mut RepoModel, diffs: &mut DiffMap, staged: bool) {
     let mut raw_by_path: HashMap<String, String> = HashMap::new();
-    let _ = diff.print(DiffFormat::Patch, |delta, _hunk, line| {
+    if let Err(error) = diff.print(DiffFormat::Patch, |delta, _hunk, line| {
         let path = delta
             .new_file()
             .path()
@@ -204,7 +204,9 @@ fn fold_diff(diff: &git2::Diff, model: &mut RepoModel, diffs: &mut DiffMap, stag
         }
         buf.push_str(std::str::from_utf8(line.content()).unwrap_or(""));
         true
-    });
+    }) {
+        eprintln!("tilo-git: reading diff patch: {error}");
+    }
 
     for (path, raw) in raw_by_path {
         let mut fd = parse_unified(&path, &language_for(&path), &raw);
@@ -263,13 +265,17 @@ fn read_history(repo: &Repository, model: &mut RepoModel, _diffs: &mut DiffMap) 
     let ref_map = ref_decorations(repo);
 
     let Ok(mut walk) = repo.revwalk() else { return };
-    let _ = walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME);
+    if let Err(error) = walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME) {
+        eprintln!("tilo-git: setting revwalk sorting: {error}");
+    }
     if walk.push_head().is_err() {
         // No HEAD (empty repo): also try every local branch tip.
         if let Ok(branches) = repo.branches(Some(BranchType::Local)) {
             for b in branches.flatten() {
-                if let Some(oid) = b.0.get().target() {
-                    let _ = walk.push(oid);
+                if let Some(oid) = b.0.get().target()
+                    && let Err(error) = walk.push(oid)
+                {
+                    eprintln!("tilo-git: pushing local branch {oid} to revwalk: {error}");
                 }
             }
         }
@@ -277,8 +283,10 @@ fn read_history(repo: &Repository, model: &mut RepoModel, _diffs: &mut DiffMap) 
     // Include side branches, so the graph shows columns other than HEAD's.
     if let Ok(branches) = repo.branches(None) {
         for b in branches.flatten() {
-            if let Some(oid) = b.0.get().target() {
-                let _ = walk.push(oid);
+            if let Some(oid) = b.0.get().target()
+                && let Err(error) = walk.push(oid)
+            {
+                eprintln!("tilo-git: pushing branch {oid} to revwalk: {error}");
             }
         }
     }
@@ -433,7 +441,7 @@ fn read_stashes(repo: &Repository, model: &mut RepoModel) {
     // pipeline.
     if let Ok(mut owned) = Repository::open(repo.path()) {
         let mut out: Vec<Stash> = Vec::new();
-        let _ = owned.stash_foreach(|index, message, _oid| {
+        if let Err(error) = owned.stash_foreach(|index, message, _oid| {
             let branch = message
                 .strip_prefix("WIP on ")
                 .and_then(|s| s.split(':').next())
@@ -445,7 +453,9 @@ fn read_stashes(repo: &Repository, model: &mut RepoModel) {
                 branch,
             });
             true
-        });
+        }) {
+            eprintln!("tilo-git: reading stashes: {error}");
+        }
         model.stashes = out;
     }
 }
@@ -532,7 +542,11 @@ pub fn unstage_file(path: &Path, file: &str) -> anyhow::Result<()> {
             .with_context(|| format!("git reset HEAD -- {file}"))?;
     } else {
         let mut index = repo.index()?;
-        let _ = index.remove_path(rel);
+        if let Err(error) = index.remove_path(rel)
+            && error.code() != git2::ErrorCode::NotFound
+        {
+            Err(error).with_context(|| format!("git rm --cached {file}"))?;
+        }
         index.write()?;
     }
     Ok(())
@@ -611,7 +625,7 @@ pub fn apply_hunk(path: &Path, file: &str, hunk_index: usize, unstage: bool) -> 
     let seen = Cell::new(0usize);
     let applied = Cell::new(false);
     let mut apply_opts = ApplyOptions::new();
-    apply_opts.hunk_callback(|hunk| {
+    apply_opts.hunk_callback(|_hunk| {
         // git2 invokes this per hunk of every already-filtered delta, in file order; only the
         // target hunk is let through.
         let n = seen.get();
@@ -622,7 +636,6 @@ pub fn apply_hunk(path: &Path, file: &str, hunk_index: usize, unstage: bool) -> 
         // libgit2 walks the file's hunks in order; saturating keeps the count monotonic if a diff
         // ever held usize::MAX hunks.
         seen.set(n.saturating_add(1));
-        let _ = hunk;
         is_target
     });
     // Restrict to our file, so hunk ordering matches the single-file diff.
@@ -786,7 +799,11 @@ pub fn checkout_branch_planned(
             if let Err(error) = checkout_branch(path, name) {
                 // Put the work back where it was: a switch that failed must not also have hidden
                 // the edits.
-                let _ = stash_apply(path, 0);
+                if let Err(restore_error) = stash_apply(path, 0) {
+                    return Err(error.context(format!(
+                        "could not restore stashed changes ({restore_error:#})"
+                    )));
+                }
                 return Err(error.context("the uncommitted changes were put back"));
             }
             Ok(Some(stashed))
@@ -961,7 +978,7 @@ pub fn commit_files(path: &Path, commit: &str) -> anyhow::Result<Vec<FileChange>
     let diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&new_tree), None)
         .context("diff the commit against its parent")?;
-    Ok(files_of(&diff, &repo))
+    Ok(files_of(&diff))
 }
 
 pub fn commit_file_diff(path: &Path, commit: &str, file: &str) -> anyhow::Result<FileDiff> {
@@ -1003,7 +1020,7 @@ pub fn commit_file_diff(path: &Path, commit: &str, file: &str) -> anyhow::Result
     Ok(fd)
 }
 
-fn files_of(diff: &git2::Diff, repo: &Repository) -> Vec<FileChange> {
+fn files_of(diff: &git2::Diff) -> Vec<FileChange> {
     let mut files = Vec::new();
     for (index, delta) in diff.deltas().enumerate() {
         let path = delta
@@ -1040,7 +1057,6 @@ fn files_of(diff: &git2::Diff, repo: &Repository) -> Vec<FileChange> {
             deletions: u32::try_from(deletions).unwrap_or(u32::MAX),
         });
     }
-    let _ = repo;
     files
 }
 
@@ -1070,7 +1086,7 @@ pub fn fetch(path: &Path, remote_name: Option<&str>) -> anyhow::Result<String> {
 /// Fetch, then fast-forward the current branch to its upstream when possible; a divergence is
 /// reported rather than silently merged (`git pull --ff-only`).
 pub fn pull(path: &Path, remote_name: Option<&str>) -> anyhow::Result<()> {
-    let name = fetch(path, remote_name)?;
+    fetch(path, remote_name)?;
     let repo = open(path)?;
     let head = repo.head().context("no HEAD to pull into")?;
     if !head.is_branch() {
@@ -1100,7 +1116,6 @@ pub fn pull(path: &Path, remote_name: Option<&str>) -> anyhow::Result<()> {
         repo.checkout_tree(&target, Some(git2::build::CheckoutBuilder::new().safe()))
             .context("cannot pull over local changes")?;
         reference.set_target(upstream_oid, "pull: fast-forward")?;
-        let _ = name;
         Ok(())
     } else {
         bail!("non-fast-forward: {branch_shorthand} has diverged from its upstream")

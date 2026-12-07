@@ -107,7 +107,6 @@ members = [
     # Agent
     "crates/core/agent-session",
     "crates/integrations/agent-turn",
-    "crates/integrations/connector",
     "crates/engines/local-model-service",
     "crates/sdk/model-client",
     "crates/integrations/model-gateway",

@@ -123,7 +123,7 @@ impl Supervisor {
             return Ok(());
         };
         let socket = paths.supervisor_socket();
-        let _ = std::fs::remove_file(&socket);
+        remove_file_if_present(&socket, "stale supervisor socket");
         let listener = tilo_files::native::socket::bind(&socket)?;
         let (requests, incoming) = mpsc::channel::<(ControlRequest, UnixStream)>();
         std::thread::spawn(move || accept_loop(&listener, &requests));
@@ -137,7 +137,9 @@ impl Supervisor {
                 Ok((request, mut stream)) => {
                     asked = true;
                     let reply = self.handle(request);
-                    let _ = FRAMING.write_value(&mut stream, &reply);
+                    if let Err(error) = FRAMING.write_value(&mut stream, &reply) {
+                        eprintln!("tilo-linux-vm: writing control reply: {error}");
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -156,7 +158,7 @@ impl Supervisor {
             }
         }
         self.stop_devices();
-        let _ = std::fs::remove_file(&socket);
+        remove_file_if_present(&socket, "supervisor socket");
         Ok(())
     }
 
@@ -204,7 +206,9 @@ impl Supervisor {
         result.unwrap_or_else(|error| {
             // A half-done wake must not leave the lifecycle believing in a
             // phase libvirt does not show.
-            let _ = self.observe();
+            if let Err(observe_error) = self.observe() {
+                eprintln!("tilo-linux-vm: observing VM after error: {observe_error}");
+            }
             ControlReply::Error(error.to_string())
         })
     }
@@ -308,7 +312,9 @@ impl Supervisor {
             if let Some(link) = &self.link
                 && let Ok(mut stream) = link.connect(AGENT_PORT)
             {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                if let Err(error) = stream.set_read_timeout(Some(Duration::from_secs(10))) {
+                    eprintln!("tilo-linux-vm: setting agent handshake timeout: {error}");
+                }
                 if client::handshake(&mut stream).is_ok() {
                     return Ok(());
                 }
@@ -378,7 +384,7 @@ impl Supervisor {
     fn attach(&mut self, share: &HostShare) -> Result<(), SupervisorError> {
         let tag = share.tag();
         let socket = self.config.paths.share_socket(&tag);
-        let _ = std::fs::remove_file(&socket);
+        remove_file_if_present(&socket, "stale share socket");
         let daemon = virtiofs::virtiofsd_argv(
             virtiofs::VIRTIOFSD,
             share,
@@ -395,16 +401,14 @@ impl Supervisor {
             .stdout(Stdio::null())
             .spawn()?;
         if !wait_for_socket(&socket, &mut daemon) {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
+            stop_child(&mut daemon, "virtiofsd");
             return Err(SupervisorError::ShareDaemon(share.path.clone()));
         }
         if let Err(error) = self
             .virsh
             .attach_device(&filesystem_xml(share, &socket)?, &["--live"])
         {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
+            stop_child(&mut daemon, "virtiofsd");
             return Err(error.into());
         }
         self.shares.insert(
@@ -422,16 +426,19 @@ impl Supervisor {
             return;
         };
         let socket = self.config.paths.share_socket(tag);
-        if let Ok(xml) = filesystem_xml(&daemon.share, &socket) {
-            let _ = self.virsh.detach_device(&xml, &["--live"]);
+        if let Ok(xml) = filesystem_xml(&daemon.share, &socket)
+            && let Err(error) = self.virsh.detach_device(&xml, &["--live"])
+        {
+            eprintln!("tilo-linux-vm: detaching share {tag}: {error}");
         }
-        let _ = daemon.daemon.kill();
-        let _ = daemon.daemon.wait();
-        let _ = std::fs::remove_file(socket);
+        stop_child(&mut daemon.daemon, "virtiofsd");
+        remove_file_if_present(&socket, "share socket");
     }
 
     fn detach_all(&mut self) {
-        let _ = self.agent(&HostMessage::Mount { shares: Vec::new() });
+        if let Err(error) = self.agent(&HostMessage::Mount { shares: Vec::new() }) {
+            eprintln!("tilo-linux-vm: unmounting shares in guest: {error}");
+        }
         let tags: Vec<String> = self.shares.keys().cloned().collect();
         for tag in tags {
             self.detach(&tag);
@@ -458,7 +465,7 @@ impl Supervisor {
         let port = self.config.waypipe_port;
         let waypipe = if self.backend == Some(VsockBackend::Hybrid) {
             let listener = AgentLink::hybrid_listener(&self.config.paths.vsock_uds(), port);
-            let _ = std::fs::remove_file(&listener);
+            remove_file_if_present(&listener, "stale waypipe listener");
             linux_vm_protocol::waypipe::client_argv_unix("waypipe", &listener)
         } else {
             linux_vm_protocol::waypipe::client_argv("waypipe", port)
@@ -500,7 +507,9 @@ impl Supervisor {
             return;
         }
         if !matches!(self.virsh.state(), Ok(DomainState::Running)) {
-            let _ = self.observe();
+            if let Err(error) = self.observe() {
+                eprintln!("tilo-linux-vm: observing stopped domain: {error}");
+            }
             return;
         }
         self.start_forwarder();
@@ -516,15 +525,18 @@ impl Supervisor {
                 .config
                 .memory
                 .next_target(current, health.mem_available_kib / 1024)
+                && let Err(error) = self.virsh.set_memory_mib(target)
             {
-                let _ = self.virsh.set_memory_mib(target);
+                eprintln!("tilo-linux-vm: setting VM memory to {target} MiB: {error}");
             }
         }
         if let Some(actions) = self.life.activity(health.running, tilo_clock::unix_now())
             && let Err(error) = self.execute(&actions)
         {
             eprintln!("tilo-linux-vm: could not suspend: {error}");
-            let _ = self.observe();
+            if let Err(observe_error) = self.observe() {
+                eprintln!("tilo-linux-vm: observing VM after suspend error: {observe_error}");
+            }
         }
     }
 
@@ -532,18 +544,15 @@ impl Supervisor {
         let tags: Vec<String> = self.shares.keys().cloned().collect();
         for tag in tags {
             if let Some(mut daemon) = self.shares.remove(&tag) {
-                let _ = daemon.daemon.kill();
-                let _ = daemon.daemon.wait();
+                stop_child(&mut daemon.daemon, "virtiofsd");
             }
         }
         if let Some((mut forwarder, dir)) = self.forwarder.take() {
-            let _ = forwarder.kill();
-            let _ = forwarder.wait();
+            stop_child(&mut forwarder, "window forwarder");
             remove_keeper_dir(&dir);
         }
         if let Some(mut daemon) = self.vsock_daemon.take() {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
+            stop_child(&mut daemon, "vhost-device-vsock");
         }
     }
 
@@ -559,8 +568,8 @@ impl Supervisor {
         }
         let paths = &self.config.paths;
         let vhost_user = paths.vsock_vhost_user();
-        let _ = std::fs::remove_file(&vhost_user);
-        let _ = std::fs::remove_file(paths.vsock_uds());
+        remove_file_if_present(&vhost_user, "stale vhost-user socket");
+        remove_file_if_present(&paths.vsock_uds(), "stale vsock socket");
         let argv = vhost_device_vsock_argv(&vhost_user, &paths.vsock_uds());
         let (program, rest) = argv.split_first().ok_or(SupervisorError::VsockDaemon)?;
         let mut daemon = Command::new(program)
@@ -569,8 +578,7 @@ impl Supervisor {
             .process_group(0)
             .spawn()?;
         if !wait_for_socket(&vhost_user, &mut daemon) {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
+            stop_child(&mut daemon, "vhost-device-vsock");
             return Err(SupervisorError::VsockDaemon);
         }
         self.vsock_daemon = Some(daemon);
@@ -668,6 +676,26 @@ fn remove_keeper_dir(dir: &Path) {
         && error.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!("tilo-linux-vm: {} stays: {error}", dir.display());
+    }
+}
+
+fn remove_file_if_present(path: &Path, label: &str) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "tilo-linux-vm: removing {label} {}: {error}",
+            path.display()
+        );
+    }
+}
+
+fn stop_child(child: &mut Child, label: &str) {
+    if let Err(error) = child.kill() {
+        eprintln!("tilo-linux-vm: killing {label}: {error}");
+    }
+    if let Err(error) = child.wait() {
+        eprintln!("tilo-linux-vm: waiting for {label}: {error}");
     }
 }
 

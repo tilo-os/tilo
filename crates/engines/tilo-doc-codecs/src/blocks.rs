@@ -215,9 +215,7 @@ impl Shape {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Ids
-// ---------------------------------------------------------------------------
 
 /// The ids `ids` are shown as: each the shortest prefix of at least
 /// [`MIN_ID_CHARS`] characters that no other id in `ids` starts with.
@@ -271,9 +269,7 @@ pub fn resolve<'a>(ids: impl IntoIterator<Item = &'a str>, token: &str) -> Resul
     }
 }
 
-// ---------------------------------------------------------------------------
 // Rendering
-// ---------------------------------------------------------------------------
 
 /// A block's text and marks as the one inline dialect writes them, a line break as the
 /// backslash that reads back as the same break.
@@ -417,9 +413,7 @@ pub fn render(blocks: &[BlockView], shown: &BTreeMap<&str, String>, ids: bool) -
     out
 }
 
-// ---------------------------------------------------------------------------
 // Parsing
-// ---------------------------------------------------------------------------
 
 /// What a line's trailing `^id` means.
 pub enum Ids<'a> {
