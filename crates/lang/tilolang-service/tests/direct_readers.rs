@@ -591,6 +591,96 @@ fn bo_s_history_lists_nothing_of_ada_s_conversation_with_scout() {
     );
 }
 
+/// A history edit writes only what its actor reads: Bo restoring Ada's conversation with Scout,
+/// whose changes are not his, leaves her message exactly as it was. The restore is refused as a
+/// version he does not hold, never carried out behind his back; one who reads it all restores it
+/// as before.
+#[test]
+fn bo_s_restore_changes_nothing_of_a_conversation_he_cannot_read() {
+    use crate::IntoService as _;
+    use tilo_service::Service as _;
+
+    let Workspace {
+        ada,
+        bo,
+        with_scout,
+        ..
+    } = workspace();
+    let with_scout = target(&with_scout);
+    let conversation = published(&with_scout);
+    // The app's own root, the resource its History edits are addressed to: the conversation is
+    // one of the records nested in it.
+    let root = published(&ada.host.root_of(APP).expect("the chat root"));
+    let message = listed(&ada, &with_scout, "messages")
+        .pop()
+        .expect("Ada's message");
+    let before = ada
+        .host
+        .runtime()
+        .read(&message, "body")
+        .expect("Ada's message reads on her device");
+    // The version the conversation was created at, before Ada wrote: a restore to it takes her
+    // message away.
+    let change = history_of(&ada, "ada", &[&with_scout])
+        .iter()
+        .find(|version| {
+            version["resource"] == serde_json::json!(conversation)
+                && version["happened"] == serde_json::json!("created")
+        })
+        .and_then(|version| version["change"].as_str().map(str::to_owned))
+        .expect("the conversation's creation");
+
+    // Bo restores it through the session's service, as `tilo do` does. He may read none of it, so
+    // it is refused as a version he does not hold, and nothing of it moves on his device.
+    let mut service = bo.into_service("bo");
+    service.settle();
+    let refused = service
+        .invoke_as(
+            &tilo_actions::ActionInvoker::person("bo"),
+            &root,
+            "restore",
+            &crate::args(serde_json::json!({
+                "version": change,
+                "ids": [conversation, published(&message)],
+            })),
+        )
+        .expect_err("Bo's restore of a conversation he cannot read is refused");
+    assert!(
+        refused.to_string().contains("not in this record's history"),
+        "it is refused as a version he does not hold: {refused}"
+    );
+    let after = service
+        .host()
+        .runtime()
+        .read(&message, "body")
+        .expect("Ada's message is still there after Bo's restore");
+    assert_eq!(after, before, "Bo's restore left Ada's message unchanged");
+
+    // One who reads it all restores it: Ada's own restore takes her message away.
+    let mut hers = ada.into_service("ada");
+    hers.settle();
+    hers.invoke_as(
+        &tilo_actions::ActionInvoker::person("ada"),
+        &root,
+        "restore",
+        &crate::args(serde_json::json!({
+            "version": change,
+            "ids": [conversation, published(&message)],
+        })),
+    )
+    .expect("Ada restores her own conversation");
+    let left = hers
+        .host()
+        .runtime()
+        .read(&with_scout, "messages")
+        .expect("the conversation's messages read");
+    assert_eq!(
+        left,
+        Value::List(Vec::new()),
+        "Ada's restore took her message away"
+    );
+}
+
 #[test]
 fn a_conversation_an_earlier_chat_kept_that_no_person_opened_is_its_one_person_s_alone() {
     let before = device("ada", crate::fixtures::Workspace::new(), &[BEFORE]);
@@ -649,4 +739,280 @@ fn a_conversation_naming_an_agent_a_denied_grant_stops_is_refused() {
             .is_some_and(|why| why.contains("reads none of it")),
         "an agent its grant does not reach places nothing, got {refused:?}"
     );
+}
+
+/// What `verb` on the published `root` answers through `service` as `who`, its value left out:
+/// what an ask that was refused and one that was done can be compared by.
+fn asked(
+    service: &mut tilolang_service::ResourceService,
+    who: &str,
+    root: &str,
+    verb: &str,
+    arguments: serde_json::Value,
+) -> Result<(), String> {
+    use tilo_service::Service as _;
+    service
+        .invoke_as(
+            &tilo_actions::ActionInvoker::person(who),
+            root,
+            verb,
+            &crate::args(arguments),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// The session's German catalogue, as a device speaking German reads a history answer: the same
+/// refusal a person reads in one language must read in the other.
+struct GermanWords;
+
+impl tilolang_tilo::runtime::Words for GermanWords {
+    fn add(&self, _catalogues: &[(String, String)]) {}
+
+    fn add_used(&self, _catalogues: &[(String, String)]) {}
+
+    fn word(&self, key: &str, _args: &[(String, String)], source: &str) -> String {
+        include_str!("../../../sdk/tilo-app-window/locales/de-DE.ftl")
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{key} = ")))
+            .unwrap_or(source)
+            .to_owned()
+    }
+}
+
+/// A step through history takes back nothing its actor may not read: Bo's undo of a change of
+/// Ada's private conversation, by a prefix of the change and by its invocation, takes nothing
+/// back and answers as an invocation this history does not hold. Ada's message stays.
+#[test]
+fn bo_s_undo_takes_back_nothing_of_a_conversation_he_cannot_read() {
+    use crate::IntoService as _;
+    use tilo_service::Service as _;
+    let Workspace {
+        ada,
+        bo,
+        with_scout,
+        ..
+    } = workspace();
+    let with_scout = target(&with_scout);
+    let message = listed(&ada, &with_scout, "messages")
+        .pop()
+        .expect("Ada's message");
+    let sent = history_of(&ada, "ada", &[&with_scout, &message])
+        .into_iter()
+        .find(|version| {
+            version["resource"] == serde_json::json!(published(&message))
+                && version["invocation"].is_string()
+        })
+        .expect("Ada's private send");
+    let change = sent["change"].as_str().expect("its change").to_owned();
+    let invocation = sent["invocation"]
+        .as_str()
+        .expect("its invocation")
+        .to_owned();
+    let prefix = change.get(..8).expect("a change's prefix").to_owned();
+    let root = published(&bo.host.root_of(APP).expect("the chat root"));
+    let mut service = bo.into_service("bo");
+    service.settle();
+    let by_step = asked(
+        &mut service,
+        "bo",
+        &root,
+        "undo",
+        serde_json::json!({ "step": prefix }),
+    );
+    let by_invocation = asked(
+        &mut service,
+        "bo",
+        &root,
+        "undo",
+        serde_json::json!({ "invocation": invocation }),
+    );
+    let absent = asked(
+        &mut service,
+        "bo",
+        &root,
+        "undo",
+        serde_json::json!({ "invocation": "0".repeat(64) }),
+    );
+    assert!(
+        by_step.is_err(),
+        "a step of a conversation Bo does not read is no step of his: {by_step:?}"
+    );
+    assert_eq!(
+        by_step, by_invocation,
+        "by a prefix of its change and by its invocation alike"
+    );
+    assert_eq!(
+        by_invocation, absent,
+        "and as an invocation this history does not hold"
+    );
+    let left = service
+        .host()
+        .runtime()
+        .read(&with_scout, "messages")
+        .expect("the conversation's messages read");
+    let Value::List(left) = left else {
+        panic!("its messages are a list");
+    };
+    assert_eq!(
+        left.len(),
+        1,
+        "Bo's undo took nothing of Ada's conversation back"
+    );
+}
+
+/// A restore writes only what would change of the records its actor reads: Ada restores the
+/// whole of Chat to a version in her History at which Bo's draft, kept from her, already stood
+/// as it does now, and it is restored.
+#[test]
+fn a_whole_restore_writes_only_what_differs_of_what_its_actor_reads() {
+    use crate::IntoService as _;
+    use tilo_service::Service as _;
+    let Workspace { ada, general, .. } = workspace();
+    let general_ref = target(&general);
+    let root_ref = ada.host.root_of(APP).expect("the chat root");
+    // Bo opens the channel: his draft, which Ada does not read, stands from then on.
+    call_as(&ada, &person("bo"), "open_channel", vec![general.clone()]);
+    settle(&ada);
+    let drafts = listed(&ada, &root_ref, "drafts");
+    assert!(
+        drafts
+            .iter()
+            .any(|draft| !ada.host.runtime().may_read(&person("ada"), draft)),
+        "Bo's draft is kept from Ada: {drafts:?}"
+    );
+    // Ada renames the channel, so a version in her History stands after Bo's draft.
+    call(
+        &ada,
+        "rename_channel",
+        vec![general.clone(), Value::text("renamed")],
+    );
+    settle(&ada);
+    let after_bo_s_draft = history_of(&ada, "ada", &[&general_ref])
+        .last()
+        .and_then(|version| version["change"].as_str().map(str::to_owned))
+        .expect("the rename's version");
+    call(&ada, "rename_channel", vec![general, Value::text("again")]);
+    settle(&ada);
+    let root = published(&root_ref);
+    let mut service = ada.into_service("ada");
+    service.settle();
+    asked(
+        &mut service,
+        "ada",
+        &root,
+        "restore",
+        serde_json::json!({ "version": after_bo_s_draft }),
+    )
+    .expect("Ada restores the whole of Chat to a version after Bo's draft");
+    assert_eq!(
+        service
+            .host()
+            .runtime()
+            .read(&general_ref, "name")
+            .expect("the channel's name reads"),
+        Value::text("renamed"),
+        "the channel's name went back"
+    );
+    let Value::List(now) = service
+        .host()
+        .runtime()
+        .read(&root_ref, "drafts")
+        .expect("the drafts read")
+    else {
+        panic!("its drafts are a list");
+    };
+    assert_eq!(
+        now.len(),
+        drafts.len(),
+        "Bo's draft, which stood as it does then, stands"
+    );
+}
+
+/// What Bo's restore answers given the ids `kept`, `absent` and `readable`, and the version
+/// `version`: naming a conversation kept from him, an id that is not there, and a version that
+/// is not there.
+fn three_restores(
+    service: &mut tilolang_service::ResourceService,
+    root: &str,
+    version: &str,
+    (kept, absent, readable): (&str, &str, &str),
+) -> (Result<(), String>, Result<(), String>, Result<(), String>) {
+    let hidden = asked(
+        service,
+        "bo",
+        root,
+        "restore",
+        serde_json::json!({ "version": version, "ids": [kept] }),
+    );
+    let missing = asked(
+        service,
+        "bo",
+        root,
+        "restore",
+        serde_json::json!({ "version": version, "ids": [absent] }),
+    );
+    let no_version = asked(
+        service,
+        "bo",
+        root,
+        "restore",
+        serde_json::json!({ "version": "0".repeat(64), "ids": [readable] }),
+    );
+    (hidden, missing, no_version)
+}
+
+/// Denied equals missing: naming a conversation kept from Bo, an id that is not there, and a
+/// version that is not there are answered in the same words, in English and in German.
+#[test]
+fn a_restore_denied_answers_as_a_restore_of_something_missing() {
+    use crate::IntoService as _;
+    use tilo_service::Service as _;
+    let Workspace {
+        bo,
+        general,
+        with_scout,
+        ..
+    } = workspace();
+    let general_ref = target(&general);
+    let with_scout = target(&with_scout);
+    let version = history_of(&bo, "bo", &[&general_ref])
+        .first()
+        .and_then(|version| version["change"].as_str().map(str::to_owned))
+        .expect("a version in Bo's History");
+    let root = published(&bo.host.root_of(APP).expect("the chat root"));
+    let mut service = bo.into_service("bo");
+    service.settle();
+    let kept = published(&with_scout);
+    let absent = format!("{}zz", published(&with_scout));
+    let readable = published(&general_ref);
+    let (hidden, missing, no_version) =
+        three_restores(&mut service, &root, &version, (&kept, &absent, &readable));
+    assert!(
+        hidden.is_err(),
+        "a conversation kept from Bo is not his to restore"
+    );
+    assert_eq!(
+        hidden, missing,
+        "a kept conversation answers as an id that is not there"
+    );
+    assert_eq!(missing, no_version, "and as a version that is not there");
+    let english = hidden.expect_err("it is refused");
+    service.set_words(std::rc::Rc::new(GermanWords));
+    let (hidden, missing, no_version) =
+        three_restores(&mut service, &root, &version, (&kept, &absent, &readable));
+    assert_eq!(
+        hidden, missing,
+        "a kept conversation answers as an id that is not there, in German"
+    );
+    assert_eq!(
+        missing, no_version,
+        "and as a version that is not there, in German"
+    );
+    assert_eq!(
+        hidden.expect_err("it is refused"),
+        "sie steht nicht im Verlauf dieses Datensatzes",
+        "the catalogue's German words, not the English source"
+    );
+    assert_ne!(english, "sie steht nicht im Verlauf dieses Datensatzes");
 }

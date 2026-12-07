@@ -40,6 +40,7 @@ use tilolang_tilo::host::Host;
 use tilolang_tilo::naming::resource_id;
 use tilolang_tilo::publish::{Planner, Publications, publish_package, split_published};
 use tilolang_tilo::readings::{reading_of, resource_at};
+use tilolang_tilo::runtime::Actor;
 use tilolang_tilo::versions::{each_published, published_refs, store_ref, version_entry, versions};
 
 mod calls;
@@ -1013,6 +1014,10 @@ pub fn edit(
             step: None,
             ..
         } => {
+            // A step through history takes back only what its actor may read: an invocation
+            // whose changes write a record kept from them answers as one this history does not
+            // hold, and nothing of it is taken back.
+            takes_back(host, trees, invocation, by)?;
             store.undo(invocation, Some(by)).map_err(failed)?;
             Ok(serde_json::json!({ "undone": [invocation] }))
         }
@@ -1025,18 +1030,18 @@ pub fn edit(
         } => {
             // A change the window names is the step of its version, which is the invocation
             // that wrote it; a run group is the invocation itself, which the store takes back.
+            // A version of a record its actor does not read is no step of theirs to resolve.
             let resolved = trees
                 .iter()
                 .map(|tree| versions(host, tree))
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
                 .flatten()
+                .filter(|version| reads_id(host, by, &version.resource))
                 .find(|version| !step.is_empty() && version.change.starts_with(step.as_str()))
                 .and_then(|version| version.gesture);
-            let invocation = match resolved {
-                Some(invocation) => invocation,
-                None => step.clone(),
-            };
+            let invocation = resolved.unwrap_or_else(|| step.clone());
+            takes_back(host, trees, &invocation, by)?;
             store.undo(&invocation, Some(by)).map_err(failed)?;
             Ok(serde_json::json!({ "undone": [invocation] }))
         }
@@ -1163,10 +1168,16 @@ pub fn version_edit(
                             .map_or(id.as_str(), |(_, path)| path)
                             .to_owned()
                     })
-                    .collect()
+                    .collect::<Vec<String>>()
             });
+            // A restore writes what the store's review of the version says differs, and only
+            // what its actor may read: one naming a record kept from them is refused as a
+            // version they do not hold, so nothing they cannot see moves and the refusal tells
+            // them nothing of what is kept.
+            let (differing, live) = readable_restore(host, &refs, version, only.as_deref(), by)?
+                .ok_or_else(|| missing_version(host))?;
             let restored = store
-                .restore_version(&refs, version, only, None, Some(by))
+                .restore_version(&refs, version, Some(differing), Some(live), Some(by))
                 .map_err(failed)?;
             Ok(serde_json::json!({ "restored": restored }))
         }
@@ -1177,11 +1188,14 @@ pub fn version_edit(
                 .ok_or("the review names no version")?;
             // The review was read over the resources it names: the restore is checked, and
             // carried out, over those alone, so the documents it pins are the ones the review
-            // read and no other record of the tree moves its live heads.
-            let paths = review.paths();
+            // read and no other record of the tree moves its live heads. A review is kept from
+            // a reader as the records it names are: the ones they do not read are not theirs to
+            // restore, and one naming none of theirs is refused as a version they do not hold.
+            let (differing, _) = readable_restore(host, &refs, version, Some(review.paths()), by)?
+                .ok_or_else(|| missing_version(host))?;
             let reviewed: Vec<ResourceRef> = refs
                 .iter()
-                .filter(|at| paths.iter().any(|path| path == &at.id_string()))
+                .filter(|at| differing.iter().any(|id| id == &at.id_string()))
                 .cloned()
                 .collect();
             let scope = if reviewed.is_empty() {
@@ -1193,7 +1207,7 @@ pub fn version_edit(
                 .restore_version(
                     scope,
                     version,
-                    Some(paths.to_vec()),
+                    Some(differing),
                     Some(review.live_heads().to_vec()),
                     Some(by),
                 )
@@ -1220,6 +1234,78 @@ pub fn version_edit(
             Err(format!("{} takes no version", edit.verb()))
         }
     }
+}
+
+/// What a restore writes that its actor may read: the records that differ, by id, and the heads
+/// the review read, which the restore takes as its precondition.
+type RestoreWrites = (Vec<String>, Vec<String>);
+
+/// Whether `id` names a resource its reader may read: one kept from them, and one this store
+/// holds none of, answer alike.
+fn reads_id(host: &Host, by: &Actor, id: &str) -> bool {
+    let ty = host.store().type_of_id(id);
+    ty.and_then(|ty| ResourceRef::parse_id(id, ty))
+        .is_some_and(|at| host.reads_for(by)(&at))
+}
+
+/// What a restore of the published `refs` to `version` writes that `by` may read: the ids of the
+/// differing records they read, of those `only` names, and the heads the review read, which the
+/// restore takes as its precondition so nothing moves between this reading and the write. `None`
+/// when they name nothing of theirs and nothing of theirs differs: a record kept from them, one
+/// that is not there and a version that is not there answer alike.
+fn readable_restore(
+    host: &Host,
+    refs: &[ResourceRef],
+    version: &str,
+    only: Option<&[String]>,
+    by: &Actor,
+) -> Result<Option<RestoreWrites>, String> {
+    let mut review = match host.store().review_restore(refs, version) {
+        Ok(review) => review,
+        Err(tilolang_runtime::store::StoreError::Backend(_)) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if only.is_some_and(|only| !only.iter().any(|id| reads_id(host, by, id))) {
+        return Ok(None);
+    }
+    review
+        .differing
+        .retain(|id| reads_id(host, by, id) && only.is_none_or(|only| only.contains(id)));
+    Ok(Some((review.differing, review.live)))
+}
+
+/// Whether `by` may take back `invocation` over the published `trees`: every version it wrote is
+/// one they read, and it wrote one there at all. A step that wrote what they may not read is no
+/// step they can take back, refused as an invocation this history does not hold, and one this
+/// history does not hold answers alike.
+fn takes_back(host: &Host, trees: &[&ResourceSpec], call: &str, by: &Actor) -> Result<(), String> {
+    let mut wrote = false;
+    for tree in trees {
+        for version in versions(host, tree)? {
+            if version.invocation.as_deref() == Some(call) {
+                wrote = true;
+                if !reads_id(host, by, &version.resource) {
+                    return Err("nothing to undo".to_owned());
+                }
+            }
+        }
+    }
+    if wrote {
+        Ok(())
+    } else {
+        Err("nothing to undo".to_owned())
+    }
+}
+
+/// The words a history edit is refused with when it would write a resource its actor may not
+/// read: a version that is not in their history, which is what a record kept from them answers
+/// with, so the refusal tells them nothing of what is kept.
+fn missing_version(host: &Host) -> String {
+    host.runtime().words().word(
+        "tilolang-history-missing",
+        &[],
+        "it is not in this record's history",
+    )
 }
 
 /// What restoring the published resources `trees` to `version` would change, of the ones
