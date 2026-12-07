@@ -7495,3 +7495,133 @@ fn a_plain_mcp_connection_asks_its_person_for_a_ticket() {
         record.caller.acting()
     );
 }
+
+const PROGRAM_WORDS_TEST: &str =
+    "device::services::tests::a_programs_call_for_the_recovery_words_waits_for_its_person";
+
+/// A program of the person's at the daemon's socket asks for the recovery words: the words are
+/// the person's to give, so a program's call waits as its ask, named by the program, and the
+/// program's own answer to it is refused. Their own shell reads the words as before.
+#[test]
+fn a_programs_call_for_the_recovery_words_waits_for_its_person() {
+    use tilo_actions::remote::asked::{AskedRecords as _, CONFIRMED_BY_THE_SYSTEM};
+    use tilo_actions::remote::{ActionProvider as _, InvocationReceipt, ReceiptStatus};
+    use tilo_device_identity::login::{PROVIDER, RECOVERY_WORDS, RESOURCE};
+
+    let Some(root) = isolated_root(PROGRAM_WORDS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let (program, as_program) = daemon
+        .program_tree_from(Some(&workspace), "probe", None)
+        .unwrap();
+    let request = invoke_json(PROVIDER, RESOURCE, RECOVERY_WORDS, serde_json::Map::new());
+    let invocation = request.invocation;
+    let receipt = program
+        .invoke(&as_program, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the call")
+        .expect("the call is admitted");
+    assert!(
+        !matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "a program is answered no recovery words: {:?}",
+        receipt.status
+    );
+
+    // The call waits as the program's ask, named by it.
+    let person = daemon.workspaces.device_cert().user_public_key;
+    let until = Instant::now() + Duration::from_secs(60);
+    let asked = loop {
+        let rows = store.asked_of(&person);
+        if let Some(row) = rows
+            .iter()
+            .find(|asked| asked.record.record == invocation.0.to_string())
+            .cloned()
+        {
+            break row;
+        }
+        assert!(Instant::now() < until, "the words wait as an ask: {rows:?}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert!(
+        asked.action.ends_with(&format!("#{RECOVERY_WORDS}")),
+        "the ask is for the recovery words: {}",
+        asked.action
+    );
+
+    // The program answers no ask of its own: only the person's shell does.
+    let resolve = invoke_json(
+        tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+        asked.record.record,
+        tilo_actions::remote::asked::RESOLVE,
+        serde_json::Map::from_iter([("resolution".to_owned(), json!("approve"))]),
+    );
+    let answer = program
+        .invoke(&as_program, resolve)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the answer");
+    let refused = match answer {
+        Err(error)
+        | Ok(InvocationReceipt {
+            status: ReceiptStatus::Rejected { error },
+            ..
+        }) => error.to_string(),
+        Ok(receipt) => panic!("a program answers its own ask: {receipt:?}"),
+    };
+    assert!(
+        refused.contains(CONFIRMED_BY_THE_SYSTEM),
+        "the program's answer is refused: {refused}"
+    );
+}
+
+const SHELL_WORDS_TEST: &str =
+    "device::services::tests::the_persons_shell_reads_the_recovery_words";
+
+/// The person's own shell asks for the recovery words on the link the daemon made for it alone:
+/// their shell is answered them, as it was before a program's call is asked instead.
+#[test]
+fn the_persons_shell_reads_the_recovery_words() {
+    use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
+    use tilo_device_identity::login::{PROVIDER, RECOVERY_WORDS, RESOURCE};
+
+    let Some(root) = isolated_root(SHELL_WORDS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (shell, in_shell) = daemon.own_shell_in(&workspace).unwrap();
+    let answered = shell
+        .invoke(
+            &in_shell,
+            invoke_json(PROVIDER, RESOURCE, RECOVERY_WORDS, serde_json::Map::new()),
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers their shell")
+        .expect("their shell is admitted");
+    let ReceiptStatus::Completed { output } = answered.status else {
+        panic!(
+            "their own shell is answered the words: {:?}",
+            answered.status
+        );
+    };
+    let words = output.value.unwrap_or_default();
+    assert!(
+        words
+            .get("words")
+            .and_then(|words| words.as_str())
+            .is_some_and(|words| !words.is_empty()),
+        "their shell reads the words: {words:?}"
+    );
+}

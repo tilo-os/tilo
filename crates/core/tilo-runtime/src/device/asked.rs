@@ -1048,7 +1048,10 @@ impl RootKept for DeviceRoot {
     }
 
     fn runs(&self, request: &InvokeRequest) -> bool {
+        // What only the person's root signs, and what answers a secret a program asked: both
+        // wait for their yes at a device that keeps their root.
         super::ticket::Tickets::root_only(request)
+            || super::ticket::Tickets::answers_a_secret(request)
     }
 
     fn run(&self, request: InvokeRequest, caller: Caller) -> RootRun {

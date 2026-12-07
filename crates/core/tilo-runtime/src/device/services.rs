@@ -7664,7 +7664,11 @@ pub(crate) fn device_action(
     request: InvokeRequest,
     workspace: &str,
 ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-    if !Tickets::root_only(&request) {
+    // What answers a secret is the person's to give: a program of theirs asking it waits as its
+    // ask, as what only their root signs does, and the person's own reach reads it as before.
+    let a_programs_secret =
+        Tickets::answers_a_secret(&request) && caller.handed_program().is_some();
+    if !Tickets::root_only(&request) && !a_programs_secret {
         return run_device_action(invocations, tickets, caller, asked_by, request, workspace);
     }
     // What only the calling person's root signs runs here when this computer keeps their root
