@@ -14,6 +14,9 @@ use crate::service::{
 /// The largest frame either side accepts: an artist's page with its songs fits many times over.
 pub const MAX_FRAME: usize = 64 << 20;
 
+const FRAMING: tilolang_tilo::origin::Framing =
+    tilolang_tilo::origin::Framing::big_endian(MAX_FRAME);
+
 /// What the origin asks of the connector, under the id it knows it by.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ask {
@@ -162,49 +165,16 @@ impl FromConnector {
 /// # Errors
 /// The socket's error, or a message that does not encode or is larger than [`MAX_FRAME`].
 pub fn write<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<()> {
-    let body = serde_json::to_vec(message).map_err(io::Error::other)?;
-    if body.len() > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "a music connector message larger than a frame",
-        ));
-    }
-    let length = u32::try_from(body.len()).map_err(io::Error::other)?;
-    let mut frame = Vec::with_capacity(body.len().saturating_add(4));
-    frame.extend_from_slice(&length.to_be_bytes());
-    frame.extend_from_slice(&body);
-    to.write_all(&frame)?;
-    to.flush()
+    tilolang_tilo::origin::write_json_frame(FRAMING, to, message)
 }
 
-/// Read one frame; `None` at end of file, when the other side closed the connection.
+/// Read one frame; `None` at a clean end of file, when the other side closed the connection.
 ///
 /// # Errors
-/// The socket's error, or a frame that does not decode or is larger than [`MAX_FRAME`].
+/// The socket's error, a truncated or oversized frame (past [`MAX_FRAME`]), or one that does not
+/// decode.
 pub fn read<T: for<'de> Deserialize<'de>>(from: &mut impl Read) -> io::Result<Option<T>> {
-    let mut length = [0_u8; 4];
-    match from.read_exact(&mut length) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(error) => return Err(error),
-    }
-    let length = u32::from_be_bytes(length);
-    let length = usize::try_from(length)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a music frame's length"))?;
-    if length > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a music connector message larger than a frame",
-        ));
-    }
-    let mut body = vec![0_u8; length];
-    from.read_exact(&mut body)?;
-    serde_json::from_slice(&body).map(Some).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("a music connector message that does not decode: {error}"),
-        )
-    })
+    tilolang_tilo::origin::read_json_frame(FRAMING, from)
 }
 
 /// [`ServiceError`] as a frame says it.

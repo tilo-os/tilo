@@ -22,7 +22,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value as Json;
 use tilolang_tilo::host::Host;
-use tilolang_tilo::origin::{Origin, OriginCx, OriginType, Polled, origin_types};
+use tilolang_tilo::origin::{
+    Origin, OriginCx, OriginType, Polled, origin_types, read_text, try_items, try_read,
+    try_read_bool, try_read_text,
+};
 use tilolang_tilo::runtime::RuntimeError;
 use tilolang_tilo::runtime::origin::{OriginWrite, Unwritten};
 use tilolang_tilo::runtime::store::{FieldKey, Store as _};
@@ -1979,25 +1982,6 @@ fn put(ty: &OriginType, fields: &mut Vec<(String, Value)>, name: &str, value: Va
     }
 }
 
-fn try_read(
-    host: &Host,
-    at: &ResourceRef,
-    ty: &OriginType,
-    name: &str,
-) -> Result<Option<Value>, String> {
-    let Some(field) = ty.field(name) else {
-        return Ok(None);
-    };
-    host.runtime()
-        .read(at, field)
-        .map(Some)
-        .map_err(|error| error.to_string())
-}
-
-fn read_text(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> String {
-    try_read_text(host, at, ty, name).unwrap_or_default()
-}
-
 /// Whether the record says `name`, false where it says nothing of it.
 fn read_bool(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> bool {
     try_read_bool(host, at, ty, name).unwrap_or(false)
@@ -2006,31 +1990,6 @@ fn read_bool(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> bool
 /// What the record says of `name` as a number, zero where it says nothing of it.
 fn read_int(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> i64 {
     try_read_int(host, at, ty, name).unwrap_or_default()
-}
-
-fn try_read_text(
-    host: &Host,
-    at: &ResourceRef,
-    ty: &OriginType,
-    name: &str,
-) -> Result<String, String> {
-    Ok(match try_read(host, at, ty, name)? {
-        Some(Value::Text(t)) => t,
-        _ => String::new(),
-    })
-}
-
-fn try_read_bool(
-    host: &Host,
-    at: &ResourceRef,
-    ty: &OriginType,
-    name: &str,
-) -> Result<bool, String> {
-    Ok(match try_read(host, at, ty, name)? {
-        Some(Value::Bool(b)) => b,
-        Some(Value::Int(i)) => i != 0,
-        _ => false,
-    })
 }
 
 fn try_read_int(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> Result<i64, String> {
@@ -2057,25 +2016,6 @@ fn try_read_ref(
         _ => return Ok(None),
     };
     Ok(Some((*target).clone()))
-}
-
-fn try_items(host: &Host, at: &ResourceRef, field: &str) -> Result<Vec<ResourceRef>, String> {
-    Ok(
-        match host
-            .runtime()
-            .read(at, field)
-            .map_err(|error| error.to_string())?
-        {
-            Value::List(items) => items
-                .into_iter()
-                .filter_map(|v| match v {
-                    Value::Ref(r) => Some((*r.target).clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-    )
 }
 
 fn try_texts(

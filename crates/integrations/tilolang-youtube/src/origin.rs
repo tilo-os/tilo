@@ -19,7 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tilolang_tilo::host::Host;
-use tilolang_tilo::origin::{Origin, OriginCx, OriginType, Polled, origin_types};
+use tilolang_tilo::origin::{
+    Origin, OriginCx, OriginType, Polled, items_in, origin_types, read_text, upsert_writes,
+};
 use tilolang_tilo::runtime::RuntimeError;
 use tilolang_tilo::runtime::origin::OriginWrite;
 use tilolang_tilo::runtime::{Delivery, ResourceRef, Value};
@@ -326,61 +328,6 @@ fn answer(service: &dyn Service, pending: &Pending) -> Result<Answered, ServiceE
             }
             Ok(Answered::Subscriptions(pages))
         }
-    }
-}
-
-/// The writes that put `items` of the kind `ty` into the collection `field` of `owner`, keeping
-/// the service's fields only: a field the person changes (a like, a watch-later mark) is theirs,
-/// and an answer never overwrites it.
-fn upsert_writes(
-    host: &Host,
-    ty: &OriginType,
-    owner: &ResourceRef,
-    field: &str,
-    key_field: &str,
-    items: &[(String, Vec<(String, Value)>)],
-) -> Vec<OriginWrite> {
-    let held: BTreeMap<String, ResourceRef> = items_in(host, owner, field)
-        .into_iter()
-        .map(|item| (read_text(host, &item, ty, key_field), item))
-        .collect();
-    items
-        .iter()
-        .map(|(key, fields)| match held.get(key) {
-            Some(at) => OriginWrite::Set {
-                target: (*at).clone(),
-                fields: fields.clone(),
-            },
-            None => OriginWrite::Insert {
-                owner: owner.clone(),
-                field: field.to_owned(),
-                ty: ty.ty.clone(),
-                fields: fields.clone(),
-            },
-        })
-        .collect()
-}
-
-fn items_in(host: &Host, at: &ResourceRef, field: &str) -> Vec<ResourceRef> {
-    match host.runtime().read(at, field) {
-        Ok(Value::List(items)) => items
-            .into_iter()
-            .filter_map(|v| match v {
-                Value::Ref(r) => Some((*r.target).clone()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn read_text(host: &Host, at: &ResourceRef, ty: &OriginType, field: &str) -> String {
-    let Some(id) = ty.field(field) else {
-        return String::new();
-    };
-    match host.runtime().read(at, id) {
-        Ok(Value::Text(t)) => t,
-        _ => String::new(),
     }
 }
 
