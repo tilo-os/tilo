@@ -4843,11 +4843,16 @@ fn made_resources(value: &Value) -> Vec<&ResourceRef> {
     }
 }
 
-/// Whether the window's `message` is the person putting the keyboard in a field or typing there.
+/// Whether the window's `message` is the person putting the keyboard in a field or typing there,
+/// or going elsewhere in the window: back, into its history, or to what a chip names.
 fn moves_on(message: &ToApp) -> bool {
     matches!(
         message,
         ToApp::Focus { at: Some(_) }
+            | ToApp::Back
+            | ToApp::History { .. }
+            | ToApp::Open { .. }
+            | ToApp::OpenReference { .. }
             | ToApp::Splice { .. }
             | ToApp::Edit { .. }
             | ToApp::EditRich { .. }

@@ -282,3 +282,22 @@ fn a_press_that_waits_opens_nothing_when_the_person_pressed_something_else_while
         "the page the work made did not open over where the person went on"
     );
 }
+
+// USER REQUIREMENT: opening the window's history while a press's work runs is the person moving
+// on: what the work made leaves them reading the history.
+#[test]
+fn a_press_that_waits_opens_nothing_when_the_person_opened_the_history_while_it_ran() {
+    let (mut session, painter) = desk();
+    session.window.press_named("Make");
+    session.settle();
+    session.press_history();
+
+    end(&painter, &mut session);
+
+    assert_eq!(made(&session).len(), 1, "what the work made is on the desk");
+    assert_eq!(
+        session.instance().instance().level_resources(),
+        BTreeSet::from([desk_address(&session)]),
+        "the page the work made did not open over the history they opened"
+    );
+}
