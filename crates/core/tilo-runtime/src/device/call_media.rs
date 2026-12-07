@@ -40,7 +40,17 @@ const MAX_INFLIGHT: usize = 16;
 pub(crate) struct CallMediaLane {
     connection: CallMediaConnection,
     out: Out,
-    inflight: AtomicUsize,
+    inflight: Arc<AtomicUsize>,
+}
+
+/// One command in flight: the lane's count falls when this is dropped, after the answer is
+/// written or when the thread ends without writing one.
+struct InFlight(Arc<AtomicUsize>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl CallMediaLane {
@@ -49,7 +59,7 @@ impl CallMediaLane {
         Self {
             connection,
             out,
-            inflight: AtomicUsize::new(0),
+            inflight: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -80,9 +90,11 @@ impl CallMediaLane {
         }
         let connection = self.connection.clone();
         let out = Arc::clone(&self.out);
+        let inflight = Arc::clone(&self.inflight);
         let started = std::thread::Builder::new()
             .name("tilo-call-media".into())
             .spawn(move || {
+                let _in_flight = InFlight(inflight);
                 let held = held(&request);
                 let result = block_on_owned(async move {
                     match tokio::time::timeout(held, connection.command(request)).await {
@@ -204,6 +216,9 @@ mod tests {
         live: AtomicBool,
         disconnects: std::sync::atomic::AtomicU32,
         holds: Mutex<std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>>,
+        /// Told each time a command takes a hold: the watch is inside the service and holds its
+        /// slot.
+        taken: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     }
 
     #[derive(Default)]
@@ -287,6 +302,13 @@ mod tests {
     impl CallMediaServices for Fake {
         fn command(&self, context: MediaRequestContext, request: Request) -> CallMediaFuture {
             let hold = self.holds.lock().expect("the fake holds").pop_front();
+            let signal = self.taken.lock().expect("the fake signal");
+            if hold.is_some()
+                && let Some(taken) = signal.as_ref()
+            {
+                let _ = taken.send(());
+            }
+            drop(signal);
             let revalidated = context.revalidate();
             // A watch is held until the test lets it go, as the real service holds one for the
             // change it waits on.
@@ -312,10 +334,11 @@ mod tests {
     }
 
     /// The app end of a line served by a lane over `connection`, whose answers the lane writes
-    /// on the same connection, as the daemon's does.
+    /// on the same connection, as the daemon's does, and the lane itself, so a test can see the
+    /// commands it holds.
     fn lane_line(
         connection: tilo_app_host::collab_app_broker::CallMediaConnection,
-    ) -> (LineClient, std::thread::JoinHandle<()>) {
+    ) -> (LineClient, std::thread::JoinHandle<()>, Arc<CallMediaLane>) {
         let idle = LineClient::over(std::io::empty(), std::io::sink()).expect("an idle provider");
         let (near, far) = tilo_socket::pair().expect("a line between the app and the device");
         let writing = std::sync::Arc::new(std::sync::Mutex::new(
@@ -326,7 +349,8 @@ mod tests {
                 let _ = writeln!(writer, "{line}");
             }
         });
-        let lane = CallMediaLane::new(connection, out);
+        let lane = Arc::new(CallMediaLane::new(connection, out));
+        let serving_lane = Arc::clone(&lane);
         let reader = std::io::BufReader::new(far.try_clone().expect("the serving end"));
         let serving = std::thread::spawn(move || {
             serve_lines_with(
@@ -336,10 +360,14 @@ mod tests {
                 reader,
                 far,
                 None,
-                Some(&lane),
+                Some(serving_lane.as_ref()),
             );
         });
-        (LineClient::of_stream(near).expect("the app end"), serving)
+        (
+            LineClient::of_stream(near).expect("the app end"),
+            serving,
+            lane,
+        )
     }
 
     fn lane(fake: &Arc<Fake>) -> tilo_app_host::collab_app_broker::CallMediaConnection {
@@ -379,7 +407,7 @@ mod tests {
             live: AtomicBool::new(true),
             ..Fake::default()
         });
-        let (client, serving) = lane_line(lane(&fake));
+        let (client, serving, _) = lane_line(lane(&fake));
 
         // Join the workspace's call: the status says who is in it and who speaks.
         let joined = command(
@@ -455,7 +483,7 @@ mod tests {
             live: AtomicBool::new(true),
             ..Fake::default()
         });
-        let (client, serving) = lane_line(lane(&fake));
+        let (client, serving, _) = lane_line(lane(&fake));
         command(
             &client,
             1,
@@ -492,6 +520,82 @@ mod tests {
             result.expect("the watch's status").state,
             native_media::State::Live
         );
+        drop(client);
+        serving.join().expect("the lane's serving ends");
+    }
+
+    /// Waits until the lane has given back every slot it took. An answer is written a moment
+    /// before the answering thread drops its slot, so a client that has its answers may still
+    /// find the lane full; yielding to that thread waits on the event without a guessed time.
+    fn slots_all_returned(lane: &CallMediaLane) {
+        for _ in 0..1_000_000 {
+            if lane.inflight.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            lane.inflight.load(Ordering::Acquire),
+            0,
+            "every command's slot is given back"
+        );
+    }
+
+    /// A lane frees a command's slot once its answer is written: a call view's watches and steps
+    /// keep reaching the call long past the number that may run at once. The bound still refuses
+    /// what is asked while that many are held.
+    #[test]
+    fn a_lane_frees_every_slot_it_takes() {
+        let fake = Arc::new(Fake {
+            live: AtomicBool::new(true),
+            ..Fake::default()
+        });
+        let (client, serving, lane) = lane_line(lane(&fake));
+
+        // More commands than may run at once, each answered before the next is asked.
+        for _ in 0..(MAX_INFLIGHT + 4) {
+            command(&client, 0, Command::Status).expect("the status is read");
+        }
+        slots_all_returned(&lane);
+
+        // As many watches as may run at once fill the lane; the next command is refused rather
+        // than held behind them. Each watch says when the call service holds it, so the fill is
+        // observed rather than assumed.
+        let (taken, holds_taken) = std::sync::mpsc::channel();
+        *fake.taken.lock().expect("the fake signal") = Some(taken);
+        std::thread::scope(|scope| {
+            let mut releasing = Vec::new();
+            let mut watches = Vec::new();
+            for _ in 0..MAX_INFLIGHT {
+                let (release, held) = tokio::sync::oneshot::channel();
+                fake.holds.lock().expect("the fake holds").push_back(held);
+                releasing.push(release);
+                let client = client.clone();
+                watches
+                    .push(scope.spawn(move || command(&client, 0, Command::Watch { revision: 1 })));
+            }
+            for _ in 0..MAX_INFLIGHT {
+                holds_taken
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("every watch reaches the call and holds its slot");
+            }
+            let refused = command(&client, 0, Command::Status)
+                .expect_err("the lane holds as many as it may at once");
+            assert!(refused.contains("too many commands waiting"), "{refused}");
+
+            // Each answer frees its slot.
+            for release in releasing {
+                let _ = release.send(());
+            }
+            for watch in watches {
+                watch
+                    .join()
+                    .expect("the watch's thread ends")
+                    .expect("the watch is answered");
+            }
+        });
+        slots_all_returned(&lane);
+        command(&client, 0, Command::Status).expect("the lane takes commands again");
         drop(client);
         serving.join().expect("the lane's serving ends");
     }
