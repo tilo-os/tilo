@@ -207,7 +207,6 @@ mod https_completion {
         fn resolve(
             &self,
             _: (&str, &str, &str),
-            _local_document: bool,
             _max_bytes: u32,
         ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
             let mut row = signed_worker::directory_state("moderation-r1")

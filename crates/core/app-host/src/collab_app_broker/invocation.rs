@@ -808,11 +808,6 @@ impl AppBrokerState {
     ) -> tokio::sync::broadcast::Receiver<Arc<ExecutionActivity>> {
         self.execution_activity.subscribe()
     }
-    /// Changes whenever a pending or completed invocation changes.
-    #[must_use]
-    pub fn invocations_generation(&self) -> u64 {
-        *self.invocation_generation.borrow()
-    }
     /// Record that a pending or completed invocation changed, waking every
     /// [`Self::invocation_changes`] waiter.
     #[track_caller]
@@ -848,13 +843,6 @@ impl AppBrokerState {
     #[must_use]
     pub fn window_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.window_generation.subscribe()
-    }
-    /// A receiver that sees every later published-surface change; what it
-    /// has seen so far counts as seen. What a session holding a window reads
-    /// to notice the app publishing what it now offers — a page holding a
-    /// request that nothing has answered yet — without asking again.
-    pub fn surface_changes(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.publishers.changes.subscribe()
     }
     /// Whether job `id`'s action declares untrusted content.
     pub fn untrusted_job(&self, id: u64) -> bool {

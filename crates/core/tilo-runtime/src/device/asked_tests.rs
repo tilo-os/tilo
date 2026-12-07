@@ -20,8 +20,7 @@ use tilo_actions::remote::asked::{
 };
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Confirmation,
-    InvocationReceipt, InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus,
-    RemoteActionTarget,
+    InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget,
 };
 use tilo_actions::{ActionOutput, InvocationId, InvocationUpdate};
 use tilo_invocations::{Invocations, Route};
@@ -190,22 +189,7 @@ fn run() -> Run {
 fn send_mail() -> InvokeRequest {
     let mut arguments = serde_json::Map::new();
     arguments.insert("to".into(), "bo@example.com".into());
-    InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: "mail".into(),
-            address: ActionAddress::new("mail.drafts:d1", "send"),
-        },
-        argument: InvokeArgument::Json(arguments),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::device::test_support::invoke_json("mail", "mail.drafts:d1", "send", arguments)
 }
 
 /// The device: its store, kept in `kept`, its record of invocations, and its dispatch, which

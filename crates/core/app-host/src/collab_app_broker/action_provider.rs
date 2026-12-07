@@ -930,6 +930,7 @@ impl AppBrokerState {
     }
 
     /// Read declared access from `resolver` from now on.
+    #[cfg(test)]
     pub(crate) fn set_app_action_access(
         &self,
         resolver: crate::app_actions::AppActionAccessResolver,

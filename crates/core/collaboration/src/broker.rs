@@ -379,16 +379,10 @@ pub(super) struct BrokerTransport {
     _thread: Option<thread::JoinHandle<()>>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 pub struct NativeHistoryInvocationFixture {
     pub manager: CollaborationManager,
-    pub refresh: Box<dyn Fn(Vec<u8>, tokio::sync::oneshot::Receiver<()>)>,
     pub invoke: Box<dyn Fn(u64, Uuid)>,
-    pub received: Box<dyn Fn() -> usize>,
-    pub execution: Box<dyn Fn(Result<bool, String>)>,
-    pub terminals: Box<dyn Fn() -> usize>,
-    pub updates: Box<dyn Fn() -> Vec<(u64, tilo_actions::InvocationUpdate)>>,
     pub thread: thread::JoinHandle<()>,
 }
 
@@ -1644,11 +1638,6 @@ impl SdkConnectSource {
     }
 }
 
-/// The member kind of a headless service that holds no document of its
-/// own ([`CollaborationManager::for_service`]). It stays on this side: the
-/// broker admits the service as the person whose launch it is.
-const SERVICE_MEMBER: &str = "service";
-
 struct SdkJoinIdentity {
     /// What this side holds the connection as: a `person`'s app, the
     /// workspace agent its launch named, or a headless service. The host
@@ -1892,103 +1881,7 @@ impl JoiningProbe {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(unix)]
-pub struct NativeRefreshProbe {
-    replace_history: Box<dyn Fn(Vec<u8>)>,
-    committed_read_count: Box<dyn Fn() -> usize>,
-}
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(unix)]
-impl NativeRefreshProbe {
-    pub fn committed_read_count(&self) -> usize {
-        (self.committed_read_count)()
-    }
-    pub fn replace_history(&self, history: Vec<u8>) {
-        (self.replace_history)(history);
-    }
-}
-
 impl CollaborationManager {
-    /// Connect a headless service of `app_id` in `cluster_id` that holds no
-    /// document of its own: it publishes actions and answers them. It never
-    /// asks the broker for a committed document, which a workspace holds only for
-    /// apps that declare resource kinds; asking would fail the connection.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`runtime_portal::NotAvailable`] when the launcher did not
-    /// hand down a collab service connection.
-    pub fn for_service(
-        app_id: impl Into<String>,
-        cluster_id: Uuid,
-    ) -> Result<Self, runtime_portal::NotAvailable> {
-        Self::for_route_from(
-            SdkConnectSource::Env,
-            app_id.into(),
-            cluster_id,
-            None,
-            None,
-            None,
-            SERVICE_MEMBER,
-        )
-    }
-
-    /// Explicit typed endpoint for in-process and headless transport
-    /// harnesses. Takes ownership of `fd`. It uses an ephemeral signer; a
-    /// production broker rejects the uncertified join, so this cannot bypass
-    /// workspace admission.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`runtime_portal::NotAvailable`] when `fd` does not bootstrap
-    /// a working collab service connection.
-    pub fn for_route_fd(
-        fd: RawFd,
-        app_id: impl Into<String>,
-        cluster_id: Uuid,
-        record: Option<String>,
-        handle: Option<String>,
-    ) -> Result<Self, runtime_portal::NotAvailable> {
-        Self::for_route_from(
-            SdkConnectSource::Fd(fd),
-            app_id.into(),
-            cluster_id,
-            record,
-            handle,
-            None,
-            "person",
-        )
-    }
-
-    pub fn switch_native_resource(
-        &mut self,
-        checkout: &collab_types::document::DocumentCheckout,
-    ) -> Result<(), String> {
-        let primary = self
-            .primary_route
-            .accepted
-            .as_ref()
-            .ok_or("native primary route unavailable")?
-            .route
-            .clone();
-        let record = checkout.id.route_record();
-        if primary.document == record {
-            return Ok(());
-        }
-        if !self.send(CollabRequest::Hello {
-            app_id: primary.app_id,
-            cluster_id: primary.cluster_id,
-            record,
-            resource_type: Some(checkout.kind.as_str().to_owned()),
-            handle: crate::local_identity::own_name(),
-        }) {
-            return Err("native route queue unavailable".into());
-        }
-        self.await_primary_route()
-            .map_err(|error| error.to_string())
-    }
-
     /// The window's manager for a native launch, joined: connected to its
     /// route, or disabled where no service was configured. Waits on the
     /// calling thread for the broker's answer, however long it takes. A live
@@ -2211,6 +2104,7 @@ impl CollaborationManager {
         Ok(Ok(self))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn for_route_from(
         source: SdkConnectSource,
         app_id: String,
@@ -2335,20 +2229,6 @@ impl CollaborationManager {
         await_primary_route_on(transport.as_mut(), &mut self.primary_route)
     }
 
-    /// The manager of a window that now shows `checkout` in place of the record it was built on,
-    /// where its route is not that record ([`Self::has_native_committed_primary`]): one for the
-    /// new record, on the connection the launcher handed the process. A process the launcher
-    /// handed none (one that is its own launcher hands its window a connection it made,
-    /// [`crate::NativeConnection::Handed`]) has nothing to start another on, and keeps this one
-    /// rather than end the connection its records go over.
-    #[must_use]
-    pub fn for_reopened(self, checkout: &collab_types::document::DocumentCheckout) -> Self {
-        if runtime_portal::service_fd("collab").is_none() {
-            return self;
-        }
-        Self::for_resource(checkout)
-    }
-
     pub(super) fn new_scoped(record: Option<String>, resource_type: Option<String>) -> Self {
         // Without an inherited service there is nothing to reach; say so
         // without starting a worker.
@@ -2407,129 +2287,6 @@ impl CollaborationManager {
         });
         manager.confirm_primary_route_in_background();
         manager
-    }
-
-    /// Real socket-backed SDK transport for App lifecycle integration tests.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn connected_for_lifecycle_test() -> Self {
-        tests::connected_manager()
-    }
-
-    /// The routes an accepted invocation waits to be current on before it
-    /// runs, as the owner last set them.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn invocation_document_routes_for_test(&self) -> Vec<String> {
-        let Backend::Transport(transport) = &self.backend else {
-            panic!("a broker transport");
-        };
-        transport
-            .as_any()
-            .and_then(|any| any.downcast_ref::<BrokerTransport>())
-            .expect("a broker transport")
-            .state
-            .document_reads
-            .document_owner_routes("")
-    }
-
-    /// Retire the actual socket-backed capture generation, as a rejoin does.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn retire_document_capture_for_test(&self, route: &RouteSpec) {
-        let Backend::Transport(transport) = &self.backend else {
-            panic!("a broker transport");
-        };
-        let transport = transport
-            .as_any()
-            .and_then(|any| any.downcast_ref::<BrokerTransport>())
-            .expect("a broker transport");
-        drop(
-            transport
-                .state
-                .document_reads
-                .close_for_test(&route.channel_id()),
-        );
-    }
-
-    /// Block until the broker worker has finished every command submitted so
-    /// far, so the next [`Self::poll`] then sees everything those commands
-    /// produced. Panics at the hang bound.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn wait_for_commands_for_test(&self) {
-        let Backend::Transport(transport) = &self.backend else {
-            panic!("a broker transport");
-        };
-        let state = &transport
-            .as_any()
-            .and_then(|any| any.downcast_ref::<BrokerTransport>())
-            .expect("a broker transport")
-            .state;
-        let deadline = tilo_test_env::hang_deadline();
-        while state.command_bytes.0.load(Ordering::Acquire) != 0
-            || state.document_command_bytes.0.load(Ordering::Acquire) != 0
-        {
-            assert!(
-                crate::time::now() < deadline,
-                "broker worker still had commands in flight after {:?}",
-                tilo_test_env::hang_bound()
-            );
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    /// Real socket-backed SDK transport plus a probe returning every write
-    /// of record changes the store took, in order: the changes each carried.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn capturing_for_test() -> (Self, Box<dyn Fn() -> Vec<Vec<Vec<u8>>>>) {
-        tests::capturing_manager()
-    }
-
-    /// Like [`Self::connected_for_lifecycle_test`], but still connecting:
-    /// returns the manager with the wake scope it reports to and a channel
-    /// that receives each of its wakes.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn connecting_for_lifecycle_test() -> (Self, crate::wake::WakeScope, mpsc::Receiver<()>) {
-        tests::connecting_manager()
     }
 
     /// Test-only: build a manager talking to an SDK broker on the given
@@ -5528,30 +5285,6 @@ pub mod test_support {
     #[must_use]
     pub fn manager_on(fd: RawFd, app: &str, workspace: Uuid) -> CollaborationManager {
         CollaborationManager::from_sdk_fd_for_test(fd, app, workspace)
-    }
-
-    /// A manager on the broker at `fd`, joined as a native window to the
-    /// route of `record` of `app` in `workspace`.
-    ///
-    /// # Panics
-    /// When the route cannot be joined.
-    #[must_use]
-    pub fn manager_on_resource_route(
-        fd: RawFd,
-        app: String,
-        workspace: Uuid,
-        record: Option<String>,
-    ) -> CollaborationManager {
-        CollaborationManager::for_route_from(
-            SdkConnectSource::Fd(fd),
-            app,
-            workspace,
-            record,
-            None,
-            None,
-            "person",
-        )
-        .expect("the record route joins")
     }
 
     /// A manager joined to the Browser's route in `cluster`: whether the route was admitted and

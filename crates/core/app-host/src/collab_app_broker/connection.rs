@@ -3,19 +3,7 @@
 //! No public constructor: the route and original caller are retained from the admitted channel,
 //! together with live launcher/host-worker ownership.
 
-use super::{AdmittedJoinIdentity, AppReach, Arc, CrdtRoute, JoinedChannel};
-
-/// Whether the device's one reader still lets a read's caller read its record, once it decided.
-type StillReads = Arc<
-    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>
-        + Send
-        + Sync,
->;
-
-/// What a caller whose record its reader need not decide again answers.
-fn reads_still() -> StillReads {
-    Arc::new(|| Box::pin(std::future::ready(Ok(()))))
-}
+use super::{AppReach, Arc, CrdtRoute, JoinedChannel};
 
 /// No public constructor. The route and original caller are retained from the
 /// admitted channel, together with live launcher/host-worker ownership.
@@ -25,7 +13,6 @@ pub struct NativeDocumentReadContext {
     certificate: tilo_user_identity::DeviceCert,
     resource_type: Option<String>,
     revalidate: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
-    still_reads: StillReads,
 }
 
 impl NativeDocumentReadContext {
@@ -39,7 +26,6 @@ impl NativeDocumentReadContext {
             certificate,
             resource_type: None,
             revalidate: Arc::new(|| Ok(())),
-            still_reads: reads_still(),
         }
     }
     /// A context for `route` by `certificate`'s device that this device's broker admitted, as the
@@ -56,7 +42,6 @@ impl NativeDocumentReadContext {
             certificate,
             resource_type,
             revalidate: Arc::new(|| Ok(())),
-            still_reads: reads_still(),
         }
     }
     pub fn route(&self) -> &CrdtRoute {
@@ -75,19 +60,18 @@ impl NativeDocumentReadContext {
     pub fn revalidate(&self) -> Result<(), String> {
         (self.revalidate)()
     }
-    /// [`Self::revalidate`], and whether the device's one reader still lets the caller read the
-    /// record: a channel that joined another app's record to read is decided again at every read,
-    /// awaited where the read is.
-    ///
-    /// # Errors
-    /// As [`Self::revalidate`], and why the reader no longer lets it read.
-    pub async fn revalidate_read(&self) -> Result<(), String> {
-        self.revalidate()?;
-        (self.still_reads)().await
-    }
 }
 
 impl JoinedChannel {
+    /// The route the connection works as: the record the channel id names, parsed back out here.
+    pub(super) fn route(&self) -> CrdtRoute {
+        self.resource_route()
+    }
+
+    /// The record the channel carries, as its channel id names it.
+    pub(super) fn resource_route(&self) -> CrdtRoute {
+        CrdtRoute::from_channel_key(&self.channel_id)
+    }
     /// Answer what the connection is: the original authenticated actor and the exact route the
     /// channel opened, decided by the host and not claimed by the app.
     pub(super) fn connection_answer(
@@ -145,10 +129,6 @@ impl JoinedChannel {
         let state = Arc::downgrade(&self.state);
         let checked_route = route.clone();
         let read_only = self.reach() == Ok(AppReach::Reads);
-        let still_reads = match local.as_ref() {
-            Some(local) if read_only => self.still_reads(&admitted, &route, local.app_id.as_str()),
-            _ => reads_still(),
-        };
         // Every record of a workspace is sealed under its readers' keys; a store a process holds
         // alone carries no channel and reaches no context.
         let sealed = true;
@@ -180,40 +160,9 @@ impl JoinedChannel {
             certificate,
             resource_type: self.resource_type.clone(),
             revalidate,
-            still_reads,
         };
         context.revalidate()?;
         Ok(context)
-    }
-    /// Another app's record is read as the device's one reader lets the person read it, as the
-    /// join decided, and again at every read: one it would ask about, the person allowed when it
-    /// was joined.
-    fn still_reads(
-        &self,
-        admitted: &AdmittedJoinIdentity,
-        route: &CrdtRoute,
-        app: &str,
-    ) -> StillReads {
-        let state = Arc::downgrade(&self.state);
-        let address = super::session::route_address(route);
-        let caller = admitted
-            .certified_caller(&address.workspace, false)
-            .through_app(app);
-        Arc::new(move || {
-            let (state, address, caller) = (state.clone(), address.clone(), caller.clone());
-            Box::pin(async move {
-                use tilo_actions::remote::ActionCallError::ConfirmationRequired;
-                let ended = || "the read of another app's record ended".to_owned();
-                let reads = state
-                    .upgrade()
-                    .and_then(|state| state.records())
-                    .ok_or_else(ended)?;
-                match reads.may_read(&caller, &address).await {
-                    Ok(()) | Err(ConfirmationRequired(_)) => Ok(()),
-                    Err(_) => Err(ended()),
-                }
-            })
-        })
     }
 
     pub(super) fn continuation_instance(&self) -> Result<u64, String> {

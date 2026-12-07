@@ -44,7 +44,6 @@ pub mod audio_output;
 /// An outside service's call carried into a workspace's call, on an app's connection.
 pub mod call;
 mod caller;
-pub mod mail;
 /// An app's own place in a workspace's call, on the connection its launcher handed it.
 pub mod native_media;
 /// A shell the device's shell runtime runs, carried on an app's connection.
@@ -92,7 +91,6 @@ pub use session_state::{SessionState, SyncState, WorkspaceState};
 mod wait;
 mod watch;
 pub use watch::{CHANGED_UNAVAILABLE, Here, HereWindow, KEY_GRANTS, PRESENCE, WatchScope};
-pub mod web;
 mod window_actions;
 mod within;
 

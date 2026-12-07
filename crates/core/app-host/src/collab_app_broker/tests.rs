@@ -336,14 +336,8 @@ impl wire::DirectorySource for TestActionDirectoryServer {
     fn resolve(
         &self,
         _target: (&str, &str, &str),
-        local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
-        if local_document {
-            return Box::pin(std::future::ready(Err(
-                "no local document snapshots here".into()
-            )));
-        }
         let mut state = self.state.borrow_mut();
         state.resolve_count = state.resolve_count.saturating_add(1);
         if state.publishing > 0 {
@@ -834,7 +828,6 @@ impl wire::DirectorySource for UndecodableVisibilityDirectory {
     fn resolve(
         &self,
         _target: (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
         Box::pin(std::future::ready(Err("not resolved here".into())))
@@ -892,27 +885,6 @@ pub(super) fn certified_rpc(
 
 /// A host whose device is the holder of its certificate: every app it launched acts under it,
 /// which it authorizes in every workspace.
-#[cfg(test)]
-pub(super) struct DeviceOf(pub(super) tilo_user_identity::DeviceCert);
-
-#[cfg(test)]
-impl crate::certificate_authority::CertificateAuthority for DeviceOf {
-    fn authorize(
-        &self,
-        _: uuid::Uuid,
-        certificate: &tilo_user_identity::DeviceCert,
-    ) -> Result<(), String> {
-        if certificate == &self.0 {
-            Ok(())
-        } else {
-            Err("not this device's certificate".into())
-        }
-    }
-    fn app_certificate(&self, _: &str) -> Result<tilo_user_identity::DeviceCert, String> {
-        Ok(self.0.clone())
-    }
-}
-
 /// What `client`'s connection holds on the record `key` names, once the host admitted it there.
 #[cfg(test)]
 pub(super) async fn opened(
@@ -1147,7 +1119,6 @@ async fn a_directory_ask_ends_when_its_connection_goes_away() {
         fn resolve(
             &self,
             _: (&str, &str, &str),
-            _: bool,
             _: u32,
         ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
             Box::pin(std::future::pending())

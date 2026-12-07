@@ -1759,27 +1759,20 @@ fn workspace_call(
     wait_ms: u32,
 ) -> Option<tilo_actions::remote::ReceiptStatus> {
     use tilo_actions::remote::{
-        InvokeArgument, InvokeRequest, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
+        InvokeArgument, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
     };
     let Value::Object(argument) = args else {
         panic!("a workspace action is called with its arguments");
     };
-    let request = RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget {
+    let mut request = crate::device::test_support::invoke_request(
+        RemoteActionTarget {
             provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
             address: tilo_actions::remote::workspace_governance_address(workspace, action),
         },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: Some(wait_ms),
-        appearance: None,
-        signed: None,
-    });
+        InvokeArgument::Json(argument),
+    );
+    request.wait_ms = Some(wait_ms);
+    let request = RemoteActionMessage::Invoke(request);
     let started = std::time::Instant::now();
     let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
     stream
@@ -1831,31 +1824,18 @@ fn workspace_call(
 /// The device's own `action` with `args`, called over the frame wire every client reaches it
 /// with, and the receipt's status.
 fn device_call(socket: &Path, action: &str, args: Value) -> tilo_actions::remote::ReceiptStatus {
-    use tilo_actions::remote::{
-        InvokeArgument, InvokeRequest, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
-    };
+    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
     let Value::Object(argument) = args else {
         panic!("a device action is called with its arguments");
     };
-    let request = RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: tilo_device_identity::login::PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(
-                tilo_device_identity::login::RESOURCE,
-                action,
-            ),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: Some(55_000),
-        appearance: None,
-        signed: None,
-    });
+    let mut request = crate::device::test_support::invoke_json(
+        tilo_device_identity::login::PROVIDER,
+        tilo_device_identity::login::RESOURCE,
+        action,
+        argument,
+    );
+    request.wait_ms = Some(55_000);
+    let request = RemoteActionMessage::Invoke(request);
     let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
     stream
         .set_read_timeout(Some(tilo_test_env::hang_bound()))

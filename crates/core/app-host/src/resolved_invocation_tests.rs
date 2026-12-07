@@ -19,7 +19,6 @@ impl wire::DirectorySource for RecordingDirectory {
     fn resolve(
         &self,
         (revision, _, _): (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
         self.revisions.borrow_mut().push(revision.to_owned());

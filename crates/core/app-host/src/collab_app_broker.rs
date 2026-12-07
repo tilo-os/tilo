@@ -55,7 +55,6 @@ mod execution_activity;
 #[cfg(test)]
 mod execution_activity_tests;
 mod external_moderation;
-mod observed_launch;
 mod presses;
 #[cfg(test)]
 pub(crate) use presses::TEST_LINK;
@@ -64,7 +63,6 @@ mod surface_publication;
 #[cfg(test)]
 mod unavailable_listing_tests;
 pub use local_action_provider::AgentsPerson;
-pub use observed_launch::AppOpen;
 mod offload_api;
 use execution_activity::{ActivityBus, ActivityTarget, ExecutionScope};
 pub use execution_activity::{ExecutionActivity, ExecutionStatus};
@@ -95,7 +93,6 @@ mod invocations;
 pub(crate) use invocations::executing_device;
 mod invoker;
 mod item_use;
-mod kept_document;
 mod kept_listings;
 mod launcher_handoff;
 use launcher_handoff::{LauncherHandoff, credentialed_peer, read_launcher_handoff};
@@ -332,7 +329,6 @@ mod provided;
 mod remaining_workspace_actions;
 #[cfg(all(test, feature = "agents"))]
 mod web_search_tests;
-mod window_provider;
 mod windowless_instances;
 use approval::requires_store_approval;
 mod workspace_open;
@@ -1003,11 +999,23 @@ fn wire_answerer(
                     action,
                     local_document,
                     ..
-                } => directory
-                    .resolve((&revision, &resource, &action), local_document, u32::MAX)
-                    .await
-                    .and_then(|found| serde_json::to_string(&found).map_err(|e| e.to_string()))
-                    .map(Answer::Resolution),
+                } => {
+                    if local_document {
+                        serde_json::to_string(
+                            &runtime_collab::ActionDirectoryResolution::StaleRevision,
+                        )
+                        .map_err(|e| e.to_string())
+                        .map(Answer::Resolution)
+                    } else {
+                        directory
+                            .resolve((&revision, &resource, &action), u32::MAX)
+                            .await
+                            .and_then(|found| {
+                                serde_json::to_string(&found).map_err(|e| e.to_string())
+                            })
+                            .map(Answer::Resolution)
+                    }
+                }
             };
             let _ = answer.send(answered);
         }

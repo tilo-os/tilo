@@ -10,7 +10,6 @@ mod memory_workspace;
 pub use collab_types::document_read::{
     DocumentAsk, DocumentPort, DocumentRead, MemberChange, ReadyWake, Written, answered_one, held,
 };
-pub use commands::CommandDocuments;
 #[cfg(feature = "broker-transport")]
 pub use connection_port::ConnectionDocuments;
 pub use memory_workspace::MemoryWorkspace;
@@ -153,22 +152,6 @@ pub fn validate_identity(
     Ok(())
 }
 
-impl From<crate::native_initial::ResourceReadError> for ResourceOpenError {
-    fn from(error: crate::native_initial::ResourceReadError) -> Self {
-        use crate::native_initial::ResourceReadError;
-        match error {
-            ResourceReadError::Arriving => Self::Arriving,
-            ResourceReadError::Initialization(error) => Self::Initialization(error),
-        }
-    }
-}
-
-/// published under, as one container resource beside the app's own.
-#[must_use]
-pub fn children_resource_id(parent: &DocumentId, kind: &str) -> String {
-    format!("children:{kind}@{}", parent.as_str())
-}
-
 /// The actor [`genesis`] makes resource `id` of `workspace` under.
 pub fn genesis_actor_of(
     id: &DocumentId,
@@ -222,55 +205,6 @@ fn scope_primary(doc: &mut AutoCommit, workspace: &str) -> bool {
         StringAt::Missing => doc.put(&m, WORKSPACE, workspace).is_ok(),
         StringAt::String(existing) => existing == workspace,
         StringAt::Invalid => false,
-    }
-}
-
-/// The record types a store founds records by: for each kind, the containers its records keep
-/// their items in ([`tilo_resource::founding::of_kind`]), read from the type an app
-/// holds of it. What any holder of the type derives alike, so every device founds a record of the
-/// kind the same: never what surfaces this process happens to have been named. Clones share it.
-#[derive(Clone, Default)]
-pub struct RecordTypes(
-    std::rc::Rc<
-        std::cell::RefCell<std::collections::BTreeMap<String, (Vec<(String, ObjType)>, u32)>>,
-    >,
-);
-
-impl RecordTypes {
-    /// Found the records of `surface`'s kind by the containers its type declares.
-    pub fn declare(&self, surface: &tilo_actions::surface::Surface) {
-        self.0.borrow_mut().insert(
-            surface.kind.clone(),
-            (tilo_resource::founding::of_kind(surface), surface.version),
-        );
-    }
-
-    /// [`Self::declare`] of the type `surface` describes, unless one of `kind` is declared
-    /// already: a type is read once, however often its records are opened.
-    pub fn declare_kind(
-        &self,
-        kind: &str,
-        surface: impl FnOnce() -> tilo_actions::surface::Surface,
-    ) {
-        if !self.0.borrow().contains_key(kind) {
-            self.declare(&surface());
-        }
-    }
-
-    /// The containers records of `kind` found with, once its type was declared here.
-    #[must_use]
-    pub fn founding(&self, kind: &str) -> Option<Vec<(String, ObjType)>> {
-        self.0
-            .borrow()
-            .get(kind)
-            .map(|(containers, _)| containers.clone())
-    }
-
-    /// The containers records of `kind` found with and the storage version their chain of steps
-    /// reaches ([`tilo_resource::founding::chain`]), once its type was declared here.
-    #[must_use]
-    pub fn chain(&self, kind: &str) -> Option<(Vec<(String, ObjType)>, u32)> {
-        self.0.borrow().get(kind).cloned()
     }
 }
 
@@ -434,7 +368,12 @@ pub fn genesis(
     initialize(&mut made).map_err(ResourceOpenError::Initialization)?;
     // The app's surface is the same wherever its package is installed: named
     // in the genesis, not in a change of this device's afterwards.
-    let _ = stamp_surface(&mut made);
+    if stamp_surface(&mut made).is_none() {
+        tracing::warn!(
+            kind = checkout.kind.as_str(),
+            "resource genesis did not stamp an app surface"
+        );
+    }
     // Every member must derive the same genesis, so the initializer may not
     // author it under an actor of its own.
     if made.get_actor() != &actor {
@@ -474,45 +413,6 @@ mod tests {
         }
     }
 
-    fn list_type() -> RecordTypes {
-        let types = RecordTypes::default();
-        types.declare(
-            &serde_json::from_value(serde_json::json!({
-                "kind": LIST,
-                "label": "List",
-                "version": 1,
-                "fields": [{"path": "items", "type": {"list": "text"}}],
-            }))
-            .expect("a surface"),
-        );
-        types
-    }
-
-    /// `checkout` founded by `writer` as a store declaring `types` founds it, its first value
-    /// written by `initialize`.
-    fn founded(
-        writer: &automerge::ActorId,
-        checkout: &DocumentCheckout,
-        types: &RecordTypes,
-        initialize: impl FnOnce(&mut AutoCommit) -> Result<(), String>,
-    ) -> Result<AutoCommit, ResourceOpenError> {
-        let mut doc = AutoCommit::new().with_actor(writer.clone());
-        let founding = types.chain(checkout.kind.as_str());
-        content_genesis(
-            &mut doc,
-            checkout,
-            WORKSPACE,
-            founding
-                .as_ref()
-                .map(|(containers, version)| (containers.as_slice(), *version)),
-            (
-                &tilo_member_types::Acting::by_app("test.founding"),
-                initialize,
-            ),
-        )?;
-        Ok(doc)
-    }
-
     fn items(doc: &AutoCommit) -> Vec<String> {
         let Some((_, list)) = doc.get(ROOT, "items").expect("a readable record") else {
             return Vec::new();
@@ -523,164 +423,6 @@ mod tests {
             .collect();
         items.sort();
         items
-    }
-
-    fn add(doc: &mut AutoCommit, item: &str) {
-        let (_, list) = doc
-            .get(ROOT, "items")
-            .expect("a readable record")
-            .expect("the founding made the list");
-        let at = doc.length(&list);
-        doc.insert(&list, at, item).expect("an item is added");
-        doc.commit();
-    }
-
-    /// Two devices that make the same record before they sync, each adding items of its own,
-    /// keep every item once they merge, whichever of their writers sorts first: both added to
-    /// the one list the founding made, never to a list of their own that the merge leaves
-    /// behind.
-    #[test]
-    fn two_devices_founding_one_record_keep_each_others_items() {
-        let types = list_type();
-        let checkout = DocumentCheckout::new(DocumentId::for_tab(7), ResourceType::new(LIST));
-        let ordered = [
-            ([0x01_u8; 16], [0xfe_u8; 16]),
-            ([0xfe_u8; 16], [0x01_u8; 16]),
-        ]
-        .map(|(one, two)| {
-            (
-                automerge::ActorId::from(one.as_slice()),
-                automerge::ActorId::from(two.as_slice()),
-            )
-        });
-        let random = (0..64).map(|_| (automerge::ActorId::random(), automerge::ActorId::random()));
-        for (here, there) in ordered.into_iter().chain(random) {
-            let initialize = |doc: &mut AutoCommit| {
-                doc.put(ROOT, "title", "Shopping")
-                    .map(drop)
-                    .map_err(|error| error.to_string())
-            };
-            let mut one = founded(&here, &checkout, &types, initialize).expect("founded here");
-            let mut two = founded(&there, &checkout, &types, initialize).expect("founded there");
-            add(&mut one, "milk");
-            add(&mut two, "eggs");
-            add(&mut one, "bread");
-            one.merge(&mut two.clone()).expect("the devices merge");
-            two.merge(&mut one.clone()).expect("the devices merge");
-            assert_eq!(items(&one), ["bread", "eggs", "milk"], "{here} and {there}");
-            assert_eq!(items(&two), items(&one), "{here} and {there}");
-        }
-    }
-
-    /// A record's founding is what its kind and route derive with the type a store declares,
-    /// byte for byte, whatever surfaces the process was named: the same before an app of the
-    /// kind named its surface here as after.
-    #[test]
-    fn a_records_founding_does_not_depend_on_the_surfaces_the_process_was_named() {
-        let types = list_type();
-        let checkout = DocumentCheckout::package_primary(ResourceType::new(LIST));
-        let found = || {
-            founded(&automerge::ActorId::random(), &checkout, &types, |_| Ok(()))
-                .expect("founded")
-                .get_changes(&[])
-                .iter()
-                .map(|change| change.raw_bytes().to_vec())
-                .collect::<Vec<_>>()
-        };
-        let derived = tilo_resource::founding::chain(
-            tilo_resource::founding::Scope {
-                workspace: WORKSPACE,
-                kind: LIST,
-                id: "",
-            },
-            1,
-            &[("items".to_owned(), ObjType::List)],
-        )
-        .expect("a list founds with its items");
-        let unnamed = found();
-        assert_eq!(
-            unnamed,
-            derived
-                .iter()
-                .map(|change| change.raw_bytes().to_vec())
-                .collect::<Vec<_>>(),
-            "the store's own derivation: the founding and its step to the type's version"
-        );
-        collab_types::app_surface::register_built_in(
-            "so.tilo.test-founding",
-            r#"{"resources":[{"fields":[{"path":"items","type":{"list":"text"}}],"kind":"test.founding.list","label":"List","version":1}]}"#,
-        );
-        assert!(
-            collab_types::app_surface::resource_surface(LIST).is_some(),
-            "the surface is named here now"
-        );
-        assert_eq!(found(), unnamed, "the same founding once it is");
-    }
-
-    /// The same record founded on two devices, one whose process was named the app's surface
-    /// and one whose process was not, each adding items of its own and then syncing both ways:
-    /// the two foundings are the same bytes, the devices converge, and no item is dropped.
-    #[test]
-    fn a_record_founded_with_and_without_the_surface_named_converges_with_every_item() {
-        const BOARD: &str = "test.founding.board";
-        let types = RecordTypes::default();
-        types.declare(
-            &serde_json::from_value(serde_json::json!({
-                "kind": BOARD,
-                "label": "Board",
-                "version": 1,
-                "fields": [{"path": "items", "type": {"list": "text"}}],
-            }))
-            .expect("a surface"),
-        );
-        let checkout = DocumentCheckout::new(DocumentId::for_tab(9), ResourceType::new(BOARD));
-        let founding = |doc: &mut AutoCommit| -> Vec<Vec<u8>> {
-            doc.get_changes(&[])
-                .iter()
-                .filter(|change| change.timestamp() == 0)
-                .map(|change| change.raw_bytes().to_vec())
-                .collect()
-        };
-        assert!(
-            collab_types::app_surface::resource_surface(BOARD).is_none(),
-            "no app of the kind named its surface here yet"
-        );
-        let mut unnamed = founded(&automerge::ActorId::random(), &checkout, &types, |_| Ok(()))
-            .expect("founded where the surface was never named");
-        collab_types::app_surface::register_built_in(
-            "so.tilo.test-founding-board",
-            r#"{"resources":[{"fields":[{"path":"items","type":{"list":"text"}}],"kind":"test.founding.board","label":"Board","version":1}]}"#,
-        );
-        assert!(
-            collab_types::app_surface::resource_surface(BOARD).is_some(),
-            "the surface is named here now"
-        );
-        let mut named = founded(&automerge::ActorId::random(), &checkout, &types, |_| Ok(()))
-            .expect("founded where the surface is named");
-        assert_eq!(
-            founding(&mut named),
-            founding(&mut unnamed),
-            "one founding, byte for byte"
-        );
-        assert_eq!(
-            founding(&mut named).len(),
-            2,
-            "the founding is one change, and its step to the type's version another"
-        );
-
-        add(&mut unnamed, "eggs");
-        add(&mut named, "milk");
-        add(&mut unnamed, "tea");
-        add(&mut named, "bread");
-        named
-            .merge(&mut unnamed.clone())
-            .expect("the named device takes the other's");
-        unnamed
-            .merge(&mut named.clone())
-            .expect("the other takes the named device's");
-        assert_eq!(items(&named), ["bread", "eggs", "milk", "tea"]);
-        assert_eq!(items(&unnamed), items(&named));
-        assert_eq!(named.get_heads(), unnamed.get_heads(), "they converged");
     }
 
     /// A record two devices founded apart, as one was founded where its type was not known:
@@ -840,69 +582,6 @@ mod tests {
             !merge_split_containers(&mut one, scope("entries"), &founding, "test.app").unwrap()
         );
         assert_eq!(one.get_heads(), heads, "opened again, nothing changes");
-    }
-
-    /// A kind whose type nobody declared is not founded by guesswork: a first write that makes a
-    /// container at its root is refused, as each device would make one of its own.
-    #[test]
-    fn a_record_of_an_undeclared_type_is_not_founded_with_a_container() {
-        let checkout = DocumentCheckout::new(DocumentId::for_tab(8), ResourceType::new(LIST));
-        let undeclared = RecordTypes::default();
-        let refused = founded(
-            &automerge::ActorId::random(),
-            &checkout,
-            &undeclared,
-            |doc| {
-                doc.put_object(ROOT, "items", ObjType::List)
-                    .map(drop)
-                    .map_err(|error| error.to_string())
-            },
-        );
-        assert!(
-            matches!(&refused, Err(ResourceOpenError::Initialization(reason)) if reason.contains("`items`")),
-            "founded: {}",
-            refused.is_ok()
-        );
-        let scalar = founded(
-            &automerge::ActorId::random(),
-            &checkout,
-            &undeclared,
-            |doc| {
-                doc.put(ROOT, "title", "Untitled")
-                    .map(drop)
-                    .map_err(|error| error.to_string())
-            },
-        );
-        assert!(
-            scalar.is_ok(),
-            "nothing at its root two devices could make apart"
-        );
-    }
-
-    /// An app's own record founds on the changes the store derives for the record its route
-    /// names, the empty one, and its step to the type's version: the store refuses any other
-    /// founding or step of it.
-    #[test]
-    fn an_apps_own_record_founds_as_the_store_derives_it_for_its_route() {
-        let kind = ResourceType::new(LIST);
-        let mut made = founded(
-            &automerge::ActorId::random(),
-            &DocumentCheckout::package_primary(kind),
-            &list_type(),
-            |_| Ok(()),
-        )
-        .expect("the record is founded");
-        let derived = tilo_resource::founding::migrate(
-            tilo_resource::founding::Scope {
-                workspace: WORKSPACE,
-                kind: LIST,
-                id: "",
-            },
-            1,
-            &[("items".to_owned(), ObjType::List)],
-        )
-        .expect("a list founds with its items and steps to its version");
-        assert_eq!(made.get_heads(), [derived.hash()]);
     }
 
     fn tree() -> (DocumentId, ResourceType) {

@@ -11,10 +11,8 @@
 use std::time::Duration;
 
 use automerge::{AutoCommit, ROOT, transaction::Transactable as _};
-use tilo_actions::InvocationId;
 use tilo_actions::remote::{
-    ActionCallError, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage,
-    RemoteActionTarget,
+    ActionCallError, InvokeArgument, ReceiptStatus, RemoteActionMessage, RemoteActionTarget,
 };
 use tilo_peer_state::actions::RemoteDevice;
 use tilo_peer_state::members::MembershipOpCommand;
@@ -403,19 +401,10 @@ async fn govern(
     let serde_json::Value::Object(argument) = argument else {
         panic!("arguments are an object");
     };
-    let message = RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(&workspace.workspace, action),
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    });
+    let message = RemoteActionMessage::Invoke(crate::keep::common::invoke_request(
+        RemoteActionTarget::workspace_governance(&workspace.workspace, action),
+        InvokeArgument::Json(argument),
+    ));
     let RemoteActionMessage::Receipt(receipt) = ask(actions, message).await else {
         panic!("an invocation is answered with a receipt");
     };

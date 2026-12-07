@@ -14,10 +14,7 @@ use std::sync::Arc;
 use iroh::endpoint::Endpoint;
 use iroh::protocol::Router;
 use serde::de::DeserializeOwned;
-use tilo_actions::remote::{
-    InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage, RemoteActionTarget,
-};
-use tilo_actions::{ActionAddress, InvocationId};
+use tilo_actions::remote::{ReceiptStatus, RemoteActionMessage};
 use tilo_delivery_protocol::workspace_join::ServedWorkspace;
 use tilo_peer_state::actions::{ActionService, NoActions, RemoteDevice};
 use tilo_peer_state::direct::DirectSync;
@@ -101,22 +98,12 @@ async fn host_answer(
     let serde_json::Value::Object(argument) = argument else {
         panic!("arguments are an object");
     };
-    let mut invoke = InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: HOST_ACTIONS_PROVIDER.into(),
-            address: ActionAddress::new(HOST_WORKSPACES_RESOURCE.to_owned(), action),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let mut invoke = crate::keep::common::invoke_json(
+        HOST_ACTIONS_PROVIDER,
+        HOST_WORKSPACES_RESOURCE,
+        action,
+        argument,
+    );
     // A request naming no workspace proves its device by the invocation it carries: no
     // workspace's roster names who asks there.
     invoke.signed = Some(Box::new(

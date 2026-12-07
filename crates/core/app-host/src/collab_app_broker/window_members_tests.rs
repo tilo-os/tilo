@@ -53,7 +53,9 @@ async fn window_members_read_through_the_app_channel() {
                 services,
             );
             state
-                .attach_certificate_authority(Some(Arc::new(DeviceOf(cert.clone()))))
+                .attach_certificate_authority(Some(Arc::new(
+                    crate::test_support::TestAuthority::for_device_cert(cert.clone()),
+                )))
                 .unwrap();
             let directories = Rc::new(LocalActionDirectoryRegistry::new(bridge_rx));
             let (client, _served, _carried) =

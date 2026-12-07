@@ -54,22 +54,6 @@ impl DocumentFrontier {
         delta
     }
 
-    /// Everything the document holds that the destination does not, whoever made it: for
-    /// a destination that mirrors the record whole, such as a page replicating an open
-    /// record, not for a route, which publishes this replica's own changes alone
-    /// ([`Self::pending_delta`]).
-    pub fn pending_mirror_delta(&mut self, doc: &mut AutoCommit) -> (Vec<u8>, Vec<ChangeHash>) {
-        let current = doc.get_heads();
-        if current == self.heads {
-            return (Vec::new(), current);
-        }
-        let delta = doc.save_after(&self.heads);
-        if delta.is_empty() {
-            self.heads.clone_from(&current);
-        }
-        (delta, current)
-    }
-
     /// Build a delta without advancing the frontier.
     pub fn pending_delta(
         &mut self,

@@ -82,29 +82,20 @@ fn request(input: &str) -> OffloadRequest {
 
 /// The invocation a person made of `request`.
 fn invoked(request: &OffloadRequest) -> InvokeRequest {
-    tilo_actions::remote::InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: tilo_actions::remote::application_action_target(
+    crate::device::test_support::invoke_request(
+        tilo_actions::remote::application_action_target(
             WORKSPACE,
             APP,
             request.address.resource.clone(),
             request.address.action.clone(),
         ),
-        argument: InvokeArgument::Json(
+        InvokeArgument::Json(
             serde_json::json!({ "photos": [request.inputs.first().cloned().unwrap_or_default()] })
                 .as_object()
                 .unwrap()
                 .clone(),
         ),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    )
 }
 
 /// What a device that took the turn answers: one thumbnail.

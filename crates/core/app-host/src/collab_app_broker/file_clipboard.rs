@@ -159,7 +159,7 @@ impl JoinedChannel {
                 .map(|selected| selected.descriptor)
                 .collect(),
         };
-        let parent = super::observed_launch::launch_parent(parent)?;
+        let parent = launch_parent(parent)?;
         let action = match &command {
             Command::Publish { cut: false, .. }
             | Command::Capture { .. }
@@ -197,6 +197,15 @@ impl JoinedChannel {
             Ok(reply)
         }))
     }
+}
+
+fn launch_parent(bytes: &[u8]) -> Result<Option<InvocationId>, BrokerError> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    uuid::Uuid::from_slice(bytes)
+        .map(|id| Some(InvocationId(id)))
+        .map_err(|_| BrokerError::failed("invalid original launch invocation".into()))
 }
 
 struct HandedRelease {

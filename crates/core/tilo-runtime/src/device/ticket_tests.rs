@@ -21,57 +21,13 @@ use tilo_device_identity::login::{
 };
 use tilo_peer_state::actions::{ACTIONS_ALPN, ActionService, NoActions};
 use tilo_test_env::SpawnUnderEnvLock as _;
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
+use tilo_user_identity::{DeviceCapabilities, DeviceCert, sign_device_cert};
 
 use super::account::Account;
 use super::first_workspace::FirstWorkspace;
+pub(super) use super::test_support::{endpoint, enrol, login_to};
+use super::test_support::{invoke_json, invoke_with_id, start_kept_server, start_kept_server_with};
 use super::ticket::{INFO, RootSource, Tickets};
-
-/// A device `root` certified, and its key.
-pub(super) fn enrol(
-    root: &SigningKey,
-    label: &str,
-    capabilities: DeviceCapabilities,
-) -> (SigningKey, DeviceCert) {
-    let key = SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
-    let cert = tilo_peer_state::fixture::labelled(root, &key, label, capabilities);
-    (key, cert)
-}
-
-/// An endpoint keyed by `key`, reached on this machine alone: the daemon's endpoint, in a test.
-pub(super) async fn endpoint(key: &SigningKey) -> iroh::Endpoint {
-    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .bind()
-        .await
-        .unwrap()
-}
-
-/// The computer's login, naming `server`'s address: the device whose certificate is `laptop`, in
-/// `workspace`.
-pub(super) fn login_to(
-    server: &crate::device::keep::server::Server,
-    workspace: &str,
-    (laptop_cert, server_cert): (&DeviceCert, &DeviceCert),
-) -> tilo_device_identity::login::Device {
-    tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: workspace.to_owned(),
-        workspace_name: Some("Studio".into()),
-        agent: "Claude Code".into(),
-        cert: laptop_cert.clone(),
-        server_cert: server_cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    }
-}
 
 /// Call `action` of the ticket's provider on the device that issued `ticket`, as the computer
 /// with `key` and no certificate, in `scope`: how it ended.
@@ -113,22 +69,7 @@ async fn ask_issuer_saying(
         panic!("what the computer adds is an object");
     };
     argument.extend(more);
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(RESOURCE, action),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let request = invoke_json(PROVIDER, RESOURCE, action, argument);
     let settled = device
         .invoke_until_settled(request, tilo_test_env::hang_bound())
         .await;
@@ -152,22 +93,7 @@ async fn asked_as(
     caller: &tilo_actions::remote::Caller,
     action: &str,
 ) -> Result<tilo_actions::remote::InvocationReceipt, ActionCallError> {
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(RESOURCE, action),
-        },
-        argument: InvokeArgument::Json(serde_json::Map::new()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let request = invoke_json(PROVIDER, RESOURCE, action, serde_json::Map::new());
     tickets
         .invoke(&request, caller)
         .await
@@ -184,22 +110,14 @@ pub(super) async fn ask_on(
         panic!("the arguments are an object");
     };
     let invocation = InvocationId::new();
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
+    let request = invoke_with_id(
         invocation,
-        target: RemoteActionTarget {
+        RemoteActionTarget {
             provider: PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(resource, action),
         },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        InvokeArgument::Json(argument),
+    );
     tickets
         .invoke(&request, &tilo_actions::remote::Caller::local_system())
         .await
@@ -244,18 +162,13 @@ pub(super) struct Studio {
 pub(super) async fn studio(root: &SigningKey, state: &std::path::Path) -> Studio {
     let (server_key, server_cert) = enrol(root, "home-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(root, "laptop", DeviceCapabilities::primary());
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key.clone(),
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key.clone(),
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server holds workspaces")
@@ -1513,18 +1426,14 @@ async fn servers_host(root: &SigningKey) -> ServersHost {
     let (server_key, server_cert) = enrol(root, "home-server", DeviceCapabilities::member());
     let (issuer_key, issuer_cert) = enrol(root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::default()),
+    let server = start_kept_server_with(
+        tilo_server_protocol::config::ServerConfig::default(),
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server holds workspaces")
@@ -2262,18 +2171,13 @@ async fn a_root_holders_login_at_a_server_names_it_among_the_persons_hosts() {
     let (server_key, server_cert) = enrol(&root, "home-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server holds workspaces")
@@ -2387,22 +2291,14 @@ fn a_device_request(
     argument: &serde_json::Map<String, Value>,
     invocation: InvocationId,
 ) -> InvokeRequest {
-    InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
+    invoke_with_id(
         invocation,
-        target: RemoteActionTarget {
+        RemoteActionTarget {
             provider: PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(RESOURCE, action),
         },
-        argument: InvokeArgument::Json(argument.clone()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+        InvokeArgument::Json(argument.clone()),
+    )
 }
 
 /// One of the device's actions that answers a secret: handed to the person once, in the answer to
@@ -2610,25 +2506,17 @@ impl RevokeAtRoot {
     /// their root.
     fn a_revoke_request(invocation: InvocationId) -> InvokeRequest {
         let revoked = hex::encode([9; 32]);
-        InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
+        invoke_with_id(
             invocation,
-            target: RemoteActionTarget {
+            RemoteActionTarget {
                 provider: PROVIDER.to_owned(),
                 address: tilo_actions::ActionAddress::new(
                     RESOURCE,
                     tilo_device_identity::login::REVOKE,
                 ),
             },
-            argument: InvokeArgument::Json(json!({"device": revoked}).as_object().unwrap().clone()),
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        }
+            InvokeArgument::Json(json!({"device": revoked}).as_object().unwrap().clone()),
+        )
     }
 
     /// Each device's one dispatch, keeping what waits in the person's workspace.

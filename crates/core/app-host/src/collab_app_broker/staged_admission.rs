@@ -240,11 +240,13 @@ impl AppBrokerState {
             let removed = registry.remove(&id);
             drop(registry);
             self.invocation_changed();
-            if let Some(pending) = removed {
-                let _ = self.persist_uncertain_outcome(
+            if let Some(pending) = removed
+                && let Err(error) = self.persist_uncertain_outcome(
                     &pending,
                     &tilo_invocation_journal::unknown(invocation),
-                );
+                )
+            {
+                tracing::warn!(%invocation, %error, "failed to persist uncertain outcome after staged delivery closed");
             }
             return Err("the application invocation stream closed; outcome unknown".into());
         }

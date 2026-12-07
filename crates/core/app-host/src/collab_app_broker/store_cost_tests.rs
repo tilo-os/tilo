@@ -65,7 +65,9 @@ async fn a_store_command_round_trip_to_the_workspace_store_is_a_local_trip() {
                 services,
             );
             state
-                .attach_certificate_authority(Some(Arc::new(DeviceOf(cert.clone()))))
+                .attach_certificate_authority(Some(Arc::new(
+                    crate::test_support::TestAuthority::for_device_cert(cert.clone()),
+                )))
                 .unwrap();
             let directories = Rc::new(LocalActionDirectoryRegistry::new(bridge_rx));
             let (client, _served, _carried) = certified_rpc(

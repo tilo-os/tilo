@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 use iroh::{EndpointAddr, EndpointId};
 use tilo_action_services::environment_commands::{self, CommandOutput, CommandRequest};
-use tilo_actions::InvocationId;
 use tilo_actions::remote::{ActionProvider as _, Caller, InvokeArgument, InvokeRequest};
 use tilo_agent_session::shell::{ShellRan, Watching};
 use tilo_peer_state::actions::{ActionService, NoActions};
@@ -78,19 +77,10 @@ fn run_request(session: &str, command: &str) -> InvokeRequest {
     let serde_json::Value::Object(argument) = argument else {
         panic!("a run's argument is an object");
     };
-    InvokeRequest {
-        asks: false,
-        target: environment_commands::target(),
-        argument: InvokeArgument::Json(argument),
-        invocation: InvocationId::new(),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::keep::common::invoke_request(
+        environment_commands::target(),
+        InvokeArgument::Json(argument),
+    )
 }
 
 /// A VM host: a server of the operator that runs Linux machines and takes the

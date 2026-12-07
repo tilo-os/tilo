@@ -449,11 +449,17 @@ impl super::Session {
     /// Press the control `identity` names, as `tilo-control`'s `click_named` does: the live
     /// window finds it by what it is and activates it as assistive technology does.
     fn press_identity(&mut self, identity: &str) {
+        static PRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let Window::Live(app) = &mut self.window else {
             panic!("a press by identity is the live window's");
         };
+        let press = PRESS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert!(
-            app.press_window_control(identity, ui::window_targets::TargetAction::Activate),
+            app.press_window_control_pressed(
+                identity,
+                ui::window_targets::TargetAction::Activate,
+                Some(press),
+            ),
             "the window shows a control {identity:?}"
         );
         self.settle();

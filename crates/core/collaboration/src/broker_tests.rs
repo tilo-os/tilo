@@ -3031,19 +3031,6 @@ async fn native_invocation_delivery_turn_waits_until_the_route_fails() {
 include!("native_fixtures.rs");
 
 #[cfg(unix)]
-pub(super) fn capturing_manager() -> (CollaborationManager, Box<dyn Fn() -> Vec<Vec<Vec<u8>>>>) {
-    let captures = Arc::new(std::sync::Mutex::new(Captures::default()));
-    let broker = FakeBroker {
-        captures: captures.clone(),
-        ..FakeBroker::default()
-    };
-    let (fd, _, _thread) = stand_up_fake_broker(broker);
-    let manager = CollaborationManager::from_sdk_fd_for_test(fd, "capture-test", Uuid::new_v4());
-    let probe = Box::new(move || captures.lock().unwrap().record_writes.clone());
-    (manager, probe)
-}
-
-#[cfg(unix)]
 pub(super) fn connected_manager() -> CollaborationManager {
     connected_manager_for("lifecycle-test", Uuid::new_v4())
 }
@@ -3722,29 +3709,6 @@ tilo_test_env::scenario! {
         );
     }
 
-}
-
-#[cfg(unix)]
-pub(super) fn connecting_manager() -> (
-    CollaborationManager,
-    crate::wake::WakeScope,
-    mpsc::Receiver<()>,
-) {
-    let broker = FakeBroker::default();
-    let (fd, _, _thread) = stand_up_fake_broker(broker);
-    let (scope, wakes) = wake_channel();
-    let manager = {
-        let _entry = scope.enter();
-        background_manager(
-            fd,
-            RouteSpec {
-                app_id: "lifecycle-test".into(),
-                cluster_id: Uuid::new_v4(),
-                document: None,
-            },
-        )
-    };
-    (manager, scope, wakes)
 }
 
 /// Poll until the events received so far satisfy `done`, or the hang

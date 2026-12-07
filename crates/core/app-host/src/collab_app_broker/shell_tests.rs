@@ -539,9 +539,11 @@ fn acting_as_the_person(daemon: &crate::collab_broker::BrokerHandle) {
             .app_broker()
             .unwrap()
             .certificate_authority
-            .set(Arc::new(super::tests::DeviceOf(
-                super::tests::device_certificate(&root(3), &device(3))
-            )))
+            .set(Arc::new(
+                crate::test_support::TestAuthority::for_device_cert(
+                    super::tests::device_certificate(&root(3), &device(3)),
+                )
+            ))
             .is_ok()
     );
 }

@@ -387,7 +387,6 @@ impl wire::DirectorySource for WideDirectory {
     fn resolve(
         &self,
         _target: (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
         Box::pin(std::future::ready(Ok(

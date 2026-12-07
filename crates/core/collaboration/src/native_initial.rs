@@ -17,20 +17,6 @@ struct Construction {
     component_scope: RefCell<Option<crate::wake::WakeScope>>,
 }
 
-/// Why construction ownership could not give a record's changes.
-/// The record store reports each as its own open error
-/// (`ui::resource::ResourceOpenError`), in the same words.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ResourceReadError {
-    /// The record the workspace sends this device only once it asks is not here
-    /// yet: it was asked for.
-    #[error("the record is on its way from the workspace")]
-    Arriving,
-    /// The read or its scope failed.
-    #[error("record initialization failed: {0}")]
-    Initialization(String),
-}
-
 pub struct NativeConstruction {
     state: Rc<Construction>,
     previous: Option<Weak<Construction>>,
@@ -353,13 +339,6 @@ impl InitialReadBridge {
 #[derive(Clone)]
 pub struct InitialReadBridge {
     never: std::convert::Infallible,
-    route: RouteSpec,
-}
-impl InitialReadBridge {
-    /// The workspace the bridge's route is in.
-    pub(crate) fn workspace(&self) -> String {
-        self.route.cluster_id.to_string()
-    }
 }
 #[cfg(not(feature = "broker-transport"))]
 impl InitialReadBridge {

@@ -12,8 +12,8 @@ use tilo_actions::remote::{
 };
 use tilo_server_protocol::workspaces::{
     CREATE_WORKSPACE, CreatedWorkspace, DELETE_WORKSPACE, ENTER_WORKSPACE, EnteredWorkspace,
-    HOST_ACTIONS_PROVIDER, HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_REVOCATIONS,
-    LIST_WORKSPACES, UNHOST_WORKSPACE, WorkspaceListing,
+    HOST_ACTIONS_PROVIDER, HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_WORKSPACES,
+    UNHOST_WORKSPACE, WorkspaceListing,
 };
 use tilo_user_identity::{DeviceCert, RevocationList, sign_device_cert};
 use tilo_workspace_join::{Role, decode_and_verify_invitation};
@@ -76,13 +76,12 @@ async fn invoke(
 }
 
 /// What the host offers its person's devices, in the order it lists them.
-const HOST_OPERATIONS: [&str; 21] = [
+const HOST_OPERATIONS: [&str; 20] = [
     CREATE_WORKSPACE,
     tilo_server_protocol::workspaces::CREATE_OWN_WORKSPACE,
     DELETE_WORKSPACE,
     tilo_server_protocol::workspaces::BRANCH_OWN_WORKSPACE,
     LIST_WORKSPACES,
-    LIST_REVOCATIONS,
     super::BLOCK,
     super::UNBLOCK,
     ENTER_WORKSPACE,

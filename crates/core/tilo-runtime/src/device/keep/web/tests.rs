@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::device::keep::server::KeptServer;
+use crate::device::test_support::endpoint;
 use ed25519_dalek::SigningKey;
 use std::sync::Arc;
 use tilo_server_protocol::config::ServerConfig;
@@ -30,15 +31,6 @@ fn device(
     };
     tilo_user_identity::sign_device_cert(&mut cert, root).unwrap();
     (key, cert)
-}
-
-async fn endpoint(key: &SigningKey) -> iroh::Endpoint {
-    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap()
 }
 
 /// The node a test's server runs as: device `seed` of `root`, certified with

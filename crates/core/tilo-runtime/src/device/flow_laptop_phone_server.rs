@@ -21,11 +21,12 @@ use serde_json::json;
 use tilo_actions::remote::{DEVICE_SETTINGS, ResourceReads};
 use tilo_device_identity::login::{RENAME, UPDATE};
 use tilo_server_protocol::servers::person_workspace_id;
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 use tilo_workspace_service::workspaces::person_workspace::{self, devices};
 
+use super::test_support::{enrol, invoke_json, login_to_as, start_kept_server};
 use super::ticket::{OnThisDevice, Tickets};
-use super::ticket_tests::{ask_device, enrol, serve};
+use super::ticket_tests::{ask_device, serve};
 use super::workspaces::ServiceWorkspaces;
 use tilo_workspace_service::workspaces::fixtures::{given, taken_back};
 
@@ -103,6 +104,33 @@ async fn revoke_server_controls(
     );
 }
 
+/// Start the loopback server for `root` under `dir` and ensure their personal `"Servers"`
+/// workspace exists on it.
+async fn start_person_server(
+    dir: &std::path::Path,
+    root: &SigningKey,
+) -> (
+    crate::device::keep::server::KeptServer,
+    DeviceCert,
+    tilo_workspace_service::workspaces::Workspaces,
+    String,
+) {
+    let (server_key, server_cert) = enrol(root, "the-server", DeviceCapabilities::member());
+    let server = start_kept_server(dir.join("server"), root, server_key, server_cert.clone()).await;
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let person = person_workspace_id(&root.verifying_key().to_bytes());
+    if hosted.summary(&person).await.is_err() {
+        hosted
+            .create_workspace("Servers", Some(&person))
+            .await
+            .unwrap();
+    }
+    (server, server_cert, hosted, person)
+}
+
 /// One of the person's devices as its daemon runs it: its workspace service, entered through its
 /// login, and its device actions.
 struct Daemon {
@@ -124,20 +152,8 @@ async fn daemon(
     workspace: &str,
     as_server: bool,
 ) -> Daemon {
-    let login = tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: workspace.to_owned(),
-        workspace_name: Some("Work".into()),
-        agent: "tilo".into(),
-        cert: cert.clone(),
-        server_cert: server_cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    };
+    let mut login = login_to_as(server, workspace, "tilo", (cert, server_cert));
+    login.workspace_name = Some("Work".into());
     let server_address = tilo_api::daemon::enter::server_of(&login).await.unwrap();
     let own = if as_server {
         ServiceWorkspaces::open_for_test_as_server(dir, key, cert, &server_address).await
@@ -271,36 +287,12 @@ async fn admit_by_invitation(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flow_every_device_manages_every_other() {
     let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let (phone_key, phone_cert) = enrol(&root, "android-phone", DeviceCapabilities::member());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
     // The person's own workspace, which every device of theirs holds: the record of their
     // devices is there.
-    let person =
-        tilo_server_protocol::servers::person_workspace_id(&root.verifying_key().to_bytes());
-    if hosted.summary(&person).await.is_err() {
-        hosted
-            .create_workspace("Servers", Some(&person))
-            .await
-            .unwrap();
-    }
+    let (server, server_cert, hosted, person) = start_person_server(state.path(), &root).await;
     for (cert, key) in [(&laptop_cert, &laptop_key), (&phone_cert, &phone_key)] {
         hosted
             .enter(&person, (cert, key))
@@ -530,7 +522,7 @@ fn fresh_id() -> [u8; 32] {
 /// asking from a workspace they do not administer, is refused with a sentence they can read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_persons_devices_and_administrators_control_a_server_and_nobody_else() {
-    use tilo_actions::remote::{ActionCallError, ActionProvider as _, Caller, InvokeArgument};
+    use tilo_actions::remote::{ActionCallError, ActionProvider as _, Caller};
     use tilo_server_protocol::transport::{ServerAnswer, ServerOperationResult};
     use tilo_server_protocol::workspaces::Role;
     use tilo_workspace_service::workspaces::{AddMemberRequest, MemberPlace};
@@ -538,36 +530,12 @@ async fn the_persons_devices_and_administrators_control_a_server_and_nobody_else
     let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
     let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
     let (carol, _) = tilo_user_identity::UserIdentity::generate("Carol", 1);
-    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let (phone_key, phone_cert) = enrol(&root, "android-phone", DeviceCapabilities::member());
     let (_, bob_cert) = enrol(&bob, "Bob", DeviceCapabilities::primary());
     let (_, carol_cert) = enrol(&carol, "Carol", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let person =
-        tilo_server_protocol::servers::person_workspace_id(&root.verifying_key().to_bytes());
-    if hosted.summary(&person).await.is_err() {
-        hosted
-            .create_workspace("Servers", Some(&person))
-            .await
-            .unwrap();
-    }
+    let (server, server_cert, hosted, person) = start_person_server(state.path(), &root).await;
     for (cert, key) in [(&laptop_cert, &laptop_key), (&phone_cert, &phone_key)] {
         hosted
             .enter(&person, (cert, key))
@@ -686,25 +654,12 @@ async fn the_persons_devices_and_administrators_control_a_server_and_nobody_else
     };
     let ask_for = |cert: &DeviceCert, workspace: &str, action: &str| {
         let caller = caller_for(cert, workspace);
-        let request = tilo_actions::remote::InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: tilo_actions::InvocationId::new(),
-            target: tilo_actions::remote::RemoteActionTarget {
-                provider: tilo_device_identity::login::PROVIDER.to_owned(),
-                address: tilo_actions::ActionAddress::new(super::ticket::SERVER, action),
-            },
-            argument: InvokeArgument::Json(serde_json::Map::from_iter([(
-                "service".to_owned(),
-                "tilo-runtime".into(),
-            )])),
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
+        let request = invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            super::ticket::SERVER,
+            action,
+            serde_json::Map::from_iter([("service".to_owned(), "tilo-runtime".into())]),
+        );
         on_the_machine.invoke(&caller, request)
     };
     let ask_as = |cert: &DeviceCert, workspace: &str| ask_for(cert, workspace, "restart");
@@ -926,24 +881,13 @@ async fn the_persons_devices_and_administrators_control_a_server_and_nobody_else
     // An agent of the person's own is refused until the person grants it, and admitted then.
     let agent = Caller::delegated_agent("helper", root.verifying_key().to_bytes(), [33; 32])
         .in_workspace(studio.clone());
-    let request = || tilo_actions::remote::InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: tilo_actions::InvocationId::new(),
-        target: tilo_actions::remote::RemoteActionTarget {
-            provider: tilo_device_identity::login::PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(super::ticket::SERVER, "restart"),
-        },
-        argument: InvokeArgument::Json(serde_json::Map::from_iter([(
-            "service".to_owned(),
-            "tilo-runtime".into(),
-        )])),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
+    let request = || {
+        invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            super::ticket::SERVER,
+            "restart",
+            serde_json::Map::from_iter([("service".to_owned(), "tilo-runtime".into())]),
+        )
     };
     let answer = on_the_machine
         .invoke(&agent, request())
@@ -986,38 +930,15 @@ async fn the_persons_devices_and_administrators_control_a_server_and_nobody_else
 /// later writes into it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn detaching_a_server_revokes_its_administrators_and_refuses_its_writes() {
-    use tilo_actions::remote::{ActionCallError, ActionProvider as _, Caller, InvokeArgument};
+    use tilo_actions::remote::{ActionCallError, ActionProvider as _, Caller};
     use tilo_workspace_service::workspaces::{AddMemberRequest, MemberPlace};
 
     let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
     let (carol, _) = tilo_user_identity::UserIdentity::generate("Carol", 1);
-    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let (_, carol_cert) = enrol(&carol, "Carol", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let person = person_workspace_id(&root.verifying_key().to_bytes());
-    if hosted.summary(&person).await.is_err() {
-        hosted
-            .create_workspace("Servers", Some(&person))
-            .await
-            .unwrap();
-    }
+    let (server, server_cert, hosted, person) = start_person_server(state.path(), &root).await;
     hosted
         .enter(&person, (&laptop_cert, &laptop_key))
         .await
@@ -1100,24 +1021,13 @@ async fn detaching_a_server_revokes_its_administrators_and_refuses_its_writes() 
     );
     let caller = Caller::authenticated(carol_cert.user_public_key, carol_cert.device_public_key)
         .in_workspace(studio.clone());
-    let restart = || tilo_actions::remote::InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: tilo_actions::InvocationId::new(),
-        target: tilo_actions::remote::RemoteActionTarget {
-            provider: tilo_device_identity::login::PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(super::ticket::SERVER, "restart"),
-        },
-        argument: InvokeArgument::Json(serde_json::Map::from_iter([(
-            "service".to_owned(),
-            "tilo-runtime".into(),
-        )])),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
+    let restart = || {
+        invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            super::ticket::SERVER,
+            "restart",
+            serde_json::Map::from_iter([("service".to_owned(), "tilo-runtime".into())]),
+        )
     };
     let allowed = on_the_machine
         .invoke(&caller, restart())
@@ -1225,33 +1135,10 @@ async fn a_removed_owners_server_writes_nothing_into_the_workspace() {
     use tilo_peer_state::TransportOrigin;
 
     let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let (phone_key, phone_cert) = enrol(&root, "android-phone", DeviceCapabilities::member());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let person = person_workspace_id(&root.verifying_key().to_bytes());
-    if hosted.summary(&person).await.is_err() {
-        hosted
-            .create_workspace("Servers", Some(&person))
-            .await
-            .unwrap();
-    }
+    let (server, server_cert, hosted, person) = start_person_server(state.path(), &root).await;
     hosted
         .enter(&person, (&laptop_cert, &laptop_key))
         .await
@@ -1362,32 +1249,9 @@ async fn a_removed_server_is_told_it_was_removed_and_servers_add_brings_it_back(
     };
 
     let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let person = person_workspace_id(&root.verifying_key().to_bytes());
-    if hosted.summary(&person).await.is_err() {
-        hosted
-            .create_workspace("Servers", Some(&person))
-            .await
-            .unwrap();
-    }
+    let (server, server_cert, hosted, person) = start_person_server(state.path(), &root).await;
     hosted
         .enter(&person, (&laptop_cert, &laptop_key))
         .await
@@ -1541,18 +1405,13 @@ async fn a_login_whose_workspace_was_handed_here_enters_here() {
     let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (machine_key, machine_cert) = enrol(&root, "machine", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -1652,33 +1511,10 @@ async fn a_removed_invited_server_writes_nothing_and_re_enters_by_a_deliberate_a
     };
 
     let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let (phone_key, phone_cert) = enrol(&root, "android-phone", DeviceCapabilities::member());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let person = person_workspace_id(&root.verifying_key().to_bytes());
-    if hosted.summary(&person).await.is_err() {
-        hosted
-            .create_workspace("Servers", Some(&person))
-            .await
-            .unwrap();
-    }
+    let (server, server_cert, hosted, person) = start_person_server(state.path(), &root).await;
     hosted
         .enter(&person, (&laptop_cert, &laptop_key))
         .await

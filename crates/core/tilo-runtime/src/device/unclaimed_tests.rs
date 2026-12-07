@@ -232,22 +232,14 @@ fn request(
     args: &serde_json::Value,
     id: tilo_actions::InvocationId,
 ) -> InvokeRequest {
-    InvokeRequest {
-        asks: false,
-        invocation: id,
-        target: tilo_actions::remote::RemoteActionTarget {
+    crate::device::test_support::invoke_with_id(
+        id,
+        tilo_actions::remote::RemoteActionTarget {
             provider: PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(RESOURCE, action),
         },
-        argument: InvokeArgument::json(args.clone()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+        InvokeArgument::json(args.clone()),
+    )
 }
 
 #[cfg(unix)]

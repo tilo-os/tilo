@@ -217,7 +217,7 @@ impl Reads {
                     .is_some_and(|owners| owners.routes.iter().any(|route| route == key))
             })
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     #[allow(
         clippy::unwrap_used,
         clippy::expect_used,

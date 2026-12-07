@@ -12,10 +12,7 @@
 
 use std::sync::Arc;
 
-use tilo_actions::remote::{
-    InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage, RemoteActionTarget,
-};
-use tilo_actions::{ActionAddress, InvocationId};
+use tilo_actions::remote::{ReceiptStatus, RemoteActionMessage};
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::{WorkSetting, WorkspaceId};
 use tilo_user_identity::DeviceCapabilities;
@@ -90,22 +87,7 @@ async fn host_answer(
     let serde_json::Value::Object(argument) = argument else {
         panic!("arguments are an object");
     };
-    let invoke = InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: HOST_PROVIDER.into(),
-            address: ActionAddress::new(HOST_RESOURCE.to_owned(), action),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let invoke = crate::keep::common::invoke_json(HOST_PROVIDER, HOST_RESOURCE, action, argument);
     tilo_test_env::within(
         "the host answers its own action",
         linked
@@ -1310,22 +1292,7 @@ async fn machine_certified(
     let serde_json::Value::Object(argument) = serde_json::to_value(&input).unwrap() else {
         panic!("the input is an object");
     };
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: PROVIDER.to_owned(),
-            address: ActionAddress::new(RESOURCE, CERTIFY),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let request = crate::keep::common::invoke_json(PROVIDER, RESOURCE, CERTIFY, argument);
     let settled = device
         .invoke_until_settled(request, std::time::Duration::from_secs(10))
         .await;

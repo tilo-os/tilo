@@ -737,16 +737,6 @@ impl AppActionBroker {
             .flatten()
     }
 
-    /// Generation of the retained published-surface source.  Palette query
-    /// edits use this inexpensive read before deciding to clone a new source
-    /// snapshot.
-    #[must_use]
-    pub fn surfaces_generation(&self) -> u64 {
-        self.state
-            .while_live(|state| Ok(state.published_surfaces_generation()))
-            .unwrap_or_default()
-    }
-
     /// Small inert routes for currently connected `ActionDirectory` sources.
     /// Shell search uses these to fan out bounded pull queries; capabilities
     /// themselves remain owned by the broker `LocalSet`.
@@ -806,24 +796,6 @@ impl AppActionBroker {
         &self.state
     }
 
-    /// Admit app `caller_app`'s request to open `target` in `workspace` for the
-    /// running invocation `parent` the broker delivered to it
-    /// ([`AppBrokerState::admit_app_open`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`AppBrokerState::admit_app_open`].
-    pub fn admit_app_open(
-        &self,
-        caller_app: &str,
-        workspace: &str,
-        parent: tilo_actions::InvocationId,
-        target: &str,
-    ) -> Result<crate::collab_app_broker::AppOpen, String> {
-        self.state
-            .admit_app_open(caller_app, workspace, parent, target)
-    }
-
     /// Who the running invocation `running` of application `app` in `workspace` was asked by
     /// ([`AppBrokerState::running_caller`]).
     ///
@@ -845,22 +817,6 @@ impl AppActionBroker {
         self.state.check_launches_with(sources);
     }
 
-    /// Read what each application declared on the action api from
-    /// `resolver` from now on.
-    pub fn set_app_action_access(&self, resolver: crate::app_actions::AppActionAccessResolver) {
-        self.state.set_app_action_access(resolver);
-    }
-
-    /// The shortcut runs going in `workspace`: what the workspace says is
-    /// running, and what can be stopped.
-    #[must_use]
-    pub fn running_shortcut_runs(
-        &self,
-        workspace: &str,
-    ) -> Vec<crate::automation::RunningInvocation> {
-        self.state.running_shortcut_runs(workspace)
-    }
-
     /// Stop the shortcut runs `request` names in `workspace`, before their next
     /// step. What they already did stands and stays undoable as one step.
     #[must_use]
@@ -871,23 +827,6 @@ impl AppActionBroker {
         reason: &str,
     ) -> Vec<crate::automation::RunningInvocation> {
         self.state.stop_shortcut_runs(workspace, request, reason)
-    }
-
-    /// Run saved shortcut `shortcut` in `workspace` for `caller`, who is at the
-    /// screen. Answers with the broker job the run reports on.
-    ///
-    /// # Errors
-    ///
-    /// Why the shortcut cannot run for `caller`.
-    pub fn start_interactive_shortcut_run(
-        &self,
-        caller: &tilo_actions::remote::Caller,
-        workspace: &str,
-        shortcut: &str,
-        inputs: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<u64, tilo_actions::remote::ActionCallError> {
-        self.state
-            .start_interactive_shortcut_run(caller, workspace, shortcut, inputs)
     }
 
     /// Start saved shortcut `shortcut` in `workspace` because its `trigger`
@@ -947,26 +886,11 @@ impl AppActionBroker {
         self.state.capture_invocations_for_test(peer_id)
     }
 
-    /// Changes whenever any invocation's status changes.
-    #[must_use]
-    pub fn statuses_generation(&self) -> u64 {
-        self.state.invocations_generation()
-    }
-
-    /// Sees every invocation status change after this call — what
-    /// [`Self::statuses_generation`] counts — so a waiter can sleep until
-    /// one happens instead of polling for it.
+    /// Sees every invocation status change after this call, so a waiter can
+    /// sleep until one happens instead of polling for it.
     #[must_use]
     pub fn invocation_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.invocation_changes()
-    }
-
-    /// Sees every published-surface change after this call — what
-    /// [`Self::surfaces_generation`] counts — so a waiter for a listing of
-    /// these actions can sleep until one happens.
-    #[must_use]
-    pub fn surface_changes(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.state.surface_changes()
     }
 
     pub fn statuses(

@@ -1443,12 +1443,7 @@ mod tests {
                 }
                 .on_loopback(),
                 temp.path().join("server"),
-                ServerIdentity {
-                    user_public_key: user.public_key,
-                    device_signing_key: host_key,
-                    device_cert: server_cert.clone(),
-                    revocations: RevocationList::new(),
-                },
+                crate::device::test_support::server_identity(&root, host_key, server_cert.clone()),
             )
             .await
             .unwrap();
@@ -1464,12 +1459,7 @@ mod tests {
                 }
                 .on_loopback(),
                 primary_state.path().to_path_buf(),
-                ServerIdentity {
-                    user_public_key: user.public_key,
-                    device_signing_key: admin_key,
-                    device_cert: admin_cert.clone(),
-                    revocations: RevocationList::new(),
-                },
+                crate::device::test_support::server_identity(&root, admin_key, admin_cert.clone()),
             )
             .await
             .unwrap();
@@ -1597,12 +1587,7 @@ mod tests {
             }
             .on_loopback(),
             primary_state.path().to_path_buf(),
-            ServerIdentity {
-                user_public_key: user.public_key,
-                device_signing_key: admin_key,
-                device_cert: admin_cert,
-                revocations: RevocationList::new(),
-            },
+            crate::device::test_support::server_identity(&root, admin_key, admin_cert),
         )
         .await
         .unwrap();
@@ -1621,12 +1606,8 @@ mod tests {
             ..ServerConfig::default()
         }
         .on_loopback();
-        let identity = ServerIdentity {
-            user_public_key: user.public_key,
-            device_signing_key: host_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        };
+        let identity =
+            crate::device::test_support::server_identity(&root, host_key, server_cert.clone());
         let server = KeptServer::start(config.clone(), state_root.clone(), identity.clone())
             .await
             .unwrap();
@@ -1731,12 +1712,7 @@ mod tests {
                 issuer: None,
             };
             sign_device_cert(&mut cert, &root).unwrap();
-            ServerIdentity {
-                user_public_key: user.public_key,
-                device_signing_key: key,
-                device_cert: cert,
-                revocations: RevocationList::new(),
-            }
+            crate::device::test_support::server_identity(&root, key, cert)
         };
         let server_identity = certified("attic", 2, DeviceCapabilities::member());
         let server_cert = server_identity.device_cert.clone();
@@ -1854,12 +1830,7 @@ mod tests {
                 issuer: None,
             };
             sign_device_cert(&mut cert, &root).unwrap();
-            ServerIdentity {
-                user_public_key: user.public_key,
-                device_signing_key: key,
-                device_cert: cert,
-                revocations: RevocationList::new(),
-            }
+            crate::device::test_support::server_identity(&root, key, cert)
         };
         let server_identity = certified("attic", 2, DeviceCapabilities::member());
         let server_cert = server_identity.device_cert.clone();

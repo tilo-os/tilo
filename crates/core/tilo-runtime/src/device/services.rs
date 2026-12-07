@@ -6702,10 +6702,13 @@ impl tilo_api::session::AccountHere for Daemon {
         let device = self.cert.clone();
         Box::pin(async move {
             known(&device, &key)?;
-            let _ = workspaces
+            if !workspaces
                 .copies()
                 .claim_own(&device.user_public_key, &workspace)
-                .await;
+                .await
+            {
+                tracing::warn!(%workspace, "workspace is not claimed as own on this device");
+            }
             let mut arguments = Map::new();
             arguments.insert("on".into(), json!(on));
             let unattended = move |answered: Value| {
@@ -6959,10 +6962,13 @@ pub(crate) async fn branch_here(
 ) -> Result<CreatedWorkspace, ServerError> {
     // A workspace this device keeps for its person is theirs, however it was made: a branch is
     // only ever of one of theirs.
-    let _ = workspaces
+    if !workspaces
         .copies()
         .claim_own(&device.user_public_key, &source)
-        .await;
+        .await
+    {
+        tracing::warn!(workspace = %source, "workspace is not claimed as own on this device");
+    }
     let mut arguments = Map::new();
     arguments.insert("workspace".into(), json!(source));
     arguments.insert("name".into(), json!(name));
@@ -6999,10 +7005,13 @@ pub(crate) async fn delete_here(
                 .to_owned(),
         ));
     }
-    let _ = workspaces
+    if !workspaces
         .copies()
         .claim_own(&device.user_public_key, workspace)
-        .await;
+        .await
+    {
+        tracing::warn!(%workspace, "workspace is not claimed as own on this device");
+    }
     // A workspace the device does not keep for its person is not the key's to delete, and one it
     // deleted before is no such workspace either.
     if !workspaces.copies().owns(&device.user_public_key, workspace) {
@@ -10009,7 +10018,7 @@ fn take_work_files(
                         if copies.stopped() {
                             return;
                         }
-                        let _ = hold_files(&replicas, &name, workspace);
+                        hold_files(&replicas, &name, workspace);
                     }
                 })
             {
@@ -10018,7 +10027,7 @@ fn take_work_files(
         } else {
             stage("showing the workspaces' files");
             for (workspace, name, _) in workspaces {
-                let _ = hold_files(&replicas, &name, workspace);
+                hold_files(&replicas, &name, workspace);
             }
         }
     }

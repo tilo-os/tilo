@@ -15,9 +15,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tilo_actions::ActionAddress;
 use tilo_actions::offload::{OffloadRequest, Offloaded, content_inputs};
 use tilo_actions::remote::{InvokeArgument, InvokeRequest, application_action_target};
-use tilo_actions::{ActionAddress, InvocationId};
 use tilo_clock::unix_now_ns;
 use tilo_fs_client::blobs::BlobScope;
 use tilo_peer_state::actions::{ActionService, NoActions};
@@ -291,19 +291,10 @@ fn make_thumbnails_request(workspace: &str, hashes: &[String]) -> OffloadRequest
 
 /// `workspace`'s `make-thumbnails` over `hashes`, as Photos' API sends it.
 fn invocation(workspace: &str, hashes: &[String]) -> InvokeRequest {
-    InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: application_action_target(workspace, PHOTOS, LIBRARY, "make-thumbnails"),
-        argument: InvokeArgument::Json(photos_argument(hashes)),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::keep::common::invoke_request(
+        application_action_target(workspace, PHOTOS, LIBRARY, "make-thumbnails"),
+        InvokeArgument::Json(photos_argument(hashes)),
+    )
 }
 
 /// Where `route` places `request`, the invocation `invocation`.

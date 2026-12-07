@@ -17,25 +17,15 @@ use ed25519_dalek::SigningKey;
 use fs_protocol::TreeChunk;
 use fs_protocol::tree::{FILES_APP, ROOT_ID, Tree};
 use tilo_peer_state::workspace_documents::DeviceWrites as _;
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 use tilo_workspace_service::device_documents::ServiceWrites;
 use tilo_workspace_service::workspaces::Workspaces;
 
 use super::Peer;
 use crate::device::account::Account;
+use crate::device::test_support::{enrol, login_to, start_kept_server};
 use crate::device::workspaces::ServiceWorkspaces;
 use tilo_api::daemon::folders::{Folder, Folders};
-
-/// A device `root` certified, and its key.
-fn enrol(
-    root: &SigningKey,
-    label: &str,
-    capabilities: DeviceCapabilities,
-) -> (SigningKey, DeviceCert) {
-    let key = SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
-    let cert = tilo_peer_state::fixture::labelled(root, &key, label, capabilities);
-    (key, cert)
-}
 
 /// The route record `chunk` of `workspace`'s tree is kept under.
 fn tree_route(workspace: &str, chunk: TreeChunk) -> collab_types::DocumentRoute {
@@ -302,29 +292,6 @@ impl Computer {
     }
 }
 
-/// The computer's login, as `tilo login` left it, naming `server`'s address: the device whose
-/// certificate is `laptop`, in `workspace`.
-fn login_to(
-    server: &crate::device::keep::server::Server,
-    workspace: &str,
-    (laptop_cert, server_cert): (&DeviceCert, &DeviceCert),
-) -> tilo_device_identity::login::Device {
-    tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: workspace.to_owned(),
-        workspace_name: Some("Studio".into()),
-        agent: "Claude Code".into(),
-        cert: laptop_cert.clone(),
-        server_cert: server_cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    }
-}
-
 /// Give `workspace` a folder below `home`, as `tilo folders` keeps it in the device's directory
 /// `dir`: where it is.
 fn folder_at(dir: &Path, home: &Path, workspace: &str) -> PathBuf {
@@ -365,18 +332,13 @@ async fn a_mounted_folder_follows_the_server_both_ways_across_a_restart() {
     let (server_key, server_cert) = enrol(&root, "home-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server holds workspaces")
@@ -560,18 +522,13 @@ async fn a_workspace_made_elsewhere_gets_a_folder_that_syncs() {
     let (server_key, server_cert) = enrol(&root, "home-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server holds workspaces")

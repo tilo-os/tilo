@@ -472,7 +472,6 @@ impl super::super::wire::DirectorySource for Directory {
     fn resolve(
         &self,
         _target: (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> super::super::wire::Asked<runtime_collab::ActionDirectoryResolution> {
         self.asked

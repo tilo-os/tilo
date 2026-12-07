@@ -1454,7 +1454,6 @@ impl AppBrokerState {
             let answered = tokio::select! {
                 answered = registered.directory.resolve(
                     ("", resource, action),
-                    false,
                     Self::DIRECTORY_MAX_BYTES,
                 ) => answered,
                 changed = removals.changed() => {
@@ -1549,11 +1548,7 @@ impl AppBrokerState {
     ) -> Result<runtime_collab::ActionDirectoryResolution, Unserved> {
         let decoded = registered
             .directory
-            .resolve(
-                (revision, resource, action),
-                false,
-                Self::DIRECTORY_MAX_BYTES,
-            )
+            .resolve((revision, resource, action), Self::DIRECTORY_MAX_BYTES)
             .await
             .map_err(unserved)?;
         match decoded {

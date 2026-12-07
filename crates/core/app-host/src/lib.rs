@@ -116,47 +116,6 @@ pub fn register_package_surface(app_id: &str, surface: &[u8]) {
     collab_types::app_surface::register_package(app_id, surface);
 }
 
-/// Run `app_id` with `surface` as [`register_package_surface`] does, and
-/// hold the surfaces of the other installed packages it declares it reads.
-/// The broker admits a read-only join to another app's records by both
-/// surfaces, the reader's `reads` and the owner's resource kinds, and the
-/// owner need not be running: `installed` yields each installed package's
-/// id and signed surface, and is asked only when `surface` reads anything.
-pub fn register_package_surface_and_reads<I>(
-    app_id: &str,
-    surface: &[u8],
-    installed: impl FnOnce() -> I,
-) where
-    I: IntoIterator<Item = (String, Vec<u8>)>,
-{
-    register_package_surface(app_id, surface);
-    let reader = match collab_types::surface::SurfaceFile::compiled(surface) {
-        Ok(reader) => reader,
-        Err(error) => {
-            // What it reads is then nothing.
-            tracing::warn!(app = app_id, %error, "package surface does not decode; it reads no other app");
-            return;
-        }
-    };
-    if reader.reads.is_empty() {
-        return;
-    }
-    for (owner, bytes) in installed() {
-        if owner == app_id {
-            continue;
-        }
-        match collab_types::surface::SurfaceFile::compiled(&bytes) {
-            Ok(surface) if reader.reads_any_of(&surface) => {
-                register_package_surface(&owner, &bytes);
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(app = app_id, owner = %owner, %error, "installed package surface does not decode; its records cannot be read");
-            }
-        }
-    }
-}
-
 /// Decide every change this process's workspaces receive by its claim against
 /// the app surface its op names, and name in the changes the process signs
 /// for an app the surface that app runs with. A host calls it once, before
@@ -189,51 +148,6 @@ fn running_surface(app: &str, hash: &str) -> Option<Vec<u8>> {
     (hex::encode(running) == hash)
         .then(|| collab_types::app_surface::bytes_of(app).map(<[u8]>::to_vec))
         .flatten()
-}
-
-#[cfg(test)]
-mod read_surface_tests {
-    tilo_test_env::scenario! {
-        fn a_package_surface_holds_only_the_surfaces_it_reads;
-
-        phase a_reader_holds_the_surface_of_an_installed_app_it_reads_that_is_not_running;
-        {
-            let reader = "{\"reads\":[\"so.tilo.test.owner.note\"],\"resources\":[{\"fields\":[],\"kind\":\"so.tilo.test.reader\",\"label\":\"Reader\",\"version\":1}]}";
-            let owner = "{\"resources\":[{\"fields\":[],\"kind\":\"so.tilo.test.owner.note\",\"label\":\"Note\",\"version\":1}]}";
-            let other = "{\"resources\":[{\"fields\":[],\"kind\":\"so.tilo.test.unread.item\",\"label\":\"Item\",\"version\":1}]}";
-            assert!(!collab_types::app_surface::reads_app(
-                "so.tilo.test.reader",
-                "so.tilo.test.owner"
-            ));
-            super::register_package_surface_and_reads("so.tilo.test.reader", reader.as_bytes(), || {
-                [
-                    ("so.tilo.test.owner".to_string(), owner.as_bytes().to_vec()),
-                    ("so.tilo.test.unread".to_string(), other.as_bytes().to_vec()),
-                ]
-            });
-            assert!(
-                collab_types::app_surface::reads_app("so.tilo.test.reader", "so.tilo.test.owner"),
-                "the read the reader declares is decided by the owner's installed surface"
-            );
-            assert_eq!(
-                collab_types::app_surface::bytes_of("so.tilo.test.unread"),
-                None,
-                "a package the reader does not read stays unknown here"
-            );
-        }
-
-        phase a_surface_that_reads_nothing_never_lists_the_installed_packages;
-        {
-            let surface = "{\"resources\":[{\"fields\":[],\"kind\":\"so.tilo.test.alone\",\"label\":\"Alone\",\"version\":1}]}";
-            super::register_package_surface_and_reads(
-                "so.tilo.test.alone",
-                surface.as_bytes(),
-                || -> Vec<(String, Vec<u8>)> {
-                    panic!("listed the installed packages for a surface that reads nothing")
-                },
-            );
-        }
-    }
 }
 
 #[cfg(test)]

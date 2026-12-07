@@ -390,20 +390,6 @@ mod tests {
         }
     }
 
-    struct NativeClock(crate::policy_clock::PolicyTime);
-    impl crate::certificate_authority::CertificateAuthority for NativeClock {
-        fn policy_time(&self) -> Result<Option<crate::policy_clock::PolicyTime>, String> {
-            Ok(Some(self.0.clone()))
-        }
-        fn authorize(
-            &self,
-            _: uuid::Uuid,
-            _: &tilo_user_identity::DeviceCert,
-        ) -> Result<(), String> {
-            Err("this fixture admits only the native device".into())
-        }
-    }
-
     /// A broker serving the person at this device, with `launcher` and a durable
     /// journal: what the session's own control apis and palette invoke through.
     struct NativeDevice {
@@ -460,7 +446,12 @@ mod tests {
             assert!(
                 state
                     .certificate_authority
-                    .set(Arc::new(NativeClock(origin.capture().unwrap())))
+                    .set(Arc::new(
+                        crate::test_support::TestAuthority::reject_all(
+                            "this fixture admits only the native device",
+                        )
+                        .with_time(origin.capture().unwrap()),
+                    ))
                     .is_ok()
             );
             *state.journal.lock().unwrap() = Ok(Some(

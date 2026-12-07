@@ -7,11 +7,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tilo_actions::remote::{
-    self, ActionCallError, ActionProvider, Caller, DEVICE_SETTINGS, InvokeArgument, InvokeRequest,
-    ReadAnswer, ReceiptStatus, RemoteActionTarget, ResourceAddress, ResourceCopy,
-    ResourceReadRequest, ResourceReads, device_record_address,
+    self, ActionCallError, ActionProvider, Caller, DEVICE_SETTINGS, InvokeRequest, ReadAnswer,
+    ReceiptStatus, ResourceAddress, ResourceCopy, ResourceReadRequest, ResourceReads,
+    device_record_address,
 };
-use tilo_actions::{ActionAddress, InvocationId};
 
 use super::{DeviceRecords, REMOVE, RESOURCE, SET};
 
@@ -40,22 +39,7 @@ fn request(action: &str, args: Value) -> InvokeRequest {
     let Value::Object(args) = args else {
         panic!("a setting action takes an object");
     };
-    InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: super::PROVIDER.to_owned(),
-            address: ActionAddress::new(RESOURCE, action),
-        },
-        argument: InvokeArgument::Json(args),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::device::test_support::invoke_json(super::PROVIDER, RESOURCE, action, args)
 }
 
 /// The value a reading of `record` in `space` holds, as the record API answers it.

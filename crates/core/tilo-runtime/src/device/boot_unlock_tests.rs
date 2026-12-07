@@ -16,7 +16,7 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::asked::{Asked, AskedKeeping, AskedRecords as _, Offer, Resolve};
-use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, RemoteActionTarget};
+use tilo_actions::remote::{Caller, InvokeArgument, RemoteActionTarget};
 use tilo_device_identity::login::{
     CERTIFY_KEY, NO_ROOT_DEVICE, PROVIDER, RELEASE_HALF, RESOURCE, UNLOCK_DECLINED,
 };
@@ -147,22 +147,14 @@ async fn released(
         panic!("a JSON object literal is an object")
     };
     let invocation = InvocationId::new();
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
+    let request = crate::device::test_support::invoke_with_id(
         invocation,
-        target: RemoteActionTarget {
+        RemoteActionTarget {
             provider: PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(RESOURCE, RELEASE_HALF),
         },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        InvokeArgument::Json(argument),
+    );
     let receipt = laptop
         .invoke(&request, person)
         .await
@@ -591,22 +583,14 @@ async fn a_computer_knows_the_root_took_its_call_up_once_it_read_how_it_ended() 
     home.env().set("XDG_CONFIG_HOME", &desk_store);
     let caller = Caller::authenticated(person, desk_cert.device_public_key);
     let invocation = InvocationId::new();
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
+    let request = crate::device::test_support::invoke_with_id(
         invocation,
-        target: RemoteActionTarget {
+        RemoteActionTarget {
             provider: PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(RESOURCE, CERTIFY_KEY),
         },
-        argument: InvokeArgument::Json(serde_json::Map::new()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        InvokeArgument::Json(serde_json::Map::new()),
+    );
     let receipt = super::services::device_action(
         (&desk_invocations, Some(&desk_asked)),
         &desk_tickets,

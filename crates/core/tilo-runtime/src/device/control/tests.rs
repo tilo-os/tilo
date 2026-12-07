@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider, Caller, CatalogueQuery, Confirmation, InvokeArgument,
-    InvokeRequest, RemoteActionTarget,
+    ActionCallError, ActionProvider, Caller, CatalogueQuery, Confirmation, InvokeRequest,
 };
 use tilo_actions::{InvocationId, InvocationUpdate};
 
@@ -69,22 +68,7 @@ fn request(action: &str, args: Value) -> InvokeRequest {
     let Value::Object(args) = args else {
         panic!("arguments are an object")
     };
-    InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(resource(), action),
-        },
-        argument: InvokeArgument::Json(args),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::device::test_support::invoke_json(PROVIDER, resource(), action, args)
 }
 
 /// A device whose units run `unit` on the invocation's directory, and which records the units

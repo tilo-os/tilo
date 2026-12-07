@@ -22,18 +22,8 @@ use tilo_workspace_service::workspaces::Workspaces;
 
 use super::ServiceWorkspaces;
 use crate::device::first_workspace::FirstWorkspace;
+use crate::device::test_support::{enrol, invoke_action, login_to, login_to_as, start_kept_server};
 use std::sync::Arc;
-
-/// A device `root` certified, and its key.
-fn enrol(
-    root: &SigningKey,
-    label: &str,
-    capabilities: DeviceCapabilities,
-) -> (SigningKey, DeviceCert) {
-    let key = SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
-    let cert = tilo_peer_state::fixture::labelled(root, &key, label, capabilities);
-    (key, cert)
-}
 
 /// The layout's front as `workspaces` reads it now, when it reads.
 fn front(workspaces: &Workspaces, workspace: &str) -> Option<String> {
@@ -112,18 +102,13 @@ async fn holds_its_workspace_and_lists_what_the_server_keeps(
     let (server_key, server_cert) = enrol(&root, "home-server", server_capabilities);
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -136,20 +121,7 @@ async fn holds_its_workspace_and_lists_what_the_server_keeps(
     found_front(&hosted, &workspace, "Main").await;
 
     // The computer's login, as `tilo login` left it, naming the server's address.
-    let login = tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: workspace.clone(),
-        workspace_name: Some("Studio".into()),
-        agent: "Claude Code".into(),
-        cert: laptop_cert.clone(),
-        server_cert: server_cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    };
+    let login = login_to(&server, &workspace, (&laptop_cert, &server_cert));
     let own = ServiceWorkspaces::open_for_test(
         &state.path().join("laptop"),
         &laptop_key,
@@ -362,18 +334,13 @@ async fn a_workspace_joined_after_the_login_reaches_this_devices_copy() {
     let (server_key, server_cert) = enrol(&root, "home-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -394,20 +361,7 @@ async fn a_workspace_joined_after_the_login_reaches_this_devices_copy() {
     found_front(&hosted, &labs, "Bench").await;
 
     // The computer's login, as `tilo login` left it, naming the server's address.
-    let login = tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: studio.clone(),
-        workspace_name: Some("Studio".into()),
-        agent: "Claude Code".into(),
-        cert: laptop_cert.clone(),
-        server_cert: server_cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    };
+    let login = login_to(&server, &studio, (&laptop_cert, &server_cert));
     let own = ServiceWorkspaces::open_for_test(
         &state.path().join("laptop"),
         &laptop_key,
@@ -478,9 +432,7 @@ async fn a_workspace_joined_after_the_login_reaches_this_devices_copy() {
     reason = "one grant, from the server to this device's copy to a provided call, read top to bottom"
 )]
 async fn a_grant_written_on_the_server_reaches_this_devices_copy_and_admits_a_provided_call() {
-    use tilo_actions::remote::{
-        ActionCallError, InvokeArgument, InvokeRequest, RemoteActionTarget,
-    };
+    use tilo_actions::remote::{ActionCallError, InvokeArgument};
     use tilo_server_protocol::workspaces::Role;
 
     const PROVIDER: &str = "so.tilo.devices";
@@ -490,18 +442,13 @@ async fn a_grant_written_on_the_server_reaches_this_devices_copy_and_admits_a_pr
     let (server_key, server_cert) = enrol(&root, "home-server", DeviceCapabilities::member());
     let (laptop_key, laptop_cert) = enrol(&root, "laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -524,20 +471,8 @@ async fn a_grant_written_on_the_server_reaches_this_devices_copy_and_admits_a_pr
     )
     .await;
 
-    let login = tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: workspace.clone(),
-        workspace_name: Some("Home".into()),
-        agent: "tilo".into(),
-        cert: laptop_cert.clone(),
-        server_cert: server_cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    };
+    let mut login = login_to_as(&server, &workspace, "tilo", (&laptop_cert, &server_cert));
+    login.workspace_name = Some("Home".into());
     let own = ServiceWorkspaces::open_for_test(
         &state.path().join("laptop"),
         &laptop_key,
@@ -588,22 +523,7 @@ async fn a_grant_written_on_the_server_reaches_this_devices_copy_and_admits_a_pr
     let ask = || {
         let laptop = Arc::clone(&laptop);
         async move {
-            let request = InvokeRequest {
-                asks: false,
-                invocation: tilo_actions::InvocationId::new(),
-                target: RemoteActionTarget {
-                    provider: PROVIDER.to_owned(),
-                    address: tilo_actions::ActionAddress::new("devices", "rename"),
-                },
-                argument: InvokeArgument::None,
-                context: None,
-                confirmation: None,
-                revision: None,
-                on_behalf_of: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            };
+            let request = invoke_action(PROVIDER, "devices", "rename", InvokeArgument::None);
             tilo_test_env::within(
                 "the laptop answers",
                 laptop.invoke_until_settled(request, Duration::from_secs(20)),
@@ -873,26 +793,19 @@ fn declaring(
 #[tokio::test]
 async fn a_server_answers_an_action_through_its_devices_dispatch() {
     use std::sync::Arc;
-    use tilo_actions::remote::{
-        ActionProvider as _, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
-    };
+    use tilo_actions::remote::{ActionProvider as _, InvokeArgument, ReceiptStatus};
 
     const PROVIDER: &str = "so.tilo.devices";
     let root = SigningKey::from_bytes(&[1; 32]);
     let (server_key, server_cert) = enrol(&root, "home-server", DeviceCapabilities::member());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -911,22 +824,7 @@ async fn a_server_answers_an_action_through_its_devices_dispatch() {
         .device_actions()
         .invoke(
             &caller,
-            InvokeRequest {
-                asks: false,
-                invocation: tilo_actions::InvocationId::new(),
-                target: RemoteActionTarget {
-                    provider: PROVIDER.to_owned(),
-                    address: tilo_actions::ActionAddress::new("devices", "restart"),
-                },
-                argument: InvokeArgument::None,
-                context: None,
-                confirmation: None,
-                revision: None,
-                on_behalf_of: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            },
+            invoke_action(PROVIDER, "devices", "restart", InvokeArgument::None),
         )
         .await
         .expect("the device's dispatch answers")

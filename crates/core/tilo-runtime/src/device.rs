@@ -179,6 +179,8 @@ mod task_programs;
 pub mod tasks;
 #[cfg(target_os = "linux")]
 pub(crate) mod terminal;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub(crate) mod ticket;
 #[cfg(test)]
 mod ticket_tests;
