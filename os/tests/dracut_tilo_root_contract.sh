@@ -60,7 +60,7 @@ installkernel
 install
 
 cat >"$work/expected-events" <<EOF
-mods::=drivers/net/ethernet =drivers/net/phy =drivers/net/usb virtio_net
+mods::e1000 e1000e igb igc ixgbe i40e ice r8169 r8152 tg3 bnxt_en mlx5_core atlantic sky2 skge alx virtio_net vmxnet3 hv_netvsc ena cdc_ether cdc_ncm ax88179_178a asix =drivers/net/phy
 multiple:awk bash cat chmod cryptsetup dd find grep install ln lsblk readlink rm seq sleep systemd-ask-password systemd-cryptsetup systemd-escape tr udevadm tpm2_createprimary tpm2_flushcontext tpm2_getcap tpm2_getpolicydigest tpm2_load tpm2_loadexternal tpm2_nvread tpm2_nvreadpublic tpm2_pcrread tpm2_policyauthorize tpm2_policyauthvalue tpm2_policynv tpm2_policypcr tpm2_policyor tpm2_quote tpm2_readpublic tpm2_startauthsession tpm2_unseal tpm2_verifysignature systemctl systemd-creds ip NetworkManager
 hook:cmdline:90:$module/parse-tilo-root.sh
 simple:/usr/libexec/tilo/tilo-rollback:/usr/bin/tilo-rollback

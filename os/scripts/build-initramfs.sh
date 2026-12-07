@@ -102,6 +102,11 @@ test -s "/usr/lib/modules/$kver/initramfs.img"
 mkdir -p /usr/lib/tilo
 sed -n 's/.*Including module: \([a-z0-9_-]*\).*/\1/p' "$log" \
   | sort -u > /usr/lib/tilo/initramfs-modules.txt
+# Record every kernel module that actually landed in initramfs.img via lsinitrd
+# so both the build check below and downstream image checks verify real drivers.
+lsinitrd "/usr/lib/modules/$kver/initramfs.img" \
+  | sed -n 's|.*/\([A-Za-z0-9_-]*\)\.ko\(\.[a-z0-9]*\)\{0,1\}$|\1|p' \
+  | sort -u > /usr/lib/tilo/initramfs-drivers.txt
 printf '%s\n' amdgpu nouveau xe xfs > /usr/lib/tilo/initramfs-omitted-drivers.txt
 for m in $required_modules; do
   grep -qx "$m" /usr/lib/tilo/initramfs-modules.txt || {
@@ -112,6 +117,20 @@ for m in $omit_modules; do
   ! grep -qx "$m" /usr/lib/tilo/initramfs-modules.txt || {
     echo "unsupported initramfs module $m was included" >&2; exit 1; }
 done
+# When sibling unlock is in the initramfs, every core bare-metal and VM
+# Ethernet driver present in this kernel must be included (or built in) so a
+# headless server can reach the owner's devices before its root is open.
+if grep -qx tilo-rollback /usr/lib/tilo/initramfs-modules.txt; then
+  for drv in e1000e igb igc r8169 virtio_net; do
+    if find "/usr/lib/modules/$kver" -type f -name "${drv}.ko*" -print -quit | grep -q .; then
+      grep -qx "$drv" /usr/lib/tilo/initramfs-drivers.txt || {
+        echo "dracut omitted Ethernet driver $drv from the initramfs; bare-metal sibling unlock would have no NIC" >&2
+        exit 1
+      }
+    fi
+  done
+fi
+echo "build-initramfs: built /usr/lib/modules/$kver/initramfs.img ($(stat -c '%s' "/usr/lib/modules/$kver/initramfs.img") bytes)"
 # The greeter is the initramfs's largest part: its build, faces, keymaps,
 # voices and sound stack, measured by its module as it installs them. They
 # grow only on purpose: raise the budget with the change that needs it.
