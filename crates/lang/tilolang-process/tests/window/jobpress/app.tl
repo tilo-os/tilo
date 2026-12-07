@@ -25,6 +25,9 @@ view desk(d: Desk) {
         ui.Button("Make", icon: .plus) {
             on press: make(d)
         }
+        ui.Button("Note", icon: .check) {
+            on press: note(d)
+        }
         ui.Text("{d.made.len()} made")
     }
 }
@@ -62,4 +65,9 @@ action paint_file(d: Desk, file: File) -> Made (opens: ["text/plain", .txt]) {
         .ok(job) => painted(d, engine.wait(job)),
         .err(why) => not_painted(d, why),
     }
+}
+
+/// Says the desk was looked at: a press that opens nothing.
+action note(d: Desk) {
+    d.said = "noted"
 }

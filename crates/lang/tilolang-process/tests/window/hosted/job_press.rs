@@ -234,3 +234,51 @@ fn a_press_that_waits_opens_what_it_made_when_the_person_stayed() {
         "the page the work made is in front"
     );
 }
+
+// USER REQUIREMENT: a program's act on the desk's button is no press of the person's: what its
+// waited work made is announced once it ended, and the page they read stays in front.
+#[test]
+fn a_programs_press_that_waits_announces_what_it_made_and_moves_nothing() {
+    let (mut session, painter) = desk();
+    let make = session.window.node_named("Make").expect("Make").0;
+    session
+        .window
+        .a11y_action(make, &ui::a11y::Action::Activate);
+    session.settle();
+
+    end(&painter, &mut session);
+
+    assert_eq!(made(&session).len(), 1, "what the work made is on the desk");
+    let desk = desk_address(&session);
+    assert_eq!(
+        session.instance().instance().level_resources(),
+        BTreeSet::from([desk]),
+        "the page the work made did not open in front of the desk"
+    );
+    let notice = ui::window_toolbar::notice().expect("the window's bar says what opened");
+    assert!(
+        notice.text.starts_with("Opened"),
+        "the bar says what the work made: {notice:?}"
+    );
+}
+
+// USER REQUIREMENT: a press made after one that waits is the person moving on: what the first
+// made stays on the desk and does not pull the window back to it.
+#[test]
+fn a_press_that_waits_opens_nothing_when_the_person_pressed_something_else_while_it_ran() {
+    let (mut session, painter) = desk();
+    session.window.press_named("Make");
+    session.settle();
+    session.window.press_named("Note");
+    session.settle();
+
+    end(&painter, &mut session);
+
+    assert_eq!(made(&session).len(), 1, "what the work made is on the desk");
+    let desk = desk_address(&session);
+    assert_eq!(
+        session.instance().instance().level_resources(),
+        BTreeSet::from([desk]),
+        "the page the work made did not open over where the person went on"
+    );
+}

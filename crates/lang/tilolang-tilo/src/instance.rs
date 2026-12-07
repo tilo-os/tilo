@@ -2501,11 +2501,11 @@ impl Instance {
     }
 
     /// Whether what `press` made still opens: a press the person moved on after (they put the
-    /// keyboard in a field or typed while it ran) leaves the page they moved on in. The window
+    /// keyboard in a field, typed or pressed again while it ran) leaves the page they moved on in. The window
     /// numbers its presses from one, so a press numbered zero is no press of the window's — an
     /// action a host or a scenario ran without one — and nothing moved on after it.
     fn opens_over(&self, press: u64) -> bool {
-        press == 0 || press > self.moved_on_after
+        press == 0 || (press > self.moved_on_after && press >= self.fired)
     }
 
     /// Show what a person's press made, and what search hits or agents asked the window to
@@ -2931,6 +2931,8 @@ impl Instance {
         let pressed = matches!(message, ToApp::Fire { .. });
         if moves_on(&message) {
             self.moved_on_after = self.fired;
+        }
+        if pressed || moves_on(&message) {
             self.moves = self.moves.wrapping_add(1);
         }
         let press = self.carried(message);
