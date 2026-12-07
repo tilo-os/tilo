@@ -19,6 +19,16 @@ use tilo_server_protocol::workspaces::{
 };
 use tilo_user_identity::DeviceCert;
 pub use tilo_workspace_join::JoinError as CollaborationError;
+
+/// `error` in the person's own words when it is a person's own workspace refusing to give anyone
+/// else a place in it ([`tilo_peer_state::workspace::PERSON_WORKSPACE_REFUSAL`]).
+pub(super) fn person_workspace_said(error: String) -> String {
+    if !error.ends_with(tilo_peer_state::workspace::PERSON_WORKSPACE_REFUSAL) {
+        return error;
+    }
+    let words = tilo_history::FluentArgs::new();
+    crate::i18n::message(None, "workspace-own-takes-no-one", &words)
+}
 use tilo_workspace_join::{JoinBootstrap, JoinCompleteRequest};
 
 use tilo_action_policy::Role;
@@ -313,6 +323,14 @@ impl Workspaces {
                 WorkspaceOp::admit(request.role, makes_administrator),
                 now,
             )?;
+            // A person's own workspace takes no one else, by invitation either.
+            let policy = hosted.peer().governance().member_policy();
+            let person = request.recipient_user_public_key.map(hex::encode);
+            let takes = tilo_peer_state::members::takes_person;
+            if !takes(&policy?, workspace, &person.unwrap_or_default()) {
+                let own = tilo_peer_state::workspace::PERSON_WORKSPACE_REFUSAL.to_owned();
+                return Err(CollaborationError::new(person_workspace_said(own)));
+            }
             // An invitation says who it is from. A caller that names nobody
             // (an API key, the command line) invites under the name the
             // workspace already shows for them, so the person it reaches

@@ -531,6 +531,8 @@ async fn a_server_keeping_another_persons_workspace_is_reached_where_it_moved() 
 /// hold a copy the person's devices refuse to reach.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_person_workspace_is_not_handed_to_another_persons_server() {
+    const SAID: &str =
+        "This is your own workspace. To work with someone, start a shared workspace.";
     let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
     let keeper = ed25519_dalek::SigningKey::from_bytes(&[2; 32]);
@@ -591,6 +593,39 @@ async fn a_person_workspace_is_not_handed_to_another_persons_server() {
     let (refused, kept) = (held.err(), server.workspaces().state(&own).await);
     let named = Some(crate::workspaces::holding::NOT_NAMED);
     assert!(refused.as_deref() == named && kept.is_none(), "{refused:?}");
+    // Nor is its person let in as a member, by an invitation or by a place given their key; the
+    // person's own devices are.
+    let invitation = |recipient: [u8; 32], id: u8| crate::workspaces::IssueInvitationRequest {
+        request_id: [id; 32],
+        role: tilo_action_policy::Role::Editor,
+        recipient_user_public_key: Some(recipient),
+        invitee_name: None,
+        expires_at_ns: tilo_clock::unix_now_ns() + 3_600_000_000_000,
+        inviter_name: None,
+    };
+    let other = server_cert.user_public_key;
+    let invited = workspaces
+        .issue(&own, &desk_cert, invitation(other, 7))
+        .await;
+    let place = crate::workspaces::AddMemberRequest {
+        request_id: [8; 32],
+        user_public_key: other,
+        place: crate::workspaces::MemberPlace::Role(tilo_action_policy::Role::Editor),
+        name: None,
+    };
+    let placed = workspaces.add_member(&own, &desk_cert, place).await;
+    let listing = tilo_action_policy::ListingPolicy {
+        description: "Everyone".into(),
+        default_role: tilo_action_policy::Role::Editor,
+    };
+    let opened = workspaces.found_entry(&own, &desk_cert, |entry| entry.listing = Some(listing));
+    for refused in [invited.err(), placed.err(), opened.await.err()] {
+        assert!(refused.is_some_and(|refused| refused.to_string().ends_with(SAID)));
+    }
+    workspaces
+        .issue(&own, &desk_cert, invitation(desk_cert.user_public_key, 9))
+        .await
+        .expect("an invitation for the person's own device is issued");
     bounded("the server stopping", STARTS_WITHIN, server.shutdown()).await;
     bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
 }

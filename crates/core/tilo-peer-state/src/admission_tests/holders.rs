@@ -768,3 +768,152 @@ fn a_persons_workspace_names_no_one_elses_device_its_host() {
     let out = (peer.governance_mut()).author_keeping_device_removed(&device, &owner.0, now);
     assert!(out.unwrap());
 }
+
+/// A person's own workspace gives no one else a place, a grant or a way in, by whichever writer
+/// and on receipt from a device that skips the check; a guest and a grant an older build let in
+/// keep their place, and a refusal or the same grant put again is still written.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row for each way into a person's own workspace"
+)]
+fn a_persons_workspace_gives_no_one_else_a_place_or_a_grant() {
+    use crate::own_admission::{entry_admission_turn, own_admission};
+    use crate::workspace_membership::MemberPlace;
+    use tilo_action_policy::{Answer, EntryPolicy, Grant, Grantee, ListingPolicy, TreePath};
+    let (now, owner) = (crate::fixture::at(), crate::fixture::device(1, 2));
+    let ws = tilo_action_policy::roles::person_workspace_id(&owner.1.user_public_key);
+    let mut legacy = crate::fixture::Founding::by(&owner)
+        .named(&ws)
+        .at(now)
+        .peer();
+    let ((_, guest), key) = (crate::fixture::device(61, 62), &owner.0);
+    let (person, by) = (
+        hex::encode(guest.user_public_key),
+        hex::encode(owner.1.user_public_key),
+    );
+    let part = TreePath::workspace(&ws).app("files").resource("holiday");
+    let (read, by) = (tilo_action_types::KindSet::READ, Grantee::person(by));
+    let grant = |id: &str, to, answer| Grant::new(id, to, part.clone(), read, answer, by.clone());
+    let (kept, to) = (
+        grant("kept", Grantee::person(person.clone()), Answer::Allow),
+        Grantee::person,
+    );
+    // An older build let the guest in, gave them a grant and opened an entry.
+    let listing = ListingPolicy {
+        description: "All".into(),
+        default_role: Role::Editor,
+    };
+    let entry = EntryPolicy {
+        listing: Some(listing),
+        ..Default::default()
+    };
+    let mut doc = legacy.admitted_workspace().unwrap().clone();
+    let added = Change::AddMember {
+        person: person.clone(),
+        role: Role::Editor,
+    };
+    owner_signs(
+        &mut doc,
+        &owner,
+        now,
+        vec![added, Change::Grant(kept.clone())],
+    );
+    tilo_desktop_model::projection::project_workspace_entry(&mut doc, &entry).unwrap();
+    doc.commit();
+    legacy.keep_unjudged(doc);
+    let gives = |p: &mut StatePeer, to, answer| {
+        p.governance_mut()
+            .put_member_grants(&[grant("g", to, answer)], key, now)
+    };
+    let (stranger_key, stranger) = crate::fixture::device(63, 64);
+    let other = stranger.user_public_key;
+    let write_by = |path: &str| -> Result<bool, String> {
+        let p = &mut legacy.clone();
+        match path {
+            "grant" => gives(p, to(person.clone()), Answer::Allow),
+            "ask" => gives(p, to(person.clone()), Answer::Ask),
+            "agent" => gives(p, Grantee::agent("scout", person.clone()), Answer::Allow),
+            "bot" => gives(
+                p,
+                Grantee::Member(tilo_member_types::MemberId::Bot("b".into())),
+                Answer::Allow,
+            ),
+            "document" => {
+                let changes = vec![Change::Grant(grant("g", to(person.clone()), Answer::Allow))];
+                p.governance_mut().change_document_access(changes, key, now)
+            }
+            "share" => {
+                let role = Some(Role::Viewer);
+                let (grantee, scope) = (to(person.clone()), part.clone());
+                let share = Change::SetScopedRole {
+                    grantee,
+                    scope,
+                    role,
+                };
+                p.governance_mut().change_member_list(share, key, now)
+            }
+            "transfer" => p
+                .governance_mut()
+                .transfer_ownership(guest.user_public_key, key, now),
+            "place" => {
+                let place = MemberPlace::Role(Role::Editor);
+                p.governance_mut()
+                    .place_member(other, place, None, key, now)
+            }
+            "declare" => {
+                (p.governance_mut()).declare_member(other, Role::Editor, false, None, key, now)
+            }
+            "entry" => {
+                let opened = EntryPolicy {
+                    invitation_only: true,
+                    ..entry.clone()
+                };
+                p.governance_mut().put_workspace_entry(&opened, key, now)
+            }
+            "redemption" => {
+                let (redemption, held) = (invited(p, key, &stranger, now), governance_of(p));
+                let signed = own_admission(&ws, &held, &redemption, None, &stranger_key, now)?;
+                p.admit_own_redemption(&redemption, signed, now)
+                    .map(|()| true)
+            }
+            "enter" => {
+                let held = (&governance_of(p)[..], &[][..]);
+                let id = [7; 32];
+                let signed =
+                    entry_admission_turn(&ws, held, &stranger, id, None, &stranger_key, now)?;
+                p.admit_own(&stranger, signed, now)
+            }
+            _ => {
+                // Written by a device that skips the check, the grant is refused as it arrives.
+                let mut doc = p.admitted_workspace().unwrap().clone();
+                let heads = doc.get_heads();
+                let changes = vec![Change::Grant(grant("g", to(person.clone()), Answer::Allow))];
+                owner_signs(&mut doc, &owner, now, changes);
+                let changes = doc.get_changes(&heads);
+                let changes = changes.iter().map(|c| c.raw_bytes().to_vec()).collect();
+                from_author(p, owner.1.device_public_key, changes, now).map(|()| true)
+            }
+        }
+    };
+    let paths = "grant ask agent bot document share transfer place declare entry redemption enter";
+    let paths = paths.split(' ').chain(["received"]);
+    let taken: Vec<_> = paths.filter(|path| write_by(path).is_ok()).collect();
+    assert!(taken.is_empty(), "given to someone else by: {taken:?}");
+    let refused = gives(&mut legacy, to(person.clone()), Answer::Deny);
+    let again = legacy
+        .governance_mut()
+        .put_member_grants(std::slice::from_ref(&kept), key, now);
+    assert!(
+        refused.unwrap() && !again.unwrap(),
+        "a refusal is written; the same grant is none"
+    );
+    // The guest keeps their place and grant, and is restricted still.
+    let place = crate::workspace_membership::MemberPlace::Role(Role::Viewer);
+    let fewer = legacy
+        .governance_mut()
+        .place_member(guest.user_public_key, place, None, key, now);
+    assert!(fewer.unwrap(), "the guest is restricted to viewing");
+    let policy = legacy.governance().member_policy().unwrap();
+    assert!(policy.grants.contains(&kept) && policy.members.contains_key(&person));
+}

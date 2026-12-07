@@ -28,6 +28,33 @@ fn own_workspace(session: &Session, members: &[&str]) {
     session.handle().replace_tree(tree);
 }
 
+/// Put a workspace of the person's team in front: founded on `device`'s daemon as the person, as
+/// another of their devices' daemons founds one, and gone to through the shell's own verb. Their
+/// own workspace gives no one else a place or a grant, so what the people of a workspace do is
+/// done in one of these.
+fn team_workspace_in_front(device: &crate::common::Device, session: &mut Session) -> String {
+    let team = tilo_desktop_model::WorkspaceId::new().to_string();
+    crate::common::found_workspace(&crate::common::person_shell(device), &team, "Studio");
+    crate::common::until(session, "the daemon holds the workspace", |session| {
+        session.held_workspaces().contains(&team)
+    });
+    crate::common::until(session, "the shell shows the workspace", |session| {
+        session
+            .handle()
+            .read(|tree| (tree.workspaces.iter()).any(|held| held.id().to_string() == team))
+    });
+    crate::common::helpers::invoke(
+        session,
+        tilo_session_core::desktop::verbs::CHROME_RESOURCE,
+        "switch-workspace",
+        serde_json::json!({"workspace": team.clone()}),
+    );
+    crate::common::until(session, "the session stands in the workspace", |session| {
+        front_workspace(session) == team
+    });
+    team
+}
+
 /// Ask the settings for `effect`, as a press in the shell's view does: the person's own gesture,
 /// which a change that asks first (a revoke, leaving) has already confirmed.
 fn ask(session: &mut Session, effect: &WorkspaceSettingsEffect) {
@@ -639,8 +666,8 @@ fn workspace_settings_reads_an_agents_admission_into_chats_record() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let (device, mut session) = session_keeping_workspaces();
     session.step(Duration::from_millis(1)).unwrap();
+    let workspace = team_workspace_in_front(&device, &mut session);
     own_workspace(&session, &["ada"]);
-    let workspace = front_workspace(&session);
     // The admissions as workspaces stored them before Chat kept agents of its own: grants naming
     // each agent, held by the workspace, given by the person who admitted it: one the person's
     // here, one ada's. They are written where the workspace keeps them, as the People tab writes

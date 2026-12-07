@@ -179,7 +179,13 @@ pub enum WorkspaceRefusal {
     /// for a device holding nothing of it yet, anything but its founding or
     /// such a base ([`super::compaction`]).
     Compaction(super::compaction::CompactionRefusal),
+    /// The batch gives someone else a place or a grant in a person's own workspace.
+    PersonWorkspace,
 }
+
+/// Why a person's own workspace takes a change giving it to anyone else nowhere.
+pub const PERSON_WORKSPACE_REFUSAL: &str =
+    "This is your own workspace. To work with someone, start a shared workspace.";
 
 impl std::fmt::Display for WorkspaceRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -208,6 +214,7 @@ impl std::fmt::Display for WorkspaceRefusal {
             Self::RefusalWriter => f.write_str("write refusal is not its recorder's own"),
             Self::CheckpointCheckWriter => f.write_str("checkpoint check is not its device's own"),
             Self::Compaction(refusal) => refusal.fmt(f),
+            Self::PersonWorkspace => f.write_str(PERSON_WORKSPACE_REFUSAL),
             Self::ShortcutAuthorship(shortcut) => write!(
                 f,
                 "the shortcut `{shortcut}` names who saved it without their device's proof"
@@ -230,7 +237,8 @@ impl WorkspaceRefusal {
             | Self::RefusalWriter
             | Self::CheckpointCheckWriter
             | Self::Compaction(_)
-            | Self::ShortcutAuthorship(_) => RefusalReason::Forbidden,
+            | Self::ShortcutAuthorship(_)
+            | Self::PersonWorkspace => RefusalReason::Forbidden,
             Self::Malformed(_) | Self::DeclaredWorkspaceMismatch | Self::Coverage(_) => {
                 RefusalReason::Malformed
             }
@@ -359,6 +367,7 @@ pub fn admit_workspace_changes(
                     (input.now_ns, holds_settings(&input)),
                 )
                 .map_err(membership)?;
+                kept_to_its_person(&input, &candidate)?;
             } else if let Some(changed) = input
                 .before
                 .map(changed_rows)
@@ -597,12 +606,30 @@ fn enrolling_writes(
         (input.now_ns, false),
     )
     .map_err(membership)?;
+    kept_to_its_person(input, &candidate)?;
     checked(input, &candidate, checkpoint_routes(&touched).as_ref())?;
     Ok(AdmittedWorkspace {
         candidate,
         rebased: false,
         checkpoints_only: None,
     })
+}
+
+/// A batch giving anyone but its person a place or a grant in their own workspace is refused, as
+/// it is written and as it arrives ([`super::membership::gives_another`]).
+fn kept_to_its_person(
+    input: &WorkspaceAdmission<'_>,
+    candidate: &AutoCommit,
+) -> Result<(), WorkspaceRefusal> {
+    let own = tilo_action_policy::roles::person_workspace_id(input.owner) == input.workspace;
+    match input.before {
+        Some(before)
+            if own && super::membership::gives_another(input.workspace, (before, candidate)) =>
+        {
+            Err(WorkspaceRefusal::PersonWorkspace)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The membership operations `candidate` adds to `before` where the batch

@@ -49,6 +49,7 @@ workspace-not-placed-body = Das Ablegen auf deinem Server wurde nicht fertig: { 
 # workspaces does not say so: their other devices cannot find it there yet.
 workspace-not-listed-title = Deine Liste sagt nicht, wo { $name } ist
 workspace-not-listed-body = Er ist auf deinem Server, und deine anderen Geräte finden ihn dort erst, wenn deine Liste ihn nennt.
+workspace-own-takes-no-one = Das ist dein eigener Arbeitsbereich. Um mit jemandem zusammenzuarbeiten, starte einen gemeinsamen Arbeitsbereich.
 workspace-kept-by-persons-devices = { $server } gehört { $person }. Dein eigener Arbeitsbereich kann nur auf deinen Geräten aufbewahrt werden.
 workspace-kept-by-persons-devices-unnamed = { $server } gehört jemand anderem. Dein eigener Arbeitsbereich kann nur auf deinen Geräten aufbewahrt werden.
 

@@ -846,6 +846,52 @@ pub(crate) fn takes_host(
         || policy.kept_for_owner(&host.host.device_public_key)
 }
 
+/// Whether `after` gives anyone but its person more of `workspace`, a person's own, than `before`
+/// does: a place, a role, a grant or a way in ([`crate::members::takes_person`]). Asked as a change
+/// is written and as it arrives, never in replay, so what an older build let in stays, and taking
+/// any of it back is always written.
+pub(crate) fn gives_another(workspace: &str, (before, after): (&AutoCommit, &AutoCommit)) -> bool {
+    use tilo_action_policy::{Answer, Grantee};
+    use tilo_member_types::MemberId;
+    let (held, wanted) = (
+        super::policy_of(before, workspace),
+        super::policy_of(after, workspace),
+    );
+    let another = |person: &str| !crate::members::takes_person(&held, workspace, person);
+    let to_another = |grantee: &Grantee| match grantee {
+        Grantee::Member(MemberId::Person(person) | MemberId::Agent { person, .. }) => {
+            another(person.as_str())
+        }
+        Grantee::Member(MemberId::Bot(_)) | Grantee::AnyKey => another(""),
+        _ => false,
+    };
+    let had = |person: &str, given: &tilo_action_policy::ScopedRole| {
+        held.members.get(person).is_some_and(|place| {
+            (place.scopes.iter())
+                .any(|was| was.scope == given.scope && was.role.includes(given.role))
+        })
+    };
+    let had_role = |person: &str, role| {
+        held.assigned_roles
+            .get(person)
+            .is_some_and(|r| r.contains(role))
+    };
+    let entry = tilo_desktop_model::projection::workspace_entry_of;
+    let opened = entry(after);
+    (wanted.owner != held.owner && wanted.owner.as_deref().is_some_and(another))
+        || (wanted.members.iter()).any(|(person, place)| {
+            another(person) && !place.scopes.iter().all(|given| had(person, given))
+        })
+        || (wanted.assigned_roles.iter())
+            .any(|(person, roles)| another(person) && !roles.iter().all(|r| had_role(person, r)))
+        || wanted.grants.iter().any(|grant| {
+            matches!(grant.answer, Answer::Allow | Answer::Ask)
+                && !held.grants.contains(grant)
+                && to_another(&grant.grantee)
+        })
+        || (opened.listing.is_some() && opened != entry(before) && another(""))
+}
+
 /// Whether `op`'s author may change `rows`, from `at` to `after`.
 fn rows_permitted(
     workspace: &str,

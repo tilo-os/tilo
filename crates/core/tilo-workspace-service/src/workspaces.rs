@@ -1002,7 +1002,8 @@ impl HostedWorkspace {
         let shared = self.peer.shared();
         let mut replica = shared.lock();
         let mut candidate = replica.clone();
-        let (answer, changed) = change(&replica, &mut candidate)?;
+        let changed = change(&replica, &mut candidate);
+        let (answer, changed) = changed.map_err(collaboration::person_workspace_said)?;
         if changed {
             self.keep_held(&mut replica, candidate, (key, now), false, state)?;
         }
