@@ -167,7 +167,7 @@ ever been observed on a running system.
 
 **Fix direction:** the bootloader has to be one bootc's ostree backend can plant, which today means
 GRUB via bootupd, which means `grub2` + `shim-x64` stay in the image rather than being deleted after
-the fact. Note that "put them back" is *not* a `dnf install`: they are inherited from the
+the fact. "Put them back" is *not* a `dnf install`: they are inherited from the
 fedora-bootc base, and once this file stopped installing them they also left the frozen RPM
 snapshot, so the fix is to stop removing them. Keeping systemd-boot is possible only by moving to
 bootc's composefs backend — a change to how the root filesystem is composed, not a bootloader

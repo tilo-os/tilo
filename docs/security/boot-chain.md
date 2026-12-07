@@ -101,7 +101,7 @@ not unseal it.
 
 ## The chain has no vendor signature, and cannot get one
 
-A stock Fedora bootc image inherits a chain that verifies out of the box on a
+A stock Fedora bootc image inherits a chain that verifies by default on a
 factory machine: shim is signed by the Microsoft UEFI CA, GRUB by Fedora, the
 kernel by Fedora. Tilo ships none of those three. `systemd-boot-unsigned` is, as
 the name says, unsigned, and the kernel is a local rebuild
@@ -1020,7 +1020,7 @@ every boot — which still measures into PCR 7 and is exactly the state
 `tilo-secureboot enroll` expects. `--secboot` keeps that store across boots so the
 enrolment done inside the guest survives a restart of qemu, making enrolment an
 explicit step rather than something the firmware template arrived with.
-`TILO_SECBOOT_KEYS=microsoft` boots the vendor-key store on purpose; note that it
+`TILO_SECBOOT_KEYS=microsoft` boots the vendor-key store on purpose; it
 rejects an owner-signed UKI outright, so nothing boots.
 
 `os/tests/secureboot_vm_probe.sh` is the lower-level enforcement probe used

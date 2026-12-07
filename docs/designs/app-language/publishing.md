@@ -210,7 +210,7 @@ with no external registry account, no domain DNS proof, and no external review q
   - Retiring a workspace package stops new launches and hides it from search, while existing
     resources remain intact and readable in history or through fallback/export views.
 - **Graduating to public**: a workspace app can later publish publicly under a proven
-  reverse-DNS `AppId`. If existing workspace data should carry over seamlessly, the public
+  reverse-DNS `AppId`. To keep existing workspace data in place, the public
   manifest may declare `previously: ws.<workspace-short-id>.<slug>` co-signed by the workspace
   owner so the workspace adopts the public package over its existing document without copying
   data.
