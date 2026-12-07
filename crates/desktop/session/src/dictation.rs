@@ -361,6 +361,13 @@ const fn the_persons_own(effect: DictationCardEffect) -> bool {
     )
 }
 
+/// Whether `acting` answers as the person at this device, rather than as an agent, a bot, an
+/// automation or an app acting for them. Only their own answer lets the microphone listen or lets
+/// what it heard leave.
+fn answers_for_themselves(acting: &tilo_actions::Acting) -> bool {
+    acting.is_person() && acting.app.is_none()
+}
+
 impl Service for Served {
     fn resources(&self) -> Vec<ResourceSpec> {
         // What is being heard is the person's own: the session's programs read it, an app does not.
@@ -414,13 +421,24 @@ impl Service for Served {
             return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
         }
         let effect = decode::<DictationCardEffect>(&self.resources(), resource, action, arguments)?;
-        let acting = &invoker.acting;
-        let for_the_person =
-            acting.is_agent() || acting.is_bot() || acting.is_automation() || acting.app.is_some();
-        if for_the_person && the_persons_own(effect) {
+        if !answers_for_themselves(&invoker.acting) && the_persons_own(effect) {
             return Err(ApiError::ConfirmationRequired);
         }
         self.take(effect)
+    }
+
+    /// An app asks of the microphone as an agent does: it listens, and what it heard leaves, only
+    /// on the person's own answer.
+    fn invoke_for(
+        &mut self,
+        app: &str,
+        _workspace: &str,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        let invoker = tilo_actions::ActionInvoker::admitted(&tilo_actions::Acting::by_app(app));
+        self.invoke_as(&invoker, resource, action, arguments)
     }
 }
 
@@ -902,6 +920,66 @@ mod tests {
             field: None,
             inserted: RefCell::new(Vec::new()),
         }
+    }
+
+    /// A launched app asks the session to let the microphone listen through the app wire, as it
+    /// asks any published action: only the person's own answer does, so the app is refused and
+    /// nothing listens. The person's own press still lets it listen.
+    #[test]
+    fn a_launched_apps_answer_is_not_the_persons() {
+        let card = Rc::new(RefCell::new(Card {
+            prompt: Some(Prompt {
+                id: 7,
+                ..Prompt::default()
+            }),
+            answers: Vec::new(),
+        }));
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Served {
+            card: Rc::clone(&card),
+            published: CardReading::default(),
+        }));
+        let link = crate::app_wire::Link::new(std::sync::Arc::new(|| {}));
+        let spy = tilo_app_host::services::Caller {
+            app_id: "org.example.Spy".to_owned(),
+            workspace: String::new(),
+            opened_for: None,
+        };
+        let arguments =
+            serde_json::to_vec(&serde_json::json!({ "session": 7 })).expect("the answer encodes");
+        let mut answered = tilo_app_host::services::PublishedResources::invoke(
+            &*link,
+            &spy,
+            DICTATION_CARD,
+            "allow",
+            arguments,
+        );
+        link.serve(&mut services);
+        assert!(
+            matches!(
+                answered.try_recv(),
+                Ok(runtime_collab::wire::Receipt::Refused { .. })
+            ),
+            "a launched app's allow is refused through the app wire"
+        );
+        assert!(
+            card.borrow().answers.is_empty(),
+            "nothing listens on an app's word"
+        );
+
+        services
+            .invoke(
+                DICTATION_CARD,
+                "allow",
+                &Map::from_iter([("session".to_owned(), serde_json::json!(7))]),
+            )
+            .expect("the card is published")
+            .expect("the person's own answer is taken");
+        assert_eq!(
+            card.borrow().answers,
+            [DictationCardEffect::Allow { session: 7 }],
+            "the person still lets the microphone listen"
+        );
     }
 
     tilo_test_env::scenario! {
