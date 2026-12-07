@@ -137,9 +137,6 @@ pub fn pump(relay: &mut MemoryRelay) {
                 };
                 broadcast_to_others(&mut inboxes, &peer_ids, &from, &event);
             }
-            CollabRequest::ReportLocalDocumentAction { request_id, .. } => {
-                refuse_local_document_action(&mut inboxes, &from, request_id);
-            }
             CollabRequest::OfferContent { .. }
             | CollabRequest::WantContent { .. }
             | CollabRequest::Hello { .. }
@@ -161,19 +158,6 @@ pub fn pump(relay: &mut MemoryRelay) {
         }
     }
     drop(inboxes);
-}
-
-/// Answer a local document action this relay has no authority for with its refusal, to the
-/// requesting peer alone.
-fn refuse_local_document_action(inboxes: &mut PeerInboxes, from: &str, request_id: u64) {
-    if let Some(inbox) = inboxes.get_mut(from) {
-        inbox.push_back(CollabEvent::LocalDocumentActionReported {
-            request_id,
-            result: Err(runtime_collab::LocalDocumentActionError::Rejected(
-                "memory relay has no authenticated admission authority".into(),
-            )),
-        });
-    }
 }
 
 fn broadcast_to_others(

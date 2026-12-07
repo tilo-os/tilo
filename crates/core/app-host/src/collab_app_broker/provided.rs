@@ -241,17 +241,8 @@ pub(super) fn person_here(
             .as_ref()
             .is_some_and(|certificate| {
                 !certificate.capabilities.foreign
-                    && if caller.device_public_key().is_none() {
-                        original.native_projection_verified
-                            && caller.user_public_key().is_none()
-                            && caller.acting().person_id()
-                                == Some(
-                                    super::person_id_for_root(certificate.user_public_key).as_str(),
-                                )
-                    } else {
-                        caller.user_public_key() == Some(&certificate.user_public_key)
-                            && caller.device_public_key() == Some(&certificate.device_public_key)
-                    }
+                    && caller.user_public_key() == Some(&certificate.user_public_key)
+                    && caller.device_public_key() == Some(&certificate.device_public_key)
             })
 }
 

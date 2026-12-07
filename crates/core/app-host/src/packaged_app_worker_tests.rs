@@ -105,41 +105,9 @@ fn launched_member_connection(
     )
 }
 
-/// A report of one edit on `route`, made by `env`'s person.
-fn edit_report(env: &Environment, route: &CrdtRoute) -> runtime_collab::LocalDocumentActionReport {
-    let mut report = runtime_collab::LocalDocumentActionReport {
-        ownership: Some(runtime_collab::connection::ConnectionSnapshot {
-            root: env.cert.user_public_key,
-            device: env.cert.device_public_key,
-            agent: None,
-            app_id: route.app_id.clone(),
-            workspace: route.cluster_id.clone(),
-            document: route.document_id.clone(),
-        }),
-        version: 1,
-        invocation: uuid::Uuid::nil(),
-        capture_id: uuid::Uuid::new_v4(),
-        revision: "original-r1".into(),
-        resource: "workspace:atlas".into(),
-        action: "open".into(),
-        argument: None,
-        encoded: tilo_actions::EncodedAction {
-            type_id: "example.open".into(),
-            payload: br#"{"typed":"hello"}"#.to_vec(),
-        },
-        context: None,
-        original_heads: vec![[0; 32]],
-        mutation_hashes: vec![[1; 32]],
-        group: None,
-    };
-    report.invocation = report.bound_invocation().unwrap();
-    report
-}
-
-/// Typing in an app the shell launched is history like any worker's: the
-/// edit is admitted, its receipt names the person and the app's own
-/// connection. A route of another app on that connection is not its own
-/// and is refused definitively, and every route goes with the connection.
+/// An app the shell launched is the worker of its own routes. A route of
+/// another app on that connection is not its own and is refused definitively,
+/// and every route goes with the connection.
 #[tokio::test(flavor = "current_thread")]
 async fn an_app_the_shell_launched_is_the_worker_of_its_own_routes() {
     tokio::task::LocalSet::new()
@@ -147,7 +115,6 @@ async fn an_app_the_shell_launched_is_the_worker_of_its_own_routes() {
             const APP_PEER: u64 = 905;
             let env = Environment::new(true).await;
             let mut services = env.membership.services();
-            services.workspace_grants = Some(Arc::new(LocalReportGrants(env.membership.clone())));
             services.launcher = Some(Arc::new(LaunchedHere {
                 app: env.route.app_id.clone(),
                 workspace: env.route.cluster_id.clone(),
@@ -176,57 +143,6 @@ async fn an_app_the_shell_launched_is_the_worker_of_its_own_routes() {
                 .expect("registered for the app its launcher vouched for");
             assert_eq!(registration.route, env.route);
             assert_eq!(registration.certificate, env.cert);
-
-            own.publish_action_directory(crate::collab_app_broker::wire_answerer(Rc::new(
-                LocalDocumentDirectory {
-                    kind: tilo_actions::OperationKind::Document,
-                    read: false,
-                    pin_dropped: Rc::new(std::cell::Cell::new(false)),
-                    resolutions: Rc::new(std::cell::Cell::new(0)),
-                },
-            )))
-            .await
-            .unwrap();
-            let person =
-                tilo_action_policy::Grantee::person(person_id_for_root(env.cert.user_public_key));
-            let grant = tilo_action_policy::Grant::new(
-                "the-person-edits",
-                person.clone(),
-                env.membership.read().workspaces[0]
-                    .policy
-                    .node()
-                    .app(env.route.app_id.clone()),
-                tilo_action_types::KindSet::ALL,
-                tilo_action_policy::Answer::Allow,
-                person,
-            );
-            env.membership.write().workspaces[0].policy.grant(grant);
-            let report = edit_report(&env, &env.route);
-            own.admit_local_document_action(&report)
-                .await
-                .expect("the launched app's edit is admitted");
-            {
-                let journal = rig.state.journal.lock().unwrap();
-                let journal = journal.as_ref().unwrap().as_ref().unwrap();
-                let key = InvocationKey {
-                    workspace: env.route.cluster_id.clone(),
-                    host: journal.host(),
-                    invocation: tilo_actions::InvocationId(report.invocation),
-                    owner: InvocationOwner::AuthenticatedLocal {
-                        root: env.cert.user_public_key,
-                        device: env.cert.device_public_key,
-                        agent: None,
-                    },
-                };
-                let receipts = rig.state.local_report_receipts.lock().unwrap();
-                let record = receipts.lookup(&key).expect("the edit has a receipt");
-                assert_eq!(
-                    record.peer_id(),
-                    APP_PEER,
-                    "attributed to the app's connection"
-                );
-                assert_eq!(record.intent["app_id"], env.route.app_id);
-            }
 
             // Another app's route in the same workspace, which this app declares
             // no read of: the connection may not join it, and no worker
@@ -271,7 +187,6 @@ async fn a_session_with_many_windows_and_records_keeps_every_worker() {
             const RECORDS: usize = 6;
             let env = Environment::new(true).await;
             let mut services = env.membership.services();
-            services.workspace_grants = Some(Arc::new(LocalReportGrants(env.membership.clone())));
             services.launcher = Some(Arc::new(LaunchedHere {
                 app: env.route.app_id.clone(),
                 workspace: env.route.cluster_id.clone(),
@@ -279,20 +194,6 @@ async fn a_session_with_many_windows_and_records_keeps_every_worker() {
                 opened_with: Mutex::new(None),
             }));
             let rig = Rig::with_services(&env, services).await;
-            let person =
-                tilo_action_policy::Grantee::person(person_id_for_root(env.cert.user_public_key));
-            let grant = tilo_action_policy::Grant::new(
-                "the-person-edits",
-                person.clone(),
-                env.membership.read().workspaces[0]
-                    .policy
-                    .node()
-                    .app(env.route.app_id.clone()),
-                tilo_action_types::KindSet::ALL,
-                tilo_action_policy::Answer::Allow,
-                person,
-            );
-            env.membership.write().workspaces[0].policy.grant(grant);
             let route = |window: u64, record: usize| {
                 CrdtRoute::record(
                     &env.route.app_id,
@@ -319,17 +220,6 @@ async fn a_session_with_many_windows_and_records_keeps_every_worker() {
                             .expect("a window joins every record it opens"),
                     );
                 }
-                channels[RECORDS - 1]
-                    .publish_action_directory(crate::collab_app_broker::wire_answerer(Rc::new(
-                        LocalDocumentDirectory {
-                            kind: tilo_actions::OperationKind::Document,
-                            read: false,
-                            pin_dropped: Rc::new(std::cell::Cell::new(false)),
-                            resolutions: Rc::new(std::cell::Cell::new(0)),
-                        },
-                    )))
-                    .await
-                    .unwrap();
                 windows.push((peer, app, server, client, channels));
             }
             {
@@ -352,15 +242,6 @@ async fn a_session_with_many_windows_and_records_keeps_every_worker() {
                 }
                 assert_eq!(workers.len(), before + WINDOWS * RECORDS);
             }
-            for (peer, _, _, _, channels) in &windows {
-                channels[RECORDS - 1]
-                    .admit_local_document_action(&edit_report(
-                        &env,
-                        &route(peer - 1_000, RECORDS - 1),
-                    ))
-                    .await
-                    .expect("every window's edit is admitted");
-            }
 
             let (closed, ..) = windows.remove(0);
             rig.state.remove_connection(closed);
@@ -371,11 +252,6 @@ async fn a_session_with_many_windows_and_records_keeps_every_worker() {
                 }
                 assert_eq!(workers.len(), before + (WINDOWS - 1) * RECORDS);
             }
-            let (open, _, _, _, channels) = &windows[0];
-            channels[RECORDS - 1]
-                .admit_local_document_action(&edit_report(&env, &route(open - 1_000, RECORDS - 1)))
-                .await
-                .expect("the other windows keep their workers");
             drop(windows);
             rig.stop().await;
         })
@@ -910,7 +786,6 @@ async fn an_app_opened_for_a_page_acts_as_the_device_the_page_verified() {
             const APP_PEER: u64 = 910;
             let env = Environment::new(true).await;
             let mut services = env.membership.services();
-            services.workspace_grants = Some(Arc::new(LocalReportGrants(env.membership.clone())));
             let root = ed25519_dalek::SigningKey::from_bytes(&[0x93; 32]);
             let device = ed25519_dalek::SigningKey::from_bytes(&[0x94; 32]);
             let browser = tilo_peer_state::fixture::member_cert(&root, &device, "Bo's browser");

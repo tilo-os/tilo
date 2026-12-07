@@ -5,7 +5,6 @@
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 mod documents;
-pub mod transfer;
 pub use documents::*;
 
 use automerge::transaction::Transactable;

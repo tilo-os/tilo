@@ -615,7 +615,6 @@ impl AppBrokerState {
         clear!(self.publishers.surfaces);
         clear!(self.surface_tables);
         clear!(self.action_directory_roots);
-        clear!(self.native_checkouts);
         clear!(self.publishers.streams);
         clear!(self.pending_invocations);
         clear!(self.served_invocations);
@@ -989,7 +988,6 @@ impl AppBrokerState {
                     turn: std::sync::Arc::clone(&local_turn),
                 },
                 action_directory_roots: Mutex::new(HashMap::new()),
-                native_checkouts: Mutex::new(HashMap::new()),
                 canonical_directories: Mutex::new(canonical_route::CanonicalDirectories::default()),
                 action_directory_root_snapshot: Mutex::new(ActionDirectoryRootSnapshot::default()),
                 pending_describes: Mutex::new(HashMap::new()),
@@ -1018,7 +1016,6 @@ impl AppBrokerState {
                 job_invocations: Mutex::new(std::collections::HashSet::new()),
                 waited_invocations: Mutex::new(std::collections::HashSet::new()),
                 job_canceller: Mutex::new(None),
-                local_report_receipts: Mutex::default(),
                 stable_invocation_subscribers: Mutex::new(std::collections::HashSet::new()),
                 completed_invocations: Mutex::new(HashMap::new()),
                 live_views: live_views::LiveViews::default(),

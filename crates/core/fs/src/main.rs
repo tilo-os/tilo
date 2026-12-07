@@ -80,23 +80,25 @@ enum BackendChoice {
     Native,
 }
 
-/// Where and how the Tier 1 backend runs.
+/// Local backend CLI options.
 #[derive(Args, Debug, Clone)]
 struct BackendArgs {
-    /// Local backend: `auto` serves the native tree when the store volume and kernel support it.
+    /// Local backend (FUSE is the only active backend; `auto` selects FUSE).
     #[arg(long, value_enum, default_value_t = BackendChoice::Auto)]
     backend: BackendChoice,
-    /// Root of the dedicated Btrfs store volume holding the native workspace
-    /// trees.
+    /// Legacy store volume path flag kept for CLI compatibility.
+    #[allow(dead_code, reason = "kept for CLI compatibility with service units")]
     #[arg(long, value_name = "DIR", default_value = "/var/lib/tilo/store")]
     store: PathBuf,
-    /// Owner (`UID:GID`) of the workspace's files, the local person: the native backend materialises them as theirs (default: the workspace directory's owner), and FUSE presents them as theirs (default: the caller).
+    /// Owner (`UID:GID`) of the workspace's files, the local person: FUSE presents them as theirs (default: the mount point's owner).
     #[arg(long, value_name = "UID:GID")]
     native_owner: Option<String>,
-    /// Remote files up to this many bytes are fetched before they appear; larger ones start as placeholders.
+    /// Legacy eager-bytes flag kept for CLI compatibility.
+    #[allow(dead_code, reason = "kept for CLI compatibility with service units")]
     #[arg(long, value_name = "BYTES", default_value_t = 1024 * 1024)]
     native_eager_bytes: u64,
-    /// Arbitrate the workspace's write leases: grant a free lease to one device at a time (the always-on host).
+    /// Legacy lease-authority flag kept for CLI compatibility.
+    #[allow(dead_code, reason = "kept for CLI compatibility with service units")]
     #[arg(long)]
     lease_authority: bool,
 }
@@ -581,38 +583,12 @@ impl Drop for ServedSocket {
     }
 }
 
-/// The content store for a mount that may serve the native backend: its file-backed content
-/// lives on the store volume next to the workspace, so publishing a file and filling a
-/// placeholder share extents instead of copying them.
-async fn open_workspace_store(
-    cache_dir: Option<PathBuf>,
-    backend: &BackendArgs,
-    workspace: uuid::Uuid,
-) -> Result<ContentStore> {
+/// The content store for a workspace mount.
+async fn open_workspace_store(cache_dir: Option<PathBuf>) -> Result<ContentStore> {
     let Some(dir) = cache_dir else {
         return Ok(ContentStore::memory());
     };
-    match native_content_dir(backend, workspace) {
-        Some(files) => ContentStore::open_with_files(dir, &files).await,
-        None => ContentStore::open(dir).await,
-    }
-}
-
-/// `<store>/.content/<workspace>` when the native backend may run on a
-/// dedicated store volume.
-#[cfg(target_os = "linux")]
-fn native_content_dir(backend: &BackendArgs, workspace: uuid::Uuid) -> Option<PathBuf> {
-    if backend.backend == BackendChoice::Fuse
-        || fs_native::store::check_dedicated(&backend.store).is_err()
-    {
-        return None;
-    }
-    Some(backend.store.join(".content").join(workspace.to_string()))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn native_content_dir(_backend: &BackendArgs, _workspace: uuid::Uuid) -> Option<PathBuf> {
-    None
+    ContentStore::open(dir).await
 }
 
 #[allow(
@@ -653,21 +629,12 @@ async fn serve(
         .map(|c| spawn_acl_reload(c, acl_args.acl_once))
         .transpose()?;
     let workspace_id = mount_id(credentials.device_public_key());
-    let store = Arc::new(open_workspace_store(cache_dir.clone(), &backend, workspace_id).await?);
+    let store = Arc::new(open_workspace_store(cache_dir.clone()).await?);
     let author = hex::encode(credentials.device_public_key());
     let trees = tree_socket(backend.native_owner.as_deref())?;
-    // A kept tree opens once the session names its workspace, which is after the mount stands:
-    // the native tree is laid out from the namespace it started with, so it cannot take one
-    // later. FUSE serves the namespace as it is, from the empty root to the workspace's files.
-    let backend = if kept_root.is_some() && backend.backend != BackendChoice::Fuse {
-        eprintln!("the workspace's tree opens once the session names it; serving it with FUSE");
-        BackendArgs {
-            backend: BackendChoice::Fuse,
-            ..backend
-        }
-    } else {
-        backend
-    };
+    if backend.backend == BackendChoice::Native {
+        bail!("the native backend is unavailable; use FUSE");
+    }
     let own = tilo_server_protocol::servers::person_workspace_id(&credentials.user_public_key());
     // This mount's tree, as the Files resources of one workspace, synced through this device's
     // workspace service, which the device daemon serves the trees of. Which workspace that is,
@@ -707,10 +674,6 @@ async fn serve(
     let hydrator = Arc::new(match (workspace_key_socket, &service) {
         (Some(socket), _) => {
             let (policy, reader) = acl.as_ref().context("workspace file keys require an ACL")?;
-            anyhow::ensure!(
-                backend.backend == BackendChoice::Fuse,
-                "workspace file keys require FUSE"
-            );
             hydrator.with_scoped_file_keys(socket, policy.clone(), *reader)
         }
         (None, Some(service)) if mount_point == Path::new(tilo_paths::WORKSPACE_MOUNT) => {
@@ -844,7 +807,7 @@ async fn serve(
             thumb_dir,
             storage_sock,
             read_only: false,
-            backend: Some((backend, *actor.device.as_bytes())),
+            backend: Some(backend),
         },
         MountServices {
             namespace,
@@ -999,104 +962,6 @@ fn spawn_keeper(
 /// the nodes they make are read by.
 fn member(key: [u8; 32]) -> tilo_actions::MemberId {
     tilo_actions::MemberId::person(tilo_actions::PersonId::from_root(key))
-}
-
-/// Chooses the backend and, for Tier 1, its configuration. `None` means the FUSE backend
-/// serves the workspace.
-#[cfg(target_os = "linux")]
-fn native_config(
-    args: &BackendArgs,
-    device: [u8; 32],
-    workspace: uuid::Uuid,
-    mount_point: &Path,
-    cache_dir: Option<&Path>,
-    read_only: bool,
-) -> Result<Option<tilo_fs::native::NativeConfig>> {
-    use tilo_fs::native::Backend;
-    let choice = match args.backend {
-        BackendChoice::Auto => Backend::Auto,
-        BackendChoice::Fuse => Backend::Fuse,
-        BackendChoice::Native => Backend::Native,
-    };
-    let selection = match (cache_dir, read_only) {
-        (_, true) => tilo_fs::native::TierSelection {
-            native: false,
-            store: args.store.clone(),
-            reasons: vec!["read-only mounts are served by FUSE".into()],
-            report: None,
-            probe_time: Duration::ZERO,
-        },
-        (None, _) => tilo_fs::native::TierSelection {
-            native: false,
-            store: args.store.clone(),
-            reasons: vec!["no cache directory to keep the native backend's state in".into()],
-            report: None,
-            probe_time: Duration::ZERO,
-        },
-        (Some(_), false) => tilo_fs::native::tier::select(choice, &args.store),
-    };
-    println!("{}", selection.summary());
-    if let Some(report) = &selection.report {
-        eprint!("{report}");
-    }
-    if !selection.native {
-        if choice == Backend::Native {
-            bail!(
-                "the native backend was requested but is unavailable: {}",
-                selection.reasons.join("; ")
-            );
-        }
-        return Ok(None);
-    }
-    let Some(cache_dir) = cache_dir else {
-        return Ok(None);
-    };
-    let mut cfg = tilo_fs::native::NativeConfig::new(
-        args.store.clone(),
-        workspace.to_string(),
-        mount_point.to_path_buf(),
-        cache_dir.join("native"),
-        device,
-    );
-    cfg.owner = args.native_owner.as_deref().map(parse_owner).transpose()?;
-    cfg.eager_bytes = args.native_eager_bytes;
-    cfg.lease_authority = args.lease_authority;
-    Ok(Some(cfg))
-}
-
-/// Serves the workspace from the native tree until interrupted or terminated. The
-/// bind mount lives exactly as long as this call.
-#[cfg(target_os = "linux")]
-async fn run_native(
-    fs: QuickFS,
-    cfg: tilo_fs::native::NativeConfig,
-    stop: &mut StopSignals,
-) -> Result<MountOutcome> {
-    let fs = Arc::new(fs);
-    let content = Arc::clone(&fs.hydrator);
-    let hydrator = Arc::clone(&fs.hydrator);
-    let runtime = tokio::runtime::Handle::current();
-    let backend = tokio::task::spawn_blocking(move || {
-        tilo_fs::native::NativeBackend::start(cfg, fs, content, runtime)
-    })
-    .await??;
-    let outcome = tokio::select! {
-        signal = stop.recv() => {
-            println!("{signal}, exiting...");
-            MountOutcome::Unmounted
-        }
-        () = backend.finished() => {
-            eprintln!("the native backend stopped");
-            MountOutcome::Unmounted
-        }
-    };
-    tokio::task::spawn_blocking(move || backend.stop()).await??;
-    let (ranged, blobs) = hydrator.received_bytes();
-    println!(
-        "Content received from the workspace: {ranged} bytes in ranges, {blobs} bytes as blobs"
-    );
-    println!("Workspace unmounted.");
-    Ok(outcome)
 }
 
 /// The signals that end a mount cleanly: SIGINT from a terminal, SIGTERM from systemd's stop,

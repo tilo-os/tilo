@@ -2900,139 +2900,6 @@ fn document_publication_superseded_receipt_does_not_stop_worker() {
     assert!(manager.is_connected());
 }
 
-/// A captured local edit reported as `invocation`.
-#[cfg(test)]
-fn report_capture(invocation: u128) -> crate::local_document_action::CapturedAction {
-    crate::local_document_action::CapturedAction {
-        ownership: None,
-        invocation: Uuid::from_u128(invocation),
-        capture_id: Uuid::from_u128(invocation + 100),
-        revision: "surface".into(),
-        published: Some(crate::local_document_action::PublishedInvocation {
-            resource: "notes.notebook".into(),
-            action: "apply".into(),
-            arguments: serde_json::Map::new(),
-        }),
-        encoded: tilo_actions::EncodedAction {
-            type_id: "notes.edit".into(),
-            payload: b"{}".to_vec(),
-        },
-        context: None,
-        original_heads: Vec::new(),
-        mutation_hashes: Vec::new(),
-    }
-}
-
-/// A document's round trip holds up the next document and an invocation's
-/// outcome, never the local action reports typed meanwhile: typing at speed
-/// would otherwise fill the report queue behind the changes it makes.
-#[test]
-fn a_waiting_document_holds_back_no_report_but_the_outcome_after_it() {
-    let captures = Arc::new(std::sync::Mutex::new(Captures::default()));
-    let (held, release) = captures.lock().unwrap().hold_document();
-    let (fd, captures, worker) = stand_up_fake_broker(FakeBroker {
-        captures,
-        ..FakeBroker::default()
-    });
-    let workspace = Uuid::new_v4();
-    let mut manager = CollaborationManager::from_sdk_fd_for_test(fd, "so.tilo.notes", workspace);
-    let route = RouteSpec::app("so.tilo.notes", workspace);
-    tilo_test_env::wait_until("the primary route to publish", || {
-        manager.poll();
-        broker_state(&manager)
-            .document_reads
-            .publishable(&route.channel_id())
-    });
-    assert!(manager.send(CollabRequest::document_incremental(change("first"))));
-    tilo_test_env::recv("the held document RPC", &held);
-    assert!(manager.send(CollabRequest::document_incremental(change("second"))));
-    for request_id in 1..=20_u64 {
-        let capture = report_capture(u128::from(request_id));
-        manager
-            .report_local_document_action_to_route(route.clone(), request_id, capture)
-            .unwrap();
-    }
-    manager.send(CollabRequest::UpdateInvocation {
-        id: 7,
-        update: tilo_actions::InvocationUpdate::Succeeded {
-            invocation: tilo_actions::InvocationId::new(),
-            output: tilo_actions::ActionOutput::default(),
-        },
-    });
-    let mut answered = 0;
-    tilo_test_env::wait_until("every report answered, the document still held", || {
-        answered += manager
-            .poll()
-            .into_iter()
-            .filter(|event| matches!(event, CollabEvent::LocalDocumentActionReported { .. }))
-            .count();
-        answered == 20
-    });
-    {
-        let captures = captures.lock().unwrap();
-        assert_eq!(captures.admits_asked, 20);
-        assert_eq!(
-            captures.record_writes.len(),
-            1,
-            "the second document waits for the first"
-        );
-        assert_eq!(
-            captures.terminal_updates, 0,
-            "the outcome waits for the document"
-        );
-    }
-    release.send(Ok(())).unwrap();
-    tilo_test_env::wait_until("the second document and the outcome", || {
-        manager.poll();
-        let captures = captures.lock().unwrap();
-        captures.record_writes.len() == 2 && captures.terminal_updates == 1
-    });
-    assert!(manager.is_connected());
-    drop(manager);
-    worker.join().unwrap();
-}
-
-/// A report the host resolves against the app's directory waits for the
-/// app's next turn. Reports and changes behind it go out and are answered
-/// meanwhile, or typing would outrun them and its edits miss the history.
-#[test]
-fn a_waiting_local_document_report_holds_back_nothing_behind_it() {
-    let captures = Arc::new(std::sync::Mutex::new(Captures::default()));
-    let (release, held) = tokio::sync::oneshot::channel();
-    captures.lock().unwrap().admit_holds.push_back(held);
-    let (fd, captures, worker) = stand_up_fake_broker(FakeBroker {
-        captures,
-        ..FakeBroker::default()
-    });
-    let workspace = Uuid::new_v4();
-    let mut manager = CollaborationManager::from_sdk_fd_for_test(fd, "so.tilo.notes", workspace);
-    let route = RouteSpec::app("so.tilo.notes", workspace);
-    tilo_test_env::wait_until("the primary route to join", || {
-        manager.poll();
-        manager.primary_route().is_some()
-    });
-    manager
-        .report_local_document_action_to_route(route.clone(), 1, report_capture(1))
-        .unwrap();
-    tilo_test_env::wait_until("the first report to reach the host", || {
-        captures.lock().unwrap().admits_asked == 1
-    });
-    manager
-        .report_local_document_action_to_route(route, 2, report_capture(2))
-        .unwrap();
-    let mut answered = Vec::new();
-    tilo_test_env::wait_until("the second report's answer, the first still held", || {
-        answered.extend(manager.poll().into_iter().filter_map(|event| match event {
-            CollabEvent::LocalDocumentActionReported { request_id, .. } => Some(request_id),
-            _ => None,
-        }));
-        answered.contains(&2)
-    });
-    assert_eq!(answered, [2], "the first report is still waiting");
-    drop((release, manager));
-    worker.join().unwrap();
-}
-
 #[cfg(test)]
 include!("idle_wake_tests.rs");
 
@@ -3502,7 +3369,6 @@ fn a_store_command_goes_out_while_a_joins_channel_keys_are_fetched() {
 enum SlowRequest {
     Directory,
     Published,
-    Activity,
     Display,
     ServiceSession,
     RemoteAction,
@@ -3526,7 +3392,6 @@ fn a_store_command_is_answered_while_the_workspace_is_slow_over_any_other_reques
         for request in [
             SlowRequest::Directory,
             SlowRequest::Published,
-            SlowRequest::Activity,
             SlowRequest::Display,
             SlowRequest::ServiceSession,
             SlowRequest::RemoteAction,
@@ -3595,9 +3460,6 @@ fn store_command_answered_while_slow_over(request: SlowRequest) {
                 arguments: serde_json::Map::new(),
                 reply: mpsc::sync_channel(1).0,
             }));
-        }),
-        SlowRequest::Activity => slow(SlowKind::ActivityShown, &|| {
-            super::super::channel_live_activity::show(Some(serde_json::json!({"label": "Tea"})));
         }),
         SlowRequest::Display => slow(SlowKind::Display, &|| {
             send(SdkCommand::DisplayControl {
@@ -3754,51 +3616,6 @@ pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
         assert!(crate::time::now() < deadline, "{what}");
         thread::sleep(Duration::from_millis(10));
     }
-}
-
-#[test]
-fn an_apps_live_activity_reaches_the_shell_and_its_controls_come_back() {
-    const APP: &str = "so.tilo.clocks";
-    tilo_test_env::in_own_process(
-        module_path!(),
-        "an_apps_live_activity_reaches_the_shell_and_its_controls_come_back",
-        || {
-            let board = Arc::new(runtime_collab::LiveActivities::default());
-            let captures = Captures {
-                live_activities: Some((APP.to_owned(), Arc::clone(&board))),
-                ..Captures::default()
-            };
-            let broker = FakeBroker {
-                captures: Arc::new(std::sync::Mutex::new(captures)),
-                ..FakeBroker::default()
-            };
-            let (fd, _, _thread) = stand_up_fake_broker(broker);
-            // Shown before the channel joins: the join sends it.
-            super::super::channel_live_activity::show(Some(serde_json::json!({"label": "Tea"})));
-            let _manager = CollaborationManager::from_sdk_fd_for_test(fd, APP, Uuid::new_v4());
-            eventually("the activity reaches the shell", || {
-                board.activity(APP) == Some(serde_json::json!({"label": "Tea"}))
-            });
-
-            super::super::channel_live_activity::show(Some(serde_json::json!({"label": "Eggs"})));
-            eventually("a change reaches the shell", || {
-                board.activity(APP) == Some(serde_json::json!({"label": "Eggs"}))
-            });
-
-            board.press(APP, serde_json::json!({"command": "toggle"}));
-            let mut taken = Vec::new();
-            eventually("the control comes back to the app", || {
-                taken.extend(super::super::channel_live_activity::take_controls());
-                !taken.is_empty()
-            });
-            assert_eq!(taken, vec![serde_json::json!({"command": "toggle"})]);
-
-            super::super::channel_live_activity::show(None);
-            eventually("ending it takes it off the shell", || {
-                board.activity(APP).is_none()
-            });
-        },
-    );
 }
 
 tilo_test_env::scenario! {

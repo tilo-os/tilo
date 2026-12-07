@@ -15,6 +15,10 @@ pub(super) struct RegisteredActionDirectory {
     pub(super) app_id: String,
     pub(super) route: CrdtRoute,
     pub(super) directory: Rc<dyn wire::DirectorySource>,
+    #[allow(
+        dead_code,
+        reason = "keeps registration lifetime alive for directory identity"
+    )]
     pub(super) registration: Rc<uuid::Uuid>,
 }
 
@@ -55,7 +59,6 @@ pub(super) struct ActionDirectoryRootSnapshot {
 pub(super) struct LocalActionDirectoryRegistry {
     pub(super) directories: RefCell<HashMap<u64, RegisteredActionDirectory>>,
     pub(super) bridge_rx: RefCell<std::sync::mpsc::Receiver<ActionDirectoryBridgeRequest>>,
-    pub(super) resolved_permits: Arc<tokio::sync::Semaphore>,
     /// Moves when an application publishes its directory, or publishes it again at a new
     /// revision: what an ask waiting for one wakes on rather than asking on a clock.
     published: tokio::sync::watch::Sender<u64>,
@@ -75,7 +78,6 @@ impl LocalActionDirectoryRegistry {
         Self {
             directories: RefCell::new(HashMap::new()),
             bridge_rx: RefCell::new(bridge_rx),
-            resolved_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             published,
             removed,
         }
@@ -1615,64 +1617,6 @@ impl AppBrokerState {
             // it is between revisions, and the next one answers.
             runtime_collab::ActionDirectoryResolution::Unavailable => {
                 Err(Unserved::BetweenRevisions)
-            }
-            other => Ok(other),
-        }
-    }
-    /// Resolve only a retained pre-input snapshot; never used for delivery.
-    #[expect(
-        clippy::future_not_send,
-        reason = "directory capabilities are Rc-backed on the broker LocalSet"
-    )]
-    pub(super) async fn resolve_local_document_directory_for_actor(
-        &self,
-        directories: &LocalActionDirectoryRegistry,
-        actor: &BrokerActor,
-        cluster_id: &str,
-        peer_id: u64,
-        target: (&str, &str, &str),
-    ) -> Result<runtime_collab::ActionDirectoryResolution, String> {
-        let (revision, resource, action) = target;
-        validate_directory_target_input(cluster_id, revision, resource, action, None)
-            .map_err(|error| error.to_string())?;
-        if revision.is_empty() {
-            return Err("local admission requires an exact retained revision".into());
-        }
-        let registered = directories
-            .registered(peer_id, cluster_id)
-            .map_err(|error| error.to_string())?;
-        let decoded = registered
-            .directory
-            .resolve(
-                (revision, resource, action),
-                true,
-                Self::DIRECTORY_MAX_BYTES,
-            )
-            .await?;
-        match decoded {
-            runtime_collab::ActionDirectoryResolution::Found {
-                row,
-                revision: resolved,
-            } if resolved.as_deref() == Some(revision)
-                && row.resource == resource
-                && row.action.as_deref() == Some(action)
-                && permits_directory_row(
-                    self,
-                    cluster_id,
-                    actor,
-                    &registered.app_id,
-                    registered.publishing_person.as_deref(),
-                    &row,
-                )
-                .map_err(|error| error.to_string())? =>
-            {
-                Ok(runtime_collab::ActionDirectoryResolution::Found {
-                    row,
-                    revision: resolved,
-                })
-            }
-            runtime_collab::ActionDirectoryResolution::Found { .. } => {
-                Ok(runtime_collab::ActionDirectoryResolution::NotFound)
             }
             other => Ok(other),
         }

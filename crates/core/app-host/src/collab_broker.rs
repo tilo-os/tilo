@@ -756,23 +756,6 @@ impl AppActionBroker {
             .unwrap_or_default()
     }
 
-    /// Current certified checkout of an attested local native worker. This is
-    /// inert provenance for the owner state api, never an invocation grant.
-    #[must_use]
-    pub fn native_checkout(
-        &self,
-        app: &str,
-        workspace: &str,
-        instance: u64,
-        pid: u32,
-        start: u64,
-    ) -> Option<crate::collab_app_broker::ActionDirectoryRoot> {
-        self.state
-            .while_live(|state| Ok(state.native_checkout(app, workspace, instance, pid, start)))
-            .ok()
-            .flatten()
-    }
-
     /// Fetch one deterministic, bounded page of inert directory routes.
     /// Callers that expose root navigation retain `next_after_peer`; routine
     /// palette queries use the first page without rebuilding the registry.

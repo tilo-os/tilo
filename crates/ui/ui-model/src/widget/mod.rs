@@ -35,6 +35,3 @@ pub use {history_face::EntryBody, history_face::EntryFace, history_face::History
 /// An app that sends an effect when pressed, for the tests above the model layer.
 #[cfg(any(test, feature = "test-support"))]
 pub mod effect_fixture;
-
-#[cfg(test)]
-mod model_view_tests;

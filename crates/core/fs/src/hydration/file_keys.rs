@@ -383,11 +383,6 @@ impl Hydrator {
         WorkspaceId::parse(workspace).filter(|id| id.to_string() == workspace)
     }
 
-    #[cfg(target_os = "linux")]
-    pub(crate) fn has_scoped_file_keys(&self) -> bool {
-        self.scoped_file_keys.is_some()
-    }
-
     pub(crate) fn native_workspace(&self, relative: &Path) -> Option<WorkspaceId> {
         use std::path::Component;
 
@@ -588,41 +583,6 @@ async fn write_sealed_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(target_os = "linux")]
-    async fn native_range(
-        hydration: Arc<Hydrator>,
-        hash: Hash,
-        workspace: WorkspaceId,
-        len: u64,
-    ) -> std::io::Result<Vec<u8>> {
-        use std::os::fd::AsFd as _;
-
-        use crate::native::fetch::ContentFetcher;
-        use fs_native::hydrate::{Cancel, Fetcher as _};
-
-        let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || {
-            let dir = tempfile::tempdir()?;
-            let relative = Path::new(".workspaces").join(workspace.to_string());
-            let parent = dir.path().join(relative);
-            std::fs::create_dir_all(&parent)?;
-            let path = parent.join("placeholder");
-            let file = std::fs::File::create(&path)?;
-            let fetch = ContentFetcher::new(hydration, runtime, 1)
-                .with_tree(dir.path().to_path_buf(), dir.path().join("mount"));
-            fetch.fill(
-                hash.as_bytes(),
-                0..len,
-                file.as_fd(),
-                false,
-                &Cancel::default(),
-            )?;
-            std::fs::read(path)
-        })
-        .await
-        .unwrap()
-    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn scoped_mounts_open_file_content_only_inside_its_workspace() {
@@ -888,21 +848,6 @@ mod tests {
         );
         assert!(hydrator.read(hash, 0, len).await.is_err());
 
-        #[cfg(target_os = "linux")]
-        {
-            assert_eq!(
-                native_range(hydrator.clone(), hash, workspace, len)
-                    .await
-                    .unwrap(),
-                data
-            );
-            assert!(
-                native_range(hydrator.clone(), hash, another, len)
-                    .await
-                    .is_err()
-            );
-        }
-
         if kernel_mount {
             #[cfg(target_os = "linux")]
             check_open_handle(fs, path, data, policy, acl(false)).await;
@@ -912,12 +857,6 @@ mod tests {
         assert_staged_workspace_content_is_sealed(&hydrator, workspace).await;
         policy.replace(acl(false));
         assert!(fs.read_path(&path).is_err());
-        #[cfg(target_os = "linux")]
-        assert!(
-            native_range(hydrator.clone(), hash, workspace, len)
-                .await
-                .is_err()
-        );
         assert!(
             hydrator
                 .read_scoped(hash, 0, len, Some(workspace))

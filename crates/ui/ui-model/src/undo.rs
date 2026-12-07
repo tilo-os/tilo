@@ -310,22 +310,6 @@ mod tests {
             }
 
             {
-                use tilo_ui_base::widget::Widget;
-                let mut button = tilo_ui::widget::UndoButton::undo();
-                let mut calls = 0;
-                tilo_ui_base::widget::undo_access::set_undo_status(&mut button, &mut || {
-                    calls += 1;
-                    status(true, false)
-                });
-                assert_eq!(calls, 1);
-                assert!(button.is_enabled());
-                assert_eq!(
-                    button.accessibility().unwrap().description.as_deref(),
-                    Some("Undo: Renamed the card")
-                );
-            }
-
-            {
                 let mut access = UndoAccess::new();
                 assert!(!access.request(UndoRequest::Undo), "empty history refuses");
                 assert_eq!(

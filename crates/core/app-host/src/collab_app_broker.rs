@@ -55,7 +55,6 @@ mod execution_activity;
 #[cfg(test)]
 mod execution_activity_tests;
 mod external_moderation;
-mod local_document_action;
 mod observed_launch;
 mod presses;
 #[cfg(test)]
@@ -102,7 +101,6 @@ mod launcher_handoff;
 use launcher_handoff::{LauncherHandoff, credentialed_peer, read_launcher_handoff};
 mod app_process;
 mod media;
-mod native_checkout;
 #[cfg(test)]
 #[path = "collab_app_broker/native_effect_recovery_tests.rs"]
 mod native_effect_recovery_tests;
@@ -113,7 +111,6 @@ mod process_binding;
 mod published;
 mod published_invocation;
 mod record_changes;
-mod resolved_invocation;
 mod route_holds;
 /// A desktop session's app socket, which only a Unix session has.
 #[cfg(unix)]
@@ -131,7 +128,7 @@ mod shortcut_approval;
 mod wire;
 pub use crate::services::LaunchScope;
 pub use connection::NativeDocumentReadContext;
-pub(crate) use tilo_invocation_journal::{DurableInvocation, admission_request_digest};
+pub(crate) use tilo_invocation_journal::DurableInvocation;
 use tilo_invocation_journal::{InvocationJournal, InvocationKey, InvocationOwner};
 
 pub use action_provider::delivering::LaunchOrigin;
@@ -339,7 +336,7 @@ mod window_provider;
 mod windowless_instances;
 use approval::requires_store_approval;
 mod workspace_open;
-pub use local_action_provider::{CertifiedActionLifecycle, CertifiedPersonContext};
+pub use local_action_provider::CertifiedPersonContext;
 
 /// The host the person's other devices reach this device's actions through:
 /// a request is admitted for the caller its own device's signature named,
@@ -415,8 +412,6 @@ struct IntentInputs<'a> {
     argument: Option<&'a str>,
     revision: Option<&'a str>,
     original_request: Option<&'a tilo_actions::remote::InvokeRequest>,
-    local_report: Option<&'a runtime_collab::LocalDocumentActionReport>,
-    typed_local_arguments: Option<&'a serde_json::Map<String, serde_json::Value>>,
     receipt_context: &'a tilo_actions::ActionContext,
 }
 /// Shared typed broker state, attached to the transport-neutral fanout core.
@@ -480,7 +475,6 @@ pub struct AppBrokerState {
     action_directory_requests: ActionDirectoryRequests,
     action_directory_roots: Mutex<HashMap<u64, ActionDirectoryRoot>>,
     canonical_directories: Mutex<canonical_route::CanonicalDirectories>,
-    native_checkouts: Mutex<HashMap<u64, native_checkout::NativeCheckout>>,
     action_directory_root_snapshot: Mutex<ActionDirectoryRootSnapshot>,
     /// The describes waiting on each connection's app, by peer: what a call naming a row its
     /// surface moved on asks ([`AppBrokerState::describe_action`]), answered as no when the
@@ -532,7 +526,6 @@ pub struct AppBrokerState {
     /// Invocations whose definite outcome is being written: expiry and a
     /// disconnect leave them alone until it is durable and heard.
     committing_invocations: Mutex<HashSet<u64>>,
-    local_report_receipts: Mutex<local_document_action::ReceiptCache>,
     stable_invocation_subscribers: Mutex<std::collections::HashSet<u64>>,
     completed_invocations: Mutex<HashMap<u64, (InvocationOwner, tilo_actions::InvocationUpdate)>>,
     /// Host steps whose result stays current, while they are open.

@@ -970,7 +970,7 @@ async fn a_person_stops_their_agents_run_and_another_member_learns_nothing_of_it
                 .in_new_execution(),
                 signed_worker::presentation(&workspace.route.cluster_id, &other_cert, &other_key),
             );
-            let other = PersonSession::of(&state, other_caller.clone(), &other_evidence);
+            let other = PersonSession::of(&state, other_caller, &other_evidence);
 
             // Another member who knows the id is answered as for an id nobody uses.
             let refused = other.tries_to_cancel(broker, run).await;
@@ -997,26 +997,8 @@ async fn a_person_stops_their_agents_run_and_another_member_learns_nothing_of_it
                     .unwrap(),
                 "the app hears of no refused cancel"
             );
-            let others = state
-                .certified_action_lifecycle(&other_caller, &other_evidence)
-                .unwrap();
-            assert!(
-                others.status(delivered.id).is_none(),
-                "another member sees nothing of it"
-            );
-            assert!(!others.can_cancel(delivered.id));
-            assert!(others.statuses().iter().all(|(id, _)| *id != delivered.id));
 
-            // The person's own sessions list it and stop it.
-            let (person_caller, person_evidence) = person(&workspace);
-            let persons = state
-                .certified_action_lifecycle(&person_caller, &person_evidence)
-                .unwrap();
-            assert!(
-                persons.can_cancel(delivered.id),
-                "the person may stop their agent's run"
-            );
-            assert!(persons.statuses().iter().any(|(id, _)| *id == delivered.id));
+            // The person's own sessions stop it.
             session.cancels(broker, run).await;
             assert!(
                 connection

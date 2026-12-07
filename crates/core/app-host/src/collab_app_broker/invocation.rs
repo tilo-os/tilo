@@ -646,7 +646,7 @@ impl AppBrokerState {
         inputs: InvocationInputs<'_>,
         provenance: AdmissionProvenance<'_>,
     ) -> Result<StagedJob, Refusal> {
-        self.admit_invocation_from_offered_owned(peer_id, offered, inputs, provenance, None)
+        self.admit_invocation_from_offered_owned(peer_id, offered, inputs, provenance)
     }
     /// The intent an admission of `offered` is recorded with: the exact
     /// request the caller asked for, and everything that decides it. Built
@@ -661,8 +661,6 @@ impl AppBrokerState {
             argument,
             revision,
             original_request,
-            local_report,
-            typed_local_arguments,
             receipt_context,
         } = inputs;
         let request = serde_json::json!({
@@ -670,23 +668,6 @@ impl AppBrokerState {
             "resource": offered.1.address.resource, "action": offered.1.address.action, "argument": argument,
             "original_request": original_request,
         });
-        let request = match local_report {
-            Some(report) => serde_json::json!({
-                "kind": "local-document-action-report-v1",
-                "claim": "semantic-admission-and-app-reported-input-and-hashes-not-execution",
-                "resolved_request": {
-                    "app_id": offered.0.app_id,
-                    "document_id": offered.0.route.document_id,
-                    "resource": offered.1.address.resource,
-                    "action": offered.1.address.action,
-                    "argument": argument,
-                    "original_request": original_request,
-                },
-                "report": report,
-                "typed_arguments": typed_local_arguments,
-            }),
-            None => request,
-        };
         serde_json::json!({ "request": request,
             "contract": offered.1.contract, "operation_kind": offered.1.kind,
             "context": receipt_context, "actor": actor.actor(), "app_id": offered.0.app_id,
@@ -895,34 +876,6 @@ impl AppBrokerState {
                     .lock()
                     .ok()
                     .and_then(|jobs| jobs.get(&id).map(|(_, update)| update.clone()))
-            })
-    }
-    /// Invocation `id` as `asker` may see it, with whoever started it: one `asker` may cancel
-    /// ([`may_cancel`]), and no other.
-    pub(super) fn owned_status<'a>(
-        &self,
-        id: u64,
-        asker: impl Into<Asking<'a>>,
-    ) -> Option<(InvocationOwner, tilo_actions::InvocationUpdate)> {
-        let asker = asker.into();
-        self.expire_stale_invocations();
-        if let Some(update) = self.live_views.status(id, Some(asker.owner())) {
-            return Some((asker.owner().clone(), update));
-        }
-        self.pending_invocations
-            .lock()
-            .ok()
-            .and_then(|jobs| {
-                jobs.get(&id)
-                    .filter(|job| may_cancel(&job.owner, asker))
-                    .map(|job| (job.owner.clone(), job.update.clone()))
-            })
-            .or_else(|| {
-                self.completed_invocations.lock().ok().and_then(|jobs| {
-                    jobs.get(&id)
-                        .filter(|(retained, _)| may_cancel(retained, asker))
-                        .cloned()
-                })
             })
     }
     pub fn invocation_statuses(
@@ -1224,9 +1177,6 @@ impl AppBrokerState {
         }
         if let Ok(mut roots) = self.action_directory_roots.lock() {
             roots.remove(&peer_id);
-        }
-        if let Ok(mut checkouts) = self.native_checkouts.lock() {
-            checkouts.remove(&peer_id);
         }
         self.refresh_action_directory_root_snapshot();
         self.end_invocations(peer_id);

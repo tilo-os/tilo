@@ -1806,18 +1806,6 @@ impl Namespace {
         Some(self.node_attr(ino, id, &meta))
     }
 
-    pub(crate) fn attr_and_hash(&self, ino: u64) -> Option<(FileAttr, Option<Hash>)> {
-        let id: &str = self.ino_to_id.get(&ino)?;
-        if id == ROOT_ID {
-            return Some((self.root_attr(), None));
-        }
-        if !self.reaches_root(id) {
-            return None;
-        }
-        let meta = self.node_meta(id)?;
-        Some((self.node_attr(ino, id, &meta), meta.hash))
-    }
-
     /// Everything one FUSE request asks about `ino`, read in one pass so the caller takes the
     /// namespace lock once: what [`Self::getattr`] (or, with `unlinked`,
     /// [`Self::getattr_including_unlinked`]), [`Self::hash_for`] and [`Self::path_for`] would each

@@ -719,8 +719,7 @@ impl App {
     }
     fn apply_collab_presence_event(&mut self, event: CollabEvent) {
         match event {
-            CollabEvent::LocalDocumentActionReported { .. }
-            | CollabEvent::ResourcesArrived { .. }
+            CollabEvent::ResourcesArrived { .. }
             | CollabEvent::ResourceUnavailable { .. }
             | CollabEvent::Document { .. } => {}
             CollabEvent::Context { apps, .. } => {

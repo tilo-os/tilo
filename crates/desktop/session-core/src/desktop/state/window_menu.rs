@@ -161,27 +161,6 @@ impl DesktopHandle {
         self.apply_command(&DesktopCommand::RemoveStrip { strip: strip.0 })?;
         Ok(())
     }
-
-    /// Ask for the menu of the window covering the display the person works on, at a
-    /// place on the shell, as a secondary click on its bar would. False when no window covers it.
-    pub fn ask_covering_window_menu(&self, at: ui::kurbo::Point) -> bool {
-        let mut shared = self.shared.borrow_mut();
-        let tab = shared.tree.fullscreen_group().and_then(|group| {
-            shared
-                .tree
-                .active_workspace()?
-                .strips
-                .iter()
-                .flat_map(|strip| &strip.window_groups)
-                .find(|held| held.id == group)
-                .map(|held| held.active_tab)
-        });
-        let Some(tab) = tab else {
-            return false;
-        };
-        shared.menus.push((tab, at));
-        true
-    }
 }
 
 /// The window a menu is on, named as the person knows it.
@@ -1136,48 +1115,6 @@ pub fn join_group(shared: &mut Shared, ids: RouteIds, into_strip: StripId, into:
     }
     shared.replaced |= moved;
     moved
-}
-
-/// Put the place showing `resource` into the window `into` of the shown strip, in front there:
-/// what a window's bar let go over a window does, on this device and when another of the person's
-/// devices carried the window here. A place already the window's comes to the front and stays
-/// where it is. The place is in any workspace of the layout, which is where this device keeps it.
-pub fn join_place(
-    shared: &mut Shared,
-    resources: &std::collections::BTreeMap<TabId, String>,
-    strip: StripId,
-    into: GroupId,
-    resource: &str,
-) -> bool {
-    let Some(ids) = shared.tree.workspaces.iter().find_map(|workspace| {
-        let held = workspace.id();
-        workspace.strips.iter().find_map(|strip| {
-            strip.window_groups.iter().find_map(|group| {
-                let tab = group.tabs.iter().find(|tab| {
-                    resources
-                        .get(&tab.id)
-                        .is_some_and(|shown| shown.as_str() == resource)
-                })?;
-                Some(RouteIds {
-                    workspace: held,
-                    strip: strip.id,
-                    group: group.id,
-                    tab: tab.id,
-                })
-            })
-        })
-    }) else {
-        return false;
-    };
-    if ids.group == into && ids.strip == strip {
-        shared.tree.set_active_group(strip, into);
-        if let Some(group) = super::find_group(&mut shared.tree, strip, into) {
-            group.activate_tab(ids.tab);
-        }
-        shared.replaced = true;
-        return true;
-    }
-    join_group(shared, ids, strip, into)
 }
 
 /// Carry the tab at `ids` into workspace `to` , with a window of its own.

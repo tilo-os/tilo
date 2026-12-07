@@ -3,9 +3,8 @@
 //! under, and the snapshots pinned for local input.
 use super::{App, ResourceCacheKey};
 pub(super) use ::collaboration::action_directory::ActionDirectorySnapshot;
-use runtime_collab::ActionDirectoryRow;
 use std::collections::HashMap;
-use tilo_actions::{ActionAddress, ActionDescriptor, ResourceSpec};
+use tilo_actions::{ActionDescriptor, ResourceSpec};
 #[cfg(test)]
 #[path = "directory_effective_observation.rs"]
 mod effective;
@@ -60,57 +59,6 @@ pub(super) struct ModelDirectoryCandidate {
     revision: String,
     snapshot: std::rc::Rc<ActionDirectorySnapshot>,
     cursors: HashMap<String, super::ActionDirectoryCursor>,
-}
-
-/// A pre-event inert directory retained only for local mutation admission.
-/// Dropping the last owner makes the revision unavailable to the local RPC.
-#[derive(Clone)]
-pub(super) struct LocalDocumentDirectoryPin {
-    revision: String,
-    snapshot: std::rc::Rc<ActionDirectorySnapshot>,
-}
-
-impl App {
-    pub(super) fn resolve_local_document_action_directory(
-        &self,
-        revision: &str,
-        resource: &str,
-        action: &str,
-    ) -> runtime_collab::ActionDirectoryResolution {
-        let mut revision_found = false;
-        let Some(pin) = self
-            .actions
-            .local_document_directory_pins
-            .iter()
-            .filter_map(std::rc::Weak::upgrade)
-            .find(|pin| {
-                if pin.revision != revision {
-                    return false;
-                }
-                revision_found = true;
-                pin.snapshot
-                    .actions
-                    .contains_key(&ActionAddress::new(resource, action))
-            })
-        else {
-            return if revision_found {
-                runtime_collab::ActionDirectoryResolution::NotFound
-            } else {
-                runtime_collab::ActionDirectoryResolution::StaleRevision
-            };
-        };
-        // No live provider fallback: only rows actually frozen before input
-        // may explain an already-applied mutation.
-        pin.snapshot
-            .actions
-            .get(&ActionAddress::new(resource, action))
-            .map_or(runtime_collab::ActionDirectoryResolution::NotFound, |row| {
-                runtime_collab::ActionDirectoryResolution::Found {
-                    row: Box::new(ActionDirectoryRow::clone(row)),
-                    revision: Some(pin.revision.clone()),
-                }
-            })
-    }
 }
 
 impl App {

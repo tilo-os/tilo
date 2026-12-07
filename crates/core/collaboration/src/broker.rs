@@ -333,16 +333,6 @@ pub(super) fn flush_settings() {
     let _ = enqueue_sdk_command(&sender, SdkCommand::FlushSettings, &BridgeState::new());
 }
 
-/// Have the connected transport's worker send the app's live activity
-/// ([`super::channel_live_activity`]). Without a connected transport it waits
-/// for the primary route, whose join sends it.
-pub(super) fn flush_live_activity() {
-    let Some(sender) = PUBLISHED_COMMAND_BRIDGE.sender() else {
-        return;
-    };
-    let _ = enqueue_sdk_command(&sender, SdkCommand::FlushLiveActivity, &BridgeState::new());
-}
-
 /// Owned mpsc pair + shovel-thread handle for SDK mode. Both directions are
 /// bounded. Durable overflow waits in the owner's spill rather than losing
 /// an action or invocation transition or disabling the bridge; a document
@@ -924,8 +914,6 @@ enum SdkCommand {
     Published(PublishedCommand),
     /// Send the app's unsent settings writes over the primary route.
     FlushSettings,
-    /// Send the app's live activity over the primary route.
-    FlushLiveActivity,
     /// Subscribe each joined route's invocation stream again, after the
     /// owner called off the close that asked for no more.
     ResumeInvocations,
@@ -3112,9 +3100,6 @@ async fn drive_shovel(
     let mut primary_result = Err("primary collaboration route was not announced".to_string());
     // The app's settings over the primary route, when the shell keeps them.
     let mut settings_link: Option<SettingsLink> = None;
-    // The app's live activity over the primary route, when the shell
-    // presents live activities.
-    let mut live_activity_link: Option<LiveActivityLink> = None;
     // The action directory the owner published while no primary route was
     // joined, sent as soon as one is.
     let mut unrouted_directory: Option<mpsc::SyncSender<ActionDirectoryRequest>> = None;
@@ -3492,22 +3477,6 @@ async fn drive_shovel(
                         link.flush();
                     }
                     tilo_startup_metrics::startup_mark("collab-settings-linked");
-                    live_activity_link = link_live_activity(&route.channel, &inbound_tx);
-                    // What the app is doing is the shell's to show, not the
-                    // route's to wait for: its write goes now, and the route
-                    // is ready without the store's answer.
-                    if let Some(show) = live_activity_link
-                        .as_ref()
-                        .and_then(|link| link.show_unsent(true))
-                    {
-                        chains.carry(
-                            Lane::Activity,
-                            std::future::ready(()),
-                            &inbound_tx.state,
-                            show,
-                        );
-                    }
-                    tilo_startup_metrics::startup_mark("collab-activity-linked");
                     if let Some(requests) = unrouted_directory.take() {
                         chains.carry(
                             Lane::Directory,
@@ -3803,19 +3772,6 @@ async fn drive_shovel(
                     link.flush();
                 }
             }
-            SdkCommand::FlushLiveActivity => {
-                if let Some(show) = live_activity_link
-                    .as_ref()
-                    .and_then(|link| link.show_unsent(false))
-                {
-                    chains.carry(
-                        Lane::Activity,
-                        queue.documents_before(),
-                        &inbound_tx.state,
-                        show,
-                    );
-                }
-            }
             SdkCommand::ResumeInvocations => {
                 for route in routes.values() {
                     route.take_invocations_again(&inbound_tx);
@@ -3858,7 +3814,6 @@ fn for_own_route(command: &SdkCommand) -> bool {
             | SdkCommand::BrowserServiceSession { .. }
             | SdkCommand::DisplayControl { .. }
             | SdkCommand::FlushSettings
-            | SdkCommand::FlushLiveActivity
     )
 }
 
@@ -4658,63 +4613,6 @@ async fn spawn_invocation_stream(
     }
 }
 
-/// The primary route's live-activity capability and the task following the
-/// controls pressed on it.
-struct LiveActivityLink {
-    handle: runtime_collab::LiveActivityHandle,
-    follower: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for LiveActivityLink {
-    fn drop(&mut self) {
-        self.follower.abort();
-    }
-}
-
-impl LiveActivityLink {
-    /// The show of the app's activity, if it changed since it was last sent or `resend` asks
-    /// for it again after a join: taken now, sent on the lane that runs it.
-    fn show_unsent(&self, resend: bool) -> Option<impl std::future::Future<Output = ()> + 'static> {
-        let unsent = super::channel_live_activity::take_unsent(resend)?;
-        let handle = self.handle.clone();
-        Some(async move {
-            if let Err(error) = handle.show(unsent.activity.as_ref()).await {
-                tracing::warn!(%error, "live activity: the shell did not take it");
-            }
-        })
-    }
-}
-
-/// Open the primary route's live activity and follow the controls pressed
-/// on it, waking the owner on each.
-fn link_live_activity(
-    channel: &runtime_collab::RecordHandle,
-    inbound_tx: &InboundBridge,
-) -> Option<LiveActivityLink> {
-    let handle = channel.live_activity();
-    let follower = {
-        let handle = handle.clone();
-        let wake = inbound_tx.state.owner_wake.clone();
-        tokio::task::spawn_local(async move {
-            let mut after = 0;
-            loop {
-                match handle.controls(after).await {
-                    Ok((serial, controls)) => {
-                        after = serial;
-                        super::channel_live_activity::received(controls);
-                        wake.wake();
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "live activity: following its controls stopped");
-                        break;
-                    }
-                }
-            }
-        })
-    };
-    Some(LiveActivityLink { handle, follower })
-}
-
 /// The primary route's settings capability, the task following it, and the
 /// task sending the app's writes.
 struct SettingsLink {
@@ -5168,29 +5066,23 @@ fn directory_answerer(
                     local_document,
                     ..
                 } => {
-                    let (reply, response) = tokio::sync::oneshot::channel();
-                    let request = if local_document {
-                        ActionDirectoryRequest::ResolveLocalDocumentAction {
-                            revision,
-                            resource,
-                            action,
-                            reply,
-                        }
+                    let resolution = if local_document {
+                        runtime_collab::ActionDirectoryResolution::StaleRevision
                     } else {
-                        ActionDirectoryRequest::Resolve {
+                        let (reply, response) = tokio::sync::oneshot::channel();
+                        let request = ActionDirectoryRequest::Resolve {
                             revision,
                             resource,
                             action,
                             reply,
-                        }
-                    };
-                    let resolution =
+                        };
                         if submit_directory_request(&requests, &owner, request).is_err() {
                             directory_unavailable()
                         } else {
                             // As for a query: the asker's deadline, not one of ours.
                             response.await.unwrap_or_else(|_| directory_unavailable())
-                        };
+                        }
+                    };
                     serde_json::to_string(&resolution)
                         .map(Answer::Resolution)
                         .map_err(|error| error.to_string())
@@ -5229,8 +5121,6 @@ enum Lane {
     Directory,
     /// Reads, watches and actions of the session's published resources.
     Published,
-    /// The app's live activity: a newer one never lands before an older one.
-    Activity,
     /// The app's private service requests to its session.
     ServiceSession,
     /// Display requests through the app's settings.
@@ -5587,31 +5477,6 @@ async fn dispatch_sdk_request(
                     }
                 },
             );
-        }
-        CollabRequest::ReportLocalDocumentAction { request_id, report } => {
-            // Only the already authenticated route owns this call. In particular,
-            // do not query the directory to rebase a stale captured revision.
-            // The host resolves the report against this app's own directory,
-            // answered on the app's next turn: awaited here, every report
-            // and document change behind it would wait a turn each.
-            answer_beside(
-                async move {
-                    tokio::time::timeout(
-                        Duration::from_secs(4),
-                        channel.admit_local_document_action(&report),
-                    )
-                    .await
-                    .map_err(|_| {
-                        runtime_collab::LocalDocumentActionError::Uncertain(
-                            "local document report timed out; admission may be unknown".to_owned(),
-                        )
-                    })
-                    .and_then(std::convert::identity)
-                },
-                inbound_tx,
-                move |result| CollabEvent::LocalDocumentActionReported { request_id, result },
-            )
-            .await;
         }
     }
     true

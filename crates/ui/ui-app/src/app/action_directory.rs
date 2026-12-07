@@ -857,16 +857,6 @@ impl App {
         self.answer_awaited_resolutions();
         for request in self.collaboration.manager.take_action_directory_requests() {
             match request {
-                ActionDirectoryRequest::ResolveLocalDocumentAction {
-                    revision,
-                    resource,
-                    action,
-                    reply,
-                } => {
-                    let _ = reply.send(
-                        self.resolve_local_document_action_directory(&revision, &resource, &action),
-                    );
-                }
                 ActionDirectoryRequest::Query { query, reply } => {
                     // A cancelled caller never receives this page. Do not consume
                     // its one-use continuation before admitting a live response.

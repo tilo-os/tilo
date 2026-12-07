@@ -5,7 +5,7 @@
 //! [`store`] selected for their workspace, only while this device holds a
 //! valid, enrolled, non-revoked certificate ([`certificates`], answered from
 //! the person's devices by the host that holds them, [`sources::DeviceTrust`]). A new device is added with a ticket the person's
-//! device issues; [`certification_ceremony`] holds the code a new device shows.
+//! device issues.
 //! [`provisioning`] creates that chain, [`store`]
 //! selects the certificate this device presents to the device serving each
 //! workspace, and [`join_proof`] keeps the signed proof it presents there.
@@ -26,14 +26,11 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod broker;
 pub mod certificates;
-pub mod certification_ceremony;
 #[cfg(not(target_family = "wasm"))]
 pub mod daemon_signer;
 pub mod identity_store;
 #[cfg(not(target_family = "wasm"))]
 pub mod join_proof;
-#[cfg(not(target_family = "wasm"))]
-pub mod person_files;
 pub mod policy_change;
 #[cfg(not(target_family = "wasm"))]
 pub mod provisioning;

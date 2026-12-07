@@ -1455,11 +1455,10 @@ impl JoinedChannel {
                     peer_id: self.peer_id,
                     app_id,
                     cluster_id: route.cluster_id.clone(),
-                    document_id: route.document_id.clone(),
+                    document_id: route.document_id,
                 },
             );
         }
-        self.retain_native_checkout(&route);
         self.state.refresh_action_directory_root_snapshot();
         Ok(())
     }
@@ -1894,14 +1893,11 @@ impl WireConnection {
                     .map(|session| session.live_activity_call(call));
                 Box::pin(async move { answer?.await.map_err(Refusal::refusal) })
             }
-            Operation::Admit { record, report } => {
-                let answer = self.channel(&record).map(|session| {
-                    super::local_document_action::admit(Rc::clone(&session.channel), report)
-                });
-                Box::pin(
-                    async move { answer?.await.map(Reply::Admitted).map_err(Refusal::refusal) },
-                )
-            }
+            Operation::Admit { .. } => Box::pin(async {
+                Err(Refusal::refusal(
+                    "local document action admission is not supported".to_owned(),
+                ))
+            }),
             Operation::Snapshot { services, resource } => {
                 let asking = self
                     .holds_published(services)

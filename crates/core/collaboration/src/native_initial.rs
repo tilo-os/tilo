@@ -16,24 +16,6 @@ struct Construction {
     transferring: Cell<bool>,
     component_scope: RefCell<Option<crate::wake::WakeScope>>,
 }
-/// The record a component is bound to, as construction ownership reads it: the
-/// toolkit's callback binding (`ui::bound_dispatch::CallbackBinding`).
-pub trait ComponentBinding {
-    /// What [`Self::enter`] holds while a record's changes are applied.
-    type Entry;
-    /// Why [`Self::enter`] refused.
-    type EnterError: std::fmt::Debug;
-    /// The route the record's admission names, when it names a valid one.
-    fn admission_route(&self) -> Option<RouteSpec>;
-    /// The app the component belongs to.
-    fn app_id(&self) -> &str;
-    /// The record the component is bound to.
-    fn checkout(&self) -> &collab_types::document::DocumentCheckout;
-    /// Enter the component's owner.
-    fn enter(&self) -> Result<Self::Entry, Self::EnterError>;
-    /// Merge a record's changes into the bound record.
-    fn merge_committed(&self, mutation: collab_types::DocumentMutation) -> Result<(), String>;
-}
 
 /// Why construction ownership could not give a record's changes.
 /// The record store reports each as its own open error
@@ -52,49 +34,6 @@ pub enum ResourceReadError {
 pub struct NativeConstruction {
     state: Rc<Construction>,
     previous: Option<Weak<Construction>>,
-}
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(feature = "broker-transport")]
-pub fn component_history_phase_for_test(
-    binding: &impl ComponentBinding,
-) -> Option<(bool, bool, bool)> {
-    current()
-        .and_then(|construction| {
-            let bridge = construction.bridge.as_ref()?;
-            let route = binding.admission_route()?;
-            bridge
-                .state
-                .document_reads
-                .readiness_diagnostic(&route.channel_id())
-        })
-        .map(|phase| (phase.required, phase.staged, phase.applied))
-}
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(feature = "broker-transport")]
-pub fn component_history_read_for_test(
-    binding: &impl ComponentBinding,
-) -> Result<collab_types::DocumentMutation, String> {
-    let construction = current().ok_or("original construction unavailable")?;
-    let bridge = construction
-        .bridge
-        .as_ref()
-        .ok_or("original read bridge unavailable")?;
-    let route = binding
-        .admission_route()
-        .ok_or("component record route is not valid")?;
-    bridge.join(&route, binding.checkout().kind.as_str())?;
-    // Wait for the route's first read, as the app's own open of a record does.
-    loop {
-        let seen = bridge.progress();
-        bridge.check()?;
-        if let Ok(read) = bridge.staged(&route.channel_id()) {
-            return Ok(read);
-        }
-        if let Some(error) = bridge.failed(&route.channel_id()) {
-            return Err(error);
-        }
-        bridge.wait_progress(seen, crate::time::Duration::from_millis(10));
-    }
 }
 
 impl NativeConstruction {
@@ -125,109 +64,6 @@ impl NativeConstruction {
         });
         let previous = CONSTRUCTION.with(|slot| slot.replace(Some(Rc::downgrade(&state))));
         Ok(Self { state, previous })
-    }
-    pub fn bind_component(&self, binding: &impl ComponentBinding) -> Result<(), String> {
-        self.check()?;
-        let mut manager = self.state.manager.borrow_mut();
-        let manager = manager
-            .as_mut()
-            .ok_or("prepared component worker already transferred")?;
-        // A manager still joining its workspace builds on the local replica: the
-        // route answers later, as an event the app takes. Join the bound
-        // record's route rather than the launch's, without waiting.
-        if manager.is_joining() {
-            let requested = binding
-                .admission_route()
-                .ok_or("component record route is not valid")?;
-            let pending = manager
-                .requested_primary_route()
-                .ok_or("native component route unavailable")?;
-            if requested.app_id != pending.app_id || requested.cluster_id != pending.cluster_id {
-                return Err("component record does not belong to the prepared native route".into());
-            }
-            return manager.retarget_join(binding.checkout());
-        }
-        let Some(current) = manager.primary_route() else {
-            return if self.state.bridge.is_none() {
-                Ok(())
-            } else {
-                Err("native component route unavailable".into())
-            };
-        };
-        let requested = binding
-            .admission_route()
-            .ok_or("component record route is not valid")?;
-        if requested.app_id != current.route.app_id
-            || requested.cluster_id != current.route.cluster_id
-        {
-            return Err("component record does not belong to the prepared native route".into());
-        }
-        if let Some(bridge) = &self.state.bridge {
-            bridge.join(&requested, binding.checkout().kind.as_str())?;
-            // Applying the read releases it before the window's own pass confirms the route.
-            // Wait for that confirmation; a fast component factory must not race the real
-            // owner recheck. No clock ends the wait: the first read is the store's answer,
-            // which under load takes what it takes. The worker's end, the route's failure and
-            // the answer each end it.
-            loop {
-                let seen = bridge.progress();
-                bridge.check()?;
-                if binding.admission_route().as_ref() != Some(&requested) {
-                    return Err("component record route changed before history application".into());
-                }
-                bridge.apply_prepared_capture(binding, &requested)?;
-                if bridge.publishable(&requested.channel_id()) {
-                    break;
-                }
-                if let Some(error) = bridge.failed(&requested.channel_id()) {
-                    #[cfg(feature = "broker-transport")]
-                    {
-                        let phase = bridge
-                            .state
-                            .document_reads
-                            .readiness_diagnostic(&requested.channel_id());
-                        tracing::warn!(
-                            %error,
-                            primary_route_matches = requested == current.route,
-                            phase_available = phase.is_some(),
-                            required = ?phase.as_ref().map(|phase| phase.required),
-                            staged = ?phase.as_ref().map(|phase| phase.staged),
-                            applied = ?phase.as_ref().map(|phase| phase.applied),
-                            "native component history confirmation unavailable before factory"
-                        );
-                    }
-                    return Err(format!(
-                        "native component history was not confirmed before its factory: {error}"
-                    ));
-                }
-                // The first read wakes this; the bound only re-checks that the worker still
-                // runs.
-                bridge.wait_progress(seen, crate::time::Duration::from_millis(10));
-            }
-        }
-        manager.switch_native_resource(binding.checkout())?;
-        let connected = manager.is_connected();
-        let current = manager
-            .primary_route()
-            .map(|observation| observation.route.clone());
-        let observed = current.as_ref().and_then(|_| binding.admission_route());
-        if current
-            .as_ref()
-            .is_none_or(|route| observed.as_ref() != Some(route))
-        {
-            return Err(format!(
-                "component route changed during native admission (connected={}, current_route={}, accepted_matches={}, binding_matches={})",
-                connected,
-                current.is_some(),
-                manager
-                    .primary_route
-                    .accepted
-                    .as_ref()
-                    .is_some_and(|observation| observation.route == requested),
-                observed.as_ref() == Some(&requested),
-            ));
-        }
-        Ok(())
     }
     pub fn check(&self) -> Result<(), String> {
         if let Some(error) = self.state.failure.borrow().clone() {
@@ -500,73 +336,6 @@ impl InitialReadBridge {
         }
         Ok(())
     }
-    fn publishable(&self, channel: &str) -> bool {
-        self.state.document_reads.publishable(channel)
-    }
-    /// Why the join of `channel` failed, once it did: while it is on its way, nothing.
-    fn failed(&self, channel: &str) -> Option<String> {
-        self.state.document_reads.failure(channel)
-    }
-    /// Ask the worker to join `route`, whose record kind is `kind`, unless it is joined
-    /// already: a component whose record no owner here joined yet is read before its factory.
-    fn join(&self, route: &RouteSpec, kind: &str) -> Result<(), String> {
-        if self.state.document_reads.required(&route.channel_id()) {
-            return Ok(());
-        }
-        let tx = self
-            .commands
-            .upgrade()
-            .ok_or("native construction worker ended")?;
-        if enqueue_sdk_command(
-            &tx,
-            SdkCommand::Join(route.clone(), Some(kind.to_owned())),
-            &self.state,
-        ) {
-            Ok(())
-        } else {
-            Err("native record read queue unavailable".into())
-        }
-    }
-    fn progress(&self) -> u64 {
-        self.state.document_reads.progress()
-    }
-    fn wait_progress(&self, seen: u64, bound: crate::time::Duration) {
-        self.state.document_reads.wait_progress(seen, bound);
-    }
-    /// The first read of `channel`'s record, until its owner takes it in.
-    #[cfg(any(test, feature = "test-support"))]
-    fn staged(&self, channel: &str) -> Result<collab_types::DocumentMutation, String> {
-        self.state
-            .document_reads
-            .unapplied(channel)
-            .map(|read| read.mutation().clone())
-            .ok_or_else(|| "the record's first read is not staged here".into())
-    }
-    fn apply_prepared_capture(
-        &self,
-        binding: &impl ComponentBinding,
-        requested: &RouteSpec,
-    ) -> Result<(), String> {
-        let Some(read) = self.state.document_reads.unapplied(&requested.channel_id()) else {
-            return Ok(());
-        };
-        self.check_scope(&requested.app_id, Some(&requested.cluster_id.to_string()))?;
-        if binding.admission_route().as_ref() != Some(requested) {
-            return Err("component record route changed before history application".into());
-        }
-        let _entry = binding
-            .enter()
-            .map_err(|error| format!("component owner history admission refused: {error:?}"))?;
-        binding.merge_committed(read.mutation().clone())?;
-        self.check()?;
-        if !self.state.document_reads.required(&requested.channel_id())
-            || binding.admission_route().as_ref() != Some(requested)
-        {
-            return Err("component record route changed during history application".into());
-        }
-        read.applied();
-        Ok(())
-    }
     fn check_scope(&self, app: &str, workspace: Option<&str>) -> Result<(), String> {
         self.check()?;
         if app != self.route.app_id
@@ -608,28 +377,6 @@ impl InitialReadBridge {
         Ok(None)
     }
     fn check(&self) -> Result<(), String> {
-        match self.never {}
-    }
-    fn publishable(&self, _channel: &str) -> bool {
-        match self.never {}
-    }
-    fn progress(&self) -> u64 {
-        match self.never {}
-    }
-    fn wait_progress(&self, _seen: u64, _bound: crate::time::Duration) {
-        match self.never {}
-    }
-    fn join(&self, _route: &RouteSpec, _kind: &str) -> Result<(), String> {
-        match self.never {}
-    }
-    fn failed(&self, _channel: &str) -> Option<String> {
-        match self.never {}
-    }
-    fn apply_prepared_capture(
-        &self,
-        _binding: &impl ComponentBinding,
-        _requested: &RouteSpec,
-    ) -> Result<(), String> {
         match self.never {}
     }
 }

@@ -22,7 +22,6 @@ pub mod apple_push;
 #[cfg(feature = "agents")]
 pub mod browser_actions;
 pub mod browser_sessions;
-pub mod coding_agents;
 pub mod content;
 pub mod entry;
 #[cfg(feature = "agents")]

@@ -462,9 +462,6 @@ pub(super) struct ActionRuntime {
     /// through a publication or a read before one ([`super::App::learn_shared_ids`]).
     pub(super) action_directory_learnt: bool,
     #[cfg(feature = "model")]
-    pub(super) local_document_directory_pins:
-        Vec<std::rc::Weak<super::action_directory_snapshot::LocalDocumentDirectoryPin>>,
-    #[cfg(feature = "model")]
     pub(super) local_resource_cache: RefCell<Option<LocalResourceCache>>,
     #[cfg(feature = "model")]
     pub(super) open_resource_search_cache: RefCell<Option<OpenResourceSearchCache>>,
@@ -638,8 +635,6 @@ impl ActionRuntime {
             action_directory_borrowed: None,
             #[cfg(feature = "model")]
             action_directory_learnt: false,
-            #[cfg(feature = "model")]
-            local_document_directory_pins: Vec::new(),
             #[cfg(feature = "model")]
             local_resource_cache: RefCell::new(None),
             #[cfg(feature = "model")]

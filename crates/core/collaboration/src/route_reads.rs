@@ -3,7 +3,7 @@
 //! takes so no read of the record moves under it. The reads themselves are the device store's
 //! (`record_sync`); this keeps their readiness and bookkeeping.
 
-use super::{Arc, AtomicBool, Duration, Ordering};
+use super::{Arc, AtomicBool, Ordering};
 use tilo_lock::MutexRecover as _;
 
 /// Why a route waits for its record: no device of the workspace that is here holds it.
@@ -46,6 +46,7 @@ pub(super) struct DeliveryOwner {
 /// The first read of a route, kept until the owner it was read for takes it in.
 #[derive(Clone)]
 pub(super) struct StagedChanges {
+    #[allow(dead_code, reason = "retains staged mutation until applied")]
     mutation: Arc<collab_types::DocumentMutation>,
     merged: Arc<AtomicBool>,
     /// Wakes the route's reader as soon as the app took the read in, so a readiness that
@@ -54,11 +55,6 @@ pub(super) struct StagedChanges {
 }
 
 impl StagedChanges {
-    /// The changes the store read.
-    pub(super) fn mutation(&self) -> &collab_types::DocumentMutation {
-        &self.mutation
-    }
-    /// The owner took them in.
     pub(super) fn applied(&self) {
         if !self.merged.swap(true, Ordering::AcqRel) {
             self.taken.notify_waiters();
@@ -136,23 +132,6 @@ impl Reads {
                 matches!(route_state, RouteState::Required(candidate) if std::ptr::eq(candidate.as_ref(), ready))
             });
         ready.swap(current, Ordering::AcqRel) != current
-    }
-    /// How many readiness changes happened so far; pass it to [`Self::wait_progress`] after
-    /// checking the state it guards.
-    pub(super) fn progress(&self) -> u64 {
-        *self.4.changes.lock_recover()
-    }
-    /// Wait until a readiness change after `seen`, or `bound` elapses. Returns whether the
-    /// change came.
-    pub(super) fn wait_progress(&self, seen: u64, bound: Duration) -> bool {
-        let changes = self.4.changes.lock_recover();
-        let (changes, waited) = self
-            .4
-            .changed
-            .wait_timeout_while(changes, bound, |changes| *changes == seen)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        drop(changes);
-        !waited.timed_out()
     }
     pub(super) fn progressed(&self) {
         let mut changes = self.4.changes.lock_recover();
@@ -334,14 +313,6 @@ impl Reads {
             }
             None => Some("record route capacity".into()),
             Some(_) => None,
-        }
-    }
-    /// Why no read of `key` is coming: its join failed. None while its join is still on its
-    /// way, so a reader that asked for the join waits for it.
-    pub(super) fn failure(&self, key: &str) -> Option<String> {
-        match self.0.lock_recover().get(key) {
-            Some(RouteState::Failed(error)) => Some(error.clone()),
-            _ => None,
         }
     }
     /// The route of `key` reads no record of its own: a workspace's scope, whose views read the

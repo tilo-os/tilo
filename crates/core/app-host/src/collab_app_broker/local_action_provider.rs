@@ -12,8 +12,6 @@ struct CertifiedLocalActionProvider {
     caller: Caller,
     effective: Caller,
     admission: VerifiedActionCaller,
-    /// Only the protected native-device entrypoint supplies physical intent.
-    native_projection: Option<Caller>,
 }
 
 impl AppBrokerState {
@@ -449,71 +447,6 @@ impl AppBrokerState {
         Ok((caller, origin))
     }
 
-    /// Preserve native physical intent without dropping the signed session.
-    /// Network, app and delegated-MCP servers never select this entrypoint.
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "the checked provider is a value moved into the answer, not a guard"
-    )]
-    pub fn certified_native_action_provider(
-        self: &Arc<Self>,
-        caller: &Caller,
-        presentation: &[u8],
-    ) -> Result<Arc<dyn ActionProvider + Send + Sync>, String> {
-        let mut checked = (*self.checked_local_host(caller, presentation, false)?).clone();
-        if checked.effective.is_foreign_device() {
-            return Err("native action requires this device's person".into());
-        }
-        let person = caller
-            .acting()
-            .person_id()
-            .ok_or("native action requires a person")?;
-        let mut projection =
-            Caller::local_person(person).in_workspace(&checked.admission.workspace);
-        if let Some(lease) = caller.execution_lease() {
-            projection = projection.in_execution(lease);
-        }
-        let certificate = self
-            .native_local_person_certificate(&projection)?
-            .ok_or("native device identity unavailable")?;
-        if checked.admission.admitted.certificate.as_ref() != Some(&certificate) {
-            let admitted = checked.admission.admitted.certificate.as_ref();
-            tracing::debug!(
-                same_device = admitted.map(|cert| cert.device_public_key) == Some(certificate.device_public_key),
-                same_person = admitted.map(|cert| cert.user_public_key) == Some(certificate.user_public_key),
-                admitted_issued_ns = admitted.map(|cert| cert.issued_at_ns),
-                device_issued_ns = certificate.issued_at_ns,
-                admitted_expires_ns = ?admitted.and_then(|cert| cert.expires_at_ns),
-                device_expires_ns = ?certificate.expires_at_ns,
-                admitted_label = admitted.map(|cert| cert.device_label.as_str()),
-                device_label = %certificate.device_label,
-                "native device certificate differs from the session's admission"
-            );
-            return Err("native device differs from original certified admission".into());
-        }
-        checked.admission.native_projection_verified = true;
-        checked.effective = projection.clone();
-        checked.native_projection = Some(projection);
-        Ok(Arc::new(checked))
-    }
-
-    /// Retain the exact certificate owner for the native Jobs projection.
-    /// Every read and control revalidates the original session admission.
-    ///
-    /// # Errors
-    /// Refuses the same invalid or expired ownership as `certified_local_action_provider`.
-    pub fn certified_action_lifecycle(
-        self: &Arc<Self>,
-        caller: &Caller,
-        presentation: &[u8],
-    ) -> Result<CertifiedActionLifecycle, String> {
-        Ok(CertifiedActionLifecycle(self.checked_local_host(
-            caller,
-            presentation,
-            false,
-        )?))
-    }
-
     fn checked_local_host(
         self: &Arc<Self>,
         caller: &Caller,
@@ -566,7 +499,6 @@ impl AppBrokerState {
             caller: caller.clone(),
             effective,
             admission,
-            native_projection: None,
         });
         // The presentation was verified against current membership and
         // policy above, with this clock sample; only the lease is new.
@@ -574,92 +506,6 @@ impl AppBrokerState {
             .check_lease(caller)
             .map_err(|error| error.to_string())?;
         Ok(provider)
-    }
-}
-
-/// Owner-aware lifecycle access under an existing certified session.
-#[derive(Clone)]
-pub struct CertifiedActionLifecycle(Arc<CertifiedLocalActionProvider>);
-
-impl CertifiedActionLifecycle {
-    /// The owner this session's invocations are read and cancelled under: the
-    /// person, or the agent their device delegated this session to. An
-    /// admission that cannot name it reads nothing: never the person's.
-    fn owner(&self) -> Option<super::InvocationOwner> {
-        self.0.admission.owner().ok()
-    }
-
-    pub fn statuses(&self) -> Vec<(u64, tilo_actions::InvocationUpdate)> {
-        let (Ok(_), Some(owner)) = (self.0.check(&self.0.caller), self.owner()) else {
-            return Vec::new();
-        };
-        self.0
-            .state
-            .invocation_statuses_for_owner(super::invocation::Asking::Session(&owner))
-            .into_iter()
-            .filter(|(id, _)| self.status(*id).is_some())
-            .collect()
-    }
-
-    /// Invocation `id`, when it is one this session's person or agent may cancel: one it started
-    /// in this session's workspace, or one an agent of the person runs there.
-    pub fn status(&self, id: u64) -> Option<tilo_actions::InvocationUpdate> {
-        self.0.check(&self.0.caller).ok()?;
-        let owner = self.owner()?;
-        let (started, update) = self
-            .0
-            .state
-            .owned_status(id, super::invocation::Asking::Session(&owner))?;
-        self.permitted_job(id, update.invocation(), started)
-            .then_some(update)
-    }
-
-    pub fn can_cancel(&self, id: u64) -> bool {
-        self.status(id).is_some()
-            && self.owner().is_some_and(|owner| {
-                self.0
-                    .state
-                    .can_cancel_for_owner(id, super::invocation::Asking::Session(&owner))
-            })
-    }
-
-    /// Answered once the request is durable: blocks the calling thread for
-    /// that write, so never call it on the broker's loop.
-    pub fn cancel(&self, id: u64) -> Result<(), String> {
-        self.status(id)
-            .ok_or("the invocation is unavailable in this session")?;
-        let owner = self.owner().ok_or("the session cannot name its owner")?;
-        self.0
-            .state
-            .request_cancellation_for_owner(id, super::invocation::Asking::Session(&owner))?
-            .wait_blocking()
-    }
-
-    /// Whether job `id` is the invocation `owner` started under `invocation` in this session's
-    /// workspace, as the journal keeps it.
-    fn permitted_job(
-        &self,
-        id: u64,
-        invocation: tilo_actions::InvocationId,
-        owner: super::InvocationOwner,
-    ) -> bool {
-        let Ok(guard) = self.0.state.journal.lock() else {
-            return false;
-        };
-        let Ok(Some(journal)) = guard.as_ref() else {
-            return false;
-        };
-        let key = super::InvocationKey {
-            host: journal.host(),
-            workspace: self.0.admission.workspace.clone(),
-            owner,
-            invocation,
-        };
-        journal
-            .lookup(&key)
-            .ok()
-            .flatten()
-            .is_some_and(|row| row.wire_id == id)
     }
 }
 
@@ -738,14 +584,6 @@ impl CertifiedLocalActionProvider {
             || !self.state.is_accepting()
             || self.admission.policy_time.is_none()
         {
-            return Err(ActionCallError::NotPermitted);
-        }
-        // Native ownership was acquired at admission. Lifecycle reads must not
-        // resolve the device's identity files again; `check` below validates the
-        // retained admission against current revocation and membership state.
-        if self.native_projection.as_ref().is_some_and(|projection| {
-            projection.execution_id().is_some() && !projection.execution_is_live()
-        }) {
             return Err(ActionCallError::NotPermitted);
         }
         Ok(())
