@@ -3110,6 +3110,261 @@ fn the_persons_services_start_when_this_device_founds_them() {
     running.stop().unwrap();
 }
 
+/// The provider a shell serves on this device as the person's settings are: it takes every call
+/// sent to it and answers it, which is all the test below reads of it.
+struct DeviceServedAnswer;
+
+impl tilo_actions::remote::ActionProvider for DeviceServedAnswer {
+    fn query(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: tilo_actions::remote::CatalogueQuery,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Ok(tilo_actions::remote::CataloguePage::default()))
+    }
+
+    fn invoke(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        request: tilo_actions::remote::InvokeRequest,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Ok(tilo_actions::remote::InvocationReceipt {
+            invocation: request.invocation,
+            status: tilo_actions::remote::ReceiptStatus::Completed {
+                output: tilo_actions::ActionOutput::default(),
+            },
+        }))
+    }
+
+    fn observe(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        None
+    }
+
+    fn cancel(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: &tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>> {
+        tilo_actions::remote::Pending::ready(Ok(()))
+    }
+}
+
+/// A program that dials this device's native socket and says it is an agent's connection reaches
+/// what this device keeps for the person alone as the program it is: the Wi-Fi passphrases, the
+/// vault's seed and the settings their shell serves here are all missing to it, as an action
+/// nothing answers is.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the whole dial: the environment, the founding, the providers a desktop serves and the calls"
+)]
+#[test]
+fn a_programs_agent_line_gets_none_of_what_this_device_keeps_for_its_person() {
+    use io::{BufRead as _, Write as _};
+    use std::os::unix::fs::DirBuilderExt as _;
+    use tilo_actions::remote::{
+        InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionFrame, RemoteActionMessage,
+        RemoteActionTarget,
+    };
+    use tilo_actions::{ActionAddress, InvocationId};
+
+    let dir = tempfile::tempdir().unwrap();
+    let private = |path: &std::path::Path| {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .unwrap();
+    };
+    let (home, run, profile) = (
+        dir.path().join("home"),
+        dir.path().join("run"),
+        dir.path().join("profile"),
+    );
+    for path in [
+        home.clone(),
+        run.clone(),
+        profile.clone(),
+        home.join(".local/state"),
+        home.join(".config"),
+        home.join(".local/share"),
+    ] {
+        private(&path);
+    }
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("HOME", &home)
+        .set("XDG_RUNTIME_DIR", &run)
+        .set("XDG_STATE_HOME", home.join(".local/state"))
+        .set("XDG_CONFIG_HOME", home.join(".config"))
+        .set("XDG_DATA_HOME", home.join(".local/share"))
+        .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1")
+        .set("TILO_IDENTITY_ROOT", dir.path().join("identity"))
+        .remove("CREDENTIALS_DIRECTORY")
+        .remove("TILO_RUNTIME_PROFILE");
+    let running = super::Running::start(&profile).unwrap();
+    let socket = running.native_socket().to_owned();
+
+    let device_call = |action: &str| -> ReceiptStatus {
+        let request = RemoteActionMessage::Invoke(InvokeRequest {
+            asks: false,
+            invocation: InvocationId::new(),
+            target: RemoteActionTarget {
+                provider: tilo_device_identity::login::PROVIDER.to_owned(),
+                address: ActionAddress::new(tilo_device_identity::login::RESOURCE, action),
+            },
+            argument: InvokeArgument::Json(serde_json::Map::new()),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        });
+        let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        writer
+            .write_all(&RemoteActionFrame::new(request).encode().unwrap())
+            .unwrap();
+        writer.write_all(b"\n").unwrap();
+        let mut line = String::new();
+        io::BufReader::new(stream)
+            .read_line(&mut line)
+            .expect("the daemon answers");
+        match RemoteActionFrame::decode(line.trim_end().as_bytes())
+            .expect("the answer is a frame")
+            .message
+        {
+            RemoteActionMessage::Receipt(receipt) => receipt.status,
+            other => panic!("a call is answered with a receipt, not {other:?}"),
+        }
+    };
+
+    // This device's own account founds the person, whose services then run.
+    let found = device_call(tilo_device_identity::login::FOUND);
+    assert!(
+        matches!(found, ReceiptStatus::Completed { .. }),
+        "the device founds a person: {found:?}"
+    );
+    let daemon = running
+        .person
+        .within(Duration::from_secs(120))
+        .expect("the person's services start once this device founds them");
+    let workspace = daemon
+        .first_workspace()
+        .expect("this device holds the person's own workspace")
+        .to_owned();
+    // What a desktop serves on this device for the person: the vault's actions, and the settings
+    // their shell's seat serves.
+    let _ = tilo_rt::app().block_on(async {
+        tilo_app_host::vault_actions::register(daemon.workspaces());
+    });
+    daemon
+        .workspaces()
+        .providers()
+        .serve(
+            tilo_actions::remote::settings_resources::PROVIDER,
+            tilo_actions::remote::settings_resources::APP,
+            tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+            std::sync::Arc::new(DeviceServedAnswer),
+        )
+        .expect("no shell serves the person's settings on a test device");
+
+    // The agents' line first, as `tilo mcp` asks to be an agent's connection, then a call.
+    let ask = |provider: &str,
+               resource: &str,
+               action: &str,
+               argument: &serde_json::Value|
+     -> ReceiptStatus {
+        let request = RemoteActionMessage::Invoke(InvokeRequest {
+            asks: false,
+            invocation: InvocationId::new(),
+            target: RemoteActionTarget {
+                provider: provider.to_owned(),
+                address: ActionAddress::new(resource, action),
+            },
+            argument: InvokeArgument::Json(argument.as_object().cloned().unwrap_or_default()),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: Some(55_000),
+            appearance: None,
+            signed: None,
+        });
+        let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(tilo_test_env::hang_bound()))
+            .unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        writeln!(&mut writer, "{}", tilo_api::daemon::AGENT_LINE).unwrap();
+        writer
+            .write_all(
+                &RemoteActionFrame::new(request)
+                    .in_workspace(Some(workspace.clone()))
+                    .encode()
+                    .unwrap(),
+            )
+            .unwrap();
+        writer.write_all(b"\n").unwrap();
+        let mut line = String::new();
+        io::BufReader::new(stream)
+            .read_line(&mut line)
+            .expect("the daemon answers");
+        match RemoteActionFrame::decode(line.trim_end().as_bytes())
+            .expect("the answer is a frame")
+            .message
+        {
+            RemoteActionMessage::Receipt(receipt) => receipt.status,
+            other => panic!("a call is answered with a receipt, not {other:?}"),
+        }
+    };
+
+    for (provider, resource, action, argument) in [
+        (
+            "tilo.wifi",
+            "wifi",
+            "lookup",
+            serde_json::json!({"ssid": "Home", "security": "wpa3"}),
+        ),
+        (
+            "so.tilo.vault",
+            "vault.item",
+            "keep",
+            serde_json::json!({"issuer": "made-up-service", "secret": "JBSWY3DPEHPK3PXP"}),
+        ),
+        (
+            tilo_actions::remote::settings_resources::PROVIDER,
+            "settings.appearance",
+            "set",
+            serde_json::json!({"edit": {"field": "theme", "value": "dark"}}),
+        ),
+    ] {
+        let answered = ask(provider, resource, action, &argument);
+        assert!(
+            matches!(
+                answered,
+                ReceiptStatus::Rejected {
+                    error: tilo_actions::remote::ActionCallError::UnknownAction,
+                    ..
+                }
+            ),
+            "a program's agent line reaches {provider} as the person: {answered:?}"
+        );
+    }
+    running.stop().unwrap();
+}
+
 /// A process the daemon started is the app it runs, with that app's grants, and any other
 /// process of the same account is no app: its pid names no launch record, so it reaches only
 /// what a plain connection of the account reaches.

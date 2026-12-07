@@ -230,17 +230,18 @@ impl Frames {
         frames
     }
 
-    /// The person's workspaces and account, as a program of this device reaches them
+    /// The person's workspaces and account, as `program`, a program of this device, reaches them
     /// ([`Daemon::program_tree`]): acting as the person, but never as a plain connection's own
-    /// act, so what a workspace asks of them is put to them. An agent's connection answers action
-    /// frames this way.
-    pub(crate) fn of_a_persons_program(daemon: &Arc<Daemon>) -> Self {
+    /// act, so what a workspace asks of them is put to them, and what this device keeps for the
+    /// person alone is missing to it. An agent's connection answers action frames this way.
+    pub(crate) fn of_a_persons_program(daemon: &Arc<Daemon>, program: &str) -> Self {
         let daemon = Arc::downgrade(daemon);
+        let program = program.to_owned();
         Self::new(move |workspace| {
             let daemon = daemon
                 .upgrade()
                 .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-            daemon.program_tree(workspace)
+            daemon.program_tree(workspace, &program)
         })
     }
 

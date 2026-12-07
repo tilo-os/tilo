@@ -2241,7 +2241,7 @@ fn terminal_records_require_the_persons_own_connection() {
             .flatten()
     };
     for other in [
-        daemon.program_tree_in(&workspace).unwrap(),
+        daemon.program_tree_in(&workspace, "a-program").unwrap(),
         daemon.tenant_tree_in(Some(&workspace)).unwrap(),
     ] {
         let answer = read(other);
@@ -2398,7 +2398,9 @@ fn a_migrations_calls_are_its_agents_under_a_key_its_person_certified() {
         "a grant to the migration's agent in this workspace alone"
     );
 
-    let (tree, _) = daemon.program_tree_in(&workspace).unwrap();
+    let (tree, _) = daemon
+        .program_tree_in(&workspace, super::super::migrate::AGENT)
+        .unwrap();
     let claimed = Caller::local_person(hex::encode(device.user_public_key))
         .in_workspace(&workspace)
         .in_new_execution();
@@ -7684,4 +7686,367 @@ fn an_agents_action_frames_call_for_the_recovery_words_waits() {
         "the ask is for the recovery words: {}",
         asked.action
     );
+}
+
+/// A provider the person's shell serves on the device, as its settings are: it lists the action
+/// a call names, as a shell's settings provider lists the setting that call names, and the
+/// daemon's dispatch answers every call it sends with a completed receipt, which is all these
+/// tests read of it.
+struct ServedAnswer;
+
+impl tilo_actions::remote::ActionProvider for ServedAnswer {
+    fn query(
+        &self,
+        _: &Caller,
+        query: tilo_actions::remote::CatalogueQuery,
+    ) -> tilo_actions::remote::Pending<Result<tilo_actions::remote::CataloguePage, ActionCallError>>
+    {
+        use tilo_actions::remote::{CataloguePage, CatalogueResource, CatalogueRow};
+        use tilo_actions::{
+            ActionDescriptor, ActionState, ExecutionLocus, InputSpec, OperationKind,
+        };
+        let Some(address) = query.target else {
+            return tilo_actions::remote::Pending::ready(Ok(CataloguePage::default()));
+        };
+        let action = ActionDescriptor {
+            did: None,
+            state: ActionState::default(),
+            semantic_identity: None,
+            resource_kind: address.resource.clone(),
+            resource_label: address.resource.clone(),
+            action_label: address.action.clone(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: ExecutionLocus::ClientLocal,
+            kind: OperationKind::Effect,
+            params: Vec::new(),
+            contract: tilo_actions::ActionContract::default(),
+            input: InputSpec::None,
+            view: None,
+            address: address.clone(),
+        };
+        let row = CatalogueRow {
+            provider: tilo_actions::remote::settings_resources::PROVIDER.to_owned(),
+            app_id: tilo_actions::remote::settings_resources::APP.to_owned(),
+            resource: CatalogueResource {
+                id: address.resource.clone(),
+                kind: address.resource.clone(),
+                label: address.resource,
+                presentation: None,
+            },
+            action: Some(action),
+            ..CatalogueRow::default()
+        };
+        tilo_actions::remote::Pending::ready(Ok(CataloguePage {
+            rows: vec![row],
+            ..CataloguePage::default()
+        }))
+    }
+
+    fn invoke(
+        &self,
+        _: &Caller,
+        request: InvokeRequest,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Ok(tilo_actions::remote::InvocationReceipt {
+            invocation: request.invocation,
+            status: tilo_actions::remote::ReceiptStatus::Completed {
+                output: tilo_actions::ActionOutput::default(),
+            },
+        }))
+    }
+
+    fn observe(
+        &self,
+        _: &Caller,
+        _: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        None
+    }
+
+    fn cancel(
+        &self,
+        _: &Caller,
+        _: &tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<Result<(), ActionCallError>> {
+        tilo_actions::remote::Pending::ready(Ok(()))
+    }
+}
+
+/// The image the programs of [`ThePersonsAndPrograms`] run: the path the kernel names and the
+/// SHA-256 the daemon reads there, as a dial that takes a connection always carries, so what the
+/// person's grants name that program decide its calls.
+const PROGRAM_IMAGE: (&str, [u8; 32]) = ("/usr/bin/sleep", [7; 32]);
+
+/// A daemon serving one person, with the calls three callers of it make: the person on their
+/// own connection, a program that dialled its socket, and a program the shell of a seat handed
+/// over there.
+struct ThePersonsAndPrograms {
+    daemon: Arc<Daemon>,
+    own: (tilo_api::session::Provider, Caller),
+    bare: (tilo_api::session::Provider, Caller),
+    handed: (tilo_api::session::Provider, Caller),
+}
+
+impl ThePersonsAndPrograms {
+    fn start(test: &str) -> Option<Self> {
+        let root = isolated_root(test)?;
+        let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+        let workspace = daemon.workspace.clone();
+        let own = daemon.connection_tree_in(Some(&workspace)).unwrap();
+        let image = (PROGRAM_IMAGE.0.to_owned(), PROGRAM_IMAGE.1);
+        let bare = daemon
+            .program_tree_from(Some(&workspace), "probe", Some(&image))
+            .unwrap();
+        let handed = daemon
+            .enter_handed_program(&workspace, (7, "probe"), Some(&image))
+            .unwrap();
+        let handed = (
+            handed.provider,
+            handed.caller.expect("a handed program acts as a caller"),
+        );
+        Some(Self {
+            daemon,
+            own,
+            bare,
+            handed,
+        })
+    }
+
+    /// What each caller is answered for `request`: the person's own call, and each program's.
+    fn answers(
+        &self,
+        request: &InvokeRequest,
+    ) -> (
+        Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+        Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+        Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+    ) {
+        let answer = |(provider, caller): &(tilo_api::session::Provider, Caller)| {
+            let request = InvokeRequest {
+                invocation: tilo_actions::InvocationId::new(),
+                ..request.clone()
+            };
+            provider
+                .invoke(caller, request)
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten()
+                .expect("the daemon answers")
+        };
+        (answer(&self.own), answer(&self.bare), answer(&self.handed))
+    }
+}
+
+fn a_call(
+    provider: &str,
+    resource: &str,
+    action: &str,
+    arguments: serde_json::Value,
+) -> InvokeRequest {
+    let argument = match arguments {
+        serde_json::Value::Object(arguments) => InvokeArgument::Json(arguments),
+        _ => InvokeArgument::None,
+    };
+    InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: provider.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, action),
+        },
+        argument,
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
+/// A program is not the person: the passphrase this device's person shares between their
+/// computers is theirs, and a program gets neither it nor a word about it, as it gets nothing of
+/// an action nothing answers. Their own session gets its answer.
+#[test]
+fn a_program_gets_no_wifi_passphrase_this_device_keeps_for_its_person() {
+    use tilo_actions::remote::ReceiptStatus;
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_wifi_passphrase_this_device_keeps_for_its_person",
+    ) else {
+        return;
+    };
+    let request = a_call(
+        "tilo.wifi",
+        "wifi",
+        "lookup",
+        json!({"ssid": "Home", "security": "wpa3"}),
+    );
+    let (own, bare, handed) = calls.answers(&request);
+    let own = own.expect("the person's own call is answered");
+    let ReceiptStatus::Completed { output } = own.status else {
+        panic!("the person's own call is answered as it is asked: {own:?}");
+    };
+    assert_eq!(
+        output.value.unwrap_or_default()["password"],
+        serde_json::Value::Null,
+        "this device shared no passphrase of Home yet, and tells its person so"
+    );
+    for (who, answered) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if Wi-Fi's passphrase is nothing this device serves"
+        );
+    }
+}
+
+/// A program is not the person: the vault's own actions a tilolang app calls by address — keeping
+/// and forgetting a code generator's seed — are missing to a program, as a seed nothing here
+/// answers is. The person's own call reaches them.
+#[test]
+fn a_program_gets_no_vault_seed_this_device_keeps_for_its_person() {
+    use tilo_actions::remote::ReceiptStatus;
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_vault_seed_this_device_keeps_for_its_person",
+    ) else {
+        return;
+    };
+    // The vault's own actions are served where the vault is, once the person's agents run, as
+    // this device's daemon serves them: registered here as the daemon registers them.
+    let _ = tilo_rt::app().block_on(async {
+        tilo_app_host::vault_actions::register(calls.daemon.workspaces());
+    });
+    let request = a_call(
+        "so.tilo.vault",
+        "vault.item",
+        "keep",
+        json!({"issuer": "made-up-service", "secret": "JBSWY3DPEHPK3PXP"}),
+    );
+    let (own, bare, handed) = calls.answers(&request);
+    assert!(
+        matches!(
+            own,
+            Ok(tilo_actions::remote::InvocationReceipt {
+                status: ReceiptStatus::Accepted | ReceiptStatus::Completed { .. },
+                ..
+            })
+        ),
+        "the person's own call reaches the vault: {own:?}"
+    );
+    for (who, answered) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if the vault's actions are nothing this device serves"
+        );
+    }
+}
+
+/// A program is not the person: the settings the person's shell serves on this device are missing
+/// to a program, as a setting nothing here serves is. The person's own session gets its answer.
+#[test]
+fn a_program_gets_no_setting_the_persons_shell_serves_on_this_device() {
+    use tilo_actions::remote::{ReceiptStatus, settings_resources};
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_setting_the_persons_shell_serves_on_this_device",
+    ) else {
+        return;
+    };
+    // What a shell serves on this device under the person's settings provider, as `Served`
+    // registers its link's provider: the dispatch answers every call it sends.
+    calls
+        .daemon
+        .workspaces()
+        .providers()
+        .serve(
+            settings_resources::PROVIDER,
+            settings_resources::APP,
+            tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+            Arc::new(ServedAnswer),
+        )
+        .expect("the person's settings provider is free on a fresh daemon");
+    let request = a_call(
+        settings_resources::PROVIDER,
+        "settings.appearance",
+        "set",
+        json!({"edit": {"field": "theme", "value": "dark"}}),
+    );
+    let (own, bare, handed) = calls.answers(&request);
+    assert!(
+        matches!(
+            own,
+            Ok(tilo_actions::remote::InvocationReceipt {
+                status: ReceiptStatus::Completed { .. },
+                ..
+            })
+        ),
+        "the person's own session reaches the settings their shell serves: {own:?}"
+    );
+    for (who, answered) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if the setting is nothing this device serves"
+        );
+    }
+}
+
+/// A program that may not invoke an action is not listed it either: what this device keeps for
+/// the person alone is missing to a program's catalogue, as it is missing to its calls, so a
+/// denied action reads as one nothing here serves. The person's own catalogue lists it.
+#[test]
+fn a_program_is_not_listed_what_this_device_keeps_for_its_person_alone() {
+    use tilo_actions::remote::{ActionProvider as _, CatalogueQuery};
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_is_not_listed_what_this_device_keeps_for_its_person_alone",
+    ) else {
+        return;
+    };
+    let listed = |(provider, caller): &(tilo_api::session::Provider, Caller)| {
+        provider
+            .query(
+                caller,
+                CatalogueQuery {
+                    provider: Some(super::super::wifi::PROVIDER.to_owned()),
+                    ..CatalogueQuery::default()
+                },
+            )
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the daemon answers")
+            .expect("the catalogue is listed")
+    };
+    let own = listed(&calls.own);
+    assert!(
+        !own.rows.is_empty(),
+        "the person's own catalogue lists what their device answers: {own:?}"
+    );
+    for (who, page) in [
+        ("a program that dialled", listed(&calls.bare)),
+        ("a seat's handed program", listed(&calls.handed)),
+    ] {
+        assert!(
+            page.rows.is_empty() && page.providers.is_empty(),
+            "{who} is listed what it may not invoke: {page:?}"
+        );
+    }
 }

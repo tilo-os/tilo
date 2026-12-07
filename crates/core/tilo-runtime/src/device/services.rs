@@ -2105,24 +2105,26 @@ impl Daemon {
         self.tree_in(workspace, caller)
     }
 
-    /// The tree `workspace` reaches for a program of this device that acts as its person without
-    /// being a connection of theirs (an agent's action frames), and the caller it is there. Such
-    /// a program is no connection's own answer to what a workspace asks of the person: its calls
-    /// ask, as any program's do. The frames have no process of their own for the kernel to name,
-    /// so the daemon names them ([`Caller::from_program`]).
+    /// The tree `workspace` reaches for `program`, a program of this device that acts as its
+    /// person without being a connection of theirs (an agent's action frames), and the caller it
+    /// is there. Such a program is no connection's own answer to what a workspace asks of the
+    /// person: its calls ask, as any program's do. The frames have no process of their own for the
+    /// kernel to name, so the daemon names them ([`Caller::from_program`]).
     ///
     /// # Errors
     /// The workspace cannot be admitted to now.
     pub(crate) fn program_tree_in(
         self: &Arc<Self>,
         workspace: &str,
+        program: &str,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
         let person = self
             .workspaces
             .known_person(workspace)
             .map_or_else(|| self.actor.clone(), hex::encode);
-        let caller = Caller::local_person(person.as_str()).from_program("agent-frames");
-        let caller = caller.in_workspace(workspace);
+        let caller = Caller::local_person(person.as_str())
+            .from_program(program)
+            .in_workspace(workspace);
         self.tree_in(workspace, caller)
     }
 
@@ -2320,19 +2322,19 @@ impl Daemon {
         }
     }
 
-    /// The tree a program of this device reaches in `workspace` (none: the person's own list),
-    /// acting as the person but never as a plain connection's own act
-    /// ([`Self::program_tree_in`]).
+    /// The tree `program` reaches in `workspace` (none: the person's own list), acting as the
+    /// person but never as a plain connection's own act ([`Self::program_tree_in`]).
     ///
     /// # Errors
     /// The workspace cannot be admitted to now, or the account's list cannot be answered.
     pub(crate) fn program_tree(
         self: &Arc<Self>,
         workspace: Option<&str>,
+        program: &str,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
         match workspace {
-            Some(workspace) => self.program_tree_in(workspace),
-            None => self.account_tree_for(Caller::local_person(&self.actor)),
+            Some(workspace) => self.program_tree_in(workspace, program),
+            None => self.account_tree_for(Caller::local_person(&self.actor).from_program(program)),
         }
     }
 
@@ -8969,6 +8971,17 @@ impl RuntimeActionProvider {
     }
 }
 
+/// Whether `registered` is what this device keeps for its person alone: a provider that answers
+/// no workspace, reaches this device only, and is no answer their own shell replaces — the work
+/// only their session does, or a provider their other devices ask. A program reaches none of it.
+fn kept_for_the_person_alone(
+    registered: &tilo_workspace_service::workspaces::providers::Registered,
+) -> bool {
+    registered.in_workspace.is_none()
+        && registered.reach == tilo_workspace_service::workspaces::providers::Reach::ThisDevice
+        && !registered.replaceable
+}
+
 fn on_this_device(caller: &Caller) -> Caller {
     // The person on a connection the kernel says is their own account, on this device's own
     // daemon, is this device's as their shell is: offered and answered what reaches this device
@@ -8986,8 +8999,9 @@ fn on_this_device(caller: &Caller) -> Caller {
 }
 
 /// Whether `caller` is the plain person and nobody else: no agent acting or named, no app acting
-/// as them or launched by them, no turn or agent session, no key of theirs, and no device certificate of their own. What a call on the link
-/// this device made for their shell is, as a call on their own daemon's connection is.
+/// as them or launched by them, no turn or agent session, no key of theirs, no device certificate
+/// of their own, and no program's call. What a call on the link this device made for their shell
+/// is, as a call on their own daemon's connection is.
 fn the_plain_person(caller: &Caller) -> bool {
     let acting = caller.acting();
     caller.device_public_key().is_none()
@@ -9003,6 +9017,7 @@ fn the_plain_person(caller: &Caller) -> bool {
         && caller.agent_called().is_none()
         && caller.launched_app().is_none()
         && caller.key().is_none()
+        && caller.handed_program().is_none()
 }
 
 /// One answer for either of two waits: resolves when the first of them does, with what it
@@ -9275,17 +9290,39 @@ impl ActionProvider for RuntimeActionProvider {
             let app = app.filter(|app| tilo_actions::remote::names_app(app));
             voice.say(tilo_ui_base::step::lines::looking(app));
         }
-        if !self.seat_kept_from(caller) {
-            return self.listing(caller, query);
-        }
-        if query.provider.as_deref().is_some_and(is_seat_provider) {
+        let answer = if !self.seat_kept_from(caller) {
+            self.listing(caller, query)
+        } else if query.provider.as_deref().is_some_and(is_seat_provider) {
             return Pending::ready(Err(seat_refused()));
+        } else {
+            self.listing(caller, query).map(|page| {
+                page.map(|mut page| {
+                    page.rows.retain(|row| !is_seat_provider(&row.provider));
+                    page.providers
+                        .retain(|provider| !is_seat_provider(&provider.provider));
+                    page
+                })
+            })
+        };
+        // A program is not the person: what this device keeps for them alone is not listed to
+        // it, as its call of one is not answered, so a denial reads as an action nothing here
+        // serves.
+        if caller.handed_program().is_none() {
+            return answer;
         }
-        self.listing(caller, query).map(|page| {
+        let providers = self.workspaces.copies().providers();
+        answer.map(move |page| {
             page.map(|mut page| {
-                page.rows.retain(|row| !is_seat_provider(&row.provider));
-                page.providers
-                    .retain(|provider| !is_seat_provider(&provider.provider));
+                page.rows.retain(|row| {
+                    !providers
+                        .get(&row.provider)
+                        .is_some_and(|registered| kept_for_the_person_alone(&registered))
+                });
+                page.providers.retain(|provider| {
+                    !providers
+                        .get(&provider.provider)
+                        .is_some_and(|registered| kept_for_the_person_alone(&registered))
+                });
                 page
             })
         })
@@ -9369,25 +9406,38 @@ impl ActionProvider for RuntimeActionProvider {
         let person = hex::encode(self.workspaces.device_cert().user_public_key);
         let the_persons_own = caller.is_own_connection()
             || (the_plain_person(caller) && caller.acting().person_id() == Some(person.as_str()));
-        if the_persons_own
-            && !caller.is_system()
-            // Their answer to an asked record is the record's own action, which this device's
-            // asked dispatch answers below: never one of the providers it serves.
-            && !tilo_actions::remote::asked::is_resolve(&request.target)
-            // What the workspace's host keeps for the person — their log of what they were
-            // told, their vault, accounts and models — is the host's to answer, wherever the
-            // workspace is kept: a device asks it there ([`Self::admitted_session`]), never
-            // from a copy of its own.
-            && !tilo_action_services::kept_by_workspace_host(&request.target.provider)
-            // The workspace's own tree is no action of this computer's: it is decided by the
-            // workspace's grants for the device, which this person's own call carries below
-            // ([`Self::admitted_session`]) as one of their devices'.
-            && !self.asks_workspace_tree(&request.target)
-            && let Some(registered) = self.workspaces.copies().providers().answering(
+        // What this device answers on its own, and no other path below: never the system's own
+        // calls, an asked record's answer, what the workspace's host keeps for the person
+        // (their log of what they were told, their vault, accounts and models, which a device
+        // asks the host for in [`Self::admitted_session`] rather than from a copy of its own),
+        // nor the workspace's own tree, which the workspace's grants for the device decide
+        // ([`Self::admitted_session`]) as one of its devices' calls.
+        let answered_here = if (!the_persons_own && caller.handed_program().is_none())
+            || caller.is_system()
+            || tilo_actions::remote::asked::is_resolve(&request.target)
+            || tilo_action_services::kept_by_workspace_host(&request.target.provider)
+            || self.asks_workspace_tree(&request.target)
+        {
+            None
+        } else {
+            self.workspaces.copies().providers().answering(
                 &request.target,
                 tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
             )
+        };
+        if answered_here
+            .as_ref()
+            .is_some_and(kept_for_the_person_alone)
+            && !the_persons_own
+            && caller.handed_program().is_some()
         {
+            // A program is not the person, and neither a seat's hand-over nor a dial makes one:
+            // what this device serves the person alone is missing to a program, as an action
+            // nothing answers is. A grant the person gave it is the only way in, and none is
+            // decided for the providers this device keeps for them.
+            return Pending::ready(Err(ActionCallError::UnknownAction));
+        }
+        if the_persons_own && let Some(registered) = answered_here {
             let providers = self.workspaces.copies().providers();
             let described = providers
                 .descriptor(

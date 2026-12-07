@@ -2721,11 +2721,11 @@ pub(crate) fn agents_endpoint(
         media: daemon.media(),
         other_devices: daemon
             .other_devices()
-            .map(|devices| devices.for_endpoint(daemon, ForwardSender::Login(name))),
+            .map(|devices| devices.for_endpoint(daemon, ForwardSender::Login(name.clone()))),
         agents: Some(agents),
         // An agent's connection is its own run, never the person's own act: an action frame it
         // sends acts as its person and what a workspace asks of them is put to them.
-        frames: Frames::of_a_persons_program(daemon),
+        frames: Frames::of_a_persons_program(daemon, &name),
         to_agents: None,
         launch: None,
         connections: Some(Arc::clone(daemon.connections())),
@@ -2749,6 +2749,9 @@ pub(crate) fn serve_agent_program(
     let other_devices = daemon
         .other_devices()
         .map(|devices| devices.for_endpoint(daemon, ForwardSender::Program(program.clone())));
+    // The program is what the kernel says it runs; its action frames are the program's calls,
+    // as an agent's are on its endpoint.
+    let program_name = program.exe.to_string_lossy().into_owned();
     let endpoint = Endpoint {
         session_factory: daemon.program_sessions(seat, program),
         status: status_of(daemon),
@@ -2756,7 +2759,7 @@ pub(crate) fn serve_agent_program(
         media: daemon.media(),
         other_devices,
         agents: None,
-        frames: Frames::of_a_persons_program(daemon),
+        frames: Frames::of_a_persons_program(daemon, &program_name),
         to_agents: None,
         launch: None,
         connections: Some(Arc::clone(daemon.connections())),
