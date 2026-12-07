@@ -414,20 +414,10 @@ impl Kept {
     /// # Errors
     /// The file could not be written.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("{}: {error}", parent.display()))?;
-        }
         let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
-        write_atomic(path, &bytes)
+        tilo_files::native::atomic::write_creating_parent(path, &bytes)
+            .map_err(|error| format!("{}: {error}", path.display()))
     }
-}
-
-/// Write `bytes` at `path` in one rename, so a reader sees the old file or the new.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let staging = path.with_extension("staging");
-    std::fs::write(&staging, bytes).map_err(|error| format!("{}: {error}", staging.display()))?;
-    std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 #[cfg(test)]
