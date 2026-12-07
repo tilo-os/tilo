@@ -94,39 +94,8 @@ fn main() -> std::process::ExitCode {
     settings_store::register_outside();
     // Every face that shows this session's person draws the picture their identity service holds.
     ui::own_photo::lend();
-    // Libraries that parallelise on their own (message groups, text layout,
-    // rendering) build rayon's process-wide pool on first use: build it here,
-    // bounded, before a session thread reaches one.
-    tilo_rt::bound_parallel_pool();
-    // The code editor's device work — its files, its searches, its commands and its language
-    // servers — answered for the one app that asks it (`engine.call`, `engine.start`).
-    code_engine::register();
-    // The speed test's device work: its one run measuring latency, download and upload.
-    // The disk usage analyzer's device work, for the hosts this process runs itself.
-    tilo_disk_usage::register();
-    // The hex editor's device work: the bytes of a file, the edits typed into them and the
-    // numbers they read as.
-    hex_engine::register();
-
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // An app's workspace render service is this binary in its own mode: it opens no display and
-    // starts no session (`tilo-render-service`).
-    if let Some(code) = tilo_render_service::dispatch(&args) {
-        return code;
-    }
-    // The heap by allocation site, for the compositor's memory report: a development build's
-    // (`dev-overrides`), recording only while `TILO_ALLOC_SITES` asks. Before any thread starts,
-    // and after the modes that exit early, so a render service records nothing.
-    #[cfg(all(target_os = "linux", feature = "dev-overrides"))]
-    tilo_session::dev_alloc_sites::install();
     let (ours, command) = split_command(&args);
-    // A flag the session does not read is refused, never skipped: one a caller misplaced (a
-    // launcher's own option passed after its `--`) would otherwise start a session that quietly
-    // ignores what it was asked.
-    if let Err(said) = known_flags(ours) {
-        eprintln!("tilo-session: {said}");
-        return ExitCode::from(2);
-    }
     // `--firstboot` is the host package's wrapper hook, which goes on to the session it was
     // starting.
     let host_desktop = ours.iter().any(|arg| arg == "--host-desktop");
@@ -144,6 +113,54 @@ fn main() -> std::process::ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    }
+    // A session standing in for a shell its service starts hands its environment on, so the
+    // development socket's path leaves this process with the strip below only when the session
+    // stays. Decided here, before the pool, so the strip is one thread's.
+    let handed = !matches!(
+        &launch_link,
+        tilo_session::shell_start::Launch::None | tilo_session::shell_start::Launch::Refused { .. }
+    );
+    let to_the_service = tilo_session::shell_start::asks_the_service(host_desktop, handed);
+    // The development socket's path is for the tools that drive this session, not for the
+    // programs it starts: it is read here once, before the session starts a thread or a program,
+    // and taken out of the environment every program it starts would inherit. The session keeps
+    // the path itself, in `test_control` below.
+    let test_control = if to_the_service {
+        None
+    } else {
+        test_control(ours)
+    };
+    // Libraries that parallelise on their own (message groups, text layout,
+    // rendering) build rayon's process-wide pool on first use: build it here,
+    // bounded, before a session thread reaches one.
+    tilo_rt::bound_parallel_pool();
+    // The code editor's device work — its files, its searches, its commands and its language
+    // servers — answered for the one app that asks it (`engine.call`, `engine.start`).
+    code_engine::register();
+    // The speed test's device work: its one run measuring latency, download and upload.
+    // The disk usage analyzer's device work, for the hosts this process runs itself.
+    tilo_disk_usage::register();
+    // The hex editor's device work: the bytes of a file, the edits typed into them and the
+    // numbers they read as.
+    hex_engine::register();
+
+    // An app's workspace render service is this binary in its own mode: it opens no display and
+    // starts no session (`tilo-render-service`).
+    if let Some(code) = tilo_render_service::dispatch(&args) {
+        return code;
+    }
+    // The heap by allocation site, for the compositor's memory report: a development build's
+    // (`dev-overrides`), recording only while `TILO_ALLOC_SITES` asks. Before any thread starts,
+    // and after the modes that exit early, so a render service records nothing.
+    #[cfg(all(target_os = "linux", feature = "dev-overrides"))]
+    tilo_session::dev_alloc_sites::install();
+    // A flag the session does not read is refused, never skipped: one a caller misplaced (a
+    // launcher's own option passed after its `--`) would otherwise start a session that quietly
+    // ignores what it was asked.
+    if let Err(said) = known_flags(ours) {
+        eprintln!("tilo-session: {said}");
+        return ExitCode::from(2);
     }
     // The desktop's tilolang surfaces run on the machine code the device's daemon compiled for
     // them, read from its cache; a module it did not compile runs on the interpreter. The
@@ -166,14 +183,7 @@ fn main() -> std::process::ExitCode {
     // distribution Tilo was added to, a development session beside the service it started) is
     // started as the person's shell by that service, which hands it the link it is admitted by;
     // this process only stands in for it.
-    if tilo_session::shell_start::asks_the_service(
-        host_desktop,
-        !matches!(
-            &launch_link,
-            tilo_session::shell_start::Launch::None
-                | tilo_session::shell_start::Launch::Refused { .. }
-        ),
-    ) {
+    if to_the_service {
         return tilo_session::shell_start::through_the_service(&args);
     }
     // The shell placing, drawing and answering a window is what a person waits
@@ -213,7 +223,7 @@ fn main() -> std::process::ExitCode {
     // admitted against, and the filesystem daemon joins the person's own as it
     // starts beside the session, before any window of the Files app opened.
     tilo_app_launch::name_installed_surfaces();
-    let Some(line) = command_line(ours) else {
+    let Some(line) = command_line(ours, test_control) else {
         return ExitCode::FAILURE;
     };
     // The sign-in answered this session a founding link, not a shell's: the person it made or
@@ -838,7 +848,7 @@ fn seed_apps(ours: &[String]) -> bool {
 
 /// The command line `ours` parsed, or `None` when it names a backend there is not.
 #[cfg(target_os = "linux")]
-fn command_line(ours: &[String]) -> Option<CommandLine> {
+fn command_line(ours: &[String], test_control: Option<std::path::PathBuf>) -> Option<CommandLine> {
     let output = parse_output(ours)?;
     Some(CommandLine {
         backend: output.backend,
@@ -848,7 +858,7 @@ fn command_line(ours: &[String]) -> Option<CommandLine> {
         outputs: output.outputs,
         reach: reach(ours, output.backend),
         agent_key: value(ours, "--agent-key").map(std::path::PathBuf::from),
-        test_control: test_control(ours),
+        test_control,
         admin_control: admin_control(ours, output.backend),
         seed_apps: seed_apps(ours),
     })

@@ -1054,6 +1054,11 @@ impl Surfaces {
         // as the app the session started.
         let display = own_display(compositor, surface);
         let mut command = Command::new(&surface.program);
+        // A session embedded in another process starts its apps from that process, whose
+        // environment the session's start never took the development socket's path out of: the
+        // app reads no path to the socket that drives the session. Only tests embed one; no
+        // release build does.
+        command.env_remove(crate::test_control::ENV);
         command
             .envs(surface.environment())
             // The loader pin the launcher gives the apps it starts, for the same GPU.

@@ -71,14 +71,22 @@ pub const HEADLESS_OWNER_CONTROL_SOCKET_FILE: &str = "headless-owner-control.soc
 /// none, whatever was named; the named path, else `$TILO_TEST_CONTROL`'s, else the default
 /// `$XDG_RUNTIME_DIR/tilo-session/test-control.sock` the tools that drive a desktop go to —
 /// what a dev image's login binds with nothing named, so `tilo-device-step` finds it where it looks.
+///
+/// [`ENV`] names the socket for the tools that drive this session, never for the programs it
+/// starts: it is read here once and taken out of this process's own environment with it, so that
+/// no program it starts inherits it and drives the session as the person, injected input included.
 #[must_use]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the variable names the socket for the tools that drive the session; it is read once, before any program of the session starts, and nothing reads the name again"
+)]
 pub fn path(opens: bool, named: Option<&str>) -> Option<PathBuf> {
-    path_in(
-        opens,
-        named,
-        std::env::var_os(ENV),
-        std::env::var_os("XDG_RUNTIME_DIR"),
-    )
+    let env = std::env::var_os(ENV);
+    // SAFETY: main reads this before it builds the parallel pool, so the session still has one
+    // thread and nothing else can be in an environment call beside it. The crate's tests call it
+    // in a process of their own, before the work they then start.
+    unsafe { std::env::remove_var(ENV) };
+    path_in(opens, named, env, std::env::var_os("XDG_RUNTIME_DIR"))
 }
 
 /// [`path`] for the values it reads, so what it decides can be checked without the environment.

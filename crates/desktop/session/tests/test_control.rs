@@ -1411,3 +1411,275 @@ fn the_move_of_the_apps_records_completes_with_the_loop_never_waiting() {
         "the move read the device's answer, not only its waiting"
     );
 }
+
+/// What a program the session starts reads of `TILO_TEST_CONTROL`: nothing, whether the session
+/// was started with it or `tilo-control` hands it the path itself. A program that read it could
+/// drive the session as the person, synthetic input included.
+#[test]
+fn a_program_the_session_runs_is_handed_no_control_path() {
+    let runtime = private_home();
+    let home = tempfile::tempdir().unwrap();
+    let control = runtime.path().join("test-control.sock");
+    let report = runtime.path().join("env");
+    let log = runtime.path().join("session.log");
+    std::fs::create_dir_all(home.path().join("identity")).unwrap();
+    let mut session = std::process::Command::new(tilo_test_env::package_binary!("tilo-session"));
+    session
+        .args([
+            "--backend",
+            "headless",
+            "--no-x11",
+            "--session-bus",
+            "none",
+            "--system-bus",
+            "none",
+            "--",
+            "/bin/sh",
+            "-c",
+        ])
+        .arg(format!(
+            "printf '%s' \"$TILO_TEST_CONTROL\" > {}",
+            report.display()
+        ))
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("TILO_IDENTITY_ROOT", home.path().join("identity"))
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("XDG_DATA_HOME", home.path().join(".local/share"))
+        .env("XDG_STATE_HOME", home.path().join(".local/state"))
+        .env("XDG_CACHE_HOME", home.path().join(".cache"))
+        .env("TILO_TEST_CONTROL", &control)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .env_remove(tilo_machine::DAEMON_PROFILE_VAR)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(
+            std::fs::File::create(&log).unwrap(),
+        ))
+        .process_group(0)
+        .dies_with_the_test();
+    let mut session = session.spawn_locked().expect("tilo-session starts");
+    let deadline = tilo_test_env::hang_deadline();
+    while !report.exists() {
+        let ended = session.try_wait().expect("the session's status");
+        assert!(
+            ended.is_none() && std::time::Instant::now() < deadline,
+            "the program the session started reported nothing: {ended:?}\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // The program ended, so the session it ran under ends as it does with no command left.
+    session.wait().expect("the session ends with its program");
+    let seen = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        seen.is_empty(),
+        "a program the session started is handed the control socket's path: {seen:?}"
+    );
+}
+
+/// An app the session starts itself — a surface app, as its bar and its lock screen are — is
+/// handed no `TILO_TEST_CONTROL` either.
+#[test]
+fn an_app_the_session_starts_is_handed_no_control_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = private_home();
+    let report = root.path().join("env");
+    let program = root.path().join("surface-app");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$TILO_TEST_CONTROL\" > {}\n",
+            report.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut environment = tilo_test_env::ScopedEnv::new();
+    environment.set("TILO_TEST_CONTROL", root.path().join("test-control.sock"));
+    let mut session = crate::common::headless(Options {
+        collab: false,
+        surfaces: vec![tilo_session::surfaces::Surface::new("probe", &program)],
+        ..Options::default()
+    });
+    let deadline = tilo_test_env::hang_deadline();
+    while !report.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the app the session started reported nothing: {:?}",
+            session.surfaces().names()
+        );
+        session.step(Duration::from_millis(1)).expect("a turn");
+    }
+    let seen = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        seen.is_empty(),
+        "an app the session started is handed the control socket's path: {seen:?}"
+    );
+}
+
+/// The commands the code editor's run job starts are what the person or their project chose, a
+/// build script from a cloned repository among them: they see no `TILO_TEST_CONTROL`, the path of
+/// the socket that drives the session as the person.
+#[test]
+fn a_command_the_code_editor_runs_is_handed_no_control_path() {
+    use std::sync::{Arc, Condvar, Mutex};
+
+    let root = private_home();
+    let report = root.path().join("env");
+    let mut environment = tilo_test_env::ScopedEnv::new();
+    environment.set("TILO_TEST_CONTROL", root.path().join("test-control.sock"));
+    // The session's own start: the path of its development socket is read for the session
+    // itself, and the name is taken out of the environment each program it runs inherits.
+    assert_eq!(
+        tilo_session::test_control::path(tilo_session::test_control::OPENED_BY_THIS_BUILD, None,),
+        Some(root.path().join("test-control.sock"))
+    );
+    code_engine::register();
+    let ended = Arc::new((Mutex::new(false), Condvar::new()));
+    let moved = {
+        let ended = Arc::clone(&ended);
+        tilolang_engine::JobSink::new(move |state, _detail| {
+            if state.ended() {
+                *ended.0.lock().unwrap() = true;
+                ended.1.notify_all();
+            }
+        })
+    };
+    let ask = json!({
+        "command": format!("printf '%s' \"$TILO_TEST_CONTROL\" > {}", report.display()),
+        "cwd": root.path(),
+    });
+    tilolang_engine::begin(
+        code_engine::APP,
+        "control-path-run",
+        "run",
+        &ask.to_string(),
+        moved,
+    )
+    .expect("the code editor's run job starts");
+    let deadline = tilo_test_env::hang_deadline();
+    let (finished, woken) = &*ended;
+    let mut finished = finished.lock().unwrap();
+    while !*finished {
+        let (guard, waited) = woken
+            .wait_timeout(finished, Duration::from_millis(25))
+            .unwrap();
+        finished = guard;
+        assert!(
+            !waited.timed_out() || std::time::Instant::now() < deadline,
+            "the code editor's command did not end"
+        );
+    }
+    drop(finished);
+    let seen = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        seen.is_empty(),
+        "a command the code editor ran is handed the control socket's path: {seen:?}"
+    );
+}
+
+/// A render service draws other workspaces' content on the session's behalf, and sees no
+/// `TILO_TEST_CONTROL` either. It confines itself and runs no program of its own that could
+/// report, so what it inherited is read from `/proc`, as a program of the same user reads it.
+#[test]
+fn a_render_service_the_session_starts_is_handed_no_control_path() {
+    let runtime = private_home();
+    let home = tempfile::tempdir().unwrap();
+    let control = runtime.path().join("test-control.sock");
+    let log = runtime.path().join("session.log");
+    std::fs::create_dir_all(home.path().join("identity")).unwrap();
+    let mut session = std::process::Command::new(tilo_test_env::package_binary!("tilo-session"));
+    session
+        .args([
+            "--backend",
+            "headless",
+            "--no-x11",
+            "--session-bus",
+            "none",
+            "--system-bus",
+            "none",
+        ])
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("TILO_IDENTITY_ROOT", home.path().join("identity"))
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("XDG_DATA_HOME", home.path().join(".local/share"))
+        .env("XDG_STATE_HOME", home.path().join(".local/state"))
+        .env("XDG_CACHE_HOME", home.path().join(".cache"))
+        .env("TILO_TEST_CONTROL", &control)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .env_remove(tilo_machine::DAEMON_PROFILE_VAR)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(
+            std::fs::File::create(&log).unwrap(),
+        ))
+        .process_group(0)
+        .dies_with_the_test();
+    let mut session = session.spawn_locked().expect("tilo-session starts");
+    let deadline = tilo_test_env::hang_deadline();
+    let (service, environ) = loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the session started no render service\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        if let Some(service) = render_service_of(runtime.path()) {
+            break service;
+        }
+        assert!(
+            session.try_wait().expect("the session's status").is_none(),
+            "the session ended before it started a render service\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let held = environ
+        .split(|byte| *byte == 0)
+        .find(|entry| entry.starts_with(b"TILO_TEST_CONTROL="))
+        .map(|entry| String::from_utf8_lossy(entry).into_owned());
+    assert_eq!(
+        held, None,
+        "the render service {service} the session started is handed the control socket's path"
+    );
+}
+
+/// The session's render service running under `runtime`, with the environment it was started
+/// with: the service confines itself and starts no program of its own, so what it inherited is
+/// read from `/proc`, as a program of the same user reads it. The runtime directory names the
+/// session it belongs to, which the service keeps in its environment even after the thread that
+/// started it ends.
+fn render_service_of(runtime: &Path) -> Option<(u32, Vec<u8>)> {
+    let ours = format!("XDG_RUNTIME_DIR={}", runtime.display());
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+            continue;
+        };
+        let render_service = cmdline
+            .split(|byte| *byte == 0)
+            .any(|arg| arg == b"__render-service");
+        if !render_service {
+            continue;
+        }
+        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
+            continue;
+        };
+        if environ
+            .split(|byte| *byte == 0)
+            .any(|entry| entry == ours.as_bytes())
+        {
+            return Some((pid, environ));
+        }
+    }
+    None
+}
