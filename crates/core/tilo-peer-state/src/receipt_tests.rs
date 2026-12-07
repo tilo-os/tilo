@@ -2021,6 +2021,13 @@ fn write_a_notice(doc: &mut AutoCommit) {
 fn delete_the_notices(doc: &mut AutoCommit) {
     doc.delete(ROOT, "notices").unwrap();
 }
+
+/// Writes the record's own unit, as a direct edit of a field that is not kept apart does.
+fn write_the_record(doc: &mut AutoCommit) {
+    // A field of the record unit the devices' surface offers an edit of.
+    doc.put_object(ROOT, "wifi", ObjType::Map).unwrap();
+}
+
 /// Replaces the notices container with an empty one, taking every notice in it.
 fn empty_the_notices(doc: &mut AutoCommit) {
     doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
@@ -2274,6 +2281,73 @@ fn a_whole_record_edit_of_a_notice_from_a_peer_is_refused() {
     assert!(refused.contains("field edit at (document)"), "{refused}");
     assert_eq!(value(&peer), "\"seed\"", "never applied");
 }
+
+/// A sealed whole-record edit of a notice, which a peer cannot open and decides by its claim,
+/// is refused: a receiver that did not read the change cannot tell which units it wrote, so it
+/// is judged as writing every unit the record offers, the read-only notices among them, and no
+/// claim leaves them out of that.
+#[test]
+fn a_sealed_whole_record_edit_of_a_notice_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, write_a_notice);
+    let write = sealed(write, &key, &[Vec::new()]);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// The same whole-record edit at a receiver that keeps no copy of the record: an empty stand-in
+/// says nothing of the units the change wrote, so it is judged as writing every unit the record
+/// offers and refused, where the record it writes holds a read-only unit.
+#[test]
+fn a_whole_record_edit_of_a_notice_is_refused_without_the_record() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let NeighbourMsg::AppDocument { envelope, .. } =
+        whole_write(&peer, (&key, &guest), 1, write_a_notice)
+    else {
+        panic!("a document write")
+    };
+    let document = WrittenDocument {
+        workspace: WORKSPACE,
+        app: APP,
+        document: RECORD,
+    };
+    let allows = |_: Option<&tilo_member_types::Acting>,
+                  _: &tilo_action_policy::TreePath,
+                  _: ActionKind| true;
+    let refused = collab_admission::decide_op(
+        &envelope,
+        &document,
+        Some(KIND),
+        Some(AutoCommit::new()),
+        &Surfaces::from_source(Arc::new(DevicesKind)),
+        &allows,
+    )
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("field edit at (document)"),
+        "{refused}"
+    );
+}
+
+/// A whole-record edit that writes the record unit alone is admitted though the record holds a
+/// read-only unit: this receiver read the change, so the units it wrote are known, and none of
+/// them is a unit that only its verbs write.
+#[test]
+fn a_whole_record_edit_of_the_devices_record_alone_is_admitted() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, write_the_record);
+    receive(&mut peer, &guest, write).expect("the record unit offers edits");
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    assert!(
+        doc.get(ROOT, "wifi").unwrap().is_some(),
+        "the write took effect"
+    );
+}
+
 /// A sealed store-stamped write of a notice, which a peer cannot open and decides by its claim,
 /// is refused when its claim names the notices unit: the direct-edit verb declares the record
 /// unit alone, since the notices are no unit it writes.
@@ -2420,6 +2494,22 @@ fn a_whole_record_edit_of_an_artwork_from_a_peer_is_admitted() {
     receive(&mut peer, &guest, write).expect("the artwork's record unit offers edits");
     rename_held(&peer);
 }
+
+/// A sealed whole-record edit of an artwork, which a peer cannot open, is refused: it cannot
+/// see that only the title was written, and the record unit holds read-only fields (a layer's
+/// order and mask), so it is judged as writing them all. The record keeps what it held.
+#[test]
+fn a_sealed_whole_record_edit_of_an_artwork_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(ArtworkKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, rename_artwork);
+    let write = sealed(write, &key, &[Vec::new()]);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    assert!(doc.get(ROOT, "title").unwrap().is_none(), "never applied");
+}
+
 /// Writes a new title into the record, as a rename of an artwork would.
 fn rename_artwork(doc: &mut AutoCommit) {
     doc.put(ROOT, "title", "Renamed").unwrap();
