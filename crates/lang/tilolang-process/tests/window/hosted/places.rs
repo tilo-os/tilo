@@ -1,7 +1,8 @@
 //! A window's places are offered wherever its actions are: the Calendar's root publishes its
 //! week, month, day, agenda and tasks, all its calendars and each list of its tasks, as actions
-//! labelled in the reader's language. The launcher, the palette and an agent invoke the same one,
-//! and the window goes to the place for the person at it. What a window opens has places too:
+//! labelled in the reader's language. The launcher, the palette and an agent invoke the same one:
+//! the person's own goes to the place, and an agent's is announced, its Show taking the window
+//! there, so the page they look at never moves under them. What a window opens has places too:
 //! one comparison of Diff & Merge opens at its merge, and the Database Client at its structure.
 
 use super::{Session, agent_session, root_id};
@@ -66,6 +67,20 @@ fn open_at(app: &mut Session, invoker: Option<ui::tilo_actions::ActionInvoker>, 
     open_place(app, invoker, &resource, action);
 }
 
+/// Press the Show of the notice that says an agent opened a place.
+fn show(app: &mut Session) {
+    let notice = ui::window_toolbar::notice().expect("the window's bar says what opened");
+    let show = notice
+        .actions
+        .iter()
+        .find(|action| action.name == "Show")
+        .unwrap_or_else(|| panic!("the notice offers to show it: {notice:?}"));
+    ui::window_toolbar::deliver(ui::window_toolbar::ToolbarEvent::Action {
+        id: show.id.clone(),
+    });
+    settle(app);
+}
+
 /// Invoke the place `action` of `resource`, as `invoker` (the person when `None`).
 fn open_place(
     app: &mut Session,
@@ -126,6 +141,7 @@ fn the_calendar_offers_its_places_in_the_readers_words() {
 
 #[test]
 fn a_person_and_an_agent_open_the_window_at_a_place() {
+    let _settled = ui::motion::testing::settled();
     let mut app = Session::new(CALENDAR, "ada");
     settle(&mut app);
     assert_eq!(
@@ -136,15 +152,23 @@ fn a_person_and_an_agent_open_the_window_at_a_place() {
     // The person picks Tasks from the launcher or the palette.
     open_at(&mut app, None, "show-tasks");
     assert_eq!(standing(&app).0, Value::text("tasks"));
-    // An agent acting for her opens the task inbox, by the same action.
+    // An agent acting for her opens the task inbox, by the same action: it is announced.
     let (agent, _) = agent_session();
     open_at(&mut app, Some(agent.clone()), "show-inbox");
+    assert_eq!(
+        standing(&app),
+        (Value::text("tasks"), Value::text("Today")),
+        "the window stays where she is"
+    );
+    show(&mut app);
     assert_eq!(
         standing(&app),
         (Value::text("tasks"), Value::text("Inbox")),
         "the tasks, at the inbox"
     );
     open_at(&mut app, Some(agent), "show-week");
+    assert_eq!(standing(&app).0, Value::text("tasks"));
+    show(&mut app);
     assert_eq!(standing(&app).0, Value::text("week"));
 }
 
@@ -167,6 +191,7 @@ fn comparison_page(app: &Session) -> Value {
 
 #[test]
 fn a_comparison_opens_at_its_merge_from_outside_the_window() {
+    let _settled = ui::motion::testing::settled();
     let mut app = Session::new(DIFFMERGE, "ada");
     settle(&mut app);
     let library = format!("tl:{DIFFMERGE}:{}", root_id(&app, DIFFMERGE));
@@ -196,9 +221,14 @@ fn a_comparison_opens_at_its_merge_from_outside_the_window() {
         app.instance().instance().detail_tree().is_none(),
         "loading it from outside leaves the window on its library"
     );
-    // The palette or an agent opens the comparison at its merge: the window opens it there.
+    // An agent opens the comparison at its merge: Show opens it there.
     let (agent, _) = agent_session();
     open_place(&mut app, Some(agent), &comparison, "show-merging");
+    assert!(
+        app.instance().instance().detail_tree().is_none(),
+        "announced"
+    );
+    show(&mut app);
     assert_eq!(comparison_page(&app), Value::Int(1), "at the merge");
     // While it shows, it goes to another of its pages, and back.
     open_place(&mut app, None, &comparison, "show-folders");
@@ -226,6 +256,7 @@ fn database_view(app: &Session) -> String {
 
 #[test]
 fn the_database_client_opens_at_any_of_its_views() {
+    let _settled = ui::motion::testing::settled();
     let mut app = Session::new(DATABASE, "ada");
     settle(&mut app);
     let database = format!("tl:{DATABASE}:{}", root_id(&app, DATABASE));
@@ -242,6 +273,8 @@ fn the_database_client_opens_at_any_of_its_views() {
     assert_eq!(database_view(&app), "wfq2ds6s", "at the structure");
     let (agent, _) = agent_session();
     open_place(&mut app, Some(agent), &database, "show-query");
+    assert_eq!(database_view(&app), "wfq2ds6s", "announced");
+    show(&mut app);
     assert_eq!(database_view(&app), "mj57ytfw", "at the query editor");
 }
 

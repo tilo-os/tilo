@@ -2846,19 +2846,11 @@ impl Hosted {
             (&wake, &scope),
             &connection,
         );
-        let presence = Presence::new(&spec.app, &spec.person);
         let (opening, page_epoch) = Self::page_opening(&spec, &bundle, &mut instance, &connection);
-        let calls = Calls::new(&spec.person);
-        let invocations = Invocations::new(&spec.workspace);
         // The shell, shown where no session runs it (a web page of the workspace's desktop),
         // reads its layout, apps and windows from the device's dispatch.
         let shell = (spec.app == crate::shell_page::SHELL_APP && spec.shows == Shows::View)
             .then(|| ShellPage::new(&spec.workspace, &spec.person, &mut instance));
-        // The apps this one may call, each by its package: what a call of another app's action
-        // is built from.
-        let callees = Rc::new(callees_of(&bundle, &spec.workspace, &spec.provided));
-        let waiting_calls: Rc<RefCell<BTreeMap<String, Invocation>>> = Rc::default();
-        let children: Rc<RefCell<BTreeMap<String, Child>>> = Rc::new(RefCell::new(BTreeMap::new()));
         // Each press of the person's at the window is a call of its own, recorded with the
         // dispatch and run here at once.
         let presses: Rc<RefCell<Presses>> = Rc::default();
@@ -2867,6 +2859,10 @@ impl Hosted {
         Self {
             emoji: follow_emoji(&spec, &connection),
             turn_steps: Vec::new(),
+            callees: Rc::new(callees_of(&bundle, &spec.workspace, &spec.provided)),
+            presence: Presence::new(&spec.app, &spec.person),
+            calls: Calls::new(&spec.person),
+            invocations: Invocations::new(&spec.workspace),
             spec,
             bundle,
             instance,
@@ -2886,9 +2882,8 @@ impl Hosted {
             answers: Answers::default(),
             wake,
             used,
-            callees,
-            waiting_calls,
-            children,
+            waiting_calls: Rc::default(),
+            children: Rc::default(),
             presses,
             stopping: RefCell::default(),
             awaited_jobs: RefCell::default(),
@@ -2909,11 +2904,8 @@ impl Hosted {
             shown_asked: Rc::default(),
             content: workspace_content,
             verdicts,
-            presence,
             presence_line: kept.presence.clone(),
-            calls,
             page_prompts: crate::page_prompts::PagePrompts::default(),
-            invocations,
             shell,
             early: Vec::new(),
             moved_records: Vec::new(),
@@ -4371,7 +4363,7 @@ impl Hosted {
                 if shows {
                     self.instance.opens_what_it_made(0, made);
                 } else {
-                    self.instance.opens_aside(made);
+                    self.instance.opens_aside(OpenEffect::Open { anchor: made });
                 }
                 Ok(())
             }
@@ -4933,7 +4925,7 @@ impl Hosted {
         // for that the broker set in the delivery's context; nothing else is trusted.
         let invoker = ActionInvoker::delivered(&actor, context.as_deref());
         let person = match self.invocation_person(&invoker) {
-            Ok(person) => person,
+            Ok(person) => person.map(str::to_owned),
             Err(refused) => {
                 self.answer_invocation(id, failed(invocation, refused));
                 return true;
@@ -4947,25 +4939,19 @@ impl Hosted {
         self.store.serve(Some(invocation.0.to_string()));
         // Each change keeps the call its caller signed, as a change made for a caller must: every
         // device reading the record checks that caller asked for it, and with which key.
-        let signed = context
-            .as_deref()
-            .and_then(|context| context.signed.clone());
+        let signed = context.as_deref().and_then(|c| c.signed.clone());
         self.store.serve_signed(signed.clone());
         let serving = Serving {
             invocation,
-            person: person.map(str::to_owned),
+            person: person.clone(),
             action: address.action.clone(),
         };
         SERVING.with(|slot| *slot.borrow_mut() = Some(serving));
-        let served = Served::Delivered(id, invocation);
-        // The person's approve it came back with, what they typed included: a sign-in its action
-        // answers is filled from it on the way to the window, and nowhere else.
-        let approval = attributed
+        // The person's approve it came back with, and whether their own press on the system's
+        // surfaces made it (as the host that admitted it attested).
+        let (approval, pressed) = attributed
             .as_ref()
-            .and_then(|context| context.approval.clone());
-        // The person's own press on the system's surfaces made it, as the host that admitted it
-        // attested: what its code calls of its own runs as their act.
-        let pressed = attributed.as_ref().is_some_and(|context| context.pressed);
+            .map_or((None, false), |c| (c.approval.clone(), c.pressed));
         // The app's code reads the invoker's role as the device that admitted the call decided it,
         // for this call alone.
         let carried = role.zip(self.instance.host());
@@ -4996,6 +4982,11 @@ impl Hosted {
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
         self.store.serve_signed(None);
+        let caller = WaitingCaller {
+            invoker,
+            local_owner,
+            admitted,
+        };
         let answer = match outcome {
             // A check the project's host approved that the run started is the invocation's
             // work: it stays open until the check ends, and is answered then.
@@ -5012,17 +5003,8 @@ impl Hosted {
             }
             // What it calls answers later: the invocation ends with the run, not now.
             Ok(Ran::Waits { on, run, action }) => {
-                let waits = (
-                    person.map(str::to_owned),
-                    action,
-                    signed,
-                    Some(WaitingCaller {
-                        invoker,
-                        local_owner,
-                        admitted,
-                    }),
-                );
-                self.waiting(on, run, Some(served), waits);
+                let waits = (person, action, signed, Some(caller));
+                self.waiting(on, run, Some(Served::Delivered(id, invocation)), waits);
                 None
             }
             Err(error) => {
@@ -5198,7 +5180,7 @@ impl Hosted {
         match pressed {
             Some((0, primary)) => {
                 if primary {
-                    self.instance.opens_aside(made);
+                    self.instance.opens_aside(OpenEffect::Open { anchor: made });
                 }
             }
             Some((press, primary)) => self.instance.answer_made(primary, [made], Some(press)),
@@ -6364,7 +6346,7 @@ impl Hosted {
         let open = <OpenEffect as tilo_resource::Effect>::from_payload(payload)
             .map_err(|error| Refused::new("action_invalid_arguments", error.to_string()))?;
         if !shows {
-            self.instance.opens_aside(open.anchor().to_owned());
+            self.instance.opens_aside(open);
             return Ok(tilo_actions::ActionOutput::default());
         }
         self.instance.open_requests().borrow_mut().push(open);
@@ -6835,7 +6817,9 @@ impl Hosted {
                 if self.is_primary(&address)
                     && let Some(made) = output.resources.first()
                 {
-                    self.instance.opens_aside(made.clone());
+                    self.instance.opens_aside(OpenEffect::Open {
+                        anchor: made.clone(),
+                    });
                 }
             }
             // The person pressed it at the window.

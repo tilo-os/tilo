@@ -560,7 +560,10 @@ pub struct Instance {
     pressed_shows: Vec<(u64, String)>,
     /// What a call nobody pressed here opened: it opens as no press, and the window says so and
     /// offers to show it, never moving from where the person is ([`Self::opens_aside`]).
-    aside: Vec<String>,
+    aside: Vec<crate::effects::OpenEffect>,
+    /// What the window last said it opened through a view of it (an agent's open at a place):
+    /// the notice's Show takes the window there ([`Self::show_now`]).
+    announced: Option<(tilo_render_protocol::patch::ResourceRef, String)>,
     /// What the window's own view answered for showing this turn (`on show`): an `open` that
     /// answer asks of the same item is the page it names, never another round of showing it.
     answered_shows: Vec<ResourceRef>,
@@ -790,6 +793,7 @@ impl Instance {
             pressed_opens: Vec::new(),
             pressed_shows: Vec::new(),
             aside: Vec::new(),
+            announced: None,
             answered_shows: Vec::new(),
             revealing: None,
             selecting: None,
@@ -1183,11 +1187,11 @@ impl Instance {
         self.pressed_shows.push((press, anchor));
     }
 
-    /// Open `anchor` for a call nobody pressed at this window (an agent's, a script's): what
+    /// Take `open` for a call nobody pressed at this window (an agent's, a script's): what
     /// opening it does runs as no press, and the window says it opened with a Show the person
     /// may press, while what they look at and type in stays where it is.
-    pub fn opens_aside(&mut self, anchor: String) {
-        self.aside.push(anchor);
+    pub fn opens_aside(&mut self, open: crate::effects::OpenEffect) {
+        self.aside.push(open);
     }
 
     /// Open what [`Self::opens_aside`] asked, and say so.
@@ -1196,19 +1200,20 @@ impl Instance {
         let Some(host) = self.host().filter(|_| !aside.is_empty()) else {
             return false;
         };
-        for anchor in aside {
-            let (anchor, _) = crate::search::split_anchor(&anchor);
+        for open in aside {
+            let (anchor, _) = crate::search::split_anchor(open.anchor());
             let anchor = anchor
                 .strip_prefix("tl:")
                 .and_then(|rest| rest.split_once(':'))
                 .map_or(anchor, |(_, id)| id);
-            match host.open_plan(&self.app, anchor, None) {
+            match host.open_plan(&self.app, anchor, open.view()) {
                 Ok(plan) => {
                     let Some(target) = plan.target else {
                         continue;
                     };
                     self.run_opened(&target, 0);
                     self.commit_planned();
+                    self.announced = plan.view.map(|view| (wire::resource(&target), view));
                     self.out.push(ToUi::Opened {
                         words: Words::Phrase {
                             id: "tilolang-opened".to_owned(),
@@ -3189,14 +3194,24 @@ impl Instance {
     /// Show the resource `resource` a component was activated for, in front of the window. The
     /// window numbers no press for it, as it numbers none for a reference it opens.
     fn show_now(&mut self, resource: &tilo_render_protocol::patch::ResourceRef) {
-        if let Some(mut target) = wire::runtime_resource(resource) {
-            if target.ty.is_empty()
-                && let Some(host) = self.host()
-                && let Ok(ty) = tilolang_runtime::Store::type_of(host.store(), &target)
-            {
-                target.ty = ty;
+        let Some(mut target) = wire::runtime_resource(resource) else {
+            return;
+        };
+        if target.ty.is_empty()
+            && let Some(host) = self.host()
+            && let Ok(ty) = tilolang_runtime::Store::type_of(host.store(), &target)
+        {
+            target.ty = ty;
+        }
+        // The Show of an open at a place takes the window to that place.
+        match self.announced.take().filter(|(shown, _)| shown == resource) {
+            Some((_, view)) => {
+                self.open_detail(&target, Some(&view), Some(ui::Front::Input), 0);
+                let asked = self.view_events(0);
+                self.follow_events(asked);
+                self.commit_planned();
             }
-            self.show_in_window(&target, Some(ui::Front::Input), 0);
+            None => self.show_in_window(&target, Some(ui::Front::Input), 0),
         }
     }
 

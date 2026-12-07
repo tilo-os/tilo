@@ -274,7 +274,9 @@ an action on every resource of the type (`show-week` on the Calendar's root, `sh
 each comparison of Diff & Merge), labelled in the reader's language, so the launcher, the
 palette, an agent and a script open the window at the place by the same address. The action is
 the system's `open` of the resource through the place: a window not showing the resource opens
-it on its default view first, then goes to the place. The window answers it by
+it on its default view first, then goes to the place. An open nobody pressed (an agent's, a
+script's) leaves the page the person looks at: the window says what opened, and its Show goes
+there. The window answers it by
 applying the action in its own view state, the person's alone, so opening Tasks moves nobody
 else's window and changes nothing in the workspace. A place is not a view of its own: the
 window keeps its sidebar, bar and history, and the person moves on from the place as from any
