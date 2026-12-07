@@ -70,6 +70,11 @@ mod cases {
         .to_string()
     }
 
+    /// What this device says of a shell it does not hold, as the terminal engine does.
+    fn no_such_shell(shell: &str) -> String {
+        format!("no session `{shell}` is live on this device")
+    }
+
     /// A `cargo test` run with the failing test a session's rows show.
     fn failing_test_run(ended_ms: i64) -> String {
         reported(
@@ -98,8 +103,9 @@ mod cases {
         carries: Rc<RefCell<Option<String>>>,
         /// What the next open answers instead of a shell, when the device's answer is bad.
         answer_open: Rc<RefCell<Option<String>>>,
-        /// The shells this device opened: one it does not hold is unknown to it.
-        live: Rc<RefCell<Vec<String>>>,
+        /// The shells this device opened and where each runs: one it does not hold is unknown
+        /// to it.
+        live: Rc<RefCell<Vec<(String, String)>>>,
         /// What the screen a read reports holds.
         screen: Rc<RefCell<String>>,
         /// The record of each job this device ran, once it ended, by its path.
@@ -141,11 +147,22 @@ mod cases {
         }
     }
 
-    impl EngineHost for Engine {
-        fn call(&self, _app: &str, op: &str, input: &str) -> Result<String, String> {
+    impl Engine {
+        /// Record the ask `op` was asked, with the input the app wrote and, when the device
+        /// admitted who asked, whether that was an agent: the ask carries no such field itself.
+        fn note(&self, op: &str, input: &str, agent: Option<bool>) {
+            let mut asked: Json = serde_json::from_str(input).unwrap_or(Json::Null);
+            if let (Some(agent), Json::Object(fields)) = (agent, &mut asked) {
+                fields.insert("agent".to_owned(), Json::Bool(agent));
+            }
             self.asked
                 .borrow_mut()
-                .push((op.to_owned(), input.to_owned()));
+                .push((op.to_owned(), asked.to_string()));
+        }
+
+        /// What this device answers `op` asked with `input`: its own facts decide, never who
+        /// asked.
+        fn answer(&self, op: &str, input: &str, agent: bool) -> Result<String, String> {
             let asked: Json = serde_json::from_str(input).unwrap_or(Json::Null);
             match op {
                 "open" => {
@@ -157,8 +174,6 @@ mod cases {
                     if let Some(bad) = self.answer_open.borrow_mut().take() {
                         return Ok(bad);
                     }
-                    let shell = format!("shell-{opened}");
-                    self.live.borrow_mut().push(shell.clone());
                     // Where a session runs when it names nowhere of its own: the workspace's
                     // default environment.
                     let target = asked["target"].as_str().unwrap_or_default();
@@ -167,6 +182,10 @@ mod cases {
                     } else {
                         target
                     };
+                    let shell = format!("shell-{opened}");
+                    self.live
+                        .borrow_mut()
+                        .push((shell.clone(), target.to_owned()));
                     Ok(json!({
                         "shell": shell,
                         "shell_name": "ush",
@@ -181,8 +200,8 @@ mod cases {
                 }
                 "inspect" => {
                     let shell = asked["shell"].as_str().unwrap_or_default();
-                    if !self.live.borrow().iter().any(|live| live == shell) {
-                        return Err(format!("no session `{shell}` is live on this device"));
+                    if !self.live.borrow().iter().any(|(live, _)| live == shell) {
+                        return Err(no_such_shell(shell));
                     }
                     Ok(json!({
                         "shell": shell,
@@ -193,6 +212,16 @@ mod cases {
                     .to_string())
                 }
                 "environments" => Ok(r#"{"available":true,"self_hosted":true}"#.to_owned()),
+                // An agent never acts in the device's own shell, and a shell this device does
+                // not hold is answered as no shell at all: the words a missing id gets.
+                "refuses_agent" => {
+                    let shell = asked["shell"].as_str().unwrap_or_default();
+                    match self.live.borrow().iter().find(|(live, _)| live == shell) {
+                        Some((_, target)) if agent && target == "host" => Ok(no_such_shell(shell)),
+                        Some(_) => Ok(String::new()),
+                        None => Ok(no_such_shell(shell)),
+                    }
+                }
                 // The way a tool runs one of its tests: its own command line for that test.
                 "rerun_test" => Ok(json!({
                     "command": format!(
@@ -220,16 +249,8 @@ mod cases {
             }
         }
 
-        fn start(
-            &self,
-            _app: &str,
-            op: &str,
-            input: &str,
-            handlers: &JobHandlers,
-        ) -> Result<String, String> {
-            self.asked
-                .borrow_mut()
-                .push((op.to_owned(), input.to_owned()));
+        /// What this device does for a job `op`, run with `handlers`.
+        fn began(&self, op: &str, handlers: &JobHandlers) -> Result<String, String> {
             match op {
                 "run" => {
                     self.jobs.borrow_mut().push(handlers.clone());
@@ -237,6 +258,48 @@ mod cases {
                 }
                 other => Err(format!("`{other}` is no job this device starts")),
             }
+        }
+    }
+
+    impl EngineHost for Engine {
+        fn call(&self, _app: &str, op: &str, input: &str) -> Result<String, String> {
+            self.note(op, input, None);
+            // A call no admitted caller stands behind is no person's either.
+            self.answer(op, input, true)
+        }
+
+        fn call_as(
+            &self,
+            _app: &str,
+            op: &str,
+            input: &str,
+            caller: tilolang_engine::Caller,
+        ) -> Result<String, String> {
+            self.note(op, input, Some(!caller.is_person()));
+            self.answer(op, input, !caller.is_person())
+        }
+
+        fn start(
+            &self,
+            _app: &str,
+            op: &str,
+            input: &str,
+            handlers: &JobHandlers,
+        ) -> Result<String, String> {
+            self.note(op, input, None);
+            self.began(op, handlers)
+        }
+
+        fn start_as(
+            &self,
+            _app: &str,
+            op: &str,
+            input: &str,
+            handlers: &JobHandlers,
+            caller: tilolang_engine::Caller,
+        ) -> Result<String, String> {
+            self.note(op, input, Some(!caller.is_person()));
+            self.began(op, handlers)
         }
 
         fn job(&self, job: &str) -> Result<Option<Json>, String> {
@@ -353,6 +416,17 @@ mod cases {
                     None,
                 )
                 .unwrap()
+        }
+
+        /// A destructive action `who` asks for, delivered approved as the dispatch's answer to
+        /// the person's yes: what an agent's ask waits for.
+        fn approved_as(&self, who: &Actor, action: &str, given: &[(&str, Value)]) -> InvokeOutcome {
+            let args = self.app.args(&self.rt, action, given);
+            let id = self.app.action(action);
+            let _acting = self.acting(who);
+            self.rt
+                .invoke_approved_through(who, None, (id.as_str(), args), None)
+                .unwrap_or_else(|why| panic!("{action} did not run: {why}"))
         }
 
         /// A window whose session runs in `target`, its shell open there.
@@ -966,13 +1040,89 @@ mod cases {
                 t.refused("run", &[("s", t.s()), ("command", Value::text(refused.as_str()))]);
             }
             assert_eq!(t.engine.count("run"), 0, "{:?}", t.engine.ops());
-            // An agent runs where the workspace runs, never in the device's own shell; the person
-            // at the window runs there.
+            // An agent's run in the device's own shell is refused there, in the words a shell
+            // this device does not run is answered with.
             let host = Term::at("host");
+            let before = host.engine.count("run");
             host.refused_as(&one, "run", &[("s", host.s()), ("command", Value::text("whoami"))]);
-            assert_eq!(host.engine.count("run"), 0);
+            assert_eq!(
+                host.engine.count("run"),
+                before,
+                "an agent's run in the device's own shell is refused before it starts"
+            );
+            // The person at the window runs in the device's own shell, as themselves.
             host.call("run", &[("s", host.s()), ("command", Value::text("whoami"))]);
             assert_eq!(host.engine.asked_of("run")["agent"], false);
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn an_agents_shell_this_process_no_longer_holds_is_opened_anew;
+
+        phase an_agents_run_opens_the_shell_anew;
+        {
+            let t = Term::opened();
+            let one = agent("claude");
+            // The app's process started again: the shell the session records is not one it
+            // holds, and the device answers for it as it answers for no shell at all.
+            t.engine.live.borrow_mut().clear();
+            t.call_as(
+                &one,
+                "run",
+                &[("s", t.s()), ("command", Value::text("cargo build"))],
+            );
+            assert_eq!(
+                t.text(&t.session, "shell"),
+                "shell-2",
+                "the session's shell is opened anew"
+            );
+            let asked = t.engine.asked_of("run");
+            assert_eq!(asked["shell"], "shell-2", "{asked}");
+            assert_eq!(asked["text"], "cargo build", "{asked}");
+            assert_eq!(asked["agent"], true, "{asked}");
+            assert_eq!(t.state(), "open: Default environment");
+        }
+
+        phase restart_close_open_in_and_let_go_reach_it_too;
+        {
+            let one = agent("claude");
+            // Restart opens the shell this process no longer holds anew.
+            let t = Term::opened();
+            t.engine.live.borrow_mut().clear();
+            assert!(matches!(
+                t.approved_as(&one, "restart", &[("s", t.s())]),
+                InvokeOutcome::Done(_)
+            ));
+            assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            // Closing it is no refusal, and the session runs again after.
+            let t = Term::opened();
+            t.engine.live.borrow_mut().clear();
+            t.call_as(&one, "close_shell", &[("s", t.s())]);
+            t.call_as(&one, "run", &[("s", t.s()), ("command", Value::text("ls"))]);
+            assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            assert_eq!(t.engine.count("run"), 1);
+            // Moving it opens a shell where the agent may run.
+            let t = Term::opened();
+            t.engine.live.borrow_mut().clear();
+            assert!(matches!(
+                t.approved_as(
+                    &one,
+                    "open_in",
+                    &[("s", t.s()), ("target", Value::text("environment"))]
+                ),
+                InvokeOutcome::Done(_)
+            ));
+            assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            assert_eq!(t.text(&t.session, "target"), "environment");
+            // Letting a held command go reaches it as well.
+            let t = Term::opened();
+            t.call(
+                "held",
+                &[("s", t.s()), ("said", Value::text("Waiting for the card"))],
+            );
+            t.engine.live.borrow_mut().clear();
+            t.call_as(&one, "let_go", &[("s", t.s())]);
+            assert_eq!(t.text(&t.session, "held"), "");
         }
     }
 
@@ -1784,7 +1934,6 @@ mod cases {
                 before,
                 "an agent's open of the device's shell is refused before it starts"
             );
-            host.refused_as(&one, "run", &[("s", host.s()), ("command", Value::text("whoami"))]);
         }
 
         phase an_agent_reads_the_session_it_ran_in_but_claims_nothing;

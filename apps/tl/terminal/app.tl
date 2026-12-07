@@ -22,6 +22,7 @@ op "read_screen"
 op "inspect_editor"
 op "replace_editor_selection"
 op "answer_history"
+op "refuses_agent"
 
 // ---------------------------------------------------------------- what a terminal keeps
 /// How a window's shell stands.
@@ -202,7 +203,6 @@ type OpenAsk {
     context: Text = ""
     record: Text = ""
     attach: Text = ""
-    agent: Bool = false
 }
 
 type OpenAnswer {
@@ -215,7 +215,6 @@ type OpenAnswer {
 type ShellAsk {
     shell: Text
     text: Text = ""
-    agent: Bool = false
 }
 
 type EditorAsk {
@@ -406,7 +405,6 @@ action open_shell(s: Session) uses shell {
                 context: tool.context(),
                 record: s.id,
                 attach: s.relay,
-                agent: invoker.kind() == .agent,
             ),
         ),
     ) {
@@ -454,16 +452,25 @@ destructive action restart(s: Session) (
     label: "Restart shell",
     keywords: ["reset", "reload", "new shell"],
 ) {
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     close_shell(s)
     open_shell(s)
 }
 
 /// Closes this session's shell on this device, ending for good what runs in it.
 action close_shell(s: Session) {
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     if s.shell != "" and s.device == here.device {
-        let _ = engine.call("close", json.encode(ShellAsk(shell: s.shell)))
+        // A shell the device did not close stays in the record: a refusal is no shell gone.
+        match engine.call("close", shell_ask(s, "")) {
+            .ok => {
+                s.shell = ""
+            }
+            .err(_) => {}
+        }
+    } else {
+        s.shell = ""
     }
-    s.shell = ""
 }
 
 // ---------------------------------------------------------------- where a session runs
@@ -480,6 +487,7 @@ destructive action open_in(s: Session, target: Text) uses shell (
         or target.starts_with("environment:")
         or target.starts_with("linux-vm:") "a session runs on this device's own shell, in an environment, or on a Linux VM"
     require target != "host" or invoker.kind() != .agent "an agent never opens the device's own shell"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     close_shell(s)
     s.relay = ""
     record_target(s, target)
@@ -565,7 +573,7 @@ action run(s: Session, command: Text) -> Finished uses shell (
 ) {
     require command.trim() != "" and command.len() <= max_command_bytes() "a command line of 1 to 4096 bytes"
     require not command.contains("\n") and not command.contains("\r") "one command line"
-    require s.target != "host" or invoker.kind() != .agent "an agent never runs commands in the device's own shell"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     // A shell this device no longer runs (it started again since) is opened anew.
     if s.shell != "" and s.device == here.device and not shell_lives(s.shell) {
         s.shell = ""
@@ -592,20 +600,39 @@ fn shell_lives(shell: Text) -> Bool {
     }
 }
 
+/// The device's ask of `s`'s shell, with `text`. Who asked is the device's to know, never a field
+/// the app writes.
+fn shell_ask(s: Session, text: Text) -> Text {
+    json.encode(ShellAsk(shell: s.shell, text: text))
+}
+
+/// Why the device turns `who` away from `s`'s shell, in the person's words: an agent never acts in
+/// the device's own shell. The device decides, by the shell it opened, never by what the
+/// session's record says; every action on the shell asks it first. Empty when it is let in.
+fn turned_away(s: Session, who: Actor) -> Text {
+    // Only a shell this process still runs can be the device's own: one it no longer holds (the
+    // app started again since) names nothing here, and is opened anew rather than refused. The
+    // device still decides every act on a shell it does run.
+    if s.shell == "" or who.kind() != .agent or not shell_lives(s.shell) {
+        return ""
+    }
+    match engine.call("refuses_agent", shell_ask(s, "")) {
+        .ok(why) => why,
+        // A device that did not answer is no yes: the ask is refused rather than let through.
+        .err(why) => if why == "" { "the device did not answer" } else { why },
+    }
+}
+
 /// Runs a command line in the session's open shell, and answers what it did once its shell
 /// marked it finished.
 action run_in_shell(s: Session, command: Text) -> Finished {
     require s.shell != "" or s.trouble == "" "the session's shell did not open: {s.trouble}"
     require s.shell != "" "the session's shell runs on the device that keeps it"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     // A command in the session's shell is an effect on the workspace: the shell is the
     // workspace's or an environment's, whose own sandbox decides what it reaches. Only the
     // device's own shell is outside, and a session gets there only through `open_in`.
-    match engine.start(
-        "run",
-        json.encode(
-            ShellAsk(shell: s.shell, text: command.trim(), agent: invoker.kind() == .agent),
-        ),
-    ) {
+    match engine.start("run", shell_ask(s, command.trim())) {
         .ok(job) => ran(s, engine.wait(job)),
         .err(why) => not_run(s, why),
     }
@@ -684,7 +711,8 @@ destructive action stop(s: Session) (
     keywords: ["interrupt", "cancel", "kill", "ctrl+c"],
 ) {
     require s.shell != "" "the session's shell runs on the device that keeps it"
-    let _ = engine.call("interrupt", json.encode(ShellAsk(shell: s.shell)))
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
+    let _ = engine.call("interrupt", shell_ask(s, ""))
 }
 
 /// Types text at the prompt without pressing Enter.
@@ -692,8 +720,8 @@ destructive action send(s: Session, text: Text) (label: "Type text") {
     require text != "" and text.len() <= max_send_bytes() "1 to 8192 bytes of text"
     require not text.contains("\n") and not text.contains("\r") "text without Enter"
     require s.shell != "" "this window's shell is not running"
-    require s.target != "host" or invoker.kind() != .agent "an agent never types into the device's own shell"
-    let _ = engine.call("send", json.encode(ShellAsk(shell: s.shell, text: text)))
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
+    let _ = engine.call("send", shell_ask(s, text))
 }
 
 /// Pastes text into the shell exactly as given. Anyone but the person at the window is asked
@@ -705,15 +733,16 @@ destructive action paste(s: Session, text: Text) (
 ) {
     require text.len() <= max_send_bytes() * 8 "at most {std.size(max_send_bytes() * 8, true)} at once"
     require s.shell != "" and s.state == .open "this window's shell is not running"
-    require s.target != "host" or invoker.kind() != .agent "an agent never types into the device's own shell"
-    let _ = engine.call("paste", json.encode(ShellAsk(shell: s.shell, text: text)))
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
+    let _ = engine.call("paste", shell_ask(s, text))
 }
 
 /// Pastes what the clipboard holds: the person at the window, so nothing asks first.
 action paste_clipboard(s: Session) uses clipboard {
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     if let text = clipboard.paste() {
         if s.shell != "" and s.state == .open {
-            let _ = engine.call("paste", json.encode(ShellAsk(shell: s.shell, text: text)))
+            let _ = engine.call("paste", shell_ask(s, text))
         }
     }
 }
@@ -726,7 +755,8 @@ action clear(s: Session) (
     keywords: ["clean", "reset", "cls", "scrollback"],
 ) {
     require s.shell != "" "this window's shell is not running"
-    let _ = engine.call("clear", json.encode(ShellAsk(shell: s.shell)))
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
+    let _ = engine.call("clear", shell_ask(s, ""))
 }
 
 /// Copies what the window shows, without escape sequences.
@@ -825,7 +855,7 @@ destructive action replace_editor_selection(s: Session, lease: Text, text: Text)
     label: "Replace editor selection",
 ) {
     require s.shell != "" and s.state == .open "this window's shell is not running"
-    require s.target != "host" or invoker.kind() != .agent "an agent never types into the device's own shell"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     match engine.call(
         "replace_editor_selection",
         json.encode(EditorAsk(shell: s.shell, lease: lease, text: text)),
@@ -1081,9 +1111,10 @@ action held(s: Session, said: Text) {
 
 /// The person let go of the held command: it is cancelled at the prompt.
 action let_go(s: Session) {
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     s.held = ""
     if s.shell != "" {
-        let _ = engine.call("interrupt", json.encode(ShellAsk(shell: s.shell)))
+        let _ = engine.call("interrupt", shell_ask(s, ""))
     }
 }
 
@@ -1099,6 +1130,7 @@ action add_card(s: Session, url: Text) {
 /// The shell asked for the lines it recalls on Up: the newest of the person's history that
 /// hold what was typed, each once.
 action recall(s: Session, asked: Text) {
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     match json.decode<HistoryAsk>(asked) {
         .ok(ask) => {
             let _ = engine.call(

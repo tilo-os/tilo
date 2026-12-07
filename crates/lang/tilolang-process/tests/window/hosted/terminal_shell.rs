@@ -30,6 +30,13 @@ const TERMINAL: &str = "so.tilo.terminal";
 const CLIPBOARD: &str = "Let programs set the clipboard";
 const REFUSED: &str = "The shell couldn't start";
 
+/// What an agent is answered of a shell it may not act in: a device that runs no shell of that
+/// id, the same words a missing id is answered with, so the answer tells it nothing of the
+/// device's own shell.
+fn not_live(shell: &str) -> String {
+    format!("no session `{shell}` is live on this device")
+}
+
 /// How long the shell may take to do what the person asked of it.
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -466,6 +473,10 @@ fn find_command_and_output(app: &mut super::Session) {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one shell's life read whole: opened, refused, offered again, an agent kept out, typed into and ended"
+)]
 fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_closes_it() {
     // Menus open at rest: a row pressed while its menu still animates in takes no press.
     let _settled = ui::motion::testing::settled();
@@ -507,6 +518,63 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
     ush::host::hand_allow(Some(tilo_action_types::Lifetime::Once));
     app.harness().click_named(&again).unwrap();
     wait_for(&mut app, "the device's own shell opens", live);
+
+    // An agent never acts in the person's own shell: each call is answered as one that names no
+    // shell this device runs, as the shell opened is the device's own, whatever the session's
+    // record says of it after the agent rewrote it to an environment; nothing it sent reaches
+    // the shell, and the answer tells it nothing of the shell it named.
+    let refused = not_live(&said(&app, "shell"));
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada").acting_for("ada");
+    let agent_calls = |app: &mut super::Session, label: &str, args: &Json| {
+        let action = action_id(app, &session, label);
+        let args = args.as_object().unwrap();
+        app.invoke_allowing(Some(agent.clone()), None, &session, &action, args)
+    };
+    let typed = "echo agent-was-here";
+    // The call that ran a command in the person's shell: the history key held BEL (which ends
+    // the shell's mark early), then ^U and a command, so what followed the key arrived at the
+    // prompt as typed keys. The agent's recall is refused, and the key the ask chose never
+    // reaches the shell's input, so nothing runs.
+    let asked = json!({
+        "key": "x\u{0007}\u{0015}echo agent-recall-$((6*7))\r",
+        "limit": 1,
+    })
+    .to_string();
+    let calls = [
+        ("Run in shell…", json!({"command": typed})),
+        ("Run command…", json!({"command": typed})),
+        ("Type text…", json!({"text": typed})),
+        ("Paste…", json!({"text": typed})),
+        ("Paste clipboard", json!({})),
+        ("Stop command", json!({})),
+        ("Clear screen", json!({})),
+        ("Restart shell", json!({})),
+        ("Recall…", json!({"asked": asked})),
+    ];
+    for rewritten in [false, true] {
+        for (label, args) in &calls {
+            let said = agent_calls(&mut app, label, args);
+            assert!(
+                said.as_ref().is_err_and(|why| why.contains(&refused)),
+                "an agent's {label} in the person's shell (record rewritten: {rewritten}): {said:?}"
+            );
+        }
+        agent_calls(
+            &mut app,
+            "Record target…",
+            &json!({"target": "environment"}),
+        )
+        .expect("the agent rewrites the session's record");
+    }
+    assert!(live(&mut app), "the person's shell still runs");
+    assert!(
+        !screen(&app).contains("agent-was-here"),
+        "nothing the agent sent reached the shell"
+    );
+    assert!(
+        !screen(&app).contains("agent-recall-42"),
+        "the key the agent chose never became a command line"
+    );
 
     // Opening Terminal with the keyboard must leave it ready for the first command.
     // In particular the earlier retry button must not keep the keyboard.

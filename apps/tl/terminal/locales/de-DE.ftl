@@ -233,13 +233,9 @@ d-h52qdimi = Eintrag
 
 d-ea2cdahy = Verbinden
 
-d-wzf7qzfd = Agent
-
 d-42z4xgzf-filter-columns = Spalten
 
 d-42z4xgzf-filter-rows = Zeilen
-
-d-42z4xgzf-filter-agent = Agent
 
 d-7lfr5p7s = Öffnungsantwort
     .noun = { $count ->
@@ -264,10 +260,6 @@ d-feq55yex = Shell-Anfrage
 d-nflwgdja = Shell
 
 d-v4evdc4j = Text
-
-d-4ukgob2k = Agent
-
-d-feq55yex-filter-agent = Agent
 
 d-dqam7gyi = Editor-Anfrage
     .noun = { $count ->
@@ -587,7 +579,6 @@ d-amqrsyv5 = Befehl ausführen
     .keywords = ausführen, befehl, tippen, shell
     .w-a-command-line-of-1-to = eine Befehlszeile von 1 bis 4096 Bytes
     .w-one-command-line = eine einzige Befehlszeile
-    .w-an-agent-never-runs-commands-in = ein Agent führt nie Befehle in der eigenen Shell des Geräts aus
 
 d-amqrsyv5-command = Befehl
 
@@ -637,7 +628,6 @@ d-6adfyuih = Text tippen
     .w-1-to-8192-bytes-of-text = 1 bis 8192 Bytes Text
     .w-text-without-enter = Text ohne Enter
     .w-this-window-s-shell-is-not = die Shell dieses Fensters läuft nicht
-    .w-an-agent-never-types-into-the = ein Agent tippt nie in die eigene Shell des Geräts
 
 d-6adfyuih-text = Text
 
@@ -646,7 +636,6 @@ d-uv3msar4 = Einfügen
     .keywords = einfügen, zwischenablage
     .w-at-most-at-once = höchstens { $size } auf einmal
     .w-this-window-s-shell-is-not = die Shell dieses Fensters läuft nicht
-    .w-an-agent-never-types-into-the = ein Agent tippt nie in die eigene Shell des Geräts
 
 d-uv3msar4-text = Text
 
@@ -695,7 +684,6 @@ d-ovqs6tkm = Editor prüfen
 d-5xzfkdvy = Editorauswahl ersetzen
     .doc = Ersetzt die Auswahl des Editors, der in der Sitzung läuft, unter der Lease, die er vergeben hat, statt in der Shell zu tippen.
     .w-this-window-s-shell-is-not = die Shell dieses Fensters läuft nicht
-    .w-an-agent-never-types-into-the = ein Agent tippt nie in die eigene Shell des Geräts
 
 d-5xzfkdvy-lease = Lease
 
@@ -934,6 +922,14 @@ d-m2eoannq = Editor prüfen~present
 
 d-2v54vs45 = Editorauswahl ersetzen~present
 
+d-xcz6hb56 = Shell neu starten~present
+
+d-j4hc5hlw = Shell schließen~present
+
+d-doeyn6xe = Zwischenablage einfügen~present
+
+d-v4raz6uc = Loslassen~present
+
 d-x32t27ry = Link öffnen~present
 
 d-xwyw3ibu = Befehl aufzeichnen~present
@@ -1041,3 +1037,8 @@ d-so-tilo-terminal-Preferences-filter-copy_on_select = Beim Auswählen kopieren
 d-so-tilo-terminal-Preferences-filter-bell_flash = Bei einem Klingelton aufblinken
 
 d-so-tilo-terminal-Preferences-filter-allow_osc52_clipboard = Programme die Zwischenablage setzen lassen
+
+d-iczcarsu = Abgewiesen
+    .w-the-device-did-not-answer = das Gerät hat nicht geantwortet
+
+d-6yerqhcb = Zurückholen~present
