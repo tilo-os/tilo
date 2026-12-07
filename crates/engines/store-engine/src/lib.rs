@@ -91,7 +91,7 @@ fn record<T: Serialize>(value: &T) -> Result<String, String> {
     writes(value)
 }
 
-// ---------------------------------------------------------------- what the sources offer
+// what the sources offer
 
 /// One app as the app reads it: the catalogue's own record.
 #[allow(
@@ -573,7 +573,7 @@ fn remote_item(remote: &package_actions::flatpak::Remote) -> Item {
     }
 }
 
-// ---------------------------------------------------------------- one app, and a page
+// one app, and a page
 
 /// One app as it stands now: `null` when no source offers it.
 fn one(input: &str) -> Result<String, String> {
@@ -806,7 +806,7 @@ fn runtime(input: &str) -> Result<String, String> {
     writes(&json!({ "item": record(&tilo_item(offer, &installed, 0))? }))
 }
 
-// ---------------------------------------------------------------- package files
+// package files
 
 /// The bytes a handed file names, from the content store the app's record lends the window.
 fn file_bytes(reference: &str) -> Result<Vec<u8>, String> {
@@ -1004,7 +1004,7 @@ fn review_trouble(why: &str) -> Result<String, String> {
     writes(&json!({ "trouble": why }))
 }
 
-// ---------------------------------------------------------------- changes
+// changes
 
 /// A repository the app asks this device to browse.
 #[derive(Deserialize)]
@@ -1187,7 +1187,7 @@ fn change_app_to_newest(change: &Change) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", change.identity))
 }
 
-// ---------------------------------------------------------------- repositories
+// repositories
 
 fn remote_change(op: &str, input: &str) -> Result<String, String> {
     #[derive(Deserialize)]
@@ -1209,7 +1209,7 @@ fn remote_change(op: &str, input: &str) -> Result<String, String> {
     Ok("Repository updated.".to_owned())
 }
 
-// ---------------------------------------------------------------- reports
+// reports
 
 fn registry_of(app: &str, wanted: &str) -> Result<app_cli::RegistryConfig, String> {
     let name = if wanted.is_empty() {
@@ -1237,7 +1237,7 @@ fn registry_of(app: &str, wanted: &str) -> Result<app_cli::RegistryConfig, Strin
         .ok_or_else(|| "The app's registry is unavailable.".to_owned())
 }
 
-// ---------------------------------------------------------------- directory bots
+// directory bots
 
 /// Add a directory bot's program as the person's saved shortcut: it runs through the same trigger
 /// runner as any automation, and the workspace's host runs it for them when their own devices are
@@ -1481,7 +1481,7 @@ fn unix_now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-// ---------------------------------------------------------------- the small answers
+// the small answers
 
 fn block(input: &str) -> Result<String, String> {
     #[derive(Deserialize)]
@@ -1512,7 +1512,7 @@ fn block(input: &str) -> Result<String, String> {
     Ok("{}".to_owned())
 }
 
-// ---------------------------------------------------------------- jobs
+// jobs
 
 struct Job {
     state: Mutex<JobState>,
@@ -1761,7 +1761,7 @@ mod jobs {
     }
 }
 
-// ---------------------------------------------------------------- the one dispatch
+// the one dispatch
 
 fn call(op: &str, input: &str) -> Result<String, String> {
     match op {

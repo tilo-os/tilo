@@ -116,7 +116,7 @@ pub enum JournalAction {
     },
 }
 
-// ---------------------------------------------------------------- reading this device's journal
+// reading this device's journal
 
 /// How many bytes of `journalctl` output one read may hold.
 #[cfg(not(target_arch = "wasm32"))]

@@ -31,7 +31,7 @@ pub use tilo_color_pipeline::hdr_display::HdrDisplayInfo;
 
 /// Parse an EDID byte blob and pull out the HDR display info.
 ///
-/// Robust against short / garbage input — returns
+/// Tolerates short or malformed input — returns
 /// [`HdrDisplayInfo::default_sdr`] when the blob is too small or the
 /// CTA-861 extension block doesn't contain an HDR Static Metadata
 /// data block.

@@ -59,7 +59,7 @@ pub fn call(device: &dyn Device, app: &str, op: &str, input: &str) -> Result<Str
     }
 }
 
-// ---------------------------------------------------------------- this device's vault
+// this device's vault
 
 /// The entries this device's secret service holds that a workspace may share: the device's
 /// authentication material and its Wi-Fi networks stay where they are.
@@ -142,7 +142,7 @@ fn device_remove(input: &str) -> Result<String, String> {
     Ok(json!({ "removed": removed }).to_string())
 }
 
-// ---------------------------------------------------------------- browser CSV files
+// browser CSV files
 
 /// The most bytes of one import.
 pub const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024;
@@ -348,7 +348,7 @@ pub fn export_browser_csv(items: &[SecretItem]) -> Zeroizing<String> {
     csv
 }
 
-// ---------------------------------------------------------------- encrypted backups
+// encrypted backups
 
 /// The vault as a passphrase-encrypted backup, kept for the app to save where the person chooses.
 fn backup_export(device: &dyn Device, input: &str) -> Result<String, String> {
@@ -488,7 +488,7 @@ const BACKUP_MAX_MEMORY_KIB: u32 = 1024 * 1024;
 const BACKUP_MAX_ITERATIONS: u32 = 16;
 const BACKUP_MAX_LANES: u32 = 8;
 
-// ---------------------------------------------------------------- what the app sends
+// what the app sends
 
 /// One item as the app writes it.
 #[derive(Deserialize)]

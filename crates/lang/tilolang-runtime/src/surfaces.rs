@@ -1228,7 +1228,7 @@ impl Core {
         Some(info.name_field()?.id.clone())
     }
 
-    // ----- the arena --------------------------------------------------------------------
+    // the arena
 
     fn props(&self, at: usize) -> Result<BTreeMap<String, Value>, RuntimeError> {
         self.arena(|view| {

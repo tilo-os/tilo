@@ -114,7 +114,7 @@ impl Provider for Publisher {
     }
 }
 
-// ---------------------------------------------------------------- the key on this machine
+// the key on this machine
 
 /// Whether this machine has a key, and its public half: never the secret.
 fn key_state(store: &SecretStore) -> String {
@@ -158,7 +158,7 @@ fn signed_with(store: &SecretStore) -> Result<key::SigningKey, String> {
     key::resolve(None, store).map_err(|error| format!("{error:#}"))
 }
 
-// ---------------------------------------------------------------- the registry, as jobs
+// the registry, as jobs
 
 mod jobs {
     //! The registry's calls as jobs: what a person waits for, and can stop.

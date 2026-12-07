@@ -147,7 +147,7 @@ fn held<T>(lock: &'static Mutex<T>) -> MutexGuard<'static, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-// ---------------------------------------------------------------- prediction
+// prediction
 
 #[derive(Deserialize)]
 #[serde(default)]
@@ -254,7 +254,7 @@ fn learn(ask: &Learn) -> String {
     }
 }
 
-// ---------------------------------------------------------------- autocorrection
+// autocorrection
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -276,7 +276,7 @@ fn correct(ask: &Correct) -> String {
     json!({ "correction": corrector.correct(&ask.word) }).to_string()
 }
 
-// ---------------------------------------------------------------- accents
+// accents
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -311,7 +311,7 @@ fn accents(ask: &Accents) -> String {
     json!({ "forms": answered }).to_string()
 }
 
-// ---------------------------------------------------------------- emoji
+// emoji
 
 #[derive(Deserialize)]
 #[serde(default)]
@@ -339,7 +339,7 @@ fn emoji(ask: &Emoji) -> String {
     json!({ "emoji": found }).to_string()
 }
 
-// ---------------------------------------------------------------- swipe
+// swipe
 
 #[derive(Deserialize)]
 #[serde(default)]
@@ -433,7 +433,7 @@ fn key_scale(geom: &[(crate::layout::KeyId, Rect)], layout: &KeyboardLayout) -> 
         .max(1.0)
 }
 
-// ---------------------------------------------------------------- taps
+// taps
 
 #[derive(Deserialize)]
 #[serde(default)]

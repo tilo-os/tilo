@@ -157,7 +157,7 @@ enum Cmd {
         #[arg(long)]
         out_dir: PathBuf,
     },
-    /// Emit the request an authority needs in order to issue floor approvals. Contains nothing
+    /// Emit the request an authority needs to issue floor approvals. Contains nothing
     /// secret: the NV index Name, the counter value, and which generations have keyslots.
     FloorRequest {
         #[arg(long)]

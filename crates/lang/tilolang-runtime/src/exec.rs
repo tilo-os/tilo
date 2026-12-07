@@ -324,7 +324,7 @@ fn push_chain(chain: &mut Vec<ModuleHash>, author: Option<&ModuleHash>) {
 pub const MANY_ACTION: &str = "$many";
 
 impl Core {
-    // ----- marshalling -------------------------------------------------------------------
+    // marshalling
 
     /// Whether the reference `r` names a resource of the type `key`: one this runtime holds,
     /// or another app's, named by its app and type.
@@ -547,7 +547,7 @@ impl Core {
             .map_err(RuntimeError::Package)
     }
 
-    // ----- authority ---------------------------------------------------------------------
+    // authority
 
     fn decide(&self, ctx: &ExecCtx, aref: &ActionRef) -> Result<Decided, RuntimeError> {
         self.decide_delivered(ctx, aref, false)
@@ -706,7 +706,7 @@ impl Core {
         aref
     }
 
-    // ----- actions -----------------------------------------------------------------------
+    // actions
 
     /// See [`crate::Runtime::complete_args`].
     ///
@@ -3438,7 +3438,7 @@ impl Core {
         self.ret_h(answer)
     }
 
-    // ----- effects imports ---------------------------------------------------------------
+    // effects imports
 
     fn outside(&self, cap_h: i32, payload_h: i32) -> HResult<Option<Wasm>> {
         self.queue_outside(cap_h, payload_h, None)

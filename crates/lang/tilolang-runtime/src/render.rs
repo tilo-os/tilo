@@ -1433,7 +1433,7 @@ impl Core {
         Ok(())
     }
 
-    // ----- blocks ------------------------------------------------------------------------
+    // blocks
 
     /// Compile and register the module of a block.
     ///

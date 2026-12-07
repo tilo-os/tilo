@@ -65,7 +65,7 @@ fn job_ops() -> &'static [JobOp] {
     JOBS
 }
 
-// ------------------------------------------------------------------ the sessions this process keeps
+// the sessions this process keeps
 
 /// A session this engine started for the app, by the job the app names it by.
 struct Entry {
@@ -121,7 +121,7 @@ fn new_job(prefix: &str) -> String {
     format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
 }
 
-// ------------------------------------------------------------------ asks
+// asks
 
 /// The secret the app kept under `key`, read from the store this process keeps the app's
 /// secrets in: the workspace's vault, for the app's own process.
@@ -159,7 +159,7 @@ struct TransferAsk {
     remote_path: Option<String>,
 }
 
-// ------------------------------------------------------------------ streams
+// streams
 
 /// One `engine.stream`: an SSH shell or a VNC desktop, answered with its job.
 ///
@@ -285,7 +285,7 @@ fn vnc_stream(input: &str, frames: Frames) -> Result<String, String> {
     Ok(json!({ "job": job }).to_string())
 }
 
-// ------------------------------------------------------------------ calls and jobs
+// calls and jobs
 
 /// One `engine.call`: text sent into a connected SSH shell, or a password kept for a connection.
 ///
@@ -457,7 +457,7 @@ fn cancel(_device: &Device, job: &str) -> bool {
     true
 }
 
-// ------------------------------------------------------------------ what a shell reads and writes
+// what a shell reads and writes
 
 /// The terminal's input for an SSH shell: its grid's keys reach the connection.
 struct ShellInput(Arc<SshSession>);
@@ -493,7 +493,7 @@ impl Read for ShellOutput {
     }
 }
 
-// ------------------------------------------------------------------ a desktop's pointer and keys
+// a desktop's pointer and keys
 
 /// The destination a VNC desktop's pointer, buttons, wheel and keys go to. The app's picture
 /// names the stream's job; this keeps where the pointer is over the picture and what the person
@@ -655,7 +655,7 @@ fn ui_key(key: UiKey) -> tilo_remote::Key {
     }
 }
 
-// ------------------------------------------------------------------ the entry
+// the entry
 
 fn reads<'de, T: Deserialize<'de>>(input: &'de str) -> Result<T, String> {
     serde_json::from_str(input).map_err(|error| format!("the ask does not read: {error}"))
