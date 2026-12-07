@@ -1005,4 +1005,56 @@ mod tests {
             );
         }
     }
+
+    /// An agent's call on the device's dispatch is the agent's, never the person's: the allow
+    /// that starts the microphone from the person's own press is refused to an agent, and
+    /// nothing listens. The dispatch carries the caller it admitted into the service that
+    /// answers.
+    #[tokio::test]
+    async fn an_agents_call_on_the_dispatch_is_the_agents_not_the_persons() {
+        let card = Rc::new(RefCell::new(Card {
+            prompt: Some(Prompt {
+                id: 7,
+                ..Prompt::default()
+            }),
+            answers: Vec::new(),
+        }));
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Served {
+            card: Rc::clone(&card),
+            published: CardReading::default(),
+        }));
+        let served = crate::services::app_wire::ServedServices::new(
+            std::sync::Arc::new(|| ()),
+            tilo_actions::remote::asked::AskedBy::default(),
+        );
+        let answering = crate::services::app_wire::ServicesOnDispatch {
+            served: std::sync::Arc::clone(&served),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let caller = tilo_actions::remote::Caller::local_agent("helper", "ada");
+        let request = tilo_actions::remote::InvokeRequest::plain(
+            tilo_actions::remote::RemoteActionTarget {
+                provider: crate::services::app_wire::SERVICES_PROVIDER.to_owned(),
+                address: ActionAddress::new(DICTATION_CARD, "allow"),
+            },
+            Map::from_iter([("session".to_owned(), serde_json::json!(7))]),
+        );
+        let answer = tilo_actions::remote::ActionProvider::invoke(&answering, &caller, request);
+        served.serve(&mut services);
+        let answered = answer.await.expect("the dispatch answers its call");
+        assert!(
+            matches!(
+                &answered,
+                Err(tilo_actions::remote::ActionCallError::ConfirmationRequired(
+                    _
+                ))
+            ),
+            "an agent's allow is refused: {answered:?}"
+        );
+        assert!(
+            card.borrow().answers.is_empty(),
+            "nothing listens on an agent's word"
+        );
+    }
 }

@@ -473,6 +473,9 @@ enum Answered {
 }
 
 struct ServiceCall {
+    /// Who the dispatch admitted the call from: the person, or an agent, a bot, an automation or
+    /// an app acting for them. Never taken from the request.
+    caller: tilo_actions::remote::Caller,
     request: tilo_actions::remote::InvokeRequest,
     reply: tokio::sync::oneshot::Sender<
         Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
@@ -629,7 +632,7 @@ impl ServedServices {
         );
         for call in calls {
             let invocation = call.request.invocation;
-            match self.answer(services, &call.request) {
+            match self.answer(services, &call.caller, &call.request) {
                 // Its work goes on after the service answered (a run that waits on what it
                 // called): the dispatch hears how it ended once it has, a refusal in its words.
                 Ok(Answered::Later(later)) => later.then(move |landed| {
@@ -692,9 +695,13 @@ impl ServedServices {
     }
 
     /// Run `request` of the services, or say what the person is shown when it waits for them.
+    /// `caller` is who the dispatch admitted it from: the person's own call runs as the person,
+    /// and everything else as the caller itself, so an agent, a bot, an automation or an app
+    /// never answers for the person.
     fn answer(
         &self,
         services: &mut Services,
+        caller: &tilo_actions::remote::Caller,
         request: &tilo_actions::remote::InvokeRequest,
     ) -> Result<Answered, tilo_actions::remote::ActionCallError> {
         use tilo_actions::remote::{ActionCallError, InvocationReceipt, ReceiptStatus};
@@ -726,12 +733,24 @@ impl ServedServices {
             context.and_then(|context| context.approval.clone()),
             context.is_some_and(|context| context.pressed),
         );
-        let started = tilolang_tilo::page::answering(answering, || {
-            if confirmed {
-                services.invoke_confirmed(&address.resource, &address.action, &arguments)
-            } else {
-                services.invoke(&address.resource, &address.action, &arguments)
-            }
+        // The person's own call, made on their own account: it is theirs, decided as theirs. Any
+        // other caller is carried in as who it is — an agent, a bot, an automation, an app — so a
+        // service that answers only the person refuses them, and an approval answers the same way.
+        // The person's own call, made on their own account, is theirs, decided as theirs. Any
+        // other caller is carried in as who it is — an agent, a bot, an automation, an app — so a
+        // service that answers only the person refuses them; an approval answers the same way.
+        let acting = caller.acting();
+        let person = acting.is_person()
+            && acting.app().is_none()
+            && !caller.is_session_delegated()
+            && !acting.foreign_device;
+        let invoker = tilo_actions::ActionInvoker::admitted(acting);
+        let (resource, action) = (&address.resource, &address.action);
+        let started = tilolang_tilo::page::answering(answering, || match (person, confirmed) {
+            (true, true) => services.invoke_confirmed(resource, action, &arguments),
+            (true, false) => services.invoke(resource, action, &arguments),
+            (false, true) => Some(services.invoke_as(&invoker, None, resource, action, &arguments)),
+            (false, false) => services.invoke_by(&invoker, resource, action, &arguments),
         });
         let status = match started {
             Some(Ok(Started::Done(output))) => ReceiptStatus::Completed { output },
@@ -776,11 +795,11 @@ impl ServedServices {
     }
 }
 
-/// The services' calls, answered by the dispatch as the person: what the shell presses and the
-/// person approves, nothing an app claims.
-struct ServicesOnDispatch {
-    served: std::sync::Arc<ServedServices>,
-    runtime: tokio::runtime::Handle,
+/// The services' calls, answered by the dispatch as the caller it admitted: what the shell
+/// presses and the person approves as the person, and an agent's or an app's own call as itself.
+pub(crate) struct ServicesOnDispatch {
+    pub(crate) served: std::sync::Arc<ServedServices>,
+    pub(crate) runtime: tokio::runtime::Handle,
 }
 
 impl tilo_actions::remote::ActionProvider for ServicesOnDispatch {
@@ -801,7 +820,7 @@ impl tilo_actions::remote::ActionProvider for ServicesOnDispatch {
 
     fn invoke(
         &self,
-        _caller: &tilo_actions::remote::Caller,
+        caller: &tilo_actions::remote::Caller,
         request: tilo_actions::remote::InvokeRequest,
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
@@ -813,7 +832,11 @@ impl tilo_actions::remote::ActionProvider for ServicesOnDispatch {
             .calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(ServiceCall { request, reply });
+            .push(ServiceCall {
+                caller: caller.clone(),
+                request,
+                reply,
+            });
         (self.served.wake)();
         self.runtime.spawn(async move {
             let served = answered.await.unwrap_or_else(|_| {
