@@ -2180,6 +2180,9 @@ pub struct Hosted {
     /// was opened with began a run that waits, by that run: what it made opens once it ended
     /// only if they did not move on meanwhile.
     waited_opens: RefCell<BTreeMap<String, u64>>,
+    /// Whether the call running now is a press no serial proves (a program's act on the window,
+    /// an accessibility action): what it opens opens aside, as an agent's does.
+    unproven: std::cell::Cell<bool>,
     /// What each awaited job said of itself last, as its served invocation was told, and how
     /// many times it was told: a job's move is told once.
     jobs_told: RefCell<BTreeMap<String, (u64, serde_json::Value)>>,
@@ -2891,6 +2894,7 @@ impl Hosted {
             awaited_jobs: RefCell::default(),
             waited_presses: RefCell::default(),
             waited_opens: RefCell::default(),
+            unproven: std::cell::Cell::new(false),
             jobs_told: RefCell::default(),
             sending: false,
             asked_on: AskedOn::Here,
@@ -5192,6 +5196,11 @@ impl Hosted {
     ) {
         let made = tilolang_tilo::naming::resource_id(&self.spec.app, id);
         match pressed {
+            Some((0, primary)) => {
+                if primary {
+                    self.instance.opens_aside(made);
+                }
+            }
             Some((press, primary)) => self.instance.answer_made(primary, [made], Some(press)),
             None if opened.is_some_and(|mark| self.instance.moved_on_since(mark)) => {}
             None => self.instance.opens_what_it_made(0, made),
@@ -6258,7 +6267,7 @@ impl Hosted {
             return Ok(Ran::Done(output));
         }
         if encoded.type_id == <OpenEffect as tilo_resource::Effect>::OPERATION {
-            let in_front = shows_in_front(invoker, ambient, &self.spec.app);
+            let in_front = !self.unproven.get() && shows_in_front(invoker, ambient, &self.spec.app);
             return self
                 .open_from_action(&encoded.payload, by_person, in_front)
                 .map(Ran::Done);
@@ -6267,7 +6276,7 @@ impl Hosted {
             return self.shared(encoded.payload.as_slice()).map(Ran::Done);
         }
         if encoded.type_id == collab_types::app_actions::OPEN_LINK_OPERATION {
-            let in_front = shows_in_front(invoker, ambient, &self.spec.app);
+            let in_front = !self.unproven.get() && shows_in_front(invoker, ambient, &self.spec.app);
             return self
                 .open_link_from_action(&encoded.payload, in_front)
                 .map(Ran::Done);
@@ -6782,6 +6791,7 @@ impl Hosted {
         // theirs ([`tilolang_tilo::page::answering`]). Only the compositor's serial proves a
         // press: a call with none on a window with no workspace is its caller's, decided as one
         // nobody admitted ([`tilolang_tilo::page::unadmitted`]).
+        self.unproven.set(serial.is_none());
         let ran = if serial.is_none() && self.connection.is_local() {
             tilolang_tilo::page::unadmitted(|| {
                 self.invoke(&address, argument.as_deref(), &invoker, None)
@@ -6791,6 +6801,7 @@ impl Hosted {
                 self.invoke(&address, argument.as_deref(), &invoker, None)
             })
         };
+        self.unproven.set(false);
         // What the press wrote before its action waits on an answer stands on screen while it
         // waits: the views hear those fields now, and a run that fails tells them again as it
         // takes the writes back.
@@ -6817,9 +6828,10 @@ impl Hosted {
         match ran {
             // A press that ran as a call waits as that call, kept with the rest of it.
             Ok(Ran::Waits { .. }) if call.is_some() => {}
-            // A press no serial proves at a window with no broker (a program's act on it, an
-            // accessibility action) is no press of the person's: what it made opens aside.
-            Ok(Ran::Done(output)) if serial.is_none() && self.connection.is_local() => {
+            // A press no serial proves that runs here (a program's act on a window with no broker,
+            // an accessibility action, a press on a page served to another's call) is no press of
+            // the person's: what it made opens aside.
+            Ok(Ran::Done(output)) if serial.is_none() => {
                 if self.is_primary(&address)
                     && let Some(made) = output.resources.first()
                 {
@@ -6833,6 +6845,8 @@ impl Hosted {
             // press's then.
             Ok(Ran::Waits { on, run, .. }) => {
                 if let Some(run) = &run {
+                    // An unproven press keeps no press of the person's: what it made opens aside.
+                    let press = if serial.is_some() { press } else { 0 };
                     self.keep_press(run, Some((press, self.is_primary(&address))));
                 }
                 self.waiting(on, run, None, (None, None, None, None));
