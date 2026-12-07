@@ -335,10 +335,17 @@ async fn switch_profile(nm: &NmClient, profile: &Profile, enabled: bool) -> Resu
     }
 }
 
-pub fn set_vpn_connection(name: &str, enabled: bool) -> Result<(), String> {
-    if name.is_empty() || name.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r') {
-        return Err("invalid VPN connection name".into());
+fn require_vpn_identifier(value: &str, label: &str) -> Result<(), String> {
+    if value.is_empty() || value.bytes().any(|b| matches!(b, 0 | b'\n' | b'\r')) {
+        return Err(format!(
+            "{label} must be non-empty and contain no null or newline characters"
+        ));
     }
+    Ok(())
+}
+
+pub fn set_vpn_connection(name: &str, enabled: bool) -> Result<(), String> {
+    require_vpn_identifier(name, "VPN connection name")?;
     with_nm(|nm| async move {
         let profile = profile_named(&nm, name).await?;
         switch_profile(&nm, &profile, enabled).await
@@ -348,9 +355,7 @@ pub fn set_vpn_connection(name: &str, enabled: bool) -> Result<(), String> {
 /// By immutable UUID, so a security-relevant local credential stays bound to the profile and not to a
 /// name.
 pub fn set_vpn_connection_uuid(uuid: &str, enabled: bool) -> Result<(), String> {
-    if uuid.is_empty() || uuid.bytes().any(|b| matches!(b, 0 | b'\n' | b'\r')) {
-        return Err("invalid VPN connection UUID".into());
-    }
+    require_vpn_identifier(uuid, "VPN connection UUID")?;
     with_nm(|nm| async move {
         let profile = nm.profile(uuid).await?;
         switch_profile(&nm, &profile, enabled).await
@@ -363,9 +368,7 @@ pub fn import_vpn_config(kind: &str, path: &str) -> Result<(), String> {
 
 /// By its exact connection name; errors for an invalid name or when `NetworkManager` refuses.
 pub fn delete_vpn_connection(name: &str) -> Result<(), String> {
-    if name.is_empty() || name.bytes().any(|b| matches!(b, 0 | b'\n' | b'\r')) {
-        return Err("invalid VPN connection name".into());
-    }
+    require_vpn_identifier(name, "VPN connection name")?;
     with_nm(|nm| async move {
         let profile = profile_named(&nm, name).await?;
         nm.delete(&profile).await
@@ -373,9 +376,7 @@ pub fn delete_vpn_connection(name: &str) -> Result<(), String> {
 }
 
 pub fn delete_vpn_connection_uuid(uuid: &str) -> Result<(), String> {
-    if uuid.is_empty() || uuid.bytes().any(|b| matches!(b, 0 | b'\n' | b'\r')) {
-        return Err("invalid VPN connection UUID".into());
-    }
+    require_vpn_identifier(uuid, "VPN connection UUID")?;
     with_nm(|nm| async move {
         let profile = nm.profile(uuid).await?;
         nm.delete(&profile).await
