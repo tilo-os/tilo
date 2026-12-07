@@ -399,14 +399,15 @@ fn pin(session: &Session, field: &str) -> (String, bool) {
     (format!("tl:{HANDMADE}:{}", pin.target.id_string()), wiped)
 }
 
-/// Open `address` as an agent does, after the person pressed New book in the window: what the
-/// open runs is nobody's press, so the pin it reaches is wiped without asking anyone.
-fn agent_opens_after_a_press(session: &mut Session, address: &str) {
+/// Open `address` as the person's own system delivers an open (a link they followed, a search hit
+/// they chose), after they pressed New book in the window: what the open runs is no press, so the
+/// pin it reaches is wiped without asking anyone.
+fn delivered_open_after_a_press(session: &mut Session, address: &str) {
     session.window.press_named("New book");
     session.settle();
     session
         .invoke(None, None, address, "open", &serde_json::Map::new())
-        .expect("the agent's open");
+        .expect("the delivered open");
     session.settle();
     assert!(
         pin(session, "first_pin").1,
@@ -419,20 +420,20 @@ fn agent_opens_after_a_press(session: &mut Session, address: &str) {
     );
 }
 
-// USER REQUIREMENT: an agent's open after the person pressed is no press of theirs.
+// USER REQUIREMENT: an open the system delivers after the person pressed is no press of theirs.
 #[test]
-fn an_agents_open_after_a_press_is_not_the_persons_press() {
+fn an_open_delivered_after_a_press_is_not_the_persons_press() {
     let _settled = ui::motion::testing::settled();
     let mut session = Session::new(HANDMADE, "ada");
     session.stage("two pins");
     session.settle();
     let (beacon, _) = pin(&session, "first_pin");
-    agent_opens_after_a_press(&mut session, &beacon);
+    delivered_open_after_a_press(&mut session, &beacon);
 }
 
-// USER REQUIREMENT: what an agent's open leads the view to open is no press of the person's.
+// USER REQUIREMENT: what a delivered open leads the view to open is no press of the person's.
 #[test]
-fn what_an_agents_open_leads_to_is_not_the_persons_press() {
+fn what_a_delivered_open_leads_to_is_not_the_persons_press() {
     let _settled = ui::motion::testing::settled();
     let mut session = Session::new(HANDMADE, "ada");
     session.stage("a signpost");
@@ -447,7 +448,7 @@ fn what_an_agents_open_leads_to_is_not_the_persons_press() {
         panic!("the signpost is on the shelf");
     };
     let signpost = format!("tl:{HANDMADE}:{}", signpost.target.id_string());
-    agent_opens_after_a_press(&mut session, &signpost);
+    delivered_open_after_a_press(&mut session, &signpost);
 }
 
 // USER REQUIREMENT: a call nobody pressed does not make what opens after it the person's press.
