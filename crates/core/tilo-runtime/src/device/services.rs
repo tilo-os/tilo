@@ -8379,20 +8379,10 @@ impl RuntimeActionProvider {
     /// answers, as an app and an agent are.
     fn resolve_asked(
         &self,
-        caller: &Caller,
         request: &InvokeRequest,
         session: &AdmittedRuntimeSession,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        let direct_remote_device_ask =
-            !session.own_shell
-                && session.agent.is_none()
-                && self.is_the_person(caller)
-                && caller.device_public_key().is_none()
-                && caller.handing_seat().is_none()
-                && self.workspaces.copies().asked_store().is_some_and(|store| {
-                    store.is_remote_device_ask(&request.target.address.resource)
-                });
-        if session.agent.is_some() || (!session.own_shell && !direct_remote_device_ask) {
+        if session.agent.is_some() || !session.own_shell {
             return Pending::ready(Err(ActionCallError::Refused {
                 reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
             }));
@@ -8460,7 +8450,7 @@ impl RuntimeActionProvider {
             return tree.answers.invoke(&device, request);
         }
         if tilo_actions::remote::asked::is_resolve(&request.target) {
-            return self.resolve_asked(caller, &request, session);
+            return self.resolve_asked(&request, session);
         }
         // What an agent asks shown goes on its person's layout, where their devices show it.
         if session.agent.is_some()

@@ -296,17 +296,13 @@ fn the_persons_own_connection(
         .expect("the connection is answered")
 }
 
-/// What the person's own connection answers of another device's questions stays as it was.
+/// A plain connection of the person's account without their shell answers no question either:
+/// another device's boot unlock and key certification are answered in the person's shell alone.
 #[test]
-fn the_persons_own_connection_answers_another_devices_questions() {
-    for (told, approved) in answered(
-        "device::services::answered_by_tests::the_persons_own_connection_answers_another_devices_questions",
+fn the_persons_own_connection_answers_no_question() {
+    assert_refused(answered(
+        "device::services::answered_by_tests::the_persons_own_connection_answers_no_question",
         the_persons_own_connection,
-        &[unlock, certify],
-    )
-    .into_iter()
-    .flatten()
-    {
-        assert!(approved, "the person's own connection answers as before: told {told}");
-    }
+        &[unlock, certify, plain],
+    ));
 }

@@ -3011,6 +3011,118 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     );
 }
 
+const ASK_ON_THE_DEVICE_ENDPOINT_TEST: &str =
+    "device::services::tests::a_program_that_came_as_the_persons_own_connection_answers_no_ask";
+
+/// A program of the account reaches the person's tree on the device endpoint however it dialled
+/// that socket ([`super::super::unclaimed::DeviceOnly::answer_by_the_person`] opens every seat
+/// this device admits), so its calls there come as the person's own connection. That still
+/// answers no question that waits for them: only their shell's press does. Without that, the
+/// program answers the `certifyKey` ask its own call left and the root signs the key.
+#[test]
+fn a_program_that_came_as_the_persons_own_connection_answers_no_ask() {
+    use tilo_actions::remote::ActionProvider as _;
+    use tilo_actions::remote::ReceiptStatus;
+
+    let Some(root) = isolated_root(ASK_ON_THE_DEVICE_ENDPOINT_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
+    // The device keeps the person's root: it answers what waits for that root from here.
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+
+    // A program of theirs asks for a key to be certified: what only the root signs waits as
+    // their ask, answered no key itself.
+    let (program, as_program) = daemon
+        .program_tree_from(Some(&workspace), "probe", None)
+        .unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[12; 32])
+        .verifying_key()
+        .to_bytes();
+    let request = InvokeRequest {
+        invocation: tilo_actions::InvocationId::new(),
+        ..InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: tilo_device_identity::login::PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new(
+                    tilo_device_identity::login::RESOURCE,
+                    tilo_device_identity::login::CERTIFY_KEY,
+                ),
+            },
+            serde_json::Map::from_iter([("key".to_owned(), json!(hex::encode(key)))]),
+        )
+    };
+    let invocation = request.invocation;
+    let receipt = program
+        .invoke(&as_program, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the call")
+        .expect("the call is admitted");
+    assert!(
+        !matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "a program is answered no key of its own: {:?}",
+        receipt.status
+    );
+    let until = Instant::now() + Duration::from_secs(60);
+    let record = loop {
+        if let Some(at) = store.record(&invocation.0.to_string()) {
+            break at.record;
+        }
+        assert!(
+            Instant::now() < until,
+            "their person is asked the key: {receipt:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    // The person's own connection, as every program of theirs that dialled the device endpoint
+    // comes to this daemon: its call is no press, so it answers no question of theirs.
+    let (tree, own) = daemon.connection_tree_in(None).unwrap();
+    assert!(
+        own.is_own_connection(),
+        "the device endpoint answers the account as their own: {own:?}"
+    );
+    let resolve = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(record, tilo_actions::remote::asked::RESOLVE),
+        },
+        serde_json::Map::from_iter([("resolution".to_owned(), json!("approve"))]),
+    );
+    let answered = tree
+        .invoke(&own, resolve)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the answer");
+    let refused = match answered {
+        Err(refused) => refused,
+        Ok(receipt) => {
+            let ended = daemon
+                .asked
+                .observe(&as_program, &invocation)
+                .map(|state| state.update);
+            panic!(
+                "a connection that is not their shell answered it: {receipt:?}, and the call \
+                 ended {ended:?}"
+            );
+        }
+    };
+    assert!(
+        refused
+            .to_string()
+            .contains(tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM),
+        "{refused:#}"
+    );
+}
+
 const FOUND_ON_A_PERSONS_TEST: &str =
     "device::services::tests::founding_on_a_persons_device_is_told_it_has_one";
 
