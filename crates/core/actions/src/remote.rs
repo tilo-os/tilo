@@ -41,7 +41,6 @@ mod application;
 pub mod asked;
 /// An app's sound output on the device, on the connection its launcher handed it.
 pub mod audio_output;
-pub mod calendar;
 /// An outside service's call carried into a workspace's call, on an app's connection.
 pub mod call;
 mod caller;

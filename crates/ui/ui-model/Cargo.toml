@@ -131,11 +131,6 @@ cosmic-text = { workspace = true, features = ["fontconfig", "peniko", "swash", "
 tilo-test-env = { path = "../../../tools/test-env" }
 runtime-collab = { package = "tilo-runtime-collab", path = "../../core/runtime-collab", features = ["settings-host"] }
 
-[[example]]
-name = "page-share-probe"
-path = "examples/page_share_probe.rs"
-required-features = ["native", "webview"]
-
 # Its own binary: it installs a counting global allocator.
 [[test]]
 name = "held-memory"

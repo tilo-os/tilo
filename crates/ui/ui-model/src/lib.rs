@@ -168,7 +168,6 @@ pub mod session_api;
 pub mod state;
 pub mod undo;
 pub mod view;
-pub mod window_share_stage;
 // Paragraph composition is the document engine's, so the reader, the word processor and PDF
 // export lay text out by one policy.
 pub use state::State;

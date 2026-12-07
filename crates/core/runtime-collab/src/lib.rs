@@ -27,8 +27,6 @@
 pub mod browser_service_sessions;
 pub mod file_clipboard;
 pub use browser_service_sessions::*;
-pub mod retained_person;
-pub mod retained_retirement;
 
 #[cfg(feature = "client")]
 use runtime_portal::NotAvailable;
