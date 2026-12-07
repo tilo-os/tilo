@@ -496,7 +496,7 @@ impl Workspaces {
             }
             None => None,
         };
-        self.delete(workspace, deletion)
+        self.delete(workspace, device.user_public_key, deletion)
             .await
             .map_err(ActionCallError::refused)?;
         Ok(serde_json::json!({ "deleted": workspace }))
@@ -1156,12 +1156,18 @@ impl Workspaces {
                 false
             }
             ServiceOperation::DeleteOwnWorkspace => {
-                // The server's person deletes any workspace it hosts; anyone
-                // else one of their own, which their grant reaches.
+                // A workspace is deleted by the person its governance names as its owner, and by
+                // nobody else: the host's own person owns nothing it hosts for another person.
+                // What this device is shown is answered from memory first, so a stranger's call
+                // wakes nothing; only then is its governance asked, which wakes one that sleeps
+                // here.
                 let workspace = args.required_text("workspace")?;
-                let theirs =
-                    person == self.inner.host.cert.user_public_key || self.owns(&person, workspace);
-                if !theirs || !self.lists_to(device, workspace) {
+                let theirs = self.lists_to(device, workspace)
+                    && self
+                        .owner_of(workspace)
+                        .await
+                        .is_some_and(|owner| owner == person);
+                if !theirs {
                     return Err(ActionCallError::refused(
                         AdminRefusal::NotYourOwn.to_reason(),
                     ));

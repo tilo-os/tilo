@@ -645,17 +645,21 @@ impl Workspaces {
 
     /// A page's deletion of `workspace`, a workspace of the calling device's
     /// person with nobody else in it: final, with everything this server keeps
-    /// of it. Whose a workspace is, the same check answers as for making one,
-    /// and the server's own person deletes any it hosts.
+    /// of it. Whose a workspace is, `delete` answers, by the owner its
+    /// governance names; a page asks only what the device is shown first, so a
+    /// call that may not delete wakes nothing and its people are never counted.
     async fn page_delete(
         &self,
         device: &DeviceCert,
         workspace: &str,
     ) -> Result<WorkspacesReply, CollaborationError> {
         let person = device.user_public_key;
-        let theirs =
-            person == self.inner.host.cert.user_public_key || self.owns(&person, workspace);
-        if !theirs || !self.lists_to(device, workspace) {
+        let theirs = self.lists_to(device, workspace)
+            && self
+                .owner_of(workspace)
+                .await
+                .is_some_and(|owner| owner == person);
+        if !theirs {
             return Err(CollaborationError::new(
                 tilo_server_protocol::workspaces::AdminRefusal::NotYourOwn.to_reason(),
             ));
@@ -667,7 +671,7 @@ impl Workspaces {
                 return Err(CollaborationError::new("other people are in the workspace"));
             }
         }
-        self.delete(workspace, None)
+        self.delete(workspace, person, None)
             .await
             .map_err(CollaborationError::new)?;
         Ok(WorkspacesReply::Deleted)

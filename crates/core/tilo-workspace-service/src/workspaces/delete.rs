@@ -39,6 +39,7 @@ use tilo_lock::RwLockRecover as _;
 use tilo_peer_state::direct::DeletedHere;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::ended::{Ended, Endings, WorkspaceDeletion};
+use tilo_server_protocol::workspaces::WorkspaceSummary;
 
 /// The extension of the marker of a workspace this host deleted.
 pub(super) const DELETED: &str = "deleted";
@@ -46,39 +47,66 @@ pub(super) const DELETED: &str = "deleted";
 /// person's.
 const BRANCHING: &str = "branching";
 
+/// What a call for a workspace this device does not have is refused with, and a call by someone
+/// the workspace does not have as a member: whether it exists is not a fact a refusal gives away.
+const NOT_HERE: &str = "this device does not have that workspace";
+
+/// Whether the summary a sleeping workspace keeps lists `person` among its people now. It may
+/// only refuse, before the workspace is opened: one it lists is decided by its own governance.
+fn lists(summary: &WorkspaceSummary, person: [u8; 32]) -> bool {
+    let person = hex::encode(person);
+    summary
+        .members
+        .iter()
+        .any(|member| !member.removed && member.id.person_id() == Some(person.as_str()))
+}
+
 impl Workspaces {
-    /// Delete `workspace`, with everything this host keeps of it: final.
-    /// Whose it is to delete the caller decides (the host's operation checks
-    /// its owner).
+    /// The person `workspace`'s governance names as its owner: whose call deletes it. A workspace
+    /// that sleeps here is woken for the answer, and its governance is the one place that says
+    /// whose it is: `None` for one this device does not have, so a call that cannot read it is
+    /// refused as one about a workspace that is not here.
+    pub(super) async fn owner_of(&self, workspace: &str) -> Option<[u8; 32]> {
+        let hosted = self.wake(workspace).await.ok().flatten()?;
+        let hosted = hosted.lock().await;
+        Some(hosted.peer().governance().owner_user_public_key())
+    }
+
+    /// Delete `workspace`, with everything this host keeps of it: final. `by` is the person the
+    /// call is made for, and only the person the workspace's governance names as its owner may
+    /// delete it: the check runs before its machine is asked, so a call that may not delete
+    /// leaves everything as it was.
     ///
     /// `by_its_owner` is the deletion a device of the workspace's owner signed, where its owner
     /// deleted it: this host keeps it, with the people the workspace had then, and hands it to
     /// every device of theirs it turns away from then on ([`Self::endings_for`]), which lets its
     /// copy go once the signature verifies against the owner the copy names. This host mints
-    /// none: a workspace it deletes on its own call is said deleted with nothing to check, and its
-    /// members' devices keep what they hold of it.
+    /// none: a deletion its owner makes through this host without a signed one is said deleted
+    /// with nothing to check, and its members' devices keep what they hold of it.
     ///
     /// # Errors
     ///
-    /// The workspace is not hosted here, the deletion names another one, its Linux machine could
-    /// not be deleted, or the deletion could not be recorded. Once recorded, what is left of it is
-    /// removed when the host opens again.
+    /// The workspace is not hosted here, the caller is not its owner, the deletion names another
+    /// one, its Linux machine could not be deleted, or the deletion could not be recorded. Once
+    /// recorded, what is left of it is removed when the host opens again.
     pub async fn delete(
         &self,
         workspace: &str,
+        by: [u8; 32],
         by_its_owner: Option<WorkspaceDeletion>,
     ) -> Result<(), String> {
-        let owner = self
-            .own()
-            .and_then(|own| own.owner_of(workspace))
-            .unwrap_or_else(|| self.device_cert().user_public_key);
-        let hosted = match self.inner.workspaces.get(workspace) {
-            Some(hosted) => hosted,
-            None => self
-                .wake(workspace)
-                .await?
-                .ok_or("this device does not have that workspace")?,
-        };
+        // The summary a sleeping workspace keeps names its people and only refuses: someone it
+        // does not list is answered as one asking about a workspace this device does not have is,
+        // before anything opens, so their call wakes nothing and learns nothing.
+        let sleeping = self.inner.hibernated.get(workspace);
+        if sleeping.is_some_and(|stub| !lists(&stub.summary, by)) {
+            return Err(NOT_HERE.to_owned());
+        }
+        // Its governance decides, awake or woken for this call: one rule, read on the workspace.
+        if self.owner_of(workspace).await != Some(by) {
+            return Err(NOT_HERE.to_owned());
+        }
+        let hosted = self.wake(workspace).await?.ok_or(NOT_HERE)?;
         // Before the workspace is held: its machine's host enters it to be
         // asked, which takes the workspace's lock.
         self.delete_machine(workspace).await?;
@@ -142,8 +170,9 @@ impl Workspaces {
             .deletions
             .send((workspace.to_owned(), workspace_id));
         let _ = self.inner.changes.send(workspace.to_owned());
-        // Gone from their list too, remembered as gone so a device that was away lets it go.
-        self.unlist_for(&owner, workspace).await;
+        // Gone from the owner's list too, remembered as gone so a device that was away lets it
+        // go: `by` is its owner, as the check above answered.
+        self.unlist_for(&by, workspace).await;
         Ok(())
     }
 
@@ -162,7 +191,8 @@ impl Workspaces {
             if let Some(id) = WorkspaceId::parse(&workspace) {
                 workspaces.let_go_member(id);
             }
-            if let Err(error) = workspaces.delete(&workspace, Some(deletion)).await {
+            let by = deletion.signer.user_public_key;
+            if let Err(error) = workspaces.delete(&workspace, by, Some(deletion)).await {
                 tracing::warn!(
                     %workspace,
                     %error,
@@ -303,8 +333,8 @@ pub(super) fn passed_over(
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(DELETED) => {
             if let Some(workspace_id) = stem.and_then(tilo_server_protocol::WorkspaceId::parse) {
-                // The marker holds the owner's deletion where they deleted it: empty for one this
-                // host deleted on its own call.
+                // The marker holds the owner's deletion where they deleted it: empty where their
+                // call carried none.
                 // One that does not read is still refused as deleted, with nothing to show.
                 let by_its_owner = match std::fs::read(path) {
                     Ok(kept) if kept.is_empty() => None,

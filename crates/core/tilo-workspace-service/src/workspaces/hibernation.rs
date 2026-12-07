@@ -405,7 +405,7 @@ mod tests {
 
     use tilo_lock::MutexRecover as _;
 
-    use crate::workspaces::fixtures::{hosting_device, test_host as test_holder};
+    use crate::workspaces::fixtures::{admit_device, hosting_device, test_host as test_holder};
 
     #[tokio::test]
     async fn hibernate_and_transparently_wake_preserves_metadata_and_state() {
@@ -456,5 +456,89 @@ mod tests {
         assert_eq!(workspaces.resident_count(), 1);
         assert_eq!(workspaces.hibernated_count(), 0);
         assert!(!workspaces.is_hibernated(&ws_id));
+    }
+
+    /// A stranger's call is answered as one for a workspace this device does not have, and
+    /// wakes nothing: the summary the sleeping workspace keeps refuses it alone.
+    #[tokio::test]
+    async fn a_strangers_call_is_refused_as_missing_and_wakes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_holder(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        let made = workspaces.create("Sleeping").await.unwrap();
+        assert_eq!(workspaces.hibernate_idle(Duration::ZERO).await, 1);
+
+        let refused = workspaces
+            .delete(&made.workspace, [0x44; 32], None)
+            .await
+            .unwrap_err();
+        assert_eq!(refused, "this device does not have that workspace");
+        assert!(
+            workspaces.is_hibernated(&made.workspace) && workspaces.resident_count() == 0,
+            "a stranger's call opens nothing"
+        );
+        server.shutdown().await;
+    }
+
+    /// A member who is not the owner wakes the sleeping workspace, and its governance refuses
+    /// the call there, as a workspace this device does not have is refused: whoever is not its
+    /// owner learns nothing its summary did not say.
+    #[tokio::test]
+    async fn a_member_who_is_not_its_owner_is_refused_after_the_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_holder(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        let made = workspaces.create("Sleeping").await.unwrap();
+        let (_, member) = admit_device(&workspaces, &made.workspace, &cert, 7).await;
+        assert_eq!(workspaces.hibernate_idle(Duration::ZERO).await, 1);
+        assert!(workspaces.is_hibernated(&made.workspace));
+
+        let refused = workspaces
+            .delete(&made.workspace, member.user_public_key, None)
+            .await
+            .expect_err("a member who is not the owner deletes nothing");
+        assert_eq!(
+            refused, "this device does not have that workspace",
+            "denied equals missing, also for a member who is not its owner"
+        );
+        assert!(
+            !workspaces.is_hibernated(&made.workspace),
+            "its member's call woke it, and its governance refused there"
+        );
+        assert!(
+            workspaces.summary(&made.workspace).await.is_ok(),
+            "the workspace stays as it was"
+        );
+        assert_eq!(
+            workspaces
+                .delete(&made.workspace, member.user_public_key, None)
+                .await
+                .unwrap_err(),
+            refused,
+            "awake or woken, one decision answers"
+        );
+        server.shutdown().await;
+    }
+
+    /// Its owner's call deletes a sleeping workspace: the call wakes it, and its governance
+    /// names them, so it goes as one awake does.
+    #[tokio::test]
+    async fn its_owners_call_deletes_a_sleeping_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_holder(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        let made = workspaces.create("Sleeping").await.unwrap();
+        assert_eq!(workspaces.hibernate_idle(Duration::ZERO).await, 1);
+        assert!(workspaces.is_hibernated(&made.workspace));
+
+        workspaces
+            .delete(&made.workspace, workspaces.device_person(), None)
+            .await
+            .expect("its owner deletes it while it sleeps");
+        assert!(workspaces.deleted(made.workspace_id));
+        server.shutdown().await;
     }
 }

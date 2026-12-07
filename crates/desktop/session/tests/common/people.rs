@@ -286,7 +286,11 @@ impl Site {
         )
         .expect("the owner signs the deletion");
         self.runtime
-            .block_on(self.workspaces.delete(&self.workspace, Some(deletion)))
+            .block_on(self.workspaces.delete(
+                &self.workspace,
+                deletion.signer.user_public_key,
+                Some(deletion),
+            ))
             .expect("the site deletes its workspace");
     }
 

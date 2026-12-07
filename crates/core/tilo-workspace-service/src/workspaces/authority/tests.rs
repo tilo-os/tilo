@@ -13,7 +13,7 @@ use tilo_workspace_join::Role;
 
 use crate::workspaces::PersonNames as _;
 use crate::workspaces::actions::tests::grant;
-use crate::workspaces::fixtures::{as_device, given, made_as};
+use crate::workspaces::fixtures::{as_device, device_cert, given, made_as};
 use crate::workspaces::tests::{guest_device, hosting_device, signed_pre_admission, test_host};
 use crate::workspaces::{
     IssueInvitationRequest, PreAdmitRequest, WaitListMail, WaitListSecrets, WaitListed, Workspaces,
@@ -374,6 +374,194 @@ async fn a_page_deletes_a_workspace_of_its_own_with_nobody_else_in_it() {
     assert!(
         !listed.iter().any(|held| held.workspace == workspace),
         "a deleted workspace is on no list: {listed:?}"
+    );
+    server.shutdown().await;
+}
+
+/// A page deletes no workspace the site keeps for another person: a workspace is its owner's to
+/// end, by the owner its governance names, and the site's own person is no owner of theirs.
+#[tokio::test]
+async fn a_page_deletes_no_workspace_the_site_keeps_for_another_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    assert!(
+        workspaces
+            .offer_own_workspaces(crate::workspaces::OwnWorkspaceOffer::free("tilo.test"))
+            .unwrap()
+    );
+    let customer = SigningKey::from_bytes(&rand::random());
+    let person = customer.verifying_key().to_bytes();
+    let made = workspaces
+        .create_for("Applicant", None, person)
+        .await
+        .unwrap();
+    workspaces
+        .own()
+        .unwrap()
+        .record(&person, &made.workspace)
+        .unwrap();
+    let refused = workspaces
+        .page_workspaces(
+            &owner,
+            WorkspacesRequest::Delete {
+                workspace: made.workspace.clone(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(refused, WorkspacesReply::Refused(_)),
+        "the site's person deleted another person's workspace: {refused:?}"
+    );
+    assert!(
+        workspaces.summary(&made.workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+    server.shutdown().await;
+}
+
+/// A page's refused delete wakes nothing: a stranger asking about a sleeping workspace leaves it
+/// asleep, as one asking about a workspace this host does not have does.
+#[tokio::test]
+async fn a_pages_refused_delete_leaves_a_sleeping_workspace_asleep() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    assert!(
+        workspaces
+            .offer_own_workspaces(crate::workspaces::OwnWorkspaceOffer::free("tilo.test"))
+            .unwrap()
+    );
+    let customer = SigningKey::from_bytes(&rand::random());
+    let person = customer.verifying_key().to_bytes();
+    let made = workspaces
+        .create_for("Applicant", None, person)
+        .await
+        .unwrap();
+    workspaces
+        .own()
+        .unwrap()
+        .record(&person, &made.workspace)
+        .unwrap();
+    assert!(workspaces.hibernate(&made.workspace).await.unwrap());
+    assert!(workspaces.is_hibernated(&made.workspace));
+
+    let (_, stranger) = guest_device();
+    let refused = workspaces
+        .page_workspaces(
+            &stranger,
+            WorkspacesRequest::Delete {
+                workspace: made.workspace.clone(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(refused, WorkspacesReply::Refused(_)),
+        "a stranger's page delete is refused: {refused:?}"
+    );
+    assert!(
+        workspaces.is_hibernated(&made.workspace),
+        "a stranger's refused page delete woke the workspace"
+    );
+    server.shutdown().await;
+}
+
+/// A workspace handed to another person through its governance is the new owner's to delete from
+/// a page, and no more the former owner's, whose list still names it.
+#[tokio::test]
+async fn a_page_deletes_a_workspace_handed_to_another_person_for_the_new_owner_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    assert!(
+        workspaces
+            .offer_own_workspaces(crate::workspaces::OwnWorkspaceOffer::free("tilo.test"))
+            .unwrap()
+    );
+    let former = SigningKey::from_bytes(&rand::random());
+    let former_person = former.verifying_key().to_bytes();
+    let made = workspaces
+        .create_for("Applicant", None, former_person)
+        .await
+        .unwrap();
+    workspaces
+        .own()
+        .unwrap()
+        .record(&former_person, &made.workspace)
+        .unwrap();
+    let (former_key, former_device) = device_cert(
+        &former,
+        "laptop",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    workspaces
+        .enter(&made.workspace, (&former_device, &former_key))
+        .await
+        .expect("a device of the owner's enters the workspace");
+    crate::workspaces::fixtures::remember_admitted(&former_device, &former_key);
+
+    // Its owner hands it to another person through its governance.
+    let heir = SigningKey::from_bytes(&rand::random());
+    let heir_person = heir.verifying_key().to_bytes();
+    let (heir_key, heir_device) = device_cert(
+        &heir,
+        "laptop",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    made_as(
+        workspaces,
+        &made.workspace,
+        &former_device,
+        WorkspaceMembershipCommand::Place {
+            person: heir_person,
+            place: crate::workspaces::MemberPlace::Owner,
+            name: None,
+        },
+    )
+    .await
+    .expect("the owner hands the workspace on");
+
+    let delete = || WorkspacesRequest::Delete {
+        workspace: made.workspace.clone(),
+    };
+    // The person who gave it away deletes it no more, though their list still names it.
+    let refused = workspaces.page_workspaces(&former_device, delete()).await;
+    assert!(
+        matches!(refused, WorkspacesReply::Refused(_)),
+        "the person who gave the workspace away deleted it: {refused:?}"
+    );
+    assert!(
+        workspaces.summary(&made.workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+
+    // Its new owner deletes it, once the person who gave it away has left it.
+    workspaces
+        .enter(&made.workspace, (&heir_device, &heir_key))
+        .await
+        .expect("a device of the new owner's enters the workspace");
+    crate::workspaces::fixtures::remember_admitted(&heir_device, &heir_key);
+    made_as(
+        workspaces,
+        &made.workspace,
+        &heir_device,
+        removal(former_person),
+    )
+    .await
+    .expect("the new owner removes the person who gave it away");
+    assert!(
+        matches!(
+            workspaces.page_workspaces(&heir_device, delete()).await,
+            WorkspacesReply::Deleted
+        ),
+        "the new owner deletes what was handed to them"
+    );
+    assert!(
+        workspaces.summary(&made.workspace).await.is_err(),
+        "the workspace is deleted"
     );
     server.shutdown().await;
 }

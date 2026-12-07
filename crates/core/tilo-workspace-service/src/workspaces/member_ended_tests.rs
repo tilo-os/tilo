@@ -150,7 +150,11 @@ async fn an_away_device_lets_go_a_workspace_its_owner_deleted() {
     let deletion = deletion_by(OWNER_ROOT, &away.workspace);
     away.serving
         .workspaces()
-        .delete(&away.workspace, Some(deletion))
+        .delete(
+            &away.workspace,
+            deletion.signer.user_public_key,
+            Some(deletion),
+        )
         .await
         .expect("the owner's deletion is kept");
 
@@ -166,7 +170,11 @@ async fn a_deletion_the_owner_did_not_sign_keeps_the_copy() {
     let forged = deletion_by([9; 32], &away.workspace);
     away.serving
         .workspaces()
-        .delete(&away.workspace, Some(forged))
+        .delete(
+            &away.workspace,
+            away.serving.workspaces().device_person(),
+            Some(forged),
+        )
         .await
         .expect("the host keeps what it was handed");
 
@@ -191,7 +199,11 @@ async fn a_deletion_an_agents_grant_signed_keeps_the_copy() {
     let by_grant = deletion_at(grant, &away.workspace, tilo_clock::unix_now_ns());
     away.serving
         .workspaces()
-        .delete(&away.workspace, Some(by_grant))
+        .delete(
+            &away.workspace,
+            by_grant.signer.user_public_key,
+            Some(by_grant),
+        )
         .await
         .expect("the host keeps what it was handed");
 
@@ -266,7 +278,11 @@ async fn a_deletion_a_revoked_device_backdated_keeps_the_copy() {
     );
     away.serving
         .workspaces()
-        .delete(&away.workspace, Some(backdated))
+        .delete(
+            &away.workspace,
+            backdated.signer.user_public_key,
+            Some(backdated),
+        )
         .await
         .expect("the host keeps what it was handed");
 
@@ -363,7 +379,11 @@ async fn a_sites_own_deletion_keeps_the_copy_marked() {
     let away = away("Site's own", 43).await;
     away.serving
         .workspaces()
-        .delete(&away.workspace, None)
+        .delete(
+            &away.workspace,
+            away.serving.workspaces().device_person(),
+            None,
+        )
         .await
         .expect("the site deletes the workspace");
 

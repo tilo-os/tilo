@@ -3344,6 +3344,159 @@ async fn only_its_owner_deletes_a_workspace_and_everything_it_kept_goes_with_it(
     );
 }
 
+/// A workspace the site keeps for a person is theirs to delete by the owner its governance names:
+/// the site's own person deletes nothing of another person's.
+#[tokio::test]
+async fn the_sites_person_deletes_no_workspace_of_another_person() {
+    let site = Site::new().await;
+    let (workspaces, host, root, _) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+
+    let (_, site_device) = hosting_device();
+    let refused = invoke(host, &site_device, delete_request(&workspace)).await;
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason }) if AdminRefusal::from_reason(reason) == Some(AdminRefusal::NotYourOwn)),
+        "the site's person deleted another person's workspace: {refused:?}"
+    );
+    assert!(
+        workspaces.summary(&workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+    site.server.shutdown().await;
+}
+
+/// A workspace that sleeps here is no more the site's person's to delete: whose it is is its
+/// governance's, asked of it as it sleeps too.
+#[tokio::test]
+async fn a_sleeping_workspace_is_no_more_the_sites_persons_to_delete() {
+    let site = Site::new().await;
+    let (workspaces, host, root, _) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+    assert!(workspaces.hibernate(&workspace).await.unwrap());
+    assert!(workspaces.is_hibernated(&workspace));
+
+    let (_, site_device) = hosting_device();
+    let refused = invoke(host, &site_device, delete_request(&workspace)).await;
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason }) if AdminRefusal::from_reason(reason) == Some(AdminRefusal::NotYourOwn)),
+        "the site's person deleted a sleeping workspace of another person's: {refused:?}"
+    );
+    assert!(
+        workspaces.summary(&workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+    site.server.shutdown().await;
+}
+
+/// A stranger asking to delete a sleeping workspace wakes nothing: what a device may be shown is
+/// answered from memory first, so a refused call leaves the workspace asleep, as a call about one
+/// this device does not have does.
+#[tokio::test]
+async fn a_strangers_refused_delete_leaves_a_sleeping_workspace_asleep() {
+    let site = Site::new().await;
+    let (workspaces, host, root, _) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+    assert!(workspaces.hibernate(&workspace).await.unwrap());
+    assert!(workspaces.is_hibernated(&workspace));
+
+    let (_, stranger) = guest_device();
+    let refused = invoke(host, &stranger, delete_request(&workspace)).await;
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason }) if AdminRefusal::from_reason(reason) == Some(AdminRefusal::NotYourOwn)),
+        "a stranger was refused: {refused:?}"
+    );
+    assert!(
+        workspaces.is_hibernated(&workspace),
+        "a stranger's refused delete woke the workspace"
+    );
+    site.server.shutdown().await;
+}
+
+/// A workspace of a person's own here, given away from a device of theirs to `heir` through its
+/// governance: the workspace, and the device it was given away from.
+async fn given_away(site: &Site, heir: &SigningKey) -> (String, DeviceCert) {
+    let (workspaces, host, root, _) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+    let signer = SigningKey::from_bytes(&rand::random());
+    let giver = certified(root, &signer, DeviceCapabilities::member());
+    workspaces
+        .enter(&workspace, (&giver, &signer))
+        .await
+        .expect("a device of the owner's enters the workspace");
+    made_as(
+        workspaces,
+        &workspace,
+        &giver,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Place {
+            person: heir.verifying_key().to_bytes(),
+            place: tilo_peer_state::workspace_membership::MemberPlace::Owner,
+            name: None,
+        },
+    )
+    .await
+    .expect("the workspace is given away");
+    (workspace, giver)
+}
+
+/// A person who gave a workspace of their own away deletes it no more, though it is still listed
+/// to them: only the owner its governance names now may delete it.
+#[tokio::test]
+async fn a_former_owner_who_is_not_the_sites_person_deletes_no_more() {
+    let site = Site::new().await;
+    let (workspaces, host, _, _) = site.parts();
+    let heir = SigningKey::from_bytes(&rand::random());
+    let (workspace, giver) = given_away(&site, &heir).await;
+    assert!(
+        workspaces.owns(&giver.user_public_key, &workspace),
+        "the workspace is still listed as the giver's own"
+    );
+
+    let refused = invoke(host, &giver, delete_request(&workspace)).await;
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason }) if AdminRefusal::from_reason(reason) == Some(AdminRefusal::NotYourOwn)),
+        "the person who gave the workspace away deleted it: {refused:?}"
+    );
+    assert!(
+        workspaces.summary(&workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+    site.server.shutdown().await;
+}
+
+/// The person a workspace was handed to deletes it: what was given away is the new owner's.
+#[tokio::test]
+async fn the_new_owner_deletes_a_workspace_handed_on_to_them() {
+    let site = Site::new().await;
+    let (workspaces, host, _, _) = site.parts();
+    let heir = SigningKey::from_bytes(&rand::random());
+    let (workspace, _) = given_away(&site, &heir).await;
+
+    let heir_device = their_laptop(&heir);
+    let deleted = invoke(host, &heir_device, delete_request(&workspace)).await;
+    assert_eq!(
+        deleted,
+        Ok(json!({ "deleted": workspace })),
+        "the new owner deletes what was handed to them"
+    );
+    assert!(
+        workspaces.summary(&workspace).await.is_err(),
+        "the workspace is deleted"
+    );
+    site.server.shutdown().await;
+}
+
 /// A host keeping workspaces of people's own, with one listed workspace its
 /// entry takes people into by invitation only and keeps a wait list for: the
 /// setup the two checks below share. Returns the host's actions, its

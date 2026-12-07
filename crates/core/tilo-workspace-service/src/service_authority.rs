@@ -73,11 +73,12 @@ pub enum ServiceOperation {
     /// records: anyone else hears the entry's refusal and its wait list.
     CreateOwnWorkspace,
     /// Delete a workspace of the caller's own person here, with everything
-    /// the host keeps of it; the host's person deletes any it hosts. Which
-    /// workspace is theirs the operation's handler checks against the host's
-    /// record of who owns what. Anyone's, on a host that keeps workspaces of
-    /// people's own, as making one is; an agent's grant only when it reaches
-    /// all its person's workspaces, as for making one.
+    /// the host keeps of it: only the person its governance names as its owner
+    /// deletes it, and the host's own person owns nothing it hosts for another
+    /// person. Which workspace is whose the operation's handler checks against
+    /// the workspace's own governance. Anyone's, on a host that keeps
+    /// workspaces of people's own, as making one is; an agent's grant only
+    /// when it reaches all its person's workspaces, as for making one.
     DeleteOwnWorkspace,
     /// Branch a workspace of the caller's own person here: a new workspace of
     /// theirs that starts as a copy of it and goes on apart from it. Which

@@ -4,9 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
+use ed25519_dalek::SigningKey;
+
 use super::WorkspaceMachines;
 use crate::workspaces::Workspaces;
 use crate::workspaces::tests::{hosting_device, test_host};
+use tilo_server_protocol::WorkspaceId;
 
 /// What a test's machines were asked, in order, and whether the workspace
 /// asked about was still hosted when they were.
@@ -296,7 +299,10 @@ async fn a_workspace_is_deleted_after_its_machine_and_stays_when_that_fails() {
         Ok(true),
         Err("tilo-vm-host-0 does not answer".into()),
     );
-    let refused = workspaces.delete(&kept, None).await.unwrap_err();
+    let refused = workspaces
+        .delete(&kept, workspaces.device_person(), None)
+        .await
+        .unwrap_err();
     assert!(
         refused.contains("Linux machine was not deleted") && refused.ends_with("does not answer"),
         "the deletion says the machine stopped it: {refused}"
@@ -309,7 +315,10 @@ async fn a_workspace_is_deleted_after_its_machine_and_stays_when_that_fails() {
     assert_eq!(asked(&noted), [(format!("delete {kept}"), true)]);
 
     let noted = machines(workspaces, Ok(true), Ok(()));
-    workspaces.delete(&gone, None).await.unwrap();
+    workspaces
+        .delete(&gone, workspaces.device_person(), None)
+        .await
+        .unwrap();
     assert_eq!(
         asked(&noted),
         [(format!("delete {gone}"), true)],
@@ -326,7 +335,10 @@ async fn a_workspace_its_owner_deleted_stays_refused_under_its_identity() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     let made = workspaces.create("Gone").await.unwrap();
-    workspaces.delete(&made.workspace, None).await.unwrap();
+    workspaces
+        .delete(&made.workspace, workspaces.device_person(), None)
+        .await
+        .unwrap();
     assert!(workspaces.deleted(made.workspace_id));
     let again = workspaces
         .create_workspace("Gone", Some(&made.workspace))
@@ -355,7 +367,145 @@ async fn a_host_that_runs_no_machines_deletes_as_before() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     let gone = workspaces.create("Gone").await.unwrap().workspace;
-    workspaces.delete(&gone, None).await.unwrap();
+    workspaces
+        .delete(&gone, workspaces.device_person(), None)
+        .await
+        .unwrap();
     assert!(workspaces.summary(&gone).await.is_err());
+    server.shutdown().await;
+}
+
+/// A call that is not the workspace owner's deletes nothing and asks no machine: the owner
+/// check runs before the machine is entered.
+#[tokio::test]
+async fn a_call_that_is_not_its_owners_deletes_nothing_and_asks_no_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let made = workspaces.create("Not theirs").await.unwrap();
+    let noted = machines(workspaces, Ok(true), Ok(()));
+    let refused = workspaces
+        .delete(&made.workspace, [0x44; 32], None)
+        .await
+        .expect_err("a stranger's call is refused");
+    assert_eq!(
+        refused, "this device does not have that workspace",
+        "a refusal names no workspace's existence"
+    );
+    assert!(asked(&noted).is_empty(), "no machine was asked");
+    assert!(
+        workspaces.summary(&made.workspace).await.is_ok(),
+        "the workspace stays as it was"
+    );
+    server.shutdown().await;
+}
+
+/// The deletion a device of the owner signed is the owner's call, even where the host is not
+/// that device: the retry this host hands on is never refused for the host's own person.
+#[tokio::test]
+async fn a_deletion_a_device_of_the_owner_signed_is_the_owners_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let made = workspaces.create("Their call").await.unwrap();
+    let (phone_key, phone) = crate::workspaces::fixtures::device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "phone",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    let deletion = tilo_server_protocol::ended::WorkspaceDeletion::signed(
+        made.workspace_id,
+        tilo_clock::unix_now_ns(),
+        phone.clone(),
+        &phone_key,
+    )
+    .expect("the owner's device signs the deletion");
+    workspaces
+        .delete(
+            &made.workspace,
+            deletion.signer.user_public_key,
+            Some(deletion),
+        )
+        .await
+        .expect("the owner's device's deletion is the owner's call");
+    assert!(workspaces.deleted(made.workspace_id));
+    server.shutdown().await;
+}
+
+/// A caller who may not delete hears what one asking about a workspace this device does not have
+/// hears: denied equals missing.
+#[tokio::test]
+async fn a_call_that_is_not_its_owners_hears_what_a_missing_workspace_hears() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let made = workspaces.create("Not theirs").await.unwrap();
+    let refused = workspaces
+        .delete(&made.workspace, [0x44; 32], None)
+        .await
+        .unwrap_err();
+    let missing = WorkspaceId::new().to_string();
+    let absent = workspaces
+        .delete(&missing, workspaces.device_person(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused, absent, "denied equals missing");
+    assert_eq!(refused, "this device does not have that workspace");
+    assert!(workspaces.summary(&made.workspace).await.is_ok());
+    server.shutdown().await;
+}
+
+/// A workspace changed hands deletes for the person its governance names now, and for nobody
+/// else, on the function every path ends at.
+#[tokio::test]
+async fn a_workspace_changed_hands_deletes_for_its_new_owner_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let made = workspaces.create("Handed on").await.unwrap();
+    let (owner_key, owner_device) = crate::workspaces::fixtures::device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    workspaces
+        .enter(&made.workspace, (&owner_device, &owner_key))
+        .await
+        .expect("a device of the owner's enters the workspace");
+    crate::workspaces::fixtures::remember_admitted(&owner_device, &owner_key);
+    let heir = SigningKey::from_bytes(&[2; 32]);
+    let heir_person = heir.verifying_key().to_bytes();
+    crate::workspaces::fixtures::made_as(
+        workspaces,
+        &made.workspace,
+        &owner_device,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Place {
+            person: heir_person,
+            place: tilo_peer_state::workspace_membership::MemberPlace::Owner,
+            name: None,
+        },
+    )
+    .await
+    .expect("the workspace is handed on");
+
+    let refused = workspaces
+        .delete(&made.workspace, workspaces.device_person(), None)
+        .await
+        .expect_err("the person who gave it away deletes nothing");
+    assert_eq!(refused, "this device does not have that workspace");
+    assert!(
+        workspaces.summary(&made.workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+
+    workspaces
+        .delete(&made.workspace, heir_person, None)
+        .await
+        .expect("the new owner deletes what was handed to them");
+    assert!(workspaces.deleted(made.workspace_id));
     server.shutdown().await;
 }
