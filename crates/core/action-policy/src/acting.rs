@@ -52,6 +52,32 @@ impl ActingPolicy for tilo_member_types::Acting {
 }
 
 impl<'a> Authority<'a> {
+    /// The grants the person gave the program whose image `program` names, and no others: only
+    /// those the person themselves wrote, at the path the kernel gave the image. A grant another
+    /// member gave the program counts for nobody but them.
+    fn program_grants(&self, program: &Grantee) -> Vec<&'a Grant> {
+        let Grantee::Program { path, .. } = program else {
+            return Vec::new();
+        };
+        self.person
+            .grants
+            .iter()
+            .copied()
+            .filter(|grant| {
+                grant.program_giver(path).is_some()
+                    && self.person.grantees.contains(&grant.granted_by)
+            })
+            .collect()
+    }
+
+    /// Whether the person gave the program at `program`'s path a grant of their own, so that
+    /// [`Self::with_program`] holds the program to anything at all. A program nothing names is
+    /// decided as its person, which what keeps a person's own things refuses to answer.
+    #[must_use]
+    pub fn program_granted(&self, program: &Grantee) -> bool {
+        !self.program_grants(program).is_empty()
+    }
+
     /// The same authority, acting through the program whose image `program` names, `granted`
     /// when its person gave that program a grant in any workspace. A program names a binary, not
     /// who runs it, so it never widens its person: a program its person gave grants, here or in
@@ -61,19 +87,10 @@ impl<'a> Authority<'a> {
     /// nobody but them. A program nobody gave a grant is its person.
     #[must_use]
     pub fn with_program(mut self, program: Option<&(Grantee, bool)>) -> Self {
-        let Some((program @ Grantee::Program { path, .. }, granted)) = program else {
+        let Some((program, granted)) = program else {
             return self;
         };
-        let given: Vec<&'a Grant> = self
-            .person
-            .grants
-            .iter()
-            .copied()
-            .filter(|grant| {
-                grant.program_giver(path).is_some()
-                    && self.person.grantees.contains(&grant.granted_by)
-            })
-            .collect();
+        let given = self.program_grants(program);
         if *granted || !given.is_empty() {
             self.bounds.push(Party::new(vec![program.clone()], given));
         }

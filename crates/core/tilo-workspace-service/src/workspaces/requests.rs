@@ -59,6 +59,11 @@ pub fn asking_person(
     if !caller.acting().is_person() || caller.acting().app().is_some() {
         return Err(ActionCallError::UnknownAction);
     }
+    // What a person's own device keeps for them is theirs alone: a program that dialled the
+    // daemon, or one a seat's shell handed over, is never the person, whatever it asks here.
+    if caller.handed_program().is_some() {
+        return Err(ActionCallError::UnknownAction);
+    }
     let certificate = certificate
         .filter(|certificate| {
             caller.device_public_key() == Some(&certificate.device_public_key)

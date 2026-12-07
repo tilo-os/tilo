@@ -8050,3 +8050,536 @@ fn a_program_is_not_listed_what_this_device_keeps_for_its_person_alone() {
         );
     }
 }
+
+/// A program is not the person at what the workspace's host keeps for them either: their vault,
+/// their accounts and their models are the workspace's, decided by its grants, and a program no
+/// grant names reaches none of them, as it reaches no action nothing serves. The person's own
+/// calls do.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the whole read: the person's add and what each program is refused"
+)]
+#[test]
+fn a_program_gets_no_workspace_vault_accounts_or_models() {
+    use tilo_actions::remote::{ReceiptStatus, VAULT_PROVIDER};
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_workspace_vault_accounts_or_models",
+    ) else {
+        return;
+    };
+    let answers = |request: &InvokeRequest| calls.answers(request);
+    let own = |answered: Result<_, ActionCallError>| {
+        answered.expect("the person's own call reaches the workspace's vault and accounts")
+    };
+
+    let add = a_call(
+        VAULT_PROVIDER,
+        "vault",
+        "add",
+        json!({"kind": "login", "secret": "hunter2", "title": "Mail"}),
+    );
+    let (added, bare, handed) = answers(&add);
+    let ReceiptStatus::Completed { output } = own(added).status else {
+        panic!("the person's own call adds the login");
+    };
+    let reference = output
+        .value
+        .as_ref()
+        .and_then(|view| view.get("reference"))
+        .and_then(serde_json::Value::as_str)
+        .expect("the login's reference is answered")
+        .to_owned();
+    for (who, answered) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if the vault is nothing the workspace's host keeps"
+        );
+    }
+
+    // What the person reads back: the secret they kept, the items there, the accounts, and a
+    // change of the vault. Each is missing to a program, as an action nothing serves is.
+    let person = [
+        a_call(VAULT_PROVIDER, "vault", "list", json!({})),
+        a_call(
+            VAULT_PROVIDER,
+            "vault",
+            "reveal",
+            json!({"item": reference}),
+        ),
+        a_call(
+            tilo_workspace_records::accounts::PROVIDER,
+            "accounts",
+            "list",
+            json!({}),
+        ),
+        a_call(
+            VAULT_PROVIDER,
+            "vault",
+            "remove",
+            json!({"item": reference}),
+        ),
+    ];
+    for request in &person {
+        let (answered, bare, handed) = answers(request);
+        let answered = own(answered);
+        if request.target.address.action == "reveal" {
+            assert_eq!(
+                answered.status,
+                ReceiptStatus::Completed {
+                    output: tilo_actions::ActionOutput {
+                        value: Some(json!({"value": "hunter2"})),
+                        resources: Vec::new(),
+                    },
+                },
+                "the person's own call reads the secret they kept"
+            );
+        }
+        for (who, refused) in [
+            ("a program that dialled", bare),
+            ("a seat's handed program", handed),
+        ] {
+            assert_eq!(
+                refused.unwrap_err(),
+                ActionCallError::UnknownAction,
+                "{who} is answered as if `{}` reaches nothing the workspace's host keeps",
+                request.target.address.action
+            );
+        }
+    }
+
+    // The person's models are the ones their shell reaches: a program gets none of them either.
+    let models = a_call(
+        tilo_workspace_records::models::PROVIDER,
+        "models",
+        "list",
+        json!({}),
+    );
+    let (_, bare, handed) = answers(&models);
+    for (who, refused) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            refused.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if the person's models are its to list"
+        );
+    }
+}
+
+/// A program that dialled the daemon carries the image it runs, as a real dial does, and no
+/// grant from its person names it: the workspace's vault is missing to it, as it is to a program
+/// that carries none. A refusal by the grants is what a real dial meets.
+#[test]
+fn a_program_with_an_image_no_grant_names_is_refused_the_workspaces_vault() {
+    use tilo_actions::remote::VAULT_PROVIDER;
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_with_an_image_no_grant_names_is_refused_the_workspaces_vault",
+    ) else {
+        return;
+    };
+    let listed = a_call(VAULT_PROVIDER, "vault", "list", json!({}));
+    let (answered, bare, handed) = calls.answers(&listed);
+    answered.expect("the person's own call lists the workspace's vault");
+    for (who, refused) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            refused.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} carries the image it runs, and no grant of its person names it: the vault is \
+             missing to it"
+        );
+    }
+}
+
+/// A program its person's own grant names, at the image it runs, reaches the workspace's vault:
+/// the grant is what a program's reach is, and the dispatch carries the image it read into the
+/// run the workspace's host decides by.
+#[test]
+fn a_program_its_person_granted_at_its_image_reaches_the_workspaces_vault() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+    use tilo_actions::remote::{ReceiptStatus, VAULT_PROVIDER};
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_its_person_granted_at_its_image_reaches_the_workspaces_vault",
+    ) else {
+        return;
+    };
+    let workspace = calls.daemon.workspace.clone();
+    let grant = Grant::new(
+        "the probe reads the vault",
+        Grantee::Program {
+            path: PROGRAM_IMAGE.0.to_owned(),
+            sha256: PROGRAM_IMAGE.1,
+        },
+        TreePath::workspace(workspace.as_str())
+            .app(tilo_app_id::apps::PASSWORDS)
+            .kind(tilo_app_id::passwords::VAULT_KIND)
+            .rest()
+            .action("list"),
+        KindSet::READ_UNDOABLE,
+        Answer::Allow,
+        Grantee::person(calls.daemon.actor.clone()),
+    );
+    let _ = tilo_rt::app().block_on(async {
+        tilo_workspace_service::workspaces::fixtures::record_grants(
+            calls.daemon.workspaces(),
+            &workspace,
+            &[grant],
+        )
+        .await;
+    });
+    let listed = a_call(VAULT_PROVIDER, "vault", "list", json!({}));
+    let (answered, bare, handed) = calls.answers(&listed);
+    answered.expect("the person's own call lists the workspace's vault");
+    for (who, reached) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        let reached = reached.unwrap_or_else(|refused| {
+            panic!("the grant its person gave it at its image admits {who}: {refused:?}")
+        });
+        assert!(
+            matches!(reached.status, ReceiptStatus::Completed { .. }),
+            "the vault answers {who} as its person granted: {reached:?}"
+        );
+    }
+}
+
+/// A program is not the person at the services their workspace connected: the connections are
+/// kept for the person, decided by the workspace's grants, and a program no grant names lists
+/// none of them. The person's own call does.
+#[test]
+fn a_program_gets_no_workspace_connections() {
+    use tilo_workspace_records::connections::{LIST, PROVIDER, RESOURCE};
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_workspace_connections",
+    ) else {
+        return;
+    };
+    let listed = a_call(PROVIDER, RESOURCE, LIST, json!({}));
+    let (answered, bare, handed) = calls.answers(&listed);
+    answered.expect("the person's own call lists the workspace's connections");
+    for (who, refused) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            refused.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if the connections are nothing the workspace's host keeps"
+        );
+    }
+}
+
+/// A program is not the person at the log of what they were told: a host answers it neither to a
+/// program that dialled the daemon nor to one a seat handed over, and the person's own call does.
+#[test]
+fn a_program_gets_no_workspace_telling() {
+    use tilo_person_services::person_telling::{PROVIDER, addresses};
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_workspace_telling",
+    ) else {
+        return;
+    };
+    let told = a_call(PROVIDER, addresses::RESOURCE, addresses::LIST, json!({}));
+    let (answered, bare, handed) = calls.answers(&told);
+    answered.expect("the person's own call reads what they were told");
+    for (who, refused) in [
+        ("a program that dialled", bare),
+        ("a seat's handed program", handed),
+    ] {
+        assert_eq!(
+            refused.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if what the person was told is nothing this device keeps"
+        );
+    }
+}
+
+/// A program is not the person at their formats and the zone their views are shown in: neither a
+/// program that dialled the daemon nor one a seat handed over reads them or chooses a zone, and
+/// the person's own calls do both.
+#[test]
+fn a_program_gets_no_workspace_formats() {
+    use tilo_action_services::formats;
+    use tilo_actions::remote::ReceiptStatus;
+
+    let Some(calls) = ThePersonsAndPrograms::start(
+        "device::services::tests::a_program_gets_no_workspace_formats",
+    ) else {
+        return;
+    };
+    let answers = |request: &InvokeRequest| calls.answers(request);
+    let own = |answered: Result<_, ActionCallError>| {
+        answered.expect("the person's own call reaches their formats")
+    };
+    let refused = |answered: Result<_, ActionCallError>, what: &str, who: &str| {
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "{who} is answered as if {what} is nothing this device keeps for the person"
+        );
+    };
+
+    // The person chooses the zone their views are shown in, then reads their formats.
+    let chose = a_call(
+        formats::PROVIDER,
+        formats::RESOURCE,
+        formats::CHOOSE_ZONE,
+        json!({"zone": "Europe/Berlin"}),
+    );
+    let (answered, _, _) = answers(&chose);
+    own(answered);
+    let read = a_call(
+        formats::PROVIDER,
+        formats::RESOURCE,
+        formats::READ,
+        json!({}),
+    );
+    let (answered, bare, handed) = answers(&read);
+    own(answered);
+    refused(bare, "the person's formats", "a program that dialled");
+    refused(handed, "the person's formats", "a seat's handed program");
+
+    // A program tries to choose another zone: it is refused, and the person's stands. Only the
+    // programs ask, so the person's own call does not choose it either.
+    let change = a_call(
+        formats::PROVIDER,
+        formats::RESOURCE,
+        formats::CHOOSE_ZONE,
+        json!({"zone": "Pacific/Auckland"}),
+    );
+    let changed = |(provider, caller): &(tilo_api::session::Provider, Caller)| {
+        let request = InvokeRequest {
+            invocation: tilo_actions::InvocationId::new(),
+            ..change.clone()
+        };
+        provider
+            .invoke(caller, request)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the daemon answers")
+    };
+    refused(
+        changed(&calls.bare),
+        "the person's zone",
+        "a program that dialled",
+    );
+    refused(
+        changed(&calls.handed),
+        "the person's zone",
+        "a seat's handed program",
+    );
+    let (answered, _, _) = answers(&read);
+    let ReceiptStatus::Completed { output } = own(answered).status else {
+        panic!("the person's own call reads their formats");
+    };
+    assert_eq!(
+        output.value.unwrap_or_default()["chosenZone"],
+        json!("Europe/Berlin"),
+        "a program's choose-zone does not change the zone the person's views are shown in"
+    );
+}
+
+/// A workspace kept on another device is answered by that device's host as the person its
+/// transport certified, and the image a program runs does not travel with the call: until it
+/// does, a program that dialled reaches nothing such a host keeps for the person.
+#[test]
+fn a_program_gets_no_workspace_kept_on_another_device() {
+    use tilo_actions::remote::VAULT_PROVIDER;
+
+    let Some(dir) = isolated_root(
+        "device::services::tests::a_program_gets_no_workspace_kept_on_another_device",
+    ) else {
+        return;
+    };
+    // The dispatch a daemon answers the workspace's calls on: its broker, as the daemon starts.
+    let daemon = Arc::new(Daemon::start_reporting(&dir, &mut |_| {}).unwrap());
+    let dispatch = daemon.action_provider().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+        let state = tempfile::tempdir().unwrap();
+        let host = super::super::ticket_tests::studio(&root, state.path()).await;
+        let laptop = Arc::new(
+            crate::device::workspaces::ServiceWorkspaces::open_for_test(
+                &state.path().join("laptop"),
+                &host.laptop_key,
+                &host.laptop_cert,
+                &tilo_api::daemon::enter::server_of(&host.login)
+                    .await
+                    .unwrap(),
+            )
+            .await
+            .expect("the laptop's service opens"),
+        );
+        let entered = tilo_test_env::within(
+            "the laptop to enter the person's workspace",
+            tilo_api::daemon::enter::connect(&host.laptop_key, &host.login, Some(laptop.lent())),
+        )
+        .await
+        .expect("the laptop enters");
+        tilo_test_env::within("the laptop to hold it", laptop.hold(&entered)).await;
+
+        // The dispatch, over the copy the laptop holds rather than a workspace it keeps.
+        let provider = RuntimeActionProvider {
+            workspace: host.workspace.clone(),
+            workspaces: Arc::clone(&laptop),
+            ..dispatch
+        };
+        let program = Caller::local_person(hex::encode(host.laptop_cert.user_public_key))
+            .in_workspace(host.workspace.clone())
+            .from_program("probe")
+            .with_program_image("/usr/bin/probe", [1; 32]);
+        let answered = provider
+            .workspace_kept(&program, a_call(VAULT_PROVIDER, "vault", "list", json!({})))
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the laptop's dispatch answers");
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "a program that dialled is answered as if the vault is nothing the host keeps"
+        );
+        entered.close();
+        host.server.shutdown().await;
+    });
+}
+
+/// A daemon's dispatch over a workspace a laptop holds that the person's server keeps, with the
+/// laptop's link to that server down while the server stays reachable, answers a program's
+/// `request` as an action nothing serves: it is refused as it is wherever the workspace's host
+/// answers it, never told that the device keeping the workspace is away, when what the person
+/// reads there is what the laptop holds.
+fn a_program_meets_the_workspace_with_its_link_down(test: &str, request: InvokeRequest) {
+    let Some(dir) = isolated_root(test) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&dir, &mut |_| {}).unwrap());
+    let dispatch = daemon.action_provider().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+        let state = tempfile::tempdir().unwrap();
+        let host = super::super::ticket_tests::studio(&root, state.path()).await;
+        let laptop = Arc::new(
+            crate::device::workspaces::ServiceWorkspaces::open_for_test(
+                &state.path().join("laptop"),
+                &host.laptop_key,
+                &host.laptop_cert,
+                &tilo_api::daemon::enter::server_of(&host.login)
+                    .await
+                    .unwrap(),
+            )
+            .await
+            .expect("the laptop's service opens"),
+        );
+        let entered = tilo_test_env::within(
+            "the laptop to enter the person's workspace",
+            tilo_api::daemon::enter::connect(&host.laptop_key, &host.login, Some(laptop.lent())),
+        )
+        .await
+        .expect("the laptop enters");
+        tilo_test_env::within("the laptop to hold it", laptop.hold(&entered)).await;
+        let id = WorkspaceId::parse(&host.workspace).unwrap();
+        let mut up = laptop
+            .copies()
+            .member_up(id)
+            .expect("the laptop holds the workspace");
+        tilo_test_env::within(
+            "the laptop's link to the server keeping the workspace",
+            up.wait_for(|up| *up),
+        )
+        .await
+        .expect("the link is made");
+        // The device serving the workspace drops its link to this laptop, as an outage does: the
+        // link is down, what the laptop holds is what the person reads, and the server still
+        // answers its device action service.
+        host.hosted
+            .direct()
+            .link(id)
+            .expect("the server serves the workspace it keeps")
+            .end_link(
+                host.laptop_cert.device_public_key,
+                tilo_server_protocol::refusal::Refusal::Offline,
+            );
+        tilo_test_env::within(
+            "the laptop's link to the server keeping the workspace to go down",
+            up.wait_for(|up| !*up),
+        )
+        .await
+        .expect("the link goes down");
+        let workspace = host.workspace.clone();
+        let provider = RuntimeActionProvider {
+            workspace: workspace.clone(),
+            workspaces: Arc::clone(&laptop),
+            ..dispatch
+        };
+        let program = Caller::local_person(hex::encode(host.laptop_cert.user_public_key))
+            .in_workspace(workspace)
+            .from_program("probe")
+            .with_program_image(PROGRAM_IMAGE.0, PROGRAM_IMAGE.1);
+        let answered = provider
+            .workspace_kept(&program, request)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the laptop's dispatch answers");
+        assert_eq!(
+            answered.unwrap_err(),
+            ActionCallError::UnknownAction,
+            "a program is refused what the laptop holds as it is refused its host, and is never \
+             told the device keeping the workspace is away"
+        );
+        entered.close();
+        host.server.shutdown().await;
+    });
+}
+
+/// A program is not the person at what a device holding the workspace keeps for them: with this
+/// device's link to the workspace's host down, a program's call of the vault is refused as an
+/// action nothing serves, rather than answered that the device keeping the workspace is away.
+#[test]
+fn a_program_gets_no_workspace_kept_when_this_devices_link_to_the_workspace_is_down() {
+    use tilo_actions::remote::VAULT_PROVIDER;
+
+    a_program_meets_the_workspace_with_its_link_down(
+        "device::services::tests::a_program_gets_no_workspace_kept_when_this_devices_link_to_the_workspace_is_down",
+        a_call(VAULT_PROVIDER, "vault", "list", json!({})),
+    );
+}
+
+/// A program is not the person at what they were told either, where the workspace a laptop holds
+/// is what the person reads: with the link to the host down, a program's call of their log is
+/// refused.
+#[test]
+fn a_program_gets_no_workspace_telling_when_this_devices_link_to_the_workspace_is_down() {
+    use tilo_person_services::person_telling::{PROVIDER, addresses};
+
+    a_program_meets_the_workspace_with_its_link_down(
+        "device::services::tests::a_program_gets_no_workspace_telling_when_this_devices_link_to_the_workspace_is_down",
+        a_call(PROVIDER, addresses::RESOURCE, addresses::LIST, json!({})),
+    );
+}

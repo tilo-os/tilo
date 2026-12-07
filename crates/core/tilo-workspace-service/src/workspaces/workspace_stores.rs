@@ -381,18 +381,7 @@ impl Workspaces {
         let node = store.node(access.workspace(), action);
         let verdict = access.verdict(&node, effect, &Context::at_time(now));
         // A run of a Shortcut an agent saved is held to what holds that agent.
-        let agent = acting.acting_agent().is_some();
-        let answer = if agent && effect != ActionKind::Read {
-            // An agent reads freely. A change it makes is put to its person
-            // first, unless they answered that very action in advance.
-            agent_change(&verdict, narrowed(access.policy.as_ref(), caller))
-        } else if agent {
-            // An agent reads with its person's access: what they read, unless something denies
-            // it the read or its person's answers narrow it.
-            agent_read(&verdict, narrowed(access.policy.as_ref(), caller))
-        } else {
-            verdict.answer
-        };
+        let answer = held_answer(caller, (&verdict, &access.policy, &node), (effect, now))?;
         // A call the person's own press in the app's window made, as their device signed that
         // press, is theirs through the app: on the app's own store it reaches what they reach,
         // with no grant of the app's and nobody asked. On anything else the app's grants bound it
@@ -585,6 +574,60 @@ impl Workspaces {
             None => None,
         }
     }
+}
+
+/// The answer for a call of one of the workspace's stores: a program's by the grants naming the
+/// image it runs at the path the kernel gave it, and never more than the person's own answer,
+/// so a grant to an image never widens the person who gave it; an agent's by what it may and
+/// its person's; anyone else's the verdict itself. A program no grant names reaches nothing,
+/// with nothing said of the action it asked. One their grant names is held to what they gave it,
+/// and where the workspace would ask the person first, that question stays theirs to answer.
+fn held_answer(
+    caller: &Caller,
+    (verdict, policy, node): (
+        &tilo_action_policy::Verdict<'_>,
+        &std::sync::Arc<tilo_action_policy::WorkspacePolicy>,
+        &TreePath,
+    ),
+    (effect, now): (ActionKind, std::time::SystemTime),
+) -> Result<Answer, ActionCallError> {
+    if caller.handed_program().is_some() {
+        let Some((path, sha256)) = caller.program_image() else {
+            return Err(ActionCallError::UnknownAction);
+        };
+        let named = tilo_action_policy::Grantee::Program {
+            path: path.to_owned(),
+            sha256,
+        };
+        let granted = caller.granted();
+        let authority = tilo_action_policy::Authority::of_acting(caller.acting(), policy, &granted);
+        // A program is held to the grants its person gave it, and a grant another member gave it
+        // counts for nobody but them: a program their own grants do not name reaches nothing.
+        if !authority.program_granted(&named) {
+            return Err(ActionCallError::UnknownAction);
+        }
+        let to_the_program = authority
+            .with_program(Some(&(named, false)))
+            .decide(node, effect, &Context::at_time(now))
+            .answer;
+        return match verdict.answer.min(to_the_program) {
+            // A call the workspace puts to the person is asked them, whichever program makes it.
+            Answer::Deny if verdict.answer == Answer::Ask => Ok(Answer::Ask),
+            Answer::Deny => Err(ActionCallError::UnknownAction),
+            answer => Ok(answer),
+        };
+    }
+    // An agent reads freely, with its person's access; a change it makes is put to its person
+    // first, unless they answered that very action in advance.
+    Ok(
+        if caller.acting().acting_agent().is_some() && effect != ActionKind::Read {
+            agent_change(verdict, narrowed(policy.as_ref(), caller))
+        } else if caller.acting().acting_agent().is_some() {
+            agent_read(verdict, narrowed(policy.as_ref(), caller))
+        } else {
+            verdict.answer
+        },
+    )
 }
 
 /// What a call under no key its person certified here is answered: no such action, as for any
@@ -891,4 +934,70 @@ pub fn agent_of(caller: &Caller) -> Option<(&str, &str)> {
         .acting_agent()?
         .as_agent()
         .map(|(agent, person)| (agent, person.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_action_policy::{Grant, Grantee, Role, Verdict, WorkspacePolicy};
+    use tilo_action_types::KindSet;
+
+    const WORKSPACE: &str = "0123456789abcdef0123456789abcdef";
+    const IMAGE: &str = "/bin/sleep";
+    const SHA: [u8; 32] = [7; 32];
+
+    /// The workspace's policy with one grant naming the program's image at the vault, written by
+    /// `granted_by`.
+    fn policy(granted_by: &str) -> std::sync::Arc<WorkspacePolicy> {
+        let mut policy = WorkspacePolicy::new(WORKSPACE, "owner");
+        policy.members.insert("editor".into(), Role::Editor.into());
+        policy.grants.push(Grant::new(
+            "a program's grant",
+            Grantee::Program {
+                path: IMAGE.to_owned(),
+                sha256: SHA,
+            },
+            Store::VAULT.node(WORKSPACE, "list"),
+            KindSet::READ_UNDOABLE,
+            Answer::Allow,
+            Grantee::person(granted_by),
+        ));
+        std::sync::Arc::new(policy)
+    }
+
+    /// What `held_answer` answers the person's own program at the vault, whose call the policy
+    /// itself allows.
+    fn held(policy: &std::sync::Arc<WorkspacePolicy>) -> Result<Answer, ActionCallError> {
+        let caller = Caller::local_person("owner")
+            .in_workspace(WORKSPACE)
+            .from_program("probe")
+            .with_program_image(IMAGE, SHA);
+        let node = Store::VAULT.node(WORKSPACE, "list");
+        let now = tilo_clock::wall();
+        let verdict = Verdict {
+            answer: Answer::Allow,
+            node: node.clone(),
+            kind: ActionKind::Read,
+            parts: Vec::new(),
+            people: 1,
+        };
+        held_answer(&caller, (&verdict, policy, &node), (ActionKind::Read, now))
+    }
+
+    /// A program is held to the grants its person gave it: a grant another member wrote to the
+    /// same image is theirs to give, and does not admit the person's program to the person's own
+    /// vault.
+    #[test]
+    fn another_members_grant_does_not_admit_the_persons_program() {
+        assert_eq!(
+            held(&policy("editor")),
+            Err(ActionCallError::UnknownAction),
+            "a grant another member gave the image admits nothing of the person's"
+        );
+        assert_eq!(
+            held(&policy("owner")),
+            Ok(Answer::Allow),
+            "the grant the person gave the image admits their program"
+        );
+    }
 }

@@ -361,10 +361,12 @@ impl ActionProvider for RegionActions {
             }));
         };
         // The formats and zone are the person's alone: no agent and no app asks them through a
-        // device's dispatch, and only a device that is theirs answers them.
+        // device's dispatch, and no program of theirs either, and only a device that is theirs
+        // answers them.
         let person = workspaces.device_cert().user_public_key;
         let theirs = caller.acting().is_person()
             && caller.acting().app().is_none()
+            && caller.handed_program().is_none()
             && caller.acting().person_id() == Some(hex::encode(person).as_str());
         if !theirs {
             return Pending::ready(Err(UnknownAction));

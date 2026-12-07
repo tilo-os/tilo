@@ -7533,12 +7533,18 @@ impl AdmittedRuntimeSession {
             .unwrap_or_else(|| self.admission.caller())
     }
 
-    /// What a call of `caller` runs as: this session's run, from the program the call came from.
+    /// What a call of `caller` runs as: this session's run, from the program the call came from,
+    /// with the image it runs where the caller carries one, so what the workspace's grants name
+    /// that program decide the call.
     fn runs_as(&self, caller: &Caller) -> Caller {
         let acting = self.acting().clone();
-        match caller.handed_program() {
-            Some(program) => acting.from_program(program),
-            None => acting,
+        let Some(program) = caller.handed_program() else {
+            return acting;
+        };
+        let program = acting.from_program(program);
+        match caller.program_image() {
+            Some((path, sha256)) => program.with_program_image(path, sha256),
+            None => program,
         }
     }
 
@@ -9103,6 +9109,14 @@ impl RuntimeActionProvider {
         let member_away = WorkspaceId::parse(workspace)
             .and_then(|id| self.workspaces.copies().member_up(id).ok())
             .is_some_and(|up| !*up.borrow());
+        // A program is not the person, and a host on another device answers a call as the person
+        // its transport certified: the image a program runs does not travel with the call, so it
+        // would answer the program as the person. Until it does, a program reaches nothing such a
+        // host keeps, whether this device's link to it is up or down: the answer is the same as
+        // an action nothing serves, never that the device keeping the workspace is away.
+        if member_away && caller.handed_program().is_some() {
+            return Pending::ready(Err(ActionCallError::UnknownAction));
+        }
         // What the person was told is their own log, which a member copy keeps too. With the
         // device serving the workspace away, that copy is all the person has, and it answers from
         // there at once. But a copy joined a moment ago is still making its link to that device,
@@ -9142,6 +9156,10 @@ impl RuntimeActionProvider {
             .hosts()
             .unwrap_or_else(|| super::hosts::Hosts::of(&self.workspaces));
         if let Some(host) = hosts.host_actions(workspace) {
+            // As above: a host on another device would answer the program as the person.
+            if caller.handed_program().is_some() {
+                return Pending::ready(Err(ActionCallError::UnknownAction));
+            }
             return host.invoke(caller, request);
         }
         // This device keeps the workspace itself: what its host keeps for the person is
