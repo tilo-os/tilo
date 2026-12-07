@@ -4131,7 +4131,6 @@ async fn spawn_content_stream(
     let Ok(stream) = channel.subscribe_blobs().await else {
         return;
     };
-    super::document_content::ContentLink::of(&route).serve();
     let inbound_tx = inbound_tx.clone();
     tokio::task::spawn_local(async move {
         while let Ok(event) = stream.read().await {

@@ -17856,7 +17856,6 @@ dependencies = [
  "tilo-files",
  "tilo-fs-client",
  "tilo-fs-content",
- "tilo-fs-native",
  "tilo-fs-protocol",
  "tilo-identity-client",
  "tilo-key-group",
@@ -17913,19 +17912,6 @@ dependencies = [
  "blake3",
  "fastcdc",
  "serde",
- "workspace-hack",
-]
-
-[[package]]
-name = "tilo-fs-native"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "hex",
- "libc",
- "rustix 1.1.6",
- "tilo-fs-content",
- "tilo-test-env",
  "workspace-hack",
 ]
 
@@ -29146,7 +29132,6 @@ dependencies = [
  "tilo-fs",
  "tilo-fs-client",
  "tilo-fs-content",
- "tilo-fs-native",
  "tilo-fs-protocol",
  "tilo-git",
  "tilo-headless-schema",

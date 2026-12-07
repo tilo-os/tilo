@@ -489,11 +489,6 @@ inputs = ["apps/imager/packaging/", "tools/ci/linux-imager/", "tools/ci/imager-r
 suites = ["apps/imager/packaging/test_build_desktop_catalog.py", "apps/imager/packaging/test_desktop_catalog_release.py", "apps/imager/packaging/test_product_display_name.py", "apps/imager/packaging/test_target_policy.py"]
 
 [[group]]
-name = "native-qualification-storage"
-inputs = ["tools/ci/native-stores.sh", "tools/ci/native-store-virtio.py", "tools/ci/disposable-native-vm.py", "tools/ci/test_native_store_virtio.py"]
-suites = ["tools/ci/test_native_store_virtio.py"]
-
-[[group]]
 name = "dist"
 inputs = ["dist/", "os/registry-runtime-publisher.hex", "tools/ci/publish/cli-release.sh", "tools/ci/publish/lib.sh", "tools/ci/publish/build-lib.sh"]
 suites = [

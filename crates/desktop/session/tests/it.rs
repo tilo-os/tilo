@@ -35,8 +35,6 @@ mod common;
 mod a11y_export;
 #[path = "added_device.rs"]
 mod added_device;
-#[path = "app_documents.rs"]
-mod app_documents;
 #[path = "app_open_budget.rs"]
 mod app_open_budget;
 #[path = "app_sheets.rs"]

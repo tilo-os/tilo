@@ -1903,9 +1903,6 @@ impl crate::component_lifecycle::ComponentLifecycle for TileHost {
     fn checkpoint_components(&mut self) -> Vec<String> {
         let mut errors = Vec::new();
         for report in &mut self.close_reports {
-            if let Err(error) = report.retry_resource() {
-                errors.push(error);
-            }
             if let Err(error) = report.retry_view() {
                 errors.push(error.to_string());
             }

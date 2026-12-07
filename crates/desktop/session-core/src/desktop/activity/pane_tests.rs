@@ -12,9 +12,10 @@ mod tests {
     //! — nothing writes a synthetic `HistoryEntry` .
 
     use super::*;
+    use crate::desktop::activity::testing::ResourceStore;
     use crate::desktop::activity::testing::{TestTree as WorkspaceTree, next_id};
     use tilo_desktop_model::WorkspaceId;
-    use ui::{resource::ResourceStore, widget::HistoryAuthor};
+    use ui::widget::HistoryAuthor;
 
     /// The pane with a device that may mutate the workspace.
     fn native_pane() -> WorkspaceActivityPane {

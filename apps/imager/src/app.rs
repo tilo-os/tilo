@@ -2559,8 +2559,6 @@ impl ui::component_lifecycle::ComponentLifecycle for ImagerApp {
                 view_error: None,
                 view_retry: None,
                 resource_error: None,
-                record_retry: None,
-                record_retry_target: None,
                 teardown_error: Some(error),
             });
         }

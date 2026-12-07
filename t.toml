@@ -112,7 +112,7 @@ env = { CARGO_INCREMENTAL = "0", TILO_FONT_IMAGE_SEED = "/target/font-seed", TIL
 #
 # app-cli compat-service env-tools hardware-report imager install launcher launcher-macos
 # local-model-service os-actions tilo-app-builder tilo-capture tilo-daemon tilo-device-steps
-# tilo-environment tilo-fs-native tilo-liveness tilo-oci-images tilo-runtime tilo-runtime-bundle
+# tilo-environment tilo-liveness tilo-oci-images tilo-runtime tilo-runtime-bundle
 # tilo-sandbox-core tilo-test-env tilo-vm tilo-webview tilolang-cli ush windows-vm
 
 # The per-package test families run when t has room on main (bisected when one fails), at every
@@ -143,7 +143,7 @@ unify = "workspace-unify"
 # generated crate, checked by `workspace-unify-<arch>`), the idle packages (their own family) and
 # the two whose tests need a disk of their own (`imager-tests-<arch>`, VM steps).
 exclude = [
-    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native",
+    "app-catalogue", "app-cli", "compat-service", "env-tools",
     "imager", "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session",
     "tilo-app-builder", "tilo-environment", "tilo-liveness", "tilo-oci-images", "tilo-sandbox",
@@ -199,7 +199,7 @@ wrapper = ["bash", "tools/ci/nextest.sh"]
 args = ["--locked", "--profile", "ci", "--tests"]
 unify = "workspace-unify"
 packages = [
-    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "app",
+    "app-catalogue", "app-cli", "compat-service", "env-tools", "app",
     "launcher", "launcher-macos", "local-model-service", "tilo-runtime-bundle",
     "tilo-agent-session", "tilo-app-builder", "tilo-environment", "tilo-liveness",
     "tilo-oci-images", "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli",
@@ -353,7 +353,7 @@ args = ["--locked", "--all-targets"]
 unify = "workspace-unify"
 trailing = ["-D", "warnings"]
 exclude = [
-    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "imager",
+    "app-catalogue", "app-cli", "compat-service", "env-tools", "imager",
     "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-messaging-protocol", "tilo-oci-images",
@@ -389,7 +389,7 @@ args = ["--locked", "--all-targets"]
 unify = "workspace-unify"
 trailing = ["-D", "warnings"]
 packages = [
-    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "imager",
+    "app-catalogue", "app-cli", "compat-service", "env-tools", "imager",
     "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-oci-images", "tilo-sandbox", "tilo-sandbox-core",
@@ -468,7 +468,7 @@ tool = "check"
 args = ["--locked", "--all-targets"]
 unify = "workspace-unify"
 exclude = [
-    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "imager",
+    "app-catalogue", "app-cli", "compat-service", "env-tools", "imager",
     "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-messaging-protocol", "tilo-oci-images",
@@ -3429,16 +3429,6 @@ isolation = "nested"
 on = ["dispatch"]
 heavy = true
 timeout_secs = 7200
-
-[[check]]
-name = "native-tier1"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "TILO_NATIVE_TIER1_DIR=$TMPDIR/native-tier1 tools/native-tier1.sh --nocapture"
-env = { TILO_FS_FUSE_REQUIRED = "0", TILO_REQUIRE_FUSE = "0" }
-requires = ["native-storage", "/dev/loop-control"]
-isolation = "vm"
-on = ["dispatch"]
-heavy = true
 
 [[check]]
 name = "mirror-images"

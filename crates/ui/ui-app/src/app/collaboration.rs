@@ -511,7 +511,6 @@ impl App {
             .flatten();
         self.send_collab_requests();
         any |= self.apply_heard_elsewhere();
-        self.pump_document_content();
         let (drained, action_surface_may_have_changed) = (self.collaboration.delivery.events)(self);
         any |= drained;
         any |= self.observe_collaboration_state();
@@ -636,84 +635,6 @@ impl App {
         (any, action_surface_may_have_changed)
     }
 
-    /// The content links `route`'s record has its content on in this process: the
-    /// record's own, and each window's showing it
-    /// ([`ContentLink::on_route`](::collaboration::document_content::ContentLink::on_route)).
-    fn links_on_route(
-        route: &::collaboration::RouteSpec,
-    ) -> Vec<std::sync::Arc<::collaboration::document_content::ContentLink>> {
-        ::collaboration::document_content::ContentLink::on_route(route)
-    }
-
-    /// Send what the window's record content store queued on the record's
-    /// route: content it lacks, and content it stored for the record's
-    /// other readers. See [`::collaboration::document_content`].
-    fn pump_document_content(&mut self) {
-        use ::collaboration::document_content::ContentLink;
-        if !self.collaboration.manager.is_connected() {
-            return;
-        }
-        let Some(route) = self
-            .collaboration
-            .manager
-            .primary_route()
-            .map(|observation| observation.route().clone())
-        else {
-            return;
-        };
-        // The window's own content link, the one its record content travels on:
-        // what another window of this app in this process asked for is not
-        // this window's to send.
-        let own = {
-            let _entry = self.enter_wake_scope();
-            ContentLink::of_window()
-        };
-        let links = std::iter::once((None, own)).chain(
-            ContentLink::routed(&route.app_id)
-                .into_iter()
-                .map(|(route, link)| (Some(route), link)),
-        );
-        for (route, link) in links {
-            {
-                let _entry = self.enter_wake_scope();
-                link.attach(tilo_ui_base::WakeHandle::new());
-            }
-            self.send_link_requests(route.as_ref(), &link);
-        }
-    }
-
-    /// Send what `link` queued: on the window's own route, or on `route`
-    /// for a record that is not the window's.
-    fn send_link_requests(
-        &mut self,
-        route: Option<&::collaboration::RouteSpec>,
-        link: &::collaboration::document_content::ContentLink,
-    ) {
-        let mut send = |request: CollabRequest| match route {
-            Some(route) => self
-                .collaboration
-                .manager
-                .try_send_to_route(route.clone(), request),
-            None => self.collaboration.manager.try_send(request),
-        };
-        let requests = link.take_requests();
-        for hash in requests.wants {
-            if let Err(error) = send(CollabRequest::WantContent { hash: hash.clone() }) {
-                tracing::debug!(%error, "collab: record content request deferred");
-                link.retry_want(hash);
-            }
-        }
-        for (hash, bytes) in requests.offers {
-            match send(CollabRequest::OfferContent {
-                hash: hash.clone(),
-                bytes: bytes.clone(),
-            }) {
-                Ok(()) | Err(::collaboration::CollabSendError::TooLarge { .. }) => {}
-                Err(_) => link.retry_offer(hash, bytes),
-            }
-        }
-    }
-
     fn collab_event_updates_app_presentation(_event: &CollabEvent) -> bool {
         true
     }
@@ -721,7 +642,9 @@ impl App {
         match event {
             CollabEvent::ResourcesArrived { .. }
             | CollabEvent::ResourceUnavailable { .. }
-            | CollabEvent::Document { .. } => {}
+            | CollabEvent::Document { .. }
+            | CollabEvent::DocumentContent { .. }
+            | CollabEvent::DocumentContentState { .. } => {}
             CollabEvent::Context { apps, .. } => {
                 // What each app installed here is called: the same feed names the people in it.
                 crate::history_source::set_installed_apps(apps);
@@ -736,19 +659,6 @@ impl App {
                 Some(peer) => self.follow(peer),
                 None => self.unfollow(),
             },
-            CollabEvent::DocumentContent { route, hash, bytes } => {
-                // The record's content reaches every content link carrying it, the
-                // windows' own included: a window's store reads the content link it
-                // keeps, never the record's.
-                for link in Self::links_on_route(&route) {
-                    link.arrive(hash.clone(), bytes.clone());
-                }
-            }
-            CollabEvent::DocumentContentState { route, hash, state } => {
-                for link in Self::links_on_route(&route) {
-                    link.stands(hash.clone(), state);
-                }
-            }
             CollabEvent::RemoteCursorMoved { member, x, y } => {
                 self.presence_ctx.upsert_remote_cursor(member, [x, y], None);
             }

@@ -581,11 +581,44 @@ impl ActivityHost for TestHost {
 /// The app the fixture records belong to, as a host admits them.
 pub use ui::apps::TASKS as RECORD_APP;
 
+/// In-memory record fixture store for activity pane tests.
+#[derive(Default)]
+pub(crate) struct ResourceStore(
+    std::cell::RefCell<std::collections::HashMap<ui::DocumentId, automerge::AutoCommit>>,
+);
+
+impl ResourceStore {
+    pub(crate) fn in_memory() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn open_resource(&self, checkout: &ui::DocumentCheckout) -> bool {
+        self.0.borrow_mut().entry(checkout.id.clone()).or_default();
+        true
+    }
+
+    pub(crate) fn with<R>(
+        &self,
+        id: &ui::DocumentId,
+        f: impl FnOnce(&mut automerge::AutoCommit) -> R,
+    ) -> Option<R> {
+        self.0.borrow_mut().get_mut(id).map(f)
+    }
+
+    pub(crate) fn read<R>(
+        &self,
+        id: &ui::DocumentId,
+        f: impl FnOnce(&automerge::AutoCommit) -> R,
+    ) -> Option<R> {
+        self.0.borrow().get(id).map(f)
+    }
+}
+
 /// Every record the active workspace holds in `records` , as a host admits it to the pane: the
 /// checkout its index names and the document as its app last wrote it.
 pub(crate) fn detached_records(
     tree: &impl ActivityTree,
-    records: &ui::ResourceStore,
+    records: &ResourceStore,
 ) -> Vec<super::DetachedRecordHistory> {
     let held = tree
         .active_workspace()
@@ -610,11 +643,11 @@ pub(crate) fn detached_records(
 
 /// The tree and the store's records, read the way a host serves them.
 pub(crate) trait StoreRecords {
-    fn refresh_records(&mut self, tree: &mut impl ActivityTree, records: &ui::ResourceStore);
+    fn refresh_records(&mut self, tree: &mut impl ActivityTree, records: &ResourceStore);
 }
 
 impl StoreRecords for super::WorkspaceActivityPane {
-    fn refresh_records(&mut self, tree: &mut impl ActivityTree, records: &ui::ResourceStore) {
+    fn refresh_records(&mut self, tree: &mut impl ActivityTree, records: &ResourceStore) {
         let detached = detached_records(tree, records);
         self.refresh_detached_records(tree, detached);
     }

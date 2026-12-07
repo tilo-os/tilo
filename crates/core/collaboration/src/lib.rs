@@ -113,8 +113,6 @@ pub(crate) mod time {
 }
 pub(crate) use tilo_rt::wake;
 pub(crate) use wake::WakeHandle;
-#[cfg(test)]
-pub(crate) use wake::WakeScope;
 // The tests bound what the sender's storage allocates.
 
 pub(crate) mod process {
@@ -157,7 +155,6 @@ pub mod handoff;
 mod route_endpoints;
 
 pub use runtime_collab::{SurfaceDelta, SurfacePublication, SurfaceTable};
-pub mod document_content;
 #[cfg(feature = "broker-transport")]
 mod route_keys;
 #[cfg(feature = "broker-transport")]

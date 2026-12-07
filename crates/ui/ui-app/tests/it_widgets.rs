@@ -131,7 +131,6 @@ mod menu_material_contrast;
 mod native_scenario;
 #[path = "overlay_test.rs"]
 mod overlay_test;
-mod package_primary;
 #[path = "painter_aot.rs"]
 mod painter_aot;
 #[path = "pointer_replay.rs"]

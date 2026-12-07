@@ -1,7 +1,7 @@
 use super::*;
 use crate::desktop::activity::TaskRunDocument;
+use crate::desktop::activity::testing::ResourceStore;
 use crate::desktop::activity::testing::TestTree as WorkspaceTree;
-use ui::resource::ResourceStore;
 #[derive(Default)]
 pub(super) struct UndoHost {
     pub(super) undos: RefCell<Vec<TaskRunUndo>>,

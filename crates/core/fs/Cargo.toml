@@ -57,7 +57,6 @@ filesystem = [
     "dep:thiserror",
     "dep:getrandom",
     "dep:fuser",
-    "dep:fs-native",
     "dep:accounts",
     "dep:cloud-source",
     "dep:cloud-source-dav",
@@ -224,14 +223,10 @@ accounts = { package = "tilo-accounts", version = "0.1.0", path = "../../integra
 [lints]
 workspace = true
 
-# The Tier 1 native backend: fanotify journal, Btrfs capture epochs and
-# pre-content placeholders. Linux-only kernel interfaces, which the daemon
-# that mounts the tree reads.
-[target.'cfg(target_os = "linux")'.dependencies]
-fs-native = { package = "tilo-fs-native", version = "0.1.0", path = "../fs-native", optional = true }
 # FUSE is a Unix kernel interface: Linux mounts through it, and macOS through
 # its own build below. A host with neither (Windows) keeps the content store
 # and refuses the mount where that is asked.
+[target.'cfg(target_os = "linux")'.dependencies]
 fuser = { workspace = true, optional = true }
 
 # Shared filesystem and relay data remain available; no native mount provider.

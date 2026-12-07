@@ -164,9 +164,7 @@ pub use {
     a11y_tree::SemanticTree, a11y_tree::TreeDelta,
 };
 pub use {
-    resource::DocumentCheckout, resource::DocumentId, resource::DocumentRef,
-    resource::ResourceRefusal, resource::ResourceSet, resource::ResourceStore,
-    resource::ResourceType,
+    resource::DocumentCheckout, resource::DocumentId, resource::DocumentRef, resource::ResourceType,
 };
 pub use {
     search::ArgumentKind, search::ArgumentSpec, search::CommandEntry, search::CommandOutcome,

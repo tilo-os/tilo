@@ -1066,13 +1066,13 @@ tilo_test_env::scenario! {
 
     phase a_records_genesis_can_be_left_out_of_a_feed_of_what_people_did;
     {
-        use crate::resource::{DocumentCheckout, DocumentId, ResourceType, ResourceOwners, genesis_actor};
-                let store = ResourceOwners::in_memory()
-            .open("test", "workspace")
-            .unwrap();
+        use crate::resource::{
+            DocumentCheckout, DocumentId, ResourceType, content_genesis, genesis_actor,
+        };
         let checkout = DocumentCheckout::new(DocumentId::minted(), ResourceType::new("document"));
-        store.create_resource(&checkout).unwrap();
-        let mut doc = store.read(&checkout.id, AutoCommit::clone).unwrap();
+        let mut doc = AutoCommit::new();
+        let by = tilo_actions::Acting::by_app("test");
+        content_genesis(&mut doc, &checkout, "workspace", None, (&by, |_| Ok(()))).unwrap();
         let versions = tilo_resource::history::versions(&mut doc);
         // A record holds content only, so it names no identity actor; its
         // creation is the founding and initial content made at time zero.
@@ -1123,21 +1123,22 @@ tilo_test_env::scenario! {
 
     phase a_package_primary_documents_genesis_is_left_out_of_a_feed_too;
     {
-        use crate::resource::{DocumentCheckout, ResourceType, ResourceOwners, genesis_actor};
-                let store = ResourceOwners::in_memory()
-            .open("test", "workspace")
-            .unwrap();
+        use crate::resource::{DocumentCheckout, ResourceType, content_genesis, genesis_actor};
         let checkout = DocumentCheckout::package_primary(ResourceType::new("chat"));
-        store
-            .reserve_resource(&checkout)
-            .unwrap()
-            .initialize(|doc| {
+        let mut doc = AutoCommit::new();
+        let by = tilo_actions::Acting::by_app("test");
+        content_genesis(
+            &mut doc,
+            &checkout,
+            "workspace",
+            None,
+            (&by, |doc| {
                 doc.put(ROOT, "categories", "general")
                     .map_err(|error| error.to_string())?;
                 Ok(())
-            })
-            .unwrap();
-        let mut doc = store.read(&checkout.id, AutoCommit::clone).unwrap();
+            }),
+        )
+        .unwrap();
         assert_eq!(
             genesis_actor(&doc),
             None,

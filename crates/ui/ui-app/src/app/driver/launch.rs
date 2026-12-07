@@ -30,15 +30,10 @@ impl Driver {
             prepared.runner_inputs,
             author,
         );
-        Self::run_staged(
-            spec,
-            driver,
-            |driver| {
-                crate::mount::stage(driver, mount, scenario.as_deref())
-                    .map_err(|error| error.to_string())
-            },
-            None,
-        )
+        Self::run_staged(spec, driver, |driver| {
+            crate::mount::stage(driver, mount, scenario.as_deref())
+                .map_err(|error| error.to_string())
+        })
     }
 
     #[cfg(feature = "model")]
@@ -46,7 +41,6 @@ impl Driver {
         spec: &Spec,
         mut driver: Driver,
         stage: impl FnOnce(&mut Self) -> Result<(), String>,
-        records: Option<&crate::resource::ResourceStore>,
     ) -> i32 {
         tilo_startup_metrics::mark("headless-setup-ready");
         if spec.window_bar {
@@ -86,13 +80,6 @@ impl Driver {
         }) {
             tilo_startup_metrics::mark("headless-durability-failed");
             eprintln!("headless: component close could not persist all state");
-            return 3;
-        }
-        if let Some(records) = records
-            && let Err(error) = records.try_flush()
-        {
-            tilo_startup_metrics::mark("headless-durability-failed");
-            eprintln!("headless: state write failed: {error}");
             return 3;
         }
         tilo_startup_metrics::mark("headless-durability-done");

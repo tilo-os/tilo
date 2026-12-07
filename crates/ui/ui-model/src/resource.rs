@@ -11,6 +11,3 @@ pub use collab_types::document::{
 };
 pub use collab_types::person_workspace_of;
 pub mod capability;
-
-#[cfg(test)]
-mod replica_merge_tests;

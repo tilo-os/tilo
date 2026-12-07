@@ -3,7 +3,6 @@
 
 use crate::application_view::{InstanceViewStore, SavedInstanceView};
 use crate::launch_error::LaunchError;
-use crate::resource::ResourceStore;
 use crate::view::ThawError;
 use std::rc::Rc;
 use tilo_ui_base::permissions::MemberId;
@@ -183,29 +182,11 @@ pub struct ComponentCloseReport {
     pub view_error: Option<String>,
     pub view_retry: Option<Rc<InstanceViewStore>>,
     pub resource_error: Option<String>,
-    pub record_retry: Option<ResourceStore>,
-    /// Exact legacy owner for scoped close/retry; None keeps component close behavior.
-    pub record_retry_target: Option<crate::DocumentId>,
     /// Reserved for fallible lifecycle results. Arbitrary app panics propagate.
     pub teardown_error: Option<String>,
 }
 
 impl ComponentCloseReport {
-    /// Retry the same dirty canonical owner, retaining it until durability succeeds.
-    pub fn retry_resource(&mut self) -> Result<(), String> {
-        if let Some(records) = &self.record_retry {
-            match &self.record_retry_target {
-                Some(id) => records.try_flush_resource(id),
-                None => records.try_flush(),
-            }
-            .inspect_err(|error| self.resource_error = Some(error.clone()))?;
-            self.record_retry = None;
-            self.record_retry_target = None;
-            self.resource_error = None;
-        }
-        Ok(())
-    }
-
     pub fn retry_view(&mut self) -> Result<(), ThawError> {
         let Some(store) = &self.view_retry else {
             return Ok(());

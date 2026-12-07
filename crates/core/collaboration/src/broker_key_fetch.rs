@@ -52,19 +52,7 @@ pub(super) fn update_route_keys(
     let KeysAnswer { reply, answered } = answer;
     keys.update(reply.access, reply.generation, reply.keys.as_deref());
     keys.set_answered(answered);
-    hold_content_secret(&route.spec, &keys);
     keys.generation() != generation || keys.state() != state
-}
-
-/// Let the content `spec`'s record references be sealed under the secret
-/// of the members `keys` belong to, while they hold one.
-pub(super) fn hold_content_secret(spec: &crate::RouteSpec, keys: &crate::route_keys::RouteKeys) {
-    let link = crate::document_content::ContentLink::of(spec);
-    link.hold_secret(keys.content_secret());
-    let document = spec.document.as_deref().unwrap_or_default();
-    if collab_types::validator::requires_independent_document_keys(&spec.app_id, document) {
-        link.hold_document_keys(spec, keys.document_keys());
-    }
 }
 
 /// One route's question to the identity service, taken off the route so it

@@ -2,10 +2,31 @@
 //! who it is ([`content_genesis`]); a record the device keeps for the workspace itself names its
 //! id, kind, home and workspace in its meta map ([`collab_types::document::identity`]).
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod conformance;
-mod documents;
-pub use documents::*;
+pub mod commands;
+#[cfg(feature = "broker-transport")]
+mod connection_port;
+mod memory_workspace;
+
+pub use collab_types::document_read::{
+    DocumentAsk, DocumentPort, DocumentRead, MemberChange, ReadyWake, Written, answered_one, held,
+};
+pub use commands::CommandDocuments;
+#[cfg(feature = "broker-transport")]
+pub use connection_port::ConnectionDocuments;
+pub use memory_workspace::MemoryWorkspace;
+
+/// Whether a record's changes are kept by its workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceSaveStatus {
+    /// The workspace holds everything the record holds.
+    Saved,
+    /// A change is on its way to the workspace.
+    Saving,
+    /// The workspace did not take a change, for this reason.
+    Failed(String),
+    /// The record lives in this process alone.
+    MemoryOnly,
+}
 
 use automerge::transaction::Transactable;
 

@@ -146,8 +146,6 @@ mod diagnostics_outlive_a_closed_log_pipe;
 mod disclosure_band_tests;
 #[path = "widgets/docked_tests.rs"]
 mod docked_tests;
-#[path = "document_content_route.rs"]
-mod document_content_route;
 #[path = "widgets/drag_run_tests.rs"]
 mod drag_run_tests;
 #[path = "widgets/drop_zone_tests.rs"]
@@ -200,8 +198,6 @@ mod process_entry_points;
 mod profiling_tests;
 #[path = "remote_cursor_presence.rs"]
 mod remote_cursor_presence;
-#[path = "resource_reservation.rs"]
-mod resource_reservation;
 #[path = "screenshot_test.rs"]
 mod screenshot_test;
 #[path = "scroll_body_press.rs"]

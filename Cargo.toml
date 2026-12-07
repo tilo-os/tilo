@@ -508,7 +508,6 @@ members = [
     "crates/core/fs",
     "crates/core/fs-content",
     "crates/core/fs-protocol",
-    "crates/core/fs-native",
     "crates/core/host-fs",
     "crates/os/system-stats",
     "crates/os/image-policy-check",

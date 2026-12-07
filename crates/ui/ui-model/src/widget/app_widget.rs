@@ -157,12 +157,7 @@ pub trait AppWidget: Widget {
         false
     }
 
-    /// The workspace refused a change this record made, and the record withdrew it: the action is refused as
-    /// one refused on this device is.
-    fn record_refused(&mut self, _refusal: &crate::resource::ResourceRefusal) {}
-
-    /// What the app said it did since last asked ("Added Buy milk"), for the record to hold until the
-    /// workspace keeps it ([`crate::resource::ResourceStore::hold_notice`]).
+    /// What the app said it did since last asked ("Added Buy milk").
     fn take_notices(&mut self) -> Vec<String> {
         Vec::new()
     }
