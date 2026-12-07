@@ -4,8 +4,10 @@
 //! apps handed over and the person's priority contacts, each with the
 //! actions that change them.
 
+use crate::scheduled::LOCAL_WORKSPACE;
 use serde_json::{Map, Value};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourcePresentation, ResourceSpec};
+use tilo_app_id::apps::CONTACTS;
 use tilo_resource::Effect;
 use tilo_service::{Service, Started, decode, offer, reading};
 
@@ -224,6 +226,18 @@ fn done() -> Started {
     Started::Done(ActionOutput::default())
 }
 
+/// Why an app that is not the Contacts app cannot change the priority contacts, as it reads it.
+fn only_contacts() -> ApiError {
+    ApiError::Refused {
+        code: "priority_contacts".to_owned(),
+        reason: crate::i18n::message(
+            "notification-priority-contacts-only",
+            "Only the person at this device and the Contacts app mark priority contacts.",
+            Vec::new(),
+        ),
+    }
+}
+
 /// The longest prefix of `text` within `max` bytes.
 fn bounded(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
@@ -344,103 +358,43 @@ impl Service for Notifications {
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
-        let published = self.resources();
-        let unknown = || ApiError::Unknown(ActionAddress::new(resource, action));
-        let refused = |error: String| ApiError::InvalidArguments(error);
-        if resource == SCHEDULES_RESOURCE {
-            let SchedulesEffect::Schedule {
-                app_id,
-                workspace,
-                tag,
-                title,
-                body,
-                activation,
-                at_ms,
-                alarm_hour,
-                alarm_minute,
-                alarm_weekdays,
-            } = decode(&published, resource, action, arguments)?;
-            let owner = Owner::of(&crate::Caller { app_id, workspace });
-            let alarm = alarm_hour.map(|hour| AlarmRequest {
-                hour,
-                minute: alarm_minute.unwrap_or(0),
-                weekdays: alarm_weekdays.unwrap_or(0),
-                enabled_at_ms: tilo_clock::unix_now_ms_i64(),
-                last_rung: None,
-            });
-            self.schedules()
-                .schedule(
-                    &owner,
-                    ScheduleRequest {
-                        tag,
-                        title,
-                        body: body.unwrap_or_default(),
-                        activation: activation.unwrap_or_default(),
-                        at_ms,
-                        alarm,
-                    },
-                )
-                .map_err(refused)?;
-            self.changed();
-            return Ok(done());
-        }
-        if let Some(token) = resource.strip_prefix(SCHEDULE_PREFIX) {
-            let effect: ScheduleEffect = decode(&published, resource, action, arguments)?;
-            let found = match effect {
-                ScheduleEffect::Cancel => self.schedules().cancel_token(token),
-                ScheduleEffect::DismissSnooze => self
-                    .schedules()
-                    .dismiss_snooze(token, tilo_clock::unix_now_ms_i64())
-                    .map_err(refused)?,
-            };
-            self.changed();
-            return found.then(done).ok_or_else(unknown);
-        }
-        if resource == PRIORITY_CONTACTS_RESOURCE {
-            let PriorityContactsEffect::Mark {
-                id,
-                name,
-                endpoints,
-            } = decode(&published, resource, action, arguments)?;
-            self.priority_contacts()
-                .mark(&ContactProjection {
-                    id,
-                    name,
-                    endpoints,
-                })
-                .map_err(refused)?;
-            self.changed();
-            return Ok(done());
-        }
-        if let Some(id) = resource.strip_prefix(PRIORITY_CONTACT_PREFIX) {
-            let PriorityContactEffect::Unmark = decode(&published, resource, action, arguments)?;
-            let found = self.priority_contacts().unmark(id).map_err(refused)?;
-            self.changed();
-            return found.then(done).ok_or_else(unknown);
-        }
-        let effect: NotificationEffect = decode(&published, resource, action, arguments)?;
-        let id: u32 = resource
-            .strip_prefix(NOTIFICATION_PREFIX)
-            .and_then(|id| id.parse().ok())
-            .ok_or_else(unknown)?;
-        let notification = self.notification(id).ok_or_else(unknown)?;
-        match effect {
-            NotificationEffect::Close => {}
-            NotificationEffect::Invoke { action: key } => {
-                if !invocable(&notification).any(|offered| offered == key) {
-                    return Err(ApiError::InvalidArguments(key));
-                }
-                self.action_invoked(id, &key, self.mint());
-            }
-            NotificationEffect::Reply { text } => self.replied(id, &text),
-        }
-        // The banner closes once the person acted on it; the session takes
-        // it away when it drains the close.
-        if self.dismiss(id) {
-            Ok(done())
-        } else {
-            Err(unknown())
-        }
+        self.carry_out(resource, action, arguments, None, "")
+    }
+
+    /// An app asks as itself: it closes, replies in, or runs the actions of only a notification it
+    /// posted, cancels or dismisses only its own deadlines, and schedules under its own id. The
+    /// priority contacts are the person's and the Contacts app's.
+    ///
+    /// # Errors
+    /// The API's refusal.
+    fn invoke_as(
+        &mut self,
+        invoker: &tilo_actions::ActionInvoker,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        let app = invoker.acting.app().map(tilo_member_types::AppId::as_str);
+        self.carry_out(resource, action, arguments, app, "")
+    }
+
+    /// The call carries the app and the workspace it was admitted in: an app reaches only what
+    /// it posted or scheduled there, never the same app id's rows in another workspace.
+    fn invoke_for(
+        &mut self,
+        app: &str,
+        workspace: &str,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        self.carry_out(
+            resource,
+            action,
+            arguments,
+            (!app.is_empty()).then_some(app),
+            workspace,
+        )
     }
 
     fn poll(&mut self) -> bool {
@@ -467,5 +421,161 @@ impl Service for Notifications {
             }
         }
         Ok(false)
+    }
+}
+
+/// The workspace `workspace` names as an app's rows keep it: empty is the device's own, where
+/// an app runs in every workspace.
+fn workspace_of(workspace: &str) -> &str {
+    if workspace.is_empty() {
+        LOCAL_WORKSPACE
+    } else {
+        workspace
+    }
+}
+
+impl Notifications {
+    /// Carry out `action` of `resource`, as the app `app` when it asks, in the workspace
+    /// `asked_in`, and as the person otherwise: an app reaches only what it posted or scheduled
+    /// there, or is the Contacts app for.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table of the centre's verbs, each decided beside the action it names"
+    )]
+    fn carry_out(
+        &self,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+        app: Option<&str>,
+        asked_in: &str,
+    ) -> Result<Started, ApiError> {
+        let published = self.resources();
+        let unknown = || ApiError::Unknown(ActionAddress::new(resource, action));
+        let refused = |error: String| ApiError::InvalidArguments(error);
+        if resource == SCHEDULES_RESOURCE {
+            let SchedulesEffect::Schedule {
+                app_id,
+                workspace,
+                tag,
+                title,
+                body,
+                activation,
+                at_ms,
+                alarm_hour,
+                alarm_minute,
+                alarm_weekdays,
+            } = decode(&published, resource, action, arguments)?;
+            // An app schedules under its own id and workspace, whatever the arguments say
+            // another's are.
+            let app_id = app.map_or(app_id, str::to_owned);
+            let workspace = app.map_or(workspace, |_| Some(workspace_of(asked_in).to_owned()));
+            let owner = Owner::of(&crate::Caller { app_id, workspace });
+            let alarm = alarm_hour.map(|hour| AlarmRequest {
+                hour,
+                minute: alarm_minute.unwrap_or(0),
+                weekdays: alarm_weekdays.unwrap_or(0),
+                enabled_at_ms: tilo_clock::unix_now_ms_i64(),
+                last_rung: None,
+            });
+            self.schedules()
+                .schedule(
+                    &owner,
+                    ScheduleRequest {
+                        tag,
+                        title,
+                        body: body.unwrap_or_default(),
+                        activation: activation.unwrap_or_default(),
+                        at_ms,
+                        alarm,
+                    },
+                )
+                .map_err(refused)?;
+            self.changed();
+            return Ok(done());
+        }
+        if let Some(token) = resource.strip_prefix(SCHEDULE_PREFIX) {
+            let effect: ScheduleEffect = decode(&published, resource, action, arguments)?;
+            if app.is_some_and(|app| {
+                !self.schedules().deadlines().iter().any(|deadline| {
+                    deadline.token == token
+                        && deadline.app_id == app
+                        && deadline.workspace == workspace_of(asked_in)
+                })
+            }) {
+                return Err(unknown());
+            }
+            let found = match effect {
+                ScheduleEffect::Cancel => self.schedules().cancel_token(token),
+                ScheduleEffect::DismissSnooze => self
+                    .schedules()
+                    .dismiss_snooze(token, tilo_clock::unix_now_ms_i64())
+                    .map_err(refused)?,
+            };
+            self.changed();
+            return found.then(done).ok_or_else(unknown);
+        }
+        if resource == PRIORITY_CONTACTS_RESOURCE {
+            if app.is_some_and(|app| app != CONTACTS) {
+                return Err(only_contacts());
+            }
+            let PriorityContactsEffect::Mark {
+                id,
+                name,
+                endpoints,
+            } = decode(&published, resource, action, arguments)?;
+            self.priority_contacts()
+                .mark(&ContactProjection {
+                    id,
+                    name,
+                    endpoints,
+                })
+                .map_err(refused)?;
+            self.changed();
+            return Ok(done());
+        }
+        if let Some(id) = resource.strip_prefix(PRIORITY_CONTACT_PREFIX) {
+            if app.is_some_and(|app| app != CONTACTS) {
+                return Err(only_contacts());
+            }
+            let PriorityContactEffect::Unmark = decode(&published, resource, action, arguments)?;
+            let found = self.priority_contacts().unmark(id).map_err(refused)?;
+            self.changed();
+            return found.then(done).ok_or_else(unknown);
+        }
+        let effect: NotificationEffect = decode(&published, resource, action, arguments)?;
+        let id: u32 = resource
+            .strip_prefix(NOTIFICATION_PREFIX)
+            .and_then(|id| id.parse().ok())
+            .ok_or_else(unknown)?;
+        let notification = self.notification(id).ok_or_else(unknown)?;
+        // A notification is the poster's alone, in the workspace it posted it in, as if no
+        // other were there.
+        if app.is_some_and(|app| {
+            notification.caller.as_ref().is_none_or(|caller| {
+                caller.app_id != app
+                    || workspace_of(caller.workspace.as_deref().unwrap_or_default())
+                        != workspace_of(asked_in)
+            })
+        }) {
+            return Err(unknown());
+        }
+        match effect {
+            NotificationEffect::Close => {}
+            NotificationEffect::Invoke { action: key } => {
+                if !invocable(&notification).any(|offered| offered == key) {
+                    return Err(ApiError::InvalidArguments(key));
+                }
+                self.action_invoked(id, &key, self.mint());
+            }
+            NotificationEffect::Reply { text } => self.replied(id, &text),
+        }
+        // The banner closes once the person acted on it; the session takes
+        // it away when it drains the close.
+        if self.dismiss(id) {
+            Ok(done())
+        } else {
+            Err(unknown())
+        }
     }
 }

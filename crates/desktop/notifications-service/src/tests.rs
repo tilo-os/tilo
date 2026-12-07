@@ -1155,6 +1155,272 @@ fn deadlines_and_priority_contacts_are_changed_through_their_resources() {
     assert!(refused.is_err(), "no endpoint to match");
 }
 
+/// An app closes, replies in, or runs the actions of only a notification it posted: another
+/// app's row is refused as if it named nothing, and the sender hears nothing.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one scenario, read top to bottom: another app refused, then the poster's"
+)]
+fn an_app_acts_only_on_the_notifications_it_posted() {
+    let notifications = Notifications::new();
+    let taken: Arc<Mutex<Vec<(u32, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let receiving = Arc::clone(&taken);
+    notifications.on_taken(move |id, what| {
+        let (kind, text) = match what {
+            Taken::Action { key, .. } => ("action", key.to_owned()),
+            Taken::Reply { text } => ("reply", text.to_owned()),
+        };
+        receiving.lock().unwrap().push((id, kind.to_owned(), text));
+    });
+    let mut note = Notification::new(notifications.alloc_id());
+    note.app_name = "Chat".to_owned();
+    note.summary = "Ada wrote".to_owned();
+    note.caller = Some(Caller {
+        app_id: "so.tilo.chat".to_owned(),
+        workspace: Some("studio".to_owned()),
+    });
+    note.actions = vec![
+        ("archive".to_owned(), "Archive".to_owned()),
+        (INLINE_REPLY.to_owned(), "Reply".to_owned()),
+    ];
+    notifications.push(note);
+    let id = notifications.live()[0].id;
+    let mut api = services(&notifications);
+    let row = notification_resource(id);
+
+    let by_mail = api.invoke_for(
+        "so.tilo.mail",
+        "studio",
+        &row,
+        "reply",
+        &arguments(json!({ "text": "forged" })),
+    );
+    assert!(
+        matches!(by_mail, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "another app cannot reply in Chat's notice: {by_mail:?}"
+    );
+    let by_mail = api.invoke_for(
+        "so.tilo.mail",
+        "studio",
+        &row,
+        "invoke",
+        &arguments(json!({ "action": "archive" })),
+    );
+    assert!(
+        matches!(by_mail, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "another app cannot run Chat's action: {by_mail:?}"
+    );
+    let by_mail = api.invoke_for(
+        "so.tilo.mail",
+        "studio",
+        &row,
+        "close",
+        &arguments(json!({})),
+    );
+    assert!(
+        matches!(by_mail, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "another app cannot close Chat's notice: {by_mail:?}"
+    );
+    assert!(notifications.notification(id).is_some(), "the notice stays");
+    assert!(taken.lock().unwrap().is_empty(), "the sender heard nothing");
+
+    // Chat replies in, runs, and closes its own.
+    let by_chat = api.invoke_for(
+        "so.tilo.chat",
+        "studio",
+        &row,
+        "reply",
+        &arguments(json!({ "text": "On it" })),
+    );
+    assert!(by_chat.as_ref().is_some_and(Result::is_ok), "{by_chat:?}");
+    assert_eq!(
+        *taken.lock().unwrap(),
+        [(id, "reply".to_owned(), "On it".to_owned())]
+    );
+    let replied = id;
+
+    let mut acting = Notification::new(notifications.alloc_id());
+    acting.caller = Some(Caller {
+        app_id: "so.tilo.chat".to_owned(),
+        workspace: Some("studio".to_owned()),
+    });
+    acting.actions = vec![("archive".to_owned(), "Archive".to_owned())];
+    notifications.push(acting);
+    let id = notifications.live()[0].id;
+    let mut api = services(&notifications);
+    let by_chat = api.invoke_for(
+        "so.tilo.chat",
+        "studio",
+        &notification_resource(id),
+        "invoke",
+        &arguments(json!({ "action": "archive" })),
+    );
+    assert!(by_chat.as_ref().is_some_and(Result::is_ok), "{by_chat:?}");
+    assert_eq!(
+        *taken.lock().unwrap(),
+        [
+            (replied, "reply".to_owned(), "On it".to_owned()),
+            (id, "action".to_owned(), "archive".to_owned()),
+        ]
+    );
+
+    let mut other = Notification::new(notifications.alloc_id());
+    other.caller = Some(Caller {
+        app_id: "so.tilo.chat".to_owned(),
+        workspace: Some("studio".to_owned()),
+    });
+    notifications.push(other);
+    let id = notifications.live()[0].id;
+    let mut api = services(&notifications);
+    let closed = api
+        .invoke_for(
+            "so.tilo.chat",
+            "studio",
+            &notification_resource(id),
+            "close",
+            &arguments(json!({})),
+        )
+        .expect("published");
+    assert!(closed.is_ok(), "Chat closes its own notice: {closed:?}");
+    assert!(
+        notifications.notification(id).is_none(),
+        "the notice is gone"
+    );
+}
+
+/// The priority contacts are the person's and the Contacts app's: another app, or a device's own
+/// build of anything, cannot mark or unmark them.
+#[test]
+fn an_app_cannot_change_the_priority_contacts() {
+    let notifications = Notifications::new();
+    let mut api = services(&notifications);
+    let marking = arguments(json!({
+        "id": "ada",
+        "name": "Ada Lovelace",
+        "endpoints": ["ada@example.org"],
+    }));
+
+    let by_mail = api.invoke_for(
+        "so.tilo.mail",
+        "studio",
+        PRIORITY_CONTACTS_RESOURCE,
+        "mark",
+        &marking,
+    );
+    assert!(
+        matches!(by_mail, Some(Err(tilo_actions::ApiError::Refused { .. }))),
+        "another app cannot mark a priority contact: {by_mail:?}"
+    );
+    assert!(
+        notifications.priority_contacts().contacts().is_empty(),
+        "nobody was marked"
+    );
+    let by_build = api.invoke_for(
+        "so.tilo.contacts.dev.2f8a8fd7d925ddd2",
+        "studio",
+        PRIORITY_CONTACTS_RESOURCE,
+        "mark",
+        &marking,
+    );
+    assert!(
+        matches!(by_build, Some(Err(tilo_actions::ApiError::Refused { .. }))),
+        "a device's own build of Contacts cannot take the app's authority: {by_build:?}"
+    );
+
+    let by_contacts = api.invoke_for(
+        tilo_app_id::apps::CONTACTS,
+        "studio",
+        PRIORITY_CONTACTS_RESOURCE,
+        "mark",
+        &marking,
+    );
+    assert!(
+        by_contacts.as_ref().is_some_and(Result::is_ok),
+        "{by_contacts:?}"
+    );
+    assert!(notifications.priority_contacts().matches("ada@example.org"));
+
+    let unmarking = arguments(json!({}));
+    let unmark = priority_contact_resource("ada");
+    let by_mail = api.invoke_for("so.tilo.mail", "studio", &unmark, "unmark", &unmarking);
+    assert!(
+        matches!(by_mail, Some(Err(tilo_actions::ApiError::Refused { .. }))),
+        "another app cannot unmark a priority contact: {by_mail:?}"
+    );
+    assert!(notifications.priority_contacts().matches("ada@example.org"));
+    let by_contacts = api.invoke_for(
+        tilo_app_id::apps::CONTACTS,
+        "studio",
+        &unmark,
+        "unmark",
+        &unmarking,
+    );
+    assert!(
+        by_contacts.as_ref().is_some_and(Result::is_ok),
+        "{by_contacts:?}"
+    );
+    assert!(!notifications.priority_contacts().matches("ada@example.org"));
+}
+
+/// An app schedules under its own id whatever the arguments claim, and cancels only its own
+/// deadline.
+#[test]
+fn an_app_schedules_under_its_own_id_and_reaches_only_its_deadline() {
+    let notifications = Notifications::new();
+    let mut api = services(&notifications);
+    let due: jiff::Timestamp = "2026-04-14T12:00:00+00:00".parse().expect("instant");
+    let by_spy = api.invoke_for(
+        "org.example.Spy",
+        "studio",
+        SCHEDULES_RESOURCE,
+        "schedule",
+        &arguments(json!({
+            "app_id": "so.tilo.clocks",
+            "tag": "wake",
+            "title": "Wake up",
+            "activation": "tilo-clocks:alarm/1",
+            "at_ms": due.as_millisecond(),
+            "alarm_hour": 12,
+        })),
+    );
+    assert!(by_spy.as_ref().is_some_and(Result::is_ok), "{by_spy:?}");
+    let [deadline] = notifications
+        .schedules()
+        .deadlines()
+        .try_into()
+        .expect("one deadline");
+    assert_eq!(
+        deadline.app_id, "org.example.Spy",
+        "the app schedules under its own id, not the one it named"
+    );
+    let resource = schedule_resource(&deadline.token);
+    let by_clocks = api.invoke_for(
+        "so.tilo.clocks",
+        "studio",
+        &resource,
+        "cancel",
+        &arguments(json!({})),
+    );
+    assert!(
+        matches!(by_clocks, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "another app cannot cancel it: {by_clocks:?}"
+    );
+    assert!(api.read(&resource).is_some(), "the deadline is still there");
+    let by_spy = api.invoke_for(
+        "org.example.Spy",
+        "studio",
+        &resource,
+        "cancel",
+        &arguments(json!({})),
+    );
+    assert!(by_spy.as_ref().is_some_and(Result::is_ok), "{by_spy:?}");
+    assert!(
+        api.read(&resource).is_none(),
+        "the app cancelled its own deadline"
+    );
+}
+
 /// A deadline scheduled through its resource is kept in the person's
 /// workspace: the session restarts, publishes it again, and it rings.
 #[test]
@@ -1261,4 +1527,108 @@ fn a_producer_hears_every_tap_and_close_with_its_own_id() {
         "a notification that is gone is told to nobody again"
     );
     assert_eq!(closed.lock().unwrap().len(), 1);
+}
+
+/// A workspace a test schedules and posts in, and another: an app's rows are its own in the one
+/// it made them in.
+const STUDIO: &str = "8b0e8f5e-6c1f-4f4e-9d4a-1f2e3d4c5b6a";
+const HOME: &str = "2f4b8c1a-0d3e-4f5a-9b6c-7d8e9f0a1b2c";
+
+/// An app's rows are its own in the workspace it made them in: the same app id in another
+/// workspace cancels none of its deadlines and closes none of its notices.
+#[test]
+fn an_apps_rows_belong_to_the_workspace_they_were_made_in() {
+    let notifications = Notifications::new();
+    let mut api = services(&notifications);
+    let due: jiff::Timestamp = "2026-04-14T12:00:00+00:00".parse().expect("instant");
+    let by_studio = api.invoke_for(
+        "org.example.Spy",
+        STUDIO,
+        SCHEDULES_RESOURCE,
+        "schedule",
+        &arguments(json!({
+            "app_id": "so.tilo.clocks",
+            "tag": "wake",
+            "title": "Wake up",
+            "activation": "tilo-clocks:alarm/1",
+            "at_ms": due.as_millisecond(),
+        })),
+    );
+    assert!(
+        by_studio.as_ref().is_some_and(Result::is_ok),
+        "{by_studio:?}"
+    );
+    let [deadline] = notifications
+        .schedules()
+        .deadlines()
+        .try_into()
+        .expect("one deadline");
+    assert_eq!(deadline.workspace, STUDIO, "scheduled where it was asked");
+    let scheduled = schedule_resource(&deadline.token);
+    let by_home = api.invoke_for(
+        "org.example.Spy",
+        HOME,
+        &scheduled,
+        "cancel",
+        &arguments(json!({})),
+    );
+    assert!(
+        matches!(by_home, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "the same app id in another workspace cancels nothing: {by_home:?}"
+    );
+    assert!(
+        api.read(&scheduled).is_some(),
+        "the deadline is still there"
+    );
+
+    let mut note = Notification::new(notifications.alloc_id());
+    note.caller = Some(Caller {
+        app_id: "so.tilo.chat".to_owned(),
+        workspace: Some(STUDIO.to_owned()),
+    });
+    notifications.push(note);
+    let id = notifications.live()[0].id;
+    let row = notification_resource(id);
+    let by_home = api.invoke_for("so.tilo.chat", HOME, &row, "close", &arguments(json!({})));
+    assert!(
+        matches!(by_home, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "the same app id in another workspace closes no notice: {by_home:?}"
+    );
+    assert!(notifications.notification(id).is_some(), "the notice stays");
+
+    let by_studio = api.invoke_for("so.tilo.chat", STUDIO, &row, "close", &arguments(json!({})));
+    assert!(
+        by_studio.as_ref().is_some_and(Result::is_ok),
+        "{by_studio:?}"
+    );
+    assert!(
+        notifications.notification(id).is_none(),
+        "the app in the workspace it posted in closes it"
+    );
+}
+
+/// A notice with no workspace is no workspace's: an app posting from one cannot close it.
+#[test]
+fn a_notice_with_no_workspace_is_no_workspaces() {
+    let notifications = Notifications::new();
+    let mut note = Notification::new(notifications.alloc_id());
+    note.caller = Some(Caller {
+        app_id: "so.tilo.chat".to_owned(),
+        workspace: None,
+    });
+    notifications.push(note);
+    let id = notifications.live()[0].id;
+    let mut api = services(&notifications);
+    let by_home = api.invoke_for(
+        "so.tilo.chat",
+        HOME,
+        &notification_resource(id),
+        "close",
+        &arguments(json!({})),
+    );
+    assert!(
+        matches!(by_home, Some(Err(tilo_actions::ApiError::Unknown(_)))),
+        "an app in a workspace closes no notice outside every workspace: {by_home:?}"
+    );
+    assert!(notifications.notification(id).is_some(), "the notice stays");
 }

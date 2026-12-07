@@ -33,3 +33,7 @@ notification-quiet-do-not-disturb = Do Not Disturb
 notification-quiet-presenting = Do Not Disturb while presenting
 notification-quiet-sharing = Do Not Disturb while sharing
 notification-quiet-focus-until = Focus until { $time }
+
+## Why an app is refused the person's own notification settings.
+
+notification-priority-contacts-only = Only the person at this device and the Contacts app mark priority contacts.
