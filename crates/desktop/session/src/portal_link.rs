@@ -10,10 +10,10 @@
 //! session feeds: where the screens are, which apps run, when the session
 //! locks and which apps exited.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tilo_compositor::capture::Target;
@@ -77,8 +77,9 @@ struct Shared {
     selection_changed: tokio::sync::Notify,
     /// The workspace each app runs in, as the shell has it.
     workspaces: Mutex<BTreeMap<String, String>>,
-    /// The apps this session started in one of the launcher's sandboxes.
-    sandboxed: Mutex<BTreeSet<String>>,
+    /// The launches this session made, from its first pass on: what names the app behind a
+    /// portal request.
+    launches: OnceLock<Arc<Launches>>,
     /// What the portal asked for since the session's last pass.
     asks: Mutex<Vec<Ask>>,
     wake: Wake,
@@ -132,7 +133,17 @@ impl PortalSide {
     /// it: only such an app's mount namespace is the session's own.
     #[must_use]
     pub fn sandboxed(&self, app_id: &str) -> bool {
-        self.shared.sandboxed.lock_recover().contains(app_id)
+        self.shared
+            .launches
+            .get()
+            .is_some_and(|launches| launches.sandboxed_apps().iter().any(|app| app == app_id))
+    }
+
+    /// The app and workspace of the sandboxed launch process `pid` is or descends from, while
+    /// it runs: everything in a sandbox is the app the session started in it.
+    #[must_use]
+    pub fn launch_of(&self, pid: u32) -> Option<(String, String)> {
+        self.shared.launches.get()?.sandboxed_launch_of(pid)
     }
 
     /// Wake `watch` with the desktop's selection types whenever it changes hands, so the apps
@@ -192,7 +203,7 @@ pub fn channel(wake: Wake) -> (PortalSide, SessionLink) {
         selection: Mutex::new((0, Vec::new())),
         selection_changed: tokio::sync::Notify::new(),
         workspaces: Mutex::new(BTreeMap::new()),
-        sandboxed: Mutex::new(BTreeSet::new()),
+        launches: OnceLock::new(),
         asks: Mutex::new(Vec::new()),
         wake,
     });
@@ -254,20 +265,17 @@ impl SessionLink {
     }
 
     /// Answer everything the portal asked for since the last pass, feed it what changed, and push
-    /// the frames of the streams. `documents_served` says whether the session serves the files
-    /// people choose for apps as a filesystem, which is what makes a path in it mean anything to
-    /// the app the chooser hands it to.
+    /// the frames of the streams; the portal reads the session's `launched` from then on.
     pub fn serve(
         &mut self,
         compositor: &mut Compositor,
         shell: &DesktopHandle,
-        launched: &Launches,
-        documents_served: bool,
+        launched: &Arc<Launches>,
     ) {
         self.shared.serving.store(true, Ordering::Release);
+        self.shared.launches.get_or_init(|| Arc::clone(launched));
         self.publish_sources(compositor);
         self.publish_layout(shell);
-        self.publish_launches(launched, documents_served);
         self.feed_zones(compositor);
         let asks = std::mem::take(&mut *self.shared.asks.lock_recover());
         for ask in asks {
@@ -317,17 +325,6 @@ impl SessionLink {
         if changed {
             self.shared.sources_changed.store(true, Ordering::Release);
         }
-    }
-
-    /// Tell the portal which of the apps it serves run in the launcher's sandbox: the ones a file
-    /// the person chooses is answered with its reference.
-    fn publish_launches(&self, launched: &Launches, documents_served: bool) {
-        let apps: BTreeSet<String> = if documents_served {
-            launched.sandboxed_apps().into_iter().collect()
-        } else {
-            BTreeSet::new()
-        };
-        *self.shared.sandboxed.lock_recover() = apps;
     }
 
     /// Tell the portal which workspace each app runs in.

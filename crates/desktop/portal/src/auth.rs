@@ -168,7 +168,8 @@ impl PortalAuthenticator {
     /// frontend made for it. The requester's own launch names the app; the
     /// frontend's id, when it has one, must agree with it. A requester that
     /// is no supervised launch is judged by the frontend's id alone, and
-    /// one the frontend could not name either is named by its process.
+    /// one the frontend could not name either is named by its process;
+    /// neither may be an app the session runs in its sandbox.
     pub async fn authenticate_request(
         &self,
         sender: Option<&OwnedUniqueName>,
@@ -180,24 +181,30 @@ impl PortalAuthenticator {
         let pid = self.requester_pid(handle).await;
         let launch = pid.and_then(|pid| self.requesters.as_ref().and_then(|resolve| resolve(pid)));
         let Some(caller) = launch else {
-            if !app_id.is_empty() {
-                return self.resolve_asserted(expected, app_id, parent_window);
+            let call = if app_id.is_empty() {
+                let identified =
+                    pid.and_then(|pid| self.identify.as_ref().and_then(|identify| identify(pid)));
+                // Named by its process, the app is placed as one the frontend names: in the
+                // workspace it lives in.
+                identified
+                    .map(|named| AuthenticatedCall {
+                        owner: expected,
+                        caller: self
+                            .resolver
+                            .resolve(&named.app_id, parent_window)
+                            .filter(|placed| placed.app_id == named.app_id)
+                            .unwrap_or(named),
+                    })
+                    .ok_or(AuthenticationError::UnattributedRequester)?
+            } else {
+                self.resolve_asserted(expected, app_id, parent_window)?
+            };
+            // An app the session runs in its sandbox is named by its launch alone: a process
+            // that is no launch of it, however it is named, is refused as an unknown app is.
+            if call.caller.sandboxed {
+                return Err(AuthenticationError::UnknownApplication);
             }
-            let identified =
-                pid.and_then(|pid| self.identify.as_ref().and_then(|identify| identify(pid)));
-            // Named by its process, the app is placed as one the frontend names: in the
-            // workspace it lives in and, when the session started it in a sandbox, answered with
-            // paths that sandbox can open.
-            return identified
-                .map(|named| AuthenticatedCall {
-                    owner: expected,
-                    caller: self
-                        .resolver
-                        .resolve(&named.app_id, parent_window)
-                        .filter(|placed| placed.app_id == named.app_id)
-                        .unwrap_or(named),
-                })
-                .ok_or(AuthenticationError::UnattributedRequester);
+            return Ok(call);
         };
         if !app_id.is_empty() && caller.app_id != app_id {
             return Err(AuthenticationError::ApplicationMismatch);
@@ -382,31 +389,39 @@ mod tests {
     }
 
     /// An app the frontend could not name (no desktop entry of its id is installed) and its
-    /// process names is placed as the session places it: a sandboxed app's chosen file is then
-    /// answered with its own reference, not a path its sandbox lacks.
+    /// process names is placed as the session places it, in its workspace. A process named as an
+    /// app the session runs in its sandbox is no launch of it, whatever its unit says: refused.
     #[tokio::test]
-    async fn an_app_named_by_its_process_is_placed_in_its_workspace_and_sandbox() {
+    async fn an_app_named_by_its_process_is_placed_in_its_workspace_unless_sandboxed() {
         const HANDLE: &str = "/org/freedesktop/portal/desktop/request/1_42/t";
         let owner: OwnedUniqueName = ":1.7".try_into().unwrap();
         let placed = |app_id: &str| PortalCaller {
             workspace: Some("workspace-1".into()),
-            sandboxed: true,
+            sandboxed: app_id == "so.tilo.windows",
             ..PortalCaller::new(app_id)
         };
-        let call = PortalAuthenticator::fixed_for_tests(
-            owner.clone(),
-            Arc::new(move |app_id: &str, _: Option<&str>| {
-                (app_id == "so.tilo.windows").then(|| placed(app_id))
-            }),
-        )
-        .with_requester_pids_for_tests(HashMap::from([(":1.42".to_string(), 4242)]))
-        .with_identify(Arc::new(|pid| {
-            (pid == 4242).then(|| PortalCaller::new("so.tilo.windows"))
-        }))
-        .authenticate_request(Some(&owner), HANDLE, "", None)
-        .await
-        .unwrap();
-        assert_eq!(call.caller, placed("so.tilo.windows"));
+        let named = |app_id: &'static str| {
+            PortalAuthenticator::fixed_for_tests(
+                owner.clone(),
+                Arc::new(move |app_id: &str, _: Option<&str>| Some(placed(app_id))),
+            )
+            .with_requester_pids_for_tests(HashMap::from([(":1.42".to_string(), 4242)]))
+            .with_identify(Arc::new(move |pid| {
+                (pid == 4242).then(|| PortalCaller::new(app_id))
+            }))
+        };
+        let call = named("org.example.Tool")
+            .authenticate_request(Some(&owner), HANDLE, "", None)
+            .await
+            .unwrap();
+        assert_eq!(call.caller, placed("org.example.Tool"));
+        assert_eq!(
+            named("so.tilo.windows")
+                .authenticate_request(Some(&owner), HANDLE, "", None)
+                .await
+                .unwrap_err(),
+            AuthenticationError::UnknownApplication
+        );
     }
 
     #[tokio::test]

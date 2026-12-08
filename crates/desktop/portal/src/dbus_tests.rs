@@ -42,6 +42,8 @@ struct Bed {
     frontend: zbus::Connection,
     stranger: zbus::Connection,
     backend: zbus::Connection,
+    /// The launch the session sees every process here as (all of them are this test's), if any.
+    launched: Arc<std::sync::Mutex<Option<PortalCaller>>>,
 }
 
 async fn bed() -> Bed {
@@ -65,15 +67,23 @@ async fn bed_with_spooler(
     // This process is every connection's; the test names it as the
     // requester resolver names an app started outside the session.
     let own = std::process::id();
+    let launched = Arc::new(std::sync::Mutex::new(None::<PortalCaller>));
+    let launch = Arc::clone(&launched);
     let authenticator = PortalAuthenticator::session_bus(
         backend.clone(),
         Arc::new(|app: &str, _: Option<&str>| {
             Some(PortalCaller {
                 workspace: Some("studio".into()),
+                sandboxed: app == MEET,
                 ..PortalCaller::new(app)
             })
         }),
     )
+    .with_requesters(Arc::new(move |pid| {
+        (pid == own)
+            .then(|| launch.lock().expect("the launch").clone())
+            .flatten()
+    }))
     .with_identify(Arc::new(move |pid| {
         (pid == own).then(|| PortalCaller::new("/usr/bin/unsandboxed"))
     }));
@@ -109,6 +119,7 @@ async fn bed_with_spooler(
         frontend,
         stranger,
         backend,
+        launched,
     }
 }
 
@@ -1235,4 +1246,137 @@ async fn a_program_in_the_frontends_place_takes_back_no_device_answer() {
             .allowed(&PortalCaller::new("org.example.Notes"), DeviceCap::Camera),
         "what the person allowed still holds"
     );
+/// The frontend's generic dialog, asked for `app` as request `request`.
+async fn access_dialog(from: &zbus::Connection, request: &str, app: &str) -> zbus::Result<Reply> {
+    from.call_method(
+        Some(BUS_NAME),
+        OBJECT_PATH,
+        Some("org.freedesktop.impl.portal.Access"),
+        "AccessDialog",
+        &(
+            ObjectPath::try_from(request).expect("request path"),
+            app,
+            "",
+            "Allow it to use the camera?",
+            "It wants to use the camera.",
+            "",
+            HashMap::<String, OwnedValue>::new(),
+        ),
+    )
+    .await?
+    .body()
+    .deserialize()
+}
+
+/// Wait until request `request` is served: the backend took the call.
+async fn served(from: &zbus::Connection, request: &str) {
+    let deadline = tilo_test_env::hang_deadline();
+    loop {
+        let introspected = from
+            .call_method(
+                Some(BUS_NAME),
+                request,
+                Some("org.freedesktop.DBus.Introspectable"),
+                "Introspect",
+                &(),
+            )
+            .await
+            .and_then(|reply| reply.body().deserialize::<String>());
+        if introspected.is_ok_and(|xml| xml.contains("org.freedesktop.impl.portal.Request")) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{request} was never served"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// An app the session runs in its sandbox, and that other processes claim to be.
+const MEET: &str = "so.tilo.meet";
+
+/// The session sees this test's processes as its sandboxed launch of `app`, or as no launch.
+fn launched_as(bed: &Bed, app: Option<&str>) {
+    *bed.launched.lock().expect("the launch") = app.map(|app| PortalCaller {
+        workspace: Some("studio".into()),
+        sandboxed: true,
+        ..PortalCaller::new(app)
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_that_is_no_launch_of_a_sandboxed_app_gets_no_card_as_it() {
+    let bed = bed().await;
+    let request = request_of(&bed.stranger, "claim");
+    let handle = question_handle(&request);
+    tokio::select! {
+        reply = access_dialog(&bed.frontend, &request, MEET) => {
+            assert_eq!(reply.expect("replied").0, 2, "refused");
+        }
+        () = asked(&bed.questions, &handle) => {
+            panic!("a card was raised as {MEET}");
+        }
+    }
+    assert!(bed.questions.pending().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_claiming_a_sandboxed_app_does_not_ride_its_waiting_card() {
+    let bed = bed().await;
+    let meet = request_of(&bed.stranger, "meet");
+    let claim = request_of(&bed.stranger, "claim");
+    launched_as(&bed, Some(MEET));
+    let claiming = async {
+        asked(&bed.questions, &question_handle(&meet)).await;
+        launched_as(&bed, None);
+        let code = tokio::select! {
+            reply = access_dialog(&bed.frontend, &claim, MEET) => reply.expect("replied").0,
+            () = served(&bed.frontend, &claim) => panic!("it was served as {MEET}"),
+        };
+        assert_eq!(bed.questions.pending().len(), 1, "{MEET}'s card alone");
+        assert!(
+            bed.questions
+                .answer(&question_handle(&meet), Answer::default())
+        );
+        code
+    };
+    let (meet, claimed) = tokio::join!(access_dialog(&bed.frontend, &meet, MEET), claiming);
+    assert_eq!(
+        meet.expect("replied").0,
+        0,
+        "the launched app has its card and answer"
+    );
+    assert_eq!(claimed, 2, "the claim is refused");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_launched_apps_the_frontend_cannot_name_each_get_their_own_card() {
+    let bed = bed().await;
+    let meet = request_of(&bed.stranger, "meet");
+    let notes = request_of(&bed.stranger, "notes");
+    launched_as(&bed, Some(MEET));
+    let asking_again = async {
+        asked(&bed.questions, &question_handle(&meet)).await;
+        launched_as(&bed, Some("so.tilo.notes"));
+        let answering = async {
+            asked(&bed.questions, &question_handle(&notes)).await;
+            let app = |request: &str| {
+                bed.questions
+                    .question(&question_handle(request))
+                    .and_then(|question| question.app_id)
+            };
+            assert_eq!(app(&meet).as_deref(), Some(MEET));
+            assert_eq!(app(&notes).as_deref(), Some("so.tilo.notes"));
+            assert!(
+                bed.questions
+                    .answer(&question_handle(&meet), Answer::default())
+            );
+            assert!(bed.questions.decline(&question_handle(&notes)));
+        };
+        tokio::join!(access_dialog(&bed.frontend, &notes, ""), answering).0
+    };
+    let (one, two) = tokio::join!(access_dialog(&bed.frontend, &meet, ""), asking_again);
+    assert_eq!(one.expect("replied").0, 0);
+    assert_eq!(two.expect("replied").0, 1, "each app has its own answer");
 }

@@ -467,6 +467,17 @@ fn package_portals(app_id: &str, sandboxed: bool) -> Option<std::collections::BT
     }
 }
 
+/// App `app_id` as the portal serves it, in `workspace`.
+fn placed(side: &PortalSide, app_id: &str, workspace: Option<String>) -> PortalCaller {
+    let sandboxed = side.sandboxed(app_id);
+    PortalCaller {
+        workspace,
+        sandboxed,
+        portals: package_portals(app_id, sandboxed),
+        ..PortalCaller::new(app_id)
+    }
+}
+
 /// The portal backend and the notifications daemon, serving on the bus `serving` names.
 async fn on_session_bus(
     serving: OnSessionBus<'_>,
@@ -488,22 +499,22 @@ async fn on_session_bus(
     let Some(connection) = connect(bus, false).await else {
         return (None, None);
     };
-    // The frontend vouches for the app id it forwards; the app is the one it names, in the
-    // workspace the session sees it run in, and a package keeps to the portals its manifest allows.
+    // A package's requests are named by the sandboxed launch they come from, in its workspace;
+    // anything else is the app the frontend vouches for, in the workspace the session sees it run
+    // in. A package keeps to the portals its manifest allows.
     let named = side.clone();
     let resolver = Arc::new(move |app_id: &str, _window: Option<&str>| {
-        let sandboxed = named.sandboxed(app_id);
-        Some(PortalCaller {
-            workspace: named.workspace_of(app_id),
-            sandboxed,
-            portals: package_portals(app_id, sandboxed),
-            ..PortalCaller::new(app_id)
-        })
+        Some(placed(&named, app_id, named.workspace_of(app_id)))
     });
+    let launched = side.clone();
     let portal = Portal::new(
         questions.clone(),
-        // An app the frontend could not name is named by its process.
         PortalAuthenticator::session_bus(connection.clone(), resolver)
+            .with_requesters(Arc::new(move |pid| {
+                let (app_id, workspace) = launched.launch_of(pid)?;
+                Some(placed(&launched, &app_id, Some(workspace)))
+            }))
+            // An app the frontend could not name, and no launch names, is named by its process.
             .with_identify(Requesters::host().resolver()),
         chosen,
     )

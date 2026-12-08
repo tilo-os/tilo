@@ -1232,6 +1232,13 @@ impl Launches {
             .and_then(|(_, launch)| launch.tab)
     }
 
+    /// The app and workspace of the sandboxed launch `pid` is or descends from, while it runs.
+    #[must_use]
+    pub fn sandboxed_launch_of(&self, pid: u32) -> Option<(String, String)> {
+        self.ancestor(pid, |launch| launch.sandboxed)
+            .map(|(_, launch)| (launch.app, launch.workspace))
+    }
+
     /// The launch `pid` is or descends from, while that launch still runs: the app window a process
     /// belongs to, so two windows of one app are told apart rather than the app being asked about
     /// as a whole.
@@ -1778,6 +1785,37 @@ mod tests {
                 launches.sandboxed_apps().is_empty(),
                 "the sandbox that was bound is over"
             );
+        }
+
+        phase a_process_is_named_by_the_sandboxed_launch_it_runs_in;
+        // A sandboxed launch names every process in it, while it runs; a program an unsandboxed
+        // launch started (a terminal's) is named by none.
+        {
+            let launches = Launches::default();
+            let mut child = std::process::Command::new("sleep")
+                .arg("30")
+                .spawn_locked()
+                .expect("a process to launch");
+            launches.started(
+                std::process::id(),
+                "so.tilo.terminal",
+                "workspace-shell",
+                false,
+            );
+            assert_eq!(launches.sandboxed_launch_of(child.id()), None);
+            launches.started(child.id(), "so.tilo.meet", "workspace-call", true);
+            assert_eq!(
+                launches.sandboxed_launch_of(child.id()),
+                Some(("so.tilo.meet".to_owned(), "workspace-call".to_owned()))
+            );
+            assert_eq!(
+                launches.sandboxed_launch_of(std::process::id()),
+                None,
+                "a process outside the sandbox"
+            );
+            child.kill().ok();
+            child.wait().ok();
+            assert_eq!(launches.sandboxed_launch_of(child.id()), None, "the sandbox is over");
         }
 
         phase a_program_s_app_is_the_launch_it_descends_from;

@@ -1083,15 +1083,7 @@ impl Session {
         }
         tilo_startup_metrics::launch_present_phase("captures");
         if let Some(portal) = &mut self.portal {
-            // A choice is answered with its reference whether or not the app was started in a
-            // sandbox: the session keeps one table of them either way.
-            let documents_served = self.desktop.is_some();
-            portal.serve(
-                &mut self.compositor,
-                &self.shared.handle,
-                &self.launches,
-                documents_served,
-            );
+            portal.serve(&mut self.compositor, &self.shared.handle, &self.launches);
         }
         self.feed_portal();
         self.feed_capabilities();
