@@ -1747,9 +1747,7 @@ impl ImagerApp {
         crate::handoff::validate_bringup_ssh_key(&ssh_public_key)?;
         self.writer_refusal().map_err(|(_, reason)| reason)?;
         let handoff_stage = if self.profile.enroll_local_identity {
-            let local = crate::handoff::local_identity_from_env()?;
-            let staged =
-                crate::handoff::stage_setup_handoff(&self.profile, &self.wifi_psk, &local)?;
+            let staged = crate::handoff::stage_setup_handoff(&self.profile, &self.wifi_psk)?;
             if let Some(stage) = staged.as_ref()
                 && let Err(error) =
                     crate::handoff::install_bringup_ssh_key(stage.path(), &ssh_public_key)

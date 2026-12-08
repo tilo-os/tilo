@@ -787,6 +787,37 @@ fn write_setup_missing_wifi_password_is_reported_before_identity_lookup() {
     assert_eq!(app.step, Step::Confirm);
 }
 
+/// A drive that joins the person's devices carries a ticket this computer's daemon issues, and
+/// nothing from the account's identity store: a store that cannot be found leaves the write to go
+/// on to ask for the ticket.
+#[test]
+fn an_enrolling_write_goes_on_without_the_accounts_identity_store() {
+    let (mut app, mut doc) = seeded_app();
+    app.select_target(0);
+    app.goto(Step::Confirm);
+    Imager::paths()
+        .profile
+        .enroll_local_identity
+        .set(true)
+        .apply_local(&mut doc)
+        .unwrap();
+    present(&mut app, &doc);
+    app.profile.device_label = "Box".into();
+    app.profile.user.username = "ada".into();
+    app.live = true;
+    let staging = tempfile::tempdir().unwrap();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("HOME", "").remove("XDG_CONFIG_HOME");
+    env.set("TMPDIR", staging.path());
+
+    let error = app
+        .begin_write(&app.target().unwrap().dev_path(), "sdb")
+        .expect_err("no daemon issues a ticket here");
+
+    assert!(error.contains("ticket"), "{error}");
+    assert!(app.job_control.is_none());
+}
+
 #[test]
 fn write_setup_uses_the_newly_published_document_without_a_render_frame() {
     use tilo_resource::Resource as _;
@@ -831,13 +862,7 @@ fn official_installable_request_preserves_real_handoff_and_disabled_writer_check
     env.set("TMPDIR", &staging);
     env.set("TEMP", &staging);
     env.set("TMP", &staging);
-    let identity_dir = local_root.path().join("identity");
-    let system = tilo_device_identity::IdentityPaths::under(local_root.path().join("system"));
-    let local = crate::handoff::LocalIdentity {
-        identity_dir: &identity_dir,
-        system: &system,
-    };
-    let staged = crate::handoff::stage_setup_handoff(&app.profile, &app.wifi_psk, &local)
+    let staged = crate::handoff::stage_setup_handoff(&app.profile, &app.wifi_psk)
         .expect("official install profile must allow real Wi-Fi handoff")
         .expect("a selected network produces actual staged data");
     let network = staged

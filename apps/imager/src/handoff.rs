@@ -15,11 +15,6 @@ use crate::model::InstallProfile;
 pub const SETUP_HANDOFF_HEADER_SIZE: u64 = 4096;
 pub const SETUP_HANDOFF_MAGIC: &str = "TILO_SETUP_HANDOFF_V1";
 
-pub struct LocalIdentity<'a> {
-    pub identity_dir: &'a Path,
-    pub system: &'a tilo_device_identity::IdentityPaths,
-}
-
 #[derive(Clone, Debug)]
 pub struct StagedHandoff {
     pub root: PathBuf,
@@ -34,7 +29,6 @@ impl StagedHandoff {
 pub fn stage_setup_handoff(
     profile: &InstallProfile,
     wifi_psk: &str,
-    _local: &LocalIdentity<'_>,
 ) -> Result<Option<StagedHandoff>, String> {
     let needs_wifi = !profile.wifi_ssid.trim().is_empty();
     let needs_identity = profile.enroll_local_identity;
@@ -45,7 +39,7 @@ pub fn stage_setup_handoff(
         return Err("A Wi-Fi password is required when a network name is set.".into());
     }
     let root = prepare_handoff_root()?;
-    if let Err(error) = apply_setup_handoff(&root, profile, wifi_psk, _local) {
+    if let Err(error) = apply_setup_handoff(&root, profile, wifi_psk) {
         let _ = fs::remove_dir_all(&root);
         return Err(error);
     }
@@ -596,7 +590,6 @@ pub fn apply_setup_handoff(
     root: &Path,
     profile: &InstallProfile,
     wifi_psk: &str,
-    _local: &LocalIdentity<'_>,
 ) -> Result<(), String> {
     write_install_purpose(root, profile)?;
     let ssid = profile.wifi_ssid.trim();
@@ -1041,25 +1034,6 @@ fn walkdir(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-pub fn local_identity_from_env() -> Result<LocalIdentity<'static>, String> {
-    use std::sync::OnceLock;
-    static SYSTEM: OnceLock<tilo_device_identity::IdentityPaths> = OnceLock::new();
-    static IDENTITY_DIR: OnceLock<PathBuf> = OnceLock::new();
-    let system = SYSTEM.get_or_init(tilo_identity::provisioning::collaboration_identity_paths);
-    // This account's own store, as the registry reads it; with none, nothing else is guessed at.
-    let identity_dir = if let Some(dir) = IDENTITY_DIR.get() {
-        dir
-    } else {
-        let store = tilo_identity::store::IdentityRegistryStore::from_env()
-            .map_err(|error| format!("This computer's identity cannot be found: {error}"))?;
-        IDENTITY_DIR.get_or_init(|| store.identity_dir().to_path_buf())
-    };
-    Ok(LocalIdentity {
-        identity_dir,
-        system,
-    })
-}
-
 #[cfg(test)]
 mod brought_tests {
     use super::*;
@@ -1236,12 +1210,8 @@ mod tests {
             wifi_ssid: "Home".into(),
             ..InstallProfile::default()
         };
-        let local = LocalIdentity {
-            identity_dir: Path::new("/nonexistent"),
-            system: &tilo_device_identity::IdentityPaths::default_system(),
-        };
         assert!(
-            apply_setup_handoff(&root, &profile, "hunter2", &local).is_err()
+            apply_setup_handoff(&root, &profile, "hunter2").is_err()
                 || !root.join("etc/tilo/ticket").exists()
         );
         assert!(
@@ -1267,12 +1237,8 @@ mod tests {
             },
             ..InstallProfile::default()
         };
-        let local = LocalIdentity {
-            identity_dir: Path::new("/nonexistent"),
-            system: &tilo_device_identity::IdentityPaths::default_system(),
-        };
         // No daemon serves this test: nothing is written, and the person is told why.
-        let refused = apply_setup_handoff(&root, &profile, "", &local).unwrap_err();
+        let refused = apply_setup_handoff(&root, &profile, "").unwrap_err();
         assert!(refused.contains("ticket"), "{refused}");
         assert!(!root.join("etc/tilo/ticket").exists());
         assert!(

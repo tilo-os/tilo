@@ -350,11 +350,11 @@ pub(super) fn prepare(
     architecture: &str,
     installer_url: &str,
 ) -> Result<Created, String> {
-    let local = crate::handoff::local_identity_from_env()?;
+    let tokens = tokens_dir()?;
     let named = install_plan::token()?;
     let id = install_plan::new_id();
     let plan = choices.install(name).plan(&id, named)?;
-    let token_file = install_plan::plans_dir(local.identity_dir).join(format!("{id}.token"));
+    let token_file = tokens.join(format!("{id}.token"));
     let commands = plan::commands(
         &plan,
         installer_url.trim_end_matches('/'),
@@ -366,6 +366,14 @@ pub(super) fn prepare(
         token_file,
         commands,
     })
+}
+
+/// Where this account keeps its plans' tokens: in its identity directory, where `tilo machine
+/// add` keeps them too.
+fn tokens_dir() -> Result<PathBuf, String> {
+    tilo_identity::store::identity_dir_from_env()
+        .map(|dir| install_plan::plans_dir(&dir))
+        .map_err(|error| format!("this account has no identity directory: {error}"))
 }
 
 /// Publish `created`'s plan into the person's Servers workspace, through the
@@ -426,10 +434,10 @@ pub(super) fn listed(
         Ok(planned) => planned,
         Err(error) => return Some(Err(format!("the session's plans do not read: {error}"))),
     };
-    let token_dir = crate::handoff::local_identity_from_env().map_or_else(
-        |_| PathBuf::new(),
-        |local| install_plan::plans_dir(local.identity_dir),
-    );
+    let token_dir = match tokens_dir() {
+        Ok(dir) => dir,
+        Err(error) => return Some(Err(error)),
+    };
     Some(Ok(planned
         .into_iter()
         .map(|planned| {

@@ -243,3 +243,59 @@ tilo_test_env::scenario! {
         .unwrap();
     }
 }
+
+/// A computer waiting is shown with the commands that install it from its plan's token, kept in
+/// this account's identity directory; with no such directory, the list says so rather than show
+/// commands naming a token file relative to wherever they are run.
+#[test]
+fn waiting_computers_name_no_token_this_account_cannot_keep() {
+    let call = waiting_cupboard();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("HOME", "").remove("XDG_CONFIG_HOME");
+
+    let listed = machine::listed(&call, install_plan::INSTALLER_URL).unwrap();
+
+    assert!(
+        listed.is_err(),
+        "{:?}",
+        listed.map(|waiting| waiting[0].commands.medium.clone())
+    );
+}
+
+/// The session answering that the cupboard waits, as it does once it was planned.
+fn waiting_cupboard() -> ui::InvocationCall {
+    let plan = server().install("cupboard").plan(&id(), token()).unwrap();
+    let waiting = install_profile_model::plan::WaitingPlan {
+        plan,
+        drives: Vec::new(),
+        asks: Vec::new(),
+    };
+    ui::InvocationCall::ready(ui::tilo_actions::InvocationUpdate::Succeeded {
+        invocation: tilo_actions::InvocationId::new(),
+        output: tilo_actions::ActionOutput {
+            value: Some(serde_json::json!([waiting])),
+            resources: Vec::new(),
+        },
+    })
+}
+
+/// A computer planned with `tilo machine add` is shown with the token that command kept, in the
+/// directory this account keeps it in, so the command shown installs it as it reads.
+#[test]
+fn a_waiting_computer_names_the_token_its_plan_kept() {
+    let config = tempfile::tempdir().unwrap();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("XDG_CONFIG_HOME", config.path());
+    let identity = tilo_identity::store::identity_dir_from_env().unwrap();
+    let kept = install_plan::store_token(&identity, &id(), "ticket", None).unwrap();
+
+    let listed = machine::listed(&waiting_cupboard(), install_plan::INSTALLER_URL)
+        .unwrap()
+        .unwrap();
+
+    let medium = &listed[0].commands.medium;
+    assert!(
+        medium.ends_with(&format!("the token in {}", kept.display())),
+        "{medium}"
+    );
+}
