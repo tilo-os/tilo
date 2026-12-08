@@ -1735,10 +1735,7 @@ impl Session {
             )));
         services
             .borrow_mut()
-            .add(Box::new(crate::send_to::SendToService::new(
-                sends.clone(),
-                &options.person,
-            )));
+            .add(Box::new(crate::send_to::SendToService::new(sends.clone())));
         // The workspaces' contact directory: one record every member reads and changes, its
         // actions the ones Contacts publishes, answered here for a tilolang view, an agent and
         // a script whether or not Contacts is open.

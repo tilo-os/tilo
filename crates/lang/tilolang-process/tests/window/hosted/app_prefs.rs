@@ -25,8 +25,9 @@ thread_local! {
 
 /// The session's services as an app's process reaches them: each followed resource read as the
 /// session reads it for the app, again after every change.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct SessionServices {
+    person: String,
     followed: Arc<Mutex<Vec<(String, Slot)>>>,
 }
 
@@ -71,7 +72,10 @@ impl PublishedSource for SessionServices {
     ) -> Result<(), String> {
         let done = SERVICES.with_borrow_mut(|services| {
             let services = services.as_mut().expect("the session's services run");
-            services.invoke_for(app_of(resource), WORKSPACE, resource, action, arguments)
+            let invoker = tilo_actions::ActionInvoker::admitted(
+                &tilo_actions::Acting::person(&self.person).in_app(app_of(resource)),
+            );
+            services.invoke_for(&invoker, WORKSPACE, resource, action, arguments)
         });
         match done {
             None => return Err(format!("this session publishes no `{resource}` resource")),
@@ -102,7 +106,10 @@ fn session_for(person: &str) {
     let mut services = tilo_service::Services::default();
     services.add(Box::new(settings));
     SERVICES.with_borrow_mut(|held| *held = Some(services));
-    tilolang_tilo::platform_apps::install(Box::new(SessionServices::default()));
+    tilolang_tilo::platform_apps::install(Box::new(SessionServices {
+        person: person.to_owned(),
+        followed: Arc::default(),
+    }));
 }
 
 /// Whether the window shows `text`.

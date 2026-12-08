@@ -667,6 +667,13 @@ impl Acting {
         self.by.member_id().is_some_and(MemberId::is_person)
     }
 
+    /// Whether a person acts for themselves, through no app: their own word, which an agent, a
+    /// bot, an automation, or an app acting for them, never gives in their place.
+    #[must_use]
+    pub fn is_person_themselves(&self) -> bool {
+        self.is_person() && self.app.is_none()
+    }
+
     #[must_use]
     pub fn is_agent(&self) -> bool {
         self.by.member_id().is_some_and(MemberId::is_agent)

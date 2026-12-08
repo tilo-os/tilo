@@ -652,6 +652,7 @@ impl SeatProvider {
         }
         let published = Arc::clone(&self.parts.published);
         let caller = arguments.get("caller");
+        let opened_for = caller.and_then(|caller| caller.get("opened_for")).cloned();
         let caller = match (
             caller
                 .and_then(|caller| caller.get("app_id"))
@@ -659,12 +660,15 @@ impl SeatProvider {
             caller
                 .and_then(|caller| caller.get("workspace"))
                 .and_then(Value::as_str),
+            opened_for.map(serde_json::from_value::<Option<tilo_actions::remote::KeptCaller>>),
         ) {
-            (Some(app_id), Some(workspace)) => tilo_app_host::services::Caller {
-                app_id: app_id.to_owned(),
-                workspace: workspace.to_owned(),
-                opened_for: None,
-            },
+            (Some(app_id), Some(workspace), Some(Ok(opened_for))) => {
+                tilo_app_host::services::Caller {
+                    app_id: app_id.to_owned(),
+                    workspace: workspace.to_owned(),
+                    opened_for: opened_for.map(tilo_actions::remote::KeptCaller::carried),
+                }
+            }
             _ => {
                 return Box::pin(std::future::ready(Err(
                     "the call names no caller".to_owned()
@@ -864,9 +868,90 @@ impl ActionProvider for SeatProvider {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tilo_broker_core::services::{AgentRoster as _, AgentSessions as _, ListedAgent};
+
+    /// A session's app wire as an app's call reaches it in production: the daemon's broker hands
+    /// the call to the seat, which asks it of the session over the shell link.
+    pub(crate) struct ThroughTheSeat {
+        daemon: crate::daemon_fixture::TestDaemon,
+        /// The session's link, open while it serves the seat, as a running session keeps it.
+        _shell: runtime_collab::ShellClient,
+        link: Arc<crate::app_wire::Link>,
+    }
+
+    impl ThroughTheSeat {
+        /// A session running for `person` that serves its app wire on the daemon's seat.
+        pub(crate) fn serving(person: &str) -> Self {
+            let daemon = crate::daemon_fixture::TestDaemon::start();
+            let link = crate::app_wire::Link::new(tilo_service::LoopWake::default().handle());
+            link.runs_for(person);
+            let shell = daemon.shell_client();
+            serve_on(
+                shell.clone(),
+                SeatParts {
+                    published: Arc::clone(&link) as Arc<dyn PublishedResources>,
+                    ..serving_nothing()
+                },
+            );
+            tilo_test_env::wait_until("the session serves the seat", || daemon.seat().served());
+            Self {
+                daemon,
+                _shell: shell,
+                link,
+            }
+        }
+
+        /// `caller`'s call of `action` on `resource`, as the session's loop answers it on
+        /// `services`.
+        pub(crate) fn invoke(
+            &self,
+            services: &mut tilo_service::Services,
+            caller: &tilo_app_host::services::Caller,
+            resource: &str,
+            action: &str,
+            arguments: &[u8],
+        ) -> runtime_collab::wire::Receipt {
+            let mut answered = {
+                let _inside = tilo_rt::app().handle().enter();
+                tilo_app_host::seat::SeatPublished::new(self.daemon.seat()).invoke(
+                    caller,
+                    resource,
+                    action,
+                    arguments.to_vec(),
+                )
+            };
+            tilo_test_env::wait_for("the session to answer the call", || {
+                self.link.serve(services);
+                answered.try_recv().ok()
+            })
+        }
+
+        /// `record` as the daemon's reader of what the session publishes reads it for `caller`,
+        /// as the session's loop answers it on `services`.
+        pub(crate) fn read(
+            &self,
+            services: &mut tilo_service::Services,
+            caller: tilo_actions::remote::Caller,
+            record: tilo_actions::remote::ResourceAddress,
+        ) -> Result<tilo_actions::remote::ResourceCopy, tilo_actions::remote::ActionCallError>
+        {
+            use tilo_actions::remote::ResourceReads as _;
+            let reads = Arc::new(tilo_app_host::seat::SeatReads {
+                seat: self.daemon.seat(),
+                serving: None,
+            });
+            let (reply, mut answered) = tokio::sync::oneshot::channel();
+            tilo_rt::app().handle().spawn(async move {
+                let _ = reply.send(reads.read(&caller, &record).await);
+            });
+            tilo_test_env::wait_for("the session to answer the read", || {
+                self.link.serve(services);
+                answered.try_recv().ok()
+            })
+        }
+    }
 
     /// The seat of a session that serves nothing.
     fn serving_nothing() -> SeatParts {
@@ -887,6 +972,59 @@ mod tests {
             agents: None,
             services: None,
             home: None,
+        }
+    }
+
+    /// A resource a session's service publishes, read back as it stands.
+    struct Lamp;
+
+    impl tilo_service::Service for Lamp {
+        fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+            vec![tilo_actions::ResourceSpec::new("lamp", "test.lamp", "Lamp")]
+        }
+
+        fn read(&self, resource: &str) -> Option<Value> {
+            (resource == "lamp").then(|| serde_json::json!({ "on": true }))
+        }
+
+        fn invoke(
+            &mut self,
+            resource: &str,
+            action: &str,
+            _arguments: &serde_json::Map<String, Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            Err(tilo_actions::ApiError::Unknown(
+                tilo_actions::ActionAddress::new(resource, action),
+            ))
+        }
+    }
+
+    /// A record the session publishes, read through the daemon's reader of the seat (a Settings
+    /// section another of the person's devices reads), is answered by the session: the seat
+    /// names the reading app and no caller the instance was opened for.
+    #[test]
+    fn a_record_the_daemons_reader_asks_of_the_seat_is_answered_by_the_session() {
+        let seat = ThroughTheSeat::serving("ada");
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Lamp));
+        let read = seat.read(
+            &mut services,
+            tilo_actions::remote::Caller::authenticated([7; 32], [8; 32]),
+            tilo_actions::remote::ResourceAddress {
+                workspace: "studio".to_owned(),
+                app: "test.lamp".to_owned(),
+                record: "lamp".to_owned(),
+            },
+        );
+        match read {
+            Ok(tilo_actions::remote::ResourceCopy::Reading { value, .. }) => {
+                assert_eq!(
+                    value,
+                    serde_json::json!({ "on": true }),
+                    "what the lamp reads"
+                );
+            }
+            other => panic!("the session answers the read: {other:?}"),
         }
     }
 

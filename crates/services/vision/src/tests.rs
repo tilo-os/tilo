@@ -178,7 +178,7 @@ fn invoke(
     action: &str,
     arguments: &Map<String, Value>,
 ) -> Result<Started, ApiError> {
-    service.invoke_as(invoker, resource, action, arguments)
+    service.invoke_for(invoker, "", resource, action, arguments)
 }
 
 tilo_test_env::scenario! {

@@ -211,19 +211,15 @@ impl<R: Resource> Service for WorkspaceRecord<R> {
         self.act(&invoker, resource, action, arguments)
     }
 
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
         self.act(invoker, resource, action, arguments)
-    }
-
-    /// Whose changes the record's are: the person sitting here, through whichever app asked.
-    fn person_at_this_device(&self) -> Option<&str> {
-        Some(&self.person)
     }
 
     /// What moved in the record, from this device or another: the reading is published again.

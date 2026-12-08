@@ -113,7 +113,7 @@ pub fn wake(waiters: Vec<Completer<()>>) {
 /// Whether `caller` is the person at this device, rather than an agent, an app or a Shortcut acting
 /// on their behalf.
 pub fn is_person(caller: &Caller) -> bool {
-    caller.acting().is_person() && caller.acting().app().is_none()
+    caller.acting().is_person_themselves()
 }
 
 impl Api {

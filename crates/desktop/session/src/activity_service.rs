@@ -545,9 +545,10 @@ impl Service for Served {
         })))
     }
 
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,

@@ -232,7 +232,7 @@ fn only_contacts() -> ApiError {
         code: "priority_contacts".to_owned(),
         reason: crate::i18n::message(
             "notification-priority-contacts-only",
-            "Only the person at this device and the Contacts app mark priority contacts.",
+            "No app but Contacts marks priority contacts.",
             Vec::new(),
         ),
     }
@@ -361,40 +361,20 @@ impl Service for Notifications {
         self.carry_out(resource, action, arguments, None, "")
     }
 
-    /// An app asks as itself: it closes, replies in, or runs the actions of only a notification it
-    /// posted, cancels or dismisses only its own deadlines, and schedules under its own id. The
+    /// An app's call carries the app and the workspace it was admitted in: it closes, replies in,
+    /// or runs the actions of only a notification it posted there, cancels or dismisses only its
+    /// own deadlines there, and schedules under its own id, whatever the arguments name. The
     /// priority contacts are the person's and the Contacts app's.
-    ///
-    /// # Errors
-    /// The API's refusal.
-    fn invoke_as(
-        &mut self,
-        invoker: &tilo_actions::ActionInvoker,
-        resource: &str,
-        action: &str,
-        arguments: &Map<String, Value>,
-    ) -> Result<Started, ApiError> {
-        let app = invoker.acting.app().map(tilo_member_types::AppId::as_str);
-        self.carry_out(resource, action, arguments, app, "")
-    }
-
-    /// The call carries the app and the workspace it was admitted in: an app reaches only what
-    /// it posted or scheduled there, never the same app id's rows in another workspace.
     fn invoke_for(
         &mut self,
-        app: &str,
+        invoker: &tilo_actions::ActionInvoker,
         workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
-        self.carry_out(
-            resource,
-            action,
-            arguments,
-            (!app.is_empty()).then_some(app),
-            workspace,
-        )
+        let app = invoker.acting.app().map(tilo_member_types::AppId::as_str);
+        self.carry_out(resource, action, arguments, app, workspace)
     }
 
     fn poll(&mut self) -> bool {

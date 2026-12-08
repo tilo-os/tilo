@@ -684,7 +684,7 @@ impl ResourceService {
     }
 
     /// Run the published `action` of `resource` with `arguments` as `invoker`'s step: the one
-    /// path [`Service::invoke`] and [`Service::invoke_as`] share.
+    /// path [`Service::invoke`] and [`Service::invoke_for`] share.
     ///
     /// A resource's `open` is not a change of the resource: it is published so a caller — an
     /// agent reading the catalogue, a view offering it — finds it at the resource, and the
@@ -1744,20 +1744,15 @@ impl Service for ResourceService {
 
     /// [`Service::invoke`] as `invoker` (an agent acting for its person): the change is
     /// attributed to them, and the resources are the same ones.
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &tilo_actions::ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Json>,
     ) -> Result<Started, ApiError> {
         self.run(action, resource, arguments, invoker)
-    }
-
-    /// Whose changes the packages' records are: the person sitting here, through whichever app
-    /// asked.
-    fn person_at_this_device(&self) -> Option<&str> {
-        Some(&self.person)
     }
 
     /// The places a resource's `open` asked this service for since the last pass: the session

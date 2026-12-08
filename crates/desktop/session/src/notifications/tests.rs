@@ -27,6 +27,11 @@ fn from_app(
     notification
 }
 
+/// The person's call through the app `app`, as the app wire carries it.
+fn through(app: &str) -> tilo_actions::ActionInvoker {
+    tilo_actions::ActionInvoker::admitted(&tilo_actions::Acting::person("ada").in_app(app))
+}
+
 fn sent(id: u32) -> tilo_notifications_service::Notification {
     let mut notification = tilo_notifications_service::Notification::new(id);
     notification.app_name = "Mail".into();
@@ -1631,15 +1636,16 @@ fn an_app_replies_only_in_the_notice_it_posted() {
         ])
     };
 
+    let (mail, chat) = (through("so.tilo.mail"), through("so.tilo.chat"));
     // Another app's reply names nothing, and the sender hears nothing.
-    let by_mail = served.invoke_for("so.tilo.mail", "", RESOURCE, "reply", &answering("forged"));
+    let by_mail = served.invoke_for(&mail, "", RESOURCE, "reply", &answering("forged"));
     assert!(
         matches!(by_mail, Err(ApiError::Refused { .. })),
         "another app cannot reply in Chat's notice: {by_mail:?}"
     );
     // A banner's reply is the notice's sender's too.
     let by_banner = served.invoke_for(
-        "so.tilo.mail",
+        &mail,
         "",
         BANNERS,
         "reply",
@@ -1661,7 +1667,7 @@ fn an_app_replies_only_in_the_notice_it_posted() {
     );
 
     // The app that posted it may reply in it, and the person may reply in any.
-    let by_chat = served.invoke_for("so.tilo.chat", "", RESOURCE, "reply", &answering("On it"));
+    let by_chat = served.invoke_for(&chat, "", RESOURCE, "reply", &answering("On it"));
     assert!(
         by_chat.is_ok(),
         "Chat replies in its own notice: {by_chat:?}"
@@ -1689,8 +1695,9 @@ fn an_app_replies_only_in_the_notice_it_posted() {
     // An agent acting for the person replies as they do.
     let (rig, mut served, id) = banner_rig(&[(tilo_notifications_service::INLINE_REPLY, "Reply")]);
     let agent = tilo_actions::ActionInvoker::agent("agent-1", "ada".to_owned());
-    let by_agent = served.invoke_as(
+    let by_agent = served.invoke_for(
         &agent,
+        "",
         RESOURCE,
         "reply",
         &serde_json::Map::from_iter([
@@ -1735,7 +1742,13 @@ fn an_app_acts_only_on_the_centre_notices_it_posted() {
         ])
     };
 
-    let by_mail = served.invoke_for("so.tilo.mail", "", RESOURCE, "act", &acting("archive"));
+    let by_mail = served.invoke_for(
+        &through("so.tilo.mail"),
+        "",
+        RESOURCE,
+        "act",
+        &acting("archive"),
+    );
     assert!(
         matches!(by_mail, Err(ApiError::Refused { .. })),
         "another app cannot act on Chat's notice: {by_mail:?}"
@@ -1743,7 +1756,13 @@ fn an_app_acts_only_on_the_centre_notices_it_posted() {
     rig.step();
     assert_eq!(rig.feed().banners.len(), 1, "the notice stays on screen");
     assert!(rig.heard().is_empty(), "Chat heard nothing");
-    let by_chat = served.invoke_for("so.tilo.chat", "", RESOURCE, "act", &acting("archive"));
+    let by_chat = served.invoke_for(
+        &through("so.tilo.chat"),
+        "",
+        RESOURCE,
+        "act",
+        &acting("archive"),
+    );
     assert!(by_chat.is_ok(), "Chat acts on its own notice: {by_chat:?}");
     rig.step();
     assert_eq!(rig.heard(), [(id, "action archive".to_owned())]);
@@ -1754,7 +1773,7 @@ fn an_app_acts_only_on_the_centre_notices_it_posted() {
 
     let (rig, mut served, id) = banner_rig_from("so.tilo.chat", &[("open", "Open")]);
     let by_mail = served.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "",
         RESOURCE,
         "hand-to-agent",
@@ -1770,7 +1789,7 @@ fn an_app_acts_only_on_the_centre_notices_it_posted() {
     );
     served
         .invoke_for(
-            "so.tilo.chat",
+            &through("so.tilo.chat"),
             "",
             RESOURCE,
             "hand-to-agent",
@@ -1794,7 +1813,7 @@ fn clearing_and_posting_to_the_centre_are_the_persons() {
     assert!(served.poll(), "the centre is a reading");
 
     let by_mail = served.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "",
         RESOURCE,
         "clear",
@@ -1816,7 +1835,7 @@ fn clearing_and_posting_to_the_centre_are_the_persons() {
         ("title".to_owned(), serde_json::json!("Loaded")),
         ("body".to_owned(), serde_json::json!("It is done.")),
     ]);
-    let by_mail = served.invoke_for("so.tilo.mail", "", RESOURCE, "notify", &telling);
+    let by_mail = served.invoke_for(&through("so.tilo.mail"), "", RESOURCE, "notify", &telling);
     assert!(
         matches!(by_mail, Err(ApiError::Refused { .. })),
         "an app cannot post to the centre as the session: {by_mail:?}"
@@ -1850,7 +1869,7 @@ fn clearing_and_posting_to_the_centre_are_the_persons() {
 fn an_app_acts_only_on_its_own_banner() {
     let (rig, mut served, id) = banner_rig_from("so.tilo.chat", &[("archive", "Archive")]);
     let by_mail = served.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "",
         BANNERS,
         "act",
@@ -1868,7 +1887,7 @@ fn an_app_acts_only_on_its_own_banner() {
     assert!(rig.heard().is_empty(), "Chat heard nothing");
     served
         .invoke_for(
-            "so.tilo.chat",
+            &through("so.tilo.chat"),
             "",
             BANNERS,
             "act",
@@ -1883,7 +1902,7 @@ fn an_app_acts_only_on_its_own_banner() {
 
     let (rig, mut served, id) = banner_rig_from("so.tilo.chat", &[("snooze", "Snooze")]);
     let by_mail = served.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "",
         BANNERS,
         "dismiss",
@@ -1897,7 +1916,7 @@ fn an_app_acts_only_on_its_own_banner() {
     assert_eq!(rig.feed().banners.len(), 1, "the banner stays");
     served
         .invoke_for(
-            "so.tilo.chat",
+            &through("so.tilo.chat"),
             "",
             BANNERS,
             "dismiss",
@@ -1909,7 +1928,7 @@ fn an_app_acts_only_on_its_own_banner() {
 
     let (rig, mut served, id) = banner_rig_from("so.tilo.chat", &[("snooze", "Snooze")]);
     let by_mail = served.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "",
         BANNERS,
         "snooze",
@@ -1924,7 +1943,7 @@ fn an_app_acts_only_on_its_own_banner() {
     assert!(rig.heard().is_empty(), "its sender heard nothing");
     served
         .invoke_for(
-            "so.tilo.chat",
+            &through("so.tilo.chat"),
             "",
             BANNERS,
             "snooze",
@@ -2389,7 +2408,13 @@ fn the_persons_notification_settings_are_refused_to_apps_alone() {
     let mut served = Served::new(Rc::clone(&rig.bridge));
 
     let quiet = serde_json::Map::from_iter([("on".to_owned(), serde_json::json!(true))]);
-    let spy = served.invoke_for("org.example.Spy", "", RESOURCE, "set-quiet", &quiet);
+    let spy = served.invoke_for(
+        &through("org.example.Spy"),
+        "",
+        RESOURCE,
+        "set-quiet",
+        &quiet,
+    );
     assert!(
         matches!(spy, Err(ApiError::Refused { .. })),
         "an app cannot hold the person's banners back: {spy:?}"
@@ -2408,7 +2433,7 @@ fn the_persons_notification_settings_are_refused_to_apps_alone() {
         ),
     ]);
     let spy = served.invoke_for(
-        "org.example.Spy",
+        &through("org.example.Spy"),
         "",
         RESOURCE,
         "set-priority-contacts",
@@ -2428,14 +2453,14 @@ fn the_persons_notification_settings_are_refused_to_apps_alone() {
     // do, not this service.
     let agent = tilo_actions::ActionInvoker::agent("agent-1", "ada".to_owned());
     served
-        .invoke_as(&agent, RESOURCE, "set-quiet", &quiet)
+        .invoke_for(&agent, "", RESOURCE, "set-quiet", &quiet)
         .expect("the agent holds banners back for the person");
     assert!(
         rig.bridge.borrow().quiet_status().is_some(),
         "the agent's switch held the person's banners back"
     );
     served
-        .invoke_as(&agent, RESOURCE, "set-priority-contacts", &people)
+        .invoke_for(&agent, "", RESOURCE, "set-priority-contacts", &people)
         .expect("the agent chooses who breaks through for the person");
     assert!(
         rig.daemon.priority_contacts().matches("ada@example.org"),
@@ -2452,7 +2477,7 @@ fn the_persons_notification_settings_are_refused_to_apps_alone() {
     );
     served
         .invoke_for(
-            tilo_app_id::apps::CONTACTS,
+            &through(tilo_app_id::apps::CONTACTS),
             "",
             RESOURCE,
             "set-priority-contacts",
@@ -2581,7 +2606,7 @@ fn an_app_reaches_only_the_banners_it_posted() {
             .notification
             .id;
         let bannered = Map::from_iter([("banner".to_owned(), serde_json::json!(id.to_string()))]);
-        let by_mail = served.invoke_for("so.tilo.mail", "", BANNERS, verb, &bannered);
+        let by_mail = served.invoke_for(&through("so.tilo.mail"), "", BANNERS, verb, &bannered);
         assert!(
             matches!(by_mail, Err(ApiError::Refused { .. })),
             "another app cannot {verb} Chat's banner: {by_mail:?}"
@@ -2637,7 +2662,7 @@ fn an_app_cannot_undo_the_persons_clear_or_close_their_reading() {
     let rig = rig();
     let mut served = Served::new(Rc::clone(&rig.bridge));
     for verb in ["undo-clear", "close-reading"] {
-        let spy = served.invoke_for("org.example.Spy", "", RESOURCE, verb, &Map::new());
+        let spy = served.invoke_for(&through("org.example.Spy"), "", RESOURCE, verb, &Map::new());
         assert!(
             matches!(spy, Err(ApiError::Refused { .. })),
             "an app cannot {verb}: {spy:?}"
@@ -2668,7 +2693,13 @@ fn a_notice_belongs_to_its_app_in_the_workspace_it_was_posted_in() {
         .id;
     let dismiss = Map::from_iter([("notification".to_owned(), serde_json::json!(id))]);
 
-    let elsewhere = served.invoke_for("so.tilo.chat", HOME, RESOURCE, "dismiss", &dismiss);
+    let elsewhere = served.invoke_for(
+        &through("so.tilo.chat"),
+        HOME,
+        RESOURCE,
+        "dismiss",
+        &dismiss,
+    );
     assert!(
         matches!(elsewhere, Err(ApiError::Refused { .. })),
         "the same app id in another workspace closes nothing: {elsewhere:?}"
@@ -2676,7 +2707,13 @@ fn a_notice_belongs_to_its_app_in_the_workspace_it_was_posted_in() {
     rig.step();
     assert_eq!(rig.feed().banners.len(), 1, "the notice stays");
 
-    let here = served.invoke_for("so.tilo.chat", STUDIO, RESOURCE, "dismiss", &dismiss);
+    let here = served.invoke_for(
+        &through("so.tilo.chat"),
+        STUDIO,
+        RESOURCE,
+        "dismiss",
+        &dismiss,
+    );
     assert!(
         here.is_ok(),
         "the app in the workspace it posted in closes it: {here:?}"
@@ -2709,7 +2746,13 @@ fn a_group_dismissal_stays_in_the_workspace_the_group_was_posted_in() {
         .expect("the notice groups under its app");
     let dismissing = Map::from_iter([("group".to_owned(), serde_json::json!(key))]);
 
-    let elsewhere = served.invoke_for("so.tilo.chat", HOME, RESOURCE, "dismiss", &dismissing);
+    let elsewhere = served.invoke_for(
+        &through("so.tilo.chat"),
+        HOME,
+        RESOURCE,
+        "dismiss",
+        &dismissing,
+    );
     assert!(
         matches!(elsewhere, Err(ApiError::Refused { .. })),
         "the same app id in another workspace dismisses no group: {elsewhere:?}"
@@ -2717,7 +2760,13 @@ fn a_group_dismissal_stays_in_the_workspace_the_group_was_posted_in() {
     rig.step();
     assert_eq!(rig.history(), ["New mail"], "the notice stays");
 
-    let here = served.invoke_for("so.tilo.chat", STUDIO, RESOURCE, "dismiss", &dismissing);
+    let here = served.invoke_for(
+        &through("so.tilo.chat"),
+        STUDIO,
+        RESOURCE,
+        "dismiss",
+        &dismissing,
+    );
     assert!(
         here.is_ok(),
         "the app in the workspace it posted in dismisses its group: {here:?}"
@@ -2744,13 +2793,19 @@ fn a_notice_with_no_workspace_is_no_workspaces() {
         .notification
         .id;
     let closing = Map::from_iter([("notification".to_owned(), serde_json::json!(id))]);
-    let elsewhere = served.invoke_for("so.tilo.chat", HOME, RESOURCE, "dismiss", &closing);
+    let elsewhere = served.invoke_for(
+        &through("so.tilo.chat"),
+        HOME,
+        RESOURCE,
+        "dismiss",
+        &closing,
+    );
     assert!(
         matches!(elsewhere, Err(ApiError::Refused { .. })),
         "a workspace cannot dismiss a notice that belongs to none: {elsewhere:?}"
     );
     let reading = Map::from_iter([("banner".to_owned(), serde_json::json!(id.to_string()))]);
-    let read = served.invoke_for("so.tilo.chat", HOME, BANNERS, "read", &reading);
+    let read = served.invoke_for(&through("so.tilo.chat"), HOME, BANNERS, "read", &reading);
     assert!(
         matches!(read, Err(ApiError::Refused { .. })),
         "a workspace cannot read a banner that belongs to none: {read:?}"
@@ -2776,7 +2831,7 @@ fn only_the_contacts_apps_own_id_chooses_the_priority_contacts() {
         ),
     ]);
     let impostor = served.invoke_for(
-        "dev.tilo.contacts",
+        &through("dev.tilo.contacts"),
         "",
         RESOURCE,
         "set-priority-contacts",

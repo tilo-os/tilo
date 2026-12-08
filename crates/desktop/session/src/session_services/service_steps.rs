@@ -164,9 +164,10 @@ mod tests {
             Err(ApiError::Failed("every step names who asks it".into()))
         }
 
-        fn invoke_as(
+        fn invoke_for(
             &mut self,
             invoker: &tilo_actions::ActionInvoker,
+            _workspace: &str,
             _resource: &str,
             _action: &str,
             _arguments: &serde_json::Map<String, serde_json::Value>,

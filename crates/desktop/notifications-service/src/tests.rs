@@ -22,6 +22,11 @@ fn arguments(value: serde_json::Value) -> serde_json::Map<String, serde_json::Va
     }
 }
 
+/// The person's call through the app `app`, as the app wire carries it.
+fn through(app: &str) -> tilo_actions::ActionInvoker {
+    tilo_actions::ActionInvoker::admitted(&tilo_actions::Acting::person("ada").in_app(app))
+}
+
 fn services(notifications: &Notifications) -> Services {
     let mut services = Services::default();
     services.add(Box::new(notifications.clone()));
@@ -1190,7 +1195,7 @@ fn an_app_acts_only_on_the_notifications_it_posted() {
     let row = notification_resource(id);
 
     let by_mail = api.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "studio",
         &row,
         "reply",
@@ -1201,7 +1206,7 @@ fn an_app_acts_only_on_the_notifications_it_posted() {
         "another app cannot reply in Chat's notice: {by_mail:?}"
     );
     let by_mail = api.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "studio",
         &row,
         "invoke",
@@ -1212,7 +1217,7 @@ fn an_app_acts_only_on_the_notifications_it_posted() {
         "another app cannot run Chat's action: {by_mail:?}"
     );
     let by_mail = api.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "studio",
         &row,
         "close",
@@ -1227,7 +1232,7 @@ fn an_app_acts_only_on_the_notifications_it_posted() {
 
     // Chat replies in, runs, and closes its own.
     let by_chat = api.invoke_for(
-        "so.tilo.chat",
+        &through("so.tilo.chat"),
         "studio",
         &row,
         "reply",
@@ -1250,7 +1255,7 @@ fn an_app_acts_only_on_the_notifications_it_posted() {
     let id = notifications.live()[0].id;
     let mut api = services(&notifications);
     let by_chat = api.invoke_for(
-        "so.tilo.chat",
+        &through("so.tilo.chat"),
         "studio",
         &notification_resource(id),
         "invoke",
@@ -1275,7 +1280,7 @@ fn an_app_acts_only_on_the_notifications_it_posted() {
     let mut api = services(&notifications);
     let closed = api
         .invoke_for(
-            "so.tilo.chat",
+            &through("so.tilo.chat"),
             "studio",
             &notification_resource(id),
             "close",
@@ -1302,7 +1307,7 @@ fn an_app_cannot_change_the_priority_contacts() {
     }));
 
     let by_mail = api.invoke_for(
-        "so.tilo.mail",
+        &through("so.tilo.mail"),
         "studio",
         PRIORITY_CONTACTS_RESOURCE,
         "mark",
@@ -1317,7 +1322,7 @@ fn an_app_cannot_change_the_priority_contacts() {
         "nobody was marked"
     );
     let by_build = api.invoke_for(
-        "so.tilo.contacts.dev.2f8a8fd7d925ddd2",
+        &through("so.tilo.contacts.dev.2f8a8fd7d925ddd2"),
         "studio",
         PRIORITY_CONTACTS_RESOURCE,
         "mark",
@@ -1329,7 +1334,7 @@ fn an_app_cannot_change_the_priority_contacts() {
     );
 
     let by_contacts = api.invoke_for(
-        tilo_app_id::apps::CONTACTS,
+        &through(tilo_app_id::apps::CONTACTS),
         "studio",
         PRIORITY_CONTACTS_RESOURCE,
         "mark",
@@ -1343,14 +1348,20 @@ fn an_app_cannot_change_the_priority_contacts() {
 
     let unmarking = arguments(json!({}));
     let unmark = priority_contact_resource("ada");
-    let by_mail = api.invoke_for("so.tilo.mail", "studio", &unmark, "unmark", &unmarking);
+    let by_mail = api.invoke_for(
+        &through("so.tilo.mail"),
+        "studio",
+        &unmark,
+        "unmark",
+        &unmarking,
+    );
     assert!(
         matches!(by_mail, Some(Err(tilo_actions::ApiError::Refused { .. }))),
         "another app cannot unmark a priority contact: {by_mail:?}"
     );
     assert!(notifications.priority_contacts().matches("ada@example.org"));
     let by_contacts = api.invoke_for(
-        tilo_app_id::apps::CONTACTS,
+        &through(tilo_app_id::apps::CONTACTS),
         "studio",
         &unmark,
         "unmark",
@@ -1371,7 +1382,7 @@ fn an_app_schedules_under_its_own_id_and_reaches_only_its_deadline() {
     let mut api = services(&notifications);
     let due: jiff::Timestamp = "2026-04-14T12:00:00+00:00".parse().expect("instant");
     let by_spy = api.invoke_for(
-        "org.example.Spy",
+        &through("org.example.Spy"),
         "studio",
         SCHEDULES_RESOURCE,
         "schedule",
@@ -1396,7 +1407,7 @@ fn an_app_schedules_under_its_own_id_and_reaches_only_its_deadline() {
     );
     let resource = schedule_resource(&deadline.token);
     let by_clocks = api.invoke_for(
-        "so.tilo.clocks",
+        &through("so.tilo.clocks"),
         "studio",
         &resource,
         "cancel",
@@ -1408,7 +1419,7 @@ fn an_app_schedules_under_its_own_id_and_reaches_only_its_deadline() {
     );
     assert!(api.read(&resource).is_some(), "the deadline is still there");
     let by_spy = api.invoke_for(
-        "org.example.Spy",
+        &through("org.example.Spy"),
         "studio",
         &resource,
         "cancel",
@@ -1542,7 +1553,7 @@ fn an_apps_rows_belong_to_the_workspace_they_were_made_in() {
     let mut api = services(&notifications);
     let due: jiff::Timestamp = "2026-04-14T12:00:00+00:00".parse().expect("instant");
     let by_studio = api.invoke_for(
-        "org.example.Spy",
+        &through("org.example.Spy"),
         STUDIO,
         SCHEDULES_RESOURCE,
         "schedule",
@@ -1566,7 +1577,7 @@ fn an_apps_rows_belong_to_the_workspace_they_were_made_in() {
     assert_eq!(deadline.workspace, STUDIO, "scheduled where it was asked");
     let scheduled = schedule_resource(&deadline.token);
     let by_home = api.invoke_for(
-        "org.example.Spy",
+        &through("org.example.Spy"),
         HOME,
         &scheduled,
         "cancel",
@@ -1589,14 +1600,26 @@ fn an_apps_rows_belong_to_the_workspace_they_were_made_in() {
     notifications.push(note);
     let id = notifications.live()[0].id;
     let row = notification_resource(id);
-    let by_home = api.invoke_for("so.tilo.chat", HOME, &row, "close", &arguments(json!({})));
+    let by_home = api.invoke_for(
+        &through("so.tilo.chat"),
+        HOME,
+        &row,
+        "close",
+        &arguments(json!({})),
+    );
     assert!(
         matches!(by_home, Some(Err(tilo_actions::ApiError::Unknown(_)))),
         "the same app id in another workspace closes no notice: {by_home:?}"
     );
     assert!(notifications.notification(id).is_some(), "the notice stays");
 
-    let by_studio = api.invoke_for("so.tilo.chat", STUDIO, &row, "close", &arguments(json!({})));
+    let by_studio = api.invoke_for(
+        &through("so.tilo.chat"),
+        STUDIO,
+        &row,
+        "close",
+        &arguments(json!({})),
+    );
     assert!(
         by_studio.as_ref().is_some_and(Result::is_ok),
         "{by_studio:?}"
@@ -1620,7 +1643,7 @@ fn a_notice_with_no_workspace_is_no_workspaces() {
     let id = notifications.live()[0].id;
     let mut api = services(&notifications);
     let by_home = api.invoke_for(
-        "so.tilo.chat",
+        &through("so.tilo.chat"),
         HOME,
         &notification_resource(id),
         "close",

@@ -103,8 +103,9 @@ impl ActionProvider for ImageModel {
             }));
         };
         let address = &request.target.address;
-        let answer = self.service.lock_recover().invoke_as(
+        let answer = self.service.lock_recover().invoke_for(
             &ActionInvoker::admitted(caller.acting()),
+            "",
             &address.resource,
             &address.action,
             &arguments,

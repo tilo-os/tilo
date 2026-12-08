@@ -158,7 +158,7 @@ tilo_test_env::scenario! {
             tilo_actions::ActionInvoker::agent("tide", "ada");
         service.note_beside("chat.workspace/channels/c_tide");
         let started = service
-            .invoke_as(&agent, &note, "open", &Map::new())
+            .invoke_for(&agent,"", &note, "open", &Map::new())
             .unwrap_or_else(|error| panic!("the resource's open is answered: {error}"));
         assert_eq!(
             started,
@@ -536,8 +536,9 @@ fn an_answers_draft_is_the_answer_of_the_action_that_made_it() {
     let (mut service, conversation) = mail_inbox();
     let invoker = tilo_actions::ActionInvoker::agent("task-1", "ada").acting_for("ada");
     let started = service
-        .invoke_as(
+        .invoke_for(
             &invoker,
+            "",
             &conversation,
             "answer",
             &args(json!({ "body": "Friday works for me." })),

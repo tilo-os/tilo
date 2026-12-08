@@ -2714,6 +2714,13 @@ fn the_windows_reading_moves_when_the_compatibility_service_starts() {
     );
 }
 
+/// The Windows app's call, as the session carries it: the person through the app.
+fn windows_app() -> tilo_actions::ActionInvoker {
+    tilo_actions::ActionInvoker::admitted(
+        &tilo_actions::Acting::person("ada").in_app("so.tilo.windows"),
+    )
+}
+
 #[test]
 fn the_windows_programs_are_the_device_s_resource_and_their_actions_act_in_a_workspace() {
     use tilo_system_resources::windows_apps::WINDOWS_APPS;
@@ -2752,7 +2759,7 @@ fn the_windows_programs_are_the_device_s_resource_and_their_actions_act_in_a_wor
 
     assert_eq!(
         service.invoke_for(
-            "so.tilo.windows",
+            &windows_app(),
             "w1",
             WINDOWS_APPS,
             "launch",
@@ -2771,7 +2778,7 @@ fn the_windows_programs_are_the_device_s_resource_and_their_actions_act_in_a_wor
         ));
     service
         .invoke_for(
-            "so.tilo.windows",
+            &windows_app(),
             "w1",
             WINDOWS_APPS,
             "launch",
@@ -2832,7 +2839,7 @@ fn each_windows_program_is_a_search_row_and_a_resource_whose_action_opens_it() {
     );
     assert_eq!(
         service.invoke_for(
-            "so.tilo.windows",
+            &windows_app(),
             "w1",
             "windows-program:adobe-reader",
             "launch",

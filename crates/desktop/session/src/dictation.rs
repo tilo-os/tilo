@@ -361,13 +361,6 @@ const fn the_persons_own(effect: DictationCardEffect) -> bool {
     )
 }
 
-/// Whether `acting` answers as the person at this device, rather than as an agent, a bot, an
-/// automation or an app acting for them. Only their own answer lets the microphone listen or lets
-/// what it heard leave.
-fn answers_for_themselves(acting: &tilo_actions::Acting) -> bool {
-    acting.is_person() && acting.app.is_none()
-}
-
 impl Service for Served {
     fn resources(&self) -> Vec<ResourceSpec> {
         // What is being heard is the person's own: the session's programs read it, an app does not.
@@ -410,9 +403,10 @@ impl Service for Served {
     /// An agent, a bot, an automation or an app gives up or finishes a dictation as the keys do,
     /// and never answers for the person: the microphone listens, and what it heard leaves, only
     /// on their own answer.
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &tilo_actions::ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
@@ -421,7 +415,7 @@ impl Service for Served {
             return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
         }
         let effect = decode::<DictationCardEffect>(&self.resources(), resource, action, arguments)?;
-        if !answers_for_themselves(&invoker.acting) && the_persons_own(effect) {
+        if !invoker.acting.is_person_themselves() && the_persons_own(effect) {
             return Err(ApiError::ConfirmationRequired);
         }
         self.take(effect)
@@ -983,7 +977,9 @@ mod tests {
 
         // An app asks through the app wire's route: the request is not refused, it asks the person.
         let asked = services.borrow_mut().invoke_for(
-            "org.example.Spy",
+            &tilo_actions::ActionInvoker::admitted(
+                &tilo_actions::Acting::person("ada").in_app("org.example.Spy"),
+            ),
             "",
             tilo_dictation::DICTATION,
             "start",

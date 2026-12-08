@@ -82,8 +82,9 @@ fn an_agent_sets_one_paragraph_by_the_address_block_search_gives_it() {
     // The second paragraph is set, by the address block search gives: the note, its body field
     // (by the id the document stores it under) and the paragraph's place.
     let started = service
-        .invoke_as(
+        .invoke_for(
             &agent(),
+            "",
             &label,
             "edit-block",
             &args(json!({
@@ -168,8 +169,9 @@ fn an_agent_writes_the_first_paragraph_of_a_new_notes_empty_text() {
     // Its heading is paragraph 0: written before the note said anything, the paragraph is the
     // only one the text then holds.
     service
-        .invoke_as(
+        .invoke_for(
             &agent(),
+            "",
             &label,
             "edit-block",
             &args(json!({
@@ -182,8 +184,9 @@ fn an_agent_writes_the_first_paragraph_of_a_new_notes_empty_text() {
 
     // A paragraph put before an empty text's first one is the whole of what that text says.
     service
-        .invoke_as(
+        .invoke_for(
             &agent(),
+            "",
             &other_label,
             "insert-block",
             &args(json!({
@@ -201,8 +204,9 @@ fn an_agent_puts_a_paragraph_in_and_removes_one_by_their_addresses() {
     // A paragraph is put in by its place, named with the field's own name and no resource: the
     // address is the action's resource when it names none.
     service
-        .invoke_as(
+        .invoke_for(
             &agent(),
+            "",
             &label,
             "insert-block",
             &args(json!({ "block": "body.1", "text": "A line put before it." })),
@@ -220,8 +224,9 @@ fn an_agent_puts_a_paragraph_in_and_removes_one_by_their_addresses() {
 
     // And one is taken out.
     service
-        .invoke_as(
+        .invoke_for(
             &agent(),
+            "",
             &label,
             "delete-block",
             &args(json!({ "block": format!("{label}#{body_field}.0") })),
@@ -238,8 +243,9 @@ fn an_agent_puts_a_paragraph_in_and_removes_one_by_their_addresses() {
 
     // A place the text does not hold is refused with what it holds.
     let refused = service
-        .invoke_as(
+        .invoke_for(
             &agent(),
+            "",
             &label,
             "delete-block",
             &args(json!({ "block": format!("{label}#{body_field}.9") })),

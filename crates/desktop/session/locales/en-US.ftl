@@ -1615,15 +1615,15 @@ so-tilo-captures-markup-keep = Keep the marked picture
 so-tilo-captures-markup-copy = Copy the marked picture
 so-tilo-captures-markup-cancel = Close the markup editor
 
-## Why the session refuses a caller what is not theirs: the notification centre's
+## Why the session refuses an app what is not its own: the notification centre's
 ## and its banners' verbs.
 
-notification-only-person-holds-back = Only the person at this device holds banners back.
-notification-only-person-or-contacts = Only the person at this device and the Contacts app set the priority contacts.
-notification-only-person-clears = Only the person at this device clears the notification centre.
-notification-only-person-undoes-clear = Only the person at this device brings back what they cleared.
-notification-only-person-closes-reading = Only the person at this device closes a notice they are reading.
-notification-only-person-posts = Only the person at this device posts to the notification centre.
+notification-app-holds-back = An app can’t hold banners back.
+notification-app-priority-contacts = No app but Contacts sets the priority contacts.
+notification-app-clears = An app can’t clear the notification centre.
+notification-app-undoes-clear = An app can’t bring back what was cleared.
+notification-app-closes-reading = An app can’t close the notice being read.
+notification-app-posts = An app posts its own notifications, never the session’s.
 notification-none-by-id = No notification is { $id }.
 notification-not-on-screen = Notification { $name } is no longer on screen.
 notification-none-on-screen = No notification is on screen.

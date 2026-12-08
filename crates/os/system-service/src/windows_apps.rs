@@ -302,7 +302,7 @@ impl Service for WindowsAppsService {
 
     fn invoke_for(
         &mut self,
-        _app: &str,
+        _invoker: &tilo_actions::ActionInvoker,
         workspace: &str,
         resource: &str,
         action: &str,

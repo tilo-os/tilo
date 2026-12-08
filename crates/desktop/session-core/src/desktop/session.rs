@@ -453,7 +453,7 @@ impl DesktopSession {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        if !(caller.acting().is_person() && caller.acting().app().is_none()) {
+        if !caller.acting().is_person_themselves() {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         }
         let api = self
@@ -558,7 +558,7 @@ impl DesktopSession {
         host_action: &str,
     ) -> Result<InvocationReceipt, ActionCallError> {
         // Shown to the person on their own screen, as their card shows it: never an agent's.
-        if !(caller.acting().is_person() && caller.acting().app().is_none()) {
+        if !caller.acting().is_person_themselves() {
             return Err(ActionCallError::UnknownAction);
         }
         self.chosen.lock_recover().push(host_action.to_owned());

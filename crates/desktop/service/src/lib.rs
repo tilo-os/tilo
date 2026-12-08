@@ -169,45 +169,20 @@ pub trait Service {
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError>;
 
-    /// The person who sits at this device, as [`Self::own_person`] told the service: whom a call
-    /// made through an app is theirs under. `None` for a service that records none.
-    fn person_at_this_device(&self) -> Option<&str> {
-        None
-    }
-
-    /// [`Self::invoke`] for the app `app` acting in `workspace`: a device action whose work
-    /// happens in a workspace — a Windows program opening under its sandbox — acts there. The
-    /// person at this device acts through the app, so its reach stands, and a service that
-    /// narrows an app reads the app from [`tilo_actions::Acting::app`]. An empty `app` is the
-    /// person acting on their own surface, as the shell's own presses are.
+    /// [`Self::invoke`] for `invoker`, admitted in `workspace` (empty where none was): who
+    /// asked, as the caller carried it — the person, their agent, an automation, or any of them
+    /// through an app, whose id it names ([`tilo_actions::Acting::app`]) and never the call's
+    /// arguments. What the change makes is attributed to it, and a service that narrows a caller
+    /// reads it from here; a device action whose work happens in a workspace (a Windows program
+    /// opening under its sandbox) acts in `workspace`. The default runs it as [`Self::invoke`]
+    /// does.
     ///
     /// # Errors
     /// The API's refusal.
     fn invoke_for(
         &mut self,
-        app: &str,
-        _workspace: &str,
-        resource: &str,
-        action: &str,
-        arguments: &Map<String, Value>,
-    ) -> Result<Started, ApiError> {
-        if app.is_empty() {
-            return self.invoke(resource, action, arguments);
-        }
-        let acting = tilo_actions::Acting::person(self.person_at_this_device().unwrap_or_default())
-            .in_app(app);
-        let invoker = tilo_actions::ActionInvoker::admitted(&acting);
-        self.invoke_as(&invoker, resource, action, arguments)
-    }
-
-    /// [`Self::invoke`] as `invoker` (an agent, a script), which what the change makes is
-    /// attributed to. The default runs it as the person at this device, as [`Self::invoke`] does.
-    ///
-    /// # Errors
-    /// The API's refusal.
-    fn invoke_as(
-        &mut self,
         _invoker: &tilo_actions::ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
@@ -215,9 +190,9 @@ pub trait Service {
         self.invoke(resource, action, arguments)
     }
 
-    /// [`Self::invoke_as`] as a step of the run `run` (an agent's run, a task's): what the change
+    /// [`Self::invoke_for`] as a step of the run `run` (an agent's run, a task's): what the change
     /// makes is that run's, which History groups and an undo of the run takes back whole. The
-    /// default runs it as [`Self::invoke_as`], for a service that keeps no history of its own.
+    /// default runs it as [`Self::invoke_for`], for a service that keeps no history of its own.
     ///
     /// # Errors
     /// The API's refusal.
@@ -230,7 +205,7 @@ pub trait Service {
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
         let _ = run;
-        self.invoke_as(invoker, resource, action, arguments)
+        self.invoke_for(invoker, "", resource, action, arguments)
     }
 
     /// Take in what landed from the device since the last call. Whether a
@@ -275,7 +250,7 @@ pub trait Service {
         None
     }
 
-    /// The places [`Self::invoke`] and [`Self::invoke_as`] were asked to open since this was last
+    /// The places [`Self::invoke`] and [`Self::invoke_for`] were asked to open since this was last
     /// taken, each with the actor that asked: an invocation of a resource's `open` changes nothing
     /// of the document, and opening is the system's ([`Open`], shell.md §8, "The canvas composes
     /// views; it opens nothing"). The session places each through its layout, attributed to
@@ -778,7 +753,7 @@ impl Services {
         service.note_beside(beside);
         let started = match run {
             Some(run) => service.invoke_in_run(invoker, run, resource, action, arguments),
-            None => service.invoke_as(invoker, resource, action, arguments),
+            None => service.invoke_for(invoker, "", resource, action, arguments),
         };
         if let Some(stirred) = self.stirred.get_mut(index) {
             *stirred = true;
@@ -891,15 +866,16 @@ impl Services {
             .find_map(|service| service.read_for(app, workspace, resource))
     }
 
-    /// Carry out `action` of `resource` for the app `app` acting in `workspace`: on the service
-    /// that answers it, as [`Self::invoke`] finds it, so an app reaches what a service answers
-    /// beyond what it lists (the setter of a preference the app never set before).
+    /// Carry out `action` of `resource` for `invoker` admitted in `workspace`
+    /// ([`Service::invoke_for`]): on the service that answers it, as [`Self::invoke`] finds it,
+    /// so an app reaches what a service answers beyond what it lists (the setter of a preference
+    /// the app never set before).
     ///
     /// # Errors
     /// The service's refusal.
     pub fn invoke_for(
         &mut self,
-        app: &str,
+        invoker: &tilo_actions::ActionInvoker,
         workspace: &str,
         resource: &str,
         action: &str,
@@ -911,7 +887,7 @@ impl Services {
             .iter()
             .position(|service| service.resolve(&address).is_some())?;
         let service = self.started.get_mut(index)?;
-        let started = service.invoke_for(app, workspace, resource, action, arguments);
+        let started = service.invoke_for(invoker, workspace, resource, action, arguments);
         if let Some(stirred) = self.stirred.get_mut(index) {
             *stirred = true;
         }
@@ -992,7 +968,7 @@ impl Services {
         }
         let service = self.started.get_mut(index)?;
         let started = match invoker {
-            Some(invoker) => service.invoke_as(invoker, resource, action, arguments),
+            Some(invoker) => service.invoke_for(invoker, "", resource, action, arguments),
             None => service.invoke(resource, action, arguments),
         };
         if let Some(stirred) = self.stirred.get_mut(index) {

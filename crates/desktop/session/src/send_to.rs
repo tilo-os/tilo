@@ -254,16 +254,11 @@ impl Sends {
 /// ([`Shared::deliver_sends`]), since a send makes agents and reaches Chat through the APIs.
 pub(crate) struct SendToService {
     sends: Sends,
-    /// Who sits here: whom a send an app asks for is theirs under.
-    person: String,
 }
 
 impl SendToService {
-    pub(crate) fn new(sends: Sends, person: impl Into<String>) -> Self {
-        Self {
-            sends,
-            person: person.into(),
-        }
+    pub(crate) fn new(sends: Sends) -> Self {
+        Self { sends }
     }
 }
 
@@ -300,9 +295,10 @@ impl Service for SendToService {
         self.sends.send(None, arguments)
     }
 
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &tilo_actions::ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
@@ -311,11 +307,6 @@ impl Service for SendToService {
             return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
         }
         self.sends.send(Some(invoker.clone()), arguments)
-    }
-
-    /// Whose send it is: the person sitting here, through whichever app asked.
-    fn person_at_this_device(&self) -> Option<&str> {
-        Some(&self.person)
     }
 }
 
@@ -1467,32 +1458,5 @@ mod tests {
                 param.name
             );
         }
-    }
-
-    /// An app's send from its box is the person's own through it: the asker is the person, in
-    /// the app, so Chat writes as the person and the send lands where it stood.
-    #[test]
-    fn an_apps_send_is_the_persons_through_the_app() {
-        let sends = Sends::default();
-        let mut service = SendToService::new(sends.clone(), "ada");
-        let serde_json::Value::Object(arguments) = serde_json::json!({
-            "to": [Recipient::found(RecipientKind::Agent, "a1".to_owned(), "Assistant")],
-            "text": "what is due?",
-        }) else {
-            panic!("an object");
-        };
-        let taken = service.invoke_for("so.tilo.mail", "studio", RESOURCE, SEND, &arguments);
-        assert!(taken.is_ok(), "{taken:?}");
-        let waiting = sends.waiting.borrow();
-        let by = waiting
-            .first()
-            .and_then(|sending| sending.by.as_ref())
-            .expect("the send names who asked it");
-        assert!(by.acting.is_person(), "the person sends through the app");
-        assert_eq!(
-            by.acting.app().map(ToString::to_string).as_deref(),
-            Some("so.tilo.mail"),
-            "through the app whose box it was"
-        );
     }
 }

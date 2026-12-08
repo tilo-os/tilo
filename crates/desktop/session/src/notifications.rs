@@ -1583,8 +1583,8 @@ impl Served {
     /// banners back, choosing the priority contacts, clearing the centre and closing the notice
     /// they read. A notice is its poster's in the workspace it was posted in, so the same app in
     /// another workspace is refused. `workspace` is the one the call was admitted in, empty when
-    /// none is known. The person, and anyone acting for them, is not refused here: what it
-    /// reaches is decided by its own grants.
+    /// none is known. The person, and anyone acting for them through no app, is not refused here:
+    /// what it reaches is decided by its own grants.
     fn refuse_an_app(
         &self,
         resource: &str,
@@ -1620,25 +1620,25 @@ impl Served {
                         }
                     }
                     CentreAction::SetQuiet { .. } => {
-                        return Err(refused(t("notification-only-person-holds-back")));
+                        return Err(refused(t("notification-app-holds-back")));
                     }
                     CentreAction::SetPriorityContacts { .. } => {
                         if app != apps::CONTACTS {
-                            return Err(refused(t("notification-only-person-or-contacts")));
+                            return Err(refused(t("notification-app-priority-contacts")));
                         }
                         None
                     }
                     CentreAction::Clear => {
-                        return Err(refused(t("notification-only-person-clears")));
+                        return Err(refused(t("notification-app-clears")));
                     }
                     CentreAction::UndoClear => {
-                        return Err(refused(t("notification-only-person-undoes-clear")));
+                        return Err(refused(t("notification-app-undoes-clear")));
                     }
                     CentreAction::CloseReading => {
-                        return Err(refused(t("notification-only-person-closes-reading")));
+                        return Err(refused(t("notification-app-closes-reading")));
                     }
                     CentreAction::Notify { .. } => {
-                        return Err(refused(t("notification-only-person-posts")));
+                        return Err(refused(t("notification-app-posts")));
                     }
                 }
             }
@@ -1899,35 +1899,20 @@ impl Service for Served {
         Ok(Started::Done(ActionOutput::default()))
     }
 
-    /// An app's call carries the app it came through, never the person's own word: it replies
-    /// in, acts on, opens, reads, answers, declines and closes only a notification it posted in
-    /// the workspace it posted it in, and it does not change the person's own settings. The
-    /// person's own call, and one from an agent, a bot or an automation acting for them, is not
-    /// narrowed here: their own grants decide what it reaches.
-    fn invoke_as(
-        &mut self,
-        invoker: &tilo_actions::ActionInvoker,
-        resource: &str,
-        action: &str,
-        arguments: &Map<String, Value>,
-    ) -> Result<Started, ApiError> {
-        let app = invoker.acting.app().map(tilo_member_types::AppId::as_str);
-        self.refuse_an_app(resource, action, arguments, app, "")?;
-        self.invoke(resource, action, arguments)
-    }
-
-    /// The app's call carries the workspace it was admitted in, which the call's own arguments
-    /// never say: what it posted is that app's there and no other workspace's. An empty app is
-    /// the person's own press on their surface.
+    /// An app's call carries the app it came through and the workspace it was admitted in, never
+    /// the person's own word: it replies in, acts on, opens, reads, answers, declines and closes
+    /// only a notification it posted in that workspace, and it does not change the person's own
+    /// settings. The person's own call, and one from an agent, a bot or an automation acting for
+    /// them through no app, is not narrowed here: their own grants decide what it reaches.
     fn invoke_for(
         &mut self,
-        app: &str,
+        invoker: &tilo_actions::ActionInvoker,
         workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
-        let app = (!app.is_empty()).then_some(app);
+        let app = invoker.acting.app().map(tilo_member_types::AppId::as_str);
         self.refuse_an_app(resource, action, arguments, app, workspace)?;
         self.invoke(resource, action, arguments)
     }

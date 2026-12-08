@@ -36,4 +36,4 @@ notification-quiet-focus-until = Focus until { $time }
 
 ## Why an app is refused the person's own notification settings.
 
-notification-priority-contacts-only = Only the person at this device and the Contacts app mark priority contacts.
+notification-priority-contacts-only = No app but Contacts marks priority contacts.

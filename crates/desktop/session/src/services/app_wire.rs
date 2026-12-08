@@ -226,6 +226,7 @@ pub(crate) fn start_app_wire(
         }
     };
     let link = app_wire::Link::new(options.wake.handle());
+    link.runs_for(&options.person);
     // The workspace's activity as this session's apps read it: the shell's own model.
     let activity_wire = activity_provider::wire(activity.requests());
     activity.serve_apps(std::sync::Arc::clone(&activity_wire));
@@ -737,8 +738,7 @@ impl ServedServices {
         // other caller is carried in as who it is — an agent, a bot, an automation, an app — so a
         // service that answers only the person refuses them; an approval answers the same way.
         let acting = caller.acting();
-        let person = acting.is_person()
-            && acting.app().is_none()
+        let person = acting.is_person_themselves()
             && !caller.is_session_delegated()
             && !acting.foreign_device;
         let invoker = tilo_actions::ActionInvoker::admitted(acting);
@@ -1262,9 +1262,10 @@ mod tests {
             ))
         }
 
-        fn invoke_as(
+        fn invoke_for(
             &mut self,
             invoker: &tilo_actions::ActionInvoker,
+            _workspace: &str,
             _resource: &str,
             _action: &str,
             _arguments: &serde_json::Map<String, serde_json::Value>,
@@ -1277,39 +1278,32 @@ mod tests {
                 tilo_actions::ActionOutput::default(),
             ))
         }
-
-        fn person_at_this_device(&self) -> Option<&str> {
-            Some("ada")
-        }
     }
 
-    /// A call the shell's link relays that names no app is the caller the link attested: the
-    /// person's own press is theirs, and an agent acting through no app stays the agent, never
-    /// the person the session runs for.
+    /// Who a call on the app wire is decided as, reached as an app's call reaches the session
+    /// in production, through the daemon's seat: the caller the host opened the instance for,
+    /// else the person the session runs for, through the app the launcher named. A call that
+    /// names no app is the caller the host attested: the person's own press is theirs, and an
+    /// agent acting through no app stays the agent. An instance opened for an agent, or for
+    /// another member, acts as them through its app, never as the person the session runs for.
     #[test]
-    fn a_relayed_call_that_names_no_app_is_decided_as_the_caller_the_link_attested() {
-        use tilo_app_host::services::PublishedResources;
-        let decided = |opened_for: tilo_actions::remote::Caller| {
+    fn a_call_is_decided_as_the_caller_the_instance_was_opened_for_through_its_app() {
+        let seat = crate::seat_services::tests::ThroughTheSeat::serving("ada");
+        let decided = |app_id: &str, opened_for: Option<tilo_actions::remote::Caller>| {
             let mut services = tilo_service::Services::default();
             let acting = Arc::new(std::sync::Mutex::new(None));
             services.add(Box::new(Recording {
                 acting: Arc::clone(&acting),
             }));
-            let link = crate::app_wire::Link::new(Arc::new(|| ()));
             let caller = tilo_app_host::services::Caller {
-                app_id: String::new(),
+                app_id: app_id.to_owned(),
                 workspace: "studio".to_owned(),
-                opened_for: Some(opened_for),
+                opened_for,
             };
-            let mut answered =
-                PublishedResources::invoke(&*link, &caller, "lamp", "dim", br"{}".to_vec());
-            link.serve(&mut services);
+            let answered = seat.invoke(&mut services, &caller, "lamp", "dim", br"{}");
             assert!(
-                matches!(
-                    answered.try_recv(),
-                    Ok(runtime_collab::wire::Receipt::Done(_))
-                ),
-                "the call is answered"
+                matches!(answered, runtime_collab::wire::Receipt::Done(_)),
+                "the call is answered: {answered:?}"
             );
             acting
                 .lock()
@@ -1317,19 +1311,69 @@ mod tests {
                 .clone()
                 .expect("the service saw who asked")
         };
+        let app = |acting: &tilo_actions::Acting| acting.app().map(ToString::to_string);
 
-        let person = decided(tilo_actions::remote::Caller::authenticated(
-            [7; 32], [8; 32],
-        ));
+        let person = decided(
+            "",
+            Some(tilo_actions::remote::Caller::authenticated(
+                [7; 32], [8; 32],
+            )),
+        );
         assert!(person.is_person(), "the person's own press is theirs");
-        assert_eq!(person.app(), None, "and names no app");
+        assert_eq!(app(&person), None, "and names no app");
 
-        let agent = decided(tilo_actions::remote::Caller::local_agent("helper", "ada"));
+        let agent = decided(
+            "",
+            Some(tilo_actions::remote::Caller::local_agent("helper", "ada")),
+        );
         assert!(
             agent.is_agent(),
             "an agent acting through no app stays the agent"
         );
-        assert_eq!(agent.app(), None, "and names no app");
+        assert_eq!(app(&agent), None, "and names no app");
+
+        let launched = decided("so.tilo.mail", None);
+        assert_eq!(
+            launched.person_id(),
+            Some("ada"),
+            "an app the person opened acts for the person the session runs for"
+        );
+        assert_eq!(
+            app(&launched).as_deref(),
+            Some("so.tilo.mail"),
+            "through it"
+        );
+
+        let for_agent = decided(
+            "so.tilo.mail",
+            Some(tilo_actions::remote::Caller::local_agent("helper", "ada")),
+        );
+        assert!(
+            for_agent.is_agent(),
+            "an instance opened for an agent acts as the agent, never the person"
+        );
+        assert_eq!(
+            app(&for_agent).as_deref(),
+            Some("so.tilo.mail"),
+            "through it"
+        );
+
+        let for_member = decided(
+            "so.tilo.mail",
+            Some(tilo_actions::remote::Caller::authenticated(
+                [9; 32], [10; 32],
+            )),
+        );
+        assert_ne!(
+            for_member.person_id(),
+            Some("ada"),
+            "an instance opened for another member acts as them, never the person here"
+        );
+        assert_eq!(
+            app(&for_member).as_deref(),
+            Some("so.tilo.mail"),
+            "through it"
+        );
     }
 
     /// A service publishing one resource with one action, whose label a test changes, that

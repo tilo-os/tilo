@@ -486,12 +486,13 @@ impl Service for VisionService {
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
         let invoker = ActionInvoker::person(self.person.clone().unwrap_or_default());
-        self.invoke_as(&invoker, resource, action, arguments)
+        self.invoke_for(&invoker, "", resource, action, arguments)
     }
 
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,

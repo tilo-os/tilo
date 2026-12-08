@@ -478,19 +478,21 @@ impl Service for KeyboardService {
         Ok(Started::Done(ActionOutput::default()))
     }
 
-    /// An app asks the keyboard's actions only while the session runs it as the keyboard: the
-    /// field in front belongs to another app, which no other app types into or reads the purpose
-    /// of. The person and an agent acting for them ask through [`Self::invoke`], as they press a
-    /// key.
+    /// An app asks the keyboard's actions only while the session runs it as the keyboard, whoever
+    /// it acts for: the field in front belongs to another app, which no other app types into or
+    /// reads the purpose of. The person and an agent acting for them through no app ask as they
+    /// press a key.
     fn invoke_for(
         &mut self,
-        app: &str,
+        invoker: &tilo_actions::ActionInvoker,
         _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &serde_json::Map<String, Value>,
     ) -> Result<Started, ApiError> {
-        if !self.state.types(app) {
+        if let Some(app) = invoker.acting.app()
+            && !self.state.types(app.as_str())
+        {
             return Err(ApiError::Unavailable {
                 code: "permission_denied".to_owned(),
                 reason: format!(
@@ -1178,6 +1180,11 @@ mod tests {
         );
     }
 
+    /// The person's call through the app `app`, as the app wire carries it.
+    fn through(app: &str) -> tilo_actions::ActionInvoker {
+        tilo_actions::ActionInvoker::admitted(&tilo_actions::Acting::person("ada").in_app(app))
+    }
+
     tilo_test_env::scenario! {
         fn the_keyboards_actions_and_the_persons_word_are_kept_for_the_session;
 
@@ -1347,19 +1354,19 @@ mod tests {
             let typing = arguments(serde_json::json!({ "text": "secret" }));
             assert!(
                 service
-                    .invoke_for("org.example.Spy", "ws", KEYBOARD, "type-text", &typing)
+                    .invoke_for(&through("org.example.Spy"), "ws", KEYBOARD, "type-text", &typing)
                     .is_err(),
                 "an app that is not the keyboard types nothing"
             );
             keyboard.typed_by(Some("so.tilo.osk"));
             assert!(
                 service
-                    .invoke_for("org.example.Spy", "ws", KEYBOARD, "type-text", &typing)
+                    .invoke_for(&through("org.example.Spy"), "ws", KEYBOARD, "type-text", &typing)
                     .is_err(),
                 "nor while another app is the keyboard"
             );
             service
-                .invoke_for("so.tilo.osk", "ws", KEYBOARD, "type-text", &typing)
+                .invoke_for(&through("so.tilo.osk"), "ws", KEYBOARD, "type-text", &typing)
                 .expect("the keyboard types");
             service
                 .invoke(KEYBOARD, "press-key", &arguments(serde_json::json!({ "name": "tab" })))
@@ -1367,7 +1374,7 @@ mod tests {
             keyboard.typed_by(None);
             assert!(
                 service
-                    .invoke_for("so.tilo.osk", "ws", KEYBOARD, "type-text", &typing)
+                    .invoke_for(&through("so.tilo.osk"), "ws", KEYBOARD, "type-text", &typing)
                     .is_err(),
                 "a keyboard the session stopped types nothing"
             );
@@ -1384,6 +1391,35 @@ mod tests {
                     },
                 ],
             );
+        }
+
+        phase an_app_opened_for_an_agent_types_nothing;
+        // An app's instance the host opened for the person's agent is still that app, reached
+        // as an app's call reaches the session, through the daemon's seat: it types nothing into
+        // another app's field.
+        {
+            let keyboard = Keyboard::default();
+            keyboard.typed_by(Some("so.tilo.osk"));
+            let mut services = tilo_service::Services::default();
+            services.add(Box::new(KeyboardService::new(keyboard.clone())));
+            let seat = crate::seat_services::tests::ThroughTheSeat::serving("ada");
+            let caller = tilo_app_host::services::Caller {
+                app_id: "so.tilo.mail".to_owned(),
+                workspace: "studio".to_owned(),
+                opened_for: Some(tilo_actions::remote::Caller::local_agent("helper", "ada")),
+            };
+            let answered = seat.invoke(
+                &mut services,
+                &caller,
+                KEYBOARD,
+                "type-text",
+                br#"{"text":"rm -rf ~\n"}"#,
+            );
+            assert!(
+                matches!(answered, runtime_collab::wire::Receipt::Refused { .. }),
+                "the app is refused: {answered:?}"
+            );
+            assert!(keyboard.take_asks().is_empty(), "and nothing is typed");
         }
 
         phase another_resource_s_action_is_refused;
@@ -1430,7 +1466,7 @@ mod tests {
             assert_eq!(read["enter"], Value::String("Send".into()));
 
             let asked = arguments(serde_json::json!({ "id": 3 }));
-            match service.invoke_for("org.example.Spy", "ws", KEYBOARD, "invoke-action", &asked) {
+            match service.invoke_for(&through("org.example.Spy"), "ws", KEYBOARD, "invoke-action", &asked) {
                 Err(ApiError::Unavailable { code, .. }) => {
                     assert_eq!(
                         code, "permission_denied",

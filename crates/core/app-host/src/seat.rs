@@ -490,7 +490,11 @@ impl tilo_actions::remote::ResourceReads for SeatReads {
             .acting()
             .app()
             .map_or(address.app.as_str(), |app| app.as_str());
-        let caller = json!({"app_id": reader, "workspace": address.workspace});
+        let caller = caller_json(&Caller {
+            app_id: reader.to_owned(),
+            workspace: address.workspace.clone(),
+            opened_for: None,
+        });
         let asked = self.seat.call(
             calls::PUBLISHED,
             calls::SNAPSHOT,
@@ -571,9 +575,14 @@ impl SeatPublished {
     }
 }
 
-/// `caller` as the seat is told it.
+/// `caller` as the seat is told it, with the caller the host opened the instance for: only this
+/// device's broker reaches the seat, so the session decides the call as that caller.
 fn caller_json(caller: &Caller) -> Value {
-    json!({"app_id": caller.app_id, "workspace": caller.workspace})
+    json!({
+        "app_id": caller.app_id,
+        "workspace": caller.workspace,
+        "opened_for": caller.opened_for.as_ref().map(ActionCaller::kept),
+    })
 }
 
 impl PublishedResources for SeatPublished {

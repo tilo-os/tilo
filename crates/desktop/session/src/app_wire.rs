@@ -87,6 +87,9 @@ pub struct Link {
     /// workspace's governance where the workspace keeps it. Set once the daemon gave this
     /// session its dispatch.
     dispatch: Mutex<Option<std::sync::Arc<dyn WorkspaceActions>>>,
+    /// The person this session runs for: an app's call is theirs through the app, unless the
+    /// host opened the instance for someone else. Set once, as the session starts.
+    person: std::sync::OnceLock<String>,
     wake: Wake,
 }
 
@@ -184,8 +187,14 @@ impl Link {
             launches: std::sync::OnceLock::new(),
             refusals: Mutex::new(Refusals::default()),
             dispatch: Mutex::new(None),
+            person: std::sync::OnceLock::new(),
             wake,
         })
+    }
+
+    /// The person this session runs for, whom an app's call is decided as through the app.
+    pub(crate) fn runs_for(&self, person: &str) {
+        let _ = self.person.set(person.to_owned());
     }
 
     /// Where the Workspace package's own actions run: the device's dispatch, once the daemon
@@ -297,7 +306,15 @@ impl Link {
                             message: format!("this session publishes no `{resource}` resource"),
                         });
                     } else {
-                        answer(services, &caller, &resource, &action, &arguments, reply);
+                        answer(
+                            services,
+                            self.person.get().map_or("", String::as_str),
+                            &caller,
+                            &resource,
+                            &action,
+                            &arguments,
+                            reply,
+                        );
                     }
                 }
             }
@@ -582,6 +599,7 @@ fn encoded(value: &serde_json::Value) -> Vec<u8> {
 /// async work it started lands.
 fn answer(
     services: &mut Services,
+    person: &str,
     caller: &Caller,
     resource: &str,
     action: &str,
@@ -598,24 +616,8 @@ fn answer(
             return;
         }
     };
-    // A call that names no app is the person's own, relayed by the shell's link, or an agent
-    // acting through none: it is decided as the caller the link attested, never as the shell's
-    // own package. An empty app with no caller named is the person, which `invoke_for` decides.
-    let relayed = caller
-        .opened_for
-        .as_ref()
-        .filter(|_| caller.app_id.is_empty())
-        .map(|decided| tilo_actions::ActionInvoker::admitted(decided.acting()));
-    let done = match &relayed {
-        Some(invoker) => Some(services.invoke_as(invoker, None, resource, action, &arguments)),
-        None => services.invoke_for(
-            &caller.app_id,
-            &caller.workspace,
-            resource,
-            action,
-            &arguments,
-        ),
-    };
+    let invoker = tilo_actions::ActionInvoker::admitted(&caller_acting(person, caller));
+    let done = services.invoke_for(&invoker, &caller.workspace, resource, action, &arguments);
     let done = match done {
         Some(Ok(Started::Done(output))) => Ok(output),
         Some(Ok(Started::Accepted)) => {
@@ -640,6 +642,22 @@ fn answer(
         }
     };
     let _ = reply.send(receipt(done));
+}
+
+/// Who `caller`'s call is decided as: the caller the host opened the instance for (an agent, a
+/// visitor, another member), else `person`, the person this session runs for, through the app
+/// the launcher named on the connection. A call that names no app is that caller's own, relayed
+/// by the shell's link: the person's own press, or an agent acting through no app.
+fn caller_acting(person: &str, caller: &Caller) -> tilo_actions::Acting {
+    let acting = caller.opened_for.as_ref().map_or_else(
+        || tilo_actions::Acting::person(person),
+        |opened_for| opened_for.acting().clone(),
+    );
+    if caller.app_id.is_empty() {
+        acting
+    } else {
+        acting.in_app(caller.app_id.as_str())
+    }
 }
 
 /// What an action that finished answered, as the wire carries it.

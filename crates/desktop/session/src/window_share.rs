@@ -3411,9 +3411,10 @@ impl Service for WindowShareService {
 
     /// A step of the shares taken by `invoker`: a program it opens is said to be opened from the
     /// device it asks from.
-    fn invoke_as(
+    fn invoke_for(
         &mut self,
         invoker: &tilo_actions::ActionInvoker,
+        _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
