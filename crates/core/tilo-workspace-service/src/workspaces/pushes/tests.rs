@@ -246,3 +246,58 @@ fn only_a_record_read_whole_releases_its_content() {
         "a resource record, read whole, releases what it names no more"
     );
 }
+
+/// A pushed piece carries exactly the bytes read for it, at every length a piece may take: the
+/// host is handed the content as it was read, and each piece names where in the content it starts.
+#[test]
+fn a_pushed_piece_carries_the_bytes_read_for_it() {
+    use neighbour_wire::NeighbourMsg;
+    use neighbour_wire::content::Packer;
+
+    /// Every piece `pack` makes of `bytes`, as the host receives them.
+    fn packed(bytes: Vec<u8>) -> Vec<neighbour_wire::content::Piece> {
+        let mut messages = Vec::new();
+        let mut packer = Packer::new(1, 2, "workspace", |message| messages.push(message));
+        pack(&mut packer, ("app", "hash"), bytes);
+        packer.finish();
+        messages
+            .into_iter()
+            .flat_map(|message| match message {
+                NeighbourMsg::DocumentContentPieces { pieces, .. } => pieces,
+                NeighbourMsg::DocumentContentLacks { .. } => Vec::new(),
+                other => panic!("a push sent {other:?}"),
+            })
+            .collect()
+    }
+
+    for len in [0, 1, PIECE_BYTES, PIECE_BYTES + 1] {
+        let bytes: Vec<u8> = (0..len).map(|at| u8::try_from(at % 251).unwrap()).collect();
+        let pieces = packed(bytes.clone());
+        let mut expected: Vec<u64> = (0..len).step_by(PIECE_BYTES).map(|at| at as u64).collect();
+        if expected.is_empty() {
+            expected.push(0);
+        }
+        let offsets: Vec<u64> = pieces.iter().map(|piece| piece.offset).collect();
+        assert_eq!(
+            offsets, expected,
+            "{len} bytes are pushed from their first byte, a piece every {PIECE_BYTES}"
+        );
+        let carried: Vec<u8> = pieces
+            .iter()
+            .flat_map(|piece| piece.bytes.iter().copied())
+            .collect();
+        assert_eq!(carried, bytes, "the bytes pushed are the bytes read");
+        for piece in &pieces {
+            assert_eq!(
+                piece.total, len as u64,
+                "every piece names the whole length"
+            );
+            assert_eq!(piece.app_id, "app");
+            assert_eq!(piece.hash, "hash");
+            assert!(
+                piece.bytes.len() <= PIECE_BYTES,
+                "no piece outgrows a piece"
+            );
+        }
+    }
+}

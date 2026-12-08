@@ -99,9 +99,21 @@ impl Drop for Sending {
 fn pack<E: FnMut(NeighbourMsg)>(
     packer: &mut Packer<'_, E>,
     (app, hash): (&str, &str),
-    bytes: &[u8],
+    bytes: Vec<u8>,
 ) {
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    // Content that fits one piece, which nearly every file of a copied folder does, hands its
+    // bytes to the piece rather than copying them into it: the frame encodes them once.
+    if bytes.len() <= PIECE_BYTES {
+        packer.piece(Piece {
+            app_id: app.to_owned(),
+            hash: hash.to_owned(),
+            total,
+            offset: 0,
+            bytes,
+        });
+        return;
+    }
     let mut offset = 0_usize;
     loop {
         let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
@@ -446,7 +458,7 @@ impl Workspaces {
                         continue;
                     };
                     gathering.packed(bytes.len());
-                    pack(&mut packer, (app, hash), &bytes);
+                    pack(&mut packer, (app, hash), bytes);
                 }
                 if gone.get() {
                     break;
