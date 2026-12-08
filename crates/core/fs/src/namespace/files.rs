@@ -719,4 +719,24 @@ mod tests {
             assert!(here.local_bytes() > 0, "seed {seed}: the mix counted bytes");
         }
     }
+
+    /// A file's bytes are counted the moment it is made: reading what this computer holds right
+    /// after a write already includes that write, with no count to run later.
+    #[test]
+    fn a_written_file_is_counted_at_once() {
+        let held = Holds::default();
+        let hash = Hash::from([7; 32]);
+        held.0.lock().unwrap().insert(hash);
+        let mut namespace = Namespace::new("here").unwrap();
+        namespace.hold_content(held.oracle());
+        let before = namespace.local_bytes();
+        namespace
+            .create_file(ROOT_INO, "written.txt", Some(&hash), 4096, 1)
+            .unwrap();
+        assert_eq!(
+            namespace.local_bytes(),
+            before.saturating_add(4096),
+            "the bytes of a file made now are counted now"
+        );
+    }
 }
