@@ -2255,6 +2255,72 @@ mod read_lock_tests {
             .unwrap();
         assert_eq!(stored, photo, "the entry holds the photo's bytes");
     }
+
+    /// A version committed from a still-open file leaves the stage reading the bytes it
+    /// committed, and bytes written after that commit are staged over them and committed
+    /// themselves: the close a person sees is the same either way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_committed_stage_still_reads_the_bytes_it_committed() {
+        let store = Arc::new(ContentStore::memory());
+        let hydrator = Arc::new(Hydrator::new(Arc::clone(&store)));
+        let namespace = Arc::new(Mutex::new(Namespace::new("staged-read").unwrap()));
+        let fs = QuickFS::over(namespace, hydrator);
+        let ino = fs.create_empty_file(ROOT_INO, "note.txt").unwrap();
+        fs.publish();
+
+        let first = b"the bytes a flush committed";
+        assert_eq!(
+            fs.write_buffer(ino, 0, first),
+            Ok(u32::try_from(first.len()).unwrap())
+        );
+        assert_eq!(fs.flush_inode(ino), Ok(()));
+        assert_eq!(
+            fs.staged_bytes(ino).as_deref(),
+            Some(&first[..]),
+            "the open file still reads what it committed"
+        );
+        let hash = fs.ns().hash_for(ino).unwrap();
+        assert_eq!(
+            fs.hydrator.read(hash, 0, u64::MAX).await.unwrap(),
+            first,
+            "the store keeps the same bytes"
+        );
+
+        // Overwrite the bytes the flush committed. The store holds the version the stage lent
+        // it, so writing over them must not change what the first version reads back.
+        let over = vec![b'X'; first.len()];
+        assert_eq!(
+            fs.write_buffer(ino, 0, &over),
+            Ok(u32::try_from(over.len()).unwrap())
+        );
+        assert_eq!(
+            fs.hydrator.read(hash, 0, u64::MAX).await.unwrap(),
+            first,
+            "the committed version is unchanged by a later write over the stage"
+        );
+        assert_eq!(
+            fs.write_buffer(ino, 0, first),
+            Ok(u32::try_from(first.len()).unwrap()),
+            "the first bytes are written back before the append"
+        );
+
+        let more = b", and more after the flush";
+        assert_eq!(
+            fs.write_buffer(ino, first.len() as u64, more),
+            Ok(u32::try_from(more.len()).unwrap())
+        );
+        assert_eq!(fs.flush_inode(ino), Ok(()));
+        let mut whole = first.to_vec();
+        whole.extend_from_slice(more);
+        assert_eq!(fs.staged_bytes(ino).as_deref(), Some(&whole[..]));
+        let hash = fs.ns().hash_for(ino).unwrap();
+        assert_eq!(
+            fs.hydrator.read(hash, 0, u64::MAX).await.unwrap(),
+            whole,
+            "the second version holds both writes"
+        );
+        drop(fs);
+    }
 }
 
 mod listing_stream_tests {

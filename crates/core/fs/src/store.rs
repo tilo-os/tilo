@@ -105,6 +105,32 @@ pub enum StoreEvictionError {
 #[cfg(feature = "filesystem")]
 pub(crate) type Published = (Option<(iroh_blobs::Hash, u64)>, bool);
 
+/// The bytes a new version is stored from: a caller's slice, or bytes a write stage shares with
+/// the store, which keeps their chunks as views of them instead of copying them again.
+#[cfg(feature = "filesystem")]
+pub(crate) enum VersionBytes<'a> {
+    Borrowed(&'a [u8]),
+    Shared(Bytes),
+}
+
+#[cfg(feature = "filesystem")]
+impl VersionBytes<'_> {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
+
+    /// The bytes owned: a copy only when the caller borrowed them.
+    fn owned(&self) -> Bytes {
+        match self {
+            Self::Borrowed(bytes) => Bytes::copy_from_slice(bytes),
+            Self::Shared(bytes) => bytes.clone(),
+        }
+    }
+}
+
 pub struct ContentStore {
     cache: Cache<Hash, Bytes>,
     /// Serializes publication with eviction, so a blob being written is not removed out from under
@@ -1370,7 +1396,9 @@ mod tests {
         let store = ContentStore::open(dir.path()).await.unwrap();
         store.set_sync_writes(false);
         let bytes = crate::test_bytes::pseudo(16 * 1024, 3);
-        store.write_new_content_inline(&bytes).unwrap();
+        store
+            .write_new_content_inline(&crate::store::VersionBytes::Borrowed(&bytes))
+            .unwrap();
         assert!(
             store.files.has_unsynced_data(),
             "the write left bytes to sync"
@@ -1393,7 +1421,9 @@ mod tests {
         let store = ContentStore::open(dir.path()).await.unwrap();
         store.set_sync_writes(false);
         store
-            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 4))
+            .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+                &crate::test_bytes::pseudo(16 * 1024, 4),
+            ))
             .unwrap();
         assert!(
             store.files.has_unsynced_data(),
@@ -1416,7 +1446,9 @@ mod tests {
         let store = ContentStore::open(dir.path()).await.unwrap();
         store.set_sync_writes(false);
         store
-            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 5))
+            .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+                &crate::test_bytes::pseudo(16 * 1024, 5),
+            ))
             .unwrap();
         drop(store);
         let store = ContentStore::open(dir.path()).await.unwrap();
@@ -1438,7 +1470,9 @@ mod tests {
         store.set_sync_writes(false);
         let failed = store.sync_failed();
         store
-            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 6))
+            .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+                &crate::test_bytes::pseudo(16 * 1024, 6),
+            ))
             .unwrap();
         // The write began a pack, whose name the sync puts on the disk: with the directory moved
         // away meanwhile, that sync fails.
@@ -1453,7 +1487,9 @@ mod tests {
         );
         assert!(
             store
-                .write_new_content_inline(&crate::test_bytes::pseudo(1024, 7))
+                .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+                    &crate::test_bytes::pseudo(1024, 7)
+                ))
                 .is_err(),
             "a write after a failed sync was taken"
         );

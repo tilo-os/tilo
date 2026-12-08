@@ -808,7 +808,9 @@ async fn after_a_failed_sync_the_mount_refuses_changes() {
         .unwrap();
     store.set_sync_writes(false);
     store
-        .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 1))
+        .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+            &crate::test_bytes::pseudo(16 * 1024, 1),
+        ))
         .unwrap();
     let store = Arc::new(store);
     let namespace = Arc::new(Mutex::new(Namespace::new("host").unwrap()));

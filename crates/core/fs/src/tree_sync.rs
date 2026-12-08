@@ -3202,7 +3202,10 @@ mod tests {
         .await
         .unwrap();
         let bytes = crate::test_bytes::pseudo(4096, 7);
-        let hash = content.write_new_content_inline(&bytes).unwrap().unwrap();
+        let hash = content
+            .write_new_content_inline(&crate::store::VersionBytes::Borrowed(&bytes))
+            .unwrap()
+            .unwrap();
         sync.namespace
             .lock_recover()
             .create_file(crate::namespace::ROOT_INO, "a.txt", Some(&hash), 4096, 1)
@@ -4283,7 +4286,9 @@ mod tests {
         .unwrap();
         sync.set_paused(true);
         store
-            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 8))
+            .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+                &crate::test_bytes::pseudo(16 * 1024, 8),
+            ))
             .unwrap();
         // The write began a pack, whose name the sync puts on the disk: with the directory moved
         // away meanwhile, that sync fails.
@@ -4310,7 +4315,9 @@ mod tests {
         );
         assert!(
             store
-                .write_new_content_inline(&crate::test_bytes::pseudo(1024, 9))
+                .write_new_content_inline(&crate::store::VersionBytes::Borrowed(
+                    &crate::test_bytes::pseudo(1024, 9)
+                ))
                 .is_err()
                 && store.sync_pending().is_err(),
             "a write after the failed sync was answered as saved"

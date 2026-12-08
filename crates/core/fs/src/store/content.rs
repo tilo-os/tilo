@@ -18,6 +18,8 @@ use anyhow::{Context as _, Result};
 use bytes::Bytes;
 use iroh_blobs::Hash;
 
+#[cfg(feature = "filesystem")]
+use super::VersionBytes;
 use super::{ContentStore, Retention};
 use crate::content::{self, ChunkTier, Manifest};
 
@@ -144,11 +146,12 @@ impl ContentStore {
     ///
     /// Returns an error if the content cannot be stored.
     #[cfg(feature = "filesystem")]
-    pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
-        if data.is_empty() {
+    pub(crate) fn write_new_content_inline(&self, data: &VersionBytes<'_>) -> Result<Option<Hash>> {
+        let bytes = data.as_slice();
+        if bytes.is_empty() {
             return Ok(None);
         }
-        let (manifest, _) = content::build(data, None);
+        let (manifest, _) = content::build(bytes, None);
         let key = manifest.id();
         let hash = Hash::from_bytes(key);
         let encoded = Bytes::from(manifest.encode());
@@ -157,7 +160,7 @@ impl ContentStore {
         if !held {
             self.files.adopt_version_bytes(
                 &key,
-                data,
+                bytes,
                 Retention::LocalOnly,
                 &content::chunk_locations(&manifest),
                 Some(&encoded),
@@ -167,7 +170,9 @@ impl ContentStore {
         // from memory rather than read back from the entry and hashed again.
         // Large content is read from its entry by range, so none of it is cached.
         if !content::is_file_backed(&manifest) {
-            let bytes = Bytes::copy_from_slice(data);
+            // The chunks are views of the version's own bytes: a stage hands its buffer over
+            // shared, so caching them copies nothing.
+            let bytes = data.owned();
             for (index, chunk) in manifest.chunks().iter().enumerate() {
                 if let Some(range) = manifest.chunk_range(index)
                     && let (Ok(start), Ok(end)) =

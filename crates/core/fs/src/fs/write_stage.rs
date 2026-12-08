@@ -27,6 +27,8 @@ use tilo_files::native::FileAt as _;
 
 use iroh_blobs::Hash;
 
+use bytes::Bytes;
+
 use super::VersionSource;
 use crate::content::RangeSet;
 use crate::hydration::Hydrator;
@@ -94,11 +96,42 @@ pub(super) struct MemoryBudget {
 
 struct MemoryBacking {
     bytes: Vec<u8>,
+    /// `bytes` moved into a `Bytes` and handed to a content store as the version it committed:
+    /// the store and this stage share one buffer, so a read of the open file sees the committed
+    /// bytes. Staging more bytes copies them back once.
+    shared: Option<Bytes>,
     budget: Arc<MemoryBudget>,
     reserved: u64,
 }
 
 impl MemoryBacking {
+    /// The backing's bytes.
+    fn now(&self) -> &[u8] {
+        self.shared.as_deref().unwrap_or(&self.bytes)
+    }
+
+    /// The bytes as shared, owned bytes: moved out of the stage the first time, a clone after a
+    /// version was committed from them. The store keeps them without copying.
+    fn share(&mut self) -> Bytes {
+        if let Some(shared) = &self.shared {
+            return shared.clone();
+        }
+        let shared = Bytes::from(std::mem::take(&mut self.bytes));
+        self.shared = Some(shared.clone());
+        shared
+    }
+
+    /// The bytes as a writable buffer again, copied back only when a store still holds them.
+    fn writable(&mut self) {
+        let Some(shared) = self.shared.take() else {
+            return;
+        };
+        self.bytes = match shared.try_into_mut() {
+            Ok(bytes) => Vec::from(bytes),
+            Err(shared) => shared.to_vec(),
+        };
+    }
+
     fn reserve(&mut self, len: u64) -> io::Result<()> {
         super::check_staged_size(len).map_err(crate::errno::error)?;
         let growth = len.saturating_sub(self.reserved);
@@ -124,6 +157,10 @@ impl MemoryBacking {
     }
 
     fn resize(&mut self, len: u64) -> io::Result<()> {
+        if self.shared.is_some() && self.now().len() as u64 == len {
+            return Ok(());
+        }
+        self.writable();
         let old_reservation = self.reserved;
         self.reserve(len)?;
         let result = resize_bytes(&mut self.bytes, len);
@@ -142,6 +179,7 @@ impl Drop for MemoryBacking {
     fn drop(&mut self) {
         // Free before returning the reservation to concurrent writers.
         drop(std::mem::take(&mut self.bytes));
+        drop(self.shared.take());
         self.budget
             .reserved
             .fetch_sub(self.reserved, Ordering::AcqRel);
@@ -172,6 +210,7 @@ impl WriteStage {
         Self {
             backing: Backing::Memory(MemoryBacking {
                 bytes: Vec::new(),
+                shared: None,
                 budget,
                 reserved: 0,
             }),
@@ -225,6 +264,7 @@ impl WriteStage {
             dir => (
                 Backing::Memory(MemoryBacking {
                     bytes: Vec::new(),
+                    shared: None,
                     budget,
                     reserved: 0,
                 }),
@@ -267,10 +307,10 @@ impl WriteStage {
                 return Ok(());
             }
         };
-        file.as_file().write_all_at(&memory.bytes, 0)?;
+        file.as_file().write_all_at(memory.now(), 0)?;
         // Past what memory held, the stage reads zeros or the base's bytes, as a sparse file's
         // tail does.
-        if self.len > memory.bytes.len() as u64 {
+        if self.len > memory.now().len() as u64 {
             file.as_file().set_len(self.len)?;
         }
         self.backing = Backing::File(file);
@@ -384,6 +424,7 @@ impl WriteStage {
         if len < self.len {
             match &mut self.backing {
                 Backing::Memory(memory) => {
+                    memory.writable();
                     memory
                         .bytes
                         .truncate(usize::try_from(len).unwrap_or(usize::MAX));
@@ -429,6 +470,9 @@ impl WriteStage {
                 let end = start
                     .checked_add(data.len())
                     .ok_or_else(|| crate::errno::error(libc::EINVAL))?;
+                // Bytes a commit shared with the store belong to it too: take them back, copying
+                // them only when the store still holds them.
+                memory.writable();
                 // A hole before the write reads as zeros; the bytes the write covers are copied
                 // as they are, never zeroed first and written over.
                 if memory.bytes.len() < start {
@@ -468,7 +512,7 @@ impl WriteStage {
         resize_bytes(&mut out, want as u64)?;
         match &self.backing {
             Backing::Memory(memory) => {
-                let bytes = &memory.bytes;
+                let bytes = memory.now();
                 let from = usize::try_from(start)
                     .unwrap_or(usize::MAX)
                     .min(bytes.len());
@@ -530,7 +574,7 @@ impl WriteStage {
         match &mut self.backing {
             Backing::Memory(memory) => {
                 memory.resize(len)?;
-                Ok(VersionSource::Bytes(&memory.bytes))
+                Ok(VersionSource::Bytes(memory.now()))
             }
             Backing::File(file) => {
                 // Only a stage cut short or extended past its writes needs its file's length
@@ -549,6 +593,28 @@ impl WriteStage {
         }
     }
 
+    /// The complete content for a commit; the stage must be complete. A memory stage's bytes are
+    /// handed over shared, so the store keeps the version's chunks as views of them and neither
+    /// this stage nor the store copies the file again; the stage still reads them, and staging
+    /// more bytes takes them back. A file-backed stage hands its file over as [`Self::source`]
+    /// does, `adopt` letting the store take it as the content entry itself.
+    pub(super) fn commit_source(&mut self, adopt: bool) -> io::Result<VersionSource<'_>> {
+        if !self.is_complete() {
+            return Err(io::Error::other("staged file still lacks base content"));
+        }
+        if self.is_file_backed() {
+            return self.source(adopt);
+        }
+        let len = self.len;
+        let Backing::Memory(memory) = &mut self.backing else {
+            return Err(io::Error::other(
+                "a stage without a backing cannot be committed",
+            ));
+        };
+        memory.resize(len)?;
+        Ok(VersionSource::Shared(memory.share()))
+    }
+
     /// The complete content in one buffer: what a test reads a stage back as.
     ///
     /// # Errors
@@ -558,6 +624,7 @@ impl WriteStage {
     pub(super) fn contiguous(&mut self) -> io::Result<std::borrow::Cow<'_, [u8]>> {
         match self.source(false)? {
             VersionSource::Bytes(bytes) => Ok(std::borrow::Cow::Borrowed(bytes)),
+            VersionSource::Shared(bytes) => Ok(std::borrow::Cow::Owned(bytes.into())),
             VersionSource::File { path, .. } => std::fs::read(path).map(std::borrow::Cow::Owned),
         }
     }
@@ -570,6 +637,7 @@ impl WriteStage {
     pub(super) fn digest(&mut self) -> io::Result<blake3::Hash> {
         match self.source(false)? {
             VersionSource::Bytes(bytes) => Ok(blake3::hash(bytes)),
+            VersionSource::Shared(bytes) => Ok(blake3::hash(&bytes)),
             VersionSource::File { path, .. } => {
                 crate::unsaved::file_digest(path).map(|(digest, _)| digest)
             }

@@ -282,6 +282,9 @@ impl Passthrough {
 
 pub(crate) enum VersionSource<'a> {
     Bytes(&'a [u8]),
+    /// Bytes a write stage shares with the store: its memory buffer, so the store keeps the
+    /// version's chunks as views of it instead of copying them.
+    Shared(bytes::Bytes),
     /// A file that does not change while it is stored (a capture snapshot), with the
     /// manifest a capture already computed for it.
     File {
@@ -942,6 +945,18 @@ impl QuickFS {
                     error,
                 );
                 store.stage(&entry, data)
+            }
+            VersionSource::Shared(data) => {
+                let entry = crate::unsaved::UnsavedEntry::describe(
+                    key,
+                    document_id,
+                    path,
+                    base_hash,
+                    &data,
+                    now_ms(),
+                    error,
+                );
+                store.stage(&entry, &data)
             }
             VersionSource::File { path: file, .. } => {
                 let entry = crate::unsaved::UnsavedEntry::describe_file(
@@ -1826,7 +1841,7 @@ impl QuickFS {
         let began = std::time::Instant::now();
         let workspace = stage.workspace();
         let source = stage
-            .source(adopt && stage.is_file_backed())
+            .commit_source(adopt)
             .map_err(|error| commit_errno(&error))?;
         let (stored, adopted) = self
             .store_version_blocking(source, base.previous, workspace)
@@ -3376,25 +3391,13 @@ impl QuickFS {
         let wrap = |error: anyhow::Error| io::Error::other(format!("{error:#}"));
         let _stores = tracing::trace_span!("content.store").entered();
         match source {
-            VersionSource::Bytes(data) => {
-                let len = data.len() as u64;
-                // A new file's bytes, stored plainly, are chunked and kept on this thread, as a
-                // staged file's are: a copy's thousands of small files each cost no thread
-                // hand-off. A version that replaces another (whose chunk tier matters), or a
-                // workspace that seals its content, takes the path that waits on the store.
-                if !data.is_empty()
-                    && previous.is_none()
-                    && self.hydrator.stores_plainly(workspace)
-                    && let Some(hash) =
-                        self.hydrator.write_new_content_inline(data).map_err(wrap)?
-                {
-                    return Ok((Some((hash, len)), false));
-                }
-                let hash = self
-                    .hydrator
-                    .block_on(self.hydrator.write_file_content(data, previous, workspace))
-                    .map_err(wrap)?;
-                Ok((hash.map(|hash| (hash, len)), false))
+            VersionSource::Bytes(bytes) => {
+                let data = crate::store::VersionBytes::Borrowed(bytes);
+                self.store_new_content(&data, previous, workspace)
+            }
+            VersionSource::Shared(bytes) => {
+                let data = crate::store::VersionBytes::Shared(bytes);
+                self.store_new_content(&data, previous, workspace)
             }
             VersionSource::File {
                 path,
@@ -3425,6 +3428,37 @@ impl QuickFS {
                     .map_err(wrap)
             }
         }
+    }
+
+    /// Stores a new version's `data` as content, answering its content id and length (`None`
+    /// when empty) and that no staged file became the entry.
+    fn store_new_content(
+        &self,
+        data: &crate::store::VersionBytes<'_>,
+        previous: Option<Hash>,
+        workspace: Option<collab_types::WorkspaceId>,
+    ) -> io::Result<(Option<(Hash, u64)>, bool)> {
+        let wrap = |error: anyhow::Error| io::Error::other(format!("{error:#}"));
+        let len = data.as_slice().len() as u64;
+        // A new file's bytes, stored plainly, are chunked and kept on this thread, as a
+        // staged file's are: a copy's thousands of small files each cost no thread
+        // hand-off. A version that replaces another (whose chunk tier matters), or a
+        // workspace that seals its content, takes the path that waits on the store.
+        if !data.as_slice().is_empty()
+            && previous.is_none()
+            && self.hydrator.stores_plainly(workspace)
+            && let Some(hash) = self.hydrator.write_new_content_inline(data).map_err(wrap)?
+        {
+            return Ok((Some((hash, len)), false));
+        }
+        let hash = self
+            .hydrator
+            .block_on(
+                self.hydrator
+                    .write_file_content(data.as_slice(), previous, workspace),
+            )
+            .map_err(wrap)?;
+        Ok((hash.map(|hash| (hash, len)), false))
     }
 
     /// Current full content of an inode: its stage if any, else the hydrated blob. `Ok(empty)` only for an empty or hashless file; a hydration failure is

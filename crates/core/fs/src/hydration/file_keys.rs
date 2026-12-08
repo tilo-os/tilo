@@ -516,7 +516,10 @@ impl Hydrator {
     }
 
     /// [`ContentStore::write_new_content_inline`] for this mount's plain content.
-    pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
+    pub(crate) fn write_new_content_inline(
+        &self,
+        data: &crate::store::VersionBytes<'_>,
+    ) -> Result<Option<Hash>> {
         self.store.write_new_content_inline(data)
     }
 
