@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use fs_protocol::TreeChunk;
 use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::DocumentAnswer;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::kept_documents::KeptDocuments;
 use crate::namespace::{MountAuthor, Namespace};
@@ -1132,8 +1133,9 @@ enum Woke {
     Wake(Option<Wake>),
     /// The changes this task follows ended: nothing more will be read of them.
     Ended,
-    /// Content arrived here or went: the bytes this computer holds of the tree changed.
-    Content,
+    /// Content arrived here or went, with the note that said so: the bytes this computer holds
+    /// of the tree changed.
+    Content(Result<(iroh_blobs::Hash, bool), RecvError>),
     /// The tree's keep is due.
     Keep,
     /// The wait ran out, or a wake's own notification came: another pass, with nothing said.
@@ -1164,6 +1166,13 @@ impl Sync {
                 break;
             }
             self.settle(&mut session_moved, &mut holders_alone);
+            // Content the content store started or stopped holding changes the bytes this folder
+            // says it holds. The notes are taken here, once a pass, before the folder says where
+            // it stands. While a batch of this namespace's own changes gathers, the wait below
+            // does not wake for them at all: a folder copied in writes content for every file,
+            // and a wake for each kept the pass that sends the batch from ever running. With no
+            // batch gathering, each note wakes the sync and is taken as it comes.
+            take_presence(&self.namespace, &mut presence, None);
             if !holders_alone {
                 // Counted as it begins, and only a pass that trades: a change waits for one that
                 // began after it to push ([`TreeSync::wait_sent`]).
@@ -1191,7 +1200,7 @@ impl Sync {
                 .wait_to_be_woken(&mut changes, &mut keep, &mut presence, wait, gathering)
                 .await;
             if self
-                .take_what_woke_it(ended, &mut session_moved, &mut holders_alone)
+                .take_what_woke_it(ended, &mut presence, &mut session_moved, &mut holders_alone)
                 .await
             {
                 break;
@@ -1293,15 +1302,14 @@ impl Sync {
                 if moved.is_err() { Woke::Ended } else { Woke::Waiting }
             }
             // Content arrived here or went: the bytes this computer holds change with every
-            // file naming it, which the folder says without reading a record.
-            () = async {
+            // file naming it, which the folder says without reading a record. A batch that
+            // gathers takes the notes at its next pass instead ([`take_presence`]).
+            note = async {
                 match presence.as_mut() {
-                    Some(presence) => {
-                        let _ = presence.recv().await;
-                    }
+                    Some(presence) => presence.recv().await,
                     None => std::future::pending().await,
                 }
-            } => Woke::Content,
+            }, if !gathering => Woke::Content(note),
             _ = keep.tick() => Woke::Keep,
             () = wake.notified() => Woke::Waiting,
             () = tokio::time::sleep(wait.unwrap_or(Duration::from_secs(86_400))) => Woke::Waiting,
@@ -1314,6 +1322,7 @@ impl Sync {
     async fn take_what_woke_it(
         &mut self,
         ended: Woke,
+        presence: &mut Option<tokio::sync::broadcast::Receiver<(iroh_blobs::Hash, bool)>>,
         session_moved: &mut bool,
         holders_alone: &mut bool,
     ) -> bool {
@@ -1324,9 +1333,12 @@ impl Sync {
             self.keep_records();
             self.pacing.ran(started, Instant::now());
         }
-        let content_moved = matches!(ended, Woke::Content);
-        if content_moved {
-            self.take_presence();
+        let content_moved = matches!(ended, Woke::Content(_));
+        if let Woke::Content(note) = &ended {
+            take_presence(&self.namespace, presence, Some(note));
+            // The bytes this folder holds changed: it says where it stands now, rather than
+            // waiting for a wake that may not come.
+            self.say_where_it_stands();
         }
         *holders_alone =
             (matches!(ended, Woke::Wake(Some(Wake::Holders))) || content_moved) && !keep_due;
@@ -1338,7 +1350,7 @@ impl Sync {
                 self.take(wake);
                 false
             }
-            Woke::Content | Woke::Keep | Woke::Waiting => false,
+            Woke::Content(_) | Woke::Keep | Woke::Waiting => false,
         }
     }
 
@@ -2202,38 +2214,6 @@ impl Sync {
         self.pass_ended.notify_waiters();
     }
 
-    /// Take what the content store said of content arriving and going: the bytes this computer
-    /// holds of the tree change by every file naming it, which the next pass says. A reader
-    /// that fell behind the store's notes counts what it holds again from the store itself.
-    /// Nothing else moves: content is no record's change, and no record is read for it.
-    fn take_presence(&mut self) {
-        let Some(presence) = &mut self.presence else {
-            return;
-        };
-        let mut notes = Vec::new();
-        let mut lagged = false;
-        loop {
-            match presence.try_recv() {
-                Ok(note) => notes.push(note),
-                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
-                Err(
-                    tokio::sync::broadcast::error::TryRecvError::Empty
-                    | tokio::sync::broadcast::error::TryRecvError::Closed,
-                ) => break,
-            }
-        }
-        if notes.is_empty() && !lagged {
-            return;
-        }
-        let mut namespace = self.namespace.lock_recover();
-        for (hash, held) in notes {
-            namespace.content_held(hash, held);
-        }
-        if lagged {
-            namespace.count_content_again();
-        }
-    }
-
     #[tracing::instrument(level = "trace", name = "tree.stands", skip_all)]
     fn say_where_it_stands(&self) {
         // The namespace keeps its files and the bytes this computer holds of them counted as
@@ -2288,6 +2268,51 @@ impl Sync {
                 }
             }
         }
+    }
+}
+
+/// Take what the content store said of content arriving and going: the bytes this computer holds
+/// of the tree change by every file naming it, which the next look at the folder says. A reader
+/// that fell behind the store's notes counts what it holds again from the store itself. Nothing
+/// else moves: content is no record's change, and no record is read for it.
+///
+/// `first` is the note a wait took to wake the sync. A receiver's `recv` takes the note it answers
+/// with, so it is applied here with the rest: left out, the content that woke the pass is the one
+/// that is never counted.
+fn take_presence(
+    namespace: &Mutex<Namespace>,
+    presence: &mut Option<tokio::sync::broadcast::Receiver<(iroh_blobs::Hash, bool)>>,
+    first: Option<&Result<(iroh_blobs::Hash, bool), RecvError>>,
+) {
+    let Some(presence) = presence else {
+        return;
+    };
+    let mut notes = Vec::new();
+    let mut lagged = false;
+    match first {
+        Some(Ok(note)) => notes.push(*note),
+        Some(Err(RecvError::Lagged(_))) => lagged = true,
+        Some(Err(RecvError::Closed)) | None => {}
+    }
+    loop {
+        match presence.try_recv() {
+            Ok(note) => notes.push(note),
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+            Err(
+                tokio::sync::broadcast::error::TryRecvError::Empty
+                | tokio::sync::broadcast::error::TryRecvError::Closed,
+            ) => break,
+        }
+    }
+    if notes.is_empty() && !lagged {
+        return;
+    }
+    let mut namespace = namespace.lock_recover();
+    for (hash, held) in notes {
+        namespace.content_held(hash, held);
+    }
+    if lagged {
+        namespace.count_content_again();
     }
 }
 
@@ -3324,6 +3349,17 @@ mod tests {
 
     /// A device of `shared`, its tree kept under `dir`.
     async fn member(shared: &Arc<Shared>, dir: &std::path::Path, device: u8) -> TreeSync {
+        member_holding(shared, dir, device, None).await
+    }
+
+    /// A device of `shared` holding `content`'s store, its tree kept under `dir`: what keeps the
+    /// bytes this computer holds of the tree's files counted as the store's content comes and goes.
+    async fn member_holding(
+        shared: &Arc<Shared>,
+        dir: &std::path::Path,
+        device: u8,
+        content: Option<Arc<crate::ContentStore>>,
+    ) -> TreeSync {
         let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
         let index = {
             let mut devices = shared.devices.lock_recover();
@@ -3339,7 +3375,7 @@ mod tests {
             documents: Arc::clone(&member) as Arc<dyn Records>,
             writer: Box::new(Member(Arc::clone(shared), index)),
             peer: member,
-            content: None,
+            content,
             wakes,
             kept: None,
             fill: None,
@@ -3397,6 +3433,169 @@ mod tests {
             .await
             .unwrap_err();
         assert!(missing.contains("no folder \"missing\""), "{missing}");
+    }
+
+    /// [`until`] for a test with paused time: it gives the runtime's tasks their turns rather than
+    /// waiting on a clock that does not move.
+    async fn yielding(what: &str, condition: impl Fn() -> bool) {
+        for _ in 0..20_000 {
+            if condition() {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("{what}");
+    }
+
+    /// Content the store starts or stops holding while a batch of this folder's own changes
+    /// gathers is taken once a pass, not woken for key by key: a folder copied in writes content
+    /// for every file, and a wake for each kept the pass that sends the batch from ever running
+    /// while the copy went. With no batch gathering, a note wakes the sync at once.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn content_notes_while_a_batch_gathers_are_taken_once_a_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            crate::ContentStore::open(dir.path().join("content"))
+                .await
+                .expect("a content store"),
+        );
+        let shared = Arc::new(Shared::default());
+        let laptop = member_holding(&shared, dir.path(), 1, Some(Arc::clone(&store))).await;
+        let (first, second) = (vec![0x11_u8; 4096], vec![0x22_u8; 8192]);
+        let (first_hash, second_hash) = (
+            iroh_blobs::Hash::new(&first),
+            iroh_blobs::Hash::new(&second),
+        );
+
+        // A file naming content the store does not hold yet, as a change made whole at once.
+        let made = laptop.namespace.lock_recover().create_file(
+            crate::namespace::ROOT_INO,
+            "first.bin",
+            Some(&first_hash),
+            u64::try_from(first.len()).unwrap(),
+            1,
+        );
+        assert!(made.is_some(), "the first file was made");
+        laptop
+            .wait_sent(Duration::from_secs(30))
+            .await
+            .expect("the first file goes out");
+        assert_eq!(
+            laptop.status().local_bytes,
+            0,
+            "content the store does not hold is not counted here"
+        );
+
+        // Nothing gathers now: the store's note wakes the sync at once, and the file counts.
+        store.ingest(first).await.unwrap();
+        yielding(
+            "the content arriving counts against the file naming it",
+            || laptop.status().local_bytes == 4096,
+        )
+        .await;
+
+        // A second file starts a batch, which gathers until [`BATCH`] after its first change.
+        let made = laptop.namespace.lock_recover().create_file(
+            crate::namespace::ROOT_INO,
+            "second.bin",
+            Some(&second_hash),
+            u64::try_from(second.len()).unwrap(),
+            1,
+        );
+        assert!(made.is_some(), "the second file was made");
+        yielding("the change waits for its batch", || !laptop.status().sent).await;
+        let before = laptop.passes.load(Ordering::Acquire);
+
+        // A copy's content: one note for each key the store starts holding, all while the batch
+        // gathers. None of them wakes the loop. The task yielding throughout keeps the paused
+        // clock from advancing to the batch's own due time while the notes arrive, so what runs
+        // the loop is a wake, never a timer.
+        let yielding_task = tokio::spawn(async {
+            for _ in 0..1_000_000 {
+                tokio::task::yield_now().await;
+            }
+        });
+        for n in 0..200_u8 {
+            store.ingest(vec![n; 4096]).await.unwrap();
+        }
+        yielding_task.abort();
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        let woken = laptop.passes.load(Ordering::Acquire).saturating_sub(before);
+        assert!(
+            woken <= 3,
+            "200 content notes woke the sync's loop {woken} times while a batch gathered"
+        );
+
+        // The batch still goes out, and the notes gathered while it waited are taken with it.
+        store.ingest(second).await.unwrap();
+        laptop
+            .wait_sent(Duration::from_secs(30))
+            .await
+            .expect("the second file goes out");
+        yielding("the content gathered with the batch counts", || {
+            laptop.status().local_bytes == 12_288
+        })
+        .await;
+        assert_eq!(laptop.status().files, 2);
+    }
+
+    /// Content the store starts holding while a batch of this folder's own changes gathers is
+    /// counted: the bytes this computer holds of the folder move to include it, which the
+    /// person's progress reads from the folder's status. A note that arrives then is the one
+    /// the sync must not drop, since the batch's own sends say nothing of content.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn content_arriving_while_a_batch_gathers_is_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            crate::ContentStore::open(dir.path().join("content"))
+                .await
+                .expect("a content store"),
+        );
+        let shared = Arc::new(Shared::default());
+        let laptop = member_holding(&shared, dir.path(), 1, Some(Arc::clone(&store))).await;
+        yielding("the workspace's tree is read here", || {
+            laptop.status().opened
+        })
+        .await;
+
+        // A file naming content the store does not hold yet: its batch gathers, so nothing goes
+        // out until the batch is due, and the store's note is not one the wait wakes for.
+        let bytes = vec![0x33_u8; 4096];
+        let hash = iroh_blobs::Hash::new(&bytes);
+        let before = laptop.passes.load(Ordering::Acquire);
+        let made = laptop.namespace.lock_recover().create_file(
+            crate::namespace::ROOT_INO,
+            "first.bin",
+            Some(&hash),
+            u64::try_from(bytes.len()).unwrap(),
+            1,
+        );
+        assert!(made.is_some(), "the first file was made");
+        yielding("the change's batch gathers", || {
+            laptop.passes.load(Ordering::Acquire) > before && !laptop.status().sent
+        })
+        .await;
+
+        // The content arrives while the batch gathers.
+        store.ingest(bytes.clone()).await.unwrap();
+
+        // A change made whole at once brings the pass the batch goes out with: the content the
+        // batch gathered is taken by that pass, and the folder says it holds those bytes.
+        laptop
+            .change(None, |tree| {
+                tree.create_file(crate::namespace::ROOT_INO, "second.md", None, 0, 1)
+                    .map(|_| ())
+                    .ok_or_else(|| "the second file was not made".to_owned())
+            })
+            .await
+            .expect("the second change goes out");
+        yielding(
+            "the content that arrived while the batch gathered counts",
+            || laptop.status().local_bytes == u64::try_from(bytes.len()).unwrap(),
+        )
+        .await;
     }
 
     /// A device's own writes are not read back from the workspace and merged again: it asks past
