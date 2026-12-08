@@ -898,7 +898,7 @@ fn use_resource(item: &ItemId, places: &[Place]) -> String {
 
 /// Where a grant that lets an app, or `using`'s agent, make the use `target` names of `item`,
 /// sending it to `places`, stands in `workspace`'s policy.
-fn use_node(
+pub(crate) fn use_node(
     workspace: &str,
     target: &RemoteActionTarget,
     item: &ItemId,
@@ -924,7 +924,7 @@ fn vault_use_node(
 /// What `using`'s person is shown of the use `target` names with `arguments`: why their
 /// agent says it needs the item, the item by its kind and the places it would go, and the
 /// site of a page. "Always" is offered where a grant may stand for it.
-fn use_asked(
+pub(crate) fn use_asked(
     caller: &Caller,
     target: &RemoteActionTarget,
     arguments: &Map<String, Value>,

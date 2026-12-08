@@ -34,7 +34,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use accounts::vault_items::{self, ItemFacts, NewItem, Place, UsedFor, VaultItems};
+use accounts::vault_items::{self, ItemFacts, ItemId, NewItem, Place, UsedFor, VaultItems};
 use serde_json::Value;
 use tilo_action_policy::{Answer, Grant, Level};
 use tilo_action_types::ActionKind;
@@ -286,6 +286,45 @@ impl crate::PersonServices {
             .map_err(ActionCallError::refused)?;
         let reference = ItemRef::parse(&request.target.address.resource)
             .ok_or(ActionCallError::UnknownAction)?;
+        // A code is a use of an agent's like any other: its person is asked, as a turn's use
+        // of the item asks them, on a turn and off one alike. A rule of the workspace's that
+        // denies the use refuses it before any card, as it refuses a turn's use.
+        if caller.acting().is_agent() {
+            let item = ItemId::parse(reference.id()).ok_or(ActionCallError::UnknownAction)?;
+            let agent = caller
+                .acting()
+                .member_id()
+                .filter(|member| member.is_agent());
+            if let Some(agent) = agent
+                && self
+                    .denies(
+                        workspace,
+                        agent,
+                        &crate::hosted_use::use_node(workspace, &request.target, &item, &[]),
+                    )
+                    .await
+            {
+                return Err(ActionCallError::NotPermitted);
+            }
+            let arguments = match &request.argument {
+                InvokeArgument::Json(arguments) => arguments.clone(),
+                _ => serde_json::Map::new(),
+            };
+            let reason = arguments
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            tilo_workspace_service::workspaces::asking::approved_or_asks(request, || {
+                crate::hosted_use::use_asked(
+                    caller,
+                    &request.target,
+                    &arguments,
+                    (vault_items::ItemKind::CodeGenerator, &[], &reason),
+                    false,
+                )
+            })?;
+        }
         let code = self
             .vault_code(workspace, &reference.to_string())
             .await

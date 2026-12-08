@@ -3575,3 +3575,120 @@ async fn vault_actors(
         })
         .collect()
 }
+
+/// An agent that is no turn this server carries out reads no code unasked: its person is asked,
+/// as a turn's use of the item asks them.
+#[tokio::test]
+async fn an_agent_off_a_turn_reads_no_code_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, service) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let as_ada = caller(&ada);
+    let kept = ask(
+        &service,
+        workspace_id,
+        (&ada, &as_ada),
+        workspace_vault::ADD,
+        json!({"kind": "code-generator", "belongsTo": [], "secret": SEED}),
+    )
+    .await
+    .expect("a seed is kept");
+    let item: workspace_vault::ItemRef = serde_json::from_value(kept["reference"].clone()).unwrap();
+    let mut asked_of = Vec::new();
+    for (who, asking) in crate::hosted_use::turn_use_tests::not_hosted_turns(&ada, &workspace) {
+        if !asking.acting().is_agent() {
+            continue;
+        }
+        let said = ask_at(
+            &service,
+            workspace_id,
+            (&ada, &asking),
+            workspace_vault::ItemRef::target(&item, workspace_vault::CODE),
+            json!({}),
+        )
+        .await;
+        assert!(
+            !said.as_ref().is_ok_and(|read| read.get("code").is_some()),
+            "{who} read a code unasked: {said:?}"
+        );
+        if matches!(said, Err(ActionCallError::ConfirmationRequired(_))) {
+            asked_of.push(who);
+        }
+    }
+    assert!(
+        asked_of.contains(&"an agent outside a turn"),
+        "an agent outside a turn was not asked: {asked_of:?}"
+    );
+    let _ = dir;
+}
+
+/// A rule of the workspace's that denies an agent reaching outside refuses its read of a code
+/// with no card: off a turn, on a turn, and on a session a device of its person hands it.
+#[tokio::test]
+async fn a_workspace_deny_refuses_an_agents_code_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, service) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let as_ada = caller(&ada);
+    let kept = ask(
+        &service,
+        workspace_id,
+        (&ada, &as_ada),
+        workspace_vault::ADD,
+        json!({"kind": "code-generator", "belongsTo": [], "secret": SEED}),
+    )
+    .await
+    .expect("a seed is kept");
+    let item: workspace_vault::ItemRef = serde_json::from_value(kept["reference"].clone()).unwrap();
+    let person = hex::encode(ada.user_public_key);
+    let deny = tilo_action_policy::Grant::new(
+        "the owner keeps scout from reaching outside",
+        tilo_action_policy::Grantee::agent("scout", &person),
+        tilo_action_policy::TreePath::workspace(&workspace),
+        tilo_action_types::KindSet::of(tilo_action_types::ActionKind::Outside),
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person(hex::encode(owner.user_public_key)),
+    );
+    given(workspaces, &workspace, &owner, vec![deny]).await;
+    let outside_a_turn =
+        Caller::delegated_agent("scout", ada.user_public_key, ada.device_public_key)
+            .in_workspace(&workspace)
+            .on_roster(0, ada.user_public_key);
+    let handed = Caller::authenticated(ada.user_public_key, ada.device_public_key)
+        .in_workspace(&workspace)
+        .delegated_to("scout")
+        .in_agent_session("agent-session:test");
+    let mut not_refused = Vec::new();
+    for (who, asking) in [
+        ("an agent outside a turn", outside_a_turn),
+        (crate::hosted_use::turn_use_tests::HANDED, handed),
+        (
+            "an agent on a turn",
+            crate::hosted_use::turn_use_tests::on_turn(&ada, &workspace, "scout"),
+        ),
+    ] {
+        let said = ask_at(
+            &service,
+            workspace_id,
+            (&ada, &asking),
+            workspace_vault::ItemRef::target(&item, workspace_vault::CODE),
+            json!({}),
+        )
+        .await;
+        if !matches!(said, Err(ActionCallError::NotPermitted)) {
+            not_refused.push((who, format!("{said:?}")));
+        }
+    }
+    assert!(
+        not_refused.is_empty(),
+        "a denied agent's code read was not refused: {not_refused:?}"
+    );
+    server.shutdown().await;
+    let _ = dir;
+}
