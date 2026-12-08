@@ -429,14 +429,28 @@ impl WriteStage {
                 let end = start
                     .checked_add(data.len())
                     .ok_or_else(|| crate::errno::error(libc::EINVAL))?;
-                if memory.bytes.len() < end {
-                    memory.resize(end as u64)?;
+                // A hole before the write reads as zeros; the bytes the write covers are copied
+                // as they are, never zeroed first and written over.
+                if memory.bytes.len() < start {
+                    memory.resize(start as u64)?;
                 }
-                memory
-                    .bytes
-                    .get_mut(start..end)
-                    .ok_or_else(|| crate::errno::error(libc::EINVAL))?
-                    .copy_from_slice(data);
+                let have = memory.bytes.len().saturating_sub(start).min(data.len());
+                if have > 0 {
+                    memory
+                        .bytes
+                        .get_mut(start..start.saturating_add(have))
+                        .ok_or_else(|| crate::errno::error(libc::EINVAL))?
+                        .copy_from_slice(data.get(..have).unwrap_or_default());
+                }
+                let rest = data.get(have..).unwrap_or_default();
+                if !rest.is_empty() {
+                    let additional = end.saturating_sub(memory.bytes.len());
+                    memory
+                        .bytes
+                        .try_reserve_exact(additional)
+                        .map_err(|_| crate::errno::error(libc::ENOSPC))?;
+                    memory.bytes.extend_from_slice(rest);
+                }
                 Ok(())
             }
             Backing::File(file) => file.as_file().write_all_at(data, offset),
