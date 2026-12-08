@@ -2,7 +2,7 @@
 //! ([`crate::wire::shell`]): [`ShellDispatch`] carries the shell's own calls to it as the person,
 //! as the `tilo_actions::remote::RemoteActionFrame`s an app's connection carries.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -296,13 +296,16 @@ impl ShellDispatch {
             ..CatalogueQuery::default()
         };
         let providers = Self::page(shell, workspace, publishers).await?.providers;
-        let mut rows = Vec::new();
+        // An app's rows are listed by the address its actions are called at, whether it is closed
+        // (its installed surface, offered under that provider) or running (the surface its
+        // instance published, offered under the instance's peer, whether or not it was opened on
+        // a record): a caller finds it by its app, and a call reaches the instance running it.
+        // Each app is asked once, by that address, which the daemon answers with the surface
+        // whichever of its instances offers now: asked by an instance's peer, a window that keeps
+        // a directory of its records answers with that directory's top level, the containers it
+        // holds, and none of the app's actions.
+        let mut apps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for provider in providers {
-            // An app's rows are listed by the address its actions are called at, whether it
-            // is closed (its installed surface, offered under that provider) or running (the
-            // surface its instance published, offered under the instance's peer, whether or not
-            // it was opened on a record): a caller finds it by its app, and a call reaches the
-            // instance running it.
             let (listed_in, app) =
                 match tilo_actions::remote::application_provider(&provider.provider) {
                     Some((listed_in, app)) => (listed_in.to_owned(), app.to_owned()),
@@ -313,9 +316,16 @@ impl ShellDispatch {
             if listed_in.is_empty() || app.is_empty() {
                 continue;
             }
-            let listed_at = tilo_actions::remote::application_provider_token(&listed_in, &app);
+            apps.entry(tilo_actions::remote::application_provider_token(
+                &listed_in, &app,
+            ))
+            .or_default()
+            .insert(provider.provider);
+        }
+        let mut rows = Vec::new();
+        for (listed_at, publishers) in apps {
             let mut query = CatalogueQuery {
-                provider: Some(provider.provider.clone()),
+                provider: Some(listed_at.clone()),
                 max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
                 ..CatalogueQuery::default()
             };
@@ -324,7 +334,12 @@ impl ShellDispatch {
                 rows.extend(
                     tilo_actions::remote::expand(page.rows)
                         .into_iter()
-                        .filter(|row| row.action.is_some())
+                        // The app's own surface: what another provider offers on its behalf is
+                        // called at that provider, not the app's address.
+                        .filter(|row| {
+                            row.action.is_some()
+                                && (row.provider == listed_at || publishers.contains(&row.provider))
+                        })
                         .map(|mut row| {
                             row.provider.clone_from(&listed_at);
                             row

@@ -167,7 +167,8 @@ fn offered(provider: &str, app: &str, resource: &str) -> tilo_actions::remote::C
 
 /// A daemon whose listing in [`LISTED_IN`] names four publishers: Notes' window, opened on the app
 /// itself and so on no record; Tasks' window, opened on one of its records; Clocks, closed, by its
-/// installed surface; and a provider the device registered of its own. Each answers one row.
+/// installed surface; and a provider the device registered of its own. Each app answers one row,
+/// asked by its address, as the device's dispatch answers it.
 fn listing(link: std::os::unix::net::UnixStream) {
     use tilo_actions::remote::{CataloguePage, CatalogueProvider};
     let installed = tilo_actions::remote::application_provider_token(LISTED_IN, "so.tilo.clocks");
@@ -219,13 +220,39 @@ fn listing(link: std::os::unix::net::UnixStream) {
                 exhausted: true,
                 ..CataloguePage::default()
             },
+            // A running window asked by its peer answers with its directory's top level: a
+            // container of its records, offering no action of its own.
+            Some(asked)
+                if providers
+                    .iter()
+                    .any(|live| live.live && live.provider == asked) =>
+            {
+                let mut container = offered(asked, "", &format!("{asked}-records"));
+                container.action = None;
+                container.has_children = true;
+                CataloguePage {
+                    rows: vec![container],
+                    exhausted: true,
+                    ..CataloguePage::default()
+                }
+            }
+            // An app asked by its address answers with the surface whichever of its instances
+            // offers now, under that instance's peer, or its installed surface while it is closed.
             Some(asked) => {
                 let publisher = providers
                     .iter()
-                    .find(|provider| provider.provider == asked)
+                    .filter(|provider| {
+                        provider.provider == asked
+                            || tilo_actions::remote::application_provider_token(
+                                &provider.workspace,
+                                &provider.app_id,
+                            ) == asked
+                    })
+                    .max_by_key(|provider| provider.live)
                     .unwrap_or_else(|| panic!("the listing names no provider {asked}"));
+                let at = &publisher.provider;
                 CataloguePage {
-                    rows: vec![offered(asked, &publisher.app_id, &format!("{asked}-item"))],
+                    rows: vec![offered(at, &publisher.app_id, &format!("{at}-item"))],
                     exhausted: true,
                     ..CataloguePage::default()
                 }
