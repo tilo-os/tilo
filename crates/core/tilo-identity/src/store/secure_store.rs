@@ -188,7 +188,7 @@ pub struct BrokerFileProvider {
 impl BrokerFileProvider {
     pub fn new(identity_dir: &Path) -> Self {
         Self {
-            root: identity_dir.join("secrets"),
+            root: secrets_dir(identity_dir),
         }
     }
 

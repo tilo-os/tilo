@@ -914,16 +914,15 @@ fn first_existing(candidates: &[Option<PathBuf>]) -> Option<PathBuf> {
     candidates.iter().find_map(Clone::clone)
 }
 
-/// The person's root lives in their identity store, whose file provider keeps
-/// it in `secrets/`. A joined device gets only the public side of its
-/// identity, so a staged home whose store holds secrets is refused whole.
+/// The person's root lives in an identity store, the identity directory's own or an account's
+/// below it, whose file provider keeps it in `secrets/`. A joined device gets only the public side
+/// of its identity, so a staged home any of whose stores holds secrets is refused whole.
 fn refuse_human_root_secret(staged_var: &Path) -> io::Result<()> {
     let Ok(homes) = fs::read_dir(staged_var.join("home")) else {
         return Ok(());
     };
     for home in homes {
-        let secrets = home?.path().join(".config/tilo/identity/secrets");
-        if fs::symlink_metadata(&secrets).is_ok() {
+        if keeps_secrets(&home?.path().join(".config/tilo/identity"))? {
             return Err(io::Error::other(
                 "refusing to copy the human root secret onto the target",
             ));
@@ -1047,20 +1046,18 @@ pub fn local_identity_from_env() -> Result<LocalIdentity<'static>, String> {
     static SYSTEM: OnceLock<tilo_device_identity::IdentityPaths> = OnceLock::new();
     static IDENTITY_DIR: OnceLock<PathBuf> = OnceLock::new();
     let system = SYSTEM.get_or_init(tilo_identity::provisioning::collaboration_identity_paths);
-    let identity_dir = IDENTITY_DIR.get_or_init(|| {
-        tilo_identity::store::IdentityRegistryStore::from_env().map_or_else(
-            |_| dirs_fallback().join(".config/tilo/identity"),
-            |store| store.identity_dir().to_path_buf(),
-        )
-    });
+    // This account's own store, as the registry reads it; with none, nothing else is guessed at.
+    let identity_dir = if let Some(dir) = IDENTITY_DIR.get() {
+        dir
+    } else {
+        let store = tilo_identity::store::IdentityRegistryStore::from_env()
+            .map_err(|error| format!("This computer's identity cannot be found: {error}"))?;
+        IDENTITY_DIR.get_or_init(|| store.identity_dir().to_path_buf())
+    };
     Ok(LocalIdentity {
         identity_dir,
         system,
     })
-}
-
-fn dirs_fallback() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
 #[cfg(test)]
@@ -1282,5 +1279,43 @@ mod tests {
             !root.join("var/lib/tilo").exists(),
             "no identity is written"
         );
+    }
+
+    /// A person's root kept in their identity store, whether the store is an account's own
+    /// (`accounts/<uid>`) or the identity directory a computer kept it in before, never goes onto
+    /// the disk the handoff installs onto, nor onto the installer drive.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_in_any_identity_store_stays_off_the_target() {
+        for store in ["accounts/1000", ""] {
+            let dir = tempfile::tempdir().unwrap();
+            let staged = dir.path().join("staged");
+            let identity = staged
+                .join("var/home/ada/.config/tilo/identity")
+                .join(store);
+            fs::create_dir_all(identity.join("secrets")).unwrap();
+            fs::write(identity.join("secrets/root.key"), b"root").unwrap();
+            let mnt = dir.path().join("mnt");
+            fs::create_dir_all(mnt.join("state/deploy/a/etc")).unwrap();
+            fs::create_dir_all(mnt.join("state/os/a/var")).unwrap();
+
+            let refused = install_staged_onto_mounted_root(&mnt, &staged).unwrap_err();
+
+            assert!(
+                refused.to_string().contains("human root secret"),
+                "{store}: {refused}"
+            );
+            assert!(
+                !mnt.join("state/os/a/var/home/ada/.config").exists(),
+                "{store}: the root was copied onto the target"
+            );
+            let device = dir.path().join("medium");
+            File::create(&device).unwrap().set_len(64 << 20).unwrap();
+            let refused = embed_setup_handoff(&device, 1 << 20, 64 << 20, &staged).unwrap_err();
+            assert!(
+                refused.to_string().contains("human root secret"),
+                "{store}: {refused}"
+            );
+        }
     }
 }
