@@ -66,6 +66,8 @@ where
             let workspace = workspace.to_owned();
             daemon.runtime().clone().spawn(async move {
                 let mut after = None;
+                // Whether a reading was taken yet: the first one moves it whatever its revision.
+                let mut taken = false;
                 loop {
                     match daemon
                         .read(reading_of(&workspace, app, after.clone()))
@@ -80,8 +82,12 @@ where
                             // wait past: asking again at once asks a daemon that holds nothing on
                             // every round trip.
                             let idle = !carried(&readings) || told == after;
+                            // A wait that ended with the revision it was made past brings nothing
+                            // new: the reading has not moved, and its followers are not told so.
+                            let moved = !taken || told != after;
                             after = told;
-                            if let Some(now) = reading_value::<T>(&readings) {
+                            if moved && let Some(now) = reading_value::<T>(&readings) {
+                                taken = true;
                                 let mut latest = latest.lock_recover();
                                 latest.0 = latest.0.wrapping_add(1);
                                 latest.1 = now;
