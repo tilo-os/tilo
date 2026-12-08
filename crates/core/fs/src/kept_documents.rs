@@ -3,7 +3,7 @@
 //! Each document of the tree (its own document, chunk 0, and each chunk) is kept in a file of its
 //! own, `<chunk>.automerge`, saved whole now and then ([`KeptDocuments::keep`]): saving walks the
 //! document, so it is not done on every change of a tree of thousands of files, but once its
-//! journal holds as many bytes as its save. Between two saves
+//! journal holds eight times as many bytes as its save. Between two saves
 //! each change is added to the document's journal, `<chunk>.changes`, as the namespace makes it
 //! ([`KeptDocuments::journal`], what a mount hands every change to before it answers the request
 //! that made it). Opening reads each document's save and then its journal, so a process killed at
@@ -676,11 +676,11 @@ impl KeptDocuments {
         Ok(())
     }
 
-    /// Save each document of `namespace` whose journal outgrew its save, whole, and let go of
-    /// the journal that save covers ([`save_due`]). Each document is journaled and saved to
-    /// memory under a hold of the namespace of its own, and written after: a tree of thousands
-    /// of files is many documents, and a mount's request waits for one of them at most, never
-    /// for the whole tree.
+    /// Save each document of `namespace` whose journal outgrew its save [`JOURNAL_PER_SAVE`]
+    /// times, whole, and let go of the journal that save covers ([`save_due`]). Each document is
+    /// journaled and saved to memory under a hold of the namespace of its own, and written after:
+    /// a tree of thousands of files is many documents, and a mount's request waits for one of
+    /// them at most, never for the whole tree.
     ///
     /// # Errors
     /// A document could not be written; it is saved again next time, and its journal stays.
@@ -795,11 +795,20 @@ impl KeptDocuments {
     }
 }
 
-/// Whether document `chunk` is saved whole again: it has no save yet, or its journal holds at
-/// least as many bytes as its save. Saving walks the whole document, so a document saved every
-/// time it changed would cost a large tree its whole size again for every few files written; once
-/// the journal must outgrow the save, each change is saved a bounded number of times however
-/// large the document grows, and opening reads no more journal than save.
+/// How many times its save a document's journal may grow before the document is saved whole. A
+/// save walks and rewrites the whole document now; a journal left unsaved is read and applied
+/// change by change when the tree opens next. Saving whenever the journal reaches its save's
+/// size walks every record again for every few files a copy writes; never saving leaves an open
+/// replaying a whole copy. At this multiple a record is walked once per several times its own
+/// journal, and the journal a start replays stays a small multiple of the save.
+const JOURNAL_PER_SAVE: u64 = 8;
+
+/// Whether document `chunk` is saved whole again: it has no save yet, or its journal holds
+/// [`JOURNAL_PER_SAVE`] times as many bytes as its save. Saving walks the whole document, so a
+/// document saved every time it changed would cost a large tree its whole size again for every
+/// few files written; once the journal must outgrow the save several times over, each change is
+/// saved a bounded number of times however large the document grows, and the journal a start
+/// reads stays a small multiple of the save.
 fn save_due(dir: &Path, chunk: TreeChunk) -> io::Result<bool> {
     let length = |kind: &str| match std::fs::metadata(file(dir, chunk, kind)) {
         Ok(metadata) => Ok(Some(metadata.len())),
@@ -812,7 +821,7 @@ fn save_due(dir: &Path, chunk: TreeChunk) -> io::Result<bool> {
     let journaled = length(JOURNAL)?
         .unwrap_or(0)
         .saturating_add(length(SET_ASIDE)?.unwrap_or(0));
-    Ok(journaled >= saved)
+    Ok(journaled >= saved.saturating_mul(JOURNAL_PER_SAVE))
 }
 
 fn file(dir: &Path, chunk: TreeChunk, kind: &str) -> PathBuf {
@@ -1467,15 +1476,16 @@ mod tests {
         );
     }
 
-    /// A document is saved whole again only once its journal outgrew its save: a file written
-    /// into a large folder adds a frame, not a walk of the folder, and every file journaled
-    /// meanwhile is there after a restart.
+    /// A document is saved whole again only once its journal outgrew its save several times
+    /// over: a file written into a large folder adds a frame and no walk of the folder, a journal
+    /// holding four times its save is not yet worth that walk, and every file journaled meanwhile
+    /// is there after a restart.
     #[test]
-    fn a_document_is_saved_again_once_its_journal_outgrew_its_save() {
+    fn a_document_is_saved_again_once_its_journal_outgrew_its_save_eight_times() {
         let dir = tempfile::tempdir().unwrap();
         let (kept, mut namespace) = open(dir.path());
         let folder = namespace.create_dir(ROOT_INO, "in", 1).unwrap();
-        for n in 0..300 {
+        for n in 0..100 {
             namespace
                 .create_file(folder, format!("f{n:07}"), None, 1, 1)
                 .unwrap();
@@ -1507,15 +1517,20 @@ mod tests {
             .copied()
             .filter(|chunk| file(dir.path(), *chunk, JOURNAL).exists())
             .collect();
-        assert!(!journaled.is_empty(), "the file is in a journal");
+        assert_eq!(journaled.len(), 1, "the folder's chunk holds the journal");
+        let chunk = journaled[0];
+        let journaled_bytes = || {
+            std::fs::metadata(file(dir.path(), chunk, JOURNAL)).map_or(0, |journal| journal.len())
+        };
 
-        // Files enough that a journal outgrows its save: that document is saved, and its
-        // journal goes.
+        // Files enough that the journal holds four times its save: still no walk of the
+        // document, and the journal keeps every file written.
+        let four_times = std::fs::metadata(file(dir.path(), chunk, SAVED))
+            .unwrap()
+            .len()
+            .saturating_mul(4);
         let mut n = 0;
-        while journaled.iter().all(|chunk| {
-            std::fs::metadata(file(dir.path(), *chunk, JOURNAL))
-                .is_ok_and(|journal| journal.len() < first[chunk])
-        }) {
+        while journaled_bytes() < four_times {
             shared
                 .lock_recover()
                 .create_file(folder, format!("g{n:07}"), None, 1, 1)
@@ -1524,12 +1539,30 @@ mod tests {
             n += 1;
         }
         kept.keep(&shared).unwrap();
+        assert_eq!(
+            saves(dir.path()),
+            first,
+            "four times its save is not yet worth walking the document"
+        );
+
+        // Files enough that the journal outgrows its save eight times: that document is saved,
+        // and its journal goes.
+        let eight_times = std::fs::metadata(file(dir.path(), chunk, SAVED))
+            .unwrap()
+            .len()
+            .saturating_mul(JOURNAL_PER_SAVE);
+        while journaled_bytes() < eight_times {
+            shared
+                .lock_recover()
+                .create_file(folder, format!("h{n:07}"), None, 1, 1)
+                .unwrap();
+            kept.journal_changes(&shared).unwrap();
+            n += 1;
+        }
+        kept.keep(&shared).unwrap();
         assert!(
-            journaled
-                .iter()
-                .any(|chunk| !file(dir.path(), *chunk, JOURNAL).exists()
-                    && saves(dir.path())[chunk] > first[chunk]),
-            "the document whose journal outgrew its save is saved again"
+            !file(dir.path(), chunk, JOURNAL).exists() && saves(dir.path())[&chunk] > first[&chunk],
+            "the document whose journal outgrew its save eight times is saved again"
         );
         let heads = shared.lock_recover().document_heads();
         drop((kept, shared));
@@ -1539,7 +1572,76 @@ mod tests {
         let folder = again.lookup(ROOT_INO, "in").unwrap().ino.0;
         assert_eq!(
             again.readdir(folder).map(|entries| entries.len()),
-            Some(300 + 1 + n + 2)
+            Some(100 + 1 + n + 2)
+        );
+    }
+
+    /// Over a copy of two thousand files, the whole-document bytes a tree keeps writing stay a
+    /// small multiple of what the tree ends up holding, not one walk of a chunk per save-sized
+    /// stretch of journal it writes: with a record saved only once its journal outgrew its save
+    /// [`JOURNAL_PER_SAVE`] times, the change bytes written bound the saves.
+    #[test]
+    fn the_bytes_a_copy_saves_stay_a_small_multiple_of_what_the_tree_holds() {
+        const FILES: usize = 2_000;
+        const BATCH: usize = 40;
+        type Snapshot = BTreeMap<TreeChunk, (u64, std::time::SystemTime)>;
+        fn snapshot(dir: &Path) -> Snapshot {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|entry| {
+                    let path = entry.unwrap().path();
+                    let chunk = path.file_name()?.to_str()?.strip_suffix(".automerge")?;
+                    let metadata = std::fs::metadata(&path).ok()?;
+                    Some((
+                        chunk.parse().ok()?,
+                        (metadata.len(), metadata.modified().ok()?),
+                    ))
+                })
+                .collect()
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, mut namespace) = open(dir.path());
+        let folder = namespace.create_dir(ROOT_INO, "copy", 1).unwrap();
+        let shared = Mutex::new(namespace);
+        let (mut saves, mut written) = (0_u64, 0_u64);
+        let mut before = Snapshot::new();
+        for n in 0..FILES {
+            shared
+                .lock_recover()
+                .create_file(folder, format!("f{n:07}"), None, 1, 1)
+                .unwrap();
+            if n % BATCH == BATCH - 1 {
+                kept.journal_changes(&shared).unwrap();
+                kept.keep(&shared).unwrap();
+                let now = snapshot(dir.path());
+                for (chunk, (len, modified)) in &now {
+                    if before.get(chunk) != Some(&(*len, *modified)) {
+                        saves = saves.saturating_add(1);
+                        written = written.saturating_add(*len);
+                    }
+                }
+                before = now;
+            }
+        }
+        let holds: u64 = before.values().map(|(len, _)| *len).sum();
+        assert!(
+            written <= holds.saturating_mul(3).saturating_add(8 * 1024),
+            "the copy wrote {written} bytes of saves for a tree that holds {holds} in {saves} saves"
+        );
+        assert!(
+            saves <= 32,
+            "the copy walked a document whole {saves} times for {FILES} files"
+        );
+        let heads = shared.lock_recover().document_heads();
+        drop((kept, shared));
+
+        // Killed with the copy in a journal: the same heads and contents come back.
+        let (_, mut again) = open(dir.path());
+        assert_eq!(again.document_heads(), heads);
+        let folder = again.lookup(ROOT_INO, "copy").unwrap().ino.0;
+        assert_eq!(
+            again.readdir(folder).map(|entries| entries.len()),
+            Some(FILES + 2)
         );
     }
 
