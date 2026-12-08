@@ -293,6 +293,23 @@ async fn a_colour_pick_is_answered_with_the_pixel_the_session_reads() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_that_refuses_the_screen_refuses_a_colour_pick() {
+    let bed = bed_with(Arc::new(Palette(0.25, 0.5, 1.0))).await;
+    bed.portal.consents().grants().refuse_in(
+        [(
+            "studio".to_owned(),
+            "org.example.Colour".to_owned(),
+            tilo_capabilities::DeviceCap::Screen,
+        )]
+        .into(),
+    );
+    let (code, results) = pick_color(&bed.frontend, REQUEST).await.expect("replied");
+    assert_eq!(code, 1, "refused as a decline is");
+    assert!(!results.contains_key("color"), "the pixel reached the app");
+    assert!(bed.questions.pending().is_empty(), "nobody was asked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_frontend_may_pick_a_colour() {
     let bed = bed_with(Arc::new(Palette(1.0, 1.0, 1.0))).await;
     let (code, results) = pick_color(&bed.stranger, REQUEST).await.expect("replied");

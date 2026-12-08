@@ -236,6 +236,14 @@ impl Screenshot {
                 .portal
                 .authenticate(&header, path, &app_id, Some(&parent_window))
                 .await?;
+            // The pixel is part of the screen, which a workspace may refuse its apps.
+            if self
+                .portal
+                .consents
+                .refused(&auth.caller, tilo_capabilities::DeviceCap::Screen)
+            {
+                return Err(Ended::Cancelled);
+            }
             self.portal
                 .requests
                 .run(
