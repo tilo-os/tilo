@@ -270,6 +270,12 @@ mod cases {
                     "links": [],
                 })
                 .to_string()),
+                // A shell this device closes is gone: an ask for it from now on names no shell.
+                "close" => {
+                    let shell = asked["shell"].as_str().unwrap_or_default();
+                    self.live.borrow_mut().retain(|(live, _)| live != shell);
+                    Ok("{}".to_owned())
+                }
                 _ => Ok("{}".to_owned()),
             }
         }
@@ -443,8 +449,8 @@ mod cases {
                 .unwrap()
         }
 
-        /// A destructive action `who` asks for, delivered approved as the dispatch's answer to
-        /// the person's yes: what an agent's ask waits for.
+        /// `action` as `who`, the person's yes and all: the dispatch delivers it again, approved,
+        /// for whoever asked.
         fn approved_as(&self, who: &Actor, action: &str, given: &[(&str, Value)]) -> InvokeOutcome {
             let args = self.app.args(&self.rt, action, given);
             let id = self.app.action(action);
@@ -463,6 +469,15 @@ mod cases {
             );
             t.call("attach", &[("s", t.s())]);
             t
+        }
+
+        /// Whether this device still runs the shell `shell`.
+        fn lives(&self, shell: &str) -> bool {
+            self.engine
+                .live
+                .borrow()
+                .iter()
+                .any(|(live, _)| live == shell)
         }
 
         /// A window whose session runs in the workspace's environment, its shell open there.
@@ -1086,53 +1101,39 @@ mod cases {
     }
 
     tilo_test_env::scenario! {
-        fn an_agents_shell_this_process_no_longer_holds_is_opened_anew;
-
-        phase an_agents_run_opens_the_shell_anew;
-        {
-            let t = Term::opened();
-            let one = agent("claude");
-            // The app's process started again: the shell the session records is not one it
-            // holds, and the device answers for it as it answers for no shell at all.
-            t.engine.live.borrow_mut().clear();
-            t.call_as(
-                &one,
-                "run",
-                &[("s", t.s()), ("command", Value::text("cargo build"))],
-            );
-            assert_eq!(
-                t.text(&t.session, "shell"),
-                "shell-2",
-                "the session's shell is opened anew"
-            );
-            let asked = t.engine.asked_of("run");
-            assert_eq!(asked["shell"], "shell-2", "{asked}");
-            assert_eq!(asked["text"], "cargo build", "{asked}");
-            assert_eq!(asked["agent"], true, "{asked}");
-            assert_eq!(t.state(), "open: Default environment");
-        }
+        fn an_agents_own_session_its_process_no_longer_runs_is_opened_anew;
 
         phase restart_close_open_in_and_let_go_reach_it_too;
         {
             let one = agent("claude");
+            // A session the agent set up and opened, whose shell the app's process no longer
+            // runs since it started again: the agent holds it, so its acts open it anew.
+            let own = || {
+                let t = Term::new();
+                t.call_as(
+                    &one,
+                    "record_target",
+                    &[("s", t.s()), ("target", Value::text("environment"))],
+                );
+                t.call_as(&one, "attach", &[("s", t.s())]);
+                t.engine.live.borrow_mut().clear();
+                t
+            };
             // Restart opens the shell this process no longer holds anew.
-            let t = Term::opened();
-            t.engine.live.borrow_mut().clear();
+            let t = own();
             assert!(matches!(
                 t.approved_as(&one, "restart", &[("s", t.s())]),
                 InvokeOutcome::Done(_)
             ));
             assert_eq!(t.text(&t.session, "shell"), "shell-2");
             // Closing it is no refusal, and the session runs again after.
-            let t = Term::opened();
-            t.engine.live.borrow_mut().clear();
+            let t = own();
             t.call_as(&one, "close_shell", &[("s", t.s())]);
             t.call_as(&one, "run", &[("s", t.s()), ("command", Value::text("ls"))]);
             assert_eq!(t.text(&t.session, "shell"), "shell-2");
             assert_eq!(t.engine.count("run"), 1);
             // Moving it opens a shell where the agent may run.
-            let t = Term::opened();
-            t.engine.live.borrow_mut().clear();
+            let t = own();
             assert!(matches!(
                 t.approved_as(
                     &one,
@@ -1148,12 +1149,11 @@ mod cases {
                 r#"{"kind":"environment"}"#
             );
             // Letting a held command go reaches it as well.
-            let t = Term::opened();
+            let t = own();
             t.call(
                 "held",
                 &[("s", t.s()), ("said", Value::text("Waiting for the card"))],
             );
-            t.engine.live.borrow_mut().clear();
             t.call_as(&one, "let_go", &[("s", t.s())]);
             assert_eq!(t.text(&t.session, "held"), "");
         }
@@ -2015,6 +2015,322 @@ mod cases {
                 Value::some(Value::Actor(one)),
                 "the run it reads is its own"
             );
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn a_shell_this_device_no_longer_runs_is_reopened_for_the_one_who_holds_it;
+
+        phase an_agents_own_session_reopens_and_runs_after_its_app_restarted;
+        {
+            let t = Term::new();
+            let one = agent("claude");
+            t.call_as(
+                &one,
+                "record_target",
+                &[("s", t.s()), ("target", Value::text("environment"))],
+            );
+            t.call_as(&one, "attach", &[("s", t.s())]);
+            assert_eq!(t.text(&t.session, "shell"), "shell-1");
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(one.clone())),
+                "the agent holds the session it opened"
+            );
+            // The app started again since: the shells this device ran before are gone with it.
+            t.engine.live.borrow_mut().clear();
+            assert_eq!(t.engine.count("open"), 1);
+            t.call_as(
+                &one,
+                "run",
+                &[("s", t.s()), ("command", Value::text("cargo build"))],
+            );
+            assert_eq!(
+                t.engine.count("open"),
+                2,
+                "the agent's own stale session is opened anew: {:?}",
+                t.engine.ops()
+            );
+            assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            assert_eq!(t.engine.asked_of("run")["shell"], "shell-2");
+            assert_eq!(t.engine.asked_of("run")["text"], "cargo build");
+            assert_eq!(
+                t.engine.asked_of("run")["agent"],
+                true,
+                "the device runs it as the agent's"
+            );
+            assert_eq!(t.state(), "open: Default environment");
+            t.run_ended(
+                "run-1",
+                &reported("cargo build", "/work", 0, 2000, "Compiling tilo", &json!([])),
+            );
+            let commands = t.items(&t.session, "commands");
+            assert_eq!(t.text(&commands[0], "command"), "cargo build");
+            assert_eq!(
+                t.read(&commands[0], "actor"),
+                Value::some(Value::Actor(one)),
+                "the command ran as the agent that asked"
+            );
+        }
+
+        phase an_agents_run_never_takes_a_session_the_person_holds;
+        {
+            let t = Term::opened();
+            let one = agent("claude");
+            assert_eq!(t.text(&t.session, "shell"), "shell-1");
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(me())),
+                "the person holds their own session"
+            );
+            // The app started again since: the person's shell is no longer one this device runs.
+            t.engine.live.borrow_mut().clear();
+            let opens = t.engine.count("open");
+            t.refused_as(
+                &one,
+                "run",
+                &[("s", t.s()), ("command", Value::text("cargo build"))],
+            );
+            t.refused_as(&one, "send", &[("s", t.s()), ("text", Value::text("echo hi"))]);
+            t.refused_as(&one, "close_shell", &[("s", t.s())]);
+            let moved = t.tried(
+                &one,
+                "record_target",
+                &[("s", t.s()), ("target", Value::text("environment:elsewhere"))],
+            );
+            assert!(
+                moved.as_ref().is_err_and(|why| why.contains(&no_such_shell("shell-1"))),
+                "an agent moves no session the person holds, answered as a missing shell: {moved:?}"
+            );
+            assert_eq!(
+                t.engine.count("open"),
+                opens,
+                "an agent opens no shell for a session the person holds"
+            );
+            assert_eq!(
+                t.text(&t.session, "shell"),
+                "shell-1",
+                "the person's session still keeps the shell it had"
+            );
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(me())),
+                "the session is still the person's"
+            );
+            // The person reopens their own session, as on any app restart.
+            t.call("run", &[("s", t.s()), ("command", Value::text("echo hi"))]);
+            assert_eq!(t.engine.count("open"), opens.saturating_add(1));
+            assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            assert_eq!(t.state(), "open: Default environment");
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn a_session_the_person_holds_is_never_taken_by_an_agent;
+
+        phase an_agents_open_shell_leaves_a_session_the_person_holds_alone;
+        {
+            let t = Term::at("host");
+            let one = agent("claude");
+            assert_eq!(t.text(&t.session, "shell"), "shell-1");
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(me())),
+                "the person holds their own session"
+            );
+            // The agent rewrites where the session runs, its pane and its relay, and opens its
+            // shell: each is refused in the words a shell this device does not run is answered
+            // with, and the session stays the person's, its shell what their window showed.
+            for (action, given) in [
+                ("record_target", ("target", Value::text("environment"))),
+                ("claim_pane", ("pane", Value::text("agent-pane"))),
+                ("record_relay_session", ("session", Value::some(Value::text("ab".repeat(16))))),
+            ] {
+                let refused = t.tried(&one, action, &[("s", t.s()), given]);
+                assert!(
+                    refused.as_ref().is_err_and(|why| why.contains(&no_such_shell("shell-1"))),
+                    "an agent's {action} of the person's session: {refused:?}"
+                );
+            }
+            assert!(t.text(&t.session, "target").contains("host"), "it still runs where it did");
+            t.refused_as(&one, "open_shell", &[("s", t.s())]);
+            assert_eq!(
+                t.text(&t.session, "shell"),
+                "shell-1",
+                "the window keeps the shell the person opened"
+            );
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(me())),
+                "the session is still the person's"
+            );
+        }
+
+        phase an_edit_refuses_a_value_of_another_type_and_still_edits_a_text;
+        {
+            let t = Term::opened();
+            let meta = t.app.meta();
+            let at = t.session.id_string();
+            // The generic field edit takes text or a flag; the holder holds an actor, so neither
+            // text nor a JSON document the store would keep as it was given lands there.
+            for value in [json!("x"), json!({"some": {"person": "claude"}})] {
+                let forged = tilolang_tilo::publish::edit_action(
+                    &t.store,
+                    meta,
+                    "Session",
+                    &at,
+                    "holder",
+                    &value,
+                    None,
+                );
+                assert!(
+                    forged.is_err(),
+                    "`{value}` is no value of the holder's type: {forged:?}"
+                );
+            }
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(me())),
+                "the holder is unchanged"
+            );
+            // An honest text edit of a text field still edits.
+            tilolang_tilo::publish::edit_action(
+                &t.store,
+                meta,
+                "Session",
+                &at,
+                "title",
+                &json!("My shell"),
+                None,
+            )
+            .expect("a text field takes its text");
+            assert_eq!(t.text(&t.session, "title"), "My shell");
+        }
+
+        phase an_agents_approved_move_of_the_persons_session_moves_it_where_an_agent_may;
+        {
+            // The person's own window runs in the workspace's environment, where an agent's run
+            // reaches too: with the person's yes, its move goes through as on any session.
+            let t = Term::opened();
+            let one = agent("claude");
+            let moved = {
+                let _acting = t.acting(&one);
+                let moves = t.app.args(
+                    &t.rt,
+                    "open_in",
+                    &[("s", t.s()), ("target", Value::text("environment:elsewhere"))],
+                );
+                let open_in = t.app.action("open_in");
+                t.rt.invoke_approved_through(&one, None, (open_in.as_str(), moves), None)
+            };
+            assert!(
+                matches!(moved, Ok(InvokeOutcome::Done(_))),
+                "the agent's approved move: {moved:?}"
+            );
+            assert!(!t.lives("shell-1"), "the shell it left is closed");
+            assert_eq!(t.text(&t.session, "shell"), "shell-2");
+            assert_eq!(t.engine.asked_of("open")["target"], "environment:elsewhere");
+            assert_eq!(
+                t.read(&t.session, "holder"),
+                Value::some(Value::Actor(me())),
+                "the session is still the person's"
+            );
+            // On the device's own shell the same move is refused before anything closes, in the
+            // words a shell this device does not run is answered with.
+            let t = Term::at("host");
+            let moves = t.app.args(
+                &t.rt,
+                "open_in",
+                &[("s", t.s()), ("target", Value::text("environment"))],
+            );
+            let open_in = t.app.action("open_in");
+            let refused = {
+                let _acting = t.acting(&one);
+                t.rt.invoke_approved_through(&one, None, (open_in.as_str(), moves), None)
+            };
+            assert!(
+                !matches!(refused, Ok(InvokeOutcome::Done(_)))
+                    && format!("{refused:?}").contains(&no_such_shell("shell-1")),
+                "the agent's approved move of the person's own shell: {refused:?}"
+            );
+            assert_eq!(t.engine.count("close"), 0, "nothing is closed");
+            assert!(t.lives("shell-1"), "the person's shell still runs");
+            assert_eq!(t.text(&t.session, "shell"), "shell-1");
+        }
+
+        phase an_agents_restart_of_a_session_it_does_not_hold_is_refused;
+        {
+            let t = Term::at("host");
+            let one = agent("claude");
+            assert_eq!(t.text(&t.session, "shell"), "shell-1");
+            // The agent re-points the session and opens its shell there, which once made it the
+            // holder: both are refused, and the session stays the person's.
+            let _ = t.tried(
+                &one,
+                "record_target",
+                &[("s", t.s()), ("target", Value::text("environment"))],
+            );
+            let _ = t.tried(&one, "open_shell", &[("s", t.s())]);
+            // The person goes back to their shell, and it keeps what the agent opened.
+            let moves = t.app.args(
+                &t.rt,
+                "open_in",
+                &[("s", t.s()), ("target", Value::text("host"))],
+            );
+            let open_in = t.app.action("open_in");
+            t.rt.invoke_approved_through(&me(), None, (open_in.as_str(), moves), None)
+                .expect("the person's yes moves the session to their shell");
+            let kept = t.text(&t.session, "shell");
+            // The agent restarts it, the person's yes and all: the shell it does not hold runs on.
+            let restarts = t.app.args(&t.rt, "restart", &[("s", t.s())]);
+            let restart = t.app.action("restart");
+            let _ = t
+                .rt
+                .invoke_approved_through(&one, None, (restart.as_str(), restarts), None);
+            assert!(t.lives(&kept), "the person's shell still runs");
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn an_agents_approved_move_of_a_session_another_device_runs_opens_it_here;
+
+        phase the_move_and_the_restart_open_the_persons_session_on_this_device;
+        {
+            let one = agent("claude");
+            for (action, target) in [("open_in", Some("environment:elsewhere")), ("restart", None)] {
+                // The person's session runs in an environment on another device, so this device
+                // runs no shell of it and has none of the person's to keep from the agent.
+                let t = Term::opened();
+                t.call(
+                    "record_target",
+                    &[
+                        ("s", t.s()),
+                        ("target", Value::text("environment")),
+                        ("device", Value::some(Value::text("another-device"))),
+                    ],
+                );
+                t.engine.live.borrow_mut().clear();
+                let mut given = vec![("s", t.s())];
+                given.extend(target.map(|target| ("target", Value::text(target))));
+                let moved = {
+                    let _acting = t.acting(&one);
+                    let args = t.app.args(&t.rt, action, &given);
+                    let id = t.app.action(action);
+                    t.rt.invoke_approved_through(&one, None, (id.as_str(), args), None)
+                };
+                assert!(
+                    matches!(moved, Ok(InvokeOutcome::Done(_))),
+                    "the agent's approved {action}: {moved:?}"
+                );
+                assert_eq!(t.engine.count("close"), 0, "another device's shell is its own to close");
+                assert_eq!(t.text(&t.session, "shell"), "shell-2", "{action}");
+                assert_eq!(t.text(&t.session, "device"), t.text(&t.here, "device"), "{action}");
+                assert_eq!(
+                    t.engine.asked_of("open")["target"],
+                    target.unwrap_or("environment"),
+                    "{action}"
+                );
+            }
         }
     }
 

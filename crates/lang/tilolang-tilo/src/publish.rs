@@ -36,6 +36,10 @@ use crate::surface::{
     rich_field_names,
 };
 
+use tilo_resource::label::Word;
+
+tilo_resource::declared_catalogue!(CATALOGUE);
+
 /// What the declaration `id` is called in the reader's language: `source`, its words in the
 /// package's own, when no catalogue of theirs holds it.
 fn label_of(words: &dyn Words, id: &str, source: &str) -> String {
@@ -3096,8 +3100,9 @@ fn commit_edit(
 /// What a register field of type `ty` keeps for `value`, as an edit hands it: a flag, a whole
 /// number, a number or a text of that kind, and a case of a plain enum by its name, kept as a
 /// bound control keeps the case. A value the field's type cannot hold is refused, so an edit
-/// never writes what the app's own code could not; a type with no rule here keeps the value as
-/// it is given.
+/// never writes what the app's own code could not: a field of any other type takes none of the
+/// edit's value, since the store keeps it as it was given and a reader takes it back as a value
+/// of that type, which text written into an `Option<Actor>` is not.
 fn register_scalar(
     meta: &Meta,
     field: &str,
@@ -3146,21 +3151,17 @@ fn register_scalar(
             });
             tilolang_runtime::value::to_json(&chosen).map(Scalar::Json)
         }
-        _ => Ok(scalar_of(value)),
-    }
-}
-
-/// The value a register holds of `value`, as the API hands it: a flag, a number or a text as
-/// itself, anything else as the runtime's encoding of it.
-fn scalar_of(value: &Json) -> Scalar {
-    match value {
-        Json::Bool(flag) => Scalar::Bool(*flag),
-        Json::String(text) => Scalar::Text(text.clone()),
-        Json::Number(number) => number.as_i64().map_or_else(
-            || Scalar::Float(number.as_f64().unwrap_or_default()),
-            Scalar::Int,
-        ),
-        other => Scalar::Json(other.clone()),
+        // A field of a type no rule above holds takes no value of this edit: the store would keep
+        // the value as it was given and a reader would take it back as a value of the field's
+        // type, which text written into an `Option<Actor>` is not. The words name no type, so a
+        // field a caller may not write answers as one it cannot.
+        _ => Err(Word {
+            key: "tilolang-edit-field-type",
+            source: "the field `{$field}` cannot be set to that value",
+            catalogue: Some(&CATALOGUE),
+            arguments: vec![("field", field.into())],
+        }
+        .read()),
     }
 }
 

@@ -40,6 +40,8 @@ const WAIT: Duration = Duration::from_secs(5);
 #[derive(Default)]
 struct Workspace {
     ran: Mutex<Vec<InvokeRequest>>,
+    /// Who it ran each of them as, in order.
+    ran_as: Mutex<Vec<Caller>>,
     revoked: Mutex<bool>,
     /// What it asks, when not the agent's default: a program's question that takes a secret.
     asks: Mutex<Option<AskedFacts>>,
@@ -95,6 +97,7 @@ impl ActionProvider for Workspace {
         }
         let invocation = request.invocation;
         self.ran.lock().unwrap().push(request);
+        self.ran_as.lock().unwrap().push(caller.clone());
         Pending::ready(Ok(InvocationReceipt {
             invocation,
             status: ReceiptStatus::Completed {
@@ -346,6 +349,11 @@ fn a_call_that_stops_for_the_persons_yes_after_it_was_taken_asks_them() {
     );
     device.resolve(&call, &ada(), Offer::Approve).unwrap();
     assert_eq!(workspace.ran().len(), 1, "her approve runs it once");
+    assert_eq!(
+        *workspace.ran_as.lock().unwrap(),
+        [scout()],
+        "it runs as Scout's call, never as Ada's who said yes"
+    );
     assert!(
         matches!(
             device.standing(&call),
@@ -419,6 +427,11 @@ fn an_agents_call_waits_and_runs_once_on_the_persons_approve() {
     device.resolve(&call, &ada(), Offer::Approve).unwrap();
     let ran = device.workspace.ran();
     assert_eq!(ran.len(), 1, "it ran once");
+    assert_eq!(
+        *device.workspace.ran_as.lock().unwrap(),
+        [scout()],
+        "as Scout's call, never as Ada's who said yes"
+    );
     assert_eq!(ran[0].invocation, call.invocation, "under its id");
     assert!(
         asked::same_call(&ran[0], &call),

@@ -613,6 +613,10 @@ pub(crate) struct Session {
     /// The calls of the app's own actions its runs and presses sent the dispatch, kept as the
     /// dispatch keeps them.
     asks: Vec<Asked>,
+    /// Who each invocation the test delivered was admitted as: a call it continues is admitted
+    /// again for that caller once the person allows it, as the dispatch does.
+    callers:
+        std::collections::HashMap<ui::tilo_actions::InvocationId, ui::tilo_actions::ActionInvoker>,
     /// How many of the requests the instance sent the dispatch has read.
     dispatched: usize,
     /// The press the window's call now handed back came from, while the app runs it: the
@@ -662,10 +666,20 @@ fn delivery(
     call: &ui::tilo_actions::remote::InvokeRequest,
     approval: Option<ui::tilo_actions::remote::asked::Approval>,
 ) -> collaboration::CollabEvent {
-    use ui::tilo_actions::remote::InvokeArgument;
     let invoker = ui::tilo_actions::ActionInvoker::admitted(&ui::tilo_actions::Acting::person(
         person.to_owned(),
     ));
+    delivery_as(invoker, id, call, approval)
+}
+
+/// [`delivery`] admitted as `invoker`.
+fn delivery_as(
+    invoker: ui::tilo_actions::ActionInvoker,
+    id: u64,
+    call: &ui::tilo_actions::remote::InvokeRequest,
+    approval: Option<ui::tilo_actions::remote::asked::Approval>,
+) -> collaboration::CollabEvent {
+    use ui::tilo_actions::remote::InvokeArgument;
     let argument = match &call.argument {
         InvokeArgument::None => None,
         InvokeArgument::Json(arguments) => Some(format!(
@@ -1199,6 +1213,7 @@ impl Session {
             broker,
             invoked: 1,
             asks: Vec::new(),
+            callers: std::collections::HashMap::new(),
             dispatched: 0,
             handed_press: None,
             served: Vec::new(),
@@ -1439,8 +1454,8 @@ impl Session {
     }
 
     /// The person allows every call the dispatch keeps asked: each is delivered to the instance
-    /// as the dispatch runs an allowed call, admitted for them, and its answer goes on to what
-    /// waits on it. How many there were.
+    /// as the dispatch runs an allowed call, admitted for whoever asked it, and its answer goes
+    /// on to what waits on it. How many there were.
     fn allow_asked(&mut self) -> usize {
         let mut delivered = Vec::new();
         for kept in self
@@ -1451,8 +1466,20 @@ impl Session {
             let id = self.invoked;
             self.invoked += 1;
             kept.delivered = Some(id);
-            delivered.push(delivery(
-                &self.person,
+            // The person's yes admits the call again as whoever asked it, never as the person
+            // (the device's dispatch sends it again for its original caller): a call that
+            // continues an agent's is the agent's still.
+            let invoker = kept
+                .request
+                .on_behalf_of
+                .and_then(|asked| self.callers.get(&asked).cloned())
+                .unwrap_or_else(|| {
+                    ui::tilo_actions::ActionInvoker::admitted(&ui::tilo_actions::Acting::person(
+                        self.person.clone(),
+                    ))
+                });
+            delivered.push(delivery_as(
+                invoker,
                 id,
                 &kept.request,
                 Some(approval_of(&kept.request)),
@@ -2770,12 +2797,16 @@ impl Session {
     ) -> (u64, Option<ui::tilo_actions::InvocationUpdate>) {
         let id = self.invoked;
         self.invoked += 1;
+        let invocation = ui::tilo_actions::InvocationId::new();
+        if let Some(invoker) = context.as_ref().and_then(|context| context.invoker.clone()) {
+            self.callers.insert(invocation, invoker);
+        }
         self.inbox()
             .borrow_mut()
             .push_back(collaboration::CollabEvent::Invocation {
                 role: None,
                 id,
-                invocation: ui::tilo_actions::InvocationId::new(),
+                invocation,
                 resource,
                 action,
                 argument: arguments,

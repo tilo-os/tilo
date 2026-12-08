@@ -389,6 +389,7 @@ fn runs_elsewhere(s: Session, me: Actor) -> Bool {
 
 /// Opens a shell where the session says it runs and shows it in the window.
 action open_shell(s: Session) uses shell {
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     require target_place(s.target) != "host" or invoker.kind() != .agent "an agent never opens the device's own shell"
     s.state = .opening
     s.trouble = ""
@@ -418,7 +419,11 @@ action open_shell(s: Session) uses shell {
                 }
                 s.relay = opened.relay_session
                 s.device = here.device
-                s.holder = .some(invoker)
+                // The one who opened a session holds it; opening one the person holds leaves it
+                // theirs.
+                if s.holder == .none {
+                    s.holder = .some(invoker)
+                }
                 s.state = .open
             }
             .err(why) => { failed(s, why) }
@@ -554,22 +559,32 @@ action list_environments(h: Here) {
 /// Records where the session runs and the device of the window it is set up in.
 action record_target(s: Session, target: Text, device: Option<Text> = .none) {
     require target != "" "session target is invalid"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     s.target = target
     s.device = device ?? s.device
-    s.holder = .some(invoker)
+    // The one who set the session up holds it, and writing where it runs hands it to nobody
+    // else: the holder is set only where none is.
+    if s.holder == .none {
+        s.holder = .some(invoker)
+    }
 }
 
 /// Records the pane the session's presence is scoped to.
 action claim_pane(s: Session, pane: Text, device: Option<Text> = .none) {
     require pane != "" "pane id is invalid"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     s.pane = pane
     s.device = device ?? s.device
-    s.holder = .some(invoker)
+    // The holder is set only where none is, here too, so a session the person holds stays theirs.
+    if s.holder == .none {
+        s.holder = .some(invoker)
+    }
 }
 
 /// Records the relay session this one re-attaches to, or that it re-attaches to none.
 action record_relay_session(s: Session, session: Option<Text> = .none) {
     require relay_fits(session ?? "") "a relay session's id is 32 hex characters"
+    require turned_away(s, invoker) == "" turned_away(s, invoker)
     s.relay = session ?? ""
 }
 
@@ -629,18 +644,29 @@ fn shell_ask(s: Session, text: Text) -> Text {
     json.encode(ShellAsk(shell: s.shell, text: text))
 }
 
-/// Why the device turns `who` away from `s`'s shell, in the person's words: an agent never acts in
-/// the device's own shell. The device decides, by the shell it opened, never by what the
-/// session's record says; every action on the shell asks it first. Empty when it is let in.
+/// Why the device turns `who` away from `s`'s shell, in the person's words: an agent never acts
+/// in or reads the device's own shell. The device decides, by the shell it opened, never by what
+/// the session's record says; every action on the shell asks it first. Empty when it is let in.
 fn turned_away(s: Session, who: Actor) -> Text {
-    // Only a shell this process still runs can be the device's own: one it no longer holds (the
-    // app started again since) names nothing here, and is opened anew rather than refused. The
-    // device still decides every act on a shell it does run.
-    if s.shell == "" or who.kind() != .agent or not shell_lives(s.shell) {
+    if s.shell == "" or who.kind() != .agent {
+        return ""
+    }
+    // A shell another device runs is that device's to judge: this device's engine knows only
+    // the shells it runs, and answers any other as missing. Here an action closes nothing of it
+    // and opens the session anew on this device, and a command for it reaches this engine,
+    // which refuses a shell it does not run.
+    if s.device != "" and s.device != here.device {
         return ""
     }
     match engine.call("refuses_agent", shell_ask(s, "")) {
-        .ok(why) => why,
+        // A shell this device no longer runs, because its app started again since, is answered
+        // as the device's own: the app cannot tell the two apart. So a shell the engine answers
+        // as gone is let through only for the one whose holder the session records, which is the
+        // agent that opened it. The holder is a field of the record, which history can still
+        // take back, so it keeps nothing of the person's: the engine does, answering an agent by
+        // who asked, after the person's yes too, so no shell id written into a session reaches
+        // the device's own shell.
+        .ok(why) => if why != "" and s.holder == .some(who) { "" } else { why },
         // A device that did not answer is no yes: the ask is refused rather than let through.
         .err(why) => if why == "" { "the device did not answer" } else { why },
     }

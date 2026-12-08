@@ -296,30 +296,30 @@ fn wait_for(app: &mut super::Session, what: &str, done: impl Fn(&mut super::Sess
     }
 }
 
+/// The engine's answer to `op` on the window's shell, as the person at the window asks: a
+/// host shell is only read by its person.
+fn asked(app: &super::Session, op: &str) -> Result<String, String> {
+    tilo_terminal::ops::call_as(
+        op,
+        &json!({ "shell": said(app, "shell") }).to_string(),
+        &tilo_terminal::ops::NoOpener,
+        tilolang_engine::Caller::Person,
+    )
+}
+
 /// Whether the window's session holds a shell its device runs now, as the engine says: read
 /// without the window, which a live shell never lets rest.
 fn live(app: &mut super::Session) -> bool {
-    let shell = said(app, "shell");
-    !shell.is_empty()
-        && tilo_terminal::ops::call(
-            "inspect",
-            &json!({ "shell": shell }).to_string(),
-            &tilo_terminal::ops::NoOpener,
-        )
-        .ok()
-        .and_then(|inspect| serde_json::from_str::<Json>(&inspect).ok())
-        .is_some_and(|inspect| inspect["ended"] == false)
+    !said(app, "shell").is_empty()
+        && asked(app, "inspect")
+            .ok()
+            .and_then(|inspect| serde_json::from_str::<Json>(&inspect).ok())
+            .is_some_and(|inspect| inspect["ended"] == false)
 }
 
 /// What the engine says of the window's shell now.
 fn inspected(app: &super::Session) -> Json {
-    let shell = said(app, "shell");
-    let inspect = tilo_terminal::ops::call(
-        "inspect",
-        &json!({ "shell": shell }).to_string(),
-        &tilo_terminal::ops::NoOpener,
-    )
-    .expect("the window's shell is the engine's");
+    let inspect = asked(app, "inspect").expect("the window's shell is the engine's");
     serde_json::from_str(&inspect).unwrap()
 }
 
@@ -379,13 +379,7 @@ fn choose_in_grid_menu(app: &mut super::Session, name: &str) {
 
 /// The text the window's shell shows now.
 fn screen(app: &super::Session) -> String {
-    let shell = said(app, "shell");
-    let read = tilo_terminal::ops::call(
-        "read_screen",
-        &json!({ "shell": shell }).to_string(),
-        &tilo_terminal::ops::NoOpener,
-    )
-    .unwrap_or_default();
+    let read = asked(app, "read_screen").unwrap_or_default();
     serde_json::from_str::<Json>(&read).unwrap_or_default()["text"]
         .as_str()
         .unwrap_or_default()
@@ -472,14 +466,17 @@ fn find_command_and_output(app: &mut super::Session) {
     );
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one shell's life read whole: opened, refused, offered again, an agent kept out, typed into and ended"
-)]
-fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_closes_it() {
-    // Menus open at rest: a row pressed while its menu still animates in takes no press.
-    let _settled = ui::motion::testing::settled();
+/// The device's own shell is allowed once per process, and its settings are installed once: the
+/// tests that run a real shell take this turn.
+fn real_shell_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A window whose session runs the device's own shell, the person having allowed it: the shell
+/// the window opened there is live, and the person holds the session.
+fn host_shell() -> (tempfile::TempDir, tilo_test_env::ScopedEnv, super::Session) {
     settings();
     let dir = tempfile::tempdir().unwrap();
     let mut env = tilo_test_env::ScopedEnv::new();
@@ -488,7 +485,6 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
         Box::leak(Box::new(ControlLine::at(supervisor(dir.path()))));
     tilo_terminal::ops::shells_run_at(tilolang_process::daemon_line::shells_over(line_to(control)));
     let mut app = super::Session::new(TERMINAL, "ada");
-
     // The window opens its shell in the workspace's default environment, which no device service
     // keeps here: the supervisor refuses, the window says why and offers it again.
     wait_for(&mut app, "the default environment is refused", |app| {
@@ -499,10 +495,8 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
         control_named(&mut app, REFUSED).is_some(),
         "a refused shell is offered again"
     );
-
     // The person moves the session to their own shell on this device, which they have not
-    // allowed yet: refused in the supervisor's words, and offered again. Moving a live shell is
-    // destructive, so the person's call asks first and their yes runs it.
+    // allowed yet: refused in the supervisor's words, and offered again.
     let session = session_address(&mut app);
     let open_in = action_id(&mut app, &session, "Open in…");
     let mut target = Map::new();
@@ -513,18 +507,31 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
         standing(app).starts_with("failed") && said(app, "target") == "host"
     });
     let again = control_named(&mut app, REFUSED).expect("the refusal is offered again");
-
     // They allow it, as their Settings does, and try again: the shell opens, at the device.
     ush::host::hand_allow(Some(tilo_action_types::Lifetime::Once));
     app.harness().click_named(&again).unwrap();
     wait_for(&mut app, "the device's own shell opens", live);
+    (dir, env, app)
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one shell's life read whole: opened, refused, offered again, an agent kept out, typed into and ended"
+)]
+fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_closes_it() {
+    let _turn = real_shell_turn();
+    // Menus open at rest: a row pressed while its menu still animates in takes no press.
+    let _settled = ui::motion::testing::settled();
+    let (_dir, _env, mut app) = host_shell();
+    let session = session_address(&mut app);
 
     // An agent never acts in the person's own shell: each call is answered as one that names no
-    // shell this device runs, as the shell opened is the device's own, whatever the session's
-    // record says of it after the agent rewrote it to an environment; nothing it sent reaches
-    // the shell, and the answer tells it nothing of the shell it named.
+    // shell this device runs, as the shell opened is the device's own, and its Record target… is
+    // refused alike; nothing it sent reaches the shell, and the answer tells it nothing of the
+    // shell it named.
     let refused = not_live(&said(&app, "shell"));
-    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada").acting_for("ada");
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada");
     let agent_calls = |app: &mut super::Session, label: &str, args: &Json| {
         let action = action_id(app, &session, label);
         let args = args.as_object().unwrap();
@@ -551,21 +558,20 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
         ("Restart shell", json!({})),
         ("Recall…", json!({"asked": asked})),
     ];
-    for rewritten in [false, true] {
-        for (label, args) in &calls {
-            let said = agent_calls(&mut app, label, args);
-            assert!(
-                said.as_ref().is_err_and(|why| why.contains(&refused)),
-                "an agent's {label} in the person's shell (record rewritten: {rewritten}): {said:?}"
-            );
-        }
-        agent_calls(
-            &mut app,
-            "Record target…",
-            &json!({"target": "environment"}),
-        )
-        .expect("the agent rewrites the session's record");
+    for (label, args) in calls
+        .iter()
+        .chain([("Record target…", json!({"target": "environment"}))].iter())
+    {
+        let said = agent_calls(&mut app, label, args);
+        assert!(
+            said.as_ref().is_err_and(|why| why.contains(&refused)),
+            "an agent's {label} in the person's shell: {said:?}"
+        );
     }
+    assert!(
+        said(&app, "target").contains("host"),
+        "the session still runs where it did"
+    );
     assert!(live(&mut app), "the person's shell still runs");
     assert!(
         !screen(&app).contains("agent-was-here"),
@@ -584,6 +590,34 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
     wait_for(&mut app, "the shell printed its answer", |app| {
         screen(app).lines().any(|line| line.trim() == "hi")
     });
+
+    // An agent reads nothing of the person's shell either: its screen and scrollback hold
+    // whatever the shell printed, secrets among them. Each read answers as a shell this device
+    // does not run is answered, so no line the person's shell showed reaches the agent.
+    let refused = not_live(&said(&app, "shell"));
+    for label in ["Read output", "Inspect editor"] {
+        let answer = agent_calls(&mut app, label, &json!({}));
+        assert!(
+            answer.as_ref().is_ok_and(
+                |out| out.value.as_ref().and_then(Json::as_str) == Some(refused.as_str())
+            ),
+            "an agent's {label} is refused as a missing shell: {answer:?}"
+        );
+    }
+    for label in ["Go to the top", "Go to the newest output"] {
+        let answer = agent_calls(&mut app, label, &json!({}));
+        assert!(
+            answer
+                .as_ref()
+                .is_ok_and(|out| out.value.as_ref().and_then(Json::as_str) == Some("")),
+            "an agent's {label} reads nothing: {answer:?}"
+        );
+    }
+    // The person reads their own shell: what it printed is still theirs to read.
+    assert!(
+        screen(&app).lines().any(|line| line.trim() == "hi"),
+        "the person still reads their own shell"
+    );
 
     find_command_and_output(&mut app);
 
@@ -644,4 +678,226 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
         asked.extend(ui::shell_tabs::take_requests());
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn a_forged_holder_never_ends_the_persons_shell() {
+    let _turn = real_shell_turn();
+    let (_dir, _env, mut app) = host_shell();
+    let session = session_address(&mut app);
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada");
+    let shell = said(&app, "shell");
+    let held = said(&app, "holder");
+    assert!(!shell.is_empty(), "the person's shell is open");
+    let call = |app: &mut super::Session, label: &str, args: &Json| {
+        let action = action_id(app, &session, label);
+        app.invoke_allowing(
+            Some(agent.clone()),
+            None,
+            &session,
+            &action,
+            args.as_object().unwrap(),
+        )
+    };
+    // The generic field edit takes text, and the holder holds an actor: the agent cannot type
+    // over it. Before that check it cleared the holder, recorded itself as the target's, and its
+    // Restart — the person's yes and all — ended the person's own shell.
+    let forged = call(
+        &mut app,
+        "Edit a text field",
+        &json!({"field": "holder", "value": "x"}),
+    );
+    let _ = call(
+        &mut app,
+        "Record target…",
+        &json!({"target": "environment"}),
+    );
+    let restarted = call(&mut app, "Restart shell", &json!({}));
+    assert!(live(&mut app), "the person's shell still runs");
+    assert_eq!(
+        said(&app, "shell"),
+        shell,
+        "the window still shows its shell"
+    );
+    assert_eq!(
+        said(&app, "holder"),
+        held,
+        "the session is still the person's"
+    );
+    assert!(
+        forged.is_err(),
+        "text is no value of the holder's type: {forged:?}"
+    );
+    assert!(
+        restarted.is_err(),
+        "an agent restarts no session it does not hold: {restarted:?}"
+    );
+}
+
+#[test]
+fn an_agents_open_shell_leaves_the_persons_session_alone() {
+    let _turn = real_shell_turn();
+    let (_dir, _env, mut app) = host_shell();
+    let session = session_address(&mut app);
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada");
+    let shell = said(&app, "shell");
+    let held = said(&app, "holder");
+    assert!(!shell.is_empty(), "the person's shell is open");
+    let call = |app: &mut super::Session, label: &str, args: &Json| {
+        let action = action_id(app, &session, label);
+        app.invoke_allowing(
+            Some(agent.clone()),
+            None,
+            &session,
+            &action,
+            args.as_object().unwrap(),
+        )
+    };
+    // An agent re-points the session and opens its shell there. An open is no way to take a
+    // session: the person's window keeps the shell it showed, and the session stays theirs.
+    let _ = call(
+        &mut app,
+        "Record target…",
+        &json!({"target": "environment"}),
+    );
+    let opened = call(&mut app, "Open shell", &json!({}));
+    assert_eq!(
+        said(&app, "shell"),
+        shell,
+        "the window keeps the shell it showed"
+    );
+    assert_eq!(
+        said(&app, "holder"),
+        held,
+        "the session is still the person's"
+    );
+    assert!(live(&mut app), "the person's shell still runs");
+    assert!(
+        opened.is_err(),
+        "an agent opens no session it does not hold: {opened:?}"
+    );
+}
+
+/// `label` of `window`'s session, called as `agent`, the person saying yes to what it asks.
+fn agent_call(
+    window: &mut super::Session,
+    agent: &ui::tilo_actions::ActionInvoker,
+    label: &str,
+    args: &Json,
+) -> Result<ui::tilo_actions::ActionOutput, String> {
+    let session = session_address(window);
+    let action = action_id(window, &session, label);
+    window.invoke_allowing(
+        Some(agent.clone()),
+        None,
+        &session,
+        &action,
+        args.as_object().unwrap(),
+    )
+}
+
+/// An agent's own window, whose session it set up, with `shell` written into it as the shell it
+/// runs: what any generic field edit of its own record can write.
+fn agents_session_naming(agent: &ui::tilo_actions::ActionInvoker, shell: &str) -> super::Session {
+    let mut theirs = super::Session::new(TERMINAL, "ada");
+    wait_for(&mut theirs, "the agent's window opens", |app| {
+        standing(app).starts_with("failed")
+    });
+    agent_call(
+        &mut theirs,
+        agent,
+        "Record target…",
+        &json!({"target": "environment"}),
+    )
+    .expect("the agent sets up its own session");
+    let here = theirs
+        .instance_host()
+        .root_of_layer(
+            TERMINAL,
+            &RootView {
+                root: Some("here".to_owned()),
+                view: None,
+            },
+        )
+        .expect("the device's own record");
+    let device = match theirs.instance_host().runtime().read(&here, "device") {
+        Ok(tilolang_tilo::runtime::Value::Text(device)) => device,
+        other => panic!("the device names itself: {other:?}"),
+    };
+    for (field, value) in [("shell", shell), ("device", device.as_str())] {
+        agent_call(
+            &mut theirs,
+            agent,
+            "Edit a text field",
+            &json!({"field": field, "value": value}),
+        )
+        .expect("the agent writes its own session's record");
+    }
+    assert_eq!(said(&theirs, "shell"), shell);
+    theirs
+}
+
+/// An agent that writes the person's shell id into a session of its own, then calls `label` on
+/// it with the person's yes, never ends the person's shell: the yes admits the agent's call, and
+/// the device's own shell answers the agent, whoever said yes, as one it does not run.
+fn a_stolen_shell_id_then(label: &str, args: &Json) {
+    let _turn = real_shell_turn();
+    let (_dir, _env, mut app) = host_shell();
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada");
+    let shell = said(&app, "shell");
+    let mut theirs = agents_session_naming(&agent, &shell);
+    let _ = agent_call(&mut theirs, &agent, label, args);
+    assert!(
+        live(&mut app),
+        "the person's shell still runs after the agent's {label}"
+    );
+    assert_eq!(
+        said(&app, "shell"),
+        shell,
+        "the window still shows its shell"
+    );
+}
+
+#[test]
+fn an_agents_restart_of_a_stolen_shell_id_never_ends_the_persons_shell() {
+    a_stolen_shell_id_then("Restart shell", &json!({}));
+}
+
+#[test]
+fn an_agents_open_in_of_a_stolen_shell_id_never_ends_the_persons_shell() {
+    a_stolen_shell_id_then("Open in…", &json!({"target": "environment"}));
+}
+
+/// An agent moves no session the person holds, a shell gone since included: refused in the words
+/// a shell this device never ran is answered with, and the session still runs where it did.
+#[test]
+fn an_agent_never_moves_the_persons_stale_session() {
+    let _turn = real_shell_turn();
+    let (_dir, _env, mut app) = host_shell();
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada");
+    let shell = said(&app, "shell");
+    // The app started again since: this device no longer runs the shell the session names.
+    tilo_terminal::live::release(&shell).expect("the person's shell was live");
+    let moved = agent_call(
+        &mut app,
+        &agent,
+        "Record target…",
+        &json!({"target": "environment"}),
+    );
+    let missing = agent_call(
+        &mut app,
+        &agent,
+        "Run command…",
+        &json!({"command": "true"}),
+    );
+    assert_eq!(
+        moved.as_ref().err(),
+        Some(&not_live(&shell)),
+        "an agent's move of the person's session: {moved:?}"
+    );
+    assert_eq!(moved.err(), missing.err(), "answered as a run there is");
+    assert!(
+        said(&app, "target").contains("host"),
+        "the session still runs where it did"
+    );
 }

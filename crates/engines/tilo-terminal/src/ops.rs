@@ -102,18 +102,24 @@ pub fn call_as(
             live.set_allow_clipboard(ask.get("allow").and_then(Value::as_bool).unwrap_or(false));
             Ok("{}".to_owned())
         }),
-        "inspect" => with_found(&ask, |live| Ok(describe(live))),
-        // Why an agent's ask on the session would be refused: empty when it would not be, and
-        // a shell it may not act in is answered as one this device does not run.
-        "refuses_agent" => Ok(refusal(caller, &ask)),
-        "inspect_editor" => with_found(&ask, |live| Ok(editor(live))),
+        // Reads of a shell are its screen and scrollback, often a secret: an ask that is not
+        // the person's is refused them as it is refused an act.
+        "inspect" => with_live(&ask, caller, |live| Ok(describe(live))),
+        // Why an agent's ask on the session would be refused, in the words a missing one is:
+        // empty when it would not be, and a shell it may not act in answers as one this device
+        // does not run.
+        "refuses_agent" => match found(&ask) {
+            Ok(live) => Ok(refuse_agent(caller, &live).err().unwrap_or_default()),
+            Err(why) => Ok(why),
+        },
+        "inspect_editor" => with_live(&ask, caller, |live| Ok(editor(live))),
         "replace_editor_selection" => with_live(&ask, caller, |live| {
             let lease = ask.get("lease").and_then(Value::as_str).unwrap_or_default();
             live.replace_editor_selection(lease, text(&ask)?.to_owned())
                 .map(|()| "{}".to_owned())
         }),
-        "read_screen" => with_found(&ask, |live| Ok(screen(live))),
-        "events" => with_found(&ask, |live| Ok(events(&ask, live))),
+        "read_screen" => with_live(&ask, caller, |live| Ok(screen(live))),
+        "events" => with_live(&ask, caller, |live| Ok(events(&ask, live))),
         "rerun_test" => rerun(&ask),
         "environments" => Ok(environments()),
         "open_link" => opener.open_uri(text(&ask)?).map(|()| "{}".to_owned()),
@@ -299,7 +305,8 @@ fn number(ask: &Value, name: &str) -> Result<u16, String> {
         .ok_or_else(|| format!("the ask names no {name}"))
 }
 
-/// The live session `ask` names, as an op that acts on it takes it: through [`refuse_agent`].
+/// The live session `ask` names, as an op that acts on or reads it takes it: through
+/// [`refuse_agent`].
 fn live_of(ask: &Value, caller: Caller) -> Result<std::sync::Arc<Live>, String> {
     let live = found(ask)?;
     refuse_agent(caller, &live)?;
@@ -328,9 +335,9 @@ fn missing(id: &str) -> String {
 
 /// The one check of an agent in the device's own shell, which is its person's: an ask that is
 /// not the person's is refused there, by the kind the shell was opened as and never by what
-/// the app's record says of it now. Every op that acts on a session passes it ([`live_of`]),
-/// and `refuses_agent` answers it for the app's actions to ask before they act. An ask whose
-/// caller the device does not know is no person's either, so it is refused too.
+/// the app's record says of it now. Every op that acts on a session or reads one passes it
+/// ([`live_of`]), and `refuses_agent` answers it for the app's actions to ask before they act.
+/// An ask whose caller the device does not know is no person's either, so it is refused too.
 fn refuse_agent(caller: Caller, live: &Live) -> Result<(), String> {
     if caller.is_person() || !live.target().is_some_and(SessionTarget::is_host) {
         return Ok(());
@@ -340,31 +347,12 @@ fn refuse_agent(caller: Caller, live: &Live) -> Result<(), String> {
     Err(missing(live.id()))
 }
 
-/// Why an agent's ask on the session would be refused, in the words a missing one is: empty
-/// when it would not be.
-fn refusal(caller: Caller, ask: &Value) -> String {
-    match found(ask) {
-        Ok(live) => refuse_agent(caller, &live).err().unwrap_or_default(),
-        Err(why) => why,
-    }
-}
-
 fn with_live(
     ask: &Value,
     caller: Caller,
     work: impl FnOnce(&Live) -> Result<String, String>,
 ) -> Result<String, String> {
     let live = live_of(ask, caller)?;
-    work(&live)
-}
-
-/// Run `work` on the live session `ask` names, for an op that only reads it: what a shell shows
-/// is read by an agent as by its person, which waits on the ruling about reads.
-fn with_found(
-    ask: &Value,
-    work: impl FnOnce(&Live) -> Result<String, String>,
-) -> Result<String, String> {
-    let live = found(ask)?;
     work(&live)
 }
 
@@ -787,12 +775,16 @@ mod tests {
         (live, typed)
     }
 
-    /// An ask that is not the person's never acts in the device's own shell: whatever op it
-    /// asks, as a call or as a run, it is refused by the kind the shell was opened as, in the
-    /// words a shell this device does not run is answered with, and nothing reaches it. The
-    /// person acts there, and an agent in an environment's shell.
+    /// An ask that is not the person's never acts in or reads the device's own shell: whatever
+    /// op it asks, as a call or as a run, it is refused by the kind the shell was opened as, in
+    /// the words a shell this device does not run is answered with, and nothing reaches it. The
+    /// person acts and reads there, and an agent in an environment's shell.
     #[test]
-    fn an_ask_that_is_not_the_persons_never_acts_in_the_devices_own_shell() {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one shell's rule read whole: every op an agent is refused, the person allowed, and an environment still its own"
+    )]
+    fn an_ask_that_is_not_the_persons_never_acts_in_or_reads_the_devices_own_shell() {
         let (host, typed) = opened_on(SessionTarget::Host, None);
         let refused = Err(missing(host.id()));
         let ask = |op: &str, caller: Caller| {
@@ -808,6 +800,10 @@ mod tests {
             "interrupt",
             "clear",
             "close",
+            "inspect",
+            "read_screen",
+            "inspect_editor",
+            "events",
         ] {
             assert_eq!(ask(op, Caller::Software), refused, "{op}, an agent's");
             assert_eq!(ask(op, Caller::Unknown), refused, "{op}, no caller's");
@@ -848,6 +844,20 @@ mod tests {
             call_as("send", &absent, &NoOpener, Caller::Software),
             Err(missing("absent"))
         );
+        // A read of a shell an agent may not read answers as one this device does not run, the
+        // same words a missing id is answered with: the screen and scrollback stay the person's.
+        for op in ["inspect", "read_screen", "inspect_editor", "events"] {
+            assert_eq!(
+                ask(op, Caller::Software),
+                refused,
+                "an agent's {op} of the person's shell"
+            );
+            assert_eq!(
+                call_as(op, &absent, &NoOpener, Caller::Software),
+                Err(missing("absent")),
+                "a missing {op} answers the same"
+            );
+        }
         assert!(
             typed.0.lock().unwrap().is_empty(),
             "nothing reached the shell"
@@ -868,6 +878,10 @@ mod tests {
             "interrupt",
             "clear",
             "refuses_agent",
+            "inspect",
+            "read_screen",
+            "inspect_editor",
+            "events",
         ] {
             let ask = json!({"shell": environment.id(), "text": "ls"});
             assert!(
