@@ -607,8 +607,8 @@ impl Chunks {
     /// node as any other, which every change after it changes. A closed file is written with
     /// every closed file before it.
     pub(super) fn write_opened(&mut self, id: &str) -> Result<(), tilo_actions::ActionError> {
+        self.write_closed();
         if !self.is_opened(id) {
-            self.write_closed();
             return Ok(());
         }
         let Some(node) = self.take_opened(id) else {
@@ -741,7 +741,15 @@ impl Chunks {
         if self.close_opened(action, (ambient, process))? {
             return Ok(());
         }
-        self.write_closed();
+        // A create makes a node of its own and builds on none, so the closes waiting to be
+        // written into their records need not reach them first: every read of a record to save,
+        // journal or send it writes them before it does ([`Self::doc_mut`]), and the change it
+        // writes then covers them. Writing them here made a folder made during a copy pay every
+        // file the copy had closed since the last such read, so a create cost the copy's window
+        // of closes rather than its one node.
+        if !matches!(action, fs_protocol::FileAction::Create { .. }) {
+            self.write_closed();
+        }
         let merged;
         let action = match self.settle_opened(action, (ambient, process))? {
             Some(create) => {
