@@ -3158,6 +3158,217 @@ fn a_program_that_came_as_the_persons_own_connection_answers_no_ask() {
     );
 }
 
+/// A program of the account asks the root this computer keeps to certify its key: that waits as
+/// the person's ask, and the program's own call cannot answer it, because only the person's
+/// shell answers. Return the daemon, the record, the waiting invocation and the caller the
+/// program's calls are made as.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a test waits minutes for the ask it keeps"
+)]
+fn a_programs_key_ask(
+    test: &str,
+    byte: u8,
+) -> Option<(Arc<Daemon>, String, tilo_actions::InvocationId, Caller)> {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let root = isolated_root(test)?;
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
+    // The device keeps the person's root: it answers what waits for that root from here.
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let (program, as_program) = daemon
+        .program_tree_from(Some(&workspace), "probe", None)
+        .unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[byte; 32])
+        .verifying_key()
+        .to_bytes();
+    let request = InvokeRequest {
+        invocation: tilo_actions::InvocationId::new(),
+        ..InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: tilo_device_identity::login::PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new(
+                    tilo_device_identity::login::RESOURCE,
+                    tilo_device_identity::login::CERTIFY_KEY,
+                ),
+            },
+            serde_json::Map::from_iter([("key".to_owned(), json!(hex::encode(key)))]),
+        )
+    };
+    let invocation = request.invocation;
+    let receipt = program
+        .invoke(&as_program, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("answered")
+        .expect("admitted");
+    assert!(
+        !matches!(receipt.status, ReceiptStatus::Completed { .. })
+            && !format!("{:?}", receipt.status).contains("cert"),
+        "the root signed the program's key at once: {receipt:?}"
+    );
+    let until = Instant::now() + Duration::from_secs(60);
+    let record = loop {
+        if let Some(at) = store.record(&invocation.0.to_string()) {
+            break at.record;
+        }
+        assert!(Instant::now() < until, "no ask kept: {receipt:?}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    Some((daemon, record, invocation, as_program))
+}
+
+/// The resolve a program or an app sends for a kept ask, as `<record>#resolve`.
+fn an_answer_to_approve(record: &str) -> InvokeRequest {
+    InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(record, tilo_actions::remote::asked::RESOLVE),
+        },
+        serde_json::Map::from_iter([("resolution".to_owned(), json!("approve"))]),
+    )
+}
+
+/// The answer was refused, and the program's call still waits as an ask for five seconds after
+/// it: never Succeeded, never a certificate.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a test watches the ask for seconds more"
+)]
+fn the_ask_waits_unanswered(
+    daemon: &Daemon,
+    as_program: &Caller,
+    invocation: &tilo_actions::InvocationId,
+    who: &str,
+    answered: Option<&Result<InvocationReceipt, ActionCallError>>,
+) {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = format!(
+            "{:?}",
+            daemon
+                .asked
+                .observe(as_program, invocation)
+                .map(|state| state.update)
+        );
+        assert!(
+            !state.contains("Succeeded") && !state.contains("Completed") && !state.contains("cert"),
+            "{who}: the program's certifyKey ran under the root: {}",
+            state.chars().take(400).collect::<String>()
+        );
+        if Instant::now() > until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        matches!(answered, Some(Err(_))),
+        "{who}: the answer was taken: {answered:?}"
+    );
+}
+
+const ITS_OWN_KEY_ASK_TEST: &str =
+    "device::services::tests::a_program_cannot_answer_its_own_key_ask";
+
+/// The program that asked for its key to be certified cannot answer its own ask by resolving it:
+/// another of its calls comes as the same program, which is no press of the person's.
+#[test]
+fn a_program_cannot_answer_its_own_key_ask() {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let Some((daemon, record, invocation, as_program)) =
+        a_programs_key_ask(ITS_OWN_KEY_ASK_TEST, 0x41)
+    else {
+        return;
+    };
+    let workspace = daemon.workspace().expect("the device serves its workspace");
+    let (program, again) = daemon
+        .program_tree_from(Some(&workspace), "probe", None)
+        .unwrap();
+    let answered = program
+        .invoke(&again, an_answer_to_approve(&record))
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    the_ask_waits_unanswered(
+        &daemon,
+        &as_program,
+        &invocation,
+        "the program",
+        answered.as_ref(),
+    );
+}
+
+const ANOTHER_PROGRAMS_KEY_ASK_TEST: &str =
+    "device::services::tests::a_second_program_cannot_answer_a_programs_key_ask";
+
+/// A second program of the account cannot answer the ask another program's key left: it comes as
+/// a program, which is no press of the person's, however like their own connection it looks.
+#[test]
+fn a_second_program_cannot_answer_a_programs_key_ask() {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let Some((daemon, record, invocation, as_program)) =
+        a_programs_key_ask(ANOTHER_PROGRAMS_KEY_ASK_TEST, 0x42)
+    else {
+        return;
+    };
+    let workspace = daemon.workspace().expect("the device serves its workspace");
+    let (other, as_other) = daemon
+        .program_tree_from(Some(&workspace), "another-program", None)
+        .unwrap();
+    let answered = other
+        .invoke(&as_other, an_answer_to_approve(&record))
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    the_ask_waits_unanswered(
+        &daemon,
+        &as_program,
+        &invocation,
+        "a second program",
+        answered.as_ref(),
+    );
+}
+
+const AN_APPS_KEY_ASK_TEST: &str =
+    "device::services::tests::an_apps_host_resolve_cannot_answer_a_programs_key_ask";
+
+/// An app's `host.resolve` reaches the device's dispatch as the app's plain caller, never as the
+/// person's own connection: it answers no ask of theirs either.
+#[test]
+fn an_apps_host_resolve_cannot_answer_a_programs_key_ask() {
+    let Some((daemon, record, invocation, as_program)) =
+        a_programs_key_ask(AN_APPS_KEY_ASK_TEST, 0x43)
+    else {
+        return;
+    };
+    let workspace = daemon.workspace().expect("the device serves its workspace");
+    let app = as_program.clone().in_workspace(workspace);
+    let answered = daemon
+        .broker
+        .app_action_broker()
+        .expect("the device's app broker")
+        .state()
+        .action_invoke(&app, None, None, &an_answer_to_approve(&record))
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    the_ask_waits_unanswered(
+        &daemon,
+        &as_program,
+        &invocation,
+        "an app's host.resolve",
+        answered.as_ref(),
+    );
+}
+
 const FOUND_ON_A_PERSONS_TEST: &str =
     "device::services::tests::founding_on_a_persons_device_is_told_it_has_one";
 
