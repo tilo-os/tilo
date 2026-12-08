@@ -2402,3 +2402,91 @@ fn the_seat_refuses_a_session_surface_running_another_binary_at_the_path() {
     second.kill().unwrap();
     second.wait().unwrap();
 }
+
+const PROGRAM_BOUND_TEST: &str = "device::local::tests::a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another";
+
+/// A program its person gave a grant in one of their workspaces is held to their grants in every
+/// workspace from the connection the daemon takes for it: in the workspace of its grant it reaches
+/// what the grant names and nothing beside it, and in another workspace, where they gave it
+/// nothing, it reaches nothing. Its person reaches both, and a program they gave nothing is them.
+#[test]
+fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::{ActionKind, KindSet};
+    use tilo_actions::remote::Caller;
+    use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
+    use tilo_workspace_service::workspaces::server_controls::caller_may;
+    let Some(root) = isolated_root(PROGRAM_BOUND_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let own = daemon
+        .workspace()
+        .expect("the device founds its person's workspace");
+    let studio = tilo_desktop_model::WorkspaceId::new();
+    let serving = Arc::clone(daemon.serving());
+    let founding = Arc::clone(&serving);
+    tilo_rt::app()
+        .block_on(async move { founding.found(studio, "Studio").await })
+        .expect("the runtime runs the founding")
+        .expect("the device founds Studio");
+    let studio = studio.to_string();
+    let copies = serving.copies();
+    let person = hex::encode(copies.device_cert().user_public_key);
+    // A path its person's grant may name: a binary of the system, never a temporary one.
+    let (path, sha256) = ("/bin/sleep", [3; 32]);
+    let grant = Grant::new(
+        "program:tool",
+        Grantee::Program {
+            path: path.to_owned(),
+            sha256,
+        },
+        TreePath::workspace(&own).app("tilo.notes"),
+        KindSet::READ,
+        Answer::Allow,
+        Grantee::person(&person),
+    );
+    tilo_rt::app()
+        .handle()
+        .block_on(copies.commit_own_change(&own, WorkspaceMembershipCommand::Grant { grant }, None))
+        .expect("the person's grant is written");
+    let as_program = |workspace: &str, path: &str| {
+        let image = (path.to_owned(), sha256);
+        let (_, caller) = daemon
+            .program_tree_from(Some(workspace), "tool", Some(&image))
+            .expect("the program's tree");
+        caller
+    };
+    let may = |caller: &Caller, (workspace, app): (&str, &str)| {
+        let policy = tilo_rt::app()
+            .handle()
+            .block_on(copies.policy_of(workspace))
+            .expect("the workspace's policy");
+        let node = TreePath::workspace(workspace).app(app);
+        caller_may(&policy, caller, &node, ActionKind::Read)
+    };
+    let granted = as_program(&own, path);
+    assert!(
+        may(&granted, (&own, "tilo.notes")),
+        "within its grant it reads"
+    );
+    assert!(
+        !may(&granted, (&own, "tilo.chat")),
+        "beside its grant nothing"
+    );
+    let elsewhere = as_program(&studio, path);
+    assert!(
+        !may(&elsewhere, (&studio, "tilo.notes")),
+        "where its person gave it nothing it reads nothing"
+    );
+    let person = Caller::local_person(person);
+    assert!(
+        may(&person, (&studio, "tilo.notes")),
+        "its person reads there"
+    );
+    let ungranted = as_program(&studio, "/bin/true");
+    assert!(
+        may(&ungranted, (&studio, "tilo.notes")),
+        "a program nobody gave a grant is its person"
+    );
+}

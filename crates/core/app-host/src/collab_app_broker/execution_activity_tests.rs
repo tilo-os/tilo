@@ -199,6 +199,81 @@ async fn only_admitted_execution_and_validated_terminal_emit_activity() {
     assert!(events.try_recv().is_err());
 }
 
+/// A program its person gave a grant to calls only within it: given Notes, an action of
+/// another app is missing to it, as an action nobody published is; given that app, it runs.
+#[tokio::test]
+async fn a_program_calls_only_what_its_person_granted_it() {
+    let program_given = |app: &'static str| {
+        let owner = "a1".repeat(32);
+        let (state, owner_caller, app_heard) =
+            fixture_granting(Vec::new(), Vec::new(), move |workspace| {
+                vec![tilo_action_policy::Grant::new(
+                    "program:tool",
+                    tilo_action_policy::Grantee::Program {
+                        path: "/bin/sleep".into(),
+                        sha256: [3; 32],
+                    },
+                    tilo_action_policy::TreePath::workspace(workspace).app(app),
+                    tilo_action_types::KindSet::ALL,
+                    tilo_action_policy::Answer::Allow,
+                    tilo_action_policy::Grantee::person(&owner),
+                )]
+            });
+        let program = owner_caller
+            .from_program("tool")
+            .with_program_image("/bin/sleep", [3; 32]);
+        (state, program, app_heard)
+    };
+    let (state, program, mut app) = program_given("tilo.notes");
+    let answered = state
+        .action_invoke(&program, None, None, &request())
+        .poll_ready();
+    assert!(
+        matches!(
+            answered,
+            PendingPoll::Ready(Err(ActionCallError::UnknownAction))
+        ),
+        "an action outside its grant is missing to it: {answered:?}"
+    );
+    assert!(app.try_recv().is_err(), "the app never hears of it");
+    let (state, program, mut app) = program_given("so.tilo.test");
+    let ran = state
+        .action_invoke(&program, None, None, &request())
+        .poll_ready();
+    assert!(matches!(ran, PendingPoll::Ready(Ok(_))), "{ran:?}");
+    assert!(app.try_recv().is_ok(), "within its grant it runs");
+}
+
+/// A program its person gave a grant in another workspace is held to their grants here too:
+/// where they gave it nothing, every action is missing to it. A program they gave nothing
+/// anywhere is them, and runs it.
+#[tokio::test]
+async fn a_program_granted_elsewhere_calls_nothing_where_it_was_given_nothing() {
+    let call = |granted_elsewhere: bool| {
+        let (state, owner, app_heard) = fixture_granting(Vec::new(), Vec::new(), |_| Vec::new());
+        let program = owner
+            .from_program("tool")
+            .with_program_image("/bin/sleep", [3; 32])
+            .granted_its_program(granted_elsewhere);
+        let answered = state
+            .action_invoke(&program, None, None, &request())
+            .poll_ready();
+        (answered, app_heard)
+    };
+    let (answered, mut app) = call(true);
+    assert!(
+        matches!(
+            answered,
+            PendingPoll::Ready(Err(ActionCallError::UnknownAction))
+        ),
+        "an action where it was given nothing is missing to it: {answered:?}"
+    );
+    assert!(app.try_recv().is_err(), "the app never hears of it");
+    let (ran, mut app) = call(false);
+    assert!(matches!(ran, PendingPoll::Ready(Ok(_))), "{ran:?}");
+    assert!(app.try_recv().is_ok(), "a program nobody granted runs it");
+}
+
 /// An app's process says only what it decided: a run it ends failed with the code only this
 /// device's check of the caller answers with (the caller's key revoked) reaches the caller as the
 /// app's refusal, in its words, never as the caller's own revocation.

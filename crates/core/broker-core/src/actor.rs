@@ -76,6 +76,10 @@ pub struct BrokerActor {
     own_connection: bool,
     /// The program the call came from (`Caller::handed_program`): never the person's own act.
     program: Option<String>,
+    /// The image that program runs, and whether its person granted it anywhere
+    /// (`Caller::program_bound`): what its person granted it bounds it
+    /// ([`Authority::with_program`]).
+    program_bound: Option<(tilo_action_policy::Grantee, bool)>,
 }
 
 /// What `app` reaches in `workspace` on the device whose node there is `device`: its own node,
@@ -149,6 +153,7 @@ impl BrokerActor {
             ceiling: None,
             own_connection: false,
             program: None,
+            program_bound: None,
         }
     }
 
@@ -170,6 +175,7 @@ impl BrokerActor {
         actor.shortcut = caller.shortcut_grant().map(<[_]>::to_vec);
         actor.own_connection = caller.is_own_connection();
         actor.program = caller.handed_program().map(str::to_owned);
+        actor.program_bound = caller.program_bound();
         actor
     }
 
@@ -433,6 +439,7 @@ impl BrokerActor {
         let mut access = MemberAccess::new(workspace.policy.clone(), self.acting())
             .granted(self.bound.iter().cloned())
             .within_shortcut(self.shortcut.as_deref());
+        access.program.clone_from(&self.program_bound);
         if let Some(kinds) = &self.app_kinds {
             access = access.in_app(kinds.clone());
         }

@@ -52,14 +52,16 @@ impl ActingPolicy for tilo_member_types::Acting {
 }
 
 impl<'a> Authority<'a> {
-    /// The same authority, acting through the program whose image `program` names. A program
-    /// names a binary, not who runs it, so it never widens its person: where the person gave a
-    /// program at its path grants, it is a bound of its own, holding only the grants that person
-    /// gave naming this very image. Another build at the path holds none of them, and a grant
-    /// someone else gave the program counts for nobody but them.
+    /// The same authority, acting through the program whose image `program` names, `granted`
+    /// when its person gave that program a grant in any workspace. A program names a binary, not
+    /// who runs it, so it never widens its person: a program its person gave grants, here or in
+    /// another workspace, is a bound of its own, holding only the grants that person gave here
+    /// naming this very image, and so nothing in a workspace where they gave it none. Another
+    /// build at the path holds none of them, and a grant someone else gave the program counts for
+    /// nobody but them. A program nobody gave a grant is its person.
     #[must_use]
-    pub fn with_program(mut self, program: &Grantee) -> Self {
-        let Grantee::Program { path, .. } = program else {
+    pub fn with_program(mut self, program: Option<&(Grantee, bool)>) -> Self {
+        let Some((program @ Grantee::Program { path, .. }, granted)) = program else {
             return self;
         };
         let given: Vec<&'a Grant> = self
@@ -68,12 +70,11 @@ impl<'a> Authority<'a> {
             .iter()
             .copied()
             .filter(|grant| {
-                matches!(&grant.grantee, Grantee::Program { path: named, .. } if named == path)
-                    && grant.granted_by.person_id().is_some()
+                grant.program_giver(path).is_some()
                     && self.person.grantees.contains(&grant.granted_by)
             })
             .collect();
-        if !given.is_empty() {
+        if *granted || !given.is_empty() {
             self.bounds.push(Party::new(vec![program.clone()], given));
         }
         self
@@ -362,7 +363,7 @@ mod tests {
             let acting = Acting::person(who);
             let mut authority = Authority::of_acting(&acting, &policy, std::slice::from_ref(grant));
             if let Some(image) = image {
-                authority = authority.with_program(&image);
+                authority = authority.with_program(Some(&(image, false)));
             }
             authority.decide(node, kind, &Context::at_secs(1)).answer
         };

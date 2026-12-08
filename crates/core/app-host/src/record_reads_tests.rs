@@ -235,21 +235,26 @@ impl Host {
     /// This device founds `record` of Notes in `workspace`, in the workspace's store, of the
     /// kind the app manifests here declare a read of, in a workspace that runs it.
     async fn write(&self, workspace: &str, record: &str) {
+        self.write_of((NOTES, NOTES_KIND), workspace, record).await;
+    }
+
+    /// [`Self::write`] for `record` of `app`, of its kind `kind`.
+    async fn write_of(&self, (app, kind): (&str, &str), workspace: &str, record: &str) {
         tilo_workspace_service::workspaces::fixtures::declare_record_kind_named(
             self.workspaces(),
-            NOTES,
-            NOTES_KIND,
+            app,
+            kind,
         );
-        tilo_workspace_service::workspaces::fixtures::runs_app(self.workspaces(), workspace, NOTES)
+        tilo_workspace_service::workspaces::fixtures::runs_app(self.workspaces(), workspace, app)
             .await
-            .expect("the workspace runs Notes, whose record it founds");
+            .expect("the workspace runs the app, whose record it founds");
         let text = if workspace == self.kitchen {
             "milk"
         } else {
             "seeds"
         };
         self.workspaces()
-            .author_record(workspace, (NOTES, NOTES_KIND, record), |document| {
+            .author_record(workspace, (app, kind, record), |document| {
                 use automerge::transaction::Transactable as _;
                 document
                     .put(automerge::ROOT, "text", text)
@@ -380,6 +385,142 @@ async fn an_agent_reads_the_workspace_records_its_grant_and_its_person_allow() {
         .await;
     assert!(not_read(&idle), "{idle:?}");
     h.server.shutdown().await;
+}
+
+/// A program its person gave a grant to holds no more than it: it reads the Notes record it was
+/// given, while a Chat record beside it answers it exactly as one nobody wrote does, for a read
+/// and for the decision search answers by. Its person, without it, still reads both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_reads_only_what_its_person_granted_it() {
+    const CHAT: &str = "tilo.chat";
+    let h = host().await;
+    h.write_of((CHAT, "tilo.chat.Message"), &h.kitchen, "lunch")
+        .await;
+    // A path its person's grant may name: a binary of the system, never a temporary one.
+    let (path, sha256) = ("/bin/sleep", [3; 32]);
+    h.grant(
+        &h.kitchen,
+        vec![Grant::new(
+            "program:tool",
+            Grantee::Program {
+                path: path.to_owned(),
+                sha256,
+            },
+            TreePath::workspace(&h.kitchen).app(NOTES),
+            KindSet::READ,
+            Answer::Allow,
+            Grantee::person(&h.person),
+        )],
+    )
+    .await;
+    let program = h
+        .person()
+        .from_program("tool")
+        .with_program_image(path, sha256);
+    let reads = h.workspaces().resource_reads();
+    let chat = |record: &str| ResourceAddress {
+        workspace: h.kitchen.clone(),
+        app: CHAT.to_owned(),
+        record: record.to_owned(),
+    };
+    let notes = h.read(&program, &h.kitchen, "").await;
+    assert!(document(&notes), "within its grant it reads: {notes:?}");
+    assert!(
+        reads
+            .may_read(&program, &notes_address(&h.kitchen))
+            .await
+            .is_ok()
+    );
+    let kept = reads.read(&program, &chat("lunch")).await;
+    let made_up = reads.read(&program, &chat("never")).await;
+    assert_eq!(
+        format!("{kept:?}"),
+        format!("{made_up:?}"),
+        "a record outside its grant answers as one nobody wrote"
+    );
+    assert!(!document(&kept), "{kept:?}");
+    assert!(
+        reads.may_read(&program, &chat("lunch")).await.is_err(),
+        "search finds nothing outside its grant"
+    );
+    let person = reads.read(&h.person(), &chat("lunch")).await;
+    assert!(document(&person), "its person reads it: {person:?}");
+    h.server.shutdown().await;
+}
+
+/// A program its person gave a grant in Kitchen is held to their grants in Garden too, as the
+/// daemon admits it: there, where they gave it nothing, a Notes record answers it as one nobody
+/// wrote, and search finds nothing of Garden for it. Its person, and a program they gave nothing,
+/// read Garden as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_granted_in_one_workspace_reads_nothing_in_another() {
+    let h = host().await;
+    let (path, sha256) = ("/bin/sleep", [3; 32]);
+    h.grant(
+        &h.kitchen,
+        vec![Grant::new(
+            "program:tool",
+            Grantee::Program {
+                path: path.to_owned(),
+                sha256,
+            },
+            TreePath::workspace(&h.kitchen).app(NOTES),
+            KindSet::READ,
+            Answer::Allow,
+            Grantee::person(&h.person),
+        )],
+    )
+    .await;
+    // The program as the daemon takes its connection: by its image, and whether its person gave
+    // that program a grant in any workspace this device holds.
+    let program = |path: &str| {
+        let granted = h.workspaces().grants_program(&h.person, path);
+        h.person()
+            .from_program("tool")
+            .with_program_image(path, sha256)
+            .granted_its_program(granted)
+    };
+    let (granted, ungranted) = (program(path), program("/bin/true"));
+    let reads = h.workspaces().resource_reads();
+    let garden_notes = |record: &str| ResourceAddress {
+        record: record.to_owned(),
+        ..notes_address(&h.garden)
+    };
+    let kitchen = h.read(&granted, &h.kitchen, "").await;
+    assert!(document(&kitchen), "within its grant it reads: {kitchen:?}");
+    let kept = reads.read(&granted, &garden_notes("")).await;
+    let made_up = reads.read(&granted, &garden_notes("never")).await;
+    assert_eq!(
+        format!("{kept:?}"),
+        format!("{made_up:?}"),
+        "a record of a workspace it was given nothing in answers as one nobody wrote"
+    );
+    assert!(!document(&kept), "{kept:?}");
+    assert!(
+        reads.may_read(&granted, &garden_notes("")).await.is_err(),
+        "search finds nothing of that workspace"
+    );
+    for (who, caller) in [
+        ("its person", h.person()),
+        ("a program nobody granted", ungranted),
+    ] {
+        let read = h.read(&caller, &h.garden, "").await;
+        assert!(document(&read), "{who} reads Garden: {read:?}");
+        assert!(
+            reads.may_read(&caller, &garden_notes("")).await.is_ok(),
+            "{who}"
+        );
+    }
+    h.server.shutdown().await;
+}
+
+/// The address of the Notes record `workspace` founds.
+fn notes_address(workspace: &str) -> ResourceAddress {
+    ResourceAddress {
+        workspace: workspace.to_owned(),
+        app: NOTES.to_owned(),
+        record: String::new(),
+    }
 }
 
 /// A record nobody wrote reads as none yet, and one the workspace holds reads whole.

@@ -2292,10 +2292,7 @@ impl Daemon {
         image: Option<&(String, [u8; 32])>,
     ) -> io::Result<tilo_api::session::Reached> {
         let caller = Caller::local_person(&self.actor).handed_by_seat(seat, program);
-        let caller = match image {
-            Some((path, sha256)) => caller.with_program_image(path.clone(), *sha256),
-            None => caller,
-        };
+        let caller = self.running(caller, image);
         let caller = caller.in_workspace(workspace);
         let provider =
             self.person()?
@@ -2307,6 +2304,18 @@ impl Daemon {
             caller: Some(caller),
             tasks,
         })
+    }
+
+    /// `caller` running `image`, the program's identity the kernel named as it took the
+    /// connection, held to the grants its person gave that program in any workspace this device
+    /// holds ([`Caller::granted_its_program`]).
+    fn running(&self, caller: Caller, image: Option<&(String, [u8; 32])>) -> Caller {
+        match image {
+            Some((path, sha256)) => caller
+                .with_program_image(path.clone(), *sha256)
+                .granted_its_program(self.workspaces.copies().grants_program(&self.actor, path)),
+            None => caller,
+        }
     }
 
     /// The tree a program of this device reaches in `workspace` (none: the person's own list),
@@ -2340,10 +2349,7 @@ impl Daemon {
             return self.tenant_tree_in(workspace);
         }
         let caller = Caller::local_person(&self.actor).from_program(program);
-        let caller = match image {
-            Some((path, sha256)) => caller.with_program_image(path.clone(), *sha256),
-            None => caller,
-        };
+        let caller = self.running(caller, image);
         let Some(workspace) = workspace else {
             let own = self.workspace.clone();
             return self

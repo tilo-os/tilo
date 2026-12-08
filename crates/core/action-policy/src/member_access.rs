@@ -45,6 +45,11 @@ pub struct MemberAccess {
     /// its own workspace's grants naming the app; never encoded.
     #[serde(skip)]
     pub app_reach: Option<Vec<Grant>>,
+    /// The image of the program the acting is, and whether its person gave that program a grant
+    /// in any workspace: it is held to what they gave it ([`Authority::with_program`]). Set only
+    /// in process by the host deciding it, from its caller; never encoded.
+    #[serde(skip)]
+    pub program: Option<(crate::Grantee, bool)>,
 }
 
 impl MemberAccess {
@@ -60,6 +65,7 @@ impl MemberAccess {
             confined_to: None,
             shortcut: None,
             app_reach: None,
+            program: None,
         }
     }
 
@@ -306,7 +312,8 @@ impl MemberAccess {
     /// The authority this access confers.
     #[must_use]
     pub fn authority(&self) -> Authority<'_> {
-        let mut authority = Authority::of_acting(&self.acting, &self.policy, &self.granted);
+        let mut authority = Authority::of_acting(&self.acting, &self.policy, &self.granted)
+            .with_program(self.program.as_ref());
         if let Some(rules) = &self.shortcut {
             authority = authority.within_shortcut(crate::Rule::bound_party(rules));
         }
@@ -354,13 +361,14 @@ impl MemberAccess {
 
     /// The role this access holds in its workspace, as its answers at the nodes that tell one
     /// describe it ([`crate::roles::telling_nodes`]): what an app's code reads as the role of
-    /// whoever acts, and decides its `require` by. The acting's own, whatever app it acts
-    /// through: an agent holds what its own grants and its person's give it.
+    /// whoever acts, and decides its `require` by. The acting's own, whatever app or program it
+    /// acts through: an agent holds what its own grants and its person's give it.
     #[must_use]
     pub fn role(&self, cx: &Context<'_>) -> crate::Role {
         let whole = Self {
             app_kinds: None,
             app_reach: None,
+            program: None,
             ..self.clone()
         };
         let authority = whole.authority();

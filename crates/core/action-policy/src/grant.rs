@@ -233,6 +233,17 @@ impl Grant {
     pub fn names_program(&self, path: &str, sha256: &[u8; 32]) -> bool {
         self.grantee.is_program(path, sha256)
     }
+
+    /// The person who gave this grant to the program at `path`, whatever image runs there, when a
+    /// person gave it one: a program its person gave a grant is held to their grants
+    /// ([`crate::Authority::with_program`]).
+    #[must_use]
+    pub fn program_giver(&self, path: &str) -> Option<&str> {
+        match &self.grantee {
+            Grantee::Program { path: named, .. } if named == path => self.granted_by.person_id(),
+            _ => None,
+        }
+    }
 }
 
 impl Grantee {

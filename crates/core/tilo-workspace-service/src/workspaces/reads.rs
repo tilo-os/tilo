@@ -380,6 +380,20 @@ impl Workspaces {
         self.inner.readings.workspaces()
     }
 
+    /// Whether `person` gave the program at `path` a grant in any workspace this service holds:
+    /// such a program is held to their grants in every workspace
+    /// ([`tilo_actions::remote::Caller::granted_its_program`]).
+    #[must_use]
+    pub fn grants_program(&self, person: &str, path: &str) -> bool {
+        let given = |grant: &tilo_action_policy::Grant| grant.program_giver(path) == Some(person);
+        let readings = &self.inner.readings;
+        let held = readings.workspaces().into_iter();
+        held.filter_map(|id| readings.held(&id)).any(|copy| {
+            let policy = copy.replica.read(|peer| peer.governance().member_policy());
+            policy.is_ok_and(|policy| policy.grants.iter().any(given))
+        })
+    }
+
     /// The device this service reads its workspaces as: the one it is certified as, whose one
     /// key signs what it writes, serves its links and decides its reads.
     pub(super) fn own_reader(&self) -> [u8; 32] {

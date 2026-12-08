@@ -144,6 +144,10 @@ pub struct Caller {
     // program is matched on, never a name the program says about itself. Set only by the daemon
     // that took the connection.
     program_image: Option<(String, [u8; 32])>,
+    // Whether the program's person gave a program at its path a grant in any workspace this
+    // device holds (`Self::granted_its_program`): it is held to their grants in every workspace.
+    // Set only by the daemon that took the connection.
+    program_granted: bool,
     // What the device that started this caller's program attests it ran, where the program keeps
     // a person's connection for them (`Self::attested`): set only by the daemon that started it,
     // and checked by the host on every call it makes.
@@ -276,6 +280,7 @@ impl Caller {
             shortcut_grant: None,
             program: None,
             program_image: None,
+            program_granted: false,
             launch: None,
             press: None,
         }
@@ -491,6 +496,25 @@ impl Caller {
         self.program_image
             .as_ref()
             .map(|(path, sha256)| (path.as_str(), *sha256))
+    }
+
+    /// The same caller, its program one whose person gave it a grant in some workspace this
+    /// device holds when `granted`: held to their grants in every workspace, and so reaching
+    /// nothing in one where they gave it none. Only the daemon that took the connection sets this.
+    #[must_use]
+    pub const fn granted_its_program(mut self, granted: bool) -> Self {
+        self.program_granted = granted;
+        self
+    }
+
+    /// This caller's program, by the image it runs, and whether its person gave it a grant
+    /// anywhere ([`Self::granted_its_program`]): what holds it to their grants
+    /// ([`tilo_action_policy::Authority::with_program`]).
+    #[must_use]
+    pub fn program_bound(&self) -> Option<(tilo_action_policy::Grantee, bool)> {
+        let (path, sha256) = self.program_image.clone()?;
+        let program = tilo_action_policy::Grantee::Program { path, sha256 };
+        Some((program, self.program_granted))
     }
 
     /// The seat whose shell handed this caller's program over ([`Self::handed_by_seat`]), where
@@ -1183,17 +1207,20 @@ impl Caller {
     }
 
     /// `access` as this caller holds it: with the grants made for its software
-    /// ([`Self::granted`]) and, for a Shortcut's run, within the rules its person saved with it
-    /// ([`Self::within_shortcut`]). What every gate deciding this caller by a member access
+    /// ([`Self::granted`]), for a Shortcut's run within the rules its person saved with it
+    /// ([`Self::within_shortcut`]), and for a program within its person's grants to it
+    /// ([`Self::program_bound`]). What every gate deciding this caller by a member access
     /// decides it with.
     #[must_use]
     pub fn held(
         &self,
         access: tilo_action_policy::MemberAccess,
     ) -> tilo_action_policy::MemberAccess {
-        access
+        let mut access = access
             .granted(self.granted())
-            .within_shortcut(self.shortcut_grant())
+            .within_shortcut(self.shortcut_grant());
+        access.program = self.program_bound();
+        access
     }
 
     /// This caller's access in the workspace `policy` is, as it acted ([`Self::held`]).
@@ -1509,6 +1536,7 @@ impl KeptCaller {
             shortcut_grant,
             program: self.program,
             program_image: None,
+            program_granted: false,
             // A kept call is no launch's: only the daemon that started a program attests it.
             launch: None,
             // A kept call runs again on its person's yes, never on a press spent before.
