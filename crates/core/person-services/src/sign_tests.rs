@@ -591,3 +591,50 @@ async fn what_signs_is_an_ssh_key_for_its_own_server_asked_by_a_turn() {
     );
     server.shutdown().await;
 }
+
+/// An allow the workspace's owner gives another person's agent does not stand for that agent:
+/// only a grant its own person gave it can, so this signature waits for Ada's yes.
+#[tokio::test]
+async fn a_standing_allow_from_someone_else_signs_nothing_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, service) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let as_ada = caller(&ada);
+    let hers = (&ada, &as_ada);
+    let person = hex::encode(ada.user_public_key);
+    let made_up = MadeUp::new();
+    let ssh_key = kept(
+        &service,
+        workspace_id,
+        hers,
+        ("ssh-key", SERVER, &made_up.pem),
+    )
+    .await;
+    let standing = tilo_action_policy::Grant::new(
+        "the owner lets scout reach outside",
+        tilo_action_policy::Grantee::agent("scout", &person),
+        tilo_action_policy::TreePath::workspace(&workspace),
+        tilo_action_types::KindSet::of(tilo_action_types::ActionKind::Outside),
+        tilo_action_policy::Answer::Allow,
+        tilo_action_policy::Grantee::person(hex::encode(owner.user_public_key)),
+    );
+    tilo_workspace_service::workspaces::fixtures::given(
+        workspaces,
+        &workspace,
+        &owner,
+        vec![standing],
+    )
+    .await;
+    let scout = on_turn(&ada, &workspace, "scout");
+    let turn = HostedTurn {
+        workspace: workspace_id,
+        caller: &scout,
+        policy: None,
+    };
+    let first = signing(&ssh_key, SERVER, COMMIT, "git");
+    let facts = asks(taken(workspaces, &turn, &first).await);
+    assert!(asked_by(&facts, "scout", "Scout"), "{facts:?}");
+}

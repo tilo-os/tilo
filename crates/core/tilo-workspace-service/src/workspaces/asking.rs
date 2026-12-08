@@ -475,8 +475,10 @@ impl Workspaces {
     }
 
     /// What a grant in `workspace`'s policy answers `agent` taking `node`, an action that
-    /// reaches outside: `None` where no grant decides it. One a grant denies is refused, never
-    /// put to its person.
+    /// reaches outside: `None` where no grant before it decides it. An agent is decided by
+    /// [`tilo_action_policy::WorkspacePolicy::party_of_agent`], the rule admission already
+    /// reads: only the grants its own person gave it count, and a deny the workspace keeps of
+    /// it wins over any allow on a narrower node.
     pub async fn granted_answer(
         &self,
         workspace: &str,
@@ -484,13 +486,19 @@ impl Workspaces {
         node: &TreePath,
     ) -> Option<Answer> {
         let policy = self.policy_of(workspace).await?;
-        let decision = decide(
-            policy.grants.iter(),
-            &[Grantee::Member(agent.clone())],
-            node,
-            ActionKind::Outside,
-            &Context::at(tilo_clock::unix_now_ms()),
-        );
+        let cx = Context::at(tilo_clock::unix_now_ms());
+        let decision = match agent {
+            tilo_member_types::MemberId::Agent { id, person } => policy
+                .party_of_agent(id, person.as_str())
+                .decide(node, ActionKind::Outside, &cx),
+            _ => decide(
+                policy.grants.iter(),
+                &[Grantee::Member(agent.clone())],
+                node,
+                ActionKind::Outside,
+                &cx,
+            ),
+        };
         decision.grant().is_some().then_some(decision.answer)
     }
 
