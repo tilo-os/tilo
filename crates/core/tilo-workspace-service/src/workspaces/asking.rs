@@ -493,4 +493,16 @@ impl Workspaces {
         );
         decision.grant().is_some().then_some(decision.answer)
     }
+
+    /// Whether a grant in `workspace`'s policy keeps `agent` from taking `node`: it is refused
+    /// then, never put to its person, whoever answers the card a person would otherwise be
+    /// shown.
+    pub async fn denies(
+        &self,
+        workspace: &str,
+        agent: &tilo_member_types::MemberId,
+        node: &TreePath,
+    ) -> bool {
+        self.granted_answer(workspace, agent, node).await == Some(Answer::Deny)
+    }
 }

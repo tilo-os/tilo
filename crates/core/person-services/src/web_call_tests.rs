@@ -29,7 +29,7 @@ use crate::hosted_use::HostedTurn;
 use crate::hosted_use::turn_use_tests::{
     approved, asked_by, asks, dispatched, fact, narrowed_elsewhere, narrowing, on_turn,
 };
-use crate::person_vault::vault_tests::{ask, files_holding};
+use crate::person_vault::vault_tests::{ask, asked, files_holding};
 use tilo_actions::remote::asked::AskedFacts;
 use tilo_workspace_service::workspaces::WorkspaceContent;
 
@@ -1013,4 +1013,189 @@ async fn a_call_sends_the_workspace_content_it_names() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].header("content-type"), Some("image/png"));
     assert_eq!(sent[0].body, picture);
+}
+
+/// A workspace's deny of an agent reaching outside refuses its web call with no card, on a
+/// turn and off it: its person's approve is never shown, and nothing is sent.
+#[tokio::test]
+async fn a_denied_agents_web_call_is_refused_with_no_card() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+    stage!(
+        dir,
+        workspaces,
+        workspace,
+        workspace_id,
+        service,
+        owner,
+        ada,
+        as_ada
+    );
+    let _ = &dir;
+    let hers = (&ada, &as_ada);
+    let paying = a_service(as_bearer, "http://127.0.0.1:9".into());
+    let item = reference(
+        ask(
+            &service,
+            workspace_id,
+            hers,
+            workspace_vault::ADD,
+            json!({"kind": "key", "belongsTo": [paying.url()], "secret": KEY}),
+        )
+        .await,
+    );
+    let person = hex::encode(ada.user_public_key);
+    let deny = Grant::new(
+        "the owner keeps scout from reaching outside",
+        Grantee::agent("scout", &person),
+        TreePath::workspace(&workspace),
+        KindSet::OUTSIDE,
+        Answer::Deny,
+        Grantee::person(hex::encode(owner.user_public_key)),
+    );
+    tilo_workspace_service::workspaces::fixtures::given(workspaces, &workspace, &owner, vec![deny])
+        .await;
+    let on_a_turn = on_turn(&ada, &workspace, "scout");
+    let off_a_turn = tilo_actions::remote::Caller::delegated_agent(
+        "scout",
+        ada.user_public_key,
+        ada.device_public_key,
+    )
+    .in_workspace(&workspace)
+    .on_roster(0, ada.user_public_key);
+    let balance = || {
+        call(
+            &format!("{}/v1/balance", paying.url()),
+            &item,
+            json!({"reason": "probe"}),
+        )
+    };
+    for (who, caller) in [("on a turn", on_a_turn), ("off a turn", off_a_turn)] {
+        let turn = HostedTurn {
+            workspace: workspace_id,
+            caller: &caller,
+            policy: None,
+        };
+        let first = balance();
+        let got = dispatched(workspaces, &turn, &first).await;
+        assert!(
+            matches!(got, Err(NotPermitted)),
+            "{who}: a denied agent's web call was put to its person: {got:?}"
+        );
+        let again = dispatched(
+            workspaces,
+            &turn,
+            &approved(&first, &workspace_id.to_string()),
+        )
+        .await;
+        assert!(
+            matches!(again, Err(NotPermitted)),
+            "{who}: an approval admitted a denied web call: {again:?}"
+        );
+    }
+    assert_eq!(
+        paying.drain_requests().len(),
+        0,
+        "a denied agent's web call was sent after approve"
+    );
+}
+
+/// A workspace's deny of an agent's use at the vault's web call refuses its web call with no
+/// card, even where its own person's Operator preset reaches outside: admission weighs the
+/// vault's store, and the use's own node is what the workspace denies.
+#[tokio::test]
+async fn a_deny_on_the_use_node_refuses_an_agents_web_call_with_no_card() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+    stage!(
+        dir,
+        workspaces,
+        workspace,
+        workspace_id,
+        service,
+        owner,
+        ada,
+        as_ada
+    );
+    let _ = &dir;
+    let hers = (&ada, &as_ada);
+    let paying = a_service(as_bearer, "http://127.0.0.1:9".into());
+    let item = reference(
+        ask(
+            &service,
+            workspace_id,
+            hers,
+            workspace_vault::ADD,
+            json!({"kind": "key", "belongsTo": [paying.url()], "secret": KEY}),
+        )
+        .await,
+    );
+    let person = hex::encode(ada.user_public_key);
+    let owner_grantee = Grantee::person(hex::encode(owner.user_public_key));
+    let allow_grant = Grant::new(
+        "owner lets ada answer for her own agent",
+        Grantee::person(person.clone()),
+        tilo_action_policy::roles::governance_action(
+            &workspace,
+            tilo_action_policy::roles::governance::GRANT,
+        ),
+        KindSet::OUTSIDE,
+        Answer::Allow,
+        owner_grantee.clone(),
+    );
+    let allow_outside = Grant::new(
+        "owner lets ada delegate outside effects",
+        Grantee::person(person.clone()),
+        TreePath::workspace(&workspace),
+        KindSet::OUTSIDE,
+        Answer::Allow,
+        owner_grantee,
+    );
+    tilo_workspace_service::workspaces::fixtures::given(
+        workspaces,
+        &workspace,
+        &owner,
+        vec![allow_grant, allow_outside],
+    )
+    .await;
+    let preset = tilo_action_policy::agent_answers::Preset::Operator.grants(
+        &workspace,
+        ("scout", &person),
+        &Grantee::person(person.clone()),
+    );
+    tilo_workspace_service::workspaces::fixtures::given(workspaces, &workspace, &ada, preset).await;
+    let deny = Grant::new(
+        "the owner keeps scout from the vault's web call",
+        Grantee::agent("scout", &person),
+        TreePath::workspace(&workspace)
+            .app(workspace_vault::PROVIDER)
+            .kind(workspace_vault::use_word(&workspace_vault::target(
+                workspace_vault::WEB_CALL,
+            ))),
+        KindSet::OUTSIDE,
+        Answer::Deny,
+        Grantee::person(hex::encode(owner.user_public_key)),
+    );
+    tilo_workspace_service::workspaces::fixtures::given(workspaces, &workspace, &owner, vec![deny])
+        .await;
+    let handed =
+        tilo_actions::remote::Caller::authenticated(ada.user_public_key, ada.device_public_key)
+            .in_workspace(&workspace)
+            .delegated_to("scout")
+            .in_agent_session("agent-session:test");
+    let balance = call(
+        &format!("{}/v1/balance", paying.url()),
+        &item,
+        json!({"reason": "probe"}),
+    );
+    let got = asked(&service, workspace_id, (&ada, &handed), &balance).await;
+    assert!(
+        matches!(got, Err(NotPermitted)),
+        "a denied use was put to its person: {got:?}"
+    );
+    assert_eq!(
+        paying.drain_requests().len(),
+        0,
+        "a denied use sent its key"
+    );
 }

@@ -1230,14 +1230,14 @@ impl crate::PersonServices {
             .sendable(self, &using.workspace, caller_app.as_deref(), &items)
             .map_err(ActionCallError::refused)?;
         drop(items);
-        let granted = wanted.takes_leave()
-            && self
-                .granted(
-                    &using.workspace,
-                    &using.agent,
-                    &vault_use_node(&using, &request.target, &item, &places),
-                )
-                .await;
+        let node = vault_use_node(&using, &request.target, &item, &places);
+        // A rule of the workspace's that denies a use refuses it before any card, even where
+        // the use takes no lasting leave: no card's answer admits what the workspace denies.
+        if !wanted.takes_leave() && self.denies(&using.workspace, &using.agent, &node).await {
+            return Err(NotPermitted);
+        }
+        let granted =
+            wanted.takes_leave() && self.granted(&using.workspace, &using.agent, &node).await;
         let allowed = if granted {
             Allowance::Always
         } else {
@@ -1308,6 +1308,22 @@ impl crate::PersonServices {
             .sendable(self, workspace, caller_app.as_deref(), &items)
             .map_err(ActionCallError::refused)?;
         drop(items);
+        // A rule of the workspace's that refuses this use refuses it before any card: its
+        // person's approve admits nothing the workspace denies.
+        if let Some(agent) = caller
+            .acting()
+            .member_id()
+            .filter(|member| member.is_agent())
+            && self
+                .denies(
+                    workspace,
+                    agent,
+                    &use_node(workspace, &request.target, &item, &places),
+                )
+                .await
+        {
+            return Err(NotPermitted);
+        }
         // The person is asked in the vault's own words, and the call goes once they answered
         // this one: no "Always" stands for a call whose request the agent writes anew.
         if request.approval().is_none() {
