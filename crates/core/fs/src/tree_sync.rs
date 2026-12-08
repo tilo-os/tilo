@@ -1289,18 +1289,22 @@ impl Sync {
     /// What a pass trades with the peer, unless the sync is paused: what the peer brought (all of
     /// it when `session_moved`) is merged, and what changed here goes out. A change waits for
     /// its write to go out, not for the rest of the pass ([`Self::say_sent`]).
+    /// [`Self::push`] then [`Self::say_sent`] with the records' heads `push` read, which are the
+    /// heads the folder's last word stands at: reading them again would walk every record twice
+    /// for one pass.
     #[tracing::instrument(level = "trace", name = "tree.exchange", skip_all)]
     async fn exchange(&mut self, session_moved: bool) {
         let paused = self.paused.load(Ordering::Relaxed);
+        let mut heads = None;
         if !paused {
             if session_moved || !self.unread.is_empty() {
                 self.pull_all().await;
             }
             self.ask_again();
             self.confirmations();
-            self.push().await;
+            heads = self.push().await;
         }
-        self.say_sent();
+        self.say_sent(heads);
         if !paused {
             self.confirm();
             self.peer.reask_content();
@@ -1825,19 +1829,19 @@ impl Sync {
     }
 
     /// Hand the peer what the namespace changed since it last did, once the batch the first of
-    /// those changes started is due: one write per record that changed.
+    /// those changes started is due: one write per record that changed. Answers the records'
+    /// heads it read, for the pass to say where the folder stands without reading them again;
+    /// `None` when it read none.
     #[tracing::instrument(level = "trace", name = "tree.push", skip_all)]
-    async fn push(&mut self) {
+    async fn push(&mut self) -> Option<BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>> {
         // A write of a folder's tree that takes seconds names itself, with what else holds
         // the process, for as long as it takes.
         let _doing = tilo_rt::stall::doing("a folder's tree going out");
         if !self.ready_to_push() {
-            return;
+            return None;
         }
         let (heads, listed, checked_root) = {
-            let Some(mut namespace) = self.namespace_now() else {
-                return;
-            };
+            let mut namespace = self.namespace_now()?;
             (
                 namespace.document_heads(),
                 namespace.listed_chunks(),
@@ -1856,7 +1860,7 @@ impl Sync {
         if dirty.is_empty() {
             self.dirty_since = None;
             self.unsent = 0;
-            return;
+            return Some(heads);
         }
         let mut since = *self.dirty_since.get_or_insert_with(Instant::now);
         if whole && let Some(due) = Instant::now().checked_sub(BATCH) {
@@ -1865,7 +1869,7 @@ impl Sync {
             self.dirty_since = Some(since);
         }
         if since.elapsed() < BATCH {
-            return;
+            return Some(heads);
         }
         // Every chunk the tree's own document lists, whether or not this namespace holds a
         // document of it: one listed but held nowhere here (its nodes were never journaled, or
@@ -1878,7 +1882,7 @@ impl Sync {
         if due.is_empty() {
             self.dirty_since = waiting.then_some(since);
             self.unsent = 0;
-            return;
+            return Some(heads);
         }
         // Reading the changes a chunk holds beyond what the peer has walks that chunk's
         // document, and a folder written into in bulk has many chunks to walk: it goes to the
@@ -1901,14 +1905,14 @@ impl Sync {
             Ok(writes) => writes,
             Err(error) => {
                 tracing::warn!(%error, "the workspace's tree cannot be read out");
-                return;
+                return Some(heads);
             }
         };
         // The records go out once the bytes they name and the frames that hold them are on the
         // disk: the workspace never names what a power loss here takes back.
         if let Err(error) = durable(self.content.as_ref(), &self.kept, &writes).await {
             tracing::warn!(%error, "the workspace's tree is not on the disk; it goes out once it is");
-            return;
+            return Some(heads);
         }
         let chunks = writes.len();
         waiting |= chunks < planned;
@@ -1951,6 +1955,7 @@ impl Sync {
             sending = ?sending.elapsed(),
             "a pass of the tree's sync sent what changed"
         );
+        Some(heads)
     }
 
     /// The chunks of `dirty` that can go out now, with the heads each was last handed to the
@@ -2105,13 +2110,16 @@ impl Sync {
 
     /// Say whether every record of the tree was handed to the peer as this pass leaves it, and
     /// count the pass as one whose push ended: what a change waits for
-    /// ([`TreeSync::wait_sent`]). A namespace the mount holds right now is not read: nothing
-    /// counts as sent, since a change made meanwhile may not have gone, and the next pass comes
-    /// at once to look again. A batch still gathering is not sent, which needs no record read.
-    fn say_sent(&self) {
+    /// ([`TreeSync::wait_sent`]). `heads` are the records' heads the pass's [`Self::push`] read,
+    /// if it read them; a namespace the mount holds right now is not read: nothing counts as
+    /// sent, since a change made meanwhile may not have gone, and the next pass comes at once to
+    /// look again. A batch still gathering is not sent, which needs no record read.
+    fn say_sent(&self, heads: Option<BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>>) {
         let gathering = self.dirty_since.is_some();
         let records = if gathering {
             None
+        } else if heads.is_some() {
+            heads
         } else {
             self.namespace_now()
                 .map(|mut namespace| namespace.document_heads())
