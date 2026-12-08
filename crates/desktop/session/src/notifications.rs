@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use settings_store::notification_policy::{EffectiveNotificationPolicy, NotificationPolicy};
 use settings_store::system_sounds::{QuietState, SystemSoundEvent};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
+use tilo_app_id::apps;
 use tilo_lock::MutexRecover as _;
 use tilo_notifications_service::centre;
 use tilo_notifications_service::centre::{DesktopNotifications, NotificationOutcome};
@@ -239,6 +240,13 @@ pub(crate) fn shown(
         notification.app_name.as_deref(),
     );
     notification.app_id = app_id;
+    // The workspace the sending app runs in, as the session knows it: a notice is that app's
+    // there, and never the same app's id in another workspace.
+    notification.source_workspace = sent
+        .caller
+        .as_ref()
+        .and_then(|caller| caller.workspace.as_deref())
+        .and_then(tilo_desktop_model::WorkspaceId::parse);
     // A person named by an attributed communications app leads the banner; the endpoint only picks
     // their colour and is never shown.
     notification.from = sent
@@ -1569,6 +1577,127 @@ impl Served {
         }
         Ok(())
     }
+
+    /// Refuse an app what is not its: a reply in, an action on, or the closing of a notification
+    /// it did not post — on screen or kept in the centre — and the person's own settings, holding
+    /// banners back, choosing the priority contacts, clearing the centre and closing the notice
+    /// they read. A notice is its poster's in the workspace it was posted in, so the same app in
+    /// another workspace is refused. `workspace` is the one the call was admitted in, empty when
+    /// none is known. The person, and anyone acting for them, is not refused here: what it
+    /// reaches is decided by its own grants.
+    fn refuse_an_app(
+        &self,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+        app: Option<&str>,
+        workspace: &str,
+    ) -> Result<(), ApiError> {
+        let Some(app) = app else {
+            return Ok(());
+        };
+        let wanted = tilo_desktop_model::WorkspaceId::parse(workspace);
+        let id = match resource {
+            RESOURCE => {
+                match decode::<CentreAction>(&self.resources(), resource, action, arguments)? {
+                    CentreAction::Reply { notification, .. }
+                    | CentreAction::Act { notification, .. }
+                    | CentreAction::OpenNotice { notification }
+                    | CentreAction::HandToAgent { notification } => Some(notice(notification)?),
+                    CentreAction::Dismiss {
+                        notification,
+                        group,
+                    } => {
+                        if let Some(id) = notification {
+                            Some(notice(id)?)
+                        } else {
+                            if let Some(group) = group
+                                && !grouped_by(&group, app, workspace)
+                            {
+                                return Err(refused(t("notification-none-in-group")));
+                            }
+                            None
+                        }
+                    }
+                    CentreAction::SetQuiet { .. } => {
+                        return Err(refused(t("notification-only-person-holds-back")));
+                    }
+                    CentreAction::SetPriorityContacts { .. } => {
+                        if app != apps::CONTACTS {
+                            return Err(refused(t("notification-only-person-or-contacts")));
+                        }
+                        None
+                    }
+                    CentreAction::Clear => {
+                        return Err(refused(t("notification-only-person-clears")));
+                    }
+                    CentreAction::UndoClear => {
+                        return Err(refused(t("notification-only-person-undoes-clear")));
+                    }
+                    CentreAction::CloseReading => {
+                        return Err(refused(t("notification-only-person-closes-reading")));
+                    }
+                    CentreAction::Notify { .. } => {
+                        return Err(refused(t("notification-only-person-posts")));
+                    }
+                }
+            }
+            BANNERS => {
+                let (BannerAction::Reply { banner, .. }
+                | BannerAction::Act { banner, .. }
+                | BannerAction::Dismiss { banner }
+                | BannerAction::Snooze { banner }
+                | BannerAction::OpenBanner { banner }
+                | BannerAction::Read { banner }
+                | BannerAction::AnswerCall { banner }
+                | BannerAction::DeclineCall { banner }) =
+                    decode::<BannerAction>(&self.resources(), resource, action, arguments)?
+                else {
+                    // Focusing the newest banner is the person's own screen: it names no notice
+                    // an app could reach.
+                    return Ok(());
+                };
+                let live = self.notifications.borrow().live_banner(banner.as_deref());
+                if live.is_none_or(|live| {
+                    live.app_id.as_deref() != Some(app) || live.source_workspace != wanted
+                }) {
+                    return Err(no_such_banner(banner.as_deref()));
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        let Some(id) = id else { return Ok(()) };
+        let owned = {
+            let notifications = self.notifications.borrow();
+            posted_by(&notifications, id).is_some_and(|(posted, at)| posted == app && at == wanted)
+        };
+        owned.then_some(()).ok_or_else(|| no_such_notice(id))
+    }
+}
+
+/// The app that posted the notification `id`, and the workspace it runs in: read from the
+/// banners and the centre alike, so a row answers for its app wherever it stands. `None` when no
+/// notice has that id, or the session posted it itself.
+fn posted_by(
+    notifications: &SessionNotifications,
+    id: u32,
+) -> Option<(String, Option<tilo_desktop_model::WorkspaceId>)> {
+    let log = notifications.desktop.log();
+    log.active()
+        .iter()
+        .chain(log.history().iter())
+        .find(|notification| notification.id == id)
+        .and_then(|notification| {
+            Some((notification.app_id.clone()?, notification.source_workspace))
+        })
+}
+
+/// Whether `group` names rows of the app `app` in `workspace`, the one the call was admitted in:
+/// its own id and that workspace, and the caption it grouped them under when it sent one.
+fn grouped_by(group: &str, app: &str, workspace: &str) -> bool {
+    let mut parts = group.split('\u{1f}');
+    parts.next() == Some(app) && parts.next() == Some(workspace)
 }
 
 /// The banner `named` names, or the newest when it names none.
@@ -1576,12 +1705,9 @@ fn live_banner(
     notifications: &SessionNotifications,
     named: Option<&str>,
 ) -> Result<Notification, ApiError> {
-    notifications.live_banner(named).ok_or_else(|| {
-        refused(match named {
-            Some(named) => format!("notification {named} is no longer on screen"),
-            None => "no notification is on screen".to_owned(),
-        })
-    })
+    notifications
+        .live_banner(named)
+        .ok_or_else(|| no_such_banner(named))
 }
 
 /// The id of the banner `named` names, or the newest when it names none.
@@ -1600,7 +1726,27 @@ fn choice_key(banner: &Notification, choice: &str) -> Option<String> {
 
 /// The notification a caller's id names: the rows publish the centre's ids, which always fit.
 fn notice(id: u64) -> Result<u32, ApiError> {
-    u32::try_from(id).map_err(|_| refused(format!("no notification is {id}")))
+    u32::try_from(id).map_err(|_| no_such_notice(id))
+}
+
+/// Why the notice `id` is not there, as the caller reads it: a notice an app may not touch reads
+/// the same, so it cannot tell one it may not have from one that is not there.
+fn no_such_notice(id: impl std::fmt::Display) -> ApiError {
+    refused(t_args(
+        "notification-none-by-id",
+        &[("id", tilo_ui_base::i18n::ArgValue::from(id.to_string()))],
+    ))
+}
+
+/// Why there is no banner on screen, or none under the name `named`, as the caller reads it.
+fn no_such_banner(named: Option<&str>) -> ApiError {
+    refused(match named {
+        Some(named) => t_args(
+            "notification-not-on-screen",
+            &[("name", tilo_ui_base::i18n::ArgValue::from(named))],
+        ),
+        None => t("notification-none-on-screen"),
+    })
 }
 
 /// Why the banners would not do it, as the caller reads it.
@@ -1751,6 +1897,39 @@ impl Service for Served {
             }
         }
         Ok(Started::Done(ActionOutput::default()))
+    }
+
+    /// An app's call carries the app it came through, never the person's own word: it replies
+    /// in, acts on, opens, reads, answers, declines and closes only a notification it posted in
+    /// the workspace it posted it in, and it does not change the person's own settings. The
+    /// person's own call, and one from an agent, a bot or an automation acting for them, is not
+    /// narrowed here: their own grants decide what it reaches.
+    fn invoke_as(
+        &mut self,
+        invoker: &tilo_actions::ActionInvoker,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        let app = invoker.acting.app().map(tilo_member_types::AppId::as_str);
+        self.refuse_an_app(resource, action, arguments, app, "")?;
+        self.invoke(resource, action, arguments)
+    }
+
+    /// The app's call carries the workspace it was admitted in, which the call's own arguments
+    /// never say: what it posted is that app's there and no other workspace's. An empty app is
+    /// the person's own press on their surface.
+    fn invoke_for(
+        &mut self,
+        app: &str,
+        workspace: &str,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        let app = (!app.is_empty()).then_some(app);
+        self.refuse_an_app(resource, action, arguments, app, workspace)?;
+        self.invoke(resource, action, arguments)
     }
 
     fn poll(&mut self) -> bool {

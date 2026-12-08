@@ -733,9 +733,6 @@ impl ServedServices {
             context.and_then(|context| context.approval.clone()),
             context.is_some_and(|context| context.pressed),
         );
-        // The person's own call, made on their own account: it is theirs, decided as theirs. Any
-        // other caller is carried in as who it is — an agent, a bot, an automation, an app — so a
-        // service that answers only the person refuses them, and an approval answers the same way.
         // The person's own call, made on their own account, is theirs, decided as theirs. Any
         // other caller is carried in as who it is — an agent, a bot, an automation, an app — so a
         // service that answers only the person refuses them; an approval answers the same way.
@@ -1220,6 +1217,119 @@ mod tests {
             "the notice says what the dispatch did: {}",
             notice.body
         );
+    }
+
+    /// A service that records the acting of the last call it was asked in, so a test reads who a
+    /// call through the app wire was decided as.
+    #[derive(Default)]
+    struct Recording {
+        acting: Arc<std::sync::Mutex<Option<tilo_actions::Acting>>>,
+    }
+
+    impl tilo_service::Service for Recording {
+        fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+            vec![
+                tilo_actions::ResourceSpec::new("lamp", "test.lamp", "Lamp").with_action(
+                    tilo_actions::ActionSpec::immediate_encoded(
+                        "dim",
+                        "Dim",
+                        tilo_actions::ExecutionLocus::ClientLocal,
+                        tilo_actions::EncodedAction {
+                            type_id: "test.dim".into(),
+                            payload: Vec::new(),
+                        },
+                    ),
+                ),
+            ]
+        }
+
+        fn read(&self, resource: &str) -> Option<serde_json::Value> {
+            (resource == "lamp").then(|| serde_json::json!({}))
+        }
+
+        fn invoke(
+            &mut self,
+            _resource: &str,
+            _action: &str,
+            _arguments: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            *self
+                .acting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            Ok(tilo_service::Started::Done(
+                tilo_actions::ActionOutput::default(),
+            ))
+        }
+
+        fn invoke_as(
+            &mut self,
+            invoker: &tilo_actions::ActionInvoker,
+            _resource: &str,
+            _action: &str,
+            _arguments: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            *self
+                .acting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(invoker.acting.clone());
+            Ok(tilo_service::Started::Done(
+                tilo_actions::ActionOutput::default(),
+            ))
+        }
+
+        fn person_at_this_device(&self) -> Option<&str> {
+            Some("ada")
+        }
+    }
+
+    /// A call the shell's link relays that names no app is the caller the link attested: the
+    /// person's own press is theirs, and an agent acting through no app stays the agent, never
+    /// the person the session runs for.
+    #[test]
+    fn a_relayed_call_that_names_no_app_is_decided_as_the_caller_the_link_attested() {
+        use tilo_app_host::services::PublishedResources;
+        let decided = |opened_for: tilo_actions::remote::Caller| {
+            let mut services = tilo_service::Services::default();
+            let acting = Arc::new(std::sync::Mutex::new(None));
+            services.add(Box::new(Recording {
+                acting: Arc::clone(&acting),
+            }));
+            let link = crate::app_wire::Link::new(Arc::new(|| ()));
+            let caller = tilo_app_host::services::Caller {
+                app_id: String::new(),
+                workspace: "studio".to_owned(),
+                opened_for: Some(opened_for),
+            };
+            let mut answered =
+                PublishedResources::invoke(&*link, &caller, "lamp", "dim", br"{}".to_vec());
+            link.serve(&mut services);
+            assert!(
+                matches!(
+                    answered.try_recv(),
+                    Ok(runtime_collab::wire::Receipt::Done(_))
+                ),
+                "the call is answered"
+            );
+            acting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+                .expect("the service saw who asked")
+        };
+
+        let person = decided(tilo_actions::remote::Caller::authenticated(
+            [7; 32], [8; 32],
+        ));
+        assert!(person.is_person(), "the person's own press is theirs");
+        assert_eq!(person.app(), None, "and names no app");
+
+        let agent = decided(tilo_actions::remote::Caller::local_agent("helper", "ada"));
+        assert!(
+            agent.is_agent(),
+            "an agent acting through no app stays the agent"
+        );
+        assert_eq!(agent.app(), None, "and names no app");
     }
 
     /// A service publishing one resource with one action, whose label a test changes, that

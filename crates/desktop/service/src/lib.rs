@@ -169,21 +169,35 @@ pub trait Service {
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError>;
 
+    /// The person who sits at this device, as [`Self::own_person`] told the service: whom a call
+    /// made through an app is theirs under. `None` for a service that records none.
+    fn person_at_this_device(&self) -> Option<&str> {
+        None
+    }
+
     /// [`Self::invoke`] for the app `app` acting in `workspace`: a device action whose work
     /// happens in a workspace — a Windows program opening under its sandbox — acts there. The
-    /// default is the device's.
+    /// person at this device acts through the app, so its reach stands, and a service that
+    /// narrows an app reads the app from [`tilo_actions::Acting::app`]. An empty `app` is the
+    /// person acting on their own surface, as the shell's own presses are.
     ///
     /// # Errors
     /// The API's refusal.
     fn invoke_for(
         &mut self,
-        _app: &str,
+        app: &str,
         _workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
-        self.invoke(resource, action, arguments)
+        if app.is_empty() {
+            return self.invoke(resource, action, arguments);
+        }
+        let acting = tilo_actions::Acting::person(self.person_at_this_device().unwrap_or_default())
+            .in_app(app);
+        let invoker = tilo_actions::ActionInvoker::admitted(&acting);
+        self.invoke_as(&invoker, resource, action, arguments)
     }
 
     /// [`Self::invoke`] as `invoker` (an agent, a script), which what the change makes is

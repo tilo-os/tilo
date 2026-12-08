@@ -8,15 +8,19 @@ use tilo_process_services::time::Instant;
 use super::model::{Notification, NotificationSeverity};
 use super::words::{t, t_args};
 
-/// Identity of the group a retained notification belongs to. Only the launcher-attributed app id
-/// (and, for a notification mirrored from another device, the caption naming that device) is used:
-/// a sender-controlled name never decides grouping. The desktop's own notifications have no
-/// verified app and stay ungrouped.
+/// Identity of the group a retained notification belongs to. Only the launcher-attributed app id,
+/// the workspace it was posted in and, for a notification mirrored from another device, the caption
+/// naming that device are used: a sender-controlled name never decides grouping. The desktop's own
+/// notifications have no verified app and stay ungrouped.
 pub fn group_key(notification: &Notification) -> Option<String> {
     let app_id = notification.app_id.as_deref()?;
+    let workspace = notification
+        .source_workspace
+        .map(|at| at.to_string())
+        .unwrap_or_default();
     Some(match notification.app_name.as_deref() {
-        Some(caption) => format!("{app_id}\u{1f}{caption}"),
-        None => app_id.to_string(),
+        Some(caption) => format!("{app_id}\u{1f}{workspace}\u{1f}{caption}"),
+        None => format!("{app_id}\u{1f}{workspace}"),
     })
 }
 
@@ -188,7 +192,7 @@ mod tests {
                         grouped: false
                     },
                     HistoryRow::Group {
-                        key: "mail\u{1f}MAIL".into(),
+                        key: "mail\u{1f}\u{1f}MAIL".into(),
                         label: "MAIL".into(),
                         count: 2,
                         expanded: true,
@@ -217,7 +221,7 @@ mod tests {
         phase a_collapsed_group_keeps_only_its_header;
         {
             let history = vec![from_app("mail", "m1"), from_app("mail", "m2")];
-            let collapsed = BTreeSet::from(["mail\u{1f}MAIL".to_string()]);
+            let collapsed = BTreeSet::from(["mail\u{1f}\u{1f}MAIL".to_string()]);
             let rows = history_rows(&history, &collapsed);
             assert!(matches!(
                 rows.as_slice(),
@@ -235,6 +239,15 @@ mod tests {
             let mut remote = from_app("mail", "there");
             remote.app_name = Some("MAIL · From Phone".into());
             assert_ne!(group_key(&local), group_key(&remote));
+        }
+
+        phase an_app_groups_apart_in_each_workspace;
+        {
+            let mut home = from_app("mail", "here");
+            home.source_workspace = Some(tilo_desktop_model::WorkspaceId::from_u128(1));
+            let mut studio = from_app("mail", "here");
+            studio.source_workspace = Some(tilo_desktop_model::WorkspaceId::from_u128(2));
+            assert_ne!(group_key(&home), group_key(&studio));
         }
     }
 }

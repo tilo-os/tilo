@@ -1372,8 +1372,9 @@ async fn served_reply(
 
 /// The frame the device's services publish the action of `request` as, where they publish the
 /// record it names (its app, and the record's path), changed as an action of the app that
-/// invokes it ([`acting_app`]), never as the app it names: `None` where they do not, or publish it only to be read, and the
-/// dispatch answers instead.
+/// invokes it, or as the person (or agent) the link attested when it names no app, never as the
+/// app it names: `None` where they do not, or publish it only to be read, and the dispatch
+/// answers instead.
 async fn published_invoke_answer(
     services: &ShellServices,
     named: Option<&Caller>,
@@ -1391,9 +1392,13 @@ async fn published_invoke_answer(
         return Ok(None);
     }
     let workspace = workspace.unwrap_or_default();
+    // A press that names no app is the person's own on their shell, and an agent acting through
+    // no app stays the agent: the session reads both from the caller it was opened for.
     let invoker = ServiceCaller {
-        app_id: acting_app(named),
-        opened_for: opened_for(named, &workspace),
+        app_id: named.map_or_else(String::new, |named| acting_app(Some(named))),
+        opened_for: named
+            .filter(|named| named.acting().app().is_none() || named.is_foreign_device())
+            .map(|named| named.clone().in_workspace(&workspace)),
         workspace,
     };
     if !published_publishes(published, &invoker, record).await? {
@@ -1615,12 +1620,13 @@ fn vault_caller(
     Ok(caller.in_new_execution())
 }
 
-/// The app a call relayed on the shell's link is decided as, whatever app's published resource
-/// it reads or changes: the app the session names on the link (`named`), which the session that
-/// runs it attests, or no app for an agent acting through none. A call that names nobody is the
-/// shell's own, for its person: it is decided as the shell's package
-/// ([`crate::shell::SHELL_APP`]). So no caller borrows an app's standing by naming it, the shell
-/// included: the session names the app on the link for whatever it relays for one.
+/// The app a read relayed on the shell's link is decided as: the app the session names on the
+/// link (`named`), which the session that runs it attests, or no app for an agent acting through
+/// none. A read that names nobody is the shell's own, for its person, and reads as the shell's
+/// package ([`crate::shell::SHELL_APP`]). So no caller borrows an app's standing by naming it,
+/// the shell included: the session names the app on the link for whatever it relays for one.
+/// An invoke that names nobody is the person's own press, and is decided as them
+/// ([`published_invoke_answer`]).
 fn acting_app(named: Option<&Caller>) -> String {
     match named {
         Some(named) => named

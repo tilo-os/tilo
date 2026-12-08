@@ -1754,6 +1754,12 @@ impl Service for ResourceService {
         self.run(action, resource, arguments, invoker)
     }
 
+    /// Whose changes the packages' records are: the person sitting here, through whichever app
+    /// asked.
+    fn person_at_this_device(&self) -> Option<&str> {
+        Some(&self.person)
+    }
+
     /// The places a resource's `open` asked this service for since the last pass: the session
     /// places each through its layout, as its own `open` does.
     fn take_open(&mut self) -> Vec<(tilo_actions::ActionInvoker, tilo_service::Open)> {

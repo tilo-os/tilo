@@ -531,3 +531,89 @@ fn a_reading_lists_again_only_the_service_it_landed_on() {
         "a settle, which may change every service, lists each again"
     );
 }
+
+/// A service that records the acting of each call it is asked in, so a test reads who a call
+/// was decided as.
+#[derive(Default)]
+struct Watched {
+    actor: Mutex<Option<tilo_actions::Acting>>,
+    person: String,
+}
+
+impl Service for Watched {
+    fn resources(&self) -> Vec<ResourceSpec> {
+        vec![offer::<Lamp>(ResourceSpec::new(
+            "lamp",
+            "test.lamp",
+            "Lamp",
+        ))]
+    }
+
+    fn read(&self, _resource: &str) -> Option<Value> {
+        None
+    }
+
+    fn invoke(
+        &mut self,
+        _resource: &str,
+        _action: &str,
+        _arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        *self.actor.lock().expect("the actor") = None;
+        Ok(Started::Done(tilo_actions::ActionOutput::default()))
+    }
+
+    fn invoke_as(
+        &mut self,
+        invoker: &tilo_actions::ActionInvoker,
+        _resource: &str,
+        _action: &str,
+        _arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        *self.actor.lock().expect("the actor") = Some(invoker.acting.clone());
+        Ok(Started::Done(tilo_actions::ActionOutput::default()))
+    }
+
+    fn person_at_this_device(&self) -> Option<&str> {
+        Some(&self.person)
+    }
+}
+
+/// An app's call is the person at this device acting through it: the service sees the person,
+/// whose reach stands, and the app it came through, which a service that narrows reads. An app
+/// acting by itself would lose the person's reach, and an app the person would take for one.
+#[test]
+fn an_apps_call_is_the_person_acting_through_the_app() {
+    let mut watched = Watched {
+        person: "ada".to_owned(),
+        ..Watched::default()
+    };
+    watched
+        .invoke_for(
+            "so.tilo.mail",
+            "studio",
+            "lamp",
+            "set-on",
+            &arguments(json!({ "on": true })),
+        )
+        .expect("the lamp answers");
+    let acting = watched.actor.lock().expect("the actor").clone();
+    let acting = acting.expect("the call is decided as someone");
+    assert!(acting.is_person(), "the person acts through the app");
+    assert_eq!(acting.person_id(), Some("ada"), "the person sitting here");
+    assert_eq!(
+        acting.app().map(ToString::to_string).as_deref(),
+        Some("so.tilo.mail"),
+        "through the app that asked"
+    );
+
+    // An empty app is the person on their own surface, as the shell's own presses are: the
+    // service's own `invoke` answers it, and no app narrows what the person did there.
+    watched
+        .invoke_for("", "studio", "lamp", "set-on", &Map::new())
+        .expect("the lamp answers");
+    assert!(
+        watched.actor.lock().expect("the actor").is_none(),
+        "the person's own surface, not an app's"
+    );
+}

@@ -407,9 +407,9 @@ impl Service for Served {
         self.take(effect)
     }
 
-    /// An agent, a bot or an automation gives up or finishes a dictation as the keys do, and never
-    /// answers for the person: the microphone listens, and what it heard leaves, only on their own
-    /// answer.
+    /// An agent, a bot, an automation or an app gives up or finishes a dictation as the keys do,
+    /// and never answers for the person: the microphone listens, and what it heard leaves, only
+    /// on their own answer.
     fn invoke_as(
         &mut self,
         invoker: &tilo_actions::ActionInvoker,
@@ -425,20 +425,6 @@ impl Service for Served {
             return Err(ApiError::ConfirmationRequired);
         }
         self.take(effect)
-    }
-
-    /// An app asks of the microphone as an agent does: it listens, and what it heard leaves, only
-    /// on the person's own answer.
-    fn invoke_for(
-        &mut self,
-        app: &str,
-        _workspace: &str,
-        resource: &str,
-        action: &str,
-        arguments: &Map<String, Value>,
-    ) -> Result<Started, ApiError> {
-        let invoker = tilo_actions::ActionInvoker::admitted(&tilo_actions::Acting::by_app(app));
-        self.invoke_as(&invoker, resource, action, arguments)
     }
 }
 

@@ -2163,8 +2163,9 @@ impl PublishedResources for Still {
     }
 }
 
-/// What the device publishes for Settings alone, as its server settings are: read by Settings,
-/// and refused to every other app, naming the app it refused.
+/// What the device publishes for Settings alone, as its server settings are: read and changed by
+/// Settings and by the person's own press, which names no app (or names the caller the session
+/// opened it for), and refused to every other app, naming the app it refused.
 struct SettingsOnly;
 
 impl PublishedResources for SettingsOnly {
@@ -2174,11 +2175,16 @@ impl PublishedResources for SettingsOnly {
         _: &str,
     ) -> tokio::sync::oneshot::Receiver<Result<Reading, String>> {
         let (reply, answered) = tokio::sync::oneshot::channel();
-        let _ = reply.send(if caller.app_id == "so.tilo.settings" {
-            Ok((3, Some(br#"{"listening":true}"#.to_vec())))
-        } else {
-            Err(format!("{} does not read Settings' own", caller.app_id))
-        });
+        let _ = reply.send(
+            if caller.app_id == "so.tilo.settings"
+                || caller.app_id.is_empty()
+                || caller.opened_for.is_some()
+            {
+                Ok((3, Some(br#"{"listening":true}"#.to_vec())))
+            } else {
+                Err(format!("{} does not read Settings' own", caller.app_id))
+            },
+        );
         answered
     }
     fn watch(
@@ -2198,14 +2204,19 @@ impl PublishedResources for SettingsOnly {
         _: Vec<u8>,
     ) -> tokio::sync::oneshot::Receiver<Receipt> {
         let (reply, answered) = tokio::sync::oneshot::channel();
-        let _ = reply.send(if caller.app_id == "so.tilo.settings" {
-            Receipt::Accepted
-        } else {
-            Receipt::Refused {
-                code: "not_permitted".to_owned(),
-                message: format!("{} does not change Settings' own", caller.app_id),
-            }
-        });
+        let _ = reply.send(
+            if caller.app_id == "so.tilo.settings"
+                || caller.app_id.is_empty()
+                || caller.opened_for.is_some()
+            {
+                Receipt::Accepted
+            } else {
+                Receipt::Refused {
+                    code: "not_permitted".to_owned(),
+                    message: format!("{} does not change Settings' own", caller.app_id),
+                }
+            },
+        );
         answered
     }
 }
@@ -2231,8 +2242,8 @@ async fn own_shell(host: &Device) -> (runtime_collab::ShellClient, tilo_user_ide
 
 /// An action the session relays on the shell's link, of a resource the device publishes, is
 /// decided as the app it relays it for: an app invoking it on Settings' reading, or on any other
-/// app's, is refused as itself, while Settings changes it. The shell naming nobody is decided as
-/// the shell, whatever app it names.
+/// app's, is refused as itself, while Settings changes it. A press that names nobody is the
+/// person's own, and is decided as them, never as the shell's package.
 #[tokio::test(flavor = "current_thread")]
 async fn an_action_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
     use tilo_actions::remote::ActionProvider as _;
@@ -2297,16 +2308,19 @@ async fn an_action_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_nam
     let person =
         tilo_actions::remote::Caller::authenticated(own.user_public_key, own.device_public_key)
             .in_workspace(workspace.clone());
-    for named in ["so.tilo.settings", "so.tilo.vault"] {
-        let answer = dispatch
-            .invoke(&person, invoke(named))
-            .await
-            .expect("the dispatch answers");
-        assert!(
-            refused_as(&answer, crate::shell::SHELL_APP),
-            "the shell naming nobody and invoking an action of {named} is refused as the shell: {answer:?}"
-        );
-    }
+    // The person's own press names nobody: it is theirs, so Settings changes its own for them,
+    // and no app's standing was borrowed to do it.
+    let answer = dispatch
+        .invoke(&person, invoke("so.tilo.settings"))
+        .await
+        .expect("the dispatch answers");
+    assert!(
+        answer.as_ref().is_ok_and(|receipt| !matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Rejected { .. }
+        )),
+        "the person's own press changes Settings: {answer:?}"
+    );
 }
 
 /// A read the session relays on the shell's link is decided as the app it relays it for, as the

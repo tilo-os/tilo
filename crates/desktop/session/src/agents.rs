@@ -537,6 +537,12 @@ impl Service for Served {
         self.act(invoker, resource, action, arguments)
     }
 
+    /// Whose changes the workspace's list of agents is: the person sitting here, through
+    /// whichever app asked.
+    fn person_at_this_device(&self) -> Option<&str> {
+        Some(&self.person)
+    }
+
     /// What moved in the record, from this device or another: the reading is published again.
     fn poll(&mut self) -> bool {
         let Some(record) = self.record() else {

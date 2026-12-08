@@ -598,13 +598,25 @@ fn answer(
             return;
         }
     };
-    let done = match services.invoke_for(
-        &caller.app_id,
-        &caller.workspace,
-        resource,
-        action,
-        &arguments,
-    ) {
+    // A call that names no app is the person's own, relayed by the shell's link, or an agent
+    // acting through none: it is decided as the caller the link attested, never as the shell's
+    // own package. An empty app with no caller named is the person, which `invoke_for` decides.
+    let relayed = caller
+        .opened_for
+        .as_ref()
+        .filter(|_| caller.app_id.is_empty())
+        .map(|decided| tilo_actions::ActionInvoker::admitted(decided.acting()));
+    let done = match &relayed {
+        Some(invoker) => Some(services.invoke_as(invoker, None, resource, action, &arguments)),
+        None => services.invoke_for(
+            &caller.app_id,
+            &caller.workspace,
+            resource,
+            action,
+            &arguments,
+        ),
+    };
+    let done = match done {
         Some(Ok(Started::Done(output))) => Ok(output),
         Some(Ok(Started::Accepted)) => {
             let _ = reply.send(Receipt::Accepted);
