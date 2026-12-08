@@ -121,7 +121,62 @@ pub struct ContentStore {
     batched: std::sync::atomic::AtomicBool,
     read_bytes: std::sync::atomic::AtomicU64,
     files: Arc<FileArea>,
+    /// Content whose being held here changed, told until whoever counts what a tree holds takes
+    /// them ([`ContentStore::take_presence`]).
+    presence: Arc<Presence>,
     _scratch: Option<tempfile::TempDir>,
+}
+
+/// Content whose being held in the store changed, and whether it is held now: what keeps the
+/// bytes this computer holds of a tree counted as content arrives and is evicted, instead of
+/// walking the tree and asking the store for every file.
+#[derive(Debug)]
+pub struct Presence {
+    /// Each key that started or stopped being held, in order, to every reader: one store serves
+    /// every folder this device mounts, and each counts what it holds from its own read of them.
+    changed: tokio::sync::broadcast::Sender<(Hash, bool)>,
+}
+
+/// How many notes a reader may fall behind before it is told to count what it holds again. A
+/// folder's sync reads them every pass, so the ring holds a burst's worth, not a day's.
+const PRESENCE_EVENTS: usize = 65_536;
+
+impl Default for Presence {
+    fn default() -> Self {
+        Self {
+            changed: tokio::sync::broadcast::channel(PRESENCE_EVENTS).0,
+        }
+    }
+}
+
+impl Presence {
+    fn note(&self, hash: Hash, held: bool) {
+        // No reader is not an error: a store no folder has taken the word of yet keeps none.
+        let _ = self.changed.send((hash, held));
+    }
+
+    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<(Hash, bool)> {
+        self.changed.subscribe()
+    }
+}
+
+/// A key as the store's area names it, as content: [`Presence`] holds content by its hash.
+fn presence_hash(key: &[u8; 32]) -> Hash {
+    Hash::from(*key)
+}
+
+/// Tell `presence` of each key `files` starts or stops holding, and give up the hot cache's copy
+/// of one it no longer holds: what this store holds is the area's answer, and the bytes a folder
+/// counts must be the same answer `holds` gives.
+fn watch_presence(files: &FileArea, presence: &Arc<Presence>, cache: &Cache<Hash, Bytes>) {
+    let (presence, cache) = (Arc::clone(presence), cache.clone());
+    files.set_presence(Arc::new(move |key: &[u8; 32], held: bool| {
+        let hash = presence_hash(key);
+        if !held {
+            cache.invalidate(&hash);
+        }
+        presence.note(hash, held);
+    }));
 }
 
 /// Heap the hot cache in front of inline blobs may hold, counting each entry's bookkeeping. For what
@@ -265,8 +320,11 @@ impl ContentStore {
             Ok(Arc::new(FileArea::open(&files_dir, budget)?))
         })
         .await??;
+        let presence = Arc::new(Presence::default());
+        let cache = blob_cache();
+        watch_presence(&files, &presence, &cache);
         Ok(Self {
-            cache: blob_cache(),
+            cache,
             mutation: tokio::sync::Mutex::new(()),
             deferred: std::sync::Mutex::new((0, false)),
             write_syncs: std::sync::atomic::AtomicU64::new(0),
@@ -274,6 +332,7 @@ impl ContentStore {
             batched: std::sync::atomic::AtomicBool::new(false),
             read_bytes: std::sync::atomic::AtomicU64::new(0),
             files,
+            presence,
             _scratch: None,
         })
     }
@@ -316,8 +375,11 @@ impl ContentStore {
     }
 
     fn memory_with_files(files: Arc<FileArea>, scratch: Option<tempfile::TempDir>) -> Self {
+        let presence = Arc::new(Presence::default());
+        let cache = blob_cache();
+        watch_presence(&files, &presence, &cache);
         Self {
-            cache: blob_cache(),
+            cache,
             mutation: tokio::sync::Mutex::new(()),
             deferred: std::sync::Mutex::new((0, false)),
             write_syncs: std::sync::atomic::AtomicU64::new(0),
@@ -325,6 +387,7 @@ impl ContentStore {
             batched: std::sync::atomic::AtomicBool::new(false),
             read_bytes: std::sync::atomic::AtomicU64::new(0),
             files,
+            presence,
             _scratch: scratch,
         }
     }
@@ -918,6 +981,17 @@ impl ContentStore {
         self.cache.contains_key(&hash) || area_holds(&self.files, hash.as_bytes())
     }
 
+    /// Told of each key that starts or stops being held here, with whether the store holds it
+    /// now: what keeps the bytes this computer holds of a tree's files counted as content
+    /// arrives and is evicted, rather than walking the tree and asking for each file. Everything
+    /// the area installs or drops reports here, so a content's arrival after the file naming it
+    /// is not a change the tree has to be walked to find. A reader that read every note in time
+    /// reads each once; one that fell behind [`PRESENCE_EVENTS`] notes is told how many it
+    /// missed and counts what it holds again.
+    pub fn subscribe_presence(&self) -> tokio::sync::broadcast::Receiver<(Hash, bool)> {
+        self.presence.subscribe()
+    }
+
     /// The status of blob `hash` in the one store: inline bytes and a whole blob's complete file
     /// are complete, a chunk resident in a file-backed entry is complete at its chunk length.
     ///
@@ -1201,6 +1275,32 @@ impl ContentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Content the store takes or drops is the word every folder counts its bytes by: each key
+    /// is reported as held while the store holds it, and gone once it is evicted.
+    #[tokio::test]
+    async fn content_taken_and_evicted_is_reported_to_each_reader() {
+        let store = ContentStore::memory();
+        let mut reader = store.subscribe_presence();
+        let mut other = store.subscribe_presence();
+        let data = Bytes::from_static(b"counted here");
+        let hash = store.ingest(data).await.unwrap();
+        for presence in [&mut reader, &mut other] {
+            assert_eq!(
+                presence.recv().await.unwrap(),
+                (hash, true),
+                "every reader is told the content is here"
+            );
+        }
+        assert!(store.holds(hash));
+        store.evict_blobs(&HashSet::from([hash])).await.unwrap();
+        assert!(!store.holds(hash), "an evicted content is not held");
+        let mut gone = false;
+        while let Ok(note) = reader.try_recv() {
+            gone |= note == (hash, false);
+        }
+        assert!(gone, "the reader is told the content is gone");
+    }
 
     #[tokio::test]
     async fn a_fetched_blob_already_kept_by_the_workspace_costs_one_write() {

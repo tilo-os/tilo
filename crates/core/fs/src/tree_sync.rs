@@ -38,7 +38,7 @@ use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::DocumentAnswer;
 
 use crate::kept_documents::KeptDocuments;
-use crate::namespace::{MountAuthor, Namespace, TreeFiles};
+use crate::namespace::{MountAuthor, Namespace};
 
 mod change;
 pub mod remote;
@@ -55,8 +55,6 @@ pub fn document_for(chunk: TreeChunk) -> String {
 
 /// How often the namespace is kept on disk while it changes, at most.
 const KEEP_EVERY: Duration = Duration::from_secs(2);
-/// How often the files and bytes the tree names are counted again while it changes, at most.
-const COUNT_EVERY: Duration = Duration::from_secs(1);
 /// How long a document of the tree that does not read here waits before it is asked of the
 /// workspace again, the first time: each time after waits twice as long, up to
 /// [`ASKED_AT_MOST_EVERY`].
@@ -65,9 +63,6 @@ const ASKED_AT_MOST_EVERY: Duration = Duration::from_secs(300);
 /// How long changes made here may wait for a document of the tree that does not read here before
 /// the folder says they wait, and why, rather than that they are going out.
 const STUCK_AFTER: Duration = Duration::from_secs(120);
-/// How often the bytes this computer holds of the files are counted again while some are not
-/// here yet: content arrives without the tree changing.
-const LOCAL_AGAIN: Duration = Duration::from_secs(5);
 /// How long the changes after a first unsent one wait to go out with it: a
 /// burst of writes becomes one write per record, and a single write waits no
 /// longer than a person notices.
@@ -601,6 +596,10 @@ impl TreeSync {
         // a runtime worker it would hold that worker — and the holder's clients, and the agents
         // it serves, wait for one — for as long as a repository's tree takes, so it goes to a
         // thread of the blocking pool instead.
+        let counted = content.clone();
+        // Taken before anything reads the tree: content that arrives while it opens is a note
+        // this task reads, never a change it has to walk the tree to find.
+        let presence = content.as_ref().map(|store| store.subscribe_presence());
         let (kept, namespace, records) = tokio::task::spawn_blocking(move || {
             let (kept, documents) = if let Some(kept) = kept_before {
                 let documents = kept.documents()?;
@@ -630,6 +629,14 @@ impl TreeSync {
                 None => Arc::new(Mutex::new(opened)),
             };
             kept.opened(&mut namespace.lock_recover(), read)?;
+            // Which content this computer holds is the content store's answer, taken once
+            // here: the files already counted are counted against it, and from now on the
+            // store's word of content arriving and going keeps them counted.
+            if let Some(store) = counted {
+                namespace
+                    .lock_recover()
+                    .hold_content(Arc::new(move |hash| store.holds(hash)));
+            }
             // Where each record stood at the workspace when this device last merged it. A
             // record file that does not read is no record: the pass reads the record whole
             // again, which is what every start did before it was kept.
@@ -656,7 +663,6 @@ impl TreeSync {
             read,
             writer,
             peer,
-            content,
             wakes,
             paused: Arc::clone(&paused),
             stopping: Arc::clone(&stopping),
@@ -695,15 +701,12 @@ impl TreeSync {
             dirty_since: None,
             unsent: 0,
             kept: Arc::clone(&kept),
+            store: content.clone(),
             ordered: BTreeSet::new(),
             ordered_for: BTreeSet::new(),
             pacing: Paced::new(KEEP_EVERY),
-            counting: Paced::new(COUNT_EVERY),
-            counted_heads: None,
-            counted_now: Arc::default(),
-            counting_now: Arc::default(),
+            presence,
             status: Arc::clone(&status),
-            local_counted: None,
         };
         sync.wake_on_failed_sync();
         let task = tokio::spawn(sync.run());
@@ -932,30 +935,6 @@ impl Paced {
         let wait = self.floor.max(took.saturating_mul(PACE));
         self.next = ended.checked_add(wait).unwrap_or(ended);
     }
-
-    /// [`Self::ran`] for a step whose duration is what it answered rather than two instants.
-    fn ran_for(&mut self, took: Duration) {
-        let wait = self.floor.max(took.saturating_mul(PACE));
-        let now = Instant::now();
-        self.next = now.checked_add(wait).unwrap_or(now);
-    }
-}
-
-/// What counting the tree answered: the heads it counted at, the files it found, the bytes this
-/// computer holds, and how long counting took.
-struct Counted {
-    heads: Vec<automerge::ChangeHash>,
-    files: usize,
-    bytes: u64,
-    local: u64,
-    took: Duration,
-}
-
-/// What a count beside the passes came to: what it answered, or that it failed and how long it
-/// took to fail.
-enum CountAttempt {
-    Counted(Counted),
-    Failed(Duration),
 }
 
 /// A document of the tree that does not read here: since when, and when it is asked again.
@@ -1087,7 +1066,6 @@ struct Sync {
     read: Arc<dyn Records>,
     writer: Box<dyn TreeWriter + Send>,
     peer: Arc<dyn TreePeer>,
-    content: Option<Arc<crate::ContentStore>>,
     wakes: tokio::sync::mpsc::UnboundedReceiver<Wake>,
     paused: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
@@ -1131,6 +1109,8 @@ struct Sync {
     unsent: usize,
     /// Where each document is kept on disk, with its changes since.
     kept: Arc<KeptDocuments>,
+    /// Where this workspace's file bytes are kept: what a record's write waits for on the disk.
+    store: Option<Arc<crate::ContentStore>>,
     /// A record stood somewhere new at the workspace since its place was last kept on disk.
     records_changed: bool,
     /// The documents whose wait for another to reach the workspace was said, once each.
@@ -1139,23 +1119,32 @@ struct Sync {
     ordered_for: BTreeSet<TreeChunk>,
     /// How often the tree may be kept, since it costs what the tree costs.
     pacing: Paced,
-    counting: Paced,
-    /// The heads the files and bytes in `status` were counted at.
-    counted_heads: Option<Vec<automerge::ChangeHash>>,
-    /// What a count going on beside the passes answered, for the next pass to publish.
-    counted_now: Arc<std::sync::Mutex<Option<CountAttempt>>>,
-    /// Whether a count is under way: one at a time.
-    counting_now: Arc<AtomicBool>,
+    /// Each key the content store started or stopped holding, until this task reads it: what
+    /// keeps the bytes this computer holds of the tree counted as content arrives and goes.
+    presence: Option<tokio::sync::broadcast::Receiver<(iroh_blobs::Hash, bool)>>,
     status: Arc<Shown>,
-    /// When the bytes this computer holds were last counted.
-    local_counted: Option<Instant>,
+}
+
+/// What ended a pass's wait. Each is the one thing the wait answered with, so a pass knows
+/// whether it trades, keeps the tree, takes the notes content left, or ends.
+enum Woke {
+    /// A wake the sync was handed, or `None` when the peer is gone and nothing more will come.
+    Wake(Option<Wake>),
+    /// The changes this task follows ended: nothing more will be read of them.
+    Ended,
+    /// Content arrived here or went: the bytes this computer holds of the tree changed.
+    Content,
+    /// The tree's keep is due.
+    Keep,
+    /// The wait ran out, or a wake's own notification came: another pass, with nothing said.
+    Waiting,
 }
 
 impl Sync {
     async fn run(mut self) {
-        let wake = Arc::clone(&self.wake);
         let mut changes = self.namespace.lock_recover().subscribe_changes();
         let mut keep = tokio::time::interval(KEEP_EVERY);
+        let mut presence = self.presence.take();
         let held = self.namespace.lock_recover().records();
         for chunk in held {
             self.open(chunk);
@@ -1168,57 +1157,20 @@ impl Sync {
         // for each read the tree's records and held the namespace the copy's requests wait on.
         let mut holders_alone = false;
         loop {
-            while let Ok(wake) = self.wakes.try_recv() {
-                // The holders' word changes only what the folder says of itself.
-                let holders = matches!(wake, Wake::Holders);
-                session_moved |= !holders;
-                holders_alone &= holders;
-                self.take(wake);
-            }
+            self.take_wakes(&mut session_moved, &mut holders_alone);
             if self.stopping.load(Ordering::Relaxed) {
                 // The holder is stopping: keep what this tree changed and end, rather than
                 // carrying on into a peer that is going.
                 break;
             }
-            // The tree writes as the person the workspace knows this device as, once it says.
-            if let Some(person) = self.peer.acting_as() {
-                self.namespace
-                    .lock_recover()
-                    .act_as(tilo_actions::MemberId::person(
-                        tilo_actions::PersonId::from_root(person),
-                    ));
-            }
-            // A kept history its workspace refused for naming another person, or for a founding
-            // it does not derive, is written again as the person it knows, once, and only from a
-            // tree that holds what the workspace does: one whose records the workspace holds do
-            // not read here yet holds none of the workspace's entries, and written again it
-            // would found an empty tree over them.
-            if self.repair
-                && reads_what_the_workspace_holds(&self.documents)
-                && self.repair_kept_tree()
-            {
-                self.repair = false;
-            }
-            // A reader asked for the tree as the workspace has it now: every record the tree
-            // lists is asked of the workspace again, which answers each that did not change in
-            // a word.
-            if self.refresh.swap(false, Ordering::Relaxed) {
-                session_moved = true;
-                holders_alone = false;
-                let listed = self
-                    .namespace_now()
-                    .map(|namespace| namespace.listed_chunks());
-                for chunk in listed.unwrap_or_default() {
-                    self.unread.insert(chunk);
-                }
-            }
+            self.settle(&mut session_moved, &mut holders_alone);
             if !holders_alone {
                 // Counted as it begins, and only a pass that trades: a change waits for one that
                 // began after it to push ([`TreeSync::wait_sent`]).
                 self.begun.fetch_add(1, Ordering::Relaxed);
                 self.exchange(session_moved).await;
             }
-            self.say_where_it_stands().await;
+            self.say_where_it_stands();
             // A change of this namespace's own goes out once its batch is due; the peer's news
             // reads what the records hold. A record the host refused waits its turn without the
             // task looking every moment. Changes whose batch is due but that wait for the
@@ -1228,62 +1180,166 @@ impl Sync {
             // this task with the record it changed.
             self.passes.fetch_add(1, Ordering::Release);
             self.pass_ended.notify_waiters();
-            let wait = self.dirty_since.map(|since| {
-                let held = self.held_until.map_or(Duration::ZERO, |until| {
-                    until.saturating_duration_since(Instant::now())
-                });
-                let batch = if self.whole.load(Ordering::Relaxed) {
-                    Duration::ZERO
-                } else {
-                    BATCH.saturating_sub(since.elapsed())
-                };
-                let floor = if batch.is_zero() {
-                    WAITING_LOOK
-                } else {
-                    Duration::from_millis(5)
-                };
-                batch.max(held).max(floor)
-            });
+            let wait = self.next_wait();
             session_moved = false;
-            let mut received: Option<Option<Wake>> = None;
-            let mut keep_due = false;
-            let mut wipe = false;
             // While a batch of this namespace's changes gathers, a further change joins it: the
             // pass that sends the batch comes when it is due. A pass for each change in between
             // would read every record's heads for nothing, holding the namespace a mount's
             // requests wait on, and a copy into the folder makes a change with every file.
             let gathering = self.dirty_since.is_some();
-            tokio::select! {
-                wake = self.wakes.recv() => received = Some(wake),
-                moved = changes.changed(), if !gathering => if moved.is_err() { wipe = true },
-                _ = keep.tick() => keep_due = true,
-                () = wake.notified() => {}
-                () = tokio::time::sleep(wait.unwrap_or(Duration::from_secs(86_400))) => {}
-            }
-            if keep_due && self.pacing.due(Instant::now()) {
-                let started = Instant::now();
-                self.keep().await;
-                self.keep_records();
-                self.pacing.ran(started, Instant::now());
-            }
-            if wipe {
+            let ended = self
+                .wait_to_be_woken(&mut changes, &mut keep, &mut presence, wait, gathering)
+                .await;
+            if self
+                .take_what_woke_it(ended, &mut session_moved, &mut holders_alone)
+                .await
+            {
                 break;
-            }
-            holders_alone = matches!(received, Some(Some(Wake::Holders))) && !keep_due;
-            match received {
-                Some(Some(wake)) => {
-                    session_moved = !matches!(wake, Wake::Holders);
-                    self.take(wake);
-                }
-                // The peer is gone: nothing more will come.
-                Some(None) => break,
-                None => {}
             }
         }
         // What changed here is on disk before this task ends: the holder is going, and the
         // module that made it goes with the process.
         self.keep().await;
         self.keep_records();
+    }
+
+    /// The wakes this task was handed since its last pass, in the order they came: each one
+    /// applied, so what they say of the pass holds whether it trades or only says where the
+    /// folder stands.
+    fn take_wakes(&mut self, session_moved: &mut bool, holders_alone: &mut bool) {
+        while let Ok(wake) = self.wakes.try_recv() {
+            // The holders' word changes only what the folder says of itself.
+            let holders = matches!(wake, Wake::Holders);
+            *session_moved |= !holders;
+            *holders_alone &= holders;
+            self.take(wake);
+        }
+    }
+
+    /// What the tree settles before it trades: write as the person the workspace knows this
+    /// device as, once it says, write a kept history its workspace refused again once, and ask
+    /// the workspace again for the records a reader asked for.
+    fn settle(&mut self, session_moved: &mut bool, holders_alone: &mut bool) {
+        // The tree writes as the person the workspace knows this device as, once it says.
+        if let Some(person) = self.peer.acting_as() {
+            self.namespace
+                .lock_recover()
+                .act_as(tilo_actions::MemberId::person(
+                    tilo_actions::PersonId::from_root(person),
+                ));
+        }
+        // A kept history its workspace refused for naming another person, or for a founding
+        // it does not derive, is written again as the person it knows, once, and only from a
+        // tree that holds what the workspace does: one whose records the workspace holds do
+        // not read here yet holds none of the workspace's entries, and written again it
+        // would found an empty tree over them.
+        if self.repair && reads_what_the_workspace_holds(&self.documents) && self.repair_kept_tree()
+        {
+            self.repair = false;
+        }
+        // A reader asked for the tree as the workspace has it now: every record the tree
+        // lists is asked of the workspace again, which answers each that did not change in
+        // a word.
+        if self.refresh.swap(false, Ordering::Relaxed) {
+            *session_moved = true;
+            *holders_alone = false;
+            let listed = self
+                .namespace_now()
+                .map(|namespace| namespace.listed_chunks());
+            for chunk in listed.unwrap_or_default() {
+                self.unread.insert(chunk);
+            }
+        }
+    }
+
+    /// How long this pass waits before the one after it: until what changed here is due to go
+    /// out, until a record's wait for the workspace is over, and never sooner than the batch.
+    fn next_wait(&self) -> Option<Duration> {
+        self.dirty_since.map(|since| {
+            let held = self.held_until.map_or(Duration::ZERO, |until| {
+                until.saturating_duration_since(Instant::now())
+            });
+            let batch = if self.whole.load(Ordering::Relaxed) {
+                Duration::ZERO
+            } else {
+                BATCH.saturating_sub(since.elapsed())
+            };
+            let floor = if batch.is_zero() {
+                WAITING_LOOK
+            } else {
+                Duration::from_millis(5)
+            };
+            batch.max(held).max(floor)
+        })
+    }
+
+    /// The wait between passes, and what ended it: a wake the sync was handed, a change to the
+    /// tree, content that arrived or went, the keep's tick, or the wait running out. While a
+    /// batch of this namespace's changes gathers, a change joins it rather than waking a pass:
+    /// the pass that sends the batch comes when it is due, and a pass for each change in between
+    /// would read every record's heads for nothing.
+    async fn wait_to_be_woken(
+        &mut self,
+        changes: &mut tokio::sync::watch::Receiver<()>,
+        keep: &mut tokio::time::Interval,
+        presence: &mut Option<tokio::sync::broadcast::Receiver<(iroh_blobs::Hash, bool)>>,
+        wait: Option<Duration>,
+        gathering: bool,
+    ) -> Woke {
+        let wake = Arc::clone(&self.wake);
+        tokio::select! {
+            wake = self.wakes.recv() => Woke::Wake(wake),
+            moved = changes.changed(), if !gathering => {
+                if moved.is_err() { Woke::Ended } else { Woke::Waiting }
+            }
+            // Content arrived here or went: the bytes this computer holds change with every
+            // file naming it, which the folder says without reading a record.
+            () = async {
+                match presence.as_mut() {
+                    Some(presence) => {
+                        let _ = presence.recv().await;
+                    }
+                    None => std::future::pending().await,
+                }
+            } => Woke::Content,
+            _ = keep.tick() => Woke::Keep,
+            () = wake.notified() => Woke::Waiting,
+            () = tokio::time::sleep(wait.unwrap_or(Duration::from_secs(86_400))) => Woke::Waiting,
+        }
+    }
+
+    /// What a pass does with what woke it: the tree is kept when its keep is due, the notes
+    /// content left are taken so the folder says where it stands, and the wake is applied by
+    /// this pass. Answers whether the peer is gone. Nothing here reads a record.
+    async fn take_what_woke_it(
+        &mut self,
+        ended: Woke,
+        session_moved: &mut bool,
+        holders_alone: &mut bool,
+    ) -> bool {
+        let keep_due = matches!(ended, Woke::Keep);
+        if keep_due && self.pacing.due(Instant::now()) {
+            let started = Instant::now();
+            self.keep().await;
+            self.keep_records();
+            self.pacing.ran(started, Instant::now());
+        }
+        let content_moved = matches!(ended, Woke::Content);
+        if content_moved {
+            self.take_presence();
+        }
+        *holders_alone =
+            (matches!(ended, Woke::Wake(Some(Wake::Holders))) || content_moved) && !keep_due;
+        match ended {
+            // The changes ended, or the peer is gone: nothing more will come.
+            Woke::Ended | Woke::Wake(None) => true,
+            Woke::Wake(Some(wake)) => {
+                *session_moved = !matches!(wake, Wake::Holders);
+                self.take(wake);
+                false
+            }
+            Woke::Content | Woke::Keep | Woke::Waiting => false,
+        }
     }
 
     /// What a pass trades with the peer, unless the sync is paused: what the peer brought (all of
@@ -1433,7 +1489,7 @@ impl Sync {
     /// says so at once rather than with the next change.
     fn wake_on_failed_sync(&self) {
         let failures = std::iter::once(self.kept.sync_failed())
-            .chain(self.content.as_ref().map(|content| content.sync_failed()));
+            .chain(self.store.as_ref().map(|content| content.sync_failed()));
         for mut failed in failures {
             let wake = Arc::clone(&self.wake);
             tokio::spawn(async move {
@@ -1449,7 +1505,7 @@ impl Sync {
     fn unsaved(&self) -> bool {
         *self.kept.sync_failed().borrow()
             || self
-                .content
+                .store
                 .as_ref()
                 .is_some_and(|content| *content.sync_failed().borrow())
     }
@@ -1895,7 +1951,7 @@ impl Sync {
                 chunk,
                 sent,
                 kept: Arc::clone(&self.kept),
-                content: self.content.clone(),
+                content: self.store.clone(),
                 checked_root,
             })
             .collect();
@@ -1910,7 +1966,7 @@ impl Sync {
         };
         // The records go out once the bytes they name and the frames that hold them are on the
         // disk: the workspace never names what a power loss here takes back.
-        if let Err(error) = durable(self.content.as_ref(), &self.kept, &writes).await {
+        if let Err(error) = durable(self.store.as_ref(), &self.kept, &writes).await {
             tracing::warn!(%error, "the workspace's tree is not on the disk; it goes out once it is");
             return Some(heads);
         }
@@ -2146,27 +2202,47 @@ impl Sync {
         self.pass_ended.notify_waiters();
     }
 
-    #[tracing::instrument(level = "trace", name = "tree.stands", skip_all)]
-    async fn say_where_it_stands(&mut self) {
-        let counted = match self.take_counted() {
-            Some(counted) => Some(counted),
-            None => self.count_local_again().await,
+    /// Take what the content store said of content arriving and going: the bytes this computer
+    /// holds of the tree change by every file naming it, which the next pass says. A reader
+    /// that fell behind the store's notes counts what it holds again from the store itself.
+    /// Nothing else moves: content is no record's change, and no record is read for it.
+    fn take_presence(&mut self) {
+        let Some(presence) = &mut self.presence else {
+            return;
         };
-        // The namespace keeps its files counted as it changes; the bytes this computer holds
-        // are asked of the content store a file at a time: counted off the passes, so a write
-        // made while the count goes does not wait for it to end before it is said to have gone
-        // out. The heads say whether anything changed since the last count, and are read only
-        // when a count is due: reading them reads every record of the tree.
-        if self.counting.due(Instant::now())
-            && !self.counting_now.load(Ordering::Acquire)
-            && let Some((heads, files)) = self
-                .namespace_now()
-                .map(|mut namespace| (namespace.heads(), namespace.tree_files()))
-            && self.counted_heads.as_ref() != Some(&heads)
-            && !self.counting_now.swap(true, Ordering::AcqRel)
-        {
-            self.count_files(heads, files);
+        let mut notes = Vec::new();
+        let mut lagged = false;
+        loop {
+            match presence.try_recv() {
+                Ok(note) => notes.push(note),
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+                Err(
+                    tokio::sync::broadcast::error::TryRecvError::Empty
+                    | tokio::sync::broadcast::error::TryRecvError::Closed,
+                ) => break,
+            }
         }
+        if notes.is_empty() && !lagged {
+            return;
+        }
+        let mut namespace = self.namespace.lock_recover();
+        for (hash, held) in notes {
+            namespace.content_held(hash, held);
+        }
+        if lagged {
+            namespace.count_content_again();
+        }
+    }
+
+    #[tracing::instrument(level = "trace", name = "tree.stands", skip_all)]
+    fn say_where_it_stands(&self) {
+        // The namespace keeps its files and the bytes this computer holds of them counted as
+        // they change: a file made, a peer's change merged, content arrived or evicted. Reading
+        // them is O(1), so the folder can say where it stands on every pass.
+        let counted = self.namespace_now().map(|namespace| {
+            let files = namespace.tree_files();
+            (files.len(), files.bytes(), namespace.local_bytes())
+        });
         let durable = !self.documents.keys().any(|chunk| self.peer.holding(*chunk))
             && self.peer.pending() == 0;
         let mut status = self.status.lock_recover();
@@ -2192,80 +2268,6 @@ impl Sync {
         status.state = status.folder_state();
         drop(status);
         self.status.publish();
-    }
-
-    /// What counting the tree answered since the last pass, published now: the heads it counted
-    /// at, its files and their bytes, the bytes this computer holds, and how long it took. A
-    /// count that failed is not published, and waits like one that answered.
-    fn take_counted(&mut self) -> Option<(usize, u64, u64)> {
-        let attempt = self.counted_now.lock_recover().take()?;
-        let (took, counted) = match attempt {
-            CountAttempt::Counted(counted) => (counted.took, Some(counted)),
-            CountAttempt::Failed(took) => (took, None),
-        };
-        self.counting.ran_for(took);
-        let counted = counted?;
-        self.counted_heads = Some(counted.heads);
-        self.local_counted = Some(Instant::now());
-        Some((counted.files, counted.bytes, counted.local))
-    }
-
-    /// Count the bytes of `files`, the tree's at `heads`, this computer holds, beside the passes:
-    /// asking the content store of every file of a large tree is nobody's write to wait on. The
-    /// sync is woken once the count is in, so the next pass publishes it.
-    fn count_files(&self, heads: Vec<automerge::ChangeHash>, files: TreeFiles) {
-        let store = self.content.clone();
-        let counted = Arc::clone(&self.counted_now);
-        let counting = Arc::clone(&self.counting_now);
-        let wake = Arc::clone(&self.wake);
-        let (count, bytes) = (files.len(), files.bytes());
-        tokio::spawn(async move {
-            let started = Instant::now();
-            let attempt =
-                match tokio::task::spawn_blocking(move || local_bytes(store.as_deref(), &files))
-                    .await
-                {
-                    Ok(local) => CountAttempt::Counted(Counted {
-                        heads,
-                        files: count,
-                        bytes,
-                        local,
-                        took: started.elapsed(),
-                    }),
-                    Err(error) => {
-                        tracing::warn!(%error, "counting the workspace's files could not be done");
-                        CountAttempt::Failed(started.elapsed())
-                    }
-                };
-            *counted.lock_recover() = Some(attempt);
-            counting.store(false, Ordering::Release);
-            wake.notify_one();
-        });
-    }
-
-    /// The files, bytes and local bytes as last counted, with the local bytes counted again when
-    /// some of the files' content was not here at the last count and [`LOCAL_AGAIN`] went by.
-    #[tracing::instrument(level = "trace", name = "tree.count", skip_all)]
-    async fn count_local_again(&mut self) -> Option<(usize, u64, u64)> {
-        let (bytes, local) = {
-            let status = self.status.lock_recover();
-            (status.bytes, status.local_bytes)
-        };
-        if local >= bytes
-            || self
-                .local_counted
-                .is_some_and(|counted| counted.elapsed() < LOCAL_AGAIN)
-        {
-            return None;
-        }
-        let files = self.namespace_now()?.tree_files();
-        let (count, bytes) = (files.len(), files.bytes());
-        let store = self.content.clone();
-        let local = tokio::task::spawn_blocking(move || local_bytes(store.as_deref(), &files))
-            .await
-            .ok()?;
-        self.local_counted = Some(Instant::now());
-        Some((count, bytes, local))
     }
 
     /// Save the documents that changed on disk, each in a file of its own, so a restart reads
@@ -2388,15 +2390,6 @@ async fn in_turns<I: Send + 'static, T: Send + 'static>(
         );
     }
     Ok(done)
-}
-
-/// The bytes of `files` the content store holds: a text document the tree holds itself is here
-/// whenever the tree is.
-fn local_bytes(store: Option<&crate::ContentStore>, files: &TreeFiles) -> u64 {
-    files
-        .contents()
-        .filter(|(hash, _)| hash.is_none_or(|hash| store.is_some_and(|store| store.holds(hash))))
-        .fold(0_u64, |bytes, (_, size)| bytes.saturating_add(*size))
 }
 
 impl Drop for Sync {
@@ -4398,8 +4391,9 @@ mod tests {
             .unwrap();
         let files = namespace.tree_files();
         assert_eq!(
-            (files.len(), files.bytes(), local_bytes(None, &files)),
-            (1, 7, 7)
+            (files.len(), files.bytes(), namespace.local_bytes()),
+            (1, 7, 7),
+            "a text document the tree holds is held here with it"
         );
         assert_eq!(files.contents().collect::<Vec<_>>(), [&(None, 7)]);
     }

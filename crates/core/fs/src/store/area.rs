@@ -134,6 +134,10 @@ pub const WORKING_SET_ENTRIES: usize = 8;
 /// Names the entries an always-on device is known to hold, asked once per eviction pass.
 pub type HeldElsewhere = Arc<dyn Fn() -> HashSet<AreaKey> + Send + Sync>;
 
+/// Told of a key that started being held here or stopped, with whether it is held now: what
+/// counts the bytes this computer holds of a tree as content arrives and goes.
+pub type PresenceTold = Arc<dyn Fn(&AreaKey, bool) + Send + Sync>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Retention {
     /// A copy of content held elsewhere: evicted first, least recently used first, when the budget is
@@ -398,6 +402,8 @@ pub struct FileArea {
     read_bytes: AtomicU64,
     /// Which cached entries the budget gives up first; `None` is plain least-recently-used.
     held_elsewhere: std::sync::RwLock<Option<HeldElsewhere>>,
+    /// Told of each key that starts or stops being held here, once one is set.
+    presence: std::sync::RwLock<Option<PresenceTold>>,
     /// Whether data is synced and the index is on disk. An ephemeral area is gone with its process, so
     /// syncing it would only cost a disk flush per write.
     durable: bool,
@@ -759,6 +765,7 @@ impl FileArea {
             budget: AtomicU64::new(budget),
             read_bytes: AtomicU64::new(0),
             held_elsewhere: std::sync::RwLock::new(None),
+            presence: std::sync::RwLock::new(None),
             durable,
             sync_writes: AtomicBool::new(true),
             log: Mutex::new(log),
@@ -1550,6 +1557,19 @@ impl FileArea {
         *self.held_elsewhere.write_recover() = Some(held);
     }
 
+    /// Tell `told` of each key that starts being held here and each that stops, with whether
+    /// it is held now: the one place content is installed or dropped reports itself, so what
+    /// counts the bytes this computer holds follows it without walking or asking.
+    pub fn set_presence(&self, told: PresenceTold) {
+        *self.presence.write_recover() = Some(told);
+    }
+
+    fn note_presence(&self, key: &AreaKey, held: bool) {
+        if let Some(told) = self.presence.read_recover().as_ref() {
+            told(key, held);
+        }
+    }
+
     /// Resident bytes of cached entries, which the budget limits.
     fn cached_bytes(state: &State) -> u64 {
         state
@@ -1649,7 +1669,11 @@ impl FileArea {
                 .map(|(key, bytes)| (*key, Cow::Borrowed(bytes.as_ref())))
                 .collect(),
         );
-        self.commit_write(&write).map(drop)
+        self.commit_write(&write)?;
+        for (key, _) in &blobs {
+            self.note_presence(key, true);
+        }
+        Ok(())
     }
 
     /// The inline bytes of `key`.
@@ -1724,7 +1748,11 @@ impl FileArea {
 
     /// Removes `key`'s inline bytes. Returns whether it held any.
     pub fn remove_inline(&self, key: &AreaKey) -> io::Result<bool> {
-        self.commit_write(&Write::RemoveInline(*key))
+        let removed = self.commit_write(&Write::RemoveInline(*key))?;
+        if removed {
+            self.note_presence(key, false);
+        }
+        Ok(removed)
     }
 
     /// The persisted BAO outboard of whole blob `key`.
@@ -2064,7 +2092,7 @@ impl FileArea {
         if ranges.is_empty() {
             return Ok(());
         }
-        let snapshot = {
+        let (snapshot, complete) = {
             let mut guard = self.lock();
             let state = &mut *guard;
             let now = state.tick();
@@ -2077,6 +2105,7 @@ impl FileArea {
                 return Ok(());
             }
             let before = entry.resident.total();
+            let was_complete = before >= entry.size;
             for range in ranges {
                 entry
                     .resident
@@ -2085,6 +2114,7 @@ impl FileArea {
             entry.last_use = now;
             let added = entry.resident.total().saturating_sub(before);
             entry.unsynced = entry.unsynced.saturating_add(added);
+            let complete = !was_complete && entry.resident.total() >= entry.size;
             let due =
                 durable || entry.unsynced >= SYNC_BATCH || entry.resident.total() >= entry.size;
             let snapshot = due.then(|| {
@@ -2092,8 +2122,11 @@ impl FileArea {
                 entry.stored()
             });
             drop(guard);
-            snapshot
+            (snapshot, complete)
         };
+        if complete {
+            self.note_presence(key, true);
+        }
         match snapshot {
             Some(stored) => self.persist_synced(key, &stored),
             None => Ok(()),
@@ -2358,6 +2391,7 @@ impl FileArea {
             drop(guard);
             stored
         };
+        self.note_presence(key, true);
         // One commit for everything a version stores, as [`Self::install`] makes it, and where
         // its bytes are.
         let state = postcard::to_allocvec(&stored).map_err(db_error)?;
@@ -2642,6 +2676,7 @@ impl FileArea {
                 state.digests.insert(digest, *key);
             }
         }
+        self.note_presence(key, true);
         // One commit for everything a version stores: the entry's state, its chunk index, and the
         // manifest naming them, so a closed file costs one transaction rather than three.
         let stored = self
@@ -2796,6 +2831,7 @@ impl FileArea {
             drop(state);
             (size, packed)
         };
+        self.note_presence(key, false);
         // A sparse file of the entry's size: its blocks are freed, and the entry still loads after a
         // restart. A packed entry's bytes go from its pack, and the file is its own.
         let file = OpenOptions::new()
@@ -2815,9 +2851,10 @@ impl FileArea {
     }
 
     pub fn remove(&self, key: &AreaKey) -> io::Result<()> {
-        let packed = {
+        let (packed, existed) = {
             let mut state = self.lock();
             let entry = state.entries.remove(key);
+            let existed = entry.is_some();
             if let Some(digest) = entry.as_ref().and_then(|entry| entry.digest)
                 && state.digests.get(&digest) == Some(key)
             {
@@ -2825,8 +2862,14 @@ impl FileArea {
             }
             state.handles.remove(key);
             drop(state);
-            entry.and_then(|entry| Some((entry.packed?, entry.size)))
+            (
+                entry.and_then(|entry| Some((entry.packed?, entry.size))),
+                existed,
+            )
         };
+        if existed {
+            self.note_presence(key, false);
+        }
         let Some((at, size)) = packed else {
             let _ = std::fs::remove_file(self.path_of(key));
             return self.unpersist(key);

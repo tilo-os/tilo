@@ -1,5 +1,7 @@
 //! The files the tree holds where its root reaches them, each with its content and size, kept as
-//! the tree changes: what `tilo status` counts is read rather than walked.
+//! the tree changes: what `tilo status` counts is read rather than walked. The bytes this
+//! computer holds of them are kept the same way, against the content store's word of content
+//! arriving and going, so neither is walked on a clock.
 //!
 //! Every way a node can change what [`Namespace::file_for_node`] answers counts it again: a file
 //! made or written here counts what it wrote ([`Namespace::count_written`]), without reading the
@@ -8,7 +10,7 @@
 //! in a whole one, count every node once ([`Namespace::count_every_file`]); so does a change of
 //! which content a version was carried into, which every file's hash may name.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use automerge::ReadDoc as _;
@@ -18,6 +20,116 @@ use super::{Namespace, NodeId};
 
 /// A file's content (none for a text document the tree holds itself) and its size.
 pub type FileBytes = (Option<Hash>, u64);
+
+/// The bytes of the tree's files that this computer holds: the files whose content the content
+/// store holds, and the text documents the tree holds itself.
+///
+/// Counted as the tree and the content change, never walked: a file's bytes are added when a
+/// node names content that is held, and taken back when its node goes or names another content;
+/// content arriving or leaving is the content store's word, which changes the bytes of every
+/// file naming it. [`Namespace::local_bytes`] reads the total in O(1).
+#[derive(Clone, Default)]
+pub(super) struct LocalContent {
+    /// The bytes of the files naming each content.
+    by_content: HashMap<Hash, u64>,
+    /// The content the tree names that this computer holds. A content no file names is not
+    /// kept: a file naming it is counted against the store's answer, which is then current.
+    held: HashSet<Hash>,
+    /// The bytes of the files whose content is held, and of the text documents.
+    bytes: u64,
+    /// What says whether content is held, once the content store is known: the store's own
+    /// answer, so content that arrived before a file named it is counted when the file comes.
+    holds: Option<Arc<dyn Fn(Hash) -> bool + Send + Sync>>,
+}
+
+impl LocalContent {
+    fn holds(&self, hash: Hash) -> bool {
+        self.holds.as_ref().is_some_and(|holds| holds(hash))
+    }
+
+    /// File `id` named `before` and names `after` now.
+    fn file(&mut self, before: Option<FileBytes>, after: Option<FileBytes>) {
+        if let Some((hash, size)) = before {
+            self.take(hash, size);
+        }
+        if let Some((hash, size)) = after {
+            self.add(hash, size);
+        }
+    }
+
+    fn add(&mut self, hash: Option<Hash>, size: u64) {
+        let Some(hash) = hash else {
+            self.bytes = self.bytes.saturating_add(size);
+            return;
+        };
+        let total = self.by_content.entry(hash).or_insert(0);
+        *total = total.saturating_add(size);
+        if self.held.contains(&hash) || self.holds(hash) {
+            self.held.insert(hash);
+            self.bytes = self.bytes.saturating_add(size);
+        }
+    }
+
+    fn take(&mut self, hash: Option<Hash>, size: u64) {
+        let Some(hash) = hash else {
+            self.bytes = self.bytes.saturating_sub(size);
+            return;
+        };
+        let Some(total) = self.by_content.get_mut(&hash) else {
+            return;
+        };
+        *total = total.saturating_sub(size);
+        let gone = *total == 0;
+        if gone {
+            self.by_content.remove(&hash);
+        }
+        if self.held.contains(&hash) {
+            self.bytes = self.bytes.saturating_sub(size);
+            if gone {
+                self.held.remove(&hash);
+            }
+        }
+    }
+
+    /// Content `hash` started being held here, or stopped.
+    fn held_changed(&mut self, hash: Hash, held: bool) {
+        let Some(bytes) = self.by_content.get(&hash).copied() else {
+            return;
+        };
+        if held {
+            if self.held.insert(hash) {
+                self.bytes = self.bytes.saturating_add(bytes);
+            }
+        } else if self.held.remove(&hash) {
+            self.bytes = self.bytes.saturating_sub(bytes);
+        }
+    }
+
+    /// Count every file of `files` again against what this computer holds: what opening a tree,
+    /// or learning where its content is, costs, once.
+    fn recount(&mut self, files: &TreeFiles) {
+        self.by_content.clear();
+        self.held.clear();
+        self.bytes = 0;
+        for &(hash, size) in files.contents() {
+            match hash {
+                None => self.bytes = self.bytes.saturating_add(size),
+                Some(hash) => {
+                    let total = self.by_content.entry(hash).or_insert(0);
+                    *total = total.saturating_add(size);
+                }
+            }
+        }
+        let named: Vec<Hash> = self.by_content.keys().copied().collect();
+        for hash in named {
+            if self.holds(hash) {
+                self.held.insert(hash);
+                let bytes = self.by_content.get(&hash).copied().unwrap_or(0);
+                self.bytes = self.bytes.saturating_add(bytes);
+            }
+        }
+    }
+}
 
 /// The files the tree holds where its root reaches them. Cloning it is O(1): a reader holds what
 /// it read while the tree goes on changing.
@@ -54,6 +166,15 @@ impl TreeFiles {
         self.by_node.contains_key(id)
     }
 
+    /// File `id` names `file` now; answers what it named before.
+    fn replace(&mut self, id: NodeId, file: Option<FileBytes>) -> Option<FileBytes> {
+        let before = self.by_node.get(&id).copied();
+        if before != file {
+            self.set(id, file);
+        }
+        before
+    }
+
     fn set(&mut self, id: NodeId, file: Option<FileBytes>) {
         if self.by_node.get(&id) == file.as_ref() {
             return;
@@ -87,11 +208,51 @@ impl Namespace {
         self.files.clone()
     }
 
+    /// The bytes of the tree's files this computer holds: O(1). What `tilo status` reports as
+    /// the bytes this computer holds, kept as the tree and the content store's content change
+    /// rather than walked ([`LocalContent`]).
+    #[must_use]
+    pub const fn local_bytes(&self) -> u64 {
+        self.content.bytes
+    }
+
+    /// Take what says whether the content a file names is held here, and count the bytes this
+    /// computer holds of the files the tree already names: the content store, once one is known.
+    /// Content that arrived before a file named it is counted as a file names it, through this.
+    pub fn hold_content(&mut self, holds: Arc<dyn Fn(Hash) -> bool + Send + Sync>) {
+        self.content.holds = Some(holds);
+        self.content.recount(&self.files);
+    }
+
+    /// Content the tree's files name started or stopped being held here, as the content store
+    /// says: the bytes this computer holds change by the bytes of every file naming it.
+    pub fn content_held(&mut self, hash: Hash, held: bool) {
+        self.content.held_changed(hash, held);
+    }
+
+    /// Count the bytes this computer holds of the tree's files again, against the store's word
+    /// of what it holds now: what a reader that fell behind the content store's notes does.
+    pub fn count_content_again(&mut self) {
+        self.content.recount(&self.files);
+    }
+
+    /// What says whether content is held here, once a store answered: what a tree made again
+    /// from this one ([`Namespace::reauthored_as`]) keeps counting by.
+    pub(super) fn content_holds(&self) -> Option<Arc<dyn Fn(Hash) -> bool + Send + Sync>> {
+        self.content.holds.clone()
+    }
+
     /// Count node `id` again as [`Self::file_for_node`] reads it now.
     pub(super) fn count_file(&mut self, id: &str) {
         let file = self.file_for_node(id);
         let id = self.tree.node_id(id);
-        self.files.set(id, file);
+        self.set_file(id, file);
+    }
+
+    /// File `id` names `file` now: its bytes are counted against what this computer holds.
+    fn set_file(&mut self, id: NodeId, file: Option<FileBytes>) {
+        let before = self.files.replace(id, file);
+        self.content.file(before, file);
     }
 
     /// Count the file `id` as holding `hash` (hex; none for a text document the tree holds
@@ -109,7 +270,7 @@ impl Namespace {
         });
         let id = self.tree.node_id(id);
         if self.files.counts(&id) || self.reaches_root(&id) {
-            self.files.set(id, Some((hash, size)));
+            self.set_file(id, Some((hash, size)));
         }
     }
 
@@ -127,6 +288,7 @@ impl Namespace {
             by_node: Arc::new(files),
             bytes,
         };
+        self.content.recount(&self.files);
         self.aliases_read = AliasesRead {
             revision: Some(self.doc.index().revision()),
             aliases: self.aliases_now(),
@@ -167,7 +329,8 @@ impl Namespace {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashSet};
+    use std::sync::Arc;
 
     use automerge::ReadDoc as _;
     use automerge::transaction::Transactable as _;
@@ -405,6 +568,155 @@ mod tests {
                 assert_eq!(kept(&peer), walked(&peer), "seed {seed}, step {step}");
             }
             assert!(!kept(&here).2.is_empty(), "seed {seed}: the mix made files");
+        }
+    }
+
+    /// A content store's word: what it holds, told to the namespace as content arrives and is
+    /// evicted, and asked as its answer when a file starts naming content.
+    #[derive(Clone, Default)]
+    struct Holds(Arc<std::sync::Mutex<HashSet<Hash>>>);
+
+    impl Holds {
+        fn oracle(&self) -> Arc<dyn Fn(Hash) -> bool + Send + Sync> {
+            let held = Arc::clone(&self.0);
+            Arc::new(move |hash| held.lock().unwrap().contains(&hash))
+        }
+
+        fn holds(&self, hash: Hash) -> bool {
+            self.0.lock().unwrap().contains(&hash)
+        }
+
+        fn hashes(&self) -> Vec<Hash> {
+            self.0.lock().unwrap().iter().copied().collect()
+        }
+
+        fn arrive(&self, hash: Hash, namespace: &mut Namespace) {
+            self.0.lock().unwrap().insert(hash);
+            namespace.content_held(hash, true);
+        }
+
+        fn evict(&self, hash: Hash, namespace: &mut Namespace) {
+            self.0.lock().unwrap().remove(&hash);
+            namespace.content_held(hash, false);
+        }
+    }
+
+    /// The bytes a walk with the store's answer finds: every file whose content the store holds,
+    /// and every text document the tree holds itself.
+    fn walked_local(namespace: &Namespace, held: &Holds) -> u64 {
+        namespace
+            .node_ids()
+            .iter()
+            .filter_map(|id| namespace.file_for_node(id))
+            .filter(|(hash, _)| hash.is_none_or(|hash| held.holds(hash)))
+            .map(|(_, size)| size)
+            .sum()
+    }
+
+    /// The bytes this computer holds are kept counted through every way the tree and the content
+    /// change: writes here, a peer's merges, content arriving after the file that names it,
+    /// evictions, and a restart that writes the journal's file actions again. Each step is held
+    /// to what a walk of every file with the store's answer finds.
+    #[test]
+    fn the_bytes_kept_counted_are_the_bytes_a_walk_finds() {
+        for seed in 1..=6_u64 {
+            let mut choices = Choices(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let held = Holds::default();
+            // Content some file the mix makes may name before it is made: the store's answer
+            // counts it when the file names it, not only when content arrives after.
+            for byte in 1..=5_u8 {
+                held.0.lock().unwrap().insert(Hash::from([byte; 32]));
+            }
+            let mut here = Namespace::new("here").unwrap();
+            here.keep_intents(1);
+            here.hold_content(held.oracle());
+            let mut peer = Namespace::from_bytes("peer", &here.save()).unwrap();
+            let mut saved = here.save();
+            for step in 1..=160_u64 {
+                let merged = match choices.below(14) {
+                    0 => {
+                        for _ in 0..choices.below(6) {
+                            edit(&mut peer, &mut choices, step);
+                        }
+                        take(&mut here, &mut peer);
+                        true
+                    }
+                    1 => {
+                        let heads = peer.heads();
+                        for _ in 0..choices.below(6) {
+                            edit(&mut peer, &mut choices, step);
+                        }
+                        let delta = peer.changes_since(&heads);
+                        here.apply_remote_and_resolve(&delta).unwrap();
+                        true
+                    }
+                    2 => {
+                        take(&mut peer, &mut here);
+                        false
+                    }
+                    3 => {
+                        // A branch carries a version into another, and its record comes back.
+                        let mut branch = Namespace::from_bytes("branch", &peer.save()).unwrap();
+                        carry(&mut branch, u8::try_from(choices.below(6)).unwrap(), 7);
+                        take(&mut peer, &mut branch);
+                        take(&mut here, &mut peer);
+                        true
+                    }
+                    4 => {
+                        // A restart: the tree as saved, the journal's file actions written
+                        // again, and the store's answer taken as it is now.
+                        let intents = here.take_intents(None);
+                        let mut again = Namespace::from_bytes("here", &saved).unwrap();
+                        again.replay(&intents);
+                        again.hold_content(held.oracle());
+                        assert_eq!(
+                            again.local_bytes(),
+                            walked_local(&again, &held),
+                            "seed {seed}, step {step}: a restart counts what is here"
+                        );
+                        here = again;
+                        here.keep_intents(1);
+                        true
+                    }
+                    5 | 6 => {
+                        // Content of a file the tree already names arrives.
+                        let files = here.tree_files();
+                        let arriving = files
+                            .contents()
+                            .filter_map(|&(hash, _)| hash)
+                            .find(|hash| !held.holds(*hash));
+                        if let Some(hash) = arriving {
+                            held.arrive(hash, &mut here);
+                        }
+                        false
+                    }
+                    _ => {
+                        edit(&mut here, &mut choices, step);
+                        false
+                    }
+                };
+                if merged {
+                    saved = here.save();
+                    drop(here.take_intents(None));
+                }
+                assert_eq!(
+                    here.local_bytes(),
+                    walked_local(&here, &held),
+                    "seed {seed}, step {step}: the bytes kept counted are the bytes here"
+                );
+                // Content evicted, now and then: the files naming it are no longer here.
+                if choices.below(8) == 0 {
+                    if let Some(hash) = choices.pick(&held.hashes()) {
+                        held.evict(hash, &mut here);
+                    }
+                    assert_eq!(
+                        here.local_bytes(),
+                        walked_local(&here, &held),
+                        "seed {seed}, step {step}: an eviction is counted"
+                    );
+                }
+            }
+            assert!(here.local_bytes() > 0, "seed {seed}: the mix counted bytes");
         }
     }
 }

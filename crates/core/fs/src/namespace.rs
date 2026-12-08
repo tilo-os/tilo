@@ -584,6 +584,9 @@ pub struct Namespace {
     meta_reads: MetaReads,
     /// The files the tree holds where its root reaches them, kept as it changes.
     files: files::TreeFiles,
+    /// The bytes of those files this computer holds, kept as the tree and the content store's
+    /// content change ([`files::LocalContent`]).
+    content: files::LocalContent,
     aliases_read: files::AliasesRead,
     /// The nodes the verbs read as missing while one is carried out for a caller who may not
     /// read them ([`Self::hiding`]); empty otherwise.
@@ -884,6 +887,11 @@ impl Namespace {
                 pending.push((id, ino));
             }
         }
+        // The tree made again holds the same files, and this computer's store still says what
+        // content it holds of them: the bytes counted stay counted, not walked again.
+        if let Some(holds) = self.content_holds() {
+            fresh.hold_content(holds);
+        }
         Ok(fresh)
     }
 
@@ -916,6 +924,7 @@ impl Namespace {
             opened_ms: tilo_clock::unix_now_ns() / 1_000_000,
             meta_reads: MetaReads::default(),
             files: files::TreeFiles::default(),
+            content: files::LocalContent::default(),
             aliases_read: files::AliasesRead::default(),
             hidden: HashSet::new(),
         };
