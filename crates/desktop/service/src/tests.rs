@@ -531,3 +531,63 @@ fn a_reading_lists_again_only_the_service_it_landed_on() {
         "a settle, which may change every service, lists each again"
     );
 }
+
+/// The lamp, keeping the place it was last told to open beside, as a service may: the note
+/// stands for the invocations that follow. It records the place each invocation is asked in.
+struct PlacedLamp {
+    beside: String,
+    places: Arc<Mutex<Vec<String>>>,
+}
+
+impl Service for PlacedLamp {
+    fn resources(&self) -> Vec<ResourceSpec> {
+        vec![published(&LampState::default())]
+    }
+
+    fn read(&self, _resource: &str) -> Option<Value> {
+        None
+    }
+
+    fn invoke(
+        &mut self,
+        _resource: &str,
+        _action: &str,
+        _arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        self.places
+            .lock()
+            .expect("places")
+            .push(self.beside.clone());
+        Ok(Started::Done(tilo_actions::ActionOutput::default()))
+    }
+
+    fn note_beside(&mut self, beside: &str) {
+        self.beside = beside.to_owned();
+    }
+}
+
+/// An agent's step in a conversation names that conversation as the place to open beside; a
+/// call for a caller that follows is asked in no place, so what it opens never lands beside a
+/// conversation an earlier step named.
+#[test]
+fn a_call_for_a_caller_stands_in_no_place_an_earlier_step_named() {
+    let places = Arc::new(Mutex::new(Vec::new()));
+    let mut services = Services::default();
+    services.add(Box::new(PlacedLamp {
+        beside: String::new(),
+        places: Arc::clone(&places),
+    }));
+    let agent = tilo_actions::ActionInvoker::agent("scribe", "ada");
+    services
+        .invoke_as_beside(&agent, None, "lamp", "smash", &Map::new(), "chat/c_tide")
+        .expect("the step runs");
+    services
+        .invoke_for(&agent, "studio", "lamp", "smash", &Map::new())
+        .expect("the lamp answers")
+        .expect("the call runs");
+    assert_eq!(
+        *places.lock().expect("places"),
+        ["chat/c_tide", ""],
+        "the call that follows the step is asked in no place"
+    );
+}

@@ -887,6 +887,8 @@ impl Services {
             .iter()
             .position(|service| service.resolve(&address).is_some())?;
         let service = self.started.get_mut(index)?;
+        // A place an earlier call named and never took is not this call's.
+        service.note_beside("");
         let started = service.invoke_for(invoker, workspace, resource, action, arguments);
         if let Some(stirred) = self.stirred.get_mut(index) {
             *stirred = true;
@@ -920,16 +922,24 @@ impl Services {
         self.route(resource, action, arguments, false, None)
     }
 
-    /// [`Self::invoke`] as `invoker` (an agent, a script), behind the same confirmation:
-    /// what the change it makes is attributed to, where the API's caller is not the person.
+    /// [`Self::invoke`] as `invoker` (an agent, a script, an app) admitted in `workspace`
+    /// ([`Service::invoke_for`]), behind the same confirmation: what the change it makes is
+    /// attributed to, where the API's caller is not the person.
     pub fn invoke_by(
         &mut self,
         invoker: &tilo_actions::ActionInvoker,
+        workspace: &str,
         resource: &str,
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Option<Result<Started, ApiError>> {
-        self.route(resource, action, arguments, false, Some(invoker))
+        self.route(
+            resource,
+            action,
+            arguments,
+            false,
+            Some((invoker, workspace)),
+        )
     }
 
     /// [`Self::invoke`] after the person confirmed it.
@@ -948,7 +958,7 @@ impl Services {
         action: &str,
         arguments: &Map<String, Value>,
         confirmed: bool,
-        invoker: Option<&tilo_actions::ActionInvoker>,
+        invoker: Option<(&tilo_actions::ActionInvoker, &str)>,
     ) -> Option<Result<Started, ApiError>> {
         let address = ActionAddress::new(resource, action);
         let (index, asks) = self
@@ -968,7 +978,9 @@ impl Services {
         }
         let service = self.started.get_mut(index)?;
         let started = match invoker {
-            Some(invoker) => service.invoke_for(invoker, "", resource, action, arguments),
+            Some((invoker, workspace)) => {
+                service.invoke_for(invoker, workspace, resource, action, arguments)
+            }
             None => service.invoke(resource, action, arguments),
         };
         if let Some(stirred) = self.stirred.get_mut(index) {

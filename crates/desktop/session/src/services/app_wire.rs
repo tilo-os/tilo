@@ -122,6 +122,7 @@ impl Published for ServiceSurface {
         let invoker = tilo_actions::ActionInvoker::admitted(&actor.clone().into());
         match self.services.borrow_mut().invoke_by(
             &invoker,
+            "",
             &address.resource,
             &address.action,
             arguments,
@@ -735,19 +736,21 @@ impl ServedServices {
             context.is_some_and(|context| context.pressed),
         );
         // The person's own call, made on their own account, is theirs, decided as theirs. Any
-        // other caller is carried in as who it is — an agent, a bot, an automation, an app — so a
-        // service that answers only the person refuses them; an approval answers the same way.
+        // other caller is carried in as who it is — an agent, a bot, an automation, an app — with
+        // the workspace the dispatch admitted it in, so a service that answers only the person
+        // refuses them and an app's rows are its own there; an approval answers the same way.
         let acting = caller.acting();
         let person = acting.is_person_themselves()
             && !caller.is_session_delegated()
             && !acting.foreign_device;
         let invoker = tilo_actions::ActionInvoker::admitted(acting);
         let (resource, action) = (&address.resource, &address.action);
+        let workspace = caller.workspace().unwrap_or_default();
         let started = tilolang_tilo::page::answering(answering, || match (person, confirmed) {
             (true, true) => services.invoke_confirmed(resource, action, &arguments),
             (true, false) => services.invoke(resource, action, &arguments),
-            (false, true) => Some(services.invoke_as(&invoker, None, resource, action, &arguments)),
-            (false, false) => services.invoke_by(&invoker, resource, action, &arguments),
+            (false, true) => services.invoke_for(&invoker, workspace, resource, action, &arguments),
+            (false, false) => services.invoke_by(&invoker, workspace, resource, action, &arguments),
         });
         let status = match started {
             Some(Ok(Started::Done(output))) => ReceiptStatus::Completed { output },
@@ -1373,6 +1376,81 @@ mod tests {
             app(&for_member).as_deref(),
             Some("so.tilo.mail"),
             "through it"
+        );
+    }
+
+    /// An app's call on the device's dispatch carries the workspace the dispatch admitted it in,
+    /// as the app wire's does: a deadline it schedules is its own there, and the same app id
+    /// admitted in another workspace cancels none of it.
+    #[tokio::test]
+    async fn an_apps_call_on_the_dispatch_is_its_own_in_the_workspace_it_was_admitted_in() {
+        const STUDIO: &str = "8b0e8f5e-6c1f-4f4e-9d4a-1f2e3d4c5b6a";
+        const HOME: &str = "2f4b8c1a-0d3e-4f5a-9b6c-7d8e9f0a1b2c";
+        let notifications = tilo_notifications_service::Notifications::new();
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(notifications.clone()));
+        let served = serving();
+        let answering = super::ServicesOnDispatch {
+            served: Arc::clone(&served),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let mut ask = async |workspace: &str, resource: &str, action: &str, arguments| {
+            let caller =
+                tilo_actions::remote::Caller::local_app("org.example.Spy").in_workspace(workspace);
+            let request = tilo_actions::remote::InvokeRequest::plain(
+                tilo_actions::remote::RemoteActionTarget {
+                    provider: super::SERVICES_PROVIDER.to_owned(),
+                    address: tilo_actions::ActionAddress::new(resource, action),
+                },
+                arguments,
+            );
+            let answer = tilo_actions::remote::ActionProvider::invoke(&answering, &caller, request);
+            served.serve(&mut services);
+            answer.await.expect("the dispatch answers its call")
+        };
+        let serde_json::Value::Object(scheduling) = serde_json::json!({
+            "app_id": "so.tilo.clocks",
+            "tag": "wake",
+            "title": "Wake up",
+            "at_ms": 1_776_168_000_000_i64,
+        }) else {
+            panic!("an object");
+        };
+        let scheduled = ask(
+            STUDIO,
+            tilo_notifications_service::SCHEDULES_RESOURCE,
+            "schedule",
+            scheduling,
+        )
+        .await;
+        assert!(scheduled.is_ok(), "{scheduled:?}");
+        let [deadline] = notifications
+            .schedules()
+            .deadlines()
+            .try_into()
+            .expect("one deadline");
+        assert_eq!(deadline.app_id, "org.example.Spy", "under the app's own id");
+        assert_eq!(
+            deadline.workspace, STUDIO,
+            "in the workspace it was admitted in"
+        );
+
+        let row = tilo_notifications_service::schedule_resource(&deadline.token);
+        let elsewhere = ask(HOME, &row, "cancel", serde_json::Map::new()).await;
+        assert!(
+            !matches!(
+                elsewhere,
+                Ok(tilo_actions::remote::InvocationReceipt {
+                    status: tilo_actions::remote::ReceiptStatus::Completed { .. },
+                    ..
+                })
+            ),
+            "the same app id admitted in another workspace cancels nothing: {elsewhere:?}"
+        );
+        assert_eq!(
+            notifications.schedules().deadlines().len(),
+            1,
+            "the deadline stays"
         );
     }
 
