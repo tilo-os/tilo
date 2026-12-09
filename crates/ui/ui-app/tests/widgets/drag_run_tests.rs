@@ -44,6 +44,7 @@ fn item(key: &str, width: f32) -> RunItem {
         label: key.to_owned(),
         item: None,
         group: RunGroup::Leading,
+        built: true,
         view: Box::new(
             Container::new()
                 .with_size(width, 48.0)
@@ -197,6 +198,7 @@ fn a_run_sharing_a_hugging_row_keeps_its_items_a_gap_apart() {
                 label: key.to_owned(),
                 item: None,
                 group: RunGroup::Leading,
+                built: true,
                 view: Box::new(button),
             });
         }

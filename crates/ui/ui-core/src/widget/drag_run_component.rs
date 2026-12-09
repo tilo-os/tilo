@@ -62,9 +62,10 @@ pub struct DragItemProps {
     pub activate: Event,
 }
 
-/// The items of a run: `DragItem`s only.
+/// The items of a run: `DragItem`s only, and whether their views were built with them: not where
+/// the host read them to take them in place, and each body reads empty.
 #[derive(Default)]
-pub struct DragItems(Vec<DragItemProps>);
+pub struct DragItems(Vec<DragItemProps>, bool);
 
 impl PartType for DragItems {
     const MANY: bool = true;
@@ -80,6 +81,7 @@ impl PartType for DragItems {
             Ok(())
         })?;
         self.0 = items;
+        self.1 = source.builds_views();
         Ok(())
     }
 }
@@ -143,6 +145,7 @@ impl Described for DragRun {
                 label: title,
                 group: group.unwrap_or_default(),
                 view,
+                built: items.1,
             });
         }
         run = run.on_activate(move |key| {
@@ -222,6 +225,7 @@ impl Described for DragRun {
                 label: title,
                 group: group.unwrap_or_default(),
                 view,
+                built: items.1,
             });
         }
         if !self.take_items(taken) {

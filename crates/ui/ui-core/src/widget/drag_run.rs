@@ -93,6 +93,9 @@ pub struct RunItem {
     pub label: String,
     pub view: Element,
     pub group: RunGroup,
+    /// Whether the props this item came with built its view: an update takes a component's props
+    /// in place without building the views in its parts, and the item keeps the view it shows then.
+    pub built: bool,
 }
 
 impl std::fmt::Debug for RunItem {
@@ -271,11 +274,27 @@ impl DragRun {
         {
             return false;
         }
+        // An item an update did not build a view for is no item whose body goes: the update read
+        // the props in place, so the view kept from the build is the one it stands with. A run
+        // not composed yet has its views here, before layout takes them; one composed keeps its
+        // views in its rows, and this pass changes nothing about them.
+        let mut kept: Vec<Option<Element>> = std::mem::take(&mut self.views)
+            .into_iter()
+            .map(Some)
+            .collect();
         let mut views = Vec::with_capacity(items.len());
         self.keys = items
             .into_iter()
-            .map(|item| {
-                views.push(item.view);
+            .enumerate()
+            .map(|(index, item)| {
+                let view = if item.built {
+                    item.view
+                } else {
+                    kept.get_mut(index)
+                        .and_then(Option::take)
+                        .unwrap_or(item.view)
+                };
+                views.push(view);
                 Keys {
                     key: item.key,
                     label: item.label,

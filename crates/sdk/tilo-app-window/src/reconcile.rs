@@ -3921,6 +3921,42 @@ mod tests {
         );
     }
 
+    /// A run whose items change before layout composed it still draws each item's view: the
+    /// window takes the run's props in place without building the views in its items, and a bar
+    /// that took those unbuilt items for what its parts show drew neither the person's face nor
+    /// the bell.
+    #[test]
+    fn a_run_changed_before_it_is_laid_out_draws_each_items_view() {
+        let bar = |group: &str| {
+            let item = |key: &str, group: &str| {
+                with(
+                    node("ui.DragItem", key),
+                    &[
+                        ("title", Value::text(key)),
+                        ("group", Value::Enum(group.to_owned())),
+                    ],
+                    vec![text(&format!("{key}-view"), key)],
+                )
+            };
+            with(
+                node("ui.DragRun", "bar"),
+                &[],
+                vec![item("face", group), item("bell", "trailing")],
+            )
+        };
+        let (old, new) = (bar("leading"), bar("trailing"));
+        let mut reconciler = reconciler();
+        let built = reconciler.build(&old);
+        let built = reconciler.update(built, &old, &new);
+        let shown = ui::headless::Driver::new(ui::State::new(), window_content(built), (480, 48));
+        for key in ["face-view", "bell-view"] {
+            let rect = tilo_ui_base::widget::find_test_id(shown.root_widget(), key)
+                .unwrap_or_else(|| panic!("{key} is drawn"))
+                .get_rect();
+            assert!(rect.width() > 0.0, "{key} has room: {rect:?}");
+        }
+    }
+
     /// The widgets a row builds, laid out in a window of `size`, each with its rect.
     fn widgets_laid_out(row: &UiNode, size: (u32, u32)) -> Vec<(String, [f64; 4])> {
         let built = reconciler().build(row);

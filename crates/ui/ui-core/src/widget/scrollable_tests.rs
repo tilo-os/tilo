@@ -359,6 +359,7 @@ tilo_test_env::scenario! {
                 label: "Launcher".to_owned(),
                 view: Box::new(TestLeaf::sized(tile, 32.0)),
                 group: crate::widget::RunGroup::Leading,
+                built: true,
             });
             let mut running = Row::new().no_wrap();
             for _ in 0..6 {

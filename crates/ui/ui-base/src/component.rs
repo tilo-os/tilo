@@ -1271,6 +1271,12 @@ pub trait Source {
     /// The views in the part `part`, built.
     fn children(&mut self, part: &str) -> Vec<Element>;
 
+    /// Whether [`Self::children`] builds the views in the parts: not where a host reads the
+    /// props to take them in place and keeps the views it built, where every part reads empty.
+    fn builds_views(&mut self) -> bool {
+        true
+    }
+
     /// Each component in the part `part`, in order, read by `read`.
     fn components(
         &mut self,
@@ -1369,6 +1375,10 @@ impl Source for Running<'_> {
 
     fn children(&mut self, part: &str) -> Vec<Element> {
         self.source.children(part)
+    }
+
+    fn builds_views(&mut self) -> bool {
+        self.source.builds_views()
     }
 
     fn components(

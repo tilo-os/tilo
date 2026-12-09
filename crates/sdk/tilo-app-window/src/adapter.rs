@@ -1400,6 +1400,10 @@ impl Source for NodeSource<'_> {
             .collect()
     }
 
+    fn builds_views(&mut self) -> bool {
+        self.build_views
+    }
+
     fn part_kinds(&mut self, part: &str) -> Vec<Option<String>> {
         part_components(self.node, self.description, part)
             .into_iter()
