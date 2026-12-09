@@ -249,6 +249,8 @@ impl HostDesktop {
         command
             .args(["--backend", "headless", "--size", "1600x1000"])
             .args(["--session-bus", "none", "--system-bus", "none", "--no-x11"])
+            .arg("--test-control")
+            .arg(&control)
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_DATA_HOME", home.join("data"))

@@ -70,7 +70,7 @@ harness = false
 # is the entire content of the feature.
 dev-session = []
 # Lets a release binary of a dev image open the test-control socket
-# `$TILO_TEST_CONTROL` names, which `tilo-vm` and the capture harnesses drive a
+# `--test-control` names, which `tilo-vm` and the capture harnesses drive a
 # desktop through. A production image never builds it (tools/policy/
 # check_dev_overrides_contract.py). Its `provision_test_identity` op mints the
 # throwaway identity, so the feature carries the identity crate's minting too: a

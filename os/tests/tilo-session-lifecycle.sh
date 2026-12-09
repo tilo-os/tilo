@@ -180,6 +180,12 @@ assert os.stat(path).st_mode & 0o777 == 0o600
 PYTHON
 fi
 printf '%s\n' "${TILO_FRAME_CPU_TRACE:-disabled}" >>"$TILO_SESSION_TEST_LOG.cpu-paths"
+# A launcher that asks for the control socket names it first on the command line.
+control=
+if [ "${1:-}" = --test-control ]; then
+  control=$2
+  shift 2
+fi
 printf '%s %s\n' "$name" "$*" >>"$TILO_SESSION_TEST_LOG"
 runs_file="$TILO_SESSION_TEST_LOG.runs"
 runs=0
@@ -198,7 +204,7 @@ rm -f -- "$marker"
 recovery_file="$(dirname "$TILO_SESSION_LOGOUT_REQUEST")/lock-state"
 cat "$recovery_file" >>"$TILO_SESSION_TEST_LOG.recovery"
 [ "$runs" != 1 ] || printf 'locked\n' >"$recovery_file"
-printf 'control=%s\nfirst-use=%s\n' "${TILO_TEST_CONTROL:-}" "${TILO_TEST_CONTROL_FIRST_USE:-}" \
+printf 'control=%s\nenv-control=%s\nfirst-use=%s\n' "$control" "${TILO_TEST_CONTROL:-}" "${TILO_TEST_CONTROL_FIRST_USE:-}" \
   >"$TILO_SESSION_TEST_LOG.control"
 # The login's handover for an in-place restart: the wrapper opens it once, every compositor run
 # inherits it, and the run that follows writes the byte the previous run's keeper waits on.
@@ -349,10 +355,11 @@ tail -n 1 "$flight_dir/latest.log" | grep -Eq '^tilo-flight-entry-v1 end=.* stat
 head -n 1 "$flight_dir/events.log" | grep -Eq '^tilo-flight-entry-v1 start=.* pid=[0-9]+ shell='
 tail -n 1 "$flight_dir/events.log" | grep -Eq '^tilo-flight-entry-v1 end=.* status=7 logout_request=no restart_request=no$'
 [ "$(stat -c %a "$flight_dir/events.log")" = 600 ]
-# A dev image's compositor gets the control socket tilo-vm drives it through.
-grep -Fqx "control=$runtime_dir/tilo-session/test-control.sock" "$log.control"
-# It is still the person's login: a first login keeps identity setup.
-grep -Fqx 'first-use=keep' "$log.control"
+# A dev image's login is the person's own: nothing asked for a control socket, so
+# its compositor is named none and its programs are handed no path to one.
+grep -Fqx 'control=' "$log.control"
+grep -Fqx 'env-control=' "$log.control"
+grep -Fqx 'first-use=' "$log.control"
 [ "$(stat -c %a "$flight_dir/latest.log")" = 600 ]
 [ "$(stat -c %a "$flight_dir/frame-trace.csv")" = 600 ]
 [ -z "$(ls -A "$runtime_dir")" ] || { ls -la "$runtime_dir" >&2; exit 1; }

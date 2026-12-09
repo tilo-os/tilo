@@ -1420,7 +1420,7 @@ cat >&2 <<EOF
 EOF
 start_shell() {
     env "${display_env[@]}" TILO_TEST_CONTROL="$control" setsid "$session_bus" "$dbus_daemon" \
-        "${host_client[@]}" "$bin/tilo-session" "${backend[@]}" "${session_args[@]}" >> "$logs/session.log" 2>&1 &
+        "${host_client[@]}" "$bin/tilo-session" "${backend[@]}" --test-control "$control" "${session_args[@]}" >> "$logs/session.log" 2>&1 &
     session_pid=$!
     started_group=$session_pid
     # Restarted alone, the session is back once it answers again, as at its first start.

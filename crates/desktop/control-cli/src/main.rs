@@ -997,7 +997,7 @@ fn print_usage() {
          For example: `tilo open notes`, then `windows` shows its window.\n\
          \n\
          Synthetic input and capture (development sessions only: a dev-overrides build\n\
-         started with $TILO_TEST_CONTROL; default $XDG_RUNTIME_DIR/tilo-session/test-control.sock).\n\
+         started with --test-control; default $XDG_RUNTIME_DIR/tilo-session/test-control.sock).\n\
          Prefer the action model; these exist for testing pointer, hit-testing and painting:\n\
          \x20 list-targets                  print every target as `NAME  (X, Y, W, H)`\n\
          \x20 click NAME                    click_named\n\

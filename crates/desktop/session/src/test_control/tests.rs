@@ -40,44 +40,20 @@ tilo_test_env::scenario! {
     phase only_a_development_build_opens_the_socket_it_is_named;
     {
         assert_eq!(
-            path_in(true, Some("/run/user/1000/control.sock"), None, None),
+            path(true, Some("/run/user/1000/control.sock")),
             Some(PathBuf::from("/run/user/1000/control.sock"))
         );
-        assert_eq!(
-            path_in(false, Some("/run/user/1000/control.sock"), None, None),
-            None
-        );
+        assert_eq!(path(false, Some("/run/user/1000/control.sock")), None);
         assert_eq!(
             OPENED_BY_THIS_BUILD,
             cfg!(any(debug_assertions, feature = "dev-overrides"))
         );
     }
 
-    phase a_socket_nothing_names_opens_where_the_tools_look;
+    phase a_socket_nothing_names_does_not_open;
     {
-        let runtime = Some(OsString::from("/run/user/1000"));
-        assert_eq!(
-            path_in(true, None, None, runtime),
-            Some(PathBuf::from(
-                "/run/user/1000/tilo-session/test-control.sock"
-            ))
-        );
-        // A tool that names one keeps it, and the environment names the next.
-        assert_eq!(
-            path_in(
-                true,
-                Some("/tmp/named.sock"),
-                Some(OsString::from("/tmp/env.sock")),
-                None
-            ),
-            Some(PathBuf::from("/tmp/named.sock"))
-        );
-        assert_eq!(
-            path_in(true, None, Some(OsString::from("/tmp/env.sock")), None),
-            Some(PathBuf::from("/tmp/env.sock"))
-        );
-        assert_eq!(path_in(true, None, None, None), None);
-        assert_eq!(path_in(true, None, Some(OsString::new()), None), None);
+        assert_eq!(path(true, None), None);
+        assert_eq!(path(true, Some("")), None);
     }
 
     phase the_owners_api_is_the_devices_own_and_a_headless_session_keeps_its_own;

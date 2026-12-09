@@ -744,6 +744,8 @@ def run_session(args: argparse.Namespace, out_dir: Path, session_root: Path,
         args.backend,
         "--size",
         f"{args.width}x{args.height}",
+        "--test-control",
+        str(ctl_path),
     ]
     if args.nested:
         cage = shutil.which("cage")

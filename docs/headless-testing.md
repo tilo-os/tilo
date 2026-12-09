@@ -97,7 +97,7 @@ export TILO_TEST_CONTROL=$XDG_RUNTIME_DIR/tilo-session/test-control.sock
 cursor=$(mktemp -d)          # never /tmp itself: the runtime directory is the session's
 export XDG_RUNTIME_DIR=$cursor/run HOME=$cursor/home
 mkdir -p "$XDG_RUNTIME_DIR"
-target/debug/tilo-session --backend headless &
+target/debug/tilo-session --backend headless --test-control "$TILO_TEST_CONTROL" &
 ```
 
 The session's own flags, as `tilo-session --help`'s header documents them: `--backend drm|headless|nested`, `--size WxH`, `--output [NAME=]WxH[@X,Y][:SCALE]` (repeatable, for a multi-output layout, each display at its own scale where it names one), `--scale S` or `--panel-mm WxH`, `--connector NAME`, `--session-bus ADDRESS`, `--system-bus ADDRESS`, `--no-x11`, `--test-control PATH`, `--admin-control PATH`, `--headless-owner-control`, `--seed-apps`, and `-- COMMAND…` to run a program under it (the session then lives as long as that command).
@@ -146,11 +146,11 @@ Best for ad-hoc interactive testing from a script or an agent, exploratory "clic
 
 ```bash
 export TILO_TEST_CONTROL=$XDG_RUNTIME_DIR/tilo-session/test-control.sock
-target/debug/tilo-session --backend headless &
+target/debug/tilo-session --backend headless --test-control "$TILO_TEST_CONTROL" &
 ls -la "$TILO_TEST_CONTROL"        # bound once it is there
 ```
 
-The socket is 0600 in a 0700 directory the session creates. `--test-control PATH` names another path; `TILO_TEST_CONTROL` is what the tools here read.
+The socket is 0600 in a 0700 directory the session creates. The session opens one only where `--test-control PATH` names it, which is how a harness says it started the session for tests; `TILO_TEST_CONTROL` is what the tools here read, and the session itself ignores it.
 
 ### `tilo-control`
 

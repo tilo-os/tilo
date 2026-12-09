@@ -63,7 +63,6 @@ case "$home" in
     exit 1
     ;;
 esac
-uid=$("$id_bin" -u "$account")
 gid=$("$id_bin" -g "$account")
 
 # The drm login's unit sets no XDG base directories. Without XDG_STATE_HOME the
@@ -79,7 +78,6 @@ session_env=(
   --setenv=XDG_DATA_HOME="$home/.local/share"
   --setenv=XDG_CONFIG_HOME="$home/.config"
   --setenv=TILO_BOARD_SESSION=1
-  --setenv=TILO_TEST_CONTROL="/run/user/$uid/tilo-session/test-control.sock"
 )
 
 run_pid=

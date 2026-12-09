@@ -371,7 +371,8 @@ def main() -> None:
         with (out / "compositor.log").open("w") as log:
             started = time.monotonic_ns()
             shell = subprocess.Popen(
-                [str(paths["session"]), "--backend", "headless", "--size", "1280x720"], env=env,
+                [str(paths["session"]), "--backend", "headless", "--size", "1280x720",
+                 "--test-control", env["TILO_TEST_CONTROL"]], env=env,
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             sock = runtime / "control.sock"
             deadline = time.monotonic() + args.timeout

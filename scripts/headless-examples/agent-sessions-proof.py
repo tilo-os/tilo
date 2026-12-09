@@ -177,6 +177,8 @@ class Shell:
                 str(SHELL),
                 "--backend",
                 "headless",
+                "--test-control",
+                str(self.control),
                 "--seed-apps",
                 # A session's own state, as a login's has: what the person says ahead of time
                 # about a program is kept there, which is what Revoke takes back.

@@ -117,9 +117,9 @@ scope = "session"
 packages = ["tilo-session", "tilolang-process"]
 bins = ["tilo-session", "tilolang-process"]
 # A dev image's session is the desktop `tilo-vm shot|input|control` and the
-# capture harnesses drive: it opens the test-control socket at
-# `$XDG_RUNTIME_DIR/tilo-session/test-control.sock`, or where
-# `$TILO_TEST_CONTROL` or the wrapper's `--test-control` names one.
+# capture harnesses drive: the login's wrapper names it the test-control
+# socket at `$XDG_RUNTIME_DIR/tilo-session/test-control.sock` with
+# `--test-control`.
 dev_features = ["tilo-session/dev-overrides"]
 layer = "desktop-binaries"
 files = [

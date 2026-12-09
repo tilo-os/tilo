@@ -167,7 +167,7 @@ case "$mode" in
     start_daemon
     mint_identity
     : > "$root/logs/session.log"
-    setsid "$session_bin" --backend headless --size 1280x800 \
+    setsid "$session_bin" --backend headless --size 1280x800 --test-control "$TILO_TEST_CONTROL" \
       >> "$root/logs/session.log" 2>&1 &
     printf '%s\n' "$!" > "$root/session.pid"
     date +%s > "$root/session.started"

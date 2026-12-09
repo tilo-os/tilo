@@ -85,7 +85,8 @@ def wait_until(description: str, predicate, deadline: float = DEADLINE):
 
 def start_session(session: Path, env: dict, log) -> subprocess.Popen:
     return subprocess.Popen(
-        [str(session), "--backend", "headless", "--size", f"{SCREEN[0]}x{SCREEN[1]}"],
+        [str(session), "--backend", "headless", "--size", f"{SCREEN[0]}x{SCREEN[1]}",
+         "--test-control", env["TILO_TEST_CONTROL"]],
         env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
     )
 

@@ -77,8 +77,7 @@ binds at `$XDG_RUNTIME_DIR/tilo-session/test-control.sock`, and the shell that
 bound it is gone. An account therefore fails these commands — `tilo-control` finds
 no socket there — instead of accepting them. The session serves a socket of
 its own, but only where the command line names one: `tilo-session
---test-control PATH`, or `TILO_TEST_CONTROL=PATH`
-(development builds) answers `snapshot`, `click_at` and
+--test-control PATH` (development builds) answers `snapshot`, `click_at` and
 `provision_test_identity`, not input or named controls.
 
 A control-socket session skips the first-login flow, so a new account's user

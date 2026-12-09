@@ -126,7 +126,7 @@ class Shell:
             self.daemon.start()
         self.socket.unlink(missing_ok=True)
         self.session = subprocess.Popen(
-            [str(SHELL), "--backend", "headless"],
+            [str(SHELL), "--backend", "headless", "--test-control", str(self.socket)],
             env=self.env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,

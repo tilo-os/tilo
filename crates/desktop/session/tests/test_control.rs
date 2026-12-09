@@ -204,6 +204,13 @@ impl StartedSession {
     /// The session, up once it printed its test-control socket, the last of what it prints, with
     /// `env` set in its environment besides.
     fn start(env: &[(&str, &str)]) -> Self {
+        Self::started(env, true)
+    }
+
+    /// The session, with `env` set in its environment besides, and its test-control socket named on
+    /// its command line when `named`, as a harness names it. One nobody named a socket for is up
+    /// once it printed its display.
+    fn started(env: &[(&str, &str)], named: bool) -> Self {
         let runtime = private_home();
         let home = tempfile::tempdir().unwrap();
         let control = runtime.path().join("test-control.sock");
@@ -283,18 +290,19 @@ impl StartedSession {
         let mut session =
             std::process::Command::new(tilo_test_env::package_binary!("tilo-session"));
         configure(&mut session);
+        session.args([
+            "--backend",
+            "headless",
+            "--no-x11",
+            "--session-bus",
+            "none",
+            "--system-bus",
+            "none",
+        ]);
+        if named {
+            session.args(["--test-control", control.to_str().unwrap()]);
+        }
         let mut child = session
-            .args([
-                "--backend",
-                "headless",
-                "--no-x11",
-                "--session-bus",
-                "none",
-                "--system-bus",
-                "none",
-                "--test-control",
-                control.to_str().unwrap(),
-            ])
             .envs(env.iter().copied())
             // A stop of the whole group, as a session is stopped in a terminal or
             // by a script, reaches it through this group; and one of the test itself ends it
@@ -312,7 +320,8 @@ impl StartedSession {
         let bound = std::time::Instant::now();
         loop {
             match heard.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(line) if line == listening => break,
+                Ok(line) if named && line == listening => break,
+                Ok(line) if !named && line.starts_with("WAYLAND_DISPLAY=") => break,
                 Ok(_) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!(
                     "the session ended before it listened: session {:?}, daemon {:?}",
@@ -406,6 +415,58 @@ fn a_hosted_session_serves_its_persons_agents() {
         .join(tilo_paths::login::AGENT_SOCKET_FILE);
     UnixStream::connect(&server)
         .unwrap_or_else(|error| panic!("an agent reaches {}: {error}", server.display()));
+}
+
+/// A session nobody started for tests serves no test-control socket, whatever its environment
+/// says: not where `TILO_TEST_CONTROL` points, which anything that starts a session can set, nor at
+/// the default path the dev image's tools dial. A development build once bound one at either, so a
+/// login's session took synthetic input as the person from any program of the account that
+/// connected.
+#[test]
+fn a_session_nobody_started_for_tests_serves_no_test_control_socket() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let pointed = elsewhere.path().join("control.sock");
+    let mut driven = Vec::new();
+    for env in [
+        vec![],
+        vec![("TILO_TEST_CONTROL", pointed.to_str().unwrap())],
+    ] {
+        let session = StartedSession::started(&env, false);
+        let default = session
+            .runtime
+            .path()
+            .join("tilo-session")
+            .join(tilo_paths::login::TEST_CONTROL_SOCKET_FILE);
+        for socket in [&pointed, &default] {
+            if let Ok(mut stream) = UnixStream::connect(socket) {
+                writeln!(stream, "{}", json!({"op": "type", "text": "a"})).unwrap();
+                let mut answer = String::new();
+                let _ = BufReader::new(stream).read_line(&mut answer);
+                driven.push(format!(
+                    "{env:?}: {} took a key: {answer}",
+                    socket.display()
+                ));
+            }
+        }
+    }
+    assert!(
+        driven.is_empty(),
+        "a program of the account drove the session: {driven:#?}"
+    );
+}
+
+/// A session its harness started for tests, by naming the socket on its command line, serves it,
+/// and the harness drives the session through it.
+#[test]
+fn a_session_started_for_tests_serves_the_socket_its_harness_named() {
+    let session = StartedSession::started(&[], true);
+    let socket = session.runtime.path().join("test-control.sock");
+    let mut stream = UnixStream::connect(&socket)
+        .unwrap_or_else(|error| panic!("the harness reaches {}: {error}", socket.display()));
+    writeln!(stream, "{}", json!({"op": "type", "text": "a"})).unwrap();
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).unwrap();
+    assert_eq!(answer.trim_end(), json!({"ok": {}}).to_string());
 }
 
 /// How many pixels of `shot` in `rect` (logical, at scale 1) are as light as text on the
@@ -1530,11 +1591,11 @@ fn a_command_the_code_editor_runs_is_handed_no_control_path() {
     let report = root.path().join("env");
     let mut environment = tilo_test_env::ScopedEnv::new();
     environment.set("TILO_TEST_CONTROL", root.path().join("test-control.sock"));
-    // The session's own start: the path of its development socket is read for the session
-    // itself, and the name is taken out of the environment each program it runs inherits.
+    // The session's own start: a variable alone opens no development socket, and the name is
+    // taken out of the environment each program it runs inherits.
     assert_eq!(
-        tilo_session::test_control::path(tilo_session::test_control::OPENED_BY_THIS_BUILD, None,),
-        Some(root.path().join("test-control.sock"))
+        tilo_session::test_control::path(tilo_session::test_control::OPENED_BY_THIS_BUILD, None),
+        None
     );
     code_engine::register();
     let ended = Arc::new((Mutex::new(false), Condvar::new()));

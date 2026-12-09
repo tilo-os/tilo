@@ -259,7 +259,7 @@ def start_session(session: Session, env: dict) -> subprocess.Popen:
     the only display a person's desktop here is one a command is told about."""
     logs = session.root / "logs"
     return subprocess.Popen(
-        [str(SESSION), "--backend", "headless"],
+        [str(SESSION), "--backend", "headless", "--test-control", env["TILO_TEST_CONTROL"]],
         env=env,
         stdout=open(logs / "session.log", "wb"),
         stderr=subprocess.STDOUT,
@@ -274,7 +274,7 @@ def mint_identity(session: Session, env: dict) -> None:
     through that identity."""
     control = pathlib.Path(env["TILO_TEST_CONTROL"])
     minting = subprocess.Popen(
-        [str(SESSION), "--backend", "headless"],
+        [str(SESSION), "--backend", "headless", "--test-control", str(control)],
         env=env,
         stdout=open(session.root / "logs" / "identity.log", "wb"),
         stderr=subprocess.STDOUT,

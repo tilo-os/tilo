@@ -86,7 +86,7 @@ chmod 0600 "$attest_tmp"
 mv -f "$attest_tmp" "$TILO_DEV_SESSION_ATTESTATION"
 printf 'managed %s ::' "$1"
 shift
-if (( $# )); then
+if [ "$#" -gt 0 ]; then
     printf ' %s' "$@"
 fi
 printf '\n'
@@ -153,7 +153,7 @@ refuse "target carries no dev-session build marker"
 echo "$marked" >"$conf"
 err=$scratch/accept.err
 out=$(XDG_RUNTIME_DIR="$test_runtime" "$wrapper_copy" 2>"$err"); rc=$?
-expected="managed $(realpath -e "$marked") ::"
+expected="managed $(realpath -e "$marked") :: --host-desktop --firstboot --backend drm"
 if (( rc == 0 )) && [[ $out == "$expected" ]]; then
     echo "ok: a marked, privately-owned build enters the package session lifecycle"
     pass=$((pass + 1))
@@ -177,11 +177,26 @@ else
     fails=$((fails + 1))
 fi
 
-if grep -Fqx "TILO_TEST_CONTROL=$test_runtime/tilo-app-session/control.sock" "$scratch/managed-environment"; then
-    echo "ok: developer lifecycle receives a private live-control endpoint"
+if [[ -e $scratch/managed-environment && ! -s $scratch/managed-environment ]]; then
+    echo "ok: developer lifecycle hands its programs no live-control path"
     pass=$((pass + 1))
 else
-    echo "FAIL: developer lifecycle did not receive its private live-control endpoint"
+    echo "FAIL: developer lifecycle handed its programs a live-control path"
+    fails=$((fails + 1))
+fi
+
+# The developer asks for the live-control endpoint with a file of their own; only
+# then is the session named it.
+control_conf=$home/.config/tilo/dev-session-test-control
+[[ ! -e $control_conf ]] || { echo "FAIL: $control_conf already exists"; exit 1; }
+install -m 600 /dev/null "$control_conf"
+out=$(XDG_RUNTIME_DIR="$test_runtime" "$wrapper_copy" 2>"$err"); rc=$?
+rm -f "$control_conf"
+if (( rc == 0 )) && [[ $out == "$expected --test-control $test_runtime/tilo-app-session/control.sock" ]]; then
+    echo "ok: a developer who asks gets a private live-control endpoint"
+    pass=$((pass + 1))
+else
+    echo "FAIL: the asked-for live-control endpoint was not named; rc=$rc out=<$out>"
     fails=$((fails + 1))
 fi
 

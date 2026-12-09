@@ -3,8 +3,8 @@
 //! per line, tagged by `op`, and one answer per line: `{"ok": ..}`,
 //! `{"answer": ..}`, `{"state": ..}`, `{"targets": ..}` or
 //! `{"error": {"code": .., "message": ..}}`.
-//! The development test-control socket (`--test-control PATH` or
-//! `$TILO_TEST_CONTROL`, development builds only) answers every op below,
+//! The development test-control socket (`--test-control PATH`, development
+//! builds only) answers every op below,
 //! including injected input, screenshots and fixtures. The owner's own socket,
 //! `admin-control.sock`, admits only programs of the account whose desktop this
 //! is, in its own namespaces, and serves only the action model, the state it shows
@@ -48,9 +48,8 @@ use gesture_input::asked_of_gestures;
 use state::{presence_stamp, shown, state_dump, window_rows, within};
 use wheel_input::wheel;
 
-/// The variable `tilo-control` reads the test-control socket's path from: what a development
-/// session binds the socket at when its command line names none and the default is not wanted,
-/// and what it prints with the path it opened.
+/// The variable `tilo-control` reads the test-control socket's path from, which a development
+/// session prints with the path its command line named.
 pub const ENV: &str = "TILO_TEST_CONTROL";
 
 /// The variable a session prints the owner's control socket's path with, as it prints [`ENV`]'s:
@@ -68,46 +67,26 @@ pub const OPENED_BY_THIS_BUILD: bool = cfg!(any(debug_assertions, feature = "dev
 pub const HEADLESS_OWNER_CONTROL_SOCKET_FILE: &str = "headless-owner-control.sock";
 
 /// Where the development socket is opened, given whether this build opens one (`opens`,
-/// [`OPENED_BY_THIS_BUILD`]) and the path the command line named: `None` in a build that opens
-/// none, whatever was named; the named path, else `$TILO_TEST_CONTROL`'s, else the default
-/// `$XDG_RUNTIME_DIR/tilo-session/test-control.sock` the tools that drive a desktop go to —
-/// what a dev image's login binds with nothing named, so `tilo-device-step` finds it where it looks.
+/// [`OPENED_BY_THIS_BUILD`]) and the path the command line named (`--test-control`): only the
+/// named path, in a build that opens one. The flag is what a harness's start of a session sets; a
+/// variable in the session's environment, or a default path, would open it for a login nobody
+/// started for tests, where any program of the account could drive the person's desktop.
 ///
-/// [`ENV`] names the socket for the tools that drive this session, never for the programs it
-/// starts: it is read here once and taken out of this process's own environment with it, so that
-/// no program it starts inherits it and drives the session as the person, injected input included.
+/// [`ENV`] is also removed from this process's own environment before any program starts, so that
+/// no child inherits a path left in the environment.
 #[must_use]
 #[allow(
     clippy::disallowed_methods,
-    reason = "the variable names the socket for the tools that drive the session; it is read once, before any program of the session starts, and nothing reads the name again"
+    reason = "the variable is stripped once, before any program of the session starts, and never read to open the socket"
 )]
 pub fn path(opens: bool, named: Option<&str>) -> Option<PathBuf> {
-    let env = std::env::var_os(ENV);
     // SAFETY: main reads this before it builds the parallel pool, so the session still has one
     // thread and nothing else can be in an environment call beside it. The crate's tests call it
     // in a process of their own, before the work they then start.
     unsafe { std::env::remove_var(ENV) };
-    path_in(opens, named, env, std::env::var_os("XDG_RUNTIME_DIR"))
-}
-
-/// [`path`] for the values it reads, so what it decides can be checked without the environment.
-fn path_in(
-    opens: bool,
-    named: Option<&str>,
-    env: Option<OsString>,
-    runtime_dir: Option<OsString>,
-) -> Option<PathBuf> {
-    if !opens {
-        return None;
-    }
-    let named = named
+    named
+        .filter(|named| opens && !named.is_empty())
         .map(PathBuf::from)
-        .or_else(|| env.map(PathBuf::from))
-        .filter(|path| !path.as_os_str().is_empty());
-    named.or_else(|| {
-        tilo_paths::login::session_dir(runtime_dir)
-            .map(|directory| directory.join(tilo_paths::login::TEST_CONTROL_SOCKET_FILE))
-    })
 }
 
 /// Where the owner's control socket opens: the path named on the command line, else this device's

@@ -879,7 +879,8 @@ class ScriptedSession:
             print(f"==> starting {self.binary} headless (profile {self.profile})",
                   file=sys.stderr)
         self.proc = subprocess.Popen(
-            [str(self.binary), "--backend", "headless"], env=self.env(),
+            [str(self.binary), "--backend", "headless", "--test-control", str(self.control_socket)],
+            env=self.env(),
             stdout=self._log_file or subprocess.DEVNULL,
             stderr=self._log_file or subprocess.DEVNULL, start_new_session=True)
         try:
