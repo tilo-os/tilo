@@ -2989,3 +2989,57 @@ fn a_direct_edit_across_versions_writes_no_field_the_newer_one_keeps_read_only()
     sync(&mut peer, back).expect("an honest edit after the rollback");
     assert_eq!(value(&peer), "\"back\"");
 }
+
+/// Terminal's session as the app publishes it, for a record of the test's kind.
+struct TerminalSession;
+
+impl SurfaceSource for TerminalSession {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        _: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            terminal_session(),
+        ))))
+    }
+}
+
+fn terminal_session() -> tilo_actions::surface::Surface {
+    let fleet: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../apps/tl/terminal/fleet.json")).unwrap();
+    let package: serde_json::Value =
+        serde_json::from_str(fleet["surface"].as_str().unwrap()).unwrap();
+    let session = package["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|resource| resource["kind"] == "tl.so.tilo.terminal.Session")
+        .expect("Terminal publishes its session");
+    serde_json::from_value(session.clone()).expect("a surface")
+}
+
+/// Where a terminal session runs and the shell it shows are its actions' alone: a peer refuses a
+/// text edit, as an agent asks for one, of either, and takes in one of its title.
+#[test]
+fn a_text_edit_of_where_a_terminal_runs_or_its_shell_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = workspace_keeping(Role::Editor, &[]);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(TerminalSession)));
+    let session = terminal_session();
+    for owned in ["target", "shell"] {
+        let field = session.fields.iter().find(|field| field.title == owned);
+        let path = field.expect("a session field").path.clone();
+        let write = direct_write(&peer, &key, "edit-text", 1, |doc| {
+            doc.put(ROOT, path.as_str(), "host").unwrap();
+        });
+        let refused = receive(&mut peer, &guest, write).unwrap_err();
+        assert!(refused.contains("field edit at (document)"), "{refused}");
+    }
+    let field = session.fields.iter().find(|field| field.title == "title");
+    let path = field.expect("a session field").path.clone();
+    let typed = direct_write(&peer, &key, "edit-text", 1, |doc| {
+        doc.put(ROOT, path.as_str(), "x").unwrap();
+    });
+    receive(&mut peer, &guest, typed).expect("the title offers an edit");
+}

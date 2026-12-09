@@ -147,7 +147,7 @@ type Session (title: title, untitled: "Terminal") {
     /// Where the session runs, encoded: `host`, `environment`, `environment:<record>` or
     /// `linux-vm:<vm>`, and the shell engine's own encoding of the same place from the open that
     /// ran there on. It outlives every shell that runs in it, so reopening goes back to it.
-    target: Text = ""
+    target: Text (readonly) = ""
     /// The session on a relay this one re-attaches to, when it was carried.
     relay: Text = ""
     /// The pane the session's presence is scoped to.
@@ -157,7 +157,7 @@ type Session (title: title, untitled: "Terminal") {
     /// Who set the session up there.
     holder: Option<Actor> = .none
     /// The live shell on that device, by the id its engine gave it; empty until one opened.
-    shell: Text = ""
+    shell: Text (readonly) = ""
     /// The program at the prompt, as the shell named itself.
     shell_name: Text = ""
     /// How the shell stands.

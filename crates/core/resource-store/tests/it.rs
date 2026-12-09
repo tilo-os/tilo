@@ -8271,6 +8271,77 @@ mod store {
         );
     }
 
+    /// Terminal's session as the app publishes it.
+    fn terminal_session() -> tilo_actions::surface::Surface {
+        let fleet: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../apps/tl/terminal/fleet.json")).unwrap();
+        let package: serde_json::Value =
+            serde_json::from_str(fleet["surface"].as_str().unwrap()).unwrap();
+        let session = package["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["kind"] == "tl.so.tilo.terminal.Session")
+            .expect("Terminal publishes its session");
+        super::toml_like(session.clone())
+    }
+
+    /// Where a terminal session runs and the shell it shows are its actions' alone: a text edit,
+    /// as an agent asks for one, of either is refused, and one of its title still writes.
+    #[test]
+    fn a_text_edit_of_where_a_terminal_runs_or_its_shell_is_refused() {
+        use automerge::transaction::{CommitOptions, Transactable as _};
+        use automerge::{AutoCommit, ROOT};
+        use tilo_resource_store::content_id;
+        let session = terminal_session();
+        let path = |title: &str| {
+            let field = session.fields.iter().find(|field| field.title == title);
+            field.expect("a session field").path.clone()
+        };
+        let doc_id = content_id(MEMBERS, &session.kind, "t");
+        let mut body = AutoCommit::new();
+        for title in ["title", "target", "shell"] {
+            body.put(ROOT, path(title).as_str(), "seed").unwrap();
+        }
+        body.commit_with(
+            CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+        );
+        let bytes = body.save();
+        let anyone = |_: &Proposal<'_>| true;
+        let mut text_edit = |key: &str| {
+            let mut store = Store::new(crate::WORKSPACE);
+            store
+                .declare(Schema::of_app("so.tilo.terminal", &session))
+                .unwrap();
+            store.load(&doc_id, &bytes).unwrap();
+            let mut fork = body.fork();
+            fork.put(ROOT, key, "host").unwrap();
+            let hash = fork
+                .commit_with(
+                    CommitOptions::default()
+                        .with_message(stamp("edit-text", "a text edit").message()),
+                )
+                .unwrap();
+            let written = Written {
+                doc: doc_id.clone(),
+                readers: MEMBERS.to_owned(),
+                change: fork.get_change_by_hash(&hash).unwrap(),
+            };
+            deliver(&[written], &mut store, &anyone)
+        };
+        for owned in ["target", "shell"] {
+            let key = path(owned);
+            let refused = text_edit(&key);
+            assert!(
+                format!("{refused:?}").contains(&format!("read-only field {key}")),
+                "the store admitted a text edit of `{owned}`: {refused:?}"
+            );
+        }
+        let typed = text_edit(&path("title"));
+        assert!(typed.is_empty(), "the title offers an edit: {typed:?}");
+    }
+
     /// A take-back of a step that wrote a unit writes that unit back: an undo of a notice the
     /// board showed is admitted, and the notice goes. A take-back writes only what the step it
     /// takes back wrote.
