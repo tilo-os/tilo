@@ -2437,6 +2437,14 @@ impl Runtime {
         self.core.set_member_policy(policy, reads);
     }
 
+    /// The read decision the host gave ([`Self::set_member_policy`]), as it stands when asked:
+    /// whether an actor reads a resource, decided as the one it acts for ([`Self::acts_for`]), a
+    /// Shortcut's run as its person. With no read decision given, every member reads everything.
+    pub fn read_decision(&self) -> impl Fn(&Actor, &ResourceRef) -> bool + 'static {
+        let core = Rc::downgrade(&self.core);
+        move |who: &Actor, at: &ResourceRef| core.upgrade().is_none_or(|c| c.reads_as(who, at))
+    }
+
     /// Whether `who` may read the resource `at`, by the members and the policy the host gave
     /// ([`Self::set_member_policy`]): what `std.may_read(who, r)` answers.
     #[must_use]

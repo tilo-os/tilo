@@ -73,6 +73,9 @@ fn kind_case(who: &Actor) -> i64 {
 /// Whether a member can read a resource, as the workspace's grants decide.
 pub type Reads = dyn Fn(&Actor, &ResourceRef) -> bool;
 
+/// Whether an actor reads a resource, as the runtime decides it.
+pub type ReadDecision = dyn Fn(&Actor, &ResourceRef) -> bool;
+
 /// Carry out the workspace's add-member action for `who`: what a scenario naming a person
 /// (`person("Mia")`) does, as a seed writes only through declared actions.
 pub type MemberAdder = dyn Fn(&Actor) -> Result<(), String>;
@@ -130,6 +133,14 @@ impl Core {
         }
         // Grants may have moved even where the roles did not: every reader runs again.
         self.view_states.borrow_mut().set(members_key(), value);
+    }
+
+    /// Whether `who` reads `at` by the read decision the host gave, as the one it acts for
+    /// ([`crate::Runtime::read_decision`]).
+    pub(crate) fn reads_as(&self, who: &Actor, at: &ResourceRef) -> bool {
+        let principal = self.principals.borrow().get(who).cloned();
+        let reads = self.members.borrow().reads.clone();
+        reads.is_none_or(|reads| reads(principal.as_ref().unwrap_or(who), at))
     }
 
     /// Read who is in the workspace from `root`, its members' resource, whose reading the host

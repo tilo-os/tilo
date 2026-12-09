@@ -884,7 +884,7 @@ impl Host {
     }
 
     /// The app and the resource the published id `item` names, when the reader may read it.
-    fn readable<'a>(
+    pub(crate) fn readable<'a>(
         &self,
         item: &'a str,
         reads: &dyn Fn(&ResourceRef) -> bool,

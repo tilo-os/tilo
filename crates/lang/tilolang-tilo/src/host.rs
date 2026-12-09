@@ -1522,6 +1522,7 @@ impl Host {
         // an agent's delegation and the answers the person gave it, and the code's authors.
         let authority = TiloAuthority::new(viewer.clone(), access);
         let runtime = Runtime::new(store.clone(), authority.clone())?;
+        authority.read_by(runtime.read_decision());
         runtime.set_clock(system_time);
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
         let triggers = crate::triggers::Schedule::new(store.watch());

@@ -29,7 +29,7 @@ use tilo_action_policy::{
 use tilo_member_types::MemberId;
 use tilolang_runtime::authority::Reach;
 use tilolang_runtime::meta::Meta;
-use tilolang_runtime::{ActionInfo, Actor, Authority, Decision, ModuleHash, Refusal};
+use tilolang_runtime::{ActionInfo, Actor, Authority, Decision, ModuleHash, Refusal, ResourceRef};
 
 use crate::meta::{MetaExt as _, action_kind};
 
@@ -87,6 +87,8 @@ pub struct TiloAuthority {
     /// ([`TiloAuthority::as_local_window`]).
     local: Rc<RefCell<Option<LocalWindow>>>,
     state: Rc<RefCell<State>>,
+    /// Where the runtime's read decision is asked ([`Self::read_by`]).
+    reads: Rc<RefCell<Option<Rc<tilolang_runtime::members::ReadDecision>>>>,
 }
 
 /// A window on a device with no workspace: the app's own records, and those of the packages it
@@ -110,7 +112,22 @@ impl TiloAuthority {
             verdicts: Rc::default(),
             local: Rc::default(),
             state: Rc::default(),
+            reads: Rc::default(),
         }
+    }
+
+    /// Decide who reads a resource by the runtime's read decision, `reads`, whenever it is asked.
+    pub(crate) fn read_by(&self, reads: impl Fn(&Actor, &ResourceRef) -> bool + 'static) {
+        *self.reads.borrow_mut() = Some(Rc::new(reads));
+    }
+
+    /// Whether `who` reads `at` by the runtime's read decision: a member, or a Shortcut's run as
+    /// the person it acts for. An app acting by itself and a visitor are decided by the rules
+    /// alone.
+    pub(crate) fn reads(&self, who: &Actor, at: &ResourceRef) -> bool {
+        let ruled = matches!(who, Actor::App(_) | Actor::Visitor(_));
+        let reads = self.reads.borrow();
+        ruled || reads.as_ref().is_none_or(|reads| reads(who, at))
     }
 
     /// Decide the person's own part of what the viewer invokes by what their device says
@@ -631,6 +648,12 @@ impl TiloAuthority {
         chain: &[ModuleHash],
         action: &ActionInfo,
     ) -> (Answer, DeviceSays, Option<Refusal>) {
+        // A resource the invoker may not read is none to act on: refused as one not there is,
+        // naming nobody who could allow it.
+        let target = action.target.as_ref().map(|target| &target.resource);
+        if target.is_some_and(|at| !self.reads(invoker, at)) {
+            return (Answer::Deny, DeviceSays::Nothing, None);
+        }
         // A window on a device with no workspace reads its private store's policy as its
         // access: the same grants a joined window's device decides through.
         let access = self.local_access().or_else(|| (self.access)());
@@ -672,11 +695,11 @@ impl TiloAuthority {
                 // A resource stands where its own node stands: the document it is in, or, for an
                 // item of it, the item under the app's resources, which is the node a share of that
                 // item names. An action and the grant that lets a person write there read one node.
-                Some(target) => match &target.item {
+                Some(target) => match &target.resource.item {
                     Some(item) => node
                         .any(tilo_action_policy::Level::Resource)
                         .item(item.clone()),
-                    None => node.resource(target.document.clone()),
+                    None => node.resource(format!("tl:{}:{}", action.app, target.resource.doc)),
                 },
                 None if sealed => node.resource(""),
                 None => node,

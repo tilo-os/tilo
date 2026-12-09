@@ -162,6 +162,21 @@ fn export_format(
     item: &ResourceRef,
     format: &str,
 ) -> (Saved, Vec<String>) {
+    let (saved, menu) = choose_format(instance, far, device, item, format);
+    let mut saved = saved;
+    assert_eq!(saved.len(), 1, "one file is saved: {saved:?}");
+    (saved.pop().unwrap(), menu)
+}
+
+/// Choose the format `format` on the menu of `item`, and read back every file it saved, none
+/// included, and the menu's commands.
+fn choose_format(
+    instance: &mut Instance,
+    far: &mut End,
+    device: &Device,
+    item: &ResourceRef,
+    format: &str,
+) -> (Vec<Saved>, Vec<String>) {
     let (level, menu, key) = open_menu(instance, far, item, format);
     told(far);
     tell(
@@ -175,9 +190,8 @@ fn export_format(
             gesture: None,
         },
     );
-    let mut saved = device.saved.borrow_mut();
-    assert_eq!(saved.len(), 1, "one file is saved: {saved:?}");
-    (saved.pop().unwrap(), menu)
+    let saved = device.saved.borrow_mut().drain(..).collect();
+    (saved, menu)
 }
 
 #[test]
@@ -255,6 +269,172 @@ fn a_channels_menu_exports_its_messages_as_markdown_in_order() {
     assert!(
         opens[2].starts_with("- **Robin**") && opens[2].ends_with(": Morning."),
         "a relayed message stands under the name it was written with elsewhere: {text}"
+    );
+}
+
+/// What Chat's `export_markdown` answers when called through the action API on the conversation
+/// `address` as `acting`: the address resolved among what the host publishes, its action built
+/// and run as any API caller's is.
+fn api_export(
+    host: &Host,
+    acting: &tilo_actions::Acting,
+    address: &str,
+) -> Result<tilo_actions::EncodedAction, tilo_actions::api::ApiError> {
+    let caller =
+        tilolang_tilo::publish::Caller::from(&tilo_actions::ActionInvoker::admitted(acting));
+    let planner: std::sync::Arc<dyn tilolang_tilo::publish::Planner> =
+        std::sync::Arc::new(host.handle().with_caller(move || Some(caller.clone())));
+    let resources: Vec<tilo_actions::ResourceSpec> =
+        tilolang_tilo::publish::Publications::new(host)
+            .addressed(host, &planner, address)
+            .map(Rc::unwrap_or_clone)
+            .into_iter()
+            .collect();
+    tilo_actions::api::encode_json(
+        &resources,
+        &tilo_actions::ActionAddress::new(address.to_owned(), "export_markdown".to_owned()),
+        &serde_json::Map::new(),
+    )
+}
+
+/// That the API answers `acting`'s `export_markdown` on `address` exactly as on a well-formed
+/// address that names nothing, and says nothing the conversation holds.
+fn assert_answered_as_missing(host: &Host, acting: &tilo_actions::Acting, address: &str) {
+    let mut absent = address.to_owned();
+    let last = absent.pop();
+    absent.push(if last == Some('0') { '1' } else { '0' });
+    let answer = format!("{:?}", api_export(host, acting, address));
+    let missing = format!("{:?}", api_export(host, acting, &absent)).replace(&absent, address);
+    assert!(!answer.contains("4711"), "{answer}");
+    assert_eq!(
+        answer, missing,
+        "the denied channel answers {acting:?} as a channel that is not there"
+    );
+}
+
+/// A Deny naming Ada at `node` of Chat's tree, on a workspace where she is an editor: the access
+/// her window decides by.
+fn deny_ada_at(instance: &Instance, node: Option<tilo_action_policy::TreePath>) {
+    use tilo_action_policy::{Answer, Grant, Grantee, MemberAccess, Role, WorkspacePolicy};
+    let mut policy = WorkspacePolicy::new("workspace", "sol");
+    policy.members.insert("ada".to_owned(), Role::Editor.into());
+    policy.grants.extend(node.map(|node| {
+        Grant::new(
+            "ada-denied",
+            Grantee::person("ada"),
+            node,
+            tilo_action_types::KindSet::ALL,
+            Answer::Deny,
+            Grantee::person("sol"),
+        )
+    }));
+    instance.set_access(Rc::new(move || {
+        Some(MemberAccess::person(policy.clone(), "ada"))
+    }));
+}
+
+/// An export format an app declares is an action of that app, and it reads only what the
+/// person may read: under a Deny naming Ada at a channel, the channel's "Markdown" saves nothing
+/// for her, and the action API answers its `export_markdown` as it answers one on a channel that
+/// was never there, called by her or by a Shortcut's run of hers. Before the Deny, both export
+/// it; another channel she reads still exports, and she still writes in it.
+#[test]
+fn an_apps_export_format_saves_nothing_its_person_may_not_read() {
+    use tilo_action_policy::TreePath;
+    use tilolang_tilo::meta::MetaExt as _;
+    const SECRET: &str = "The safe's code is 4711.";
+    static PACKAGES: &[(&str, &str)] = &[crate::fixtures::CHAT];
+    let (mut instance, mut far, device) = window(CHAT_APP, PACKAGES);
+    let host = instance.host().expect("the host");
+    let root = host.root_of(CHAT_APP).unwrap();
+    let design = call(
+        &instance,
+        CHAT_APP,
+        "ada",
+        "new_channel",
+        vec![Value::resource(&root), Value::text("design")],
+    );
+    let _ = call(
+        &instance,
+        CHAT_APP,
+        "ada",
+        "send",
+        vec![design.clone(), rich(SECRET)],
+    );
+    let design = target(&design);
+    let general = call(
+        &instance,
+        CHAT_APP,
+        "ada",
+        "new_channel",
+        vec![Value::resource(&root), Value::text("general")],
+    );
+    host.add_workspace_member(&Actor::from(MemberId::person("ada")))
+        .expect("Ada is in the workspace");
+    let package = host.package(CHAT_APP).expect("the package");
+    let node_of = |at: &ResourceRef| {
+        let kind = package
+            .meta
+            .types
+            .iter()
+            .find(|declared| declared.id == at.ty)
+            .map(|declared| package.meta.kind_of(&declared.name))
+            .expect("the type is declared");
+        TreePath::workspace("workspace")
+            .app(CHAT_APP)
+            .kind(kind)
+            .resource(at.id_string())
+    };
+    let address = format!("tl:{CHAT_APP}:{}", design.id_string());
+    let callers = [
+        tilo_actions::Acting::person("ada"),
+        tilo_actions::Acting::automation("tidy-up").acting_for(tilo_actions::Acting::person("ada")),
+    ];
+
+    deny_ada_at(&instance, None);
+    instance.update();
+    let (saved, _) = choose_format(&mut instance, &mut far, &device, &design, "Markdown");
+    assert!(
+        saved.len() == 1 && saved[0].content.contains(SECRET),
+        "an editor exports the channel: {saved:?}"
+    );
+    for acting in &callers {
+        let exported = api_export(&host, acting, &address);
+        assert!(
+            exported.is_ok(),
+            "the API exports it for {acting:?}: {exported:?}"
+        );
+    }
+
+    deny_ada_at(&instance, Some(node_of(&design)));
+    instance.update();
+    let (saved, _) = choose_format(&mut instance, &mut far, &device, &design, "Markdown");
+    assert!(
+        saved.is_empty(),
+        "the denied channel saves nothing: {saved:?}"
+    );
+    for acting in &callers {
+        assert_answered_as_missing(&host, acting, &address);
+    }
+
+    let _ = call(
+        &instance,
+        CHAT_APP,
+        "ada",
+        "send",
+        vec![general.clone(), rich("Lunch at one.")],
+    );
+    instance.update();
+    let (saved, _) = choose_format(
+        &mut instance,
+        &mut far,
+        &device,
+        &target(&general),
+        "Markdown",
+    );
+    assert!(
+        saved.len() == 1 && saved[0].content.contains("Lunch at one."),
+        "a channel she reads still exports what she wrote in it: {saved:?}"
     );
 }
 

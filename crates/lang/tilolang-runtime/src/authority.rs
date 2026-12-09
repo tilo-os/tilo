@@ -96,10 +96,8 @@ impl ActionInfo {
 /// A resource an action is invoked on, as the policy names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionTarget {
-    /// The document it stands in, published (`tl:<app>:<doc>`).
-    pub document: String,
-    /// The item, when the resource is one of its document's; `None` for the document itself.
-    pub item: Option<String>,
+    /// The resource itself: its document, and its item when it is one of its document's.
+    pub resource: crate::value::ResourceRef,
     /// The kind of its type (`tl.<app>.<Type>`).
     pub kind: String,
 }

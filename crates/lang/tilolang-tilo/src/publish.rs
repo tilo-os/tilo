@@ -2374,6 +2374,14 @@ impl Publications {
     ) -> Option<Rc<ResourceSpec>> {
         let app = app_of(address)?;
         host.loaded(app)?;
+        // A resource the caller may not read is not published to them: a call on it answers as
+        // one on a resource that is not there. A Shortcut's run is decided as its person.
+        if let Some(caller) = planner.caller()
+            && let Ok((_, at)) = host.readable(address, &|_| true)
+            && !host.authority().reads(&caller.principal(), &at)
+        {
+            return None;
+        }
         let reached = reached_by_doc(host.store(), app, &[address.to_owned()]);
         let (doc, reached) = reached.into_iter().next()?;
         self.read(host, planner, &doc, Some(&reached)).map(Rc::new)

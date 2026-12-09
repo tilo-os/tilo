@@ -4427,8 +4427,7 @@ pub(crate) fn target_of(
         .iter()
         .find(|declared| declared.id == reference.target.ty)?;
     Some(crate::authority::ActionTarget {
-        document: format!("tl:{}:{}", meta.app, reference.target.doc),
-        item: reference.target.item.clone(),
+        resource: (*reference.target).clone(),
         kind: format!("tl.{}.{}", meta.app, ty.name),
     })
 }
