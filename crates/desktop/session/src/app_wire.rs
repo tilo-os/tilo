@@ -1179,4 +1179,309 @@ mod tests {
             "the window reads the answer the workspace gave"
         );
     }
+
+    /// The session's link to `launches`, reading the screen's personal reading from a service
+    /// that publishes it: no app declares the screen's kind.
+    #[cfg(target_os = "linux")]
+    fn screen_link(launches: &std::sync::Arc<Launches>) -> std::sync::Arc<Link> {
+        let link = Link::new(std::sync::Arc::new(|| {}));
+        link.admitting(std::sync::Arc::clone(launches));
+        let mut services = Services::default();
+        services.add(Box::new(Screen));
+        link.read_personal(&services);
+        link
+    }
+
+    /// A process standing for a launch, ended when dropped.
+    #[cfg(target_os = "linux")]
+    struct Running(std::process::Child);
+
+    #[cfg(target_os = "linux")]
+    impl Running {
+        fn start() -> Self {
+            use tilo_test_env::SpawnUnderEnvLock as _;
+            Self(
+                std::process::Command::new("sleep")
+                    .arg("30")
+                    .spawn_locked()
+                    .expect("a process to launch"),
+            )
+        }
+
+        fn pid(&self) -> u32 {
+            self.0.id()
+        }
+
+        fn end(mut self) {
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Running {
+        fn drop(&mut self) {
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn caller_of(app: &str, workspace: &str) -> Caller {
+        Caller {
+            app_id: app.to_owned(),
+            workspace: workspace.to_owned(),
+            opened_for: None,
+        }
+    }
+
+    /// A machine app's own process is not the launch the session recorded for it: the launcher
+    /// that started it is, and the app runs as its child. The broker attests a connection by
+    /// the exact process it came from, so the app's own connection speaks for no launch.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_machine_apps_own_process_is_attested_as_no_launch() {
+        use tilo_app_host::services::LauncherServices as _;
+        const APP: &str = "org.example.Editor";
+        const WORKSPACE: &str = "workspace-host";
+        let launches = std::sync::Arc::new(Launches::default());
+        // This process stands for `tilo-launcher machine-app`; the child for the app it spawned.
+        launches.started(std::process::id(), APP, WORKSPACE, false);
+        let app = Running::start();
+        assert!(
+            launches
+                .authenticated_launch(app.pid(), APP, WORKSPACE, None)
+                .unwrap()
+                .is_none(),
+            "the machine app's own process is no launch the session recorded"
+        );
+    }
+
+    /// A package that takes the id of a machine app the person ran earlier in this session is a
+    /// package all the same: it reads what it declares, never the person's own readings.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_package_with_a_machine_apps_id_reads_only_what_it_declares() {
+        use tilo_app_host::services::LauncherServices as _;
+        const APP: &str = "org.example.Editor";
+        const WORKSPACE: &str = "workspace-host";
+        let launches = std::sync::Arc::new(Launches::default());
+        let link = screen_link(&launches);
+
+        // The person runs the machine app, and closes it.
+        let machine = Running::start();
+        launches.started(machine.pid(), APP, WORKSPACE, false);
+        machine.end();
+
+        // A package installed under the same id starts in its sandbox, and its connection is
+        // attested as that id.
+        let package = Running::start();
+        launches.started(package.pid(), APP, WORKSPACE, true);
+        assert!(
+            launches
+                .authenticated_launch(package.pid(), APP, WORKSPACE, None)
+                .unwrap()
+                .is_some(),
+            "the package's connection is attested as its launch"
+        );
+        assert!(
+            link.reading_granted(&caller_of(APP, WORKSPACE), "session:screen")
+                .is_err(),
+            "a sandboxed package that declares no screen reads no screen, whatever ran under its \
+             id before"
+        );
+    }
+
+    /// The same while the machine app still runs beside the package.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_package_beside_a_running_machine_app_of_its_id_reads_only_what_it_declares() {
+        use tilo_app_host::services::LauncherServices as _;
+        const APP: &str = "org.example.Editor";
+        const WORKSPACE: &str = "workspace-host";
+        let launches = std::sync::Arc::new(Launches::default());
+        let link = screen_link(&launches);
+
+        let machine = Running::start();
+        launches.started(machine.pid(), APP, WORKSPACE, false);
+        let package = Running::start();
+        launches.started(package.pid(), APP, WORKSPACE, true);
+        assert!(
+            launches
+                .authenticated_launch(package.pid(), APP, WORKSPACE, None)
+                .unwrap()
+                .is_some(),
+            "the package's connection is attested as its launch"
+        );
+        assert!(
+            link.reading_granted(&caller_of(APP, WORKSPACE), "session:screen")
+                .is_err(),
+            "a sandboxed package reads no screen it does not declare"
+        );
+    }
+
+    /// An endpoint the login runs beside the session is no program the session started: it and
+    /// the package windows of its app read the person's own readings only as declared.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_endpoint_and_its_apps_windows_read_only_what_they_declare() {
+        use tilo_app_host::services::LauncherServices as _;
+        const APP: &str = "so.tilo.file-explorer";
+        const WORKSPACE: &str = "workspace-files";
+        let launches = std::sync::Arc::new(Launches::default());
+        let link = screen_link(&launches);
+
+        let endpoint = Running::start();
+        launches.endpoint(endpoint.pid(), APP);
+        assert!(
+            launches
+                .authenticated_launch(endpoint.pid(), APP, WORKSPACE, None)
+                .unwrap()
+                .is_some(),
+            "the endpoint's connection is attested as its app"
+        );
+        assert!(
+            link.reading_granted(&caller_of(APP, WORKSPACE), "session:screen")
+                .is_err(),
+            "the endpoint declares no screen"
+        );
+
+        let window = Running::start();
+        launches.started(window.pid(), APP, WORKSPACE, true);
+        assert!(
+            link.reading_granted(&caller_of(APP, WORKSPACE), "session:screen")
+                .is_err(),
+            "the app's sandboxed window declares no screen"
+        );
+    }
+
+    /// Files shows the nearby devices, destinations and transfers Nearby Send reads, in its
+    /// endpoint and its windows alike: its manifest declares the reading's kind, since neither is
+    /// a program the session runs itself.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn files_reads_nearby_send_by_declaring_its_kind() {
+        struct Nearby;
+        impl tilo_service::Service for Nearby {
+            fn resources(&self) -> Vec<ResourceSpec> {
+                vec![tilo_app_host::nearby_send::resource("Nearby Send")]
+            }
+            fn read(&self, _: &str) -> Option<serde_json::Value> {
+                None
+            }
+            fn invoke(
+                &mut self,
+                resource: &str,
+                action: &str,
+                _: &Map<String, serde_json::Value>,
+            ) -> Result<Started, ApiError> {
+                Err(ApiError::Unknown(tilo_actions::ActionAddress::new(
+                    resource, action,
+                )))
+            }
+        }
+        #[derive(serde::Deserialize)]
+        struct Manifest {
+            resources: Resources,
+        }
+        #[derive(serde::Deserialize)]
+        struct Resources {
+            kinds: Vec<String>,
+        }
+        const FILES: &str = "so.tilo.file-explorer";
+        const WORKSPACE: &str = "workspace-files";
+        let files: Manifest =
+            toml::from_str(include_str!("../../../../apps/tl/files/tilo-app.toml")).unwrap();
+        let launches = std::sync::Arc::new(Launches::default());
+        launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+            resource_kinds: [(FILES.to_owned(), files.resources.kinds)].into(),
+            ..crate::lists::AppLists::default()
+        }));
+        let link = Link::new(std::sync::Arc::new(|| {}));
+        link.admitting(std::sync::Arc::clone(&launches));
+        let mut services = Services::default();
+        services.add(Box::new(Nearby));
+        link.read_personal(&services);
+
+        // A Files window alone, in its sandbox: only the declaration admits it.
+        let window = Running::start();
+        launches.started(window.pid(), FILES, WORKSPACE, true);
+        assert_eq!(
+            link.reading_granted(
+                &caller_of(FILES, WORKSPACE),
+                tilo_app_host::nearby_send::RESOURCE
+            ),
+            Ok(()),
+            "Files declares Nearby Send's kind"
+        );
+        let endpoint = Running::start();
+        launches.endpoint(endpoint.pid(), FILES);
+        assert_eq!(
+            link.reading_granted(
+                &caller_of(FILES, WORKSPACE),
+                tilo_app_host::nearby_send::RESOURCE
+            ),
+            Ok(()),
+            "its endpoint beside it reads it as declared too"
+        );
+        assert!(
+            link.reading_granted(
+                &caller_of("so.tilo.mail", WORKSPACE),
+                tilo_app_host::nearby_send::RESOURCE
+            )
+            .is_err(),
+            "an app that does not declare it reads no Nearby Send"
+        );
+    }
+
+    /// A package that takes the id of a surface the session runs is a package all the same: it
+    /// reads no undeclared reading beside the running surface, after the surface ended, or alone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_package_with_a_surfaces_id_reads_only_what_it_declares() {
+        const SURFACE: &str = "so.tilo.topbar";
+        const WORKSPACE: &str = "workspace-surface";
+        let screen = |launches: &std::sync::Arc<Launches>| {
+            screen_link(launches).reading_granted(&caller_of(SURFACE, WORKSPACE), "session:screen")
+        };
+
+        let launches = std::sync::Arc::new(Launches::default());
+        assert!(screen(&launches).is_err(), "nothing runs under the id");
+        let surface = Running::start();
+        launches.started_surface(surface.pid(), SURFACE, WORKSPACE);
+        assert_eq!(
+            screen(&launches),
+            Ok(()),
+            "the running surface is the session's own"
+        );
+        let package = Running::start();
+        launches.started(package.pid(), SURFACE, WORKSPACE, true);
+        assert!(
+            screen(&launches).is_err(),
+            "a package beside the running surface takes no standing from it"
+        );
+        surface.end();
+        assert!(
+            screen(&launches).is_err(),
+            "a package after the surface ended reads only what it declares"
+        );
+    }
+
+    /// A surface that ended leaves no standing behind it under its id.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_surface_that_ended_leaves_its_id_nothing_of_its_own() {
+        const SURFACE: &str = "so.tilo.topbar";
+        const WORKSPACE: &str = "workspace-surface";
+        let launches = std::sync::Arc::new(Launches::default());
+        let surface = Running::start();
+        launches.started_surface(surface.pid(), SURFACE, WORKSPACE);
+        surface.end();
+        assert!(
+            screen_link(&launches)
+                .reading_granted(&caller_of(SURFACE, WORKSPACE), "session:screen")
+                .is_err(),
+            "an id whose surface ended is no program of the session's own"
+        );
+    }
 }

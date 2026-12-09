@@ -632,7 +632,7 @@ fn an_app_reads_the_persons_devices_only_by_declaring_them() {
     services.add(Box::new(Apps));
     link.serve(&mut services);
     // The shell the session runs itself: its own program, recorded as the session started it.
-    launches.started(std::process::id(), "so.tilo.shell", "", false);
+    launches.started_surface(std::process::id(), "so.tilo.shell", "");
     let session = Arc::new(SessionServices::new(Arc::new(|| {})));
     session.keep_published(Arc::clone(&link) as _);
     session.keep_readings(Arc::clone(&link) as _);

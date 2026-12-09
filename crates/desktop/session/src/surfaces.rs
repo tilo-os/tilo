@@ -1126,7 +1126,7 @@ impl Surfaces {
         if let Some(launches) = &self.launches {
             // A surface app is the session's own program, run in its own place: it is no package
             // in the launcher's sandbox.
-            launches.started(child.id(), &surface.app_id, workspace, false);
+            launches.started_surface(child.id(), &surface.app_id, workspace);
             // The daemon decides every launch this session starts, a surface's too: it records
             // the surface as the system image's app it is, and the app stays held until then.
             if self.services.is_some() && launches.decided_by_the_daemon() {

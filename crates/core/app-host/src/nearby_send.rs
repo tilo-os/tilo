@@ -151,7 +151,7 @@ pub struct Reading {
 /// The resource's declared type.
 #[derive(tilo_resource::Row)]
 #[row(
-    kind = "session",
+    kind = "so.tilo.session.nearby-send",
     label = "Nearby Send",
     effects = NearbySendAction
 )]

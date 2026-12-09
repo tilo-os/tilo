@@ -49,6 +49,11 @@ const MAX_WAITING_LAUNCHES: usize = 64;
 /// One launch the session made: which app it started, in which workspace,
 /// the process that runs it, and whether it runs in the launcher's own sandbox.
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of a launch: its sandbox, that the session runs it as its \
+              own, that it shows no window, and that it serves every workspace"
+)]
 struct Launch {
     app: String,
     workspace: String,
@@ -57,6 +62,10 @@ struct Launch {
     /// The launch runs in the launcher's own sandbox, as a package does: the files the person
     /// chose for it are answered with references its launcher binds, and no host path reaches it.
     sandboxed: bool,
+    /// The launch is a surface the session runs itself ([`Launches::started_surface`]): its
+    /// reads are the session's own. Every other launch, a host app or an endpoint included, is
+    /// an app.
+    own: bool,
     /// The launch runs with no window: it takes the app's actions on its records and is never
     /// handed an `open`. An app the session started so shows a window once the shell asks its
     /// process for one ([`Launches::window`]).
@@ -1059,17 +1068,31 @@ impl Launches {
     /// `sandboxed` is whether the launch runs in the launcher's own sandbox, which only a
     /// package's is.
     pub fn started(&self, pid: u32, app: &str, workspace: &str, sandboxed: bool) {
-        self.record(pid, app, workspace, sandboxed, false);
+        self.record(pid, app, workspace, sandboxed, false, false);
+    }
+
+    /// [`Self::started`] for a surface the session runs itself: the only launch that is the
+    /// session's own program ([`Self::own_program`]).
+    pub fn started_surface(&self, pid: u32, app: &str, workspace: &str) {
+        self.record(pid, app, workspace, false, false, true);
     }
 
     /// [`Self::started`] for a package launch with no window
     /// ([`LauncherServices::windowless`]): its connection takes the app's actions on its records
     /// and is never handed an `open`, until the shell asks its process for a window.
     pub fn started_windowless(&self, pid: u32, app: &str, workspace: &str) {
-        self.record(pid, app, workspace, true, true);
+        self.record(pid, app, workspace, true, true, false);
     }
 
-    fn record(&self, pid: u32, app: &str, workspace: &str, sandboxed: bool, windowless: bool) {
+    fn record(
+        &self,
+        pid: u32,
+        app: &str,
+        workspace: &str,
+        sandboxed: bool,
+        windowless: bool,
+        own: bool,
+    ) {
         let Some(start) = start_time(pid) else {
             tracing::warn!(
                 pid,
@@ -1085,6 +1108,7 @@ impl Launches {
                 workspace: workspace.to_owned(),
                 start,
                 sandboxed,
+                own,
                 windowless,
                 every_workspace: false,
                 tab: None,
@@ -1100,7 +1124,7 @@ impl Launches {
     /// own, and an `open` is never handed to it. A pid whose process cannot be read is recorded by
     /// nothing.
     pub fn endpoint(&self, pid: u32, app: &str) {
-        self.record(pid, app, "", false, true);
+        self.record(pid, app, "", false, true, false);
         if let Some(launch) = self.started.lock_recover().get_mut(&pid) {
             launch.every_workspace = true;
         }
@@ -1258,12 +1282,20 @@ impl Launches {
     /// Whether `app` is a program this session runs itself, as its surfaces are, rather than a
     /// package the launcher sandboxes: the session's own code reads the person's own state, and a
     /// package's reads what it declares.
+    ///
+    /// Only a surface that still runs counts. Any other live launch under the same id, a package,
+    /// a host app or an endpoint, makes it no: an app cannot be taken for the session's own by
+    /// naming a surface's id, or the id of a program that ran or runs beside it.
     #[must_use]
     pub fn own_program(&self, app: &str) -> bool {
-        self.started
+        let live: Vec<bool> = self
+            .started
             .lock_recover()
-            .values()
-            .any(|launch| launch.app == app && !launch.sandboxed)
+            .iter()
+            .filter(|(pid, launch)| launch.app == app && start_time(**pid) == Some(launch.start))
+            .map(|(_, launch)| launch.own)
+            .collect();
+        !live.is_empty() && live.iter().all(|own| *own)
     }
 
     /// The first launch `pid` is or descends from that `wanted` takes, while it still runs.

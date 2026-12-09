@@ -1259,6 +1259,8 @@ impl Apps {
         for kept in adopted {
             if !kept.launch.service {
                 if let Some(launches) = &launches {
+                    // A kept app is never the session's own program, whatever it was: only a
+                    // surface this run started is.
                     launches.started(kept.pid, &kept.launch.app, &kept.launch.workspace, false);
                     // A kept app the run before started is a launch the daemon decides again for
                     // this run: its connections are vouched for by the ticket it answers.
