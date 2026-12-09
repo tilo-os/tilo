@@ -180,6 +180,7 @@ impl crate::Shared {
             dispatch
                 .follow(
                     workspace.to_owned(),
+                    None,
                     tilo_app_host::install_request(workspace, release),
                 )
                 .then(move |answer| {

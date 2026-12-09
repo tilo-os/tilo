@@ -1287,8 +1287,9 @@ mod tests {
     /// in production, through the daemon's seat: the caller the host opened the instance for,
     /// else the person the session runs for, through the app the launcher named. A call that
     /// names no app is the caller the host attested: the person's own press is theirs, and an
-    /// agent acting through no app stays the agent. An instance opened for an agent, or for
-    /// another member, acts as them through its app, never as the person the session runs for.
+    /// agent acting through no app stays the agent. An instance opened for the person's agent acts
+    /// as it through its app, and one opened for another member reaches none of the services,
+    /// which act as the person the session runs for.
     #[test]
     fn a_call_is_decided_as_the_caller_the_instance_was_opened_for_through_its_app() {
         let seat = crate::seat_services::tests::ThroughTheSeat::serving("ada");
@@ -1361,21 +1362,29 @@ mod tests {
             "through it"
         );
 
-        let for_member = decided(
-            "so.tilo.mail",
-            Some(tilo_actions::remote::Caller::authenticated(
+        let mut services = tilo_service::Services::default();
+        let acting = Arc::new(std::sync::Mutex::new(None));
+        services.add(Box::new(Recording {
+            acting: Arc::clone(&acting),
+        }));
+        let for_member = tilo_app_host::services::Caller {
+            app_id: "so.tilo.mail".to_owned(),
+            workspace: "studio".to_owned(),
+            opened_for: Some(tilo_actions::remote::Caller::authenticated(
                 [9; 32], [10; 32],
             )),
+        };
+        let answered = seat.invoke(&mut services, &for_member, "lamp", "dim", br"{}");
+        assert!(
+            matches!(answered, runtime_collab::wire::Receipt::Refused { .. }),
+            "an instance opened for another member never acts as the person here: {answered:?}"
         );
-        assert_ne!(
-            for_member.person_id(),
-            Some("ada"),
-            "an instance opened for another member acts as them, never the person here"
-        );
-        assert_eq!(
-            app(&for_member).as_deref(),
-            Some("so.tilo.mail"),
-            "through it"
+        assert!(
+            acting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none(),
+            "and no service is asked"
         );
     }
 

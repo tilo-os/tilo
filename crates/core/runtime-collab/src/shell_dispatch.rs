@@ -209,7 +209,7 @@ impl ShellDispatch {
         workspace: Option<String>,
         request: InvokeRequest,
     ) -> Result<serde_json::Value, ActionFailure> {
-        Self::settled_output(&self.0.shell, workspace, request, None)
+        Self::settled_output(&self.0.shell, workspace, request, (None, None))
             .await
             .map(|output| output.value.unwrap_or_default())
     }
@@ -227,7 +227,26 @@ impl ShellDispatch {
         // The person's own call, made now by their press on the shell's own surfaces, names it.
         let press = tilo_actions::remote::press_points::handled();
         self.0.runtime.spawn(async move {
-            done.complete(Self::settled_output(&shell, workspace, request, press).await);
+            done.complete(Self::settled_output(&shell, workspace, request, (None, press)).await);
+        });
+        result
+    }
+
+    /// [`Self::follow`] as `caller`, named on the link, with no press of the person's: a call the
+    /// session relays for someone, which the daemon takes only from this device's person or their
+    /// agent.
+    #[must_use]
+    pub fn follow_as(
+        &self,
+        workspace: Option<String>,
+        caller: &Caller,
+        request: InvokeRequest,
+    ) -> Pending<Result<tilo_actions::ActionOutput, ActionFailure>> {
+        let (done, result) = tilo_actions::remote::pending();
+        let shell = self.0.shell.clone();
+        let named = Some(Box::new(caller.kept()));
+        self.0.runtime.spawn(async move {
+            done.complete(Self::settled_output(&shell, workspace, request, (named, None)).await);
         });
         result
     }
@@ -346,13 +365,13 @@ impl ShellDispatch {
         shell: &ShellClient,
         workspace: Option<String>,
         mut request: InvokeRequest,
-        press: Option<u32>,
+        (named, press): (Option<Box<tilo_actions::remote::KeptCaller>>, Option<u32>),
     ) -> Result<tilo_actions::ActionOutput, ActionFailure> {
         let invocation = request.invocation;
         request.wait_ms = held();
         let message = RemoteActionMessage::Invoke(request);
         let pressed = Self::pressed_on_shell(press, &message);
-        let receipt = match Self::ask_as(shell, workspace.clone(), None, message, (pressed, press))
+        let receipt = match Self::ask_as(shell, workspace.clone(), named, message, (pressed, press))
             .await
             .map_err(|error| refused(&error))?
         {

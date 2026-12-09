@@ -97,10 +97,12 @@ pub struct Link {
 /// the Workspace package's roots) run: the device's dispatch, which runs each where the
 /// workspace's governance publishes it, on whichever device holds it.
 pub(crate) trait WorkspaceActions: Send + Sync {
-    /// Run `request` in `workspace`: what it answered, told once it ended.
+    /// Run `request` in `workspace`, as the person's own call or, named, as `caller`'s: what it
+    /// answered, told once it ended.
     fn follow(
         &self,
         workspace: String,
+        caller: Option<&tilo_actions::remote::Caller>,
         request: tilo_actions::remote::InvokeRequest,
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::ActionOutput, tilo_actions::ActionFailure>,
@@ -111,12 +113,18 @@ impl WorkspaceActions for runtime_collab::ShellDispatch {
     fn follow(
         &self,
         workspace: String,
+        caller: Option<&tilo_actions::remote::Caller>,
         request: tilo_actions::remote::InvokeRequest,
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::ActionOutput, tilo_actions::ActionFailure>,
     > {
         // The answer arrives on the dispatch's own runtime, told once the action ended.
-        runtime_collab::ShellDispatch::follow(self, Some(workspace), request)
+        match caller {
+            None => runtime_collab::ShellDispatch::follow(self, Some(workspace), request),
+            Some(caller) => {
+                runtime_collab::ShellDispatch::follow_as(self, Some(workspace), caller, request)
+            }
+        }
     }
 }
 
@@ -203,14 +211,59 @@ impl Link {
         *self.dispatch.lock_recover() = Some(dispatch);
     }
 
+    /// The caller the host opened `caller`'s instance for, when that is someone other than the
+    /// person this session runs for and theirs (their agent, their run): another member, their
+    /// agent, a visitor at a page. The session's services act as its person, so such an instance
+    /// reaches none of them, and a workspace action it calls goes named as that caller to the
+    /// daemon, which refuses it. A call that names no app is the shell's own, relayed for its
+    /// person.
+    fn opened_for_someone_else<'a>(
+        &self,
+        caller: &'a Caller,
+    ) -> Option<&'a tilo_actions::remote::Caller> {
+        let opened_for = caller
+            .opened_for
+            .as_ref()
+            .filter(|_| !caller.app_id.is_empty())?;
+        let acting = opened_for.acting();
+        let whose = acting
+            .person_id()
+            .or_else(|| {
+                let agent = acting.member_id()?.agent_person()?;
+                Some(agent.as_str())
+            })
+            .or_else(|| acting.acted_for_person());
+        (whose != self.person.get().map(String::as_str)).then_some(opened_for)
+    }
+
+    /// What the services read of `resource` for `caller`: nothing for an instance opened for
+    /// someone else, which is answered as if no service published it, since they read as this
+    /// session's person.
+    fn read_for(
+        &self,
+        services: &Services,
+        caller: &Caller,
+        resource: &str,
+    ) -> Option<serde_json::Value> {
+        if self.opened_for_someone_else(caller).is_some() {
+            return None;
+        }
+        services.read_for(&caller.app_id, &caller.workspace, resource)
+    }
+
     /// Refuse `resource`'s reading to `caller` when it is the person's own, the caller is not a
     /// program this session runs itself, and its signed manifest does not declare the reading's
-    /// kind: a package's app reads what it declares (the device's list of installed apps, for
-    /// one that offers them), never the person's clipboard or their notifications unasked.
+    /// kind: a package's app reads what it declares (the device's list of installed apps, for one
+    /// that offers them), never the person's clipboard or their notifications unasked. An
+    /// instance opened for someone else is refused nothing: it reads every reading as missing
+    /// ([`Self::read_for`]), so denied is the same as missing.
     pub(crate) fn reading_granted(&self, caller: &Caller, resource: &str) -> Result<(), String> {
         let Some(kind) = self.personal.lock_recover().readings.get(resource).cloned() else {
             return Ok(());
         };
+        if self.opened_for_someone_else(caller).is_some() {
+            return Ok(());
+        }
         let granted = self.launches.get().is_none_or(|launches| {
             launches.own_program(&caller.app_id) || launches.declares_kind(&caller.app_id, &kind)
         });
@@ -297,10 +350,9 @@ impl Link {
                     else {
                         continue;
                     };
-                    if services
-                        .read_for(&caller.app_id, &caller.workspace, &resource)
-                        .is_none()
-                    {
+                    // The services act as this session's person: an instance opened for someone
+                    // else finds none of them.
+                    if self.read_for(services, &caller, &resource).is_none() {
                         let _ = reply.send(Receipt::Refused {
                             code: "refused".to_owned(),
                             message: format!("this session publishes no `{resource}` resource"),
@@ -385,8 +437,13 @@ impl Link {
             appearance: None,
             signed: None,
         };
+        // An instance opened for someone else goes named as them, never as this session's person,
+        // and the daemon refuses it.
+        let named = self
+            .opened_for_someone_else(caller)
+            .map(|opened_for| opened_for.clone().through_app(caller.app_id.clone()));
         dispatch
-            .follow(caller.workspace.clone(), request)
+            .follow(caller.workspace.clone(), named.as_ref(), request)
             .then(move |answer| {
                 // The window hears the failure as the workspace made it: its code and its words.
                 let _ = reply.send(match answer {
@@ -417,7 +474,7 @@ impl Link {
             Err(reason) => {
                 let _ = reply.send(Err(reason));
             }
-            Ok(()) => match services.read_for(&caller.app_id, &caller.workspace, resource) {
+            Ok(()) => match self.read_for(services, caller, resource) {
                 Some(value) => {
                     let _ = reply.send(Ok((services.revision(), Some(encoded(&value)))));
                 }
@@ -450,12 +507,8 @@ impl Link {
             // What the person keeps for the session's own programs is decided at every pass: an
             // app never sent it, however its grant came to be known after its watch began.
             let reading = match self.reading_granted(&watch.caller, &watch.resource) {
-                Ok(()) => services
-                    .read_for(
-                        &watch.caller.app_id,
-                        &watch.caller.workspace,
-                        &watch.resource,
-                    )
+                Ok(()) => self
+                    .read_for(services, &watch.caller, &watch.resource)
                     .map(|value| encoded(&value)),
                 Err(reason) => {
                     self.surface_refusal(&watch.caller, &watch.resource, &reason);
@@ -1150,6 +1203,7 @@ mod tests {
         fn follow(
             &self,
             workspace: String,
+            _caller: Option<&tilo_actions::remote::Caller>,
             request: tilo_actions::remote::InvokeRequest,
         ) -> tilo_actions::remote::Pending<
             Result<tilo_actions::ActionOutput, tilo_actions::ActionFailure>,

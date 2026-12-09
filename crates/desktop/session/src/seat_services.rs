@@ -1243,4 +1243,237 @@ pub(crate) mod tests {
         assert!(!heard.replayed, "a change made now is news");
         drop(shell);
     }
+
+    /// A service that runs every call as the person at this device, saying who it was asked as.
+    struct Door(Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl tilo_service::Service for Door {
+        fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+            let mut card = tilo_actions::ResourceSpec::new("test:card", "test.card", "Card");
+            card.personal = true;
+            vec![
+                tilo_actions::ResourceSpec::new("test:door", "test", "Door").with_action(
+                    tilo_actions::ActionSpec::immediate_encoded(
+                        "open",
+                        "Open",
+                        tilo_actions::ExecutionLocus::ClientLocal,
+                        tilo_actions::EncodedAction {
+                            type_id: "test.open".into(),
+                            payload: Vec::new(),
+                        },
+                    ),
+                ),
+                card,
+            ]
+        }
+
+        fn read(&self, resource: &str) -> Option<Value> {
+            matches!(resource, "test:door" | "test:card")
+                .then(|| serde_json::json!({ "open": false }))
+        }
+
+        fn invoke(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &serde_json::Map<String, Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push("the person at this device".to_owned());
+            Ok(tilo_service::Started::Done(ActionOutput::default()))
+        }
+    }
+
+    /// An instance of an app the device opened for another member (Bo, at a page this device
+    /// serves) reaches none of the session's services, which act as the person whose session this
+    /// is: its call reads as an action that does not exist. The person's own page and their agent
+    /// keep what they reached.
+    #[test]
+    fn an_instance_opened_for_another_member_is_not_the_devices_person() {
+        let seat = ThroughTheSeat::serving("ada");
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Door(Arc::clone(&asked))));
+        let opened_for = |caller: tilo_actions::remote::Caller| tilo_app_host::services::Caller {
+            app_id: "so.tilo.settings".to_owned(),
+            workspace: "studio".to_owned(),
+            opened_for: Some(caller),
+        };
+
+        let bo = opened_for(Caller::authenticated([9; 32], [10; 32]).in_workspace("studio"));
+        let answered = seat.invoke(&mut services, &bo, "test:door", "open", b"{}");
+        let missing = seat.invoke(&mut services, &bo, "test:none", "open", b"{}");
+        let missing = format!("{missing:?}").replace("test:none", "test:door");
+        assert_eq!(
+            format!("{answered:?}"),
+            missing,
+            "Bo's instance is refused as a resource this session does not publish"
+        );
+        assert!(
+            asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "and nothing ran with the device's person's reach"
+        );
+
+        for (theirs, why) in [
+            (Caller::local_person("ada"), "the person's own page"),
+            (Caller::local_agent("helper", "ada"), "the person's agent"),
+        ] {
+            let answered = seat.invoke(
+                &mut services,
+                &opened_for(theirs),
+                "test:door",
+                "open",
+                b"{}",
+            );
+            assert!(
+                matches!(answered, runtime_collab::wire::Receipt::Done(_)),
+                "{why} keeps its reach: {answered:?}"
+            );
+        }
+        assert_eq!(
+            asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            2,
+            "both ran"
+        );
+    }
+
+    /// Every reading of the session's services reads to an instance the device opened for another
+    /// member as one no service publishes, whether it reads it once or follows it: the person's
+    /// activity across all their workspaces, a reading of the person's own, any other. The
+    /// person's own page, named by their root key as the session names its person, reads them.
+    #[test]
+    fn an_instance_opened_for_another_member_reads_every_reading_as_missing() {
+        let root = [1; 32];
+        let seat = ThroughTheSeat::serving(&hex::encode(root));
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Door(Arc::default())));
+        services.add(Box::new(crate::activity_service::Served::new(
+            tilo_session_core::desktop::session::activity_requests(Arc::default()),
+        )));
+        let opened_for = |caller: Caller| tilo_app_host::services::Caller {
+            app_id: "so.tilo.settings".to_owned(),
+            workspace: "studio".to_owned(),
+            opened_for: Some(caller.in_workspace("studio")),
+        };
+        let mut read = |caller: &tilo_app_host::services::Caller, resource: &str| {
+            let mut answered = {
+                let _inside = tilo_rt::app().handle().enter();
+                tilo_app_host::seat::SeatPublished::new(seat.daemon.seat())
+                    .snapshot(caller, resource)
+            };
+            let snapshot = tilo_test_env::wait_for("the session to answer the read", || {
+                seat.link.serve(&mut services);
+                answered.try_recv().ok()
+            });
+            let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let watch = PublishedResources::watch(&*seat.link, caller, resource, sink).unwrap();
+            seat.link.serve(&mut services);
+            seat.link.unwatch(watch);
+            let followed = format!("{:?}", events.try_recv()).replace(resource, "the resource");
+            (snapshot, followed)
+        };
+        let bo = opened_for(Caller::authenticated([9; 32], [10; 32]));
+        let missing = read(&bo, "test:none");
+        let resources = [
+            "test:door".to_owned(),
+            "test:card".to_owned(),
+            crate::activity_service::feed_resource("all", "all-time", "", 0),
+        ];
+        for resource in &resources {
+            assert_eq!(
+                read(&bo, resource),
+                missing,
+                "Bo's instance reads `{resource}` as one no service publishes"
+            );
+        }
+        let ada = opened_for(Caller::authenticated(root, [2; 32]));
+        for resource in &resources {
+            let (snapshot, _) = read(&ada, resource);
+            assert!(
+                matches!(snapshot, Ok((_, Some(_)))),
+                "the person's own page reads `{resource}`: {snapshot:?}"
+            );
+        }
+    }
+
+    /// The same instance calls the workspace's own governance (Settings' Save) in a workspace this
+    /// device's person founded: the call goes to the daemon named as the one it was opened for,
+    /// and the daemon refuses it, since it takes only this device's person and their agents named
+    /// on the shell link. So it is refused for Bo whether he is no member or a member whose place
+    /// would let him set the policy, and the policy stays as it was.
+    #[test]
+    fn an_instance_opened_for_another_member_sets_no_policy_as_the_founder() {
+        const STUDIO: &str = "5c07c075-0000-4000-8000-0000000000c2";
+        let daemon = crate::daemon_fixture::TestDaemon::writing(&[STUDIO]);
+        let link = crate::app_wire::Link::new(tilo_service::LoopWake::default().handle());
+        link.runs_for("ada");
+        let shell = daemon.shell_client();
+        link.dispatching(Arc::new(shell.dispatch()) as Arc<dyn crate::app_wire::WorkspaceActions>);
+        serve_on(
+            shell.clone(),
+            SeatParts {
+                published: Arc::clone(&link) as Arc<dyn PublishedResources>,
+                ..serving_nothing()
+            },
+        );
+        tilo_test_env::wait_until("the session serves the seat", || daemon.seat().served());
+        let workspaces = daemon.workspaces().clone();
+        tilo_rt::app()
+            .block_on(workspaces.add_member(
+                STUDIO,
+                &daemon.certificate(),
+                tilo_workspace_service::workspaces::AddMemberRequest {
+                    request_id: [12; 32],
+                    user_public_key: [11; 32],
+                    place: tilo_workspace_service::workspaces::MemberPlace::Administrator,
+                    name: Some("Bo".to_owned()),
+                },
+            ))
+            .expect("the runtime runs")
+            .expect("the founder makes Bo an administrator");
+        let policy = || {
+            tilo_rt::app()
+                .block_on(workspaces.content_policy(STUDIO))
+                .expect("the runtime runs")
+        };
+        let before = policy();
+        assert!(
+            before.is_some(),
+            "the founder's device holds the workspace's policy"
+        );
+        let mut services = tilo_service::Services::default();
+        for (bo, who) in [([9; 32], "no member"), ([11; 32], "an administrator")] {
+            let mut answered = {
+                let _inside = tilo_rt::app().handle().enter();
+                tilo_app_host::seat::SeatPublished::new(daemon.seat()).invoke(
+                    &tilo_app_host::services::Caller {
+                        app_id: "so.tilo.settings".to_owned(),
+                        workspace: STUDIO.to_owned(),
+                        opened_for: Some(Caller::authenticated(bo, [10; 32]).in_workspace(STUDIO)),
+                    },
+                    "workspace/content",
+                    "set-policy",
+                    serde_json::to_vec(&serde_json::json!({ "file_bytes": 1_048_576 })).unwrap(),
+                )
+            };
+            let answered = tilo_test_env::wait_for("the session answers the call", || {
+                link.serve(&mut services);
+                answered.try_recv().ok()
+            });
+            assert!(
+                matches!(answered, runtime_collab::wire::Receipt::Refused { .. }),
+                "Bo's instance, Bo {who}, set the workspace's policy: {answered:?}"
+            );
+            assert_eq!(policy(), before, "and the policy is as it was");
+        }
+        drop(shell);
+    }
 }
