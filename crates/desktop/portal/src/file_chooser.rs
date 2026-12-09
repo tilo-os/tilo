@@ -20,7 +20,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tilo_service::Question;
 use zbus::interface;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
@@ -189,7 +188,8 @@ pub async fn pick(
 ) -> Outcome {
     let writable_directory = question.directory && question.writable_directory;
     let kind = kind_of(&question);
-    let paths = choose(&portal.questions, caller, question_handle(path), &question).await?;
+    let asker = portal.consents().asker();
+    let paths = choose(asker, caller, question_handle(path), &question).await?;
     let exports = doc_store::exports(portal.chosen(), caller, &paths, kind).map_err(|reason| {
         tracing::warn!(%reason, app = %caller.app_id, "a chosen file is not given to the app");
         Ended::Failed
@@ -232,7 +232,7 @@ pub const fn kind_of(question: &FileChooserQuestion) -> tilo_dialogs::chosen::Ki
 /// [`Ended::Cancelled`] when the person chose nothing or the lockdown forbids saving, and
 /// [`Ended::Failed`] for an answer that does not fit the question.
 pub async fn choose(
-    questions: &tilo_service::AskSender,
+    asker: &crate::ask::Asker,
     caller: &PortalCaller,
     handle: String,
     question: &FileChooserQuestion,
@@ -243,14 +243,10 @@ pub async fn choose(
         return Err(Ended::Cancelled);
     }
     let writable_directory = question.directory && question.writable_directory;
-    let asked = questions.ask(Question {
-        handle,
-        kind: FILE_CHOOSER_QUESTION.into(),
-        app_id: Some(caller.app_id.clone()),
-        label: caller.app_id.clone(),
-        details: serde_json::to_value(question).unwrap_or_default(),
-    });
-    let chosen = asked.await.ok_or(Ended::Cancelled)?;
+    let details = serde_json::to_value(question).unwrap_or_default();
+    let subject = details.to_string();
+    let chosen = asker.ask(caller, handle, FILE_CHOOSER_QUESTION, subject, details);
+    let chosen = chosen.await.ok_or(Ended::Cancelled)?;
     let paths = chosen
         .uris
         .iter()

@@ -29,6 +29,7 @@ use tilo_dialogs::chosen::{AppKey, ChosenTable, Kind};
 use tilo_dialogs::portal::PickCancellation;
 use tilo_lock::MutexRecover as _;
 use tilo_portal::PortalCaller;
+use tilo_portal::ask::Asker;
 use tilo_portal::file_chooser::{FileChooserQuestion, PickerFilter};
 use tilo_portal::reply::Ended;
 use tilo_service::{AskSender, Wake};
@@ -158,9 +159,11 @@ fn serve_at(path: &std::path::Path, serving: Serving) -> Result<Served, String> 
         wake: Mutex::new(Some(serving.wake)),
     });
     let shared = ServiceServing {
-        person: serving
-            .questions
-            .map(|questions| Arc::new(SessionPerson { questions }) as Arc<dyn Person>),
+        person: serving.questions.map(|questions| {
+            Arc::new(SessionPerson {
+                asker: Asker::new(questions),
+            }) as Arc<dyn Person>
+        }),
         grants: Arc::new(ChosenGrants {
             chosen: serving.chosen,
             files: serving.files,
@@ -689,7 +692,7 @@ fn granted_of(chosen: tilo_dialogs::chosen::Chosen) -> Granted {
 
 /// The session's own file chooser, asked as the desktop portal asks it.
 struct SessionPerson {
-    questions: AskSender,
+    asker: Asker,
 }
 
 impl Person for SessionPerson {
@@ -724,16 +727,7 @@ impl SessionPerson {
         if cancellation.is_some_and(PickCancellation::is_cancelled) {
             return Err(Asked::Cancelled);
         }
-        // The page may finish downloading after the person switches workspace. Ask in
-        // the one that launched Browser, which also determines the initial save folder.
-        let questions = if question.save
-            && tilo_app_id::fleet_id(tilo_app_id::build_of(&caller.app))
-                == tilo_app_id::apps::BROWSER
-        {
-            self.questions.in_workspace(&caller.workspace)
-        } else {
-            self.questions.clone()
-        };
+        let questions = self.asker.clone();
         let caller = PortalCaller {
             workspace: Some(caller.workspace.clone()),
             sandboxed: false,

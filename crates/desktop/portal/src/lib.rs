@@ -34,6 +34,7 @@ pub mod access;
 pub mod account;
 pub mod app_chooser;
 pub mod appearance;
+pub mod ask;
 pub mod auth;
 pub mod background;
 pub mod capture_broker;
@@ -547,12 +548,6 @@ impl Portal {
         self
     }
 
-    /// The questions it asks through.
-    #[must_use]
-    pub const fn questions(&self) -> &AskSender {
-        &self.questions
-    }
-
     /// The settings it serves, kept current by [`settings::follow_appearance`].
     #[must_use]
     pub const fn settings(&self) -> &Settings {
@@ -678,7 +673,8 @@ impl Portal {
     }
 
     /// Ask the person question `kind` for `caller` on behalf of request
-    /// `path`, with `details` for the sheet.
+    /// `path`, with `details` for the sheet, in the caller's workspace. The
+    /// same question of the same app waiting already is not asked twice.
     ///
     /// # Errors
     /// [`reply::Ended::Cancelled`] when they declined.
@@ -689,16 +685,14 @@ impl Portal {
         kind: &str,
         details: impl serde::Serialize,
     ) -> Result<tilo_service::Answer, reply::Ended> {
-        self.questions
-            .ask(tilo_service::Question {
-                handle: question_handle(path),
-                kind: kind.into(),
-                app_id: Some(caller.app_id.clone()),
-                label: caller.app_id.clone(),
-                details: serde_json::to_value(details).unwrap_or_default(),
-            })
-            .await
-            .ok_or(reply::Ended::Cancelled)
+        let details = serde_json::to_value(details).unwrap_or_default();
+        let subject = details.to_string();
+        let handle = question_handle(path);
+        let asked = self
+            .consents
+            .asker()
+            .ask(caller, handle, kind, subject, details);
+        asked.await.ok_or(reply::Ended::Cancelled)
     }
 
     /// Authenticate a call that names no app (it acts on a request or a

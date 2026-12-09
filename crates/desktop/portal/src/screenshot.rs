@@ -13,7 +13,6 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use tilo_service::Question;
 use zbus::interface;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 
@@ -116,16 +115,8 @@ async fn take(
                 modal: option::<bool>(options, "modal").unwrap_or(true),
             };
             portal
-                .questions
-                .ask(Question {
-                    handle,
-                    kind: SCREENSHOT_QUESTION.into(),
-                    app_id: Some(caller.app_id.clone()),
-                    label: caller.app_id.clone(),
-                    details: serde_json::to_value(question).unwrap_or_default(),
-                })
-                .await
-                .ok_or(Ended::Cancelled)?;
+                .ask(caller, path, SCREENSHOT_QUESTION, question)
+                .await?;
         }
         Decision::Access => {
             portal

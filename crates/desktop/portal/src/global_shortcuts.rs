@@ -19,7 +19,7 @@ use settings_store::hardware::ShortcutConfig;
 use tilo_actions::{ActionOutput, ApiError, ResourcePresentation, ResourceSpec};
 use tilo_lock::MutexRecover as _;
 use tilo_resource::Effect;
-use tilo_service::{Answer, Question, Started, decode, offer};
+use tilo_service::{Answer, Started, decode, offer};
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Str, Value as Variant};
@@ -27,7 +27,7 @@ use zbus::zvariant::{ObjectPath, OwnedValue, Str, Value as Variant};
 use crate::reply::{Ended, OrFail, Reply, Results, answer, ensure};
 use crate::session::{SessionKind, Sessions};
 use crate::trigger::{Modifiers, Trigger, reserved};
-use crate::{OBJECT_PATH, Portal, PortalCaller, option, question_handle};
+use crate::{OBJECT_PATH, Portal, PortalCaller, option};
 
 /// The kind of the question that binds an app's shortcuts.
 pub const SHORTCUTS_QUESTION: &str = "portal.global-shortcuts";
@@ -542,11 +542,11 @@ impl GlobalShortcuts {
         &self.portal.shortcuts
     }
 
-    /// Ask the person to bind `requested` for session `path` under
-    /// `handle`; the bindings made.
+    /// Ask the person to bind `requested` for session `path` as request
+    /// `request`; the bindings made.
     async fn ask(
         &self,
-        handle: &str,
+        request: &str,
         path: &str,
         caller: &PortalCaller,
         requested: &[Requested],
@@ -556,16 +556,8 @@ impl GlobalShortcuts {
         };
         let answer = self
             .portal
-            .questions
-            .ask(Question {
-                handle: handle.to_owned(),
-                kind: SHORTCUTS_QUESTION.into(),
-                app_id: Some(caller.app_id.clone()),
-                label: caller.app_id.clone(),
-                details: serde_json::to_value(question).unwrap_or_default(),
-            })
-            .await
-            .ok_or(Ended::Cancelled)?;
+            .ask(caller, request, SHORTCUTS_QUESTION, question)
+            .await?;
         Ok(self.shortcuts().bindings(path, requested, &answer))
     }
 }
@@ -636,7 +628,7 @@ impl GlobalShortcuts {
                     connection,
                     request,
                     owner.as_str(),
-                    self.ask(&question_handle(request), path, &session.caller, &requested),
+                    self.ask(request, path, &session.caller, &requested),
                 )
                 .await;
             let bound = match bound {
@@ -707,10 +699,10 @@ impl GlobalShortcuts {
                 preferred: Some(bound.trigger.display()),
             })
             .collect();
-        let handle = format!("portal:{path}:configure");
+        let request = format!("{path}:configure");
         // A session closed meanwhile withdraws the question: its answer
         // then binds nothing.
-        let bound = self.ask(&handle, path, &session.caller, &requested).await;
+        let bound = self.ask(&request, path, &session.caller, &requested).await;
         let Ok(bound) = bound else {
             self.shortcuts().finish(path, None);
             return Err(zbus::fdo::Error::Failed("shortcut setup cancelled".into()));

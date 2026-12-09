@@ -8,19 +8,16 @@
 //! device alone. A grant some member of a shared workspace recorded for an app
 //! never answers for them.
 //! An app that asks the same thing again while its first question waits
-//! gets no second sheet; the repeat is declined.
-
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+//! gets no second sheet; the repeat waits for the first one's answer ([`Asker`]).
 
 use serde::{Deserialize, Serialize};
 use tilo_action_types::Lifetime;
 use tilo_capabilities::DeviceCap;
 use tilo_capabilities::device_answers::{DeviceGrants, Kept};
-use tilo_lock::MutexRecover as _;
-use tilo_service::{Answer, AskSender, Question};
+use tilo_service::{Answer, AskSender};
 
 use crate::PortalCaller;
+use crate::ask::Asker;
 use crate::reply::Ended;
 
 /// The kind of the question an access decision asks.
@@ -79,9 +76,8 @@ fn details(question: &AccessQuestion, device: DeviceCap) -> serde_json::Value {
 /// The person's device answers and the questions that make them.
 #[derive(Clone)]
 pub struct Consents {
-    questions: AskSender,
+    asker: Asker,
     grants: DeviceGrants,
-    asking: Arc<Mutex<HashSet<(String, DeviceCap)>>>,
 }
 
 impl Consents {
@@ -89,9 +85,8 @@ impl Consents {
     #[must_use]
     pub fn new(questions: AskSender, grants: DeviceGrants) -> Self {
         Self {
-            questions,
+            asker: Asker::new(questions),
             grants,
-            asking: Arc::default(),
         }
     }
 
@@ -101,10 +96,10 @@ impl Consents {
         &self.grants
     }
 
-    /// The questions it asks through.
+    /// Where it asks: every portal question is asked there.
     #[must_use]
-    pub const fn questions(&self) -> &AskSender {
-        &self.questions
+    pub const fn asker(&self) -> &Asker {
+        &self.asker
     }
 
     /// What `caller` may do with `device`: allowed or refused without asking, or asked.
@@ -149,9 +144,8 @@ impl Consents {
     /// the person's answer. Keeps what the answer allows beyond this request.
     ///
     /// # Errors
-    /// [`Ended::Cancelled`] when the person declined, the app's workspace
-    /// refuses it the device, or the same question of the same app is
-    /// already waiting.
+    /// [`Ended::Cancelled`] when the person declined, or the app's workspace
+    /// refuses it the device.
     pub async fn decide(
         &self,
         caller: &PortalCaller,
@@ -164,16 +158,12 @@ impl Consents {
             tilo_action_policy::Answer::Deny => return Err(Ended::Cancelled),
             tilo_action_policy::Answer::Ask => {}
         }
-        let key = (caller.app_id.clone(), device);
-        let _asking = Asking::claim(&self.asking, key).ok_or(Ended::Cancelled)?;
         let may_remember = question.may_remember;
-        let asked = self.questions.ask(Question {
-            handle: handle.to_owned(),
-            kind: ACCESS_QUESTION.into(),
-            app_id: Some(caller.app_id.clone()),
-            label: caller.app_id.clone(),
-            details: details(&question, device),
-        });
+        let details = details(&question, device);
+        let subject = details.to_string();
+        let asked = self
+            .asker
+            .ask(caller, handle.to_owned(), ACCESS_QUESTION, subject, details);
         let answer = asked.await.ok_or(Ended::Cancelled)?;
         self.keep(&caller.app_id, device, &answer, may_remember);
         Ok(())
@@ -186,31 +176,6 @@ impl Consents {
         };
         self.grants
             .answer(app_id, device, tilo_action_policy::Answer::Allow, lifetime);
-    }
-}
-
-/// One question's place among those waiting, until it is answered or its
-/// request goes away.
-struct Asking {
-    asking: Arc<Mutex<HashSet<(String, DeviceCap)>>>,
-    key: (String, DeviceCap),
-}
-
-impl Asking {
-    fn claim(
-        asking: &Arc<Mutex<HashSet<(String, DeviceCap)>>>,
-        key: (String, DeviceCap),
-    ) -> Option<Self> {
-        asking.lock_recover().insert(key.clone()).then(|| Self {
-            asking: Arc::clone(asking),
-            key,
-        })
-    }
-}
-
-impl Drop for Asking {
-    fn drop(&mut self) {
-        self.asking.lock_recover().remove(&self.key);
     }
 }
 
@@ -286,7 +251,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_app_repeating_a_waiting_question_gets_no_second_sheet() {
+    async fn an_app_repeating_a_waiting_question_gets_no_second_sheet_and_the_first_answer() {
         let (consents, questions) = consents();
         let caller = caller();
         let first = consents.decide(&caller, "a", DeviceCap::Screen, screencast());
@@ -298,7 +263,7 @@ mod tests {
         };
         let (first, second, ()) = tokio::join!(first, second, answering);
         assert!(first.is_ok());
-        assert_eq!(second, Err(Ended::Cancelled));
+        assert_eq!(second, Ok(()), "the repeat is answered as the first was");
     }
 
     #[tokio::test]

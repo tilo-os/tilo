@@ -5,16 +5,15 @@
 
 use std::collections::HashMap;
 
-use tilo_service::Question;
 use zbus::fdo;
 use zbus::message::{Flags, Header};
 use zbus::names::{InterfaceName, MemberName};
 use zbus::object_server::{DispatchResult2, SignalEmitter};
 use zbus::zvariant::OwnedValue;
 
+use crate::Portal;
 use crate::consent::{ACCESS_QUESTION, AccessQuestion, AccessText};
-use crate::reply::{Ended, Reply, Results, answer};
-use crate::{Portal, question_handle};
+use crate::reply::{Reply, Results, answer};
 
 /// The bound on each of the app's texts.
 const MAX_TEXT: usize = 1024;
@@ -95,17 +94,13 @@ impl Access {
                     body: bounded(body),
                 }),
             };
-            let asked = self.portal.questions.ask(Question {
-                handle: question_handle(path),
-                kind: ACCESS_QUESTION.into(),
-                app_id: Some(auth.caller.app_id.clone()),
-                label: auth.caller.app_id.clone(),
-                details: serde_json::to_value(question).unwrap_or_default(),
-            });
+            let asked = self
+                .portal
+                .ask(&auth.caller, path, ACCESS_QUESTION, question);
             self.portal
                 .requests
                 .run(connection, path, auth.owner.as_str(), async {
-                    asked.await.ok_or(Ended::Cancelled)?;
+                    asked.await?;
                     let mut results = Results::new();
                     let choices: Vec<(String, String)> = Vec::new();
                     if let Ok(value) = OwnedValue::try_from(zbus::zvariant::Value::new(choices)) {

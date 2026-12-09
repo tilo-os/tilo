@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tilo_action_types::Lifetime;
 use tilo_lock::MutexRecover as _;
-use tilo_service::{Answer, Question};
+use tilo_service::Answer;
 use zbus::interface;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
@@ -29,7 +29,7 @@ use crate::reply::{Ended, OrFail, Reply, Results, answer, ensure};
 use crate::restore::{Grant, restore_data, restore_key};
 use crate::session::SessionKind;
 use crate::streams::{CaptureSource, SourceKind, Stream, StreamRequest, cursor_mode};
-use crate::{Portal, PortalCaller, option, question_handle};
+use crate::{Portal, PortalCaller, option};
 
 /// The kind of the question that picks what a screen share shows.
 pub const SCREENCAST_QUESTION: &str = "portal.screencast";
@@ -306,16 +306,8 @@ async fn pick(
             .collect(),
     };
     let answer = portal
-        .questions
-        .ask(Question {
-            handle: question_handle(ask.request),
-            kind: ask.kind.to_owned(),
-            app_id: Some(ask.caller.app_id.clone()),
-            label: ask.caller.app_id.clone(),
-            details: serde_json::to_value(question).unwrap_or_default(),
-        })
-        .await
-        .ok_or(Ended::Cancelled)?;
+        .ask(ask.caller, ask.request, ask.kind, question)
+        .await?;
     if ask.selection.is_some() {
         picked(&answer, offered, multiple).or_fail()
     } else {

@@ -1,6 +1,6 @@
 use std::os::unix::ffi::OsStrExt as _;
 
-use tilo_service::Answer;
+use tilo_service::{Answer, Question};
 
 use super::*;
 use crate::reply::reply;

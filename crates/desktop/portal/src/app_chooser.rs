@@ -100,10 +100,17 @@ impl AppChooser {
         self.waiting
             .lock_recover()
             .insert(path.to_owned(), question.clone());
+        // Never folded: each request reads the answer against its own choices, which the
+        // frontend updates request by request.
+        let details = serde_json::to_value(&question).unwrap_or_default();
+        let handle = question_handle(path);
         let asked = self
             .portal
-            .ask(caller, path, APP_CHOOSER_QUESTION, &question)
-            .await;
+            .consents()
+            .asker()
+            .ask(caller, handle, APP_CHOOSER_QUESTION, path.into(), details)
+            .await
+            .ok_or(Ended::Cancelled);
         let offered = self.waiting.lock_recover().remove(path).unwrap_or(question);
         let index = asked?.choice.or_fail()?;
         let chosen = offered.choices.get(index).or_fail()?;

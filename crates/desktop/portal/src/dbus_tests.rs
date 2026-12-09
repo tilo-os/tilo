@@ -1246,6 +1246,21 @@ async fn a_program_in_the_frontends_place_takes_back_no_device_answer() {
             .allowed(&PortalCaller::new("org.example.Notes"), DeviceCap::Camera),
         "what the person allowed still holds"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_portal_question_is_raised_in_the_askers_workspace() {
+    let bed = bed().await;
+    let handle = question_handle(REQUEST);
+    let answering = async {
+        asked(&bed.questions, &handle).await;
+        let workspace = bed.questions.workspace_of(&handle);
+        assert!(bed.questions.decline(&handle));
+        workspace
+    };
+    let (_, workspace) = tokio::join!(open_file(&bed.frontend, REQUEST), answering);
+    assert_eq!(workspace.as_deref(), Some("studio"));
+}
 /// The frontend's generic dialog, asked for `app` as request `request`.
 async fn access_dialog(from: &zbus::Connection, request: &str, app: &str) -> zbus::Result<Reply> {
     from.call_method(
@@ -1291,6 +1306,199 @@ async fn served(from: &zbus::Connection, request: &str) {
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// One app asks the frontend's same Access question as `first` and, while its card waits, as
+/// `second`; `meanwhile` runs once the second is served, and the person then allows the first.
+/// The two replies.
+async fn asked_twice(bed: &Bed, meanwhile: impl Future<Output = ()>) -> (u32, u32) {
+    let first = "/org/freedesktop/portal/desktop/request/1_9/a";
+    let second = "/org/freedesktop/portal/desktop/request/1_9/b";
+    let app = "org.example.Recorder";
+    let repeating = async {
+        asked(&bed.questions, &question_handle(first)).await;
+        let answering = async {
+            served(&bed.frontend, second).await;
+            let pending = bed.questions.pending();
+            assert_eq!(
+                pending.len(),
+                1,
+                "a second card for the same ask: {pending:?}"
+            );
+            meanwhile.await;
+            assert!(bed.questions.question(&question_handle(first)).is_some());
+            assert!(
+                bed.questions
+                    .answer(&question_handle(first), Answer::default())
+            );
+        };
+        tokio::join!(access_dialog(&bed.frontend, second, app), answering).0
+    };
+    let (one, two) = tokio::join!(access_dialog(&bed.frontend, first, app), repeating);
+    (one.expect("replied").0, two.expect("replied").0)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_app_asking_the_same_twice_gets_one_card_and_its_answer() {
+    let bed = bed().await;
+    assert_eq!(asked_twice(&bed, async {}).await, (0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_a_repeat_leaves_the_first_card() {
+    let bed = bed().await;
+    let close_second = async {
+        let second = "/org/freedesktop/portal/desktop/request/1_9/b";
+        close(&bed.frontend, second).await.expect("closed");
+    };
+    assert_eq!(asked_twice(&bed, close_second).await, (0, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_apps_asking_the_same_each_get_their_own_card() {
+    let bed = bed().await;
+    let first = "/org/freedesktop/portal/desktop/request/1_9/a";
+    let second = "/org/freedesktop/portal/desktop/request/1_9/b";
+    let answering = async {
+        asked(&bed.questions, &question_handle(first)).await;
+        asked(&bed.questions, &question_handle(second)).await;
+        assert_eq!(bed.questions.pending().len(), 2, "a card for each app");
+        assert!(
+            bed.questions
+                .answer(&question_handle(first), Answer::default())
+        );
+        assert!(bed.questions.decline(&question_handle(second)));
+    };
+    let (one, two, ()) = tokio::join!(
+        access_dialog(&bed.frontend, first, "org.example.Recorder"),
+        access_dialog(&bed.frontend, second, "org.example.Painter"),
+        answering
+    );
+    assert_eq!(one.expect("replied").0, 0);
+    assert_eq!(two.expect("replied").0, 1, "each app has its own answer");
+}
+
+/// The frontend's app chooser, asked for one app as request `request`, offering `choices`.
+async fn choose_app(from: &zbus::Connection, request: &str, choices: &[&str]) -> Reply {
+    let reply = from
+        .call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some("org.freedesktop.impl.portal.AppChooser"),
+            "ChooseApplication",
+            &(
+                ObjectPath::try_from(request).expect("request path"),
+                "org.example.Editor",
+                "",
+                choices,
+                HashMap::<String, OwnedValue>::new(),
+            ),
+        )
+        .await
+        .expect("replied");
+    reply.body().deserialize().expect("reply")
+}
+
+/// The frontend offers `choices` to the chooser waiting as request `request`.
+async fn update_choices(from: &zbus::Connection, request: &str, choices: &[&str]) {
+    from.call_method(
+        Some(BUS_NAME),
+        OBJECT_PATH,
+        Some("org.freedesktop.impl.portal.AppChooser"),
+        "UpdateChoices",
+        &(
+            ObjectPath::try_from(request).expect("request path"),
+            choices,
+        ),
+    )
+    .await
+    .expect("updated");
+}
+
+/// How many choices the card asked as request `request` offers.
+fn offered(bed: &Bed, request: &str) -> usize {
+    let question = bed.questions.question(&question_handle(request));
+    let details = question.expect("its own card").details;
+    let offered: crate::app_chooser::AppChooserQuestion =
+        serde_json::from_value(details).expect("details");
+    offered.choices.len()
+}
+
+/// One app asks the same app chooser twice; `meanwhile` runs once both are served, and the
+/// person then picks the first app each card offers. The apps the two requests were given.
+async fn chosen_twice(bed: &Bed, meanwhile: impl Future<Output = ()>) -> (String, String) {
+    let (first, second) = (
+        "/org/freedesktop/portal/desktop/request/1_9/a",
+        "/org/freedesktop/portal/desktop/request/1_9/b",
+    );
+    let apps = ["org.example.Viewer", "org.example.Painter"];
+    let repeating = async {
+        asked(&bed.questions, &question_handle(first)).await;
+        let answering = async {
+            served(&bed.frontend, second).await;
+            let pending = bed.questions.pending();
+            assert_eq!(
+                pending.len(),
+                2,
+                "each request has its own card: {pending:?}"
+            );
+            meanwhile.await;
+            for request in [first, second] {
+                let first_app = Answer {
+                    choice: Some(0),
+                    ..Answer::default()
+                };
+                assert!(bed.questions.answer(&question_handle(request), first_app));
+            }
+        };
+        tokio::join!(choose_app(&bed.frontend, second, &apps), answering).0
+    };
+    let (one, two) = tokio::join!(choose_app(&bed.frontend, first, &apps), repeating);
+    let app = |(code, results): Reply| {
+        assert_eq!(code, 0);
+        String::try_from(results["choice"].clone()).expect("choice")
+    };
+    (app(one), app(two))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_app_chooser_gives_each_request_the_app_its_card_offered() {
+    let bed = bed().await;
+    let first = "/org/freedesktop/portal/desktop/request/1_9/a";
+    let update = async {
+        let apps = [
+            "org.example.Mailer",
+            "org.example.Viewer",
+            "org.example.Painter",
+        ];
+        update_choices(&bed.frontend, first, &apps).await;
+    };
+    let (one, two) = chosen_twice(&bed, update).await;
+    assert_eq!(
+        (one.as_str(), two.as_str()),
+        ("org.example.Mailer", "org.example.Viewer")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_reaches_the_card_of_a_repeated_app_chooser() {
+    let bed = bed().await;
+    let second = "/org/freedesktop/portal/desktop/request/1_9/b";
+    let update = async {
+        let apps = [
+            "org.example.Mailer",
+            "org.example.Viewer",
+            "org.example.Painter",
+        ];
+        update_choices(&bed.frontend, second, &apps).await;
+        assert_eq!(offered(&bed, second), 3, "the update reached its card");
+        assert_eq!(
+            offered(&bed, "/org/freedesktop/portal/desktop/request/1_9/a"),
+            2
+        );
+    };
+    let (_, two) = chosen_twice(&bed, update).await;
+    assert_eq!(two, "org.example.Mailer");
 }
 
 /// An app the session runs in its sandbox, and that other processes claim to be.
