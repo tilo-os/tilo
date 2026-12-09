@@ -1016,3 +1016,235 @@ fn a_restore_denied_answers_as_a_restore_of_something_missing() {
     );
     assert_ne!(english, "sie steht nicht im Verlauf dieses Datensatzes");
 }
+
+/// What a history verb answers `who` through the session's service, asked of the resource
+/// `root`: the value it returned, or why it was refused.
+fn answered(
+    service: &mut tilolang_service::ResourceService,
+    who: &str,
+    root: &str,
+    verb: &str,
+    arguments: serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    use tilo_service::Service as _;
+    service
+        .invoke_as(
+            &tilo_actions::ActionInvoker::person(who),
+            root,
+            verb,
+            &crate::args(arguments),
+        )
+        .map(|started| match started {
+            tilo_service::Started::Done(output) => output.value,
+            _ => None,
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Bo's diff and review of a restore of Chat, from a version in his own History, name nothing of
+/// Ada's conversation with Scout, which he does not read, and a version of that conversation
+/// answers as one that is not there. Ada's diff from the same version still names her message,
+/// and Bo's names his own.
+#[test]
+fn a_diff_and_a_review_name_nothing_kept_from_their_reader() {
+    use crate::IntoService as _;
+    use tilo_service::Service as _;
+    let Workspace {
+        ada,
+        bo,
+        general,
+        with_scout,
+        ..
+    } = workspace();
+    let general = target(&general);
+    let with_scout = target(&with_scout);
+    let message = listed(&ada, &with_scout, "messages")
+        .pop()
+        .expect("Ada's message");
+    let version = history_of(&bo, "bo", &[&general])
+        .first()
+        .and_then(|version| version["change"].as_str().map(str::to_owned))
+        .expect("a version in Bo's History");
+    let chat = bo.host.root_of(APP).expect("the chat root");
+    let his_versions: Vec<String> = history_of(&bo, "bo", &[&chat])
+        .into_iter()
+        .filter_map(|version| version["change"].as_str().map(str::to_owned))
+        .collect();
+    // The change that placed her conversation in Chat is in his History of Chat too.
+    let hidden = history_of(&ada, "ada", &[&with_scout, &message])
+        .into_iter()
+        .filter_map(|version| version["change"].as_str().map(str::to_owned))
+        .find(|change| !his_versions.contains(change))
+        .expect("a version of Ada's conversation kept from Bo");
+    let before = listed(&bo, &general, "messages");
+    call(
+        &bo,
+        "send",
+        vec![Value::resource(&general), rich("On my way"), Value::none()],
+    );
+    settle(&bo);
+    let his = listed(&bo, &general, "messages")
+        .into_iter()
+        .find(|sent| !before.contains(sent))
+        .expect("Bo's message");
+    let root = published(&bo.host.root_of(APP).expect("the chat root"));
+    let kept = [published(&with_scout), published(&message)];
+    let diff_from = serde_json::json!({ "from": version });
+
+    let mut theirs = ada.into_service("ada");
+    theirs.settle();
+    let hers = answered(&mut theirs, "ada", &root, "diff", diff_from.clone());
+    let hers = format!("{hers:?}");
+    assert!(
+        hers.contains(kept[1].as_str()),
+        "Ada's diff names her message: {hers}"
+    );
+
+    let mut service = bo.into_service("bo");
+    service.settle();
+    let mut ask = |verb: &str, arguments: serde_json::Value| {
+        answered(&mut service, "bo", &root, verb, arguments)
+    };
+    let diff = ask("diff", diff_from);
+    let review = ask(
+        "review-restore",
+        serde_json::json!({ "version": version, "paths": kept }),
+    );
+    let hidden_diff = ask("diff", serde_json::json!({ "from": hidden }));
+    let absent_diff = ask("diff", serde_json::json!({ "from": "0".repeat(64) }));
+    let hidden_review = ask(
+        "review-restore",
+        serde_json::json!({ "version": hidden, "paths": [published(&with_scout)] }),
+    );
+    let absent_review = ask(
+        "review-restore",
+        serde_json::json!({ "version": version, "paths": [format!("{}zz", kept[0])] }),
+    );
+    let said = format!("{diff:?}{review:?}{hidden_diff:?}{hidden_review:?}");
+    let leaked: Vec<&String> = kept
+        .iter()
+        .filter(|id| said.contains(id.as_str()))
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "Bo was shown ids kept from him: {leaked:?}"
+    );
+    assert!(
+        format!("{diff:?}").contains(&published(&his)),
+        "Bo's diff names his own message: {diff:?}"
+    );
+    assert_eq!(
+        hidden_diff, absent_diff,
+        "a hidden version answers as one that is not there"
+    );
+    assert_eq!(
+        hidden_review, absent_review,
+        "a hidden version answers as a record that is not there"
+    );
+    assert_eq!(
+        review, absent_review,
+        "a review naming only what is kept from him"
+    );
+}
+
+/// A review of a restore names the heads only of documents its reader reads: Bo's review of his
+/// own message names none of Ada's conversation with Scout, nor does Helper's of her message in
+/// General, though Helper asks Ada's own device, whose store and person read that conversation.
+#[test]
+fn a_review_names_no_head_kept_from_its_reader() {
+    use crate::IntoService as _;
+    use tilo_service::Service as _;
+    let Workspace {
+        ada,
+        bo,
+        general,
+        with_scout,
+        ..
+    } = workspace();
+    let general = target(&general);
+    let with_scout = target(&with_scout);
+    let message = listed(&ada, &with_scout, "messages")
+        .pop()
+        .expect("Ada's message");
+    let hers: Vec<String> = history_of(&ada, "ada", &[&with_scout, &message])
+        .into_iter()
+        .filter_map(|version| version["change"].as_str().map(str::to_owned))
+        .collect();
+    assert!(!hers.is_empty(), "Ada's conversation has versions");
+    let version = history_of(&bo, "bo", &[&general])
+        .first()
+        .and_then(|version| version["change"].as_str().map(str::to_owned))
+        .expect("a version in Bo's History");
+    let before = listed(&bo, &general, "messages");
+    call(
+        &bo,
+        "send",
+        vec![Value::resource(&general), rich("On my way"), Value::none()],
+    );
+    settle(&bo);
+    let his = listed(&bo, &general, "messages")
+        .into_iter()
+        .find(|sent| !before.contains(sent))
+        .expect("Bo's message");
+    let root = published(&bo.host.root_of(APP).expect("the chat root"));
+    let mut service = bo.into_service("bo");
+    service.settle();
+    let bos = answered(
+        &mut service,
+        "bo",
+        &root,
+        "review-restore",
+        serde_json::json!({ "version": version, "paths": [published(&his)] }),
+    )
+    .expect("Bo's review");
+
+    let before = listed(&ada, &general, "messages");
+    call(
+        &ada,
+        "send",
+        vec![Value::resource(&general), rich("Lunch?"), Value::none()],
+    );
+    settle(&ada);
+    let lunch = listed(&ada, &general, "messages")
+        .into_iter()
+        .find(|sent| !before.contains(sent))
+        .expect("Ada's message in General");
+    let mut theirs = ada.into_service("ada");
+    theirs.settle();
+    let helpers = theirs
+        .invoke_as(
+            &tilo_actions::ActionInvoker::agent("helper", "bo"),
+            &root,
+            "review-restore",
+            &crate::args(serde_json::json!({ "version": version, "paths": [published(&lunch)] })),
+        )
+        .map(|started| match started {
+            tilo_service::Started::Done(output) => output.value,
+            _ => None,
+        })
+        .expect("Helper's review");
+    let mut leaked = Vec::new();
+    for (who, review) in [("Bo", bos), ("Helper", helpers)] {
+        let heads = review
+            .as_ref()
+            .and_then(|review| review["review"]["live_heads"].as_array().cloned())
+            .unwrap_or_else(|| panic!("{who}'s review names heads: {review:?}"));
+        assert!(
+            !heads.is_empty(),
+            "{who}'s review holds the heads of what he reads"
+        );
+        leaked.extend(
+            hers.iter()
+                .filter(|head| {
+                    heads
+                        .iter()
+                        .any(|said| said.as_str() == Some(head.as_str()))
+                })
+                .map(|head| format!("{who}: {head}")),
+        );
+    }
+    assert!(
+        leaked.is_empty(),
+        "heads kept from their reader: {leaked:?}"
+    );
+}

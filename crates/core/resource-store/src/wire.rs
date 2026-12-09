@@ -430,7 +430,7 @@ pub fn read(store: &Store, command: &Command, may_read: &dyn Fn(&str) -> bool) -
         Command::Reach { .. } => Reply::Reach(Reach::default()),
         Command::ReviewRestore { resources, change } => Reply::Review(
             store
-                .review_restore_held(&readable(store, resources, may_read), change)
+                .review_restore_held(&readable(store, resources, may_read), change, may_read)
                 .map_err(|error| error.to_string()),
         ),
         // Every other command makes no store write, or reads a change graph that only its host

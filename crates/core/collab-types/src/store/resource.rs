@@ -1,6 +1,6 @@
 //! A resource as the store is given it and as its index holds it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -124,9 +124,10 @@ pub struct PastChild {
 /// restore: the heads of every document it reads, and the resources that differ.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Review {
-    /// The heads, each a full change hash, of every document the restore writes, sorted: a
+    /// The heads, each a full change hash, of every document the restore writes, each with the
+    /// ids of the resources its document brings back, which decide who may be shown it: a
     /// restore of this review is refused once any of them moved.
-    pub live: Vec<String>,
+    pub live: BTreeMap<String, BTreeSet<String>>,
     /// The ids of the resources that differ from the version, sorted.
     pub differing: Vec<String>,
 }

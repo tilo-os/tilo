@@ -2122,7 +2122,7 @@ impl Core {
         Ok(Value::Tuple(vec![
             Value::resource(at),
             Value::Text(version),
-            Value::List(review.live.into_iter().map(Value::Text).collect()),
+            Value::List(review.live.into_keys().map(Value::Text).collect()),
             Value::List(review.differing.into_iter().map(Value::Text).collect()),
         ]))
     }

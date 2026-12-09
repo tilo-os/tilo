@@ -4274,7 +4274,7 @@ fn read_held(
             let readable = tilo_resource_store::wire::readable(store, resources, &may_read);
             Reply::Review(
                 store
-                    .review_restore(&readable, change)
+                    .review_restore(&readable, change, &may_read)
                     .map_err(|error| error.to_string()),
             )
         }

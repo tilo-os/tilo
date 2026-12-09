@@ -4045,7 +4045,9 @@ mod store {
         let title = |store: &Store| store.get(ISSUE, "a", &all).unwrap().fields["title"].clone();
         let (mut store, version) = drafted_then_changed();
         let resources = [(ISSUE.to_owned(), "a".to_owned())];
-        let review = store.review_restore(&resources, &version).unwrap();
+        let review = store
+            .review_restore(&resources, &version, &|_| true)
+            .unwrap();
         assert_eq!(review.differing, ["a", "b"]);
         // A change after the review makes it stale: the restore is refused.
         store
@@ -4061,7 +4063,7 @@ mod store {
                 &resources,
                 &version,
                 None,
-                Some(&review.live),
+                Some(&heads(&review)),
                 &at("restore", "i5", 5),
             )
             .unwrap_err();
@@ -4071,10 +4073,12 @@ mod store {
             Cell::One("done".into())
         );
 
-        let review = store.review_restore(&resources, &version).unwrap();
+        let review = store
+            .review_restore(&resources, &version, &|_| true)
+            .unwrap();
         let restore = at("restore", "i5", 5);
         let written = store
-            .restore_version(&resources, &version, None, Some(&review.live), &restore)
+            .restore_version(&resources, &version, None, Some(&heads(&review)), &restore)
             .unwrap();
         assert_eq!(title(&store), Cell::One("Draft".into()));
         assert_eq!(
@@ -4129,7 +4133,7 @@ mod store {
         assert_eq!(title(&store), Cell::One("Final".into()));
         // A change of none of them is no version of theirs.
         assert!(matches!(
-            store.review_restore(&resources, &"0".repeat(64)),
+            store.review_restore(&resources, &"0".repeat(64), &|_| true),
             Err(StoreError::History(_))
         ));
     }
@@ -4406,7 +4410,9 @@ mod store {
         let all = |_: &str| true;
         let (mut store, version) = checkpointed_then_nested();
         let resources = [(ISSUE.to_owned(), "a".to_owned())];
-        let review = store.review_restore(&resources, &version).unwrap();
+        let review = store
+            .review_restore(&resources, &version, &|_| true)
+            .unwrap();
         assert_eq!(review.differing, ["b"]);
 
         // By its name: the resource made after the checkpoint is in a document of its own, and
@@ -4430,7 +4436,7 @@ mod store {
             resources: resources.to_vec(),
             change: version,
             only: None,
-            live: Some(review.live),
+            live: Some(heads(&review)),
             stamp: stamp_at("restore", "i5", 5),
         };
         tilo_resource_store::wire::draft(&mut store, by_review)
@@ -4450,7 +4456,9 @@ mod store {
 
         let (mut store, version) = checkpointed_then_nested();
         let resources = [(ISSUE.to_owned(), "a".to_owned())];
-        let review = store.review_restore(&resources, &version).unwrap();
+        let review = store
+            .review_restore(&resources, &version, &|_| true)
+            .unwrap();
         // A change after the review makes it stale, though the change before the nesting is
         // what the restore would take back.
         store
@@ -4465,7 +4473,7 @@ mod store {
             resources: resources.to_vec(),
             change: version,
             only: None,
-            live: Some(review.live),
+            live: Some(heads(&review)),
             stamp: stamp_at("restore", "i5", 5),
         };
         let refused = tilo_resource_store::wire::draft(&mut store, stale).unwrap_err();
@@ -4485,6 +4493,57 @@ mod store {
         assert!(
             refused.error.to_string().contains("already stands"),
             "{refused}"
+        );
+    }
+
+    /// A review of a restore, as a reader reads it, names nothing of a document kept from them,
+    /// though it is nested in what they read: neither its record nor its heads. A restore of
+    /// what they reviewed still goes through, and leaves what is kept from them.
+    #[test]
+    fn a_review_names_nothing_of_a_nested_document_kept_from_its_reader() {
+        use collab_types::store::wire::{Command, Reply};
+
+        let all = |_: &str| true;
+        let (mut store, version) = checkpointed_then_nested();
+        let kept = store
+            .put(
+                ISSUE,
+                "c",
+                read_by("ada", "a", "c0", "Kept", "open"),
+                &stamp_at("make", "i4", 4),
+            )
+            .unwrap();
+        let resources = [(ISSUE.to_owned(), "a".to_owned())];
+        let review = Command::ReviewRestore {
+            resources: resources.to_vec(),
+            change: version.clone(),
+        };
+        let bo = |readers: &str| readers != "ada";
+        let Some(Reply::Review(Ok(review))) = tilo_resource_store::wire::read(&store, &review, &bo)
+        else {
+            panic!("the store answers a review");
+        };
+        assert_eq!(review.differing, ["b"]);
+        for write in kept.iter().filter(|write| write.readers == "ada") {
+            let head = write.change.hash().to_string();
+            assert!(
+                !review.live.contains_key(&head),
+                "{head} is kept from the reader"
+            );
+        }
+        store
+            .restore_version(
+                &resources,
+                &version,
+                Some(&review.differing),
+                Some(&heads(&review)),
+                &stamp_at("restore", "i5", 5),
+            )
+            .expect("a restore of what the reader reviewed goes through");
+        assert!(store.get(ISSUE, "b", &all).is_none());
+        assert!(
+            store.get(ISSUE, "c", &all).is_some(),
+            "what is kept from them stays"
         );
     }
 
@@ -9109,4 +9168,9 @@ fn an_apps_record_is_judged_by_the_device_that_signed_each_change() {
     assert_eq!(held(&holder, &dev_id), None);
     assert_eq!(offer(&mut holder, undo("u3"), builder), NONE);
     assert!(held(&holder, &dev_id).is_some_and(|fields| apps::flag(&fields, apps::DEV)));
+}
+
+/// The heads a review holds, as a restore takes them.
+fn heads(review: &tilo_resource_store::Review) -> Vec<String> {
+    review.live.keys().cloned().collect()
 }

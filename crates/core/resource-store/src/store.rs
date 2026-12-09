@@ -5278,7 +5278,7 @@ impl Store {
     /// back to how they stood at the version `change` (a version's change, or a checkpoint's), as
     /// one change of each document that differs, stamped `stamp`: an invocation of its own,
     /// which an undo takes back. With `only`, just the resources it names go back; with `live`,
-    /// the restore is refused unless the documents stand where a review saw them.
+    /// the restore is refused unless the documents it writes stand where a review saw them.
     ///
     /// # Errors
     /// When the version is none of theirs, the documents moved since the review, or everything
@@ -5292,8 +5292,16 @@ impl Store {
         stamp: &Stamp,
     ) -> Result<Vec<Written>, StoreError> {
         let restoring = self.load_restoring(resources, change)?;
+        // A review holds the heads of the documents its reader reads: what this restore writes
+        // must stand where that review saw it.
         if let Some(live) = live
-            && self.review_of(&restoring).live != live
+            && restoring.iter().any(|part| {
+                only.is_none_or(|only| part.ids.iter().any(|id| only.contains(id)))
+                    && self.docs.get(&part.doc).is_some_and(|doc| {
+                        let heads = doc.get_heads();
+                        heads.iter().any(|head| !live.contains(&head.to_string()))
+                    })
+            })
         {
             return Err(StoreError::History(
                 "what you reviewed changed since; review it again".to_owned(),
@@ -5358,8 +5366,9 @@ impl Store {
         Ok(written)
     }
 
-    /// What [`Self::restore_version`] of `resources` to the version `change` would change, their
-    /// documents read from the source where they are not in memory.
+    /// What [`Self::restore_version`] of `resources` to the version `change` would change, of the
+    /// documents whose reader sets `may_read` admits, their documents read from the source where
+    /// they are not in memory.
     ///
     /// # Errors
     /// When the version is none of theirs, or a document does not read.
@@ -5367,9 +5376,10 @@ impl Store {
         &mut self,
         resources: &[(String, String)],
         change: &str,
+        may_read: &dyn Fn(&str) -> bool,
     ) -> Result<Review, StoreError> {
         let restoring = self.load_restoring(resources, change)?;
-        Ok(self.review_of(&restoring))
+        Ok(self.review_of(&restoring, may_read))
     }
 
     /// [`Self::review_restore`] of the documents in memory.
@@ -5380,9 +5390,10 @@ impl Store {
         &self,
         resources: &[(String, String)],
         change: &str,
+        may_read: &dyn Fn(&str) -> bool,
     ) -> Result<Review, StoreError> {
         let restoring = self.restoring(resources, change, &|doc| self.docs.get(doc).cloned())?;
-        Ok(self.review_of(&restoring))
+        Ok(self.review_of(&restoring, may_read))
     }
 
     /// [`Self::restoring`], each document it reads read from the source first.
@@ -5410,15 +5421,18 @@ impl Store {
         }
     }
 
-    fn review_of(&self, restoring: &[Restoring]) -> Review {
+    /// What `restoring` changes of the documents `may_read` admits: a document kept from the
+    /// reader names neither its resources nor its heads, even when nested in what they read.
+    fn review_of(&self, restoring: &[Restoring], may_read: &dyn Fn(&str) -> bool) -> Review {
         let mut review = Review::default();
-        for part in restoring {
+        for part in restoring.iter().filter(|part| may_read(&part.readers)) {
             let Some(doc) = self.docs.get(&part.doc) else {
                 continue;
             };
-            review
-                .live
-                .extend(doc.get_heads().iter().map(ToString::to_string));
+            for head in doc.get_heads() {
+                let ids = review.live.entry(head.to_string()).or_default();
+                ids.extend(part.ids.iter().cloned());
+            }
             for id in &part.ids {
                 let differs = if part.content {
                     let now = crate::wire::AsOf { doc, heads: None };
@@ -5435,8 +5449,6 @@ impl Store {
                 }
             }
         }
-        review.live.sort_unstable();
-        review.live.dedup();
         review.differing.sort_unstable();
         review.differing.dedup();
         review

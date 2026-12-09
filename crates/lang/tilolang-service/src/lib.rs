@@ -904,7 +904,10 @@ impl ResourceService {
         } else if type_id == VIEW_TYPE {
             verbs::view_from_payload(payload)
                 .map_err(ApiError::InvalidArguments)
-                .and_then(|view| self.history_view(&view, resource).map_err(ApiError::Failed))
+                .and_then(|view| {
+                    self.history_view(&view, resource, by)
+                        .map_err(ApiError::Failed)
+                })
         } else {
             return None;
         };
@@ -971,13 +974,16 @@ impl ResourceService {
     }
 
     /// Answer the history view `view` of the published root `resource`: its versions and those
-    /// of every resource published in it, oldest first, the last ones it asks for, each as this
-    /// service's person reads it.
-    fn history_view(&self, view: &HistoryView, resource: &str) -> Result<Json, String> {
-        let reader = tilolang_tilo::runtime::Actor::Member(
-            tilolang_tilo::runtime::ids::MemberId::person(&self.person),
-        );
-        history(&self.host, &[self.tree(resource)?], view, &reader)
+    /// of every resource published in it, oldest first, the last ones it asks for, each as
+    /// `reader`, who asked, reads it: an agent acting for this service's person reads no more
+    /// than it is granted.
+    fn history_view(
+        &self,
+        view: &HistoryView,
+        resource: &str,
+        reader: &tilolang_tilo::runtime::Actor,
+    ) -> Result<Json, String> {
+        history(&self.host, &[self.tree(resource)?], view, reader)
     }
 
     /// The published root `resource`.
@@ -1106,10 +1112,31 @@ pub fn history(
     let last = match view {
         HistoryView::History { last } => *last,
         HistoryView::ReviewRestore { version, paths } => {
-            return review_restore(host, trees, version, paths);
+            return review_restore(host, trees, version, paths, reader);
         }
-        HistoryView::Diff { from, to } => return diff(host, trees, from, to.as_deref()),
+        HistoryView::Diff { from, to } => {
+            return diff(host, trees, from, to.as_deref(), reader);
+        }
     };
+    let versions = readable_versions(host, trees, reader)?;
+    let total = versions.len();
+    let last = last.map_or(HISTORY_LAST, |last| usize::try_from(last).unwrap_or(1));
+    let listed: Vec<Json> = versions
+        .into_iter()
+        .skip(total.saturating_sub(last))
+        .map(|(app, version)| version_entry(host, &app, &version, Some(reader)))
+        .collect();
+    Ok(serde_json::json!({ "versions": listed, "total": total }))
+}
+
+/// The versions of the published resources `trees` and of every resource published in them that
+/// `reader` may read, each with the app that publishes it, oldest first: a version of a resource
+/// the reader may not read is no part of their history.
+fn readable_versions(
+    host: &Host,
+    trees: &[&ResourceSpec],
+    reader: &Actor,
+) -> Result<Vec<(String, tilolang_runtime::store::Version)>, String> {
     let reads = host.reads_for(reader);
     let mut versions = Vec::new();
     for tree in trees {
@@ -1118,7 +1145,6 @@ pub fn history(
             self::versions(host, tree)?
                 .into_iter()
                 .filter(|version| {
-                    // A version of a resource the reader may not read is no part of their history.
                     host.store()
                         .type_of_id(&version.resource)
                         .and_then(|ty| ResourceRef::parse_id(&version.resource, ty))
@@ -1128,14 +1154,7 @@ pub fn history(
         );
     }
     versions.sort_by(|(_, a), (_, b)| a.order().cmp(&b.order()));
-    let total = versions.len();
-    let last = last.map_or(HISTORY_LAST, |last| usize::try_from(last).unwrap_or(1));
-    let listed: Vec<Json> = versions
-        .into_iter()
-        .skip(total.saturating_sub(last))
-        .map(|(app, version)| version_entry(host, &app, &version, Some(reader)))
-        .collect();
-    Ok(serde_json::json!({ "versions": listed, "total": total }))
+    Ok(versions)
 }
 
 /// Carry out on the published resources `trees`, which `host` reads, the history verb `edit` that
@@ -1174,8 +1193,9 @@ pub fn version_edit(
             // what its actor may read: one naming a record kept from them is refused as a
             // version they do not hold, so nothing they cannot see moves and the refusal tells
             // them nothing of what is kept.
-            let (differing, live) = readable_restore(host, &refs, version, only.as_deref(), by)?
-                .ok_or_else(|| missing_version(host))?;
+            let (differing, live) =
+                readable_restore(host, (trees, &refs), version, only.as_deref(), by)?
+                    .ok_or_else(|| missing_version(host))?;
             let restored = store
                 .restore_version(&refs, version, Some(differing), Some(live), Some(by))
                 .map_err(failed)?;
@@ -1191,8 +1211,9 @@ pub fn version_edit(
             // read and no other record of the tree moves its live heads. A review is kept from
             // a reader as the records it names are: the ones they do not read are not theirs to
             // restore, and one naming none of theirs is refused as a version they do not hold.
-            let (differing, _) = readable_restore(host, &refs, version, Some(review.paths()), by)?
-                .ok_or_else(|| missing_version(host))?;
+            let (differing, _) =
+                readable_restore(host, (trees, &refs), version, Some(review.paths()), by)?
+                    .ok_or_else(|| missing_version(host))?;
             let reviewed: Vec<ResourceRef> = refs
                 .iter()
                 .filter(|at| differing.iter().any(|id| id == &at.id_string()))
@@ -1248,18 +1269,25 @@ fn reads_id(host: &Host, by: &Actor, id: &str) -> bool {
         .is_some_and(|at| host.reads_for(by)(&at))
 }
 
-/// What a restore of the published `refs` to `version` writes that `by` may read: the ids of the
-/// differing records they read, of those `only` names, and the heads the review read, which the
-/// restore takes as its precondition so nothing moves between this reading and the write. `None`
-/// when they name nothing of theirs and nothing of theirs differs: a record kept from them, one
-/// that is not there and a version that is not there answer alike.
+/// What a restore of the published `trees` (whose resources are `refs`) to `version` writes that
+/// `by` may read: the ids of the differing records they read, of those `only` names, and the
+/// heads of the documents of the records they read, which the restore takes as its precondition
+/// so nothing moves between this reading and the write. `None` when the version is not in their history or they name
+/// nothing of theirs: a record or a version kept from them, one that is not there and a version
+/// that is not there answer alike. What a diff and a review of a restore show them too.
 fn readable_restore(
     host: &Host,
-    refs: &[ResourceRef],
+    (trees, refs): (&[&ResourceSpec], &[ResourceRef]),
     version: &str,
     only: Option<&[String]>,
     by: &Actor,
 ) -> Result<Option<RestoreWrites>, String> {
+    let theirs = readable_versions(host, trees, by)?
+        .into_iter()
+        .any(|(_, held)| held.change == version || held.named.as_deref() == Some(version));
+    if !theirs {
+        return Ok(None);
+    }
     let mut review = match host.store().review_restore(refs, version) {
         Ok(review) => review,
         Err(tilolang_runtime::store::StoreError::Backend(_)) => return Ok(None),
@@ -1271,7 +1299,15 @@ fn readable_restore(
     review
         .differing
         .retain(|id| reads_id(host, by, id) && only.is_none_or(|only| only.contains(id)));
-    Ok(Some((review.differing, review.live)))
+    // A head is theirs to see as the records of its document are: the store read it as this
+    // device's person, whom the actor need not be.
+    let live = review
+        .live
+        .into_iter()
+        .filter(|(_, ids)| ids.iter().any(|id| reads_id(host, by, id)))
+        .map(|(head, _)| head)
+        .collect();
+    Ok(Some((review.differing, live)))
 }
 
 /// Whether `by` may take back `invocation` over the published `trees`: every version it wrote is
@@ -1316,29 +1352,28 @@ fn review_restore(
     trees: &[&ResourceSpec],
     version: &str,
     paths: &[String],
+    reader: &Actor,
 ) -> Result<Json, String> {
     let refs: Vec<ResourceRef> = trees
         .iter()
         .flat_map(|tree| published_refs(host, tree))
         .collect();
-    let review = host
-        .store()
-        .review_restore(&refs, version)
-        .map_err(|error| error.to_string())?;
-    let asked: Vec<&str> = paths
+    let asked: Vec<String> = paths
         .iter()
-        .map(|path| split_published(path).map_or(path.as_str(), |(_, id)| id))
+        .map(|path| {
+            split_published(path)
+                .map_or(path.as_str(), |(_, id)| id)
+                .to_owned()
+        })
         .collect();
-    let selected: Vec<String> = review
-        .differing
-        .into_iter()
-        .filter(|id| asked.is_empty() || asked.contains(&id.as_str()))
-        .collect();
+    let only = (!asked.is_empty()).then_some(asked.as_slice());
+    let (selected, live) = readable_restore(host, (trees, &refs), version, only, reader)?
+        .ok_or_else(|| missing_version(host))?;
     if selected.is_empty() {
         return Err("nothing of what you asked for differs from that version".to_owned());
     }
     let items = published_items(host, trees, &selected);
-    let review = verbs::review::RestoreReview::new(vec![version.to_owned()], review.live, selected);
+    let review = verbs::review::RestoreReview::new(vec![version.to_owned()], live, selected);
     Ok(serde_json::json!({ "review": review, "items": items }))
 }
 
@@ -1351,6 +1386,7 @@ fn diff(
     trees: &[&ResourceSpec],
     from: &str,
     to: Option<&str>,
+    reader: &Actor,
 ) -> Result<Json, String> {
     if to.is_some_and(|to| !to.trim().is_empty()) {
         return Err(
@@ -1361,11 +1397,9 @@ fn diff(
         .iter()
         .flat_map(|tree| published_refs(host, tree))
         .collect();
-    let review = host
-        .store()
-        .review_restore(&refs, from)
-        .map_err(|error| error.to_string())?;
-    let items = published_items(host, trees, &review.differing);
+    let (differing, _) = readable_restore(host, (trees, &refs), from, None, reader)?
+        .ok_or_else(|| missing_version(host))?;
+    let items = published_items(host, trees, &differing);
     Ok(serde_json::json!({ "from": from, "to": "now", "items": items }))
 }
 
