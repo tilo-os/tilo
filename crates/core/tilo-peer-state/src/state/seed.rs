@@ -194,6 +194,7 @@ pub(crate) fn founding_rows(
             workspace_delegations: Vec::new(),
             removed: false,
             entry: None,
+            backup_runner: None,
         };
         doc.put(
             &identities,

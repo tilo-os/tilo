@@ -366,6 +366,33 @@ impl PeerGovernance<'_> {
         )
     }
 
+    /// Whether the member list holds `key` as a backup runner of the workspace's owner: the one
+    /// key that brings records back from a backup. It is a workspace service of one of the owner's
+    /// devices, with a row of its own, and that device lists it in its own row; no other row and
+    /// no other key lists one ([`PeerGovernanceMut::list_backup_runner`]). What its key may do is
+    /// asked as of every other device ([`crate::StatePeer::permissions`]).
+    #[must_use]
+    pub fn lists_backup_runner(self, key: &[u8; 32]) -> bool {
+        let Some(doc) = self.peer.core.workspace_doc.as_ref() else {
+            return false;
+        };
+        let identities = doc.identities();
+        let row = |key: &[u8; 32]| match identities.get(&hex::encode(key)) {
+            Some(Ok(row)) if !row.removed => Some(row),
+            _ => None,
+        };
+        let Some(issuer) = row(key).and_then(|runner| runner.device_cert.issuer.as_deref()) else {
+            return false;
+        };
+        row(&issuer.device_public_key).is_some_and(|device| {
+            device.backup_runner == Some(*key)
+                && device.device_cert.is_root_signed_device()
+                && doc
+                    .workspace_policy(&self.peer.core.workspace)
+                    .is_owner(&hex::encode(device.device_cert.user_public_key))
+        })
+    }
+
     /// Whether `key`'s device may issue an invitation into the workspace at
     /// `now`: a current member whose part there grants inviting. What the
     /// surfaces that offer inviting show; an invitation's write path asks it
@@ -1386,6 +1413,7 @@ impl PeerGovernanceMut<'_> {
             workspace_delegations: Vec::new(),
             removed: false,
             entry: None,
+            backup_runner: None,
         };
         let before = doc.get_heads();
         doc.set_actor(self.peer.workspace_actor_of(key));
@@ -1444,6 +1472,7 @@ impl PeerGovernanceMut<'_> {
                 delegate: None,
                 workspace_delegations: Vec::new(),
                 removed: false,
+                backup_runner: None,
                 entry: None,
             },
         };
@@ -1527,8 +1556,7 @@ impl PeerGovernanceMut<'_> {
     /// own, so no member's device admits it any longer. A row that records an
     /// admission, a delegation or a revocation is kept, for the history that
     /// names it and for verification, and marked removed
-    /// ([`PeerGovernance::removed_from_member_list`]). Whether the workspace
-    /// changed.
+    /// ([`PeerGovernance::removed_from_member_list`]). Whether the workspace changed.
     ///
     /// # Errors
     ///
@@ -1569,6 +1597,40 @@ impl PeerGovernanceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
+        self.rewrite_row(device, key, now, |row| {
+            !std::mem::replace(&mut row.removed, true)
+        })
+    }
+
+    /// List `runner` as the backup runner of `key`'s device, in that device's own row, or no
+    /// runner for `None` ([`PeerGovernance::lists_backup_runner`]): a workspace service the device
+    /// certified, with a row of its own. Only a device of the workspace's owner lists one, which
+    /// every copy checks. Whether the workspace changed.
+    ///
+    /// # Errors
+    ///
+    /// `key`'s device has no row here, the change is not its to make, or governance cannot be
+    /// updated.
+    pub fn list_backup_runner(
+        self,
+        runner: Option<[u8; 32]>,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        self.rewrite_row(key.device_public_key(), key, now, |row| {
+            std::mem::replace(&mut row.backup_runner, runner) != runner
+        })
+    }
+
+    /// Write `device`'s row as `edit` leaves it, signed by `key`, when `edit` says it changed.
+    /// Whether the workspace changed.
+    fn rewrite_row(
+        self,
+        device: [u8; 32],
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+        edit: impl FnOnce(&mut DeviceRow) -> bool,
+    ) -> Result<bool, String> {
         let mut doc = self
             .peer
             .core
@@ -1582,10 +1644,9 @@ impl PeerGovernanceMut<'_> {
             .cloned()
             .ok_or("member identity missing")?;
         let mut row = DeviceRow::decode(&bytes).map_err(err)?;
-        if row.removed {
+        if !edit(&mut row) {
             return Ok(false);
         }
-        row.removed = true;
         let identities = doc
             .get(ROOT, "peer_identities_v1")
             .map_err(err)?
@@ -1627,6 +1688,14 @@ impl PeerGovernanceMut<'_> {
         for device in devices {
             doc.delete(&identities, hex::encode(device)).map_err(err)?;
         }
+        // A backup runner taken out is listed by no device from then on.
+        let mut listing = super::identity_rows::identity_rows(&doc).map_err(err)?;
+        listing.retain_mut(|(_, _, row)| {
+            row.backup_runner
+                .take_if(|runner| devices.contains(runner))
+                .is_some()
+        });
+        super::identity_rows::put_identity_rows(&mut doc, &listing).map_err(err)?;
         self.peer.write_governance(doc, &before, key, now)
     }
 

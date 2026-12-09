@@ -463,6 +463,7 @@ fn row_written_by(
         workspace_delegations: Vec::new(),
         removed: false,
         entry: None,
+        backup_runner: None,
     };
     let identities = doc.get(ROOT, "peer_identities_v1").unwrap().unwrap().1;
     doc.put(

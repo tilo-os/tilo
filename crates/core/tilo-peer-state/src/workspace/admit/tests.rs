@@ -1301,6 +1301,7 @@ fn list_device(doc: &mut AutoCommit, cert: &DeviceCert) {
         workspace_delegations: Vec::new(),
         removed: false,
         entry: None,
+        backup_runner: None,
     };
     doc.put(
         &rows,

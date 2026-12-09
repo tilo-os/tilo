@@ -765,3 +765,238 @@ fn a_service_judged_by_its_known_certificate_goes_with_its_revoked_device() {
         "the revoked desk's service is no one's"
     );
 }
+
+/// The backup runner `issuer`'s device certifies, signed with `signer`, and its key: a
+/// workspace service of that device.
+fn runner_of(
+    issuer: &tilo_user_identity::DeviceCert,
+    signer: &SigningKey,
+    seed: u8,
+) -> (SigningKey, tilo_user_identity::DeviceCert) {
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let mut runner = tilo_user_identity::prepare_service_cert(
+        issuer,
+        key.verifying_key().to_bytes(),
+        "Backups",
+        issuer.issued_at_ns,
+    );
+    tilo_user_identity::sign_device_cert(&mut runner, signer).unwrap();
+    (key, runner)
+}
+
+/// `peer`'s runner `runner`, signing with `key`, writes its row, and the device `device` lists it.
+fn listed(
+    peer: &mut StatePeer,
+    (key, runner): (&SigningKey, &tilo_user_identity::DeviceCert),
+    device: &SigningKey,
+) -> Result<bool, String> {
+    let now = crate::fixture::at();
+    peer.governance_mut()
+        .admit_member_device(runner, key, now)?;
+    peer.governance_mut()
+        .list_backup_runner(Some(runner.device_public_key), device, now)
+}
+
+/// What `from` holds of the workspace's governance, taken in by `to` from the device `by`.
+fn passed_on(to: &mut StatePeer, from: &StatePeer, by: &SigningKey) {
+    let changes = from.workspace_changes_since(&[]);
+    let workspace = from.workspace_id().to_owned();
+    to.receive_from(
+        crate::fixture::origin(by),
+        neighbour_wire::NeighbourMsg::SyncResp { changes, workspace },
+        crate::fixture::at(),
+    )
+    .expect("the governance is taken in");
+}
+
+/// The owner's device lists a workspace service it certified as its backup runner. A copy that
+/// never links to the runner or its device learns it with the governance another device passes
+/// on, and holds its certificate as it holds every member device's. Once the owner takes it out,
+/// no copy lists it, its key acts as no one and holds none of the workspace's keys, and the row
+/// it writes back for itself lists it nowhere.
+#[test]
+fn the_owner_s_backup_runner_is_known_on_every_copy() {
+    let (a, host, copy) = (
+        crate::fixture::device(1, 2),
+        crate::fixture::device(1, 3),
+        crate::fixture::device(1, 4),
+    );
+    let founding = crate::fixture::Founding::by(&a).with([&host.1, &copy.1]);
+    let mut owner = founding.peer();
+    let mut relay = crate::fixture::caught_up_as(&mut owner, &founding, &host);
+    let mut far = crate::fixture::caught_up_as(&mut owner, &founding, &copy);
+    let (key, runner) = runner_of(&a.1, &a.0, 0x5a);
+    let source = runner.device_public_key;
+    let now = crate::fixture::at();
+    assert!(listed(&mut owner, (&key, &runner), &a.0).unwrap());
+    passed_on(&mut relay, &owner, &a.0);
+    passed_on(&mut far, &relay, &host.0);
+    for (what, peer) in [("the owner's", &owner), ("a far", &far)] {
+        assert!(
+            peer.governance().lists_backup_runner(&source),
+            "{what} copy lists the runner"
+        );
+        assert!(
+            peer.certificates().contains(&runner),
+            "{what} copy holds the runner's certificate, so its writes wait for nothing"
+        );
+        let acting = peer
+            .permissions(source, now)
+            .expect("the runner acts")
+            .acting;
+        assert_eq!(
+            acting.by.member_id().and_then(|member| member.person_id()),
+            Some(hex::encode(a.1.user_public_key).as_str()),
+            "on {what} copy, it acts as the owner"
+        );
+    }
+
+    // The owner takes it out: from then on it brings nothing back and acts as no one.
+    assert!(
+        owner
+            .governance_mut()
+            .forget_device(source, &a.0, now)
+            .unwrap()
+    );
+    passed_on(&mut far, &owner, &a.0);
+    for peer in [&owner, &far] {
+        assert!(!peer.governance().lists_backup_runner(&source));
+        assert!(peer.permissions(source, now).is_err());
+        assert!(
+            !peer
+                .governance()
+                .key_holders(now)
+                .unwrap()
+                .contains(&source)
+        );
+    }
+    assert!(
+        owner
+            .governance_mut()
+            .admit_member_device(&runner, &key, now)
+            .unwrap()
+    );
+    assert!(
+        !owner.governance().lists_backup_runner(&source),
+        "a runner taken out does not list itself again"
+    );
+}
+
+/// A member who is not the workspace's owner lists a workspace service of their own device as
+/// its backup runner: the listing is refused, so no copy lists it. The owner's runner lists no
+/// runner of its own either, itself or another key.
+#[test]
+fn only_the_owner_s_device_lists_a_backup_runner() {
+    let (a, member) = (crate::fixture::device(1, 2), crate::fixture::device(2, 4));
+    let mut peer = crate::fixture::Founding::by(&a).peer();
+    let now = crate::fixture::at();
+    assert!(crate::fixture::join(
+        &mut peer,
+        &a.0,
+        (&member.0, &member.1),
+        7,
+        now
+    ));
+    let (key, runner) = runner_of(&member.1, &member.0, 0x5b);
+    let refused = listed(&mut peer, (&key, &runner), &member.0)
+        .expect_err("a member's own runner is refused");
+    assert!(refused.contains("only the owner's device"), "{refused}");
+    assert!(
+        !peer
+            .governance()
+            .lists_backup_runner(&runner.device_public_key)
+    );
+
+    let (owner_key, owner_runner) = runner_of(&a.1, &a.0, 0x5c);
+    for listing in [owner_runner.device_public_key, runner.device_public_key] {
+        let refused = listed(&mut peer, (&owner_key, &owner_runner), &owner_key)
+            .and_then(|_| {
+                peer.governance_mut()
+                    .list_backup_runner(Some(listing), &owner_key, now)
+            })
+            .expect_err("a runner lists no runner");
+        assert!(refused.contains("only the owner's device"), "{refused}");
+        assert!(!peer.governance().lists_backup_runner(&listing));
+    }
+}
+
+/// Someone the owner let add members, on a device that keeps their root, takes the owner's
+/// removed backup runner back onto the member list: it comes back as a workspace service of the
+/// owner's device that no device lists, so it brings nothing back.
+#[test]
+fn a_runner_taken_back_by_another_is_listed_by_no_one() {
+    let (a, admin) = (crate::fixture::device(1, 2), crate::fixture::device(2, 4));
+    let mut peer = crate::fixture::Founding::by(&a).peer();
+    let now = crate::fixture::at();
+    let signed = crate::fixture::invitation(&peer, &a.0, now, |grant| {
+        grant.nonce = [7; 16];
+        grant.recipient_user_public_key = Some(admin.1.user_public_key);
+        grant.role = crate::join::Role::Moderator;
+    });
+    let redemption = crate::fixture::redeem(&signed, (&admin.0, &admin.1), 7, now);
+    assert!(
+        peer.governance_mut()
+            .admit_invited_member(&redemption, &admin.0, now)
+            .unwrap()
+    );
+    let moderator = crate::join::Role::Moderator;
+    assert!(
+        peer.set_member(admin.1.user_public_key, moderator, true, &a.0, now)
+            .unwrap()
+    );
+    let (key, runner) = runner_of(&a.1, &a.0, 0x5d);
+    let source = runner.device_public_key;
+    assert!(listed(&mut peer, (&key, &runner), &a.0).unwrap());
+    assert!(
+        peer.governance_mut()
+            .forget_device(source, &a.0, now)
+            .unwrap()
+    );
+    let root = ed25519_dalek::Signer::sign(
+        &crate::fixture::key(2),
+        &tilo_user_identity::root_holder::root_holder_digest(&admin.1.device_public_key),
+    )
+    .to_bytes();
+    assert!(
+        peer.governance_mut()
+            .readmit_device(&runner, root, &admin.0, now)
+            .unwrap()
+    );
+    assert!(peer.governance().lists_device(&runner));
+    assert!(!peer.governance().lists_backup_runner(&source));
+}
+
+/// A build that came before backup runners takes the governance that lists one, so a peer on it
+/// keeps syncing: the runner's certificate is a workspace service's, which that build reads, and
+/// the row that lists it is that build's row with the runner's key after it, past where that build
+/// stops reading.
+#[test]
+fn a_previous_build_reads_the_rows_that_list_a_runner() {
+    let a = crate::fixture::device(1, 2);
+    let mut owner = crate::fixture::Founding::by(&a).peer();
+    let (key, runner) = runner_of(&a.1, &a.0, 0x5e);
+    assert!(listed(&mut owner, (&key, &runner), &a.0).unwrap());
+    let rows = crate::workspace::governance_of(owner.core.workspace_doc.as_deref()).identities;
+    for (device, bytes) in &rows {
+        let row = DeviceRow::decode(bytes).unwrap();
+        let capabilities = &row.device_cert.capabilities;
+        assert!(
+            *capabilities == tilo_user_identity::DeviceCapabilities::service_of(&a.1.capabilities)
+                || row.device_cert.is_root_signed_device(),
+            "{device} holds a certificate the previous build reads"
+        );
+        let known = DeviceRow {
+            backup_runner: None,
+            ..row.clone()
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(
+            bytes[known.len()..],
+            *row.backup_runner.as_ref().map_or(&[][..], |key| &key[..]),
+            "{device}'s row is the previous build's, and the listing after it"
+        );
+        assert_eq!(bytes[..known.len()], known);
+    }
+    assert!(rows.contains_key(&hex::encode(runner.device_public_key)));
+}

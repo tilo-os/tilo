@@ -55,6 +55,7 @@ fn row(cert: DeviceCert) -> DeviceRow {
         workspace_delegations: vec![],
         removed: false,
         entry: None,
+        backup_runner: None,
     }
 }
 

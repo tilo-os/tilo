@@ -1412,6 +1412,17 @@ fn identities(
         let identity = decoded(bytes)?;
         tilo_user_identity::verify_device_cert(&identity.device_cert)
             .map_err(|error| MembershipRefusal::Malformed(error.to_string()))?;
+        // A backup runner brings records back from a backup: a device of the workspace's owner
+        // alone lists one, in its own row, and no key it certified lists another.
+        let was = held_row.map(|row| decoded(row)).transpose()?;
+        if identity.backup_runner.is_some()
+            && was.and_then(|row| row.backup_runner) != identity.backup_runner
+            && !(identity.device_cert.is_root_signed_device() && held.is_owner(&person))
+        {
+            return Err(MembershipRefusal::Refused(format!(
+                "device {device} lists a backup runner, which only the owner's device does"
+            )));
+        }
         // A device writes its own row, and no device writes another's in:
         // another device's row changes only as it takes that device out.
         if *device != author {
@@ -1547,7 +1558,8 @@ fn readmits(
             && is.admission.is_none()
             && is.admissions.is_empty()
             && is.delegate.is_none()
-            && is.workspace_delegations.is_empty();
+            && is.workspace_delegations.is_empty()
+            && is.backup_runner.is_none();
         let wanted = crate::workspace::policy_of(after, workspace);
         if !bare || (!wanted.is_owner(&person) && wanted.role_of(&person).is_none()) {
             return Err(MembershipRefusal::Refused(format!(
@@ -1585,6 +1597,8 @@ fn takes_out(held: &DeviceRow, mut written: DeviceRow) -> Result<bool, Membershi
     }
     written.removed = held.removed;
     written.revocations.clone_from(&held.revocations);
+    // A backup runner the device listed is taken out with it, never listed by another.
+    written.backup_runner = written.backup_runner.or(held.backup_runner);
     let encoded = |row: &DeviceRow| {
         row.encode()
             .map_err(|error| MembershipRefusal::Malformed(error.to_string()))

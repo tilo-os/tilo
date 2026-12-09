@@ -573,6 +573,7 @@ tilo_test_env::scenario! {
             workspace_delegations: vec![],
             removed: false,
             entry: None,
+            backup_runner: None,
         };
         let bytes = identity.encode().unwrap();
         let back = crate::state::DeviceRow::decode(&bytes).unwrap();

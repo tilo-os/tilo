@@ -211,6 +211,7 @@ pub(crate) fn admit_invited_member(
         workspace_delegations: Vec::new(),
         removed: false,
         entry: None,
+        backup_runner: None,
     };
     candidate
         .put(
@@ -345,6 +346,7 @@ pub(crate) fn admit_entered_member(
         delegate,
         workspace_delegations: Vec::new(),
         removed: false,
+        backup_runner: None,
         entry: Some(receipt),
     };
     let mut candidate = document.clone();

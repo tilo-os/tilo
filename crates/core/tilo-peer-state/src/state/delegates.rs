@@ -248,6 +248,7 @@ impl PeerGovernanceMut<'_> {
                 workspace_delegations: Vec::new(),
                 removed: false,
                 entry: None,
+                backup_runner: None,
             },
             Some(prior) if prior.device_cert != cert => {
                 return Err("certificate conflict".into());

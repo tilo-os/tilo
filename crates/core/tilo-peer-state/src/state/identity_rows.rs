@@ -84,6 +84,12 @@ pub(crate) struct DeviceRow {
     /// opened at, and the request it came in under. No invitation is behind
     /// it, and no device of the host's signed it.
     pub(crate) entry: Option<EntryReceipt>,
+    /// The key this device lists as its backup runner, the one key that brings records back from
+    /// a backup: a workspace service it certified, which only a device of the workspace's owner
+    /// lists, in its own row ([`super::PeerGovernance::lists_backup_runner`]). Written after the
+    /// row's other fields, and only when set, so a build that does not know it reads the row as
+    /// before and every row without one keeps its bytes.
+    pub(crate) backup_runner: Option<[u8; 32]>,
 }
 
 impl DeviceRow {
@@ -110,8 +116,12 @@ impl DeviceRow {
     /// The bytes are not an identity row.
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, RowError> {
         crate::work::identity_decoded();
-        let stored: StoredIdentity = match postcard::from_bytes(bytes) {
-            Ok(stored) => stored,
+        let (stored, backup_runner): (StoredIdentity, _) = match postcard::take_from_bytes(bytes) {
+            Ok((stored, [])) => (stored, None),
+            Ok((stored, rest)) => {
+                let bad = |_| RowError::Postcard(postcard::Error::DeserializeBadEncoding);
+                (stored, Some(rest.try_into().map_err(bad)?))
+            }
             Err(postcard::Error::DeserializeUnexpectedEnd) => {
                 let (
                     device_cert,
@@ -161,7 +171,7 @@ impl DeviceRow {
                     }
                     Err(error) => return Err(RowError::Postcard(error)),
                 };
-                StoredIdentity {
+                let stored = StoredIdentity {
                     device_cert,
                     revocations,
                     admission,
@@ -170,7 +180,8 @@ impl DeviceRow {
                     workspace_delegations,
                     removed,
                     entry: None,
-                }
+                };
+                (stored, None)
             }
             Err(error) => return Err(RowError::Postcard(error)),
         };
@@ -187,6 +198,7 @@ impl DeviceRow {
             workspace_delegations: stored.workspace_delegations,
             removed: stored.removed,
             entry: stored.entry,
+            backup_runner,
         })
     }
 
@@ -202,7 +214,7 @@ impl DeviceRow {
             .map(serde_json::to_vec)
             .transpose()
             .map_err(RowError::Delegate)?;
-        postcard::to_stdvec(&StoredIdentityRef {
+        let mut bytes = postcard::to_stdvec(&StoredIdentityRef {
             device_cert: &self.device_cert,
             revocations: &self.revocations,
             admission: self.admission.as_ref(),
@@ -212,7 +224,9 @@ impl DeviceRow {
             removed: self.removed,
             entry: self.entry.as_ref(),
         })
-        .map_err(RowError::Postcard)
+        .map_err(RowError::Postcard)?;
+        bytes.extend(self.backup_runner.iter().flatten());
+        Ok(bytes)
     }
 }
 
@@ -305,6 +319,7 @@ impl Default for DeviceRow {
             workspace_delegations: Vec::new(),
             removed: false,
             entry: None,
+            backup_runner: None,
         }
     }
 }

@@ -528,6 +528,7 @@ fn entry_row(
         delegate: None,
         workspace_delegations: Vec::new(),
         removed: false,
+        backup_runner: None,
         entry: Some(crate::state::EntryReceipt {
             entry,
             role: Role::Commenter,
