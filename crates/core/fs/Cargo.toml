@@ -201,6 +201,8 @@ tilo-workspace-backup = { version = "0.1.0", path = "../workspace-backup", optio
 tilo-device-identity = { version = "0.1.0", path = "../tilo-device-identity" }
 
 [dev-dependencies]
+# A test reads the pass's turn events through a tracing subscriber.
+tracing-subscriber.workspace = true
 # The identity fixtures sign certificates with these and the idle endpoint tests dial with
 # iroh; no production path of this crate keeps a key or builds an endpoint.
 ed25519-dalek.workspace = true

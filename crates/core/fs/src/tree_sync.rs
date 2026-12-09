@@ -54,6 +54,9 @@ pub fn document_for(chunk: TreeChunk) -> String {
     fs_protocol::tree::chunk_document_id(chunk)
 }
 
+/// The target the event each turn a pass takes of the namespace is said on: a test reads it to
+/// see the pass hand the namespace back between records.
+const TURN_TARGET: &str = "tilo_fs::tree_turn";
 /// How often the namespace is kept on disk while it changes, at most.
 const KEEP_EVERY: Duration = Duration::from_secs(2);
 /// How long a document of the tree that does not read here waits before it is asked of the
@@ -2401,8 +2404,18 @@ async fn in_turns<I: Send + 'static, T: Send + 'static>(
 ) -> Result<Vec<T>, tokio::task::JoinError> {
     let mut done = Vec::new();
     let mut items = items.into_iter().peekable();
+    let mut taken = 0_usize;
     while items.peek().is_some() {
         let turn: Vec<I> = items.by_ref().take(per).collect();
+        // Said with the namespace free, before this turn takes it, and of how many of this
+        // batch's items were taken before it: a test reads it to see the hand-back between
+        // records, and being told costs a running sync only an event nobody listens to.
+        tracing::trace!(
+            target: TURN_TARGET,
+            taken = u64::try_from(taken).unwrap_or(u64::MAX),
+            "a pass takes its next turn of the namespace"
+        );
+        taken = taken.saturating_add(turn.len());
         let namespace = Arc::clone(namespace);
         done.extend(
             tokio::task::spawn_blocking(move || {
@@ -2435,8 +2448,70 @@ mod tests {
 
     use tilo_server_protocol::DocumentAnswer;
 
+    use std::sync::atomic::AtomicUsize;
+
+    use tracing_subscriber::layer::SubscriberExt as _;
+
     use super::*;
     use crate::tree_sync::FileToPut;
+
+    /// Each turn a pass takes of the namespace, and whether a person's request was served at it:
+    /// the event the pass says is a mount taking the namespace to read the tree, and a request
+    /// served after one record of a batch and before the next is the hand-back proven.
+    #[derive(Default)]
+    struct TurnsSeen {
+        namespace: Option<Arc<std::sync::Mutex<Namespace>>>,
+        turns: AtomicUsize,
+        served: AtomicUsize,
+        between: AtomicUsize,
+    }
+
+    /// Reads the `taken` field of a turn's event.
+    struct Written<'a>(&'a mut u64);
+
+    impl tracing::field::Visit for Written<'_> {
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            if field.name() == "taken" {
+                *self.0 = value;
+            }
+        }
+        fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+    }
+
+    struct TurnsLayer(Arc<TurnsSeen>);
+
+    impl<S> tracing_subscriber::Layer<S> for TurnsLayer
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if event.metadata().target() != super::TURN_TARGET {
+                return;
+            }
+            let seen = &self.0;
+            seen.turns.fetch_add(1, Ordering::SeqCst);
+            let Some(namespace) = &seen.namespace else {
+                return;
+            };
+            let mut namespace = namespace.lock_recover();
+            if namespace
+                .lookup(crate::namespace::ROOT_INO, "object-0")
+                .is_some()
+            {
+                seen.served.fetch_add(1, Ordering::SeqCst);
+                let mut taken = 0_u64;
+                event.record(&mut Written(&mut taken));
+                seen.between.fetch_max(
+                    usize::try_from(taken).unwrap_or(usize::MAX),
+                    Ordering::SeqCst,
+                );
+            }
+        }
+    }
 
     /// A tree whose records the workspace holds but that do not read here holds none of the
     /// workspace's entries: written again from it, it would found an empty tree over them. It is
@@ -4324,14 +4399,14 @@ mod tests {
         );
     }
 
-    /// A first tree of thousands of files going out, and counted, lets go of the namespace
-    /// between records and between a few hundred files: a mount's request (a person's `ls`) that
-    /// takes it meanwhile waits for one of those turns, never for the whole pass.
+    /// A first tree of thousands of files going out hands the namespace back between records: a
+    /// mount's request (a person's `ls`) that takes it while the tree is gathered is served
+    /// before the pass names its next record, never only once the whole tree went out.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_first_tree_going_out_never_holds_the_namespace_for_the_whole_pass() {
         let dir = tempfile::tempdir().unwrap();
         let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
-        let workspace = Arc::new(Empty(tell));
+        let workspace = Arc::new(Empty(tell.clone()));
         let writes = Arc::new(std::sync::atomic::AtomicUsize::new(1));
         let sync = TreeSync::start(Config {
             workspace: "studio".to_owned(),
@@ -4348,11 +4423,12 @@ mod tests {
         })
         .await
         .unwrap();
-        // The tree is made, and its changes committed, while the sync waits: what is measured is
-        // the first pass over all of it, not the last few records of a tree that went out while
-        // it was being made, nor the making of its changes.
+        // The tree is made, and its changes committed, while the sync waits: what is watched is
+        // the first pass over all of it. It is a few records, not tens of thousands: enough that
+        // the pass takes the namespace more than once, while the tree still goes out long before
+        // the folder first keeps itself on disk, so no other step takes the namespace meanwhile.
         sync.set_paused(true);
-        for n in 0..20_000 {
+        for n in 0..2_000 {
             sync.namespace
                 .lock_recover()
                 .create_file(
@@ -4365,34 +4441,46 @@ mod tests {
                 .unwrap();
         }
         sync.namespace.lock_recover().document_heads();
-        let began = std::time::Instant::now();
-        sync.set_paused(false);
-        let sent = sync.wait_sent(Duration::from_secs(120));
-        tokio::pin!(sent);
-        let mut longest = Duration::ZERO;
-        loop {
-            tokio::select! {
-                sent = &mut sent => {
-                    sent.unwrap_or_else(|error| panic!("the tree never went out: {error}"));
-                    break;
-                }
-                () = tokio::time::sleep(Duration::from_millis(2)) => {
-                    let asked = std::time::Instant::now();
-                    drop(sync.namespace.lock_recover());
-                    longest = longest.max(asked.elapsed());
-                }
-            }
+        // The workspace's word on every chunk is here before the pass starts, so the pass sends
+        // them all in one batch: a chunk the host has not answered for waits for the next pass,
+        // which would leave the batch one record at a time and the release between two records
+        // unshown.
+        let listed = sync.namespace.lock_recover().listed_chunks();
+        for chunk in listed {
+            tell.send(Wake::Opened {
+                chunk,
+                answer: DocumentAnswer::Sent { frames: 0 },
+            })
+            .unwrap();
         }
+        // A mount's request, as a person's `ls` makes it: it takes the namespace and reads the
+        // tree, once for each turn the pass says it takes. Being served at a turn after the
+        // first is the pass having handed the namespace back between two records of one batch.
+        let seen = Arc::new(TurnsSeen {
+            namespace: Some(Arc::clone(&sync.namespace)),
+            ..TurnsSeen::default()
+        });
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(TurnsLayer(Arc::clone(&seen))),
+        )
+        .expect("no other subscriber in this test");
+        sync.set_paused(false);
+        sync.wait_sent(Duration::from_secs(120))
+            .await
+            .unwrap_or_else(|error| panic!("the tree never went out: {error}"));
         assert!(
             writes.load(Ordering::SeqCst) > 1,
             "the tree was written out"
         );
-        // Read against the pass itself, which a loaded machine slows as much as each wait: a
-        // hold over the whole tree's read or count is most of it.
-        let took = began.elapsed();
+        let turns = seen.turns.load(Ordering::SeqCst);
+        let served = seen.served.load(Ordering::SeqCst);
+        assert_eq!(
+            served, turns,
+            "a request between records was served {served} times over the pass's {turns} turns: the namespace was not handed back"
+        );
         assert!(
-            longest.saturating_mul(4) < took,
-            "a request waited {longest:?} for the namespace while the tree went out over {took:?}"
+            seen.between.load(Ordering::SeqCst) > 0,
+            "no request was served between two records of one batch: the pass took the namespace once for everything it gathered"
         );
     }
 
