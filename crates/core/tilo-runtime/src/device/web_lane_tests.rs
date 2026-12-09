@@ -265,6 +265,15 @@ fn serve(frames: Frames) -> LineClient {
     LineClient::of_stream(theirs).unwrap()
 }
 
+/// A request whose outcome is what a test waits for: it may take as long as the device lets any
+/// request take, so a loaded machine delays its answer but never ends it in the test's place.
+fn awaited(url: &str) -> WebRequest {
+    WebRequest {
+        wait_ms: tilo_actions::remote::api::MAX_WEB_WAIT_MS,
+        ..get(url, 1024)
+    }
+}
+
 fn get(url: &str, most: u64) -> WebRequest {
     WebRequest {
         method: "GET".to_owned(),
@@ -303,7 +312,7 @@ fn refused(line: &LineClient, request: WebRequest) -> String {
 /// The body `line` reads from `url`, which must be made.
 fn reached(line: &LineClient, url: &str) -> Vec<u8> {
     let reading = line
-        .web_request(get(url, 1024), &[])
+        .web_request(awaited(url), &[])
         .unwrap_or_else(|error| panic!("{url} is reached: {error}"));
     let (body, failed) = read_all(&reading);
     assert_eq!(failed, None);
@@ -493,7 +502,7 @@ fn a_page_session_reaches_no_local_address_whatever_its_grant() {
         ("192.168.1.10", "http://192.168.1.10/".to_owned()),
     ] {
         assert_eq!(
-            refused(&page, get(&url, 1024)),
+            refused(&page, awaited(&url)),
             format!(
                 "{name} cannot reach {host} from a shared page: a page reaches only the public \
                  internet."
@@ -503,7 +512,7 @@ fn a_page_session_reaches_no_local_address_whatever_its_grant() {
     // A name is resolved by the proxy, which connects it to no address off the public internet
     // and says so: `localhost` resolves to this device, and is refused in the same words.
     assert_eq!(
-        refused(&page, get(&server.url("/hello"), 1024)),
+        refused(&page, awaited(&server.url("/hello"))),
         format!(
             "{name} cannot reach localhost from a shared page: a page reaches only the public \
              internet."
