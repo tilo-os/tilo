@@ -394,3 +394,65 @@ tilo_test_env::scenario! {
         assert!(workspace.check_administrator_invite(ADMIN, &foreign, &cx(), false).is_err());
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_grant_in_a_persons_name_is_theirs_alone_to_write;
+
+    phase the_owner_and_an_administrator_give_nothing_in_a_members_name;
+    // Bob is an Editor. Neither the owner nor the workspace's administrator writes an answer
+    // for Bob's agent as Bob's, nor gives an app a grant as Bob: the agent would take it for
+    // Bob's own say. Bob writes his own, and the administrator a grant in their own name.
+    {
+        let mut workspace = administered(&[(BOB, Role::Editor)]);
+        let answer = |giver: &str| {
+            tilo_action_policy::agent_answers::grant(
+                "r",
+                ("scout", BOB),
+                (
+                    &tilo_action_policy::agent_answers::AnswerScope::app("so.tilo.settings"),
+                    ActionKind::Undoable,
+                ),
+                Answer::Allow,
+                Grantee::person(giver),
+            )
+        };
+        let app_grant = |giver: &str| {
+            Grant::new(
+                format!("reads-asks-{giver}"),
+                Grantee::app("so.tilo.notes"),
+                TreePath::workspace("r").app("so.tilo.notes"),
+                KindSet::READ,
+                Answer::Allow,
+                Grantee::person(giver),
+            )
+        };
+        for actor in [OWNER, ADMIN] {
+            for forged in [answer(BOB), app_grant(BOB)] {
+                let mut tried = workspace.clone();
+                let held = workspace.clone();
+                let authority = Authority::person(held.party(actor));
+                assert!(
+                    matches!(
+                        tried.apply(actor, &authority, Change::Grant(forged.clone()), &cx(), false),
+                        Err(Refusal::NotPermitted(_))
+                    ),
+                    "{actor} writes no grant {} in Bob's name",
+                    forged.id.as_str()
+                );
+            }
+        }
+        assert_eq!(workspace.grants_of_agent("scout", BOB).count(), 0);
+
+        let held = workspace.clone();
+        let bob = Authority::person(held.party(BOB));
+        workspace
+            .apply(BOB, &bob, Change::Grant(answer(BOB)), &cx(), false)
+            .expect("Bob answers for his own agent");
+        assert_eq!(workspace.grants_of_agent("scout", BOB).count(), 1);
+        let held = workspace.clone();
+        let admin = Authority::person(held.party(ADMIN));
+        workspace
+            .apply(ADMIN, &admin, Change::Grant(app_grant(ADMIN)), &cx(), false)
+            .expect("an administrator gives a grant in their own name");
+    }
+}

@@ -601,3 +601,84 @@ mod made_and_invited {
         }
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_grant_in_a_members_name_is_theirs_alone_to_write;
+
+    phase the_owner_writes_no_answer_for_a_members_agent;
+    // The owner's devices write no answer for an editor's agent as the editor's, through a
+    // command or as their own signed change: every device would read it as the editor's own
+    // say. The editor's own device writes it.
+    {
+        use crate::workspace_membership::WorkspaceMembershipCommand;
+        let (mut peer, host_key, owner_key, owner, now) = crate::admission_tests::seeded();
+        let (editor, user) = crate::admission_tests::add_editor(&mut peer, &host_key, now);
+        let editor_key = SigningKey::from_bytes(&[6; 32]);
+        let person = hex::encode(user);
+        let answer = tilo_action_policy::agent_answers::grant(
+            peer.workspace_id(),
+            ("scout", &person),
+            (
+                &tilo_action_policy::agent_answers::AnswerScope::app("so.tilo.settings"),
+                tilo_action_types::ActionKind::Undoable,
+            ),
+            tilo_action_policy::Answer::Allow,
+            tilo_action_policy::Grantee::person(person.clone()),
+        );
+        let command = WorkspaceMembershipCommand::Grant {
+            grant: answer.clone(),
+        };
+        let held = |peer: &StatePeer| {
+            peer.governance()
+                .member_policy()
+                .unwrap()
+                .grants_of_agent("scout", &person)
+                .count()
+        };
+        assert!(
+            peer.workspace_mut()
+                .apply_workspace_membership_command(&owner, &command, &owner_key, now)
+                .is_err(),
+            "the owner's command gives no answer in the editor's name"
+        );
+        assert!(
+            peer.governance_mut()
+                .put_member_grants(std::slice::from_ref(&answer), &host_key, now)
+                .is_err(),
+            "the owner's signed change gives no answer in the editor's name"
+        );
+        assert_eq!(held(&peer), 0);
+        assert!(
+            peer.workspace_mut()
+                .apply_workspace_membership_command(&editor, &command, &editor_key, now)
+                .unwrap()
+        );
+        assert_eq!(held(&peer), 1, "the editor answers for their own agent");
+    }
+
+    phase an_administrator_installs_an_app_through_the_owners_device;
+    // The owner's device writes the grants an administrator's install gives the app, in the
+    // administrator's name: the install is theirs, and its grants stand on what they reach.
+    {
+        let (mut peer, host_key, _, _, now) = crate::admission_tests::seeded();
+        let (admin, user) = crate::admission_tests::add_editor(&mut peer, &host_key, now);
+        peer.governance_mut()
+            .declare_member(user, crate::join::Role::Editor, true, None, &host_key, now)
+            .unwrap();
+        assert!(
+            peer.grant_installed_app(&admin, "so.tilo.notes", true, &host_key, now)
+                .unwrap()
+        );
+        let doc = peer.core.workspace_doc.as_deref().unwrap();
+        let held = crate::members::stored(doc, peer.workspace_id());
+        for id in [
+            roles::app_records_grant_id("so.tilo.notes"),
+            roles::app_settings_grant_id("so.tilo.notes"),
+        ] {
+            assert!(held.grants.iter().any(|grant| {
+                grant.id == id
+                    && grant.granted_by == tilo_action_policy::Grantee::person(hex::encode(user))
+            }));
+        }
+    }
+}

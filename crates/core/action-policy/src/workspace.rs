@@ -1805,6 +1805,26 @@ impl WorkspacePolicy {
                 self.check_restriction(actor_person, person, *until_ms, cx)
             }
             Change::Unrestrict { person } => self.check_restriction_lift(actor_person, person, cx),
+            // A grant in a person's name is theirs alone to write: an agent of theirs takes it for
+            // their own say, and an app for what they let it read. The grants an install gives
+            // its app are let through in any member's name: a host writes them for the member
+            // who asked it to install, and this check cannot tell that host from any other
+            // writer that may grant, so such a writer can write one for any app as any member.
+            Change::Grant(grant)
+                if grant.granted_by.person_id().is_some_and(|giver| {
+                    giver != actor_person
+                        && !grant.grantee.app_id().is_some_and(|app| {
+                            [
+                                roles::app_records_grant(&self.workspace, app, giver),
+                                roles::app_settings_grant(&self.workspace, app, giver),
+                            ]
+                            .contains(grant)
+                        })
+                }) =>
+            {
+                let giver = &grant.granted_by;
+                Err(Refusal::NotPermitted(format!("it is {giver}'s to give")))
+            }
             // A person's own agent on a device answers to the device's person, not to a role in
             // the workspace: what the person holds on the device's node does not bound it.
             Change::Grant(grant) => {

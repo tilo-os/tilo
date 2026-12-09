@@ -78,7 +78,7 @@ tilo_test_env::scenario! {
         // A blocked member is no longer current.
         let block = expected.policy.block(
             expected.person_id().unwrap(),
-            Grantee::person("a different person"),
+            Grantee::person(hex::encode(owner().1.user_public_key)),
         );
         put_grant(&mut peer, &block);
         assert!(peer.permissions(source, now).is_err());
@@ -153,7 +153,7 @@ tilo_test_env::scenario! {
             TreePath::workspace(restricted.workspace_id()).app("so.tilo.notes"),
             KindSet::ALL,
             Answer::Deny,
-            Grantee::person("a different person"),
+            Grantee::person(hex::encode(owner().1.user_public_key)),
         );
         put_grant(&mut restricted, &deny);
         assert_eq!(restricted.role(&source, now).unwrap(), Role::Editor);
@@ -272,7 +272,7 @@ tilo_test_env::scenario! {
                 node,
                 KindSet::READ,
                 answer,
-                Grantee::person("a different person"),
+                Grantee::person(hex::encode(owner().1.user_public_key)),
             )
         };
         for grant in [
@@ -351,7 +351,7 @@ tilo_test_env::scenario! {
             collab_types::document_node(&workspace_id, mail, root),
             KindSet::READ,
             Answer::Deny,
-            Grantee::person("a different person"),
+            Grantee::person(hex::encode(owner().1.user_public_key)),
         ));
         assert!(peer.check_document_read(source, mail, root, now).is_err());
         assert!(

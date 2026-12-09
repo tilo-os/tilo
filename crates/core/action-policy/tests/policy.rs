@@ -1479,7 +1479,7 @@ tilo_test_env::scenario! {
                 mail(),
                 KindSet::UNDOABLE,
                 Answer::Allow,
-                alice(),
+                Grantee::person(BOB),
             )),
             &cx(),
             false,
@@ -1676,7 +1676,7 @@ tilo_test_env::scenario! {
             mail(),
             KindSet::UNDOABLE,
             Answer::Allow,
-            Grantee::person(CAROL),
+            Grantee::person(ALICE),
         );
         let mut next = workspace.clone();
         next.apply(ALICE, &owner, Change::Grant(edit), &cx(), false)
