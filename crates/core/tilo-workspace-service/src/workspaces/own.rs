@@ -190,8 +190,9 @@ impl OwnWorkspaces {
             .is_some_and(|mine| mine.iter().any(|own| own == workspace))
     }
 
-    /// Whose own `workspace` is, if anyone's.
-    pub(super) fn owner_of(&self, workspace: &str) -> Option<[u8; 32]> {
+    /// The person whose own `workspace` is, if anyone's, as this index names them: who made it
+    /// theirs, which a change of hands in its governance does not move.
+    pub(super) fn person_of(&self, workspace: &str) -> Option<[u8; 32]> {
         let person = self.owners.lock_recover().get(workspace)?.clone();
         let mut key = [0; 32];
         hex::decode_to_slice(person, &mut key).ok()?;
@@ -779,7 +780,7 @@ impl Workspaces {
     #[must_use]
     pub fn storage_refusal(&self, workspace: &str) -> Option<Refusal> {
         let own = self.own()?;
-        let person = own.owner_of(workspace)?;
+        let person = own.person_of(workspace)?;
         let limit = own.storage_bytes(&person);
         let used = own.used(&self.inner.dir, &person, false);
         // Measured last a while ago: a person who freed room is not refused
@@ -869,11 +870,11 @@ mod tests {
         own.record(&[3; 32], "w-4").unwrap();
         let again = OwnWorkspaces::open(dir.path(), offer).unwrap();
         assert_eq!(again.of(&[3; 32]), ["w-3", "w-4"], "in the order made");
-        assert_eq!(again.owner_of("w-4"), Some([3; 32]));
+        assert_eq!(again.person_of("w-4"), Some([3; 32]));
         assert!(again.is_of(&[3; 32], "w-3"));
         assert!(!again.is_of(&[4; 32], "w-3"));
         assert_eq!(again.of(&[4; 32]), Vec::<String>::new());
-        assert_eq!(again.owner_of("w-5"), None);
+        assert_eq!(again.person_of("w-5"), None);
     }
 
     #[test]
@@ -885,11 +886,11 @@ mod tests {
         own.record(&[3; 32], "w-4").unwrap();
         own.forget("w-3").unwrap();
         assert_eq!(own.of(&[3; 32]), ["w-4"]);
-        assert_eq!(own.owner_of("w-3"), None);
+        assert_eq!(own.person_of("w-3"), None);
         own.forget("w-4").unwrap();
         let again = OwnWorkspaces::open(dir.path(), offer).unwrap();
         assert_eq!(again.of(&[3; 32]), Vec::<String>::new());
-        assert_eq!(again.owner_of("w-4"), None);
+        assert_eq!(again.person_of("w-4"), None);
     }
 
     #[test]

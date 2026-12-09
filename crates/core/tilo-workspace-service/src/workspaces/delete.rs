@@ -32,7 +32,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::Workspaces;
+use super::{HostedWorkspace, Workspaces};
 use tilo_lock::MutexRecover as _;
 #[cfg(feature = "agents")]
 use tilo_lock::RwLockRecover as _;
@@ -61,21 +61,34 @@ fn lists(summary: &WorkspaceSummary, person: [u8; 32]) -> bool {
         .any(|member| !member.removed && member.id.person_id() == Some(person.as_str()))
 }
 
+/// The person `hosted`'s governance names as its owner, read on the workspace itself: whose call
+/// deletes it.
+fn owner_holding(hosted: &HostedWorkspace) -> [u8; 32] {
+    hosted.peer().governance().owner_user_public_key()
+}
+
 impl Workspaces {
     /// The person `workspace`'s governance names as its owner: whose call deletes it. A workspace
     /// that sleeps here is woken for the answer, and its governance is the one place that says
-    /// whose it is: `None` for one this device does not have, so a call that cannot read it is
-    /// refused as one about a workspace that is not here.
-    pub(super) async fn owner_of(&self, workspace: &str) -> Option<[u8; 32]> {
-        let hosted = self.wake(workspace).await.ok().flatten()?;
+    /// whose it is: `None` for one this device does not have, so a call about a workspace that is
+    /// not here is refused as one is.
+    ///
+    /// # Errors
+    ///
+    /// The workspace is here and could not be opened: why is said, not that it is missing.
+    pub(super) async fn owner_of(&self, workspace: &str) -> Result<Option<[u8; 32]>, String> {
+        let Some(hosted) = self.wake(workspace).await? else {
+            return Ok(None);
+        };
         let hosted = hosted.lock().await;
-        Some(hosted.peer().governance().owner_user_public_key())
+        Ok(Some(owner_holding(&hosted)))
     }
 
     /// Delete `workspace`, with everything this host keeps of it: final. `by` is the person the
     /// call is made for, and only the person the workspace's governance names as its owner may
-    /// delete it: the check runs before its machine is asked, so a call that may not delete
-    /// leaves everything as it was.
+    /// delete it: its owner is asked before its machine is, so a call that may not delete does not
+    /// start one, and again under the lock the deletion finishes in, so one that changes hands
+    /// while its machine is deleted is no more its former owner's.
     ///
     /// `by_its_owner` is the deletion a device of the workspace's owner signed, where its owner
     /// deleted it: this host keeps it, with the people the workspace had then, and hands it to
@@ -103,7 +116,7 @@ impl Workspaces {
             return Err(NOT_HERE.to_owned());
         }
         // Its governance decides, awake or woken for this call: one rule, read on the workspace.
-        if self.owner_of(workspace).await != Some(by) {
+        if self.owner_of(workspace).await? != Some(by) {
             return Err(NOT_HERE.to_owned());
         }
         let hosted = self.wake(workspace).await?.ok_or(NOT_HERE)?;
@@ -111,6 +124,11 @@ impl Workspaces {
         // asked, which takes the workspace's lock.
         self.delete_machine(workspace).await?;
         let hosted = hosted.lock().await;
+        // It can change hands between the answer above and this lock, which the rest of the
+        // deletion runs under: asked again here, a call its former owner made cannot finish.
+        if owner_holding(&hosted) != by {
+            return Err(NOT_HERE.to_owned());
+        }
         let workspace_id = hosted.workspace_id();
         if by_its_owner
             .as_ref()

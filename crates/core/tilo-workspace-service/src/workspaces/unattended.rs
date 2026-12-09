@@ -105,7 +105,7 @@ impl Workspaces {
             .agent
             .as_ref()
             .is_none_or(|scope| scope.reaches(&workspace));
-        if !reaches || own.owner_of(&workspace) != Some(person) {
+        if !reaches || own.person_of(&workspace) != Some(person) {
             return Err(ActionCallError::refused(
                 AdminRefusal::NotYourOwn.to_reason(),
             ));

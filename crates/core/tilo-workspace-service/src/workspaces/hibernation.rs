@@ -201,7 +201,11 @@ impl Workspaces {
         let stub = HibernatedWorkspace {
             workspace: hosted.workspace().to_owned(),
             path: hosted.path.clone(),
-            summary: self.people(&hosted),
+            // The list a sleeping workspace refuses with is its governance's own, everyone it
+            // lists: one built for a listing leaves out this host's own person, who may be the
+            // owner a change of hands gave the workspace to, and would refuse them before the
+            // workspace could be woken.
+            summary: hosted.summary(),
             listing: hosted.listing(),
             published: Self::entry_of(&hosted).is_listed(),
         };

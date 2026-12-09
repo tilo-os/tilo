@@ -3907,7 +3907,7 @@ impl Workspaces {
     /// as any other: in a workspace they joined, and in their own after they hand it on.
     fn member_list_without(&self, workspace: &str) -> Option<String> {
         let host = self.inner.host.cert.user_public_key;
-        let owner = self.own()?.owner_of(workspace)?;
+        let owner = self.own()?.person_of(workspace)?;
         (owner != host).then(|| hex::encode(host))
     }
 

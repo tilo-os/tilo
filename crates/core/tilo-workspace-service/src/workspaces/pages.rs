@@ -654,11 +654,14 @@ impl Workspaces {
         workspace: &str,
     ) -> Result<WorkspacesReply, CollaborationError> {
         let person = device.user_public_key;
-        let theirs = self.lists_to(device, workspace)
-            && self
-                .owner_of(workspace)
+        let theirs = if self.lists_to(device, workspace) {
+            self.owner_of(workspace)
                 .await
-                .is_some_and(|owner| owner == person);
+                .map_err(CollaborationError::new)?
+                .is_some_and(|owner| owner == person)
+        } else {
+            false
+        };
         if !theirs {
             return Err(CollaborationError::new(
                 tilo_server_protocol::workspaces::AdminRefusal::NotYourOwn.to_reason(),

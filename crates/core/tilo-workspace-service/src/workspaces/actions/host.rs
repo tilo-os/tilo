@@ -1162,11 +1162,14 @@ impl Workspaces {
                 // wakes nothing; only then is its governance asked, which wakes one that sleeps
                 // here.
                 let workspace = args.required_text("workspace")?;
-                let theirs = self.lists_to(device, workspace)
-                    && self
-                        .owner_of(workspace)
+                let theirs = if self.lists_to(device, workspace) {
+                    self.owner_of(workspace)
                         .await
-                        .is_some_and(|owner| owner == person);
+                        .map_err(ActionCallError::refused)?
+                        .is_some_and(|owner| owner == person)
+                } else {
+                    false
+                };
                 if !theirs {
                     return Err(ActionCallError::refused(
                         AdminRefusal::NotYourOwn.to_reason(),

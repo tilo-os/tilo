@@ -509,3 +509,97 @@ async fn a_workspace_changed_hands_deletes_for_its_new_owner_alone() {
     assert!(workspaces.deleted(made.workspace_id));
     server.shutdown().await;
 }
+
+/// Machines whose deletion waits for the test, so what lands while a workspace's machine is being
+/// deleted lands in the middle of its deletion.
+struct Gated {
+    reached: tokio::sync::mpsc::UnboundedSender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl WorkspaceMachines for Gated {
+    fn branch(&self, _source: &str, _branch: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn delete(&self, _workspace: &str) -> Result<(), String> {
+        self.reached
+            .send(())
+            .expect("the test waits for its workspace's machine");
+        self.go
+            .lock()
+            .expect("the test's channel")
+            .recv()
+            .expect("the test lets the deletion go");
+        Ok(())
+    }
+
+    fn drain(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A workspace that changes hands while its machine is being deleted is no more its former
+/// owner's to delete: the owner is asked again under the lock the deletion finishes in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let made = workspaces.create("Handed on").await.unwrap();
+    let owner = workspaces.device_person();
+    let (owner_key, owner_device) = crate::workspaces::fixtures::device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    workspaces
+        .enter(&made.workspace, (&owner_device, &owner_key))
+        .await
+        .expect("a device of the owner's enters the workspace");
+    crate::workspaces::fixtures::remember_admitted(&owner_device, &owner_key);
+
+    let (reached, mut reaching) = tokio::sync::mpsc::unbounded_channel();
+    let (go, letting) = std::sync::mpsc::channel();
+    workspaces.machines(Arc::new(Gated {
+        reached,
+        go: Mutex::new(letting),
+    }));
+    let deleting = {
+        let workspaces = workspaces.clone();
+        let workspace = made.workspace.clone();
+        tokio::spawn(async move { workspaces.delete(&workspace, owner, None).await })
+    };
+    reaching
+        .recv()
+        .await
+        .expect("the deletion reaches the machine");
+
+    let heir = SigningKey::from_bytes(&[2; 32]);
+    crate::workspaces::fixtures::made_as(
+        workspaces,
+        &made.workspace,
+        &owner_device,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Place {
+            person: heir.verifying_key().to_bytes(),
+            place: tilo_peer_state::workspace_membership::MemberPlace::Owner,
+            name: None,
+        },
+    )
+    .await
+    .expect("the workspace is handed on while its machine is deleted");
+    go.send(()).expect("the deletion is let go");
+
+    let refused = deleting.await.expect("the deletion's task ends");
+    assert_eq!(
+        refused,
+        Err("this device does not have that workspace".to_owned()),
+        "the former owner deleted a workspace handed to another person"
+    );
+    assert!(
+        workspaces.summary(&made.workspace).await.is_ok(),
+        "a refusal deletes nothing"
+    );
+    server.shutdown().await;
+}

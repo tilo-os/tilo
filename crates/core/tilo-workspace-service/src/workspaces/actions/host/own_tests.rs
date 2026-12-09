@@ -3497,6 +3497,76 @@ async fn the_new_owner_deletes_a_workspace_handed_on_to_them() {
     site.server.shutdown().await;
 }
 
+/// A workspace handed to the site's own person through its governance is theirs after it goes to
+/// sleep too: the list a sleeping workspace refuses with is its governance's, which names them as
+/// the owner a change of hands made.
+#[tokio::test]
+async fn the_sites_person_deletes_a_sleeping_workspace_handed_to_them() {
+    let site = Site::new().await;
+    let (workspaces, _, _, _) = site.parts();
+    let theirs = SigningKey::from_bytes(&[1; 32]);
+    assert_eq!(
+        theirs.verifying_key().to_bytes(),
+        site.owner.user_public_key,
+        "the site's own person"
+    );
+    let (workspace, _) = given_away(&site, &theirs).await;
+    assert!(workspaces.hibernate(&workspace).await.unwrap());
+    assert!(workspaces.is_hibernated(&workspace));
+
+    workspaces
+        .delete(&workspace, site.owner.user_public_key, None)
+        .await
+        .expect("the owner deletes the sleeping workspace handed to them");
+    assert!(
+        workspaces.summary(&workspace).await.is_err(),
+        "the workspace is deleted"
+    );
+    site.server.shutdown().await;
+}
+
+/// A sleeping workspace that cannot be opened is not answered as one this device does not have:
+/// its owner hears what went wrong. A stranger still hears what a workspace this device does not
+/// have is answered with.
+#[tokio::test]
+async fn an_owner_hears_why_a_sleeping_workspace_does_not_open() {
+    let site = Site::new().await;
+    let (workspaces, host, root, person) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+    assert!(workspaces.hibernate(&workspace).await.unwrap());
+    // Its record no longer reads, so waking it fails.
+    let record = site
+        .dir
+        .path()
+        .join("workspaces")
+        .join(format!("{workspace}.workspace"));
+    std::fs::write(&record, b"not a workspace record").unwrap();
+
+    let refused = workspaces.delete(&workspace, person, None).await;
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|error| error.as_str() != "this device does not have that workspace"),
+        "the owner hears why their sleeping workspace does not open: {refused:?}"
+    );
+    let (_, stranger) = guest_device();
+    assert_eq!(
+        workspaces
+            .delete(&workspace, stranger.user_public_key, None)
+            .await,
+        Err("this device does not have that workspace".to_owned()),
+        "a stranger hears what a workspace this device does not have is answered with"
+    );
+    assert!(
+        workspaces.is_hibernated(&workspace),
+        "a failed opening keeps the workspace as it was"
+    );
+    site.server.shutdown().await;
+}
+
 /// A host keeping workspaces of people's own, with one listed workspace its
 /// entry takes people into by invitation only and keeps a wait list for: the
 /// setup the two checks below share. Returns the host's actions, its
