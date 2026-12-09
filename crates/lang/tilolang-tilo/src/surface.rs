@@ -460,7 +460,7 @@ pub(crate) fn direct_field(app: &str, ty: &str, name: &str) -> bool {
 pub(crate) fn editable_field_names(app: &str, ty: &TypeMeta, merge: Merge) -> Vec<String> {
     ty.fields
         .iter()
-        .filter(|field| direct_field(app, &ty.name, &field.name))
+        .filter(|field| !field.readonly && direct_field(app, &ty.name, &field.name))
         .filter(|field| match merge {
             Merge::Text => matches!(
                 tilolang_runtime::meta::parse_ty(field.ty.trim(), ""),
@@ -479,6 +479,7 @@ pub(crate) fn editable_field_names(app: &str, ty: &TypeMeta, merge: Merge) -> Ve
 pub(crate) fn rich_field_names(ty: &TypeMeta) -> Vec<String> {
     ty.fields
         .iter()
+        .filter(|field| !field.readonly)
         .filter(|field| {
             matches!(
                 tilolang_runtime::meta::parse_ty(field.ty.trim(), ""),
@@ -746,6 +747,15 @@ fn closed_verb() -> VerbSurface {
     }
 }
 
+/// Whether a direct edit may write the field at `path` of a record of `ty`: the check the store and
+/// a peer make ([`tilo_actions::surface::field_editable_at`]), read from the fields its surface
+/// lists.
+pub(crate) fn field_editable(meta: &Meta, ty: &TypeMeta, path: &[tilo_actions::PathStep]) -> bool {
+    let (mut fields, mut types) = (Vec::new(), TypeSet::new());
+    field_surfaces(meta, ty, "", &mut Vec::new(), &mut types, &mut fields);
+    tilo_actions::surface::field_editable_at(&fields, path)
+}
+
 fn field_surfaces(
     meta: &Meta,
     ty: &TypeMeta,
@@ -777,7 +787,7 @@ fn field_surfaces(
             title: field.name.clone(),
             stored: stored.to_owned(),
             ty: field_type_of_type(meta, &field.ty, types),
-            readonly: false,
+            readonly: field.readonly,
             unit: false,
             label: false,
             whole: false,

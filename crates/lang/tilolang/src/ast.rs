@@ -503,6 +503,9 @@ pub struct FieldDecl {
     pub merge: Option<MergeSpec>,
     /// `password: Text (secret)`: a value history never shows.
     pub secret: bool,
+    /// `by: Text (readonly)`: a value only the record's actions set, never a bound control or
+    /// another program's direct edit of the field.
+    pub readonly: bool,
     /// `saved: Bool (label: "Kept in your places")`: what a person reads it as.
     pub label: Option<String>,
     /// `hourly: Int (changed: "keeps {after} hourly backups")`: what history says a change did.

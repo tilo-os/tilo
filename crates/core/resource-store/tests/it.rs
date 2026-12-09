@@ -8166,7 +8166,11 @@ mod store {
             "kind": "tasks.tracker",
             "label": "Tracker",
             "version": 1,
-            "verbs": [{"id": "type", "kind": "undoable", "writes": ["record"]}],
+            "verbs": [
+                {"id": "type", "kind": "undoable", "writes": ["record"]},
+                {"id": "edit-text", "kind": "undoable", "writes": ["record"]},
+                {"id": "relay", "kind": "undoable", "writes": ["record"]},
+            ],
             "fields": [
                 {"path": "title", "type": "text"},
                 {"path": "locked", "type": "text", "readonly": true},
@@ -8190,7 +8194,8 @@ mod store {
 
     /// A direct edit writes the fields of the record unit that offer edits: a read-only field,
     /// at the top level or nested inside an editable one, is its verbs' alone, and the store
-    /// refuses a change that sets one as its peers do.
+    /// refuses a change that sets one as its peers do, whichever direct edit it names. The verb
+    /// that owns the field writes it.
     #[test]
     fn a_type_stamped_change_writes_no_read_only_field_of_the_record_unit() {
         use automerge::transaction::Transactable as _;
@@ -8209,7 +8214,7 @@ mod store {
         );
         let bytes = body.save();
         let anyone = |_: &Proposal<'_>| true;
-        let mut run = |write: &dyn Fn(&mut AutoCommit)| {
+        let mut run = |verb: &str, write: &dyn Fn(&mut AutoCommit)| {
             let mut store = Store::new(crate::WORKSPACE);
             store
                 .declare(Schema::of_app("so.tilo.test", &tracked_record()))
@@ -8220,7 +8225,7 @@ mod store {
             let hash = fork
                 .commit_with(
                     automerge::transaction::CommitOptions::default()
-                        .with_message(stamp("type", "a direct edit").message()),
+                        .with_message(stamp(verb, "a direct edit").message()),
                 )
                 .unwrap();
             let written = Written {
@@ -8230,30 +8235,40 @@ mod store {
             };
             deliver(&[written], &mut store, &anyone)
         };
-        let title = run(&|doc| doc.put(ROOT, "title", "x").unwrap());
-        let note = run(&|doc| {
-            let meta = doc.get(ROOT, "meta").unwrap().unwrap().1;
-            doc.put(&meta, "note", "x").unwrap();
-        });
-        let locked = run(&|doc| doc.put(ROOT, "locked", "yes").unwrap());
-        let order = run(&|doc| {
-            let meta = doc.get(ROOT, "meta").unwrap().unwrap().1;
-            doc.put(&meta, "order", "z").unwrap();
-        });
-        let unlisted = run(&|doc| doc.put(ROOT, "zzz", "kept").unwrap());
+        for verb in ["type", "edit-text"] {
+            let title = run(verb, &|doc| doc.put(ROOT, "title", "x").unwrap());
+            let note = run(verb, &|doc| {
+                let meta = doc.get(ROOT, "meta").unwrap().unwrap().1;
+                doc.put(&meta, "note", "x").unwrap();
+            });
+            let locked = run(verb, &|doc| doc.put(ROOT, "locked", "yes").unwrap());
+            let order = run(verb, &|doc| {
+                let meta = doc.get(ROOT, "meta").unwrap().unwrap().1;
+                doc.put(&meta, "order", "z").unwrap();
+            });
+            let unlisted = run(verb, &|doc| doc.put(ROOT, "zzz", "kept").unwrap());
+            assert!(
+                title.is_empty() && note.is_empty(),
+                "{verb}: honest edits: {title:?} {note:?}"
+            );
+            assert!(
+                unlisted.is_empty(),
+                "{verb}: a root key the surface names no field for: {unlisted:?}"
+            );
+            assert!(
+                format!("{locked:?}").contains("read-only field locked"),
+                "{verb}: store admitted a read-only top-level field: {locked:?}"
+            );
+            assert!(
+                format!("{order:?}").contains("read-only field meta.order"),
+                "{verb}: store admitted a nested read-only field: {order:?}"
+            );
+        }
+        let relayed = run("relay", &|doc| doc.put(ROOT, "locked", "yes").unwrap());
         assert!(
-            title.is_empty() && note.is_empty(),
-            "honest edits: {title:?} {note:?}"
+            relayed.is_empty(),
+            "the verb that owns the field writes it: {relayed:?}"
         );
-        assert!(
-            unlisted.is_empty(),
-            "a root key the surface names no field for: {unlisted:?}"
-        );
-        assert!(
-            !locked.is_empty(),
-            "store admitted a read-only top-level field"
-        );
-        assert!(!order.is_empty(), "store admitted a nested read-only field");
     }
 
     /// A take-back of a step that wrote a unit writes that unit back: an undo of a notice the

@@ -13,6 +13,7 @@ use crate::ast::{
 };
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Comment, StrPiece, Tok, Token, lex, lex_at};
+use crate::meta::ChangedWords;
 use crate::types::MergeKind;
 
 fn only_opts(args: &[Arg]) -> bool {
@@ -1933,7 +1934,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let (secret, label, changed) = self.field_options()?;
+        let (secret, readonly, label, changed) = self.field_options()?;
         let default = if self.eat(&Tok::Assign) {
             Some(self.expr()?)
         } else {
@@ -1946,6 +1947,7 @@ impl<'a> Parser<'a> {
             ty,
             merge,
             secret,
+            readonly,
             label,
             changed,
             default,
@@ -1954,20 +1956,21 @@ impl<'a> Parser<'a> {
     }
 
     /// What a field says of itself, in parentheses after its type, separated by commas:
-    /// `(secret)` when history must never show its value, `label: "..."` for the words a person
-    /// reads, and `changed: "..."` (with `changed_one:`) for what history says a change of it did.
-    fn field_options(
-        &mut self,
-    ) -> PResult<(bool, Option<String>, Option<crate::meta::ChangedWords>)> {
-        const FORMS: &str = "a field is its name, its type, `(label: \"...\")` for the words a person reads, `(secret)` when history must never show its value, `(changed: \"keeps {after} backups\", changed_one: \"keeps one backup\")` for what history says a change of it did, and its default";
-        let (mut secret, mut label, mut words, mut one) = (false, None, None, None);
+    /// `(secret)` when history must never show its value, `(readonly)` when only the record's
+    /// actions set it, `label: "..."` for the words a person reads, and `changed: "..."` (with
+    /// `changed_one:`) for what history says a change of it did.
+    fn field_options(&mut self) -> PResult<(bool, bool, Option<String>, Option<ChangedWords>)> {
+        const FORMS: &str = "a field is its name, its type, `(label: \"...\")` for the words a person reads, `(secret)` when history must never show its value, `(readonly)` when only the record's actions set it, `(changed: \"keeps {after} backups\", changed_one: \"keeps one backup\")` for what history says a change of it did, and its default";
+        let (mut secret, mut readonly, mut label, mut words, mut one) =
+            (false, false, None, None, None);
         if !self.eat(&Tok::LParen) {
-            return Ok((secret, label, None));
+            return Ok((secret, readonly, label, None));
         }
         loop {
             let option = self.ident("a field's option")?;
             match option.name.as_str() {
                 "secret" => secret = true,
+                "readonly" => readonly = true,
                 "label" => {
                     self.expect(&Tok::Colon)?;
                     label = Some(self.plain_string("a field's label")?);
@@ -1999,7 +2002,7 @@ impl<'a> Parser<'a> {
             }
             (None, None) => None,
         };
-        Ok((secret, label, changed))
+        Ok((secret, readonly, label, changed))
     }
 
     /// Words of a field's `changed:`, which read `{before}` and `{after}` and no other value.

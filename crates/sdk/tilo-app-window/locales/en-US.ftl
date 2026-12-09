@@ -40,6 +40,8 @@ tilolang-ask-denied-members = You don't have permission to make this change here
 # The link beside a control the person turned off: it opens Settings' Permissions page.
 tilolang-open-permissions = Open Permissions
 tilolang-ask-needs-approval = That change needs approval first.
+# A direct edit of a field only the record's own actions change, refused in words naming it.
+tilolang-field-read-only = `{ $field }` is changed only by the record's actions
 # A press that needs the person's yes in a window whose device cannot ask them here (a phone):
 # the call waits as their asked record, which their computer's shell shows.
 tilolang-ask-answer-on-a-computer = Answer this on a computer.

@@ -307,6 +307,7 @@ tilo_test_env::scenario! {
             &json!({"rich": [{"id": "", "kind": "paragraph", "text": "milk and eggs",
                               "marks": [], "attrs": {}, "children": []}]}),
             None,
+            &SourceWords,
         )
         .expect("`body` names the note's body");
         assert_eq!(
@@ -1335,4 +1336,241 @@ tilo_test_env::scenario! {
         assert_eq!(spec.contract.audience(), tilo_actions::Audience::Agents);
         assert!(!spec.contract.reaches_people());
     }
+}
+
+/// A read-only field changes only by the record's actions: the provider refuses a direct edit of
+/// it in Rust's own words, and the edit verbs do not offer it as a field to set.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one type's fields, verbs and refusals are checked together"
+)]
+fn a_read_only_field_is_refused_by_the_direct_edit_and_left_out_of_field_lists() {
+    const AUTHORED: &str = r#"app so.tilo.lang.authored "Authored"
+
+type Comment {
+  body: RichText
+  note: Text
+  by: Text (readonly)
+  pinned: Bool (readonly) = false
+}
+
+root comments: Comment
+
+default view comment for Comment
+
+view comment(c: Comment) {
+  stack {
+    input(bind: c.note)
+  }
+}
+"#;
+    let (replica, packages) = Replica::new("ada", Workspace::new(), &[(AUTHORED, "")]);
+    let meta = packages[0].meta.clone();
+    let root = replica.host.root_of(&meta.app).unwrap().id_string();
+    let surfaces = package_surfaces(&meta, &SourceWords);
+    let comment = surfaces
+        .iter()
+        .find(|surface| *surface.kind == tilolang_tilo::meta::MetaExt::kind_of(&meta, "Comment"))
+        .expect("the comment type is a surface");
+    let by = meta
+        .types
+        .iter()
+        .find(|ty| ty.name == "Comment")
+        .unwrap()
+        .fields
+        .iter()
+        .find(|field| field.name == "by")
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        comment
+            .fields
+            .iter()
+            .any(|field| field.path == by && field.readonly),
+        "the surface marks `by` read-only"
+    );
+    // The text and flag verbs offer `body` and nothing read-only.
+    let text = comment
+        .verbs
+        .iter()
+        .find(|verb| verb.id == "edit-text")
+        .expect("a comment offers edit-text");
+    let choices: Vec<&str> = text.params[0].schema["enum"]
+        .as_array()
+        .expect("the field parameter names its choices")
+        .iter()
+        .filter_map(|choice| choice.as_str())
+        .collect();
+    assert!(
+        choices.contains(&"body") && choices.contains(&"note"),
+        "the fields an edit may set: {choices:?}"
+    );
+    assert!(
+        !choices.contains(&"by") && !choices.contains(&"pinned"),
+        "never a read-only field: {choices:?}"
+    );
+    let flag = comment
+        .verbs
+        .iter()
+        .find(|verb| verb.id == "edit-flag")
+        .expect("a comment offers edit-flag");
+    let flags = flag.params[0].schema["enum"].as_array().unwrap();
+    assert!(
+        !flags.contains(&json!("pinned")),
+        "no read-only flag is offered: {flags:?}"
+    );
+    // The provider refuses a direct edit of each read-only field, in Rust's words.
+    for field in ["by", "pinned"] {
+        let value = if field == "by" {
+            json!("someone else")
+        } else {
+            json!(true)
+        };
+        let why = tilolang_tilo::publish::edit_action(
+            replica.host.store(),
+            &meta,
+            "Comment",
+            &root,
+            field,
+            &value,
+            None,
+            &SourceWords,
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            format!("`{field}` is changed only by the record's actions")
+        );
+    }
+    // The body still edits.
+    let body = json!({"rich": [{"id": "", "kind": "paragraph", "text": "edited",
+                               "marks": [], "attrs": {}, "children": []}]});
+    tilolang_tilo::publish::edit_action(
+        replica.host.store(),
+        &meta,
+        "Comment",
+        &root,
+        "body",
+        &body,
+        None,
+        &SourceWords,
+    )
+    .expect("the body offers an edit");
+}
+
+/// A German reader's words, as the catalogues the platform ships say them.
+struct PlatformGerman;
+
+impl tilolang_runtime::Words for PlatformGerman {
+    fn add(&self, _: &[(String, String)]) {}
+
+    fn add_used(&self, _: &[(String, String)]) {}
+
+    fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
+        tilo_app_window::i18n::word_in("de-DE", key, args, source)
+    }
+}
+
+/// A caller's direct edit of a read-only field is refused through the host in the reader's
+/// words, naming the field: English at first, German once the person reads German.
+#[test]
+fn a_read_only_fields_refusal_is_in_the_readers_words() {
+    const SIGNED: &str = r#"app so.tilo.lang.signed "Signed"
+
+type Card {
+  note: Text
+  by: Text (readonly)
+}
+
+root cards: Card
+
+default view card for Card
+
+view card(c: Card) {
+  stack {
+    input(bind: c.note)
+  }
+}
+"#;
+    let (replica, packages) = Replica::new("ada", Workspace::new(), &[(SIGNED, "")]);
+    let meta = packages[0].meta.clone();
+    let root = replica.host.root_of(&meta.app).unwrap().id_string();
+    let kind = meta.kind_of("Card");
+    let args = json!({"field": "by", "value": "someone else"});
+    let edit = || {
+        let args = args.as_object().unwrap();
+        (replica.carry(&meta.app, &kind, "edit-text", Some(&root), args, None, None))
+            .expect_err("`by` is its actions' alone")
+    };
+    assert_eq!(edit(), "`by` is changed only by the record's actions");
+    replica.host.set_words(PlatformGerman);
+    assert_eq!(
+        edit(),
+        "`by` wird nur durch die Aktionen des Datensatzes geändert"
+    );
+}
+
+/// An item a read-only collection keeps changes only by the record's actions: the provider refuses
+/// a direct edit of the item's own fields, as the store does, and the action that keeps it still
+/// adds one.
+#[test]
+fn a_direct_edit_of_an_item_a_read_only_collection_keeps_is_refused() {
+    const KEPT: &str = r#"app so.tilo.lang.kept "Kept"
+
+type Task {
+  title: Text
+}
+
+type Tasks {
+  tasks: Collection<Task> (readonly)
+}
+
+action add(t: Tasks, title: Text) { t.tasks.insert(Task(title: title)) }
+
+root Tasks
+
+default view main for Tasks
+
+view main(t: Tasks) {
+  page {
+    for task in t.tasks {
+      text(task.title)
+    }
+  }
+}
+"#;
+    let (replica, packages) = Replica::new("ada", Workspace::new(), &[(KEPT, "")]);
+    let meta = packages[0].meta.clone();
+    let root = replica.host.root_of(&meta.app).unwrap();
+    replica.commit();
+    let (app, tasks_kind) = (meta.app.clone(), meta.kind_of("Tasks"));
+    let args = json!({ "title": "milk" });
+    carry(
+        &meta,
+        &replica,
+        &app,
+        &tasks_kind,
+        "add",
+        Some(&root.id_string()),
+        &args,
+        None,
+    )
+    .expect("the action that keeps the collection adds a task");
+    let task_ty = meta.types.iter().find(|ty| ty.name == "Task").unwrap();
+    let kept = ids(&replica, &root, &field_id(&meta, "Tasks", "tasks"));
+    let task = root.item(&kept[0], task_ty.id.clone()).id_string();
+    let why = tilolang_tilo::publish::edit_action(
+        replica.host.store(),
+        &meta,
+        "Task",
+        &task,
+        "title",
+        &json!("forged"),
+        None,
+        &SourceWords,
+    )
+    .expect_err("the collection is its actions' alone");
+    assert_eq!(why, "`title` is changed only by the record's actions");
 }

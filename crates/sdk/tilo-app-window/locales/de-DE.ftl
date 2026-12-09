@@ -34,6 +34,8 @@ tilolang-ask-denied-members = Du darfst diese Änderung hier nicht vornehmen. Bi
 # The link beside a control the person turned off: it opens Settings' Permissions page.
 tilolang-open-permissions = Berechtigungen öffnen
 tilolang-ask-needs-approval = Diese Änderung muss zuerst bestätigt werden.
+# A direct edit of a field only the record's own actions change, refused in words naming it.
+tilolang-field-read-only = `{ $field }` wird nur durch die Aktionen des Datensatzes geändert
 tilolang-ask-answer-on-a-computer = Beantworte das an einem Computer.
 tilolang-also-writes = Schreibt außerdem in { $app }: { $what }
 tilolang-did-changed = hat { $field } geändert

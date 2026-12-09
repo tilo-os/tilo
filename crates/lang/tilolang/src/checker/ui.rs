@@ -1595,6 +1595,15 @@ impl Checker<'_> {
             );
             return None;
         }
+        // A read-only field is its record's actions' alone: a control binds it only where an
+        // action settles it, which runs with the value chosen.
+        let settled = |c: &Callable| {
+            c.kind == CKind::Action && c.present.settles.as_deref() == Some(f.id.as_str())
+        };
+        if f.readonly && !env.callables.iter().any(settled) {
+            self.err("E062", value.span, format!("`{}` is changed only by the record's actions, and no action settles it, so no control binds it; show it as text instead", f.name));
+            return None;
+        }
         self.emit(Stmt::Eval(Ex::host(
             Imp::UiBind,
             vec![node.clone(), b, Ex::str(&f.id)],

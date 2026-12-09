@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 use tilo_actions::resource::INVALID_ARGUMENTS_TYPE;
 use tilo_actions::{
     ActionArgs, ActionParam, ActionSpec, ActionType, EncodedAction, ExecutionLocus, Noun,
-    ParamType, ResourceSpec, ResourceType, ResourceViewSpec, Target,
+    ParamType, PathStep, ResourceSpec, ResourceType, ResourceViewSpec, Target,
 };
 
 use crate::action::{BLOCK_EDITS, BlockEdit, BlockEditKind, DIRECT_EDITS, DirectEdit, DynAction};
@@ -2944,6 +2944,7 @@ pub fn edit_action(
     field: &str,
     value: &Json,
     invoker: Option<&Actor>,
+    words: &dyn Words,
 ) -> Result<DynAction, String> {
     let declared = meta
         .type_named(type_name)
@@ -2954,20 +2955,8 @@ pub fn edit_action(
             field_names(declared)
         )
     };
-    // The field as the type declares it: by its name, the spelling the edit verbs offer, or
-    // by its id, the spelling a bound control hands back.
-    let known = declared
-        .fields
-        .iter()
-        .find(|known| known.name == field)
-        .or_else(|| declared.fields.iter().find(|known| known.id == field))
-        .ok_or_else(no_field)?;
-    if !direct_field(&meta.app, &declared.name, &known.name) {
-        return Err(format!(
-            "the field `{}` cannot be edited directly",
-            known.name
-        ));
-    }
+    let known =
+        direct_field_of((store, meta, words), declared, id, field).ok_or_else(no_field)??;
     let field_id = known.id.clone();
     let kind = store
         .kinds()
@@ -3169,8 +3158,7 @@ fn register_scalar(
 /// action of the app's run: what a control's edit and an agent's field edit are.
 #[must_use]
 pub fn is_direct_edit(action_id: &str) -> bool {
-    BLOCK_EDITS.into_iter().any(|edit| edit.id == action_id)
-        || DIRECT_EDITS.iter().any(|direct| direct.id == action_id)
+    tilo_actions::surface::direct_edit(action_id)
 }
 
 /// The direct edit `request` asks for ([`edit_action`]), written to `store` as `invoker`'s: what
@@ -3182,6 +3170,7 @@ pub fn plan_edit(
     meta: &Meta,
     request: &PlanRequest<'_>,
     invoker: &Actor,
+    words: &dyn Words,
 ) -> Option<Result<DynAction, String>> {
     if let Some(edit) = BLOCK_EDITS
         .into_iter()
@@ -3204,6 +3193,7 @@ pub fn plan_edit(
             request.args,
             edit,
             Some(invoker),
+            words,
         ));
     }
     let flag = DIRECT_EDITS
@@ -3239,6 +3229,7 @@ pub fn plan_edit(
         field,
         &value,
         Some(invoker),
+        words,
     ))
 }
 
@@ -3289,6 +3280,7 @@ fn field_names(declared: &TypeMeta) -> String {
     declared
         .fields
         .iter()
+        .filter(|known| !known.readonly)
         .map(|known| known.name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
@@ -3306,6 +3298,46 @@ fn paragraph_blocks(
         ));
     }
     tilolang_runtime::rich::RichValue::from_markdown(text).map(|rich| rich.blocks)
+}
+
+/// The field of `declared` a direct edit of `id` names: by its name, the spelling the edit verbs
+/// offer, or by its id, the spelling a bound control hands back. `None` for no such field, and an
+/// error naming it in the reader's `words` for one only the record's actions change, as the store
+/// refuses it: read from the record an item is kept in, so a field of an item a read-only
+/// collection keeps is refused too.
+fn direct_field_of<'a>(
+    (store, meta, words): (&ResourceStore, &Meta, &dyn Words),
+    declared: &'a TypeMeta,
+    id: &str,
+    field: &str,
+) -> Option<Result<&'a tilolang_runtime::meta::FieldMeta, String>> {
+    let known = (declared.fields.iter().find(|known| known.name == field))
+        .or_else(|| declared.fields.iter().find(|known| known.id == field))?;
+    if !direct_field(&meta.app, &declared.name, &known.name) {
+        return Some(Err(format!(
+            "the field `{}` cannot be edited directly",
+            known.name
+        )));
+    }
+    let named = [("field".to_owned(), known.name.clone())];
+    let source = format!("`{}` is changed only by the record's actions", known.name);
+    let owned = words.word("tilolang-field-read-only", &named, &source);
+    let mut path = vec![PathStep::Field(known.id.clone())];
+    let mut record = declared;
+    if let Some(at) = ResourceRef::parse_id(id, declared.id.clone())
+        && let Some(item) = at.item
+        && let Some(kept) = (store.type_of_id(&at.doc)).and_then(|ty| meta.type_named(&ty))
+        && let Some(within) = (kept.fields.iter())
+            .find(|held| held.ty.trim() == format!("Collection<{}>", declared.name))
+    {
+        path.splice(
+            ..0,
+            [PathStep::Field(within.id.clone()), PathStep::Item(item)],
+        );
+        record = kept;
+    }
+    let editable = crate::surface::field_editable(meta, record, &path);
+    Some(editable.then_some(known).ok_or(owned))
 }
 
 /// The paragraph edit `edit` `args` asks for, written to `store` as `invoker`'s: the paragraph of
@@ -3326,6 +3358,7 @@ pub fn edit_block_action(
     args: &serde_json::Map<String, Json>,
     edit: BlockEdit,
     invoker: Option<&Actor>,
+    words: &dyn Words,
 ) -> Result<DynAction, String> {
     let declared = meta
         .type_named(type_name)
@@ -3345,13 +3378,10 @@ pub fn edit_block_action(
             field_names(declared)
         )
     };
-    let field_id = declared
-        .fields
-        .iter()
-        .find(|known| known.name == field)
-        .or_else(|| declared.fields.iter().find(|known| known.id == field))
-        .map(|known| known.id.clone())
-        .ok_or_else(no_field)?;
+    let field_id = direct_field_of((store, meta, words), declared, id, field)
+        .ok_or_else(no_field)??
+        .id
+        .clone();
     let kind = store
         .kinds()
         .get(&declared.id)

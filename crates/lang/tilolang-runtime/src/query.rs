@@ -989,6 +989,7 @@ mod tests {
                     ty: "Text".into(),
                     merge: tilolang::types::MergeKind::Register,
                     secret: false,
+                    readonly: false,
                     label: None,
                     changed: None,
                     doc: String::new(),

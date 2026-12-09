@@ -2984,4 +2984,66 @@ schema = { type = "integer", description = "Duration in whole seconds" }
             "{result:#}"
         );
     }
+
+    /// A Note's paragraph edits are actions a caller runs, as its field edits are not: the SDK's
+    /// Note has a method for each, in both languages, and a provider that hands a Note's
+    /// actions on still offers them, while the bound-control edits stay the platform's.
+    #[test]
+    fn a_notes_paragraph_edits_are_its_methods_and_handed_on() {
+        let notes = fleet()
+            .expect("the fleet's surfaces read")
+            .into_iter()
+            .find(|app| app.id == "so.tilo.notes")
+            .expect("the fleet ships notes");
+        let written = |files: Vec<(PathBuf, String)>, name: &str| {
+            files
+                .into_iter()
+                .find(|(file, _)| file == Path::new(name))
+                .unwrap_or_else(|| panic!("{name} is written"))
+                .1
+        };
+        let python = written(
+            python_files(std::slice::from_ref(&notes)).unwrap(),
+            "notes.py",
+        );
+        let ts = written(
+            typescript_files(std::slice::from_ref(&notes)).unwrap(),
+            "notes.ts",
+        );
+        for (snake, camel) in [
+            ("edit_block", "editBlock"),
+            ("insert_block", "insertBlock"),
+            ("delete_block", "deleteBlock"),
+        ] {
+            assert!(
+                python.contains(&format!("def {snake}(self")),
+                "{snake}:\n{python}"
+            );
+            assert!(ts.contains(&format!("  {camel}(")), "{camel}:\n{ts}");
+        }
+        for platform in ["edit_text", "edit_flag"] {
+            assert!(
+                !python.contains(&format!("def {platform}(")),
+                "{platform}:\n{python}"
+            );
+        }
+        let file = SurfaceFile::from_json(&notes.surface).expect("the surface reads");
+        let note = file
+            .resource("tl.so.tilo.notes.Note")
+            .expect("notes publishes a Note");
+        let handed = tilo_actions::remote::ProvidedResource {
+            address: "tl:so.tilo.notes:note".to_owned(),
+            surface: note.clone(),
+        }
+        .resource("Notes");
+        let offered: Vec<&str> = handed
+            .actions
+            .iter()
+            .map(|action| action.id.as_str())
+            .collect();
+        for edit in ["edit-block", "insert-block", "delete-block"] {
+            assert!(offered.contains(&edit), "{edit}: {offered:?}");
+        }
+        assert!(!offered.contains(&"edit-text"), "{offered:?}");
+    }
 }

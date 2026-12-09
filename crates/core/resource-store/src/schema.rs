@@ -522,9 +522,9 @@ impl Schema {
                 }
                 let declared_units =
                     BTreeMap::from([(surface.kind.clone(), surface.footprint(&verb.id, None))]);
-                // The framework's direct content edit (`type`) writes what a direct edit may: no
-                // read-only field, though it is no field edit and may make a record's content.
-                let direct = verb.id == tilo_actions::surface::TYPE_VERB;
+                // A direct edit writes no read-only field, the framework's content edit (`type`)
+                // included, though it is no field edit and may make a record's content.
+                let direct = tilo_actions::surface::direct_edit(&verb.id);
                 let mut writes = writes_of(
                     surface,
                     own,

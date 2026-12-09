@@ -367,6 +367,14 @@ fn published_kind(
             {
                 return Err(ReceiptRefusal::NotPublished(format!("{action}")));
             }
+            // A direct edit writes no read-only field, as the store's does: a receiver that read
+            // it judges the fields it wrote, and one that could not decides it by its claim.
+            if tilo_actions::surface::direct_edit(&action.action)
+                && !unread
+                && !record_unit_offers(surface, read, false)
+            {
+                return Err(ReceiptRefusal::NotPublished(format!("{action}")));
+            }
             surface
                 .verb(&action.action)
                 .map(|(kind, _)| kind)
@@ -396,7 +404,12 @@ fn published_kind(
                     surface.editable(unit)
                 }
             };
-            if (!kind.is_empty() && kind != surface.kind()) || !written.iter().all(offers) {
+            // An edit of one field is judged by the fields it wrote too: naming a field that
+            // offers an edit lets it write no read-only one beside it.
+            if (!kind.is_empty() && kind != surface.kind())
+                || !written.iter().all(offers)
+                || !(unread || record_unit_offers(surface, read, false))
+            {
                 return Err(ReceiptRefusal::NotPublished(format!(
                     "field edit at {}",
                     unit_label(path)
@@ -602,8 +615,17 @@ pub fn check_claims(
                             unit_label(path)
                         )));
                     }
+                    // A direct edit this receiver read is judged by the fields it wrote. One it
+                    // could not read (a sealed op) is decided by its claim, as every sealed write
+                    // is, and the devices that open it judge its fields; `type` alone is judged
+                    // as writing its record unit whole, as an unread whole-record edit is.
                     let edited = record_unit_offers(surface, read.as_ref(), unread);
-                    if store_verb == Some(tilo_actions::surface::TYPE_VERB) && !edited {
+                    let direct = if unread {
+                        store_verb == Some(tilo_actions::surface::TYPE_VERB)
+                    } else {
+                        store_verb.is_some_and(tilo_actions::surface::direct_edit)
+                    };
+                    if direct && !edited {
                         return Err(ReceiptRefusal::NotPublished(format!(
                             "field edit at {}",
                             unit_label(path)

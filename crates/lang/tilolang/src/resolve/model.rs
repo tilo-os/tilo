@@ -17,6 +17,8 @@ pub struct FieldInfo {
     pub default: Option<serde_json::Value>,
     /// Declared `(secret)`: history never shows its value.
     pub secret: bool,
+    /// Declared `(readonly)`: only the record's actions set it, never a direct edit of the field.
+    pub readonly: bool,
     /// Declared `(label: "..."): what a person reads it as.
     pub label: Option<String>,
     /// Declared `(changed: "...")`: what history says a change of it did.

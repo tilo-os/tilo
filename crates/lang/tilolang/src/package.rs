@@ -467,6 +467,7 @@ fn field_meta(f: &crate::resolve::FieldInfo, app: &str) -> FieldMeta {
         ty: f.ty.meta_text(app),
         merge: f.merge,
         secret: f.secret,
+        readonly: f.readonly,
         label: f.label.clone(),
         changed: f.changed.clone(),
         doc: f.doc.clone(),

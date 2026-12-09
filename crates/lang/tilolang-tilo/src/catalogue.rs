@@ -1108,6 +1108,7 @@ impl Reader<'_> {
             ty,
             merge,
             secret: false,
+            readonly: false,
             label: None,
             changed: None,
             doc: field.title.clone(),

@@ -52,6 +52,7 @@ pub fn enums() -> Vec<crate::resolve::EnumInfo> {
                         ty: lang_type(&field.ty),
                         merge: crate::types::MergeKind::Register,
                         secret: false,
+                        readonly: false,
                         doc: field.doc.clone(),
                         default: field
                             .default

@@ -2422,6 +2422,7 @@ mod ported {
                 "body",
                 &serde_json::json!(text),
                 None,
+                &tilolang_runtime::SourceWords,
             )
         };
         let read = |rt: &Runtime| {
@@ -2539,6 +2540,7 @@ mod ported {
                 "body",
                 &serde_json::json!(text),
                 None,
+                &tilolang_runtime::SourceWords,
             )
             .unwrap();
         };
@@ -2566,6 +2568,7 @@ mod ported {
                 args.as_object().unwrap(),
                 BLOCK_EDITS.into_iter().next().unwrap(),
                 None,
+                &tilolang_runtime::SourceWords,
             )
         };
         let Err(error) = edit() else {

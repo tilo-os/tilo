@@ -36,6 +36,18 @@ pub const TYPE_VERB: &str = "type";
 /// ([`crate::stamp::Stamp::MIGRATE_VERB`]), which no surface declares.
 pub const CONTENT_VERBS: [&str; 1] = [TYPE_VERB];
 
+/// Whether `verb` is one of the direct edits, which write a field or a paragraph with no
+/// action of the app's running: a bound control's edit of a field (`edit-text`, `edit-flag`),
+/// a paragraph edit (`edit-block`, `insert-block`, `delete-block`), and the framework's content
+/// edit ([`TYPE_VERB`]). A change under one of them changes only the fields that offer an edit.
+#[must_use]
+pub fn direct_edit(verb: &str) -> bool {
+    matches!(
+        verb,
+        TYPE_VERB | "edit-text" | "edit-flag" | "edit-block" | "insert-block" | "delete-block"
+    )
+}
+
 /// The resource kinds the platform publishes on every app's surface rather than the app itself:
 /// the tilolang host, the person's place in an app, and the record an outside effect waits in.
 /// A program reaches them through the host, never as the app's own records, so they are neither
@@ -204,7 +216,8 @@ impl VerbSurface {
     /// Whether this is the platform's or the framework's own verb rather than an action a
     /// caller invokes: the store's verbs ([`Self::is_store_verb`]), the names the platform
     /// writes with `$` (`$create`, `$send`, `$settle`), and the bound-control edits a host
-    /// declares without the prefix (`edit-text`, `edit-flag`).
+    /// declares without the prefix (`edit-text`, `edit-flag`). A paragraph edit is a direct edit
+    /// ([`direct_edit`]) a caller runs, so it stays a method and a handed-on action.
     #[must_use]
     pub fn is_platform(&self) -> bool {
         let action = self.offered();

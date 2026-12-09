@@ -728,6 +728,10 @@ pub struct FieldMeta {
     /// change of it says only that it changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret: bool,
+    /// `by: Text (readonly)`: a value only the record's actions set, which a bound control and
+    /// another program's direct edit of the field cannot change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly: bool,
     /// `saved: Bool (label: "Kept in your places")`: what a person reads it as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

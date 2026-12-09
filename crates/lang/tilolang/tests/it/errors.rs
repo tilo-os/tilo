@@ -1136,6 +1136,7 @@ fn each_error_code_is_reported_for_a_source_that_makes_it() {
         ("e060_unknown_ui_name", "E060", "view v() {\n    nothing_here\n}".to_owned()),
         ("e061_not_a_view", "E061", "fn g() -> Int {\n    return 1\n}\nview v() {\n    g()\n}".to_owned()),
         ("e062_bind_target", "E062", with_c("view v(c: C) {\n    input(bind: c.items)\n}")),
+        ("e062_bind_read_only_field", "E062", "type C {\n    done: Bool (readonly) = false\n}\nview v(c: C) {\n    checkbox(bind: c.done)\n}".to_owned()),
         ("e063_unknown_property_1", "E063", "view v() {\n    text(\"x\", nope: 2)\n}".to_owned()),
         ("e063_unknown_property_2", "E063", "enum Size {\n    small\n    large\n}\ntype S {\n    size: Size\n}\nview v(s: S) {\n    ui.EnumField(bind: s.size) {\n        ui.EnumOption(\"Small\", name: \"small\")\n    }\n}".to_owned()),
         ("e070_pinned_references", "E070", with_c("fn f() -> C {\n    return @t.x.C:abc@v1\n}")),
@@ -1170,4 +1171,24 @@ fn each_error_code_is_reported_against_an_imported_package() {
         })
         .collect();
     assert!(missed.is_empty(), "{}", missed.join("\n\n"));
+}
+
+/// A control binds a read-only field only where an action settles it: without one the view does
+/// not compile, and the action that settles it makes the binding work.
+#[test]
+fn a_read_only_field_binds_only_through_an_action_that_settles_it() {
+    let field = "type C {\n    done: Bool (readonly) = false\n}\n";
+    let tied = format!("{field}view v(c: C) {{\n    checkbox(bind: c.done)\n}}");
+    assert!(
+        codes(&tied).contains(&"E062".to_owned()),
+        "no action settles `done`, so a control cannot bind it"
+    );
+    let settled = format!(
+        "{field}action flip(c: C, value: Bool = false) (settles: c.done) {{\n    c.done = value\n}}\nview v(c: C) {{\n    checkbox(bind: c.done)\n}}"
+    );
+    assert!(
+        !codes(&settled).contains(&"E062".to_owned()),
+        "the action that settles it runs the binding: {:?}",
+        codes(&settled)
+    );
 }

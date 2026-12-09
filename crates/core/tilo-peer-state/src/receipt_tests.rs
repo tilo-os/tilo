@@ -2778,3 +2778,214 @@ fn a_direct_edit_of_a_root_key_the_surface_names_no_field_for_from_a_peer_is_adm
     receive(&mut peer, &guest, write).expect("a whole-record edit of the key is admitted too");
     assert!(unlisted_held(&peer), "the key was written again");
 }
+
+/// The test app by version: the surface it publishes as `editable` lets a direct edit write
+/// `status` and every other keeps it read-only, beside an editable `value`, the paragraph and
+/// field edits, and the `relay` verb that owns `status`.
+struct StatusBy {
+    editable: Option<[u8; 32]>,
+}
+
+impl SurfaceSource for StatusBy {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        named: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        let readonly = self.editable.is_none() || named != self.editable.as_ref();
+        let surface = serde_json::from_value(serde_json::json!({
+            "kind": KIND,
+            "label": "Test",
+            "version": 1,
+            "verbs": [
+                {"id": "edit-text", "kind": "undoable", "writes": ["record"]},
+                {"id": "relay", "kind": "undoable", "writes": ["record"]},
+            ],
+            "fields": [
+                {"path": "value", "type": "text"},
+                {"path": "status", "type": "text", "readonly": readonly},
+            ],
+        }))
+        .expect("a surface");
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            surface,
+        ))))
+    }
+}
+
+/// The test surface with `status` read-only in every version.
+const READ_ONLY: StatusBy = StatusBy { editable: None };
+
+/// The guest's write of `write` stamped as a resource store writes it, under `verb`.
+fn direct_write(
+    peer: &StatePeer,
+    key: &SigningKey,
+    verb: &str,
+    seq: u64,
+    write: impl FnOnce(&mut AutoCommit),
+) -> NeighbourMsg {
+    let stamp = collab_types::Stamp {
+        verb: verb.to_owned(),
+        ..type_stamp(peer, key, "a direct edit")
+    };
+    stamped_write(peer, key, &stamp, seq, write)
+}
+
+/// Writes the read-only `status`, as a forger past its verbs would.
+fn forge_status(doc: &mut AutoCommit) {
+    doc.put(ROOT, "status", "forged").unwrap();
+}
+
+/// Whether the record holds no `status`: none was forged.
+fn status_unwritten(peer: &StatePeer) -> bool {
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    doc.get(ROOT, "status").unwrap().is_none()
+}
+
+/// The direct-edit action's claim, named by its verb alone: what a device that checks nothing of
+/// its own sends.
+fn edit_text() -> Did {
+    Did::Verb(VerbCall::new(ActionKey::new(APP, KIND, "edit-text"), []))
+}
+
+/// Every direct edit is judged by the fields it wrote, not `type` alone: a store-stamped
+/// `edit-text` and an unstamped claim of one that write a read-only field are refused by the
+/// peer as the store refuses them, a record that keeps no unit index included, and the record
+/// keeps what it held.
+#[test]
+fn a_direct_edit_of_a_read_only_field_from_a_peer_is_refused() {
+    for units in [&["status"][..], &[]] {
+        let (mut peer, key, guest) = workspace_keeping(Role::Editor, units);
+        peer.set_surfaces(Surfaces::from_source(Arc::new(READ_ONLY)));
+        let stamped = direct_write(&peer, &key, "edit-text", 1, forge_status);
+        let refused = receive(&mut peer, &guest, stamped).unwrap_err();
+        assert!(refused.contains("field edit at (document)"), "{refused}");
+        let unstamped = guest_write(&peer, &key, forge_status, edit_text(), None);
+        let refused = receive(&mut peer, &guest, unstamped).unwrap_err();
+        assert!(refused.contains("edit-text"), "{refused}");
+        assert!(status_unwritten(&peer), "never forged");
+    }
+}
+
+/// An edit a change claims of a field that offers one is judged by the fields it wrote too:
+/// naming `value` writes no read-only `status` beside it. A whole-record edit is judged so too.
+#[test]
+fn a_field_edit_that_writes_a_read_only_field_beside_it_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(READ_ONLY)));
+    let forged = guest_write(
+        &peer,
+        &key,
+        |doc| {
+            doc.put(ROOT, "value", "typed").unwrap();
+            forge_status(doc);
+        },
+        edit_value(),
+        None,
+    );
+    let refused = receive(&mut peer, &guest, forged).unwrap_err();
+    assert!(refused.contains("field edit at value"), "{refused}");
+    let whole = whole_write(&peer, (&key, &guest), 1, forge_status);
+    let refused = receive(&mut peer, &guest, whole).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    assert!(status_unwritten(&peer), "never forged");
+    let honest = edit_to(&peer, &key, "x", 1);
+    receive(&mut peer, &guest, honest).expect("an honest field edit");
+    assert_eq!(value(&peer), "\"x\"");
+}
+
+/// The honest writes beside a read-only field stay admitted: a store-stamped and an unstamped
+/// direct edit of the field that offers one, an undo, a direct edit that also writes a key no
+/// field of the surface names, and the verb that owns the read-only field.
+#[test]
+fn honest_writes_beside_a_read_only_field_from_a_peer_are_admitted() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(READ_ONLY)));
+    let typed = direct_write(&peer, &key, "edit-text", 1, |doc| {
+        doc.put(ROOT, "value", "typed").unwrap();
+    });
+    receive(&mut peer, &guest, typed).expect("the field offers an edit");
+    let unstamped = guest_write_at(
+        &peer,
+        &key,
+        |doc| doc.put(ROOT, "value", "unstamped").unwrap(),
+        edit_text(),
+        None,
+        2,
+    );
+    receive(&mut peer, &guest, unstamped).expect("an unstamped edit of the field");
+    let undo = direct_write(&peer, &key, "$undo", 3, |doc| {
+        doc.put(ROOT, "value", "undone").unwrap();
+    });
+    receive(&mut peer, &guest, undo).expect("an undo of an editable field");
+    let unlisted = direct_write(&peer, &key, "edit-text", 4, |doc| {
+        doc.put(ROOT, "value", "listed").unwrap();
+        doc.put(ROOT, "extra", "x").unwrap();
+    });
+    receive(&mut peer, &guest, unlisted).expect("a key no field names, as the store admits it");
+    assert_eq!(value(&peer), "\"listed\"");
+    let relayed = direct_write(&peer, &key, "relay", 5, |doc| {
+        doc.put(ROOT, "status", "relayed").unwrap();
+    });
+    receive(&mut peer, &guest, relayed).expect("the verb that owns the field writes it");
+    assert!(!status_unwritten(&peer), "the verb wrote the status");
+}
+
+/// A sealed direct edit is decided by its claim, as every sealed write is: a peer that cannot
+/// read it cannot tell which field it wrote, and leaves that to the devices that open it. An
+/// honest one of a record holding a read-only field is admitted, as a key-less server must.
+#[test]
+fn a_sealed_direct_edit_of_a_record_with_a_read_only_field_from_a_peer_is_admitted() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(READ_ONLY)));
+    let write = direct_write(&peer, &key, "edit-text", 1, |doc| {
+        doc.put(ROOT, "value", "typed").unwrap();
+    });
+    let write = sealed(write, &key, &[Vec::new()]);
+    receive(&mut peer, &guest, write).expect("a sealed direct edit is decided by its claim");
+}
+
+/// Through a rollout and a rollback, both ways: a device still on the version that let a
+/// direct edit write the status reaches a peer running the version that keeps it read-only,
+/// where its honest edit is taken in and its write of the status is not; and once the workspace
+/// goes back to that version, a device's honest edit of the record is taken in under it as
+/// before.
+#[test]
+fn a_direct_edit_across_versions_writes_no_field_the_newer_one_keeps_read_only() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(StatusBy {
+        editable: Some(PINNED),
+    })));
+    run_version(&mut peer, Some(release_of(PINNED, "1.0.0")));
+    run_version(&mut peer, Some(release_of(NEWER, "2.0.0")));
+    let sync = |peer: &mut StatePeer, write| {
+        peer.receive_from(
+            TransportOrigin::ServerDelta(guest.device_public_key),
+            write,
+            at(),
+        )
+    };
+    let older = direct_write(&peer, &key, "edit-text", 1, |doc| {
+        doc.put(ROOT, "value", "older").unwrap();
+    });
+    sync(&mut peer, older).expect("an older device's honest edit");
+    assert_eq!(value(&peer), "\"older\"");
+    let forged = direct_write(&peer, &key, "edit-text", 2, forge_status);
+    let held = sync(&mut peer, forged);
+    assert!(
+        !held.is_ok_and(|held| !held.deferred),
+        "the running version keeps the status read-only"
+    );
+    assert!(
+        status_unwritten(&peer),
+        "never written on the newer version"
+    );
+
+    run_version(&mut peer, Some(release_of(PINNED, "1.0.0")));
+    let back = direct_write(&peer, &key, "edit-text", 3, |doc| {
+        doc.put(ROOT, "value", "back").unwrap();
+    });
+    sync(&mut peer, back).expect("an honest edit after the rollback");
+    assert_eq!(value(&peer), "\"back\"");
+}

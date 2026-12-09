@@ -404,7 +404,9 @@ pub(crate) fn within_verb(
         // at any depth, changes only by the verbs that write it, as a peer judges a whole-record
         // edit. A verb of its own writes the read-only fields its surface lets it. A root key the
         // surface names no field for is nothing the record's type guards.
-        if names.contains(&tilo_actions::surface::TYPE_VERB)
+        if names
+            .iter()
+            .any(|name| tilo_actions::surface::direct_edit(name))
             && let Some(fields) = touched
                 .resources
                 .values()

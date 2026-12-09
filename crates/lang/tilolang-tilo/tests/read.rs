@@ -294,6 +294,7 @@ fn browser_page_modes_and_recorded_steps_reject_generic_edits() {
             field,
             &value,
             Some(host.viewer()),
+            &tilolang_runtime::SourceWords,
         )
     };
     for (target, ty, name, value) in [

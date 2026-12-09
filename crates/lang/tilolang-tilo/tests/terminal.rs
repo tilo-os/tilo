@@ -2182,6 +2182,7 @@ mod cases {
                     "holder",
                     &value,
                     None,
+                    &tilolang_runtime::SourceWords,
                 );
                 assert!(
                     forged.is_err(),
@@ -2202,6 +2203,7 @@ mod cases {
                 "title",
                 &json!("My shell"),
                 None,
+                &tilolang_runtime::SourceWords,
             )
             .expect("a text field takes its text");
             assert_eq!(t.text(&t.session, "title"), "My shell");

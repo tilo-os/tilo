@@ -1234,8 +1234,11 @@ impl HostInner {
                 package.meta.app
             ));
         }
-        if let Some(edit) = crate::publish::plan_edit(&self.store, &package.meta, request, &invoker)
-        {
+        let edit = {
+            let words = self.runtime.words();
+            crate::publish::plan_edit(&self.store, &package.meta, request, &invoker, &*words)
+        };
+        if let Some(edit) = edit {
             return edit;
         }
         let action = self.admitted_action(&package, request, &invoker)?;

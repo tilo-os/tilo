@@ -1475,6 +1475,9 @@ impl Printer<'_> {
         if f.secret {
             options.push("secret".to_owned());
         }
+        if f.readonly {
+            options.push("readonly".to_owned());
+        }
         if let Some(label) = &f.label {
             options.push(format!("label: {}", quote(label)));
         }
