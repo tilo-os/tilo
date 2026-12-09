@@ -79,6 +79,9 @@ pub(crate) struct Frames {
     /// The daemon a program that dialled its socket itself is answered by instead, for the
     /// person's own frames ([`Self::for_a_program`]).
     programs: Option<std::sync::Weak<Daemon>>,
+    /// Whether what a workspace's host keeps for the person is missing to these frames: an
+    /// agent's connection, whose frames would reach it as the person whoever sent them.
+    kept_missing: bool,
     /// What an app's connection reaches the web through, when the connection is an app's: what
     /// decides its grant, and the proxies its requests leave through ([`super::web_lane`]).
     web: Option<WebReached>,
@@ -101,6 +104,7 @@ impl Frames {
             carrying: super::carry::Carrying::Refused(super::carry::NOT_THE_PERSON),
             api: super::api_lane::Answering::None,
             programs: None,
+            kept_missing: false,
             web: None,
         }
     }
@@ -236,16 +240,20 @@ impl Frames {
     /// The person's workspaces and account, as `program`, a program of this device, reaches them
     /// ([`Daemon::program_tree`]): acting as the person, but never as a plain connection's own
     /// act, so what a workspace asks of them is put to them, and what this device keeps for the
-    /// person alone is missing to it. An agent's connection answers action frames this way.
+    /// person alone is missing to it. An agent's connection answers action frames this way, and
+    /// what a workspace's host keeps for the person is missing to them: a host answers a call as
+    /// the person, and nothing on it says which process sent it.
     pub(crate) fn of_a_persons_program(daemon: &Arc<Daemon>, program: &str) -> Self {
         let daemon = Arc::downgrade(daemon);
         let program = program.to_owned();
-        Self::new(move |workspace| {
+        let mut frames = Self::new(move |workspace| {
             let daemon = daemon
                 .upgrade()
                 .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
             daemon.program_tree(workspace, &program)
-        })
+        });
+        frames.kept_missing = true;
+        frames
     }
 
     /// A workspace VM's tenant, in each workspace a frame names
@@ -396,7 +404,14 @@ impl Frames {
         let trees = Arc::clone(&self.tree);
         let mut admitted: HashMap<String, (Tree, Caller)> = HashMap::new();
         let own_process = self.own_process.clone();
+        let kept_missing = self.kept_missing;
         let in_workspace = move |frame: &RemoteActionFrame| {
+            if kept_missing
+                && let RemoteActionMessage::Invoke(request) = &frame.message
+                && tilo_action_services::kept_by_workspace_host(&request.target.provider)
+            {
+                return Err(ActionCallError::UnknownAction);
+            }
             if let Some(own_process) = &own_process
                 && super::vault_release::is_answered_for_this_process(frame)
                 && frame

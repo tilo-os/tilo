@@ -163,11 +163,16 @@ impl ActionProvider for Carried {
         self.0.query(caller, query)
     }
 
+    /// What a workspace's host keeps for the person is missing here: the other device answers a
+    /// carried call as this device's person, and the process that sent it may be any program.
     fn invoke(
         &self,
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        if tilo_action_services::kept_by_workspace_host(&request.target.provider) {
+            return Pending::ready(Err(ActionCallError::UnknownAction));
+        }
         self.0.invoke(caller, request)
     }
 

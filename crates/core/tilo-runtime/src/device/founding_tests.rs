@@ -1827,6 +1827,221 @@ fn a_move_to_the_persons_server_keeps_their_part_and_its_calls() {
     drop(environment);
 }
 
+const KEPT_AGENT_TEST: &str = "device::founding_tests::an_agents_connection_reaches_nothing_this_computer_keeps_for_its_person";
+
+/// A process that says it is an agent's `tilo mcp` connection and then sends action frames
+/// reaches nothing this computer keeps for its person where it keeps their workspace itself: their
+/// vault and their log of what they were told are missing to it, as an action nothing serves is.
+/// The person's own connection still reaches both.
+#[test]
+fn an_agents_connection_reaches_nothing_this_computer_keeps_for_its_person() {
+    use tilo_actions::remote::{ActionCallError, ReceiptStatus};
+
+    let Some((running, socket, workspace, environment)) = founded_here(KEPT_AGENT_TEST) else {
+        return;
+    };
+    for target in kept_lists() {
+        let opened = dialled(&socket, &Dialled::AsAnAgent);
+        let answered = frame_call_on(opened, &workspace, target, json!({}), 10_000);
+        assert!(
+            matches!(
+                answered,
+                Some(ReceiptStatus::Rejected {
+                    error: ActionCallError::UnknownAction,
+                    ..
+                })
+            ),
+            "this computer answers an agent's connection as its person: {answered:?}"
+        );
+    }
+    let _seat = running
+        .link_seat(Duration::from_secs(30))
+        .expect("this process is the person's seat");
+    for target in kept_lists() {
+        let answered = frame_call(&socket, &workspace, target, json!({}), 10_000);
+        assert!(
+            matches!(answered, Some(ReceiptStatus::Completed { .. })),
+            "this computer answers the person's own call: {answered:?}"
+        );
+    }
+    running.stop().unwrap();
+    drop(environment);
+}
+
+const HOSTED_PROGRAM_TEST: &str =
+    "device::founding_tests::the_persons_server_answers_no_agent_or_carried_call_as_them";
+
+/// How long the whole of a test of what a program reaches may take: past it the test fails and its
+/// process ends, whatever step it is in, rather than hanging the run.
+const PROGRAM_TEST_BOUND: Duration = Duration::from_secs(240);
+
+/// This computer's daemon in the isolated child `test` runs in, which ends past
+/// [`PROGRAM_TEST_BOUND`], once it founded its person and their part serves: the daemon, its
+/// socket, the person's own workspace, and the environment it runs in. `None` in the parent.
+fn founded_here(
+    test: &str,
+) -> Option<(
+    crate::daemon::Running,
+    std::path::PathBuf,
+    String,
+    tilo_test_env::ScopedEnv,
+)> {
+    let profile = isolated_root(test)?;
+    std::thread::spawn(|| {
+        std::thread::sleep(PROGRAM_TEST_BOUND);
+        eprintln!(
+            "the test did not finish in {}s: a program's call was not answered",
+            PROGRAM_TEST_BOUND.as_secs()
+        );
+        // SAFETY: `_exit` ends this process at once, as the test's bound means: no destructor
+        // of the step that hung runs, and 101 is the status a failed test ends with.
+        unsafe { libc::_exit(101) };
+    });
+    let environment = isolated_environment();
+    let keys = tilo_api::calls::device_keys();
+    reset_identity(&keys);
+    let running = crate::daemon::Running::start(&profile).unwrap();
+    let socket = running.native_socket().to_owned();
+    let made = ask(
+        &socket,
+        &do_request("devices#found", &json!({"name": "Ada"})),
+    );
+    assert_ne!(
+        made["result"]["isError"], true,
+        "no person was made: {made}"
+    );
+    running
+        .wait_for_person(Duration::from_secs(120))
+        .expect("the person's services run");
+    wait_for_the_person_part(&socket);
+    let person = tilo_identity::store::load_from_path(
+        tilo_identity::store::resolve_active_identity(
+            &tilo_identity::store::account_identity_dir_from_env().unwrap(),
+        )
+        .expect("the founded person's root"),
+    )
+    .unwrap()
+    .group_public_key();
+    let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
+    Some((running, socket, workspace, environment))
+}
+
+/// The lists of what a workspace's host keeps for the person that a test asks: their vault, and
+/// their log of what they were told.
+fn kept_lists() -> [tilo_actions::remote::RemoteActionTarget; 2] {
+    use tilo_actions::remote::{RemoteActionTarget, TELLING_PROVIDER, VAULT_PROVIDER};
+    [(VAULT_PROVIDER, "vault"), (TELLING_PROVIDER, "addresses")].map(|(provider, resource)| {
+        RemoteActionTarget {
+            provider: provider.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, "list"),
+        }
+    })
+}
+
+/// The server keeping the person's workspace answers a call as the person this computer's
+/// transport certified, whoever sent it here. Their vault and their log of what they were told are
+/// missing, as an action nothing serves is, to a process that says it is an agent's `tilo mcp`
+/// connection before its frames, to one that asks for its connection to be carried to the
+/// server, and to a plain program that dials the socket itself. The person's own connection is
+/// answered there.
+#[test]
+fn the_persons_server_answers_no_agent_or_carried_call_as_them() {
+    use tilo_actions::remote::{ActionCallError, ReceiptStatus};
+
+    let Some((running, socket, workspace, environment)) = founded_here(HOSTED_PROGRAM_TEST) else {
+        return;
+    };
+    // Every way a program's call was answered other than as a missing action, all told at once.
+    let mut answered_otherwise = Vec::new();
+    let mut missing = |answered: Option<ReceiptStatus>, how: &str| {
+        let answered = answered.expect("the daemon answers a program's call");
+        if !matches!(
+            answered,
+            ReceiptStatus::Rejected {
+                error: ActionCallError::UnknownAction,
+                ..
+            }
+        ) {
+            answered_otherwise.push(format!("{how}: {answered:?}"));
+        }
+    };
+
+    // The person's server keeps their own workspace from the call that names it.
+    let (serving, _state, server, line) = the_persons_server(0x6d);
+    let named = workspace_call(
+        &socket,
+        &workspace,
+        "server.add",
+        json!({"host": &line}),
+        60_000,
+    )
+    .expect("the call that named the person's server is answered");
+    assert!(
+        matches!(named, ReceiptStatus::Completed { .. }),
+        "the person's server keeps their workspace: {named:?}"
+    );
+    let placed: tilo_server_protocol::web::PageHost = serde_json::from_str(&line).unwrap();
+    let server_cert = tilo_user_identity::canonical::canonical_bytes(&placed.server_cert)
+        .map(hex::encode)
+        .unwrap();
+    let started = std::time::Instant::now();
+    while ask(&socket, &json!({"native": "account#who"}))["home"]["server_cert"] != server_cert {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the person's part does not enter through the server the call named"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // This test's own process dials the socket as any program of the person's does: no seat's
+    // shell made its link.
+    let carry = tilo_action_line::Carry {
+        device: hex::encode(placed.server_cert.device_public_key),
+        workspace: workspace.clone(),
+        addresses: server
+            .node_addr()
+            .ip_addrs()
+            .map(ToString::to_string)
+            .collect(),
+        relay: None,
+    };
+    for how in [
+        Dialled::AsAnAgent,
+        Dialled::CarriedTo(&carry),
+        Dialled::Plainly,
+    ] {
+        for target in kept_lists() {
+            let what = format!("{} {how:?}", target.provider);
+            let opened = dialled(&socket, &how);
+            missing(
+                frame_call_on(opened, &workspace, target, json!({}), 10_000),
+                &what,
+            );
+        }
+    }
+
+    assert!(
+        answered_otherwise.is_empty(),
+        "an agent's, a carried or a plain program's call is answered, not missing:\n{}",
+        answered_otherwise.join("\n")
+    );
+
+    // The person's own connection, the seat their shell links, is answered by the server.
+    let _seat = running
+        .link_seat(Duration::from_secs(30))
+        .expect("this process is the person's seat");
+    for target in kept_lists() {
+        let answered = frame_call(&socket, &workspace, target, json!({}), 10_000);
+        assert!(
+            matches!(answered, Some(ReceiptStatus::Completed { .. })),
+            "the server answers the person's own call: {answered:?}"
+        );
+    }
+    running.stop().unwrap();
+    serving.block_on(server.shutdown());
+    drop(environment);
+}
+
 /// A server on this machine the person's root certifies, keeping workspaces: its runtime, its
 /// state, the server, and the line that names it to a device placing a workspace on it.
 fn the_persons_server(
@@ -1897,23 +2112,83 @@ fn workspace_call(
     args: Value,
     wait_ms: u32,
 ) -> Option<tilo_actions::remote::ReceiptStatus> {
-    use tilo_actions::remote::{
-        InvokeArgument, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
+    let target = tilo_actions::remote::RemoteActionTarget {
+        provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
+        address: tilo_actions::remote::workspace_governance_address(workspace, action),
     };
+    frame_call(socket, workspace, target, args, wait_ms)
+}
+
+/// `target` with `args`, called in `workspace` over the frame wire as a client of this computer
+/// does, and followed as [`workspace_call`] follows its call.
+fn frame_call(
+    socket: &Path,
+    workspace: &str,
+    target: tilo_actions::remote::RemoteActionTarget,
+    args: Value,
+    wait_ms: u32,
+) -> Option<tilo_actions::remote::ReceiptStatus> {
+    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    frame_call_on(stream, workspace, target, args, wait_ms)
+}
+
+/// How a process reaches this computer's socket before it sends action frames.
+#[derive(Debug)]
+enum Dialled<'a> {
+    /// Its first line is a frame.
+    Plainly,
+    /// It says it is an agent's `tilo mcp` connection first ([`tilo_api::daemon::AGENT_LINE`]).
+    AsAnAgent,
+    /// It asks to be carried to another device of the person's first, as `tilo-vm` does.
+    CarriedTo(&'a tilo_action_line::Carry),
+}
+
+/// A connection to `socket`, opened `how`: what follows on it is action frames.
+fn dialled(socket: &Path, how: &Dialled<'_>) -> std::os::unix::net::UnixStream {
+    use std::io::Read as _;
+    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    match how {
+        Dialled::Plainly => {}
+        Dialled::AsAnAgent => writeln!(&stream, "{}", tilo_api::daemon::AGENT_LINE).unwrap(),
+        Dialled::CarriedTo(carry) => {
+            writeln!(&stream, "{}", tilo_action_line::carry_line(carry)).unwrap();
+            // The daemon's answer, read a byte at a time so nothing of the frames after it is.
+            let mut answer = Vec::new();
+            let mut byte = [0];
+            while (&stream).read_exact(&mut byte).is_ok() && byte[0] != b'\n' {
+                answer.extend_from_slice(&byte);
+            }
+            assert_eq!(
+                serde_json::from_slice::<tilo_action_line::CarryAnswer>(&answer).ok(),
+                Some(tilo_action_line::CarryAnswer::Open),
+                "the daemon carries the connection: {}",
+                String::from_utf8_lossy(&answer)
+            );
+        }
+    }
+    stream
+}
+
+/// [`frame_call`] on `stream`, a connection to this computer's socket.
+fn frame_call_on(
+    stream: std::os::unix::net::UnixStream,
+    workspace: &str,
+    target: tilo_actions::remote::RemoteActionTarget,
+    args: Value,
+    wait_ms: u32,
+) -> Option<tilo_actions::remote::ReceiptStatus> {
+    use tilo_actions::remote::{InvokeArgument, RemoteActionFrame, RemoteActionMessage};
     let Value::Object(argument) = args else {
-        panic!("a workspace action is called with its arguments");
+        panic!("an action is called with its arguments");
     };
-    let mut request = crate::device::test_support::invoke_request(
-        RemoteActionTarget {
-            provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
-            address: tilo_actions::remote::workspace_governance_address(workspace, action),
-        },
-        InvokeArgument::Json(argument),
-    );
+    let mut request =
+        crate::device::test_support::invoke_request(target, InvokeArgument::Json(argument));
     request.wait_ms = Some(wait_ms);
     let request = RemoteActionMessage::Invoke(request);
     let started = std::time::Instant::now();
-    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
     stream
         .set_read_timeout(Some(tilo_test_env::hang_bound()))
         .unwrap();
