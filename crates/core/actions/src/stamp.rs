@@ -33,6 +33,11 @@ pub struct Stamp {
     /// The invocation this one takes back, when it is an undo: it names that invocation's verb.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<String>,
+    /// The version a restore from history brings its document back to, when it is one
+    /// ([`Self::RESTORE_VERSION_VERB`]): that document's heads then, which every holder reads the
+    /// change against. Empty heads are the document before its first change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restores: Option<Vec<String>>,
     /// When it was invoked, ISO-8601 UTC, recorded like an argument so every holder reads the
     /// same; empty where the invoker named no time.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -337,16 +342,23 @@ impl Stamp {
     pub const UNDO_VERB: &str = "$undo";
     pub const RESTORE_VERB: &str = "$restore";
 
+    /// The verb of a change that brings its document back to a version from history, as a
+    /// person's restore does: it says which ([`Self::restores`]), and writes the version back.
+    /// Bringing records back from a backup is [`Self::RESTORE_VERB`]'s, which a backup runner
+    /// alone signs.
+    pub const RESTORE_VERSION_VERB: &str = "$restore-version";
+
     /// The verbs the platform writes under, which no app declares: a call a device carries out
     /// (`$invocation`), a block that settles one (`$settle-block`), and a step taken back or
     /// brought back ([`Self::UNDO_VERB`], [`Self::RESTORE_VERB`]). A store's schema declares them,
     /// and under them a change may write any field or content of a declared kind, so a surface an
     /// app ships may declare none of them.
-    pub const PLATFORM_VERBS: [&str; 4] = [
+    pub const PLATFORM_VERBS: [&str; 5] = [
         "$invocation",
         "$settle-block",
         Self::UNDO_VERB,
         Self::RESTORE_VERB,
+        Self::RESTORE_VERSION_VERB,
     ];
 
     /// The verbs no surface an app ships may declare, whether or not a schema admits them yet:
@@ -355,11 +367,12 @@ impl Stamp {
     /// ([`Self::MIGRATE_VERB`]), which a store admits by its derived step or by who may write the
     /// record, never by an app's write set. The `$` names are the platform's, so an app's own
     /// `undo` or `restore` action is a different verb, judged by its own surface's write set.
-    pub const RESERVED_VERBS: [&str; 5] = [
+    pub const RESERVED_VERBS: [&str; 6] = [
         "$invocation",
         "$settle-block",
         Self::UNDO_VERB,
         Self::RESTORE_VERB,
+        Self::RESTORE_VERSION_VERB,
         Self::MIGRATE_VERB,
     ];
 

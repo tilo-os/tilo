@@ -535,6 +535,27 @@ async fn each_workspace_judges_an_apps_writes_by_the_version_it_runs() {
     server.shutdown().await;
 }
 
+/// A kind an outside service keeps in step (`imap.message`), the only kind the origin's write
+/// lands in, and its first text field.
+fn origin_text(store: &Store, surfaces: &Surfaces) -> (String, String) {
+    surfaces
+        .resources()
+        .into_iter()
+        .map(|(_, surface)| surface)
+        .filter_map(|surface| store.schema().get(&surface.kind).cloned())
+        .filter(|ty| ty.origin.is_some())
+        .find_map(|ty| {
+            ty.fields
+                .iter()
+                .find(|field| {
+                    field.value == tilo_resource_store::Expected::Text
+                        && field.kind == tilo_resource_store::FieldKind::Scalar
+                })
+                .map(|field| (ty.name.clone(), field.name.clone()))
+        })
+        .expect("an app the workspace ships keeps a kind an outside service keeps in step")
+}
+
 /// The platform's own writes on a record the store declares: a queued outside effect handed
 /// over and each verb no app declares, which every schema has as it has the move, on the record
 /// an outside effect waits in; and the origin's write on a kind an outside service keeps, never
@@ -555,24 +576,7 @@ fn platform_writes_land(store: &mut Store, surfaces: &Surfaces) {
         .find(|surface| surface.kind == EFFECT)
         .expect("every app's surface declares the record an outside effect waits in");
     let effect_field = text_field(&effect).expect("a queued effect holds text");
-    // A kind an outside service keeps in step (`imap.message`): the only kind the origin's
-    // write lands in.
-    let (origin_kind, origin_field) = surfaces
-        .resources()
-        .into_iter()
-        .map(|(_, surface)| surface)
-        .filter_map(|surface| store.schema().get(&surface.kind).cloned())
-        .filter(|ty| ty.origin.is_some())
-        .find_map(|ty| {
-            ty.fields
-                .iter()
-                .find(|field| {
-                    field.value == tilo_resource_store::Expected::Text
-                        && field.kind == tilo_resource_store::FieldKind::Scalar
-                })
-                .map(|field| (ty.name.clone(), field.name.clone()))
-        })
-        .expect("an app the workspace ships keeps a kind an outside service keeps in step");
+    let (origin_kind, origin_field) = origin_text(store, surfaces);
     let author = [7; 32];
     let check = |store: &mut Store, kind: &str, field: &str, verb: &str, id: String| {
         let written = wire::draft(
@@ -625,6 +629,21 @@ fn platform_writes_land(store: &mut Store, surfaces: &Surfaces) {
         "the origin's write never lands in a kind no outside service keeps"
     );
     for (index, verb) in tilo_resource_store::PLATFORM_VERBS.iter().enumerate() {
+        // A restore from history says the version it writes back, and this one names none.
+        if *verb == Stamp::RESTORE_VERSION_VERB {
+            let refused = check(
+                store,
+                EFFECT,
+                &effect_field,
+                verb,
+                format!("platform-{index}"),
+            );
+            assert!(
+                format!("{refused:?}").contains("restores no version"),
+                "{verb} naming no version is refused: {refused:?}"
+            );
+            continue;
+        }
         carries(
             store,
             EFFECT,

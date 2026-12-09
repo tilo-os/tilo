@@ -368,8 +368,9 @@ pub(crate) fn within_verb(
 
 /// The verbs `stamp` names: its own, every distinct action of a group its entry says the change
 /// was one step of, and, for a step through history, the platform's verb for that step (a store
-/// stamp names the same one as `$undo` or `$restore`). Empty names are left out, and a name two
-/// of those say is said once. A grants check asks for each of them, as any one admits its writes.
+/// stamp names the same one as `$undo` or `$restore-version`). Empty names are left out, and a
+/// name two of those say is said once. A grants check asks for each of them, as any one admits
+/// its writes.
 #[must_use]
 pub fn named_verbs(stamp: &Stamp) -> Vec<&str> {
     let mut names = vec![stamp.verb.as_str()];
@@ -389,7 +390,7 @@ pub fn named_verbs(stamp: &Stamp) -> Vec<&str> {
             }
             Some(Did::History(step)) => names.push(match step.op {
                 HistoryOp::Undo | HistoryOp::Redo => Stamp::UNDO_VERB,
-                HistoryOp::Restore => Stamp::RESTORE_VERB,
+                HistoryOp::Restore => Stamp::RESTORE_VERSION_VERB,
                 HistoryOp::Checkpoint { .. } => Stamp::CHECKPOINT_VERB,
                 HistoryOp::Migrate { .. } => Stamp::MIGRATE_VERB,
             }),

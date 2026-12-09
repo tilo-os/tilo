@@ -1287,7 +1287,7 @@ impl ResourceStore {
         live: Option<Vec<String>>,
         invoker: Option<&Actor>,
     ) -> Result<String, StoreError> {
-        let stamp = self.history_stamp(Stamp::RESTORE_VERB, invoker);
+        let stamp = self.history_stamp(Stamp::RESTORE_VERSION_VERB, invoker);
         let own = stamp.invocation.clone();
         self.command(Command::Restore {
             resources: self.kinds_and_ids(resources),
@@ -5141,7 +5141,8 @@ impl ResourceStore {
         // name history says it by, which no `$` names to the app.
         let action = if stamp.undoes.is_some() {
             tilolang_runtime::store::STEP_ACTION.to_owned()
-        } else if stamp.verb == Stamp::RESTORE_VERB {
+        } else if [Stamp::RESTORE_VERB, Stamp::RESTORE_VERSION_VERB].contains(&stamp.verb.as_str())
+        {
             "restore".to_owned()
         } else {
             stamp.verb

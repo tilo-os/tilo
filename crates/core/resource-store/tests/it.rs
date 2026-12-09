@@ -3637,6 +3637,241 @@ mod store {
         ));
     }
 
+    /// An app's restore of a named version says the version it brings the record back to, and a
+    /// holder that keeps the record takes it: the record reads there as it stood then. A change
+    /// that says the same version and writes something else, or says a version the record's
+    /// document never held, is refused.
+    #[test]
+    fn a_restore_of_a_named_version_says_it_and_a_holder_reads_it_back() {
+        let (all, anyone) = (|_: &str| true, |_: &Proposal<'_>| true);
+        let at = |invocation: &str, moment: u64| Stamp {
+            verb: Stamp::RESTORE_VERSION_VERB.to_owned(),
+            ..stamp_at("restore", invocation, moment)
+        };
+        // `aside` keeps what `there` does and writes beside `here`.
+        let (mut here, mut there, mut aside) = (issues(), issues(), issues());
+        let draft = resource("board", "a0", "Draft", "open");
+        let made = here
+            .put(ISSUE, "a", draft, &stamp_at("make", "i1", 1))
+            .unwrap();
+        assert_eq!(deliver(&made, &mut there, &anyone), []);
+        assert_eq!(deliver(&made, &mut aside, &anyone), []);
+        let named = here
+            .checkpoint(ISSUE, "a", "Drafted", &stamp_at("checkpoint", "i2", 2))
+            .unwrap();
+        for holder in [&mut there, &mut aside] {
+            assert_eq!(deliver(std::slice::from_ref(&named), holder, &anyone), []);
+        }
+        let closed = resource("board", "a0", "Final", "done");
+        let changed = here
+            .put(ISSUE, "a", closed, &stamp_at("close", "i3", 3))
+            .unwrap();
+        assert_eq!(deliver(&changed, &mut there, &anyone), []);
+        assert_eq!(deliver(&changed, &mut aside, &anyone), []);
+
+        let resources = [(ISSUE.to_owned(), "a".to_owned())];
+        let restored = here
+            .restore_version(&resources, "Drafted", None, None, &at("i4", 4))
+            .unwrap();
+        let version = vec![named.change.hash().to_string()];
+        for write in &restored {
+            assert_eq!(
+                Stamp::of(&write.change).unwrap().restores,
+                Some(version.clone()),
+                "the restore says the version it brings back"
+            );
+        }
+        assert_eq!(deliver(&restored, &mut there, &anyone), []);
+        assert_eq!(deliver(&restored, &mut aside, &anyone), []);
+        assert_eq!(
+            there.get(ISSUE, "a", &all).unwrap().fields["title"],
+            Cell::One("Draft".into()),
+            "the holder reads the record as it stood then"
+        );
+
+        let wiped = resource("board", "a0", "Wiped", "done");
+        let forged = here
+            .put(
+                ISSUE,
+                "a",
+                wiped.clone(),
+                &Stamp {
+                    restores: Some(version),
+                    ..at("i5", 5)
+                },
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                deliver(&forged, &mut there, &anyone).as_slice(),
+                [Refusal::NotPermitted(why)] if why.contains("more than the version")
+            ),
+            "a change that writes what the version never held is refused"
+        );
+        let elsewhere = aside
+            .put(
+                ISSUE,
+                "a",
+                wiped,
+                &Stamp {
+                    restores: Some(vec!["0".repeat(64)]),
+                    ..at("i6", 6)
+                },
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                deliver(&elsewhere, &mut there, &anyone).as_slice(),
+                [Refusal::NotPermitted(why)] if why.contains("restores no version")
+            ),
+            "a change that says a version its document never held is refused"
+        );
+        assert_eq!(
+            there.get(ISSUE, "a", &all).unwrap().fields["title"],
+            Cell::One("Draft".into())
+        );
+    }
+
+    /// A restore names a version its writer held: a change that names one written after its own
+    /// past is refused by a holder that has that version too, as by one that has not, though the
+    /// record reads after it as it read then.
+    #[test]
+    fn a_restore_names_no_version_from_outside_its_past() {
+        let anyone = |_: &Proposal<'_>| true;
+        let (mut here, mut there, mut behind) = (issues(), issues(), issues());
+        let made = here
+            .put(
+                ISSUE,
+                "a",
+                resource("board", "a0", "Draft", "open"),
+                &stamp_at("make", "i1", 1),
+            )
+            .unwrap();
+        for holder in [&mut there, &mut behind] {
+            assert_eq!(deliver(&made, holder, &anyone), []);
+        }
+        let closed = resource("board", "a0", "Final", "done");
+        let changed = here
+            .put(ISSUE, "a", closed.clone(), &stamp_at("close", "i2", 2))
+            .unwrap();
+        assert_eq!(deliver(&changed, &mut there, &anyone), []);
+        let later: Vec<String> = changed
+            .iter()
+            .map(|write| write.change.hash().to_string())
+            .collect();
+        let named = behind
+            .put(
+                ISSUE,
+                "a",
+                closed,
+                &Stamp {
+                    verb: Stamp::RESTORE_VERSION_VERB.to_owned(),
+                    restores: Some(later),
+                    ..stamp_at("restore", "i3", 3)
+                },
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                deliver(&named, &mut there, &anyone).as_slice(),
+                [Refusal::NotPermitted(why)] if why.contains("restores no version")
+            ),
+            "a version outside the change's past is refused"
+        );
+    }
+
+    /// A restore of a named version brings a record's content back as it stood then, and a holder
+    /// takes it. A change in that content that says the same version and writes what the version
+    /// never held is refused, though no record key of the store holds content.
+    #[test]
+    fn a_restore_of_a_version_writes_no_content_it_never_held() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{ObjType, ReadDoc as _};
+        let anyone = |_: &Proposal<'_>| true;
+        let (mut here, mut there) = (issues(), issues());
+        let made = here
+            .put(
+                ISSUE,
+                "a",
+                resource("board", "a0", "Draft", "open"),
+                &stamp_at("make", "i1", 1),
+            )
+            .unwrap();
+        assert_eq!(deliver(&made, &mut there, &anyone), []);
+        let write = |store: &mut Store, stamp: &Stamp, text: &'static str| {
+            let ((), written) = store
+                .edit_content(ISSUE, "a", stamp, move |tx, root| {
+                    let body = match tx.get(root, "body")? {
+                        Some((_, body)) => body,
+                        None => tx.put_object(root, "body", ObjType::Text)?,
+                    };
+                    let len = tx.text(&body)?.chars().count();
+                    tx.splice_text(&body, 0, isize::try_from(len).unwrap(), text)?;
+                    Ok(())
+                })
+                .unwrap();
+            written.expect("a content change")
+        };
+        let body = |store: &mut Store| {
+            let (doc, root) = store.content(ISSUE, "a").unwrap().unwrap();
+            let (_, text) = doc.get(&root, "body").unwrap().unwrap();
+            doc.text(&text).unwrap()
+        };
+        let hello = write(&mut here, &stamp_at("write", "i2", 2), "Hello");
+        assert_eq!(
+            deliver(std::slice::from_ref(&hello), &mut there, &anyone),
+            []
+        );
+        let named = here
+            .checkpoint(ISSUE, "a", "Greeted", &stamp_at("checkpoint", "i3", 3))
+            .unwrap();
+        assert_eq!(
+            deliver(std::slice::from_ref(&named), &mut there, &anyone),
+            []
+        );
+        let later = write(&mut here, &stamp_at("write", "i4", 4), "Goodbye");
+        assert_eq!(
+            deliver(std::slice::from_ref(&later), &mut there, &anyone),
+            []
+        );
+
+        let restore = |invocation: &str, moment: u64| Stamp {
+            verb: Stamp::RESTORE_VERSION_VERB.to_owned(),
+            ..stamp_at("restore", invocation, moment)
+        };
+        let resources = [(ISSUE.to_owned(), "a".to_owned())];
+        let restored = here
+            .restore_version(&resources, "Greeted", None, None, &restore("i5", 5))
+            .unwrap();
+        assert_eq!(deliver(&restored, &mut there, &anyone), []);
+        assert_eq!(
+            body(&mut there),
+            "Hello",
+            "the holder reads the content as it stood then"
+        );
+
+        let content = restored.iter().find(|write| write.doc == hello.doc);
+        let version = Stamp::of(&content.expect("the content is restored").change)
+            .unwrap()
+            .restores;
+        let forged = write(
+            &mut here,
+            &Stamp {
+                restores: version,
+                ..restore("i6", 6)
+            },
+            "Forged",
+        );
+        assert!(
+            matches!(
+                deliver(std::slice::from_ref(&forged), &mut there, &anyone).as_slice(),
+                [Refusal::NotPermitted(why)] if why.contains("more than the version")
+            ),
+            "a change that writes content the version never held is refused"
+        );
+        assert_eq!(body(&mut there), "Hello");
+    }
+
     /// A checkpoint of `a`, then a resource nested in it: the document of what was named stands
     /// as it did, and what was made after it is in the document its nesting placed it in.
     fn checkpointed_then_nested() -> (Store, String) {
@@ -3986,6 +4221,17 @@ mod store {
                 .unwrap()
         };
         for verb in tilo_resource_store::PLATFORM_VERBS {
+            // A restore from history says the version it writes back, and this one names none.
+            if verb == Stamp::RESTORE_VERSION_VERB {
+                assert!(
+                    matches!(
+                        deliver(&made(verb, ISSUE), &mut verbed(), &anyone).as_slice(),
+                        [Refusal::NotPermitted(why)] if why.contains("restores no version")
+                    ),
+                    "{verb} naming no version is refused"
+                );
+                continue;
+            }
             assert_eq!(
                 deliver(&made(verb, ISSUE), &mut verbed(), &anyone),
                 [],
@@ -4122,11 +4368,20 @@ mod store {
             let made = issues()
                 .put(ISSUE, id, resource("board", id, "History", "open"), &stamp)
                 .unwrap();
-            assert_eq!(
-                deliver(&made, &mut verbed(), &anyone),
-                [],
-                "{op:?} is the platform's write, whichever form names it"
-            );
+            let delivered = deliver(&made, &mut verbed(), &anyone);
+            // A restore is a write of the version it names, and this one names none.
+            if op == HistoryOp::Restore {
+                assert!(
+                    matches!(delivered.as_slice(), [Refusal::NotPermitted(why)] if why.contains("restores no version")),
+                    "a restore naming no version is refused"
+                );
+            } else {
+                assert_eq!(
+                    delivered,
+                    [],
+                    "{op:?} is the platform's write, whichever form names it"
+                );
+            }
         }
     }
 

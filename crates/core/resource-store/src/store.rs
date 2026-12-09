@@ -4095,6 +4095,7 @@ impl Store {
         }
         self.judge_readers(doc_id, readers, &touched, &received.change)?;
         self.judge_apps(doc_id, &touched, received)?;
+        self.judge_restore(doc_id, stamp.as_ref(), &touched, &received.change)?;
         let taken_back = self.taken_back(doc_id, stamp.as_ref());
         admit.admit(&Proposal {
             doc: doc_id,
@@ -4104,6 +4105,59 @@ impl Store {
             touched: &touched,
             taken_back,
         })
+    }
+
+    /// Refuses a restore from history, `change` of `doc_id` stamped `stamp`, unless the version
+    /// it says it restores is one of the document's and every resource it touches reads after
+    /// it as it read at that version: a restore writes that version back and nothing else.
+    fn judge_restore(
+        &mut self,
+        doc_id: &str,
+        stamp: Option<&Stamp>,
+        touched: &collab_types::touch::Touched,
+        change: &AmChange,
+    ) -> Result<(), Refusal> {
+        // A take-back of a restore names the restore's verb, and is judged as a take-back.
+        let Some(stamp) = stamp.filter(|stamp| {
+            stamp.undoes.is_none()
+                && crate::admit::named_verbs(stamp).contains(&Stamp::RESTORE_VERSION_VERB)
+        }) else {
+            return Ok(());
+        };
+        let refused = || Refusal::NotPermitted("it restores no version of its document".into());
+        let doc = self.doc(doc_id).map_err(|_| Refusal::Unplaced)?;
+        let version: Vec<ChangeHash> = stamp
+            .restores
+            .as_deref()
+            .ok_or_else(refused)?
+            .iter()
+            .map(|head| head.parse().map_err(|_| refused()))
+            .collect::<Result<_, _>>()?;
+        // The version is one the change was written after, so every holder decides it alike.
+        let mut after = doc.fork_at(change.deps()).map_err(|_| refused())?;
+        if version
+            .iter()
+            .any(|head| after.get_change_by_hash(head).is_none())
+        {
+            return Err(refused());
+        }
+        after
+            .apply_changes([change.clone()])
+            .map_err(|_| refused())?;
+        // A content document is its one resource whole, which no record key holds.
+        let same = if touched.resources.values().any(|touch| touch.content) {
+            after.hydrate(None) == doc.hydrate(Some(&version))
+        } else {
+            (touched.resources.keys())
+                .all(|id| read_as_of(&after, None, id) == read_as_of(doc, Some(&version), id))
+        };
+        if same {
+            Ok(())
+        } else {
+            Err(Refusal::NotPermitted(
+                "it writes more than the version it restores".into(),
+            ))
+        }
     }
 
     /// Refuses a change that names one app and writes a kind that app does not declare: every
@@ -5195,6 +5249,11 @@ impl Store {
         };
         let mut written = Vec::new();
         for part in restoring {
+            // Each change says the version it brings its document back to.
+            let stamp = Stamp {
+                restores: Some(part.target.iter().map(ToString::to_string).collect()),
+                ..stamp.clone()
+            };
             let ids: Vec<String> = part
                 .ids
                 .iter()
