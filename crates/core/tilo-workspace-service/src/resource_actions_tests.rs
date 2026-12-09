@@ -546,20 +546,21 @@ async fn a_list_shows_a_device_revoked_that_the_record_never_held() {
     server.shutdown().await;
 }
 
-/// The record `app` keeps, as its own device's `tilo do` on `device` calls `action` on it with
-/// `arguments`: the record's own action, applied as the call's caller, the device's person,
+/// The system record of `kind`, as its own device's `tilo do` on `device` calls `action` on it
+/// with `arguments`: the record's own action, applied as the call's caller, the device's person,
 /// and written as that device's change, which this host then judges as every member's change.
 async fn called_on_their_device(
     workspaces: &crate::workspaces::Workspaces,
     workspace: &str,
     (device, key): (&tilo_user_identity::DeviceCert, &ed25519_dalek::SigningKey),
-    (app, action): (&str, &str),
+    (kind, action): (&str, &str),
     arguments: &serde_json::Value,
 ) -> Result<(), String> {
     let declared = super::Declared::all()
         .into_iter()
-        .find(|declared| declared.app == app)
+        .find(|declared| declared.kind.kind() == kind)
         .expect("the system keeps the record");
+    let app = declared.app;
     let mut registry = tilo_actions::ActionRegistry::new();
     declared.kind.register(&mut registry);
     let person = tilo_actions::MemberId::person(hex::encode(device.user_public_key));
@@ -605,7 +606,7 @@ async fn called_on_their_device(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_viewers_field_edit_of_an_ask_is_refused() {
     use crate::workspaces::fixtures;
-    use crate::workspaces::record_offers::{APP, RecordOffers};
+    use crate::workspaces::record_offers::{APP, KIND, RecordOffers};
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
     let server = test_host(dir.path(), &key, &owner).await;
@@ -622,7 +623,7 @@ async fn a_viewers_field_edit_of_an_ask_is_refused() {
         .unwrap();
     let viewers = async |action: &str, arguments: serde_json::Value| {
         let device = (&viewer, &viewer_key);
-        called_on_their_device(workspaces, &workspace, device, (APP, action), &arguments).await
+        called_on_their_device(workspaces, &workspace, device, (KIND, action), &arguments).await
     };
     let ask = json!({
         "id": "o1", "from_workspace": "w", "from_name": "Elsewhere", "app": "so.tilo.notes",
@@ -656,5 +657,65 @@ async fn a_viewers_field_edit_of_an_ask_is_refused() {
         );
     }
     assert_eq!(held().await, asked, "the ask is as its action wrote it");
+    server.shutdown().await;
+}
+
+/// An editor may make the workspace's agents and rename them, but who an agent acts for, what it
+/// may spend and whether it works are its actions' alone. An editor's field edit of those, as
+/// `tilo do` on their device makes it, is refused; the agent's name still edits.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editors_field_edit_of_an_agents_principal_is_refused() {
+    use crate::workspaces::fixtures;
+    use tilo_workspace_agent::{KIND, OWNER, WorkspaceAgents};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, _, _) = fixtures::hosted_permissions(workspaces).await;
+    let (editor_key, editor) = fixtures::admit_device(workspaces, &workspace, &owner, 3).await;
+    let editors = async |action: &str, arguments: serde_json::Value| {
+        let device = (&editor, &editor_key);
+        called_on_their_device(workspaces, &workspace, device, (KIND, action), &arguments).await
+    };
+    editors("create-agent", json!({"name": "Scout"}))
+        .await
+        .expect("the editor makes an agent");
+    let held = async || {
+        let id = collab_types::workspace_document_id(KIND);
+        let held = workspaces
+            .read_resource::<WorkspaceAgents>(&workspace, (OWNER, &id))
+            .await
+            .expect("the agents read")
+            .expect("the agents are kept");
+        held.agents
+            .iter()
+            .next()
+            .cloned()
+            .expect("the editor's agent")
+    };
+    let made = held().await;
+    let edit = |field: &str, value: serde_json::Value| {
+        json!({"edit": {
+            "path": [{"field": "agents"}, {"item": made.id.0}, {"field": field}],
+            "op": "set", "value": value,
+        }})
+    };
+    let owners = hex::encode(owner.user_public_key);
+    for (field, value) in [
+        ("acts_for", json!(owners)),
+        ("spend_limit_micros", json!(1_000_000_000_u64)),
+        ("state", json!("paused")),
+    ] {
+        let forged = editors("field-edit", edit(field, value)).await;
+        assert!(
+            forged.is_err(),
+            "an editor's field edit of the agent's {field} is refused: {forged:?}"
+        );
+    }
+    assert_eq!(held().await, made, "the agent is as its action made it");
+    editors("field-edit", edit("name", json!("Scout two")))
+        .await
+        .expect("an editor renames the agent");
+    assert_eq!(held().await.name, "Scout two", "the agent's name edits");
     server.shutdown().await;
 }

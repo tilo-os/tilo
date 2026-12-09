@@ -179,6 +179,7 @@ pub struct Agent {
     /// The person the agent acts for: the member who made it, or for whom an agent started it.
     /// It is no owner: the agent is the workspace's, and the workspace's grants alone decide
     /// who changes it.
+    #[model(readonly)]
     pub acts_for: String,
     /// The model it plans with as `provider/model`, the workspace's choice; `None` follows
     /// the workspace's default.
@@ -188,10 +189,13 @@ pub struct Agent {
     pub mcp_client: Option<String>,
     /// The most the workspace lets it spend in a day, in millionths of the currency;
     /// `None` spends unmetered.
+    #[model(readonly)]
     pub spend_limit_micros: Option<u64>,
     /// What it spent on the last day counted.
+    #[model(readonly)]
     pub spent: Option<Spent>,
     /// Whether it works here.
+    #[model(readonly)]
     pub state: AgentState,
     /// When it was made, in milliseconds since the Unix epoch.
     pub created_at: i64,

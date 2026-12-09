@@ -197,3 +197,81 @@ async fn a_surface_a_member_answers_with_is_the_workspaces_from_then_on() {
 
     host.shutdown().await;
 }
+
+/// An offer's asks and an agent's principal are the records' actions' alone: the store refuses a
+/// direct edit of who an agent acts for, as it refuses any read-only field, and an agent's name
+/// still edits.
+#[test]
+fn an_offer_and_an_agent_keep_what_their_actions_set() {
+    use automerge::transaction::{CommitOptions, Transactable as _};
+    use automerge::{AutoCommit, ObjType, ROOT};
+    use tilo_resource_store::{Proposal, Received, Schema, Stamp, Store, content_id};
+    // Why the store refuses a direct edit of the record of `kind` that sets the text at `path`.
+    let edit = |kind: &str, path: &[&str]| -> String {
+        let surface = super::system_records::records()
+            .iter()
+            .map(|record| (record.surface)())
+            .find(|surface| surface.kind == kind)
+            .unwrap_or_else(|| panic!("the system keeps `{kind}`"));
+        let (last, above) = path.split_last().unwrap();
+        let mut body = AutoCommit::new();
+        let mut at = ROOT;
+        for key in above {
+            at = body.put_object(&at, *key, ObjType::Map).unwrap();
+        }
+        body.put(&at, *last, "seed").unwrap();
+        body.commit_with(
+            CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+        );
+        let doc_id = content_id("*", kind, "r");
+        let mut store = Store::new("5d2e7c1a-9b3f-4e8d-a6c4-1f0b2e3d4c5a");
+        store
+            .declare(Schema::of_app("so.tilo.workspace", &surface))
+            .unwrap();
+        store.load(&doc_id, &body.save()).unwrap();
+        let mut fork = body.fork();
+        fork.put(&at, *last, "forged").unwrap();
+        let stamp = Stamp {
+            verb: "type".to_owned(),
+            invoker: "ada".to_owned(),
+            invocation: "a direct edit".to_owned(),
+            ..Stamp::default()
+        };
+        let hash = fork
+            .commit_with(CommitOptions::default().with_message(stamp.message()))
+            .unwrap();
+        let change = fork.get_change_by_hash(&hash).unwrap();
+        let received = Received {
+            change,
+            author: [7; 32],
+            claimed: None,
+        };
+        let refused = store.receive(&doc_id, "*", vec![received], &|_: &Proposal<'_>| true);
+        format!("{:?}", refused.unwrap())
+    };
+    // The asks offer no direct edit at all, and a peer judges an edit a change claims of them by
+    // the field: neither writes them.
+    let offers = edit(super::record_offers::KIND, &["offers", "o1", "state"]);
+    assert!(
+        offers.contains("Undeclared"),
+        "a viewer's direct edit of the asks: {offers}"
+    );
+    let surface = super::system_records::records()
+        .iter()
+        .map(|record| (record.surface)())
+        .find(|surface| surface.kind == super::record_offers::KIND)
+        .unwrap();
+    let asks = [tilo_actions::PathStep::Field("offers".into())];
+    assert!(
+        !surface.editable(&asks),
+        "an edit a change claims of the asks"
+    );
+    let acts_for = edit("tilo.workspace.agent", &["agents", "a", "acts_for"]);
+    assert!(
+        acts_for.contains("read-only field agents.a.acts_for"),
+        "an editor's direct edit of who an agent acts for: {acts_for}"
+    );
+    let name = edit("tilo.workspace.agent", &["agents", "a", "name"]);
+    assert_eq!(name, "[]", "an agent's name offers an edit");
+}
