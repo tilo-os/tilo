@@ -95,10 +95,7 @@ impl ChannelSession {
         if let Some(settings) = self.settings.borrow().as_ref() {
             return Ok(Rc::clone(settings));
         }
-        let settings = Rc::new(
-            app_settings_capability(&self.state, &route, &self.verified_identity)
-                .map_err(Refusal::refusal)?,
-        );
+        let settings = Rc::new(app_settings_capability(self, &route).map_err(Refusal::refusal)?);
         *self.settings.borrow_mut() = Some(Rc::clone(&settings));
         Ok(settings)
     }
@@ -112,10 +109,7 @@ impl ChannelSession {
         if let Some(activity) = self.live_activity.borrow().as_ref() {
             return Ok(Rc::clone(activity));
         }
-        let activity = Rc::new(
-            live_activity_capability(&self.state, route, self.verified_identity.clone())
-                .map_err(Refusal::refusal)?,
-        );
+        let activity = Rc::new(live_activity_capability(self, route).map_err(Refusal::refusal)?);
         *self.live_activity.borrow_mut() = Some(Rc::clone(&activity));
         Ok(activity)
     }

@@ -225,15 +225,11 @@ impl Link {
             .opened_for
             .as_ref()
             .filter(|_| !caller.app_id.is_empty())?;
-        let acting = opened_for.acting();
-        let whose = acting
-            .person_id()
-            .or_else(|| {
-                let agent = acting.member_id()?.agent_person()?;
-                Some(agent.as_str())
-            })
-            .or_else(|| acting.acted_for_person());
-        (whose != self.person.get().map(String::as_str)).then_some(opened_for)
+        let person = self.person.get().map(String::as_str);
+        opened_for
+            .acting()
+            .is_someone_elses(person)
+            .then_some(opened_for)
     }
 
     /// What the services read of `resource` for `caller`: nothing for an instance opened for

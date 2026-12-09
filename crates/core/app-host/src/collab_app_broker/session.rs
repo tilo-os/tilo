@@ -418,6 +418,19 @@ impl JoinedChannel {
             .and_then(|local| local.opened_for.clone())
     }
 
+    /// Whether the host opened this connection's view for someone other than its own person and
+    /// theirs (their agent, their run): another member, their agent, a visitor at a page. A host
+    /// with no person of its own opens every such view for someone else. What the
+    /// host keeps of its person (their settings, their board, their Files clipboard) is not theirs
+    /// to reach, and such a view finds none of it, as on a host that keeps none. The person is
+    /// the host's, never the connection's: a page's view is admitted on its visitor's certificate.
+    pub(super) fn opened_for_someone_else(&self) -> bool {
+        let authority = self.state.certificate_authority.get();
+        let person = authority.and_then(|authority| authority.person().map(person_id_for_root));
+        self.opened_for()
+            .is_some_and(|opened| opened.acting().is_someone_elses(person.as_deref()))
+    }
+
     /// The certificate the link that opened this connection's view verified, when a page of a
     /// person's browser opened it ([`app_process::LocalAppConnection::opened_with`]).
     pub(super) fn opened_with(&self) -> Option<tilo_user_identity::DeviceCert> {
@@ -432,10 +445,11 @@ impl JoinedChannel {
 /// entries and the shared sections, in the host's settings source, for as
 /// long as the channel stays admitted.
 pub(super) fn app_settings_capability(
-    state: &Arc<AppBrokerState>,
+    channel: &JoinedChannel,
     route: &CrdtRoute,
-    identity: &AdmittedJoinIdentity,
 ) -> Result<AppSettings, BrokerError> {
+    let (state, identity) = (&channel.state, &channel.verified_identity);
+    let someone_elses = channel.opened_for_someone_else();
     if route.app_id.is_empty() {
         return Err(BrokerError::failed(
             "settings belong to a certified app route".into(),
@@ -455,9 +469,11 @@ pub(super) fn app_settings_capability(
     };
     // A host keeping the person's settings itself answers them from its source; the device's
     // daemon asks the seat, which keeps them in the person's own home.
-    let Some(source) = state.services.settings.clone() else {
+    // A view opened for someone else finds none, as on a host that keeps none.
+    let Some(source) = state.services.settings.clone().filter(|_| !someone_elses) else {
         let seat = state
             .seat()
+            .filter(|_| !someone_elses)
             .ok_or_else(|| BrokerError::failed("this host keeps no settings for apps".into()))?;
         return Ok(AppSettings::Seat {
             settings: crate::seat::SeatSettings {
@@ -724,10 +740,11 @@ pub(super) fn display_authority(
 /// The `LiveActivity` capability of the app `route` certifies, over the
 /// host's board, for as long as the channel stays admitted.
 pub(super) fn live_activity_capability(
-    state: &Arc<AppBrokerState>,
+    channel: &JoinedChannel,
     route: CrdtRoute,
-    identity: AdmittedJoinIdentity,
 ) -> Result<AppLiveActivity, BrokerError> {
+    let (state, identity) = (&channel.state, channel.verified_identity.clone());
+    let someone_elses = channel.opened_for_someone_else();
     if route.app_id.is_empty() {
         return Err(BrokerError::failed(
             "a live activity belongs to a certified app route".into(),
@@ -744,11 +761,12 @@ pub(super) fn live_activity_capability(
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
+    // The person's board, which a view opened for someone else finds none of.
     match (board, seat) {
-        (Some(board), _) => Ok(AppLiveActivity::Local(
+        (Some(board), _) if !someone_elses => Ok(AppLiveActivity::Local(
             runtime_collab::live_activity::LiveActivityServer::new(app_id, board, revalidate),
         )),
-        (None, Some(seat)) => Ok(AppLiveActivity::Seat {
+        (None, Some(seat)) if !someone_elses => Ok(AppLiveActivity::Seat {
             activity: crate::seat::SeatLiveActivity {
                 seat,
                 app_id,
@@ -756,7 +774,7 @@ pub(super) fn live_activity_capability(
             },
             revalidate,
         }),
-        (None, None) => Err(BrokerError::failed(
+        _ => Err(BrokerError::failed(
             "this host presents no live activities".into(),
         )),
     }

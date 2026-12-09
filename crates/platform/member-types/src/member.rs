@@ -704,6 +704,18 @@ impl Acting {
         self.by.member_id().and_then(MemberId::bot_id)
     }
 
+    /// Whether this acting is someone else's than `person`'s, the person whose own device a host
+    /// is: it is theirs when they act, their agent acts or a run acts for them. On a host with no
+    /// person of its own, every acting is someone else's.
+    #[must_use]
+    pub fn is_someone_elses(&self, person: Option<&str>) -> bool {
+        let whose = self
+            .person_id()
+            .or_else(|| Some(self.member_id()?.agent_person()?.as_str()))
+            .or_else(|| self.acted_for_person());
+        person.is_none_or(|person| whose != Some(person))
+    }
+
     /// The person this acting is for, when it is not the actor itself: for an automation acting
     /// through an agent (the run of a Shortcut an agent saved), the person that agent acts for.
     #[must_use]

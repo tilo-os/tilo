@@ -813,3 +813,278 @@ async fn an_app_opened_for_a_page_acts_as_the_device_the_page_verified() {
         })
         .await;
 }
+
+/// The person's Files clipboard, which says whose clipboard each command was run on.
+#[derive(Default)]
+struct PersonsClipboard(Mutex<Vec<tilo_member_types::Actor>>);
+
+impl crate::services::FileClipboardServices for PersonsClipboard {
+    fn command(
+        self: Arc<Self>,
+        context: &crate::services::FileClipboardContext,
+        _: runtime_collab::file_clipboard::Command,
+    ) -> crate::services::ClipboardAnswering {
+        self.0.lock().unwrap().push(context.owner.clone());
+        Box::pin(std::future::ready(Ok(
+            runtime_collab::file_clipboard::Reply::Released,
+        )))
+    }
+
+    fn disconnect(&self, _: u64) {}
+}
+
+/// The launcher of [`LaunchedHere`], listing the app it launched with `capabilities` as the image
+/// grants them: Settings, granted every setter.
+struct Granted(LaunchedHere, Vec<String>);
+
+impl crate::services::LauncherServices for Granted {
+    fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
+        vec![crate::services::LaunchableApplication {
+            capabilities: self.1.clone(),
+            package_id: self.0.app.clone(),
+            display_name: self.0.app.clone(),
+            unconfined: false,
+            offers: Vec::new(),
+            surface: None,
+        }]
+    }
+    fn launch(
+        &self,
+        _: &str,
+        _: &tilo_desktop_model::Workspace,
+        _: Option<&str>,
+        _: &crate::services::LaunchPlace,
+    ) -> Result<(), String> {
+        Err("this broker launches nothing".into())
+    }
+    fn attest_process(&self, pid: u32, app: &str, workspace: &str) -> bool {
+        crate::services::LauncherServices::attest_process(&self.0, pid, app, workspace)
+    }
+    fn authenticated_launch(
+        &self,
+        pid: u32,
+        app: &str,
+        workspace: &str,
+        instance: Option<u64>,
+    ) -> Result<Option<crate::services::AuthenticatedApplicationLaunch>, String> {
+        crate::services::LauncherServices::authenticated_launch(
+            &self.0, pid, app, workspace, instance,
+        )
+    }
+}
+
+/// Whom a view is opened for: the caller, and the certificate a page's link verified.
+type OpenedFor = (
+    tilo_actions::remote::Caller,
+    Option<tilo_user_identity::DeviceCert>,
+);
+
+/// The views of `env`'s app this host opens: for its own person (Ada), for Bo, a member, as a
+/// dispatch call of his starts one, for Bo at a page, on the browser his link verified, and for
+/// Bo on a host that keeps nothing of its person. This host's device is Ada's.
+fn views_for_ada_and_bo(env: &Environment) -> [(u64, bool, OpenedFor); 4] {
+    use tilo_actions::remote::Caller;
+    let workspace = env.route.cluster_id.clone();
+    *env.authority.person.lock().unwrap() = Some(env.cert.user_public_key);
+    let (root, device) = (
+        SigningKey::from_bytes(&[0x95; 32]),
+        SigningKey::from_bytes(&[0x96; 32]),
+    );
+    let browser = tilo_peer_state::fixture::member_cert(&root, &device, "Bo's browser");
+    env.membership
+        .write()
+        .workspaces
+        .first_mut()
+        .expect("the environment's workspace")
+        .policy
+        .add_member(
+            person_id_for_root(browser.user_public_key),
+            crate::test_support::Role::Editor,
+        );
+    env.authority
+        .additional_certificates
+        .lock()
+        .unwrap()
+        .push(browser.clone());
+    let ada = Caller::authenticated(env.cert.user_public_key, env.cert.device_public_key)
+        .in_workspace(workspace.clone());
+    let bo = Caller::authenticated(browser.user_public_key, browser.device_public_key)
+        .in_workspace(workspace);
+    [
+        (911, true, (ada, None)),
+        (912, true, (bo.clone(), None)),
+        (913, true, (bo.clone(), Some(browser))),
+        (914, false, (bo, None)),
+    ]
+}
+
+/// A view of `env`'s app on a host with `services`, opened as [`OpenedFor`] says and launched
+/// with `capabilities`.
+async fn view_opened_for(
+    env: &Environment,
+    mut services: ProcessServices,
+    (peer, (caller, page)): (u64, OpenedFor),
+    capabilities: Vec<String>,
+) -> (
+    Rig,
+    runtime_collab::RecordHandle,
+    runtime_collab::CollabClient,
+) {
+    let (app, workspace) = (env.route.app_id.clone(), env.route.cluster_id.clone());
+    services.launcher = Some(Arc::new(Granted(
+        LaunchedHere {
+            app: app.clone(),
+            workspace: workspace.clone(),
+            opened_for: Mutex::new(Some(caller)),
+            opened_with: Mutex::new(page),
+        },
+        capabilities,
+    )));
+    let rig = Rig::with_services(env, services).await;
+    let (client, _server, _client) =
+        launched_app_connection(&rig.state, &rig.directories, peer, &app, &workspace);
+    let view = opened(&client, &env.route.channel_key()).await.unwrap();
+    (rig, view, client)
+}
+
+/// What the host keeps of its person, their settings, the board their live activities show on
+/// and their Files clipboard, is theirs: Files' view the host opened for another member (Bo, as
+/// his dispatch call starts one or at a page this device serves him) finds none of them, exactly
+/// as on a host that keeps none. It reads none of their settings, takes none of their presses,
+/// runs nothing on their clipboard, and changes nothing. The person's own view reads their
+/// settings, takes what they pressed on their board and pastes from their clipboard.
+#[tokio::test(flavor = "current_thread")]
+async fn a_view_opened_for_another_member_finds_none_of_what_the_host_keeps_of_its_person() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut env = Environment::new(true).await;
+            env.route.app_id = "so.tilo.file-explorer".into();
+            env.authority =
+                CurrentHost::new(&env.route, &env.cert, Some(env.origin.capture().unwrap()));
+            let app = env.route.app_id.clone();
+            let settings = Arc::new(settings_store::HostDocument::new(
+                serde_json::Map::new(),
+                |_| Ok(()),
+            ));
+            let board = Arc::new(runtime_collab::LiveActivities::default());
+            let clipboard = Arc::new(PersonsClipboard::default());
+            let adas = serde_json::json!({ "title": "Ada's timer" });
+            let mut answered = Vec::new();
+            for (peer, keeps, opened_for) in views_for_ada_and_bo(&env) {
+                let mut services = env.membership.services();
+                if keeps {
+                    services.settings =
+                        Some(Arc::clone(&settings) as Arc<dyn settings_store::SettingsSource>);
+                    services.live_activities = Some(Arc::clone(&board));
+                    services.file_clipboard =
+                        Some(Arc::clone(&clipboard)
+                            as Arc<dyn crate::services::FileClipboardServices>);
+                }
+                // The person's own activity, and a press of theirs on it the app has not taken.
+                board.show(&app, Some(adas.clone()));
+                board.press(&app, serde_json::json!("stop"));
+                let ada = peer == 911;
+                let (rig, view, client) =
+                    view_opened_for(&env, services, (peer, opened_for), Vec::new()).await;
+                let used = clipboard.0.lock().unwrap().len();
+                let read = view.settings().read(0).await.map(|_| ());
+                let pressed = view
+                    .live_activity()
+                    .controls(0)
+                    .await
+                    .map(|(_, taken)| taken);
+                let pasted = view
+                    .local_file_clipboard_command(
+                        &runtime_collab::file_clipboard::Command::Snapshot,
+                        None,
+                    )
+                    .await;
+                if ada {
+                    assert!(read.is_ok(), "the person's own view reads their settings");
+                    assert_eq!(
+                        pressed.unwrap(),
+                        [serde_json::json!("stop")],
+                        "and takes their press"
+                    );
+                    assert_eq!(
+                        pasted.unwrap(),
+                        runtime_collab::file_clipboard::Reply::Released,
+                        "and pastes from their clipboard"
+                    );
+                } else {
+                    let shown = view
+                        .live_activity()
+                        .show(Some(&serde_json::json!({ "title": "Bo's timer" })))
+                        .await;
+                    answered.push(format!("{read:?} {pressed:?} {shown:?} {pasted:?}"));
+                    assert_eq!(
+                        (clipboard.0.lock().unwrap().len(), board.activity(&app)),
+                        (used, Some(adas.clone())),
+                        "Bo's view {peer} changed neither the person's board nor their clipboard"
+                    );
+                }
+                drop((view, client));
+                rig.stop().await;
+            }
+            for (bo, why) in answered[..2].iter().zip(["his dispatch call", "his page"]) {
+                assert_eq!(
+                    bo, &answered[2],
+                    "Bo's view by {why} finds the person's settings, board and clipboard as a \
+                     host that keeps none"
+                );
+            }
+        })
+        .await;
+}
+
+/// Settings, granted every setter, writes its person's settings from a view opened for them; a
+/// view of it opened for another member (Bo, by his dispatch call or at his page) writes none,
+/// and is refused exactly as on a host that keeps no settings.
+#[tokio::test(flavor = "current_thread")]
+async fn settings_opened_for_another_member_writes_none_of_the_persons_settings() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut env = Environment::new(true).await;
+            env.route.app_id = "so.tilo.settings".into();
+            env.authority =
+                CurrentHost::new(&env.route, &env.cert, Some(env.origin.capture().unwrap()));
+            let settings = Arc::new(settings_store::HostDocument::new(
+                serde_json::Map::new(),
+                |_| Ok(()),
+            ));
+            let revision = || settings_store::SettingsSource::revision(&*settings);
+            let every_setter = vec![settings_store::workspace::SET_EVERY_SETTING.to_owned()];
+            let mut written = Vec::new();
+            for (peer, keeps, opened_for) in views_for_ada_and_bo(&env) {
+                let mut services = env.membership.services();
+                if keeps {
+                    services.settings =
+                        Some(Arc::clone(&settings) as Arc<dyn settings_store::SettingsSource>);
+                }
+                let (rig, view, client) =
+                    view_opened_for(&env, services, (peer, opened_for), every_setter.clone()).await;
+                let before = revision();
+                let write = view
+                    .settings()
+                    .update("appearance", br#"{"theme":"dark"}"#, None)
+                    .await
+                    .map(|_| ());
+                written.push((format!("{write:?}"), revision() != before));
+                drop((view, client));
+                rig.stop().await;
+            }
+            assert_eq!(
+                written[0],
+                ("Ok(())".to_owned(), true),
+                "the person's own Settings writes their settings"
+            );
+            for (bo, why) in written[1..3].iter().zip(["his dispatch call", "his page"]) {
+                assert_eq!(
+                    bo, &written[3],
+                    "Settings opened by {why} writes as on a host that keeps no settings"
+                );
+            }
+            assert!(!written[3].1, "and changes nothing");
+        })
+        .await;
+}

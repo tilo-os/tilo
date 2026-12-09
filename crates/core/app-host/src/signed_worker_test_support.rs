@@ -11,6 +11,8 @@ pub struct CurrentHost {
     pub route: CrdtRoute,
     pub certificate: Mutex<Option<DeviceCert>>,
     pub additional_certificates: Mutex<Vec<DeviceCert>>,
+    /// The root of the person whose own device this host is, once a test names one.
+    pub person: Mutex<Option<[u8; 32]>>,
     pub checks: AtomicUsize,
     pub time: Option<crate::policy_clock::PolicyTime>,
 }
@@ -25,6 +27,7 @@ impl CurrentHost {
             route: route.clone(),
             certificate: Mutex::new(Some(cert.clone())),
             additional_certificates: Mutex::new(vec![]),
+            person: Mutex::new(None),
             checks: AtomicUsize::new(0),
             time,
         })
@@ -41,6 +44,9 @@ impl crate::certificate_authority::CertificateAuthority for CurrentHost {
             .unwrap()
             .as_ref()
             .map(|cert| cert.device_public_key)
+    }
+    fn person(&self) -> Option<[u8; 32]> {
+        *self.person.lock().unwrap()
     }
     fn authorize(&self, workspace: uuid::Uuid, cert: &DeviceCert) -> Result<(), String> {
         if workspace.to_string() != self.route.cluster_id

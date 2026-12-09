@@ -183,6 +183,8 @@ impl JoinedChannel {
             .services
             .file_clipboard
             .clone()
+            // The person's clipboard, which a view opened for someone else finds none of.
+            .filter(|_| !self.opened_for_someone_else())
             .ok_or_else(|| failed("local Files clipboard unavailable".into()))?;
         // The clipboard may be the seat's to ask, over a link the broker's event loop carries:
         // awaited, so the loop keeps carrying it. What the command names and does not take is
