@@ -303,6 +303,7 @@ pub(crate) fn within_verb(
     schema: &Schema,
     touched: &Touched,
     writes: &[(String, String, Option<ScalarValue>)],
+    written: Option<&collab_types::units::Written>,
     stamp: Option<&Stamp>,
     operations: usize,
     queued_by: &BTreeMap<String, String>,
@@ -349,6 +350,76 @@ pub(crate) fn within_verb(
             touched.resources.len()
         ));
     }
+    // A record's content is written in the units its kind declares: the named verbs may write
+    // the units their surfaces declare, and no other. A read-only unit, such as the person's
+    // notices, is one only a verb that names it may write, as the peer judges a store's change
+    // by the units of the verb it was written under alone.
+    if let Some(written) = written.filter(|written| !written.units.is_empty()) {
+        for touch in touched.resources.values() {
+            let Some(kind) = &touch.kind else {
+                continue;
+            };
+            let mut allowed: Vec<collab_types::claim::UnitPath> = verbs
+                .iter()
+                .flat_map(|verb| verb.units.get(kind).into_iter().flatten())
+                .cloned()
+                .collect();
+            // A record's outbox is where a verb that queues work outside the record writes, and
+            // the peer admits a queued change that writes there: the store admits it too.
+            allowed.extend(schema.queues.get(kind).into_iter().flatten().cloned());
+            // A named verb that declares no unit of this kind may write the record unit and its
+            // outboxes, and no unit beside them: a nested kind another surface declares, a host
+            // notice or a queued effect is written as the record the surface that declares it
+            // says, and a platform verb writes a record's content in the record unit alone. What
+            // a step taken back or brought back wrote is the taken-back check's to judge.
+            allowed.push(Vec::new());
+            // A step through history writes back what the step it names wrote: the units of the
+            // verb that step was made under are the ones it may write, as a restore writes what
+            // the version it restores held.
+            if names.contains(&Stamp::UNDO_VERB)
+                && let Some(undone) = undone_verb(stamp)
+            {
+                allowed.extend(
+                    schema
+                        .verbs_naming(undone)
+                        .flat_map(|verb| verb.units.get(kind).into_iter().flatten())
+                        .cloned(),
+                );
+            }
+            // A restore writes what the version it restores held, which the change names nowhere:
+            // no holder can tell one from a change that rewrote a unit the version never held, so
+            // it takes the units the change itself writes. Who may sign a restore is decided
+            // where restores are admitted, not here.
+            if names.contains(&Stamp::RESTORE_VERB) {
+                allowed.extend(written.units.iter().cloned());
+            }
+            if let Some(unit) = collab_types::surface::uncovered(&allowed, &written.units) {
+                return Err(format!(
+                    "a change may not write the unit {}",
+                    collab_types::receipt::unit_label(unit)
+                ));
+            }
+        }
+        // A direct edit writes the fields of the record unit that offer edits: a read-only field,
+        // at any depth, changes only by the verbs that write it, as a peer judges a whole-record
+        // edit. A verb of its own writes the read-only fields its surface lets it. A root key the
+        // surface names no field for is nothing the record's type guards.
+        if names.contains(&tilo_actions::surface::TYPE_VERB)
+            && let Some(fields) = touched
+                .resources
+                .values()
+                .find_map(|touch| touch.kind.as_ref().and_then(|kind| schema.stored.get(kind)))
+            && let Some(path) = written.fields.iter().find(|path| {
+                tilo_actions::surface::field_at(fields, path).is_some()
+                    && !collab_types::surface::field_editable_at(fields, path)
+            })
+        {
+            return Err(format!(
+                "a change may not write the read-only field {}",
+                collab_types::receipt::unit_label(path)
+            ));
+        }
+    }
     for (id, touch) in &touched.resources {
         let Some(kind) = &touch.kind else {
             continue;
@@ -364,6 +435,22 @@ pub(crate) fn within_verb(
         }
     }
     Ok(())
+}
+
+/// The verb whose write `stamp` takes back or brings back, when the step it names one: the units
+/// that verb declared are the ones the step may write, which its change names nowhere else.
+fn undone_verb(stamp: &Stamp) -> Option<&str> {
+    use tilo_actions::{Did, HistoryOp};
+    let Some(Did::History(step)) = stamp
+        .context
+        .as_deref()
+        .and_then(|context| context.what.as_ref())
+    else {
+        return None;
+    };
+    matches!(step.op, HistoryOp::Undo | HistoryOp::Redo)
+        .then_some(step.verb.as_str())
+        .filter(|verb| !verb.is_empty())
 }
 
 /// The verbs `stamp` names: its own, every distinct action of a group its entry says the change

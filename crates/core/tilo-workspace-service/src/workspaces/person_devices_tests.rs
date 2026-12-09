@@ -1487,3 +1487,519 @@ async fn a_device_s_own_restore_cannot_answer_a_notice() {
         "the desktop's mail stands unanswered"
     );
 }
+
+/// How a forged write would hide the notices from the units a store judges it by: both judges
+/// map a change's writes by the kind's declared patterns, so the index a change brings moves
+/// neither.
+#[cfg(feature = "files")]
+#[derive(Clone, Copy)]
+enum Hides {
+    /// The write keeps the index as it is.
+    Nothing,
+    /// The write points the index at a unit the record does not keep.
+    Retarget,
+    /// The write drops the index.
+    Drop,
+}
+
+#[cfg(feature = "files")]
+impl Hides {
+    /// Apply the hiding to `doc`, before the write it hides. A record keeps no unit index for
+    /// the judge to read, so the change brings one: the same write a record made by a build that
+    /// kept one would hide behind.
+    fn apply(self, doc: &mut automerge::AutoCommit) -> Result<(), String> {
+        use automerge::{ReadDoc as _, transaction::Transactable as _};
+        match self {
+            Self::Nothing => Ok(()),
+            Self::Drop => match doc
+                .get(automerge::ROOT, collab_types::units::UNIT_INDEX)
+                .map_err(|error| error.to_string())?
+            {
+                Some(_) => doc
+                    .delete(automerge::ROOT, collab_types::units::UNIT_INDEX)
+                    .map_err(|error| error.to_string()),
+                None => Ok(()),
+            },
+            Self::Retarget => {
+                let list = doc
+                    .put_object(
+                        automerge::ROOT,
+                        collab_types::units::UNIT_INDEX,
+                        automerge::ObjType::List,
+                    )
+                    .map_err(|error| error.to_string())?;
+                doc.insert(&list, 0_usize, "elsewhere/*")
+                    .map_err(|error| error.to_string())
+            }
+        }
+    }
+}
+
+/// A stamp of `verb`, made by the person whose root certifies both devices, naming `invocation`:
+/// what a write of a record's fields is stamped with.
+#[cfg(feature = "files")]
+fn stamped_verb(verb: &str, invocation: &str) -> String {
+    // The person whose root certifies both devices.
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]).verifying_key();
+    let person = tilo_member_types::MemberId::person(hex::encode(root.to_bytes()));
+    let typed = collab_types::Stamp {
+        verb: verb.to_owned(),
+        invoker: collab_types::Stamp::by(&tilo_member_types::Actor::Member(person)),
+        invocation: invocation.to_owned(),
+        context: Some(Box::new(tilo_actions::ActionContext::for_resource(
+            DEVICES.1,
+            Devices::KIND,
+            "Devices",
+        ))),
+        ..collab_types::Stamp::default()
+    };
+    typed.message()
+}
+
+/// The framework's direct edit (`type`): what a write of a record's fields past its verbs is
+/// stamped with.
+#[cfg(feature = "files")]
+fn typed_edit(invocation: &str) -> String {
+    stamped_verb(tilo_actions::stamp::Stamp::TYPE_VERB, invocation)
+}
+
+/// The desktop shows a mail on the person's other devices, and the laptop stamps one change as a
+/// notice verb that brings a unit index naming another unit, then a `type`-stamped change that
+/// wipes the notices: the record is judged by the units its kind declares, never by an index the
+/// change brings, so the wipe is refused and the desktop keeps its mail.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_notice_verb_cannot_retarget_the_unit_index_to_admit_a_wipe() {
+    use automerge::{ObjType, transaction::Transactable as _};
+    use person_workspace::devices::{NoticeAction, SharedNotice};
+    const NAME: &str = "a_notice_verb_cannot_retarget_the_unit_index_to_admit_a_wipe";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    super::super::fixtures::decide_as_a_daemon();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let now = i64::try_from(tilo_clock::unix_now_ns() / 1_000_000).unwrap();
+    let archive = NoticeAction {
+        key: "archive".into(),
+        label: "Archive".into(),
+    };
+    let notice = SharedNotice {
+        from: hex::encode(desk_cert.device_public_key),
+        app_id: "so.tilo.mail".into(),
+        app_name: "Mail".into(),
+        title: "New mail".into(),
+        actions: vec![archive],
+        shown_ms: now,
+        until_ms: now.saturating_add(600_000),
+        ..SharedNotice::default()
+    };
+    let shown = Devices::showing_notice(&hex::encode([0x4d; 32]), &notice);
+    apply_on(desk.workspaces(), &own, DEVICES, shown)
+        .await
+        .expect("the desktop shows its mail");
+    reads(
+        laptop.workspaces(),
+        &own,
+        "the laptop reading the desktop's mail",
+        |devices| !devices.notices.is_empty(),
+    )
+    .await;
+
+    // A notice verb's stamp brings an index naming a unit the record does not keep.
+    let retarget = stamped_verb("show-notice", "retargeted");
+    laptop
+        .workspaces()
+        .author_record_kept(&own, (DEVICES.0, Devices::KIND, DEVICES.1), move |doc| {
+            let index = doc
+                .put_object(
+                    automerge::ROOT,
+                    collab_types::units::UNIT_INDEX,
+                    ObjType::List,
+                )
+                .map_err(|error| error.to_string())?;
+            doc.insert(&index, 0_usize, "elsewhere/*")
+                .map_err(|error| error.to_string())?;
+            doc.commit_with(
+                automerge::transaction::CommitOptions::default().with_message(retarget),
+            );
+            Ok(())
+        })
+        .await
+        .expect("a notice verb writes the record unit");
+
+    // The `type`-stamped wipe that follows is judged by the kind's units, not by that index.
+    let wipe = typed_edit("typed-wipe-after-retarget");
+    let refused = laptop
+        .workspaces()
+        .author_record_kept(&own, (DEVICES.0, Devices::KIND, DEVICES.1), move |doc| {
+            doc.delete(automerge::ROOT, "notices")
+                .map_err(|error| error.to_string())?;
+            doc.commit_with(automerge::transaction::CommitOptions::default().with_message(wipe));
+            Ok(())
+        })
+        .await
+        .expect_err("the kind's units still judge the wipe");
+    assert_eq!(
+        refused,
+        crate::i18n::message(
+            None,
+            "store-refused-undeclared",
+            &tilo_history::FluentArgs::new(),
+        ),
+        "the store refuses a wipe of the notices, not some other write"
+    );
+    let read = read_on::<Devices>(desk.workspaces(), &own, DEVICES)
+        .await
+        .unwrap();
+    assert_eq!(read.notices.len(), 1, "the desktop keeps its mail");
+}
+
+/// The desktop shows a mail on the person's other devices, offering to archive it, the laptop
+/// reads it and writes the record raw as `message` names its change: the mail answered `wipe` on
+/// it, which the mail never offered. Every holder's store refuses that write, the laptop's own
+/// first, so the desktop's mail stands unanswered.
+#[cfg(feature = "files")]
+async fn the_laptop_answering_wipe_raw_is_refused(message: Option<String>, hides: Hides) {
+    use automerge::{ObjType, ReadDoc as _, Value, transaction::Transactable as _};
+    use person_workspace::devices::{NoticeAction, SharedNotice};
+    super::super::fixtures::decide_as_a_daemon();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let now = i64::try_from(tilo_clock::unix_now_ns() / 1_000_000).unwrap();
+    let archive = NoticeAction {
+        key: "archive".into(),
+        label: "Archive".into(),
+    };
+    let notice = SharedNotice {
+        from: hex::encode(desk_cert.device_public_key),
+        app_id: "so.tilo.mail".into(),
+        app_name: "Mail".into(),
+        title: "New mail".into(),
+        actions: vec![archive],
+        shown_ms: now,
+        until_ms: now.saturating_add(600_000),
+        ..SharedNotice::default()
+    };
+    let shown = Devices::showing_notice(&hex::encode([0x4d; 32]), &notice);
+    apply_on(desk.workspaces(), &own, DEVICES, shown)
+        .await
+        .expect("the desktop shows its mail");
+    let what = "the laptop reading the desktop's mail";
+    reads(laptop.workspaces(), &own, what, |devices| {
+        !devices.notices.is_empty()
+    })
+    .await;
+    let wrote = laptop
+        .workspaces()
+        .author_record_kept(&own, (DEVICES.0, Devices::KIND, DEVICES.1), move |doc| {
+            hides.apply(doc)?;
+            let mut objects = vec![automerge::ROOT];
+            while let Some(object) = objects.pop() {
+                if doc
+                    .get(&object, "chosen")
+                    .map_err(|error| error.to_string())?
+                    .is_some()
+                {
+                    doc.put(&object, "answered_on", "laptop")
+                        .map_err(|error| error.to_string())?;
+                    doc.put(&object, "chosen", "wipe")
+                        .map_err(|error| error.to_string())?;
+                }
+                for key in doc.keys(&object).collect::<Vec<_>>() {
+                    if let Ok(Some((Value::Object(ObjType::Map), child))) =
+                        doc.get(&object, key.as_str())
+                    {
+                        objects.push(child);
+                    }
+                }
+            }
+            if let Some(message) = message {
+                doc.commit_with(
+                    automerge::transaction::CommitOptions::default().with_message(message),
+                );
+            }
+            Ok(())
+        })
+        .await;
+    let refused = wrote.expect_err("the laptop's own store takes the write");
+    assert_eq!(
+        refused,
+        crate::i18n::message(
+            None,
+            "store-refused-undeclared",
+            &tilo_history::FluentArgs::new(),
+        ),
+        "the store refuses a change no declared verb allows, not some other write"
+    );
+    let read = read_on::<Devices>(desk.workspaces(), &own, DEVICES)
+        .await
+        .unwrap();
+    let answers: Vec<_> = read
+        .notices
+        .values()
+        .map(|notice| (&*notice.answered_on, &*notice.chosen))
+        .collect();
+    assert_eq!(answers, [("", "")], "the desktop's mail stands unanswered");
+}
+
+/// The laptop answers the desktop's mail `wipe` in a write of the record's fields past its verbs:
+/// the record's notices change only by their verbs, so the write is refused.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_raw_write_of_a_notice_from_the_laptop_is_refused_and_the_desktop_keeps_its_own() {
+    const NAME: &str =
+        "a_raw_write_of_a_notice_from_the_laptop_is_refused_and_the_desktop_keeps_its_own";
+    if tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        the_laptop_answering_wipe_raw_is_refused(None, Hides::Nothing).await;
+    }
+}
+
+/// The same write stamped as the framework's direct edit (`type`) is refused too: a direct edit
+/// writes the record unit and the units its verb declares, and the notices are no unit of it.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_type_stamped_write_of_a_notice_from_the_laptop_is_refused() {
+    const NAME: &str = "a_type_stamped_write_of_a_notice_from_the_laptop_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_answering_wipe_raw_is_refused(Some(typed_edit("typed-wipe")), Hides::Nothing).await;
+}
+
+/// The same write stamped as the platform's own invocation (`$invocation`): a platform verb
+/// writes a record's content in the record unit alone, so the answer writes the notices unit,
+/// which only their verbs write, and the laptop's store refuses it.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_platform_invocation_write_of_a_notice_from_the_laptop_is_refused() {
+    const NAME: &str = "a_platform_invocation_write_of_a_notice_from_the_laptop_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_answering_wipe_raw_is_refused(
+        Some(stamped_verb("$invocation", "invoked-wipe")),
+        Hides::Nothing,
+    )
+    .await;
+}
+
+/// The same write stamped as the platform's settling block (`$settle-block`): it writes no
+/// content unit beside the record either, so the laptop's store refuses it.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_platform_settle_write_of_a_notice_from_the_laptop_is_refused() {
+    const NAME: &str = "a_platform_settle_write_of_a_notice_from_the_laptop_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_answering_wipe_raw_is_refused(
+        Some(stamped_verb("$settle-block", "settled-wipe")),
+        Hides::Nothing,
+    )
+    .await;
+}
+
+/// The same stamped write, hiding the notices behind an index that names no unit of theirs:
+/// both judges map a change's writes by the kind's declared units, so the answer still writes
+/// the notices unit and the laptop's store refuses it.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_type_stamped_write_of_a_notice_hidden_behind_the_unit_index_is_refused() {
+    const NAME: &str = "a_type_stamped_write_of_a_notice_hidden_behind_the_unit_index_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_answering_wipe_raw_is_refused(
+        Some(typed_edit("typed-hidden-wipe")),
+        Hides::Retarget,
+    )
+    .await;
+}
+
+/// The desktop shows a mail on the person's other devices, and the laptop deletes the whole
+/// notices container as `message` names its change: deleting it takes every notice, so the
+/// store refuses the write, the laptop's own first, and the desktop keeps its mail.
+#[cfg(feature = "files")]
+async fn the_laptop_wiping_the_notices_is_refused(message: Option<String>, hides: Hides) {
+    use automerge::transaction::Transactable as _;
+    use person_workspace::devices::{NoticeAction, SharedNotice};
+    super::super::fixtures::decide_as_a_daemon();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let now = i64::try_from(tilo_clock::unix_now_ns() / 1_000_000).unwrap();
+    let archive = NoticeAction {
+        key: "archive".into(),
+        label: "Archive".into(),
+    };
+    let notice = SharedNotice {
+        from: hex::encode(desk_cert.device_public_key),
+        app_id: "so.tilo.mail".into(),
+        app_name: "Mail".into(),
+        title: "New mail".into(),
+        actions: vec![archive],
+        shown_ms: now,
+        until_ms: now.saturating_add(600_000),
+        ..SharedNotice::default()
+    };
+    let shown = Devices::showing_notice(&hex::encode([0x4d; 32]), &notice);
+    apply_on(desk.workspaces(), &own, DEVICES, shown)
+        .await
+        .expect("the desktop shows its mail");
+    reads(
+        laptop.workspaces(),
+        &own,
+        "the laptop reading the desktop's mail",
+        |devices| !devices.notices.is_empty(),
+    )
+    .await;
+    let wrote = laptop
+        .workspaces()
+        .author_record_kept(&own, (DEVICES.0, Devices::KIND, DEVICES.1), move |doc| {
+            hides.apply(doc)?;
+            doc.delete(automerge::ROOT, "notices")
+                .map_err(|error| error.to_string())?;
+            if let Some(message) = message {
+                doc.commit_with(
+                    automerge::transaction::CommitOptions::default().with_message(message),
+                );
+            }
+            Ok(())
+        })
+        .await;
+    let refused = wrote.expect_err("the laptop's own store takes the wipe");
+    assert_eq!(
+        refused,
+        crate::i18n::message(
+            None,
+            "store-refused-undeclared",
+            &tilo_history::FluentArgs::new(),
+        ),
+        "the store refuses a wipe of the notices, not some other write"
+    );
+    let read = read_on::<Devices>(desk.workspaces(), &own, DEVICES)
+        .await
+        .unwrap();
+    assert_eq!(read.notices.len(), 1, "the desktop keeps its mail");
+}
+
+/// The laptop wipes the notices in a write of the record's fields past its verbs: since the
+/// wipe takes every notice, it writes the notices unit, which only their verbs write.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_raw_wipe_of_the_notices_from_the_laptop_is_refused() {
+    const NAME: &str = "a_raw_wipe_of_the_notices_from_the_laptop_is_refused";
+    if tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        the_laptop_wiping_the_notices_is_refused(None, Hides::Nothing).await;
+    }
+}
+
+/// The same wipe stamped as the framework's direct edit (`type`) is refused too: a direct edit
+/// writes the record unit and the units its verb declares, and the notices are no unit of it.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_type_stamped_wipe_of_the_notices_from_the_laptop_is_refused() {
+    const NAME: &str = "a_type_stamped_wipe_of_the_notices_from_the_laptop_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_wiping_the_notices_is_refused(
+        Some(typed_edit("typed-wipe-the-notices")),
+        Hides::Nothing,
+    )
+    .await;
+}
+
+/// A wipe that drops the unit index in the same write: the record that received the change kept
+/// units, and both judges map a change's writes by the kind's declared units, so the wipe still
+/// writes the notices unit its verbs alone write.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_raw_wipe_that_drops_the_unit_index_from_the_laptop_is_refused() {
+    const NAME: &str = "a_raw_wipe_that_drops_the_unit_index_from_the_laptop_is_refused";
+    if tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        the_laptop_wiping_the_notices_is_refused(None, Hides::Drop).await;
+    }
+}
+
+/// The same drop stamped as the direct edit.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_type_stamped_wipe_that_drops_the_unit_index_from_the_laptop_is_refused() {
+    const NAME: &str = "a_type_stamped_wipe_that_drops_the_unit_index_from_the_laptop_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_wiping_the_notices_is_refused(
+        Some(typed_edit("typed-drop-the-notices")),
+        Hides::Drop,
+    )
+    .await;
+}
+
+/// A wipe that points the unit index at a unit the record does not keep: the notices then fall
+/// under the record unit the direct edit may write, unless the index is read from before the
+/// change.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_raw_wipe_that_retargets_the_unit_index_from_the_laptop_is_refused() {
+    const NAME: &str = "a_raw_wipe_that_retargets_the_unit_index_from_the_laptop_is_refused";
+    if tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        the_laptop_wiping_the_notices_is_refused(None, Hides::Retarget).await;
+    }
+}
+
+/// The same retarget stamped as the direct edit.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_type_stamped_wipe_that_retargets_the_unit_index_from_the_laptop_is_refused() {
+    const NAME: &str =
+        "a_type_stamped_wipe_that_retargets_the_unit_index_from_the_laptop_is_refused";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    the_laptop_wiping_the_notices_is_refused(
+        Some(typed_edit("typed-retarget-the-notices")),
+        Hides::Retarget,
+    )
+    .await;
+}
+
+/// The person's devices publish their notices as a unit only their verbs write: a direct edit
+/// names the record unit alone, and each notice verb names the notices.
+#[test]
+fn the_devices_surface_guards_its_notices() {
+    let surface = tilo_resource::surface::surface_of::<Devices>();
+    let notices = surface
+        .fields
+        .iter()
+        .find(|field| field.path == "notices")
+        .expect("the notices are a field");
+    assert!(notices.unit, "the notices are a unit of their own");
+    assert!(notices.readonly, "only their verbs change them");
+    let type_verb = surface
+        .verbs
+        .iter()
+        .find(|verb| verb.id == tilo_resource::surface::TYPE_VERB)
+        .expect("the record unit offers edits");
+    assert!(
+        !type_verb
+            .writes
+            .iter()
+            .any(|unit| unit.starts_with("notices")),
+        "a direct edit writes no notice: {:?}",
+        type_verb.writes
+    );
+    for id in ["show-notice", "answer-notice", "retire-notice"] {
+        let verb = surface
+            .verbs
+            .iter()
+            .find(|verb| verb.id == id)
+            .unwrap_or_else(|| panic!("{id} is a verb"));
+        assert!(
+            verb.writes.iter().any(|unit| unit == "notices.*"),
+            "{id} writes the notices unit: {:?}",
+            verb.writes
+        );
+    }
+}

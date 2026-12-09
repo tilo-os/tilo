@@ -14,26 +14,18 @@
 //! The origin checks what a verb produced against its footprint and refuses
 //! it otherwise, so a mistake surfaces where it is made; the surface lists
 //! each verb's footprint ([`VerbSurface::writes`](crate::surface::VerbSurface)).
-//! A record with units keeps an index of them in its document
-//! ([`UNIT_INDEX`]), so a relay maps a change's operations to the units they
-//! touched ([`units_of`]) without the app's code.
-
-use std::collections::BTreeSet;
-
-use automerge::transaction::Transactable;
-use automerge::{ObjType, Prop, ROOT, ReadDoc, Value};
+//! The storage patterns of a kind's units are derived once, from its surface
+//! ([`tilo_actions::surface::unit_patterns`] re-exported by
+//! `collab_types::surface`), never from the record's shape: a change's writes
+//! are mapped to units by the kind's declared patterns on every holder.
 
 use crate::action::Refusal;
-use crate::collection::{Id, VALUE};
-use crate::model::{Doc, Model};
+use crate::collection::Id;
+use crate::model::Model;
 use crate::path::Segment;
 use crate::shape::Shape;
 
 pub const RESOURCE_UNIT: &str = tilo_actions::surface::RESOURCE_UNIT;
-
-/// The document key of a record's unit index: the storage patterns of its
-/// units (`comments/*`, `body`), one string each.
-pub const UNIT_INDEX: &str = "_units";
 
 /// The units one verb invocation may write beside the record unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -211,116 +203,6 @@ pub fn declared(shape: Shape, item: Option<&str>, fields: &[&str]) -> Vec<String
         if !units.contains(&unit) {
             units.push(unit);
         }
-    }
-    units
-}
-
-/// The storage patterns of `shape`'s units: keys from the record's root,
-/// `*` for any item.
-#[must_use]
-pub fn patterns(shape: Shape) -> Vec<String> {
-    fn walk(shape: Shape, prefix: &str, out: &mut Vec<String>) {
-        match shape {
-            Shape::Record(fields) => {
-                for field in fields {
-                    let path = format!("{prefix}{}", field.key);
-                    match field.shape {
-                        Shape::Collection(item) | Shape::Keyed(item) if field.unit => {
-                            out.push(format!("{path}/*"));
-                            let value = if matches!(field.shape, Shape::Collection(_)) {
-                                format!("{path}/*/{VALUE}/")
-                            } else {
-                                format!("{path}/*/")
-                            };
-                            walk(*item, &value, out);
-                        }
-                        _ if field.unit => {
-                            out.push(path.clone());
-                            walk(field.shape, &format!("{path}/"), out);
-                        }
-                        _ => walk(field.shape, &format!("{path}/"), out),
-                    }
-                }
-            }
-            Shape::Collection(item) => walk(*item, &format!("{prefix}*/{VALUE}/"), out),
-            Shape::Keyed(item) => walk(*item, &format!("{prefix}*/"), out),
-            Shape::Value | Shape::Map(_) => {}
-        }
-    }
-    let mut out = Vec::new();
-    walk(shape, "", &mut out);
-    out
-}
-
-/// Keep the unit index of a record of shape `shape` in `doc`, written once.
-pub fn index(doc: &mut Doc, shape: Shape) -> Result<(), automerge::AutomergeError> {
-    if !has_units(shape) || doc.get(&ROOT, UNIT_INDEX)?.is_some() {
-        return Ok(());
-    }
-    let list = doc.put_object(&ROOT, UNIT_INDEX, ObjType::List)?;
-    for (at, pattern) in patterns(shape).into_iter().enumerate() {
-        doc.insert(&list, at, pattern)?;
-    }
-    Ok(())
-}
-
-fn indexed(doc: &Doc) -> Vec<Vec<String>> {
-    let Ok(Some((Value::Object(ObjType::List), list))) = doc.get(&ROOT, UNIT_INDEX) else {
-        return Vec::new();
-    };
-    (0..doc.length(&list))
-        .filter_map(|at| match doc.get(&list, at).ok()?? {
-            (Value::Scalar(scalar), _) => scalar.as_str().map(str::to_owned),
-            _ => None,
-        })
-        .map(|pattern| pattern.split('/').map(str::to_owned).collect())
-        .collect()
-}
-
-/// The units the changes `patches` (as `doc` reports them) touched, by the
-/// record's unit index: `record` for anything outside every unit, else the
-/// unit's storage path (`comments/<id>`). Needs no app code.
-#[must_use]
-pub fn units_of(doc: &Doc, patches: &[automerge::Patch]) -> BTreeSet<String> {
-    use automerge::PatchAction;
-    let patterns = indexed(doc);
-    let mut units = BTreeSet::new();
-    for patch in patches {
-        let mut keys: Vec<String> = patch
-            .path
-            .iter()
-            .map(|(_, prop)| match prop {
-                Prop::Map(key) => key.clone(),
-                Prop::Seq(index) => index.to_string(),
-            })
-            .collect();
-        match &patch.action {
-            PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => {
-                keys.push(key.clone());
-            }
-            PatchAction::Increment { prop, .. } | PatchAction::Conflict { prop } => {
-                keys.push(match prop {
-                    Prop::Map(key) => key.clone(),
-                    Prop::Seq(index) => index.to_string(),
-                });
-            }
-            _ => {}
-        }
-        let unit = patterns
-            .iter()
-            .filter(|pattern| {
-                pattern.len() <= keys.len()
-                    && pattern
-                        .iter()
-                        .zip(&keys)
-                        .all(|(want, key)| want == "*" || want == key)
-            })
-            .max_by_key(|pattern| pattern.len())
-            .map_or_else(
-                || RESOURCE_UNIT.to_owned(),
-                |pattern| keys.get(..pattern.len()).unwrap_or_default().join("/"),
-            );
-        units.insert(unit);
     }
     units
 }

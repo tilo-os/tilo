@@ -1,4 +1,4 @@
-use tilo_resource::footprint::{RESOURCE_UNIT, UNIT_INDEX, units_of};
+use tilo_resource::footprint::RESOURCE_UNIT;
 use tilo_resource::{ActionCx, Collection, Id, Model, Replica, Resource, resource};
 
 #[derive(Model, Default, Debug, Clone, PartialEq)]
@@ -94,49 +94,6 @@ tilo_test_env::scenario! {
         assert_eq!(writes("reply"), [RESOURCE_UNIT, "threads.*"]);
         assert_eq!(writes("summarize"), [RESOURCE_UNIT, "threads.*"]);
         assert_eq!(writes("sneak-thread"), [RESOURCE_UNIT]);
-    }
-
-    phase a_change_names_the_units_it_touched_from_the_documents_index;
-    {
-        let mut review = Replica::<Review>::new().in_app("so.tilo.model", "Model");
-        review.apply(Review::START_THREAD.with("Typos")).unwrap();
-        let thread = review
-            .state()
-            .unwrap()
-            .threads
-            .ids()
-            .next()
-            .cloned()
-            .unwrap();
-        assert!(
-            automerge::ReadDoc::get(review.doc(), &automerge::ROOT, UNIT_INDEX)
-                .unwrap()
-                .is_some(),
-            "the record keeps its unit index"
-        );
-
-        let before = review.heads();
-        review.apply(Review::REPLY.with(thread.clone())).unwrap();
-        let after = review.heads();
-        let patches = review.doc_mut().diff(&before, &after);
-        let units = units_of(review.doc(), &patches);
-        assert_eq!(
-            units.into_iter().collect::<Vec<_>>(),
-            [RESOURCE_UNIT.to_owned(), format!("threads/{thread}")]
-        );
-
-        let before = review.heads();
-        review
-            .apply(Review::paths().summary.set("Fine".into()))
-            .unwrap();
-        let after = review.heads();
-        let patches = review.doc_mut().diff(&before, &after);
-        assert_eq!(
-            units_of(review.doc(), &patches)
-                .into_iter()
-                .collect::<Vec<_>>(),
-            ["summary"]
-        );
     }
 
     phase a_receiver_reads_kinds_edits_and_footprints_from_the_surface;

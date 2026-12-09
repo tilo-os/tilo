@@ -59,6 +59,9 @@ impl ReceiptSurface for Mailbox {
     fn outboxes(&self) -> Vec<UnitPath> {
         vec![outbox()]
     }
+    fn units(&self) -> Vec<Vec<String>> {
+        vec![vec!["outbox".to_owned()]]
+    }
 }
 
 impl SurfaceSource for Mailbox {

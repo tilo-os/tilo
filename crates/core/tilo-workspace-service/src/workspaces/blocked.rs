@@ -593,12 +593,11 @@ mod tests {
         );
     }
 
-    /// A revocation the person's root signed counts for good once this host took it in: a raw
-    /// write that takes it out of the devices record later revokes nothing back, at any gate or
-    /// reader, and not after the host restarts either, though nothing writes it back into the
-    /// record.
+    /// A revocation the person's root signed counts for good once this host took it in, though
+    /// the devices record never held it: at every gate and reader, and after the host restarts
+    /// too, while nothing writes it into the record.
     #[tokio::test]
-    async fn a_revocation_outlasts_a_raw_write_that_takes_it_out_of_the_record() {
+    async fn a_revocation_the_record_never_held_counts_across_a_restart() {
         use crate::workspaces::fixtures::{device_cert, hosting_device, test_host};
         let dir = tempfile::tempdir().unwrap();
         let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
@@ -635,24 +634,8 @@ mod tests {
         person_workspace::devices::keep(workspaces, &laptop)
             .await
             .expect("the laptop is kept");
-        workspaces
-            .announce_revocations(vec![entry.clone()])
-            .await
-            .expect("the person's root takes it back");
-        workspaces.refresh_blocked().await;
+        crate::workspaces::fixtures::revoked_past_the_record(workspaces, &own, &entry).await;
         let followed = workspaces.follow_record(&own, DEVICES);
-
-        // A raw write takes the revocation out of the record.
-        let kind = <Devices as tilo_resource::Resource>::KIND;
-        workspaces
-            .author_record_kept(
-                &own,
-                (DEVICES.0, kind, DEVICES.1),
-                crate::workspaces::fixtures::strip_revocations,
-            )
-            .await
-            .expect("the raw write is kept");
-        workspaces.refresh_blocked().await;
         let raw = workspaces
             .resource_document(&own, DEVICES.0, DEVICES.1)
             .await
@@ -665,10 +648,10 @@ mod tests {
                 .unwrap()
                 .revocations(&person)
                 .is_empty(),
-            "nothing writes the revocation back into the record"
+            "nothing writes the revocation into the record"
         );
         let mut changes = followed.changes();
-        tilo_test_env::within("the follower reads the record the raw write left", async {
+        tilo_test_env::within("the follower reads the record", async {
             while changes.borrow_and_update().as_deref() != Some(&raw[..]) {
                 changes.changed().await.expect("the follower runs");
             }
@@ -693,21 +676,6 @@ mod tests {
         refuses_everywhere(workspaces, (&laptop, &service), &followed).await;
         drop(followed);
         reopened.shutdown().await;
-    }
-
-    /// Read `own`'s devices record raw, write it again with every revocation taken out, and
-    /// read what this host refuses again.
-    async fn delete_revocations_raw(workspaces: &Workspaces, own: &str) {
-        let kind = <Devices as tilo_resource::Resource>::KIND;
-        workspaces
-            .author_record_kept(
-                own,
-                (DEVICES.0, kind, DEVICES.1),
-                crate::workspaces::fixtures::strip_revocations,
-            )
-            .await
-            .expect("the raw write is kept");
-        workspaces.refresh_blocked().await;
     }
 
     /// How this host stands on `device`: when it was cut off, and the reason reported last with
@@ -742,10 +710,10 @@ mod tests {
     }
 
     /// A device the person retired and later reported stolen is stolen from the report on and
-    /// cut off from its retirement, though a raw write took the retirement out of the record and
-    /// the host restarted in between, and the report stands though a raw write takes it out too.
+    /// cut off from its retirement, though the devices record never held the retirement and the
+    /// host restarted in between, and the report stands across further restarts.
     #[tokio::test]
-    async fn a_stolen_report_raises_a_retirement_across_raw_deletes_and_restarts() {
+    async fn a_stolen_report_raises_a_retirement_the_record_never_held_across_restarts() {
         use crate::workspaces::fixtures::{device_cert, hosting_device, test_host};
         let dir = tempfile::tempdir().unwrap();
         let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
@@ -776,13 +744,9 @@ mod tests {
         person_workspace::devices::keep(server.workspaces(), &laptop)
             .await
             .expect("the laptop is kept");
-        server
-            .workspaces()
-            .announce_revocations(vec![revoked(RevocationReason::Retired, 1)])
-            .await
-            .expect("the person retires the laptop");
-        server.workspaces().refresh_blocked().await;
-        delete_revocations_raw(server.workspaces(), &own).await;
+        let retired = revoked(RevocationReason::Retired, 1);
+        crate::workspaces::fixtures::revoked_past_the_record(server.workspaces(), &own, &retired)
+            .await;
         server.shutdown().await;
 
         let server = test_host(dir.path(), &key, &owner).await;
@@ -822,9 +786,7 @@ mod tests {
         workspaces.refresh_blocked().await;
         assert_eq!(standing_on(workspaces, &laptop).await, stolen);
 
-        // The report itself is taken out of the record raw, and the host restarts again.
-        delete_revocations_raw(workspaces, &own).await;
-        assert_eq!(standing_on(workspaces, &laptop).await, stolen);
+        // The host restarts again.
         server.shutdown().await;
         let server = test_host(dir.path(), &key, &owner).await;
         server.workspaces().refresh_blocked().await;

@@ -50,11 +50,38 @@ pub fn write_revert_patches_where(
     keep: &dyn Fn(&automerge::Patch) -> bool,
 ) -> usize {
     let patches = doc.diff(from_heads, to_heads);
+    // A patch that recreates a replaced object writes a fresh empty one, so its child patches
+    // must populate it rather than being skipped as already held on the old unreachable object.
+    let mut recreated = std::collections::HashSet::new();
     let patches: Vec<(automerge::Patch, bool)> =
         built_on::hold_back_built_on(doc, patches, from_heads)
             .into_iter()
             .map(|(patch, write)| {
-                let write = write && keep(&patch) && !already_holds(doc, &patch);
+                let write = write
+                    && keep(&patch)
+                    && (recreated.contains(&patch.obj) || !already_holds(doc, &patch));
+                if write {
+                    match &patch.action {
+                        PatchAction::PutMap {
+                            value: (Value::Object(_), id),
+                            ..
+                        }
+                        | PatchAction::PutSeq {
+                            value: (Value::Object(_), id),
+                            ..
+                        } => {
+                            recreated.insert(id.clone());
+                        }
+                        PatchAction::Insert { values, .. } => {
+                            for (val, id, _) in values {
+                                if matches!(val, Value::Object(_)) {
+                                    recreated.insert(id.clone());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 (patch, write)
             })
             .collect();

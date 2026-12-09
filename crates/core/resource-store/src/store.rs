@@ -3795,12 +3795,22 @@ impl Store {
             self.live_revision = self.live_revision.wrapping_add(1);
         }
         // A kind is one app's, so a verb's write-sets merge kind by kind: one app's verb of a
-        // name writes that app's kinds, another's of the same name its own.
+        // name writes that app's kinds, another's of the same name its own. The units a kind's
+        // records are made of, and queue in, are its surface's, and a kind is one app's too.
+        Arc::make_mut(&mut self.schema).queues.extend(schema.queues);
+        Arc::make_mut(&mut self.schema).units.extend(schema.units);
+        Arc::make_mut(&mut self.schema).stored.extend(schema.stored);
         for verb in schema.verbs {
             let held = Arc::make_mut(&mut self.schema);
             match held.verbs.iter_mut().find(|known| known.name == verb.name) {
                 Some(known) => {
                     known.writes.extend(verb.writes);
+                    for (kind, units) in verb.units {
+                        // A newer declaration of the verb replaces what it may write of a kind,
+                        // as its patterns and types replace the kind's: a unit the earlier
+                        // version declared and this one does not is not its to write now.
+                        known.units.insert(kind, units);
+                    }
                     known.outside.extend(verb.outside);
                     known.notice |= verb.notice;
                     for (app, declared) in verb.declared {
@@ -4001,6 +4011,43 @@ impl Store {
         )
     }
 
+    /// What a record's content change writes, mapped to the record's storage units: a verb may
+    /// write the record unit and the units its surface declares, and no other. The mapping is
+    /// the kind's own patterns, never the index a change brings. `None` for a document that
+    /// holds no record's content.
+    fn written_units(
+        doc_id: &str,
+        doc: &Automerge,
+        change: &AmChange,
+        units: &[Vec<String>],
+    ) -> Result<Option<collab_types::units::Written>, Refusal> {
+        if collab_types::touch::content_resource(doc_id).is_none() {
+            return Ok(None);
+        }
+        let before = automerge::AutoCommit::from(Automerge::clone(doc));
+        collab_types::units::written(before, change, units)
+            .map(Some)
+            .map_err(|_| Refusal::Unplaced)
+    }
+
+    /// The storage patterns a record's kind declares, as the schemas this store knows list
+    /// them: what a change's writes are mapped to, never the index the change itself brings. The
+    /// union of every schema that names the kind, so a cached one is never the only voice.
+    fn declared_units(&self, doc_id: &str, schema: Option<&Schema>) -> Vec<Vec<String>> {
+        let Some(kind) = content_resource(doc_id).map(|(kind, _)| kind) else {
+            return Vec::new();
+        };
+        let mut units: Vec<Vec<String>> = Vec::new();
+        for declared in std::iter::once(&*self.schema).chain(schema) {
+            for unit in declared.units.get(kind).into_iter().flatten() {
+                if !units.contains(unit) {
+                    units.push(unit.clone());
+                }
+            }
+        }
+        units
+    }
+
     /// Whether `received` may take effect in `doc_id` as it stands.
     fn judge(
         &mut self,
@@ -4012,11 +4059,13 @@ impl Store {
     ) -> Result<(), Refusal> {
         let undeclared =
             self.schema.types.is_empty() && schema.is_none_or(|schema| schema.types.is_empty());
+        let units = self.declared_units(doc_id, schema);
         let doc = self.doc(doc_id).map_err(|_| Refusal::Unplaced)?;
         let (touched, writes) =
             collab_types::touch::touched(doc, doc_id, &received.change).ok_or(Refusal::Unplaced)?;
         let queued_by = apps_of_queued_effects(doc, &touched);
         judge_tree(doc_id, &received.change, &touched)?;
+        let written = Self::written_units(doc_id, &*doc, &received.change, &units)?;
         // A document's reader set is the one it was placed by, whoever writes it.
         if touched
             .readers
@@ -4025,18 +4074,7 @@ impl Store {
         {
             return Err(Refusal::Unplaced);
         }
-        // A record whose id is bound to a sealed kind is kept as no other: the kind a write names
-        // for it never takes it out from under its own keys (`collab_types::sealed_kind`).
-        if let Some((id, bound)) = touched.resources.iter().find_map(|(id, touch)| {
-            let bound = collab_types::bound_kind(id)?;
-            (touch.kind.as_deref().is_some_and(|kind| kind != bound)
-                && collab_types::is_sealed_kind(bound))
-            .then_some((id, bound))
-        }) {
-            return Err(Refusal::Underived(format!(
-                "`{id}` is a record of the sealed `{bound}` and is kept as no other kind"
-            )));
-        }
+        judge_sealed_kind(&touched)?;
         // A store that declares no type has nothing to judge a change by: it admits none, so a
         // writer whose surface was never named here is refused rather than taken on trust.
         if undeclared {
@@ -4103,6 +4141,7 @@ impl Store {
                     schema,
                     &touched,
                     &writes,
+                    written.as_ref(),
                     stamp.as_ref(),
                     received.change.len(),
                     &queued_by,
@@ -4848,6 +4887,22 @@ fn invoker_of_invocation(doc: &Automerge, invocation: &str) -> Option<tilo_actio
         let stamp = Stamp::of(change).filter(|stamp| stamp.invocation == invocation)?;
         collab_types::claim::stamp_invoker(&stamp).ok()
     })
+}
+
+/// A record whose id is bound to a sealed kind is kept as no other: the kind a write names
+/// for it never takes it out from under its own keys (`collab_types::sealed_kind`).
+fn judge_sealed_kind(touched: &collab_types::touch::Touched) -> Result<(), Refusal> {
+    if let Some((id, bound)) = touched.resources.iter().find_map(|(id, touch)| {
+        let bound = collab_types::bound_kind(id)?;
+        (touch.kind.as_deref().is_some_and(|kind| kind != bound)
+            && collab_types::is_sealed_kind(bound))
+        .then_some((id, bound))
+    }) {
+        return Err(Refusal::Underived(format!(
+            "`{id}` is a record of the sealed `{bound}` and is kept as no other kind"
+        )));
+    }
+    Ok(())
 }
 
 /// Refuses what the files tree's kind writes beyond its protocol: a chunk holds the values its

@@ -170,9 +170,15 @@ fn edited(
         |mutation: &DocumentMutation| automerge::Automerge::parse_changes(mutation.data()).unwrap();
     let issues = before.get(automerge::ROOT, "issues").unwrap().unwrap().1;
     let mut scratch = before.fork();
+    // The issues' unit, as the surface the write names declares it.
+    let declared = [vec!["issues".to_owned(), "*".to_owned()]];
     let units = changes(&write(&mut scratch, (&issues, issue)))
         .iter()
-        .map(|change| collab_types::units::written_units(&before, change).unwrap())
+        .map(|change| {
+            collab_types::units::written(before.clone(), change, &declared)
+                .unwrap()
+                .units
+        })
         .collect::<Vec<_>>();
     let mutation = write(document, (under, key));
     let claims = changes(&mutation)

@@ -32,6 +32,9 @@ use crate::receipt::{ReceiptSurface, SurfaceSource, WrittenDocument};
 /// The item step for any item in a footprint.
 pub const ANY_ITEM: &str = "*";
 
+/// The key a collection stores each item's value under, inside its entry.
+const ITEM_VALUE: &str = "v";
+
 /// The bytes a surface is kept and addressed by: `value` as JSON, every
 /// object's keys in order, so the same surface has one address however it was
 /// written.
@@ -248,9 +251,57 @@ fn param_type(ty: &FieldType, schema: &serde_json::Value, types: &[NamedType]) -
     }
 }
 
+pub use tilo_actions::surface::{field_editable, field_editable_at, record_unit_editable};
+
 /// One resource kind of a surface file, as receipt decides against it.
 #[derive(Clone, Debug)]
 pub struct KindSurface(pub Arc<Surface>);
+
+/// The storage patterns of a surface's unit fields: the keys a write falls under from the
+/// record's root, `*` for any item, spelled as `tilo_resource::footprint` indexes them. A unit
+/// inside a collection item sits at `<item>/v/<field>`, the value a collection stores each item
+/// under, so the two derivations of one kind's patterns agree.
+#[must_use]
+pub fn unit_patterns(fields: &[tilo_actions::surface::FieldSurface]) -> Vec<Vec<String>> {
+    fields
+        .iter()
+        .filter(|field| field.unit)
+        .map(|field| {
+            let keys: Vec<&str> = field.path.split('.').collect();
+            let mut pattern = Vec::with_capacity(keys.len());
+            for (at, key) in keys.iter().enumerate() {
+                pattern.push((*key).to_owned());
+                if *key != ANY_ITEM {
+                    continue;
+                }
+                // An item of a collection is stored under its value key; an item of a keyed
+                // map is the entry itself.
+                let owner = keys.get(..at).unwrap_or_default().join(".");
+                if fields
+                    .iter()
+                    .any(|ancestor| ancestor.path == owner && ancestor.stored == "collection")
+                {
+                    pattern.push(ITEM_VALUE.to_owned());
+                }
+            }
+            if matches!(field.stored.as_str(), "collection" | "keyed") {
+                pattern.push(ANY_ITEM.to_owned());
+            }
+            pattern
+        })
+        .collect()
+}
+
+/// The storage units of a surface's outbox fields: what a write of them queues leaves the
+/// record, and a verb that queues may write them.
+#[must_use]
+pub fn queue_units(fields: &[tilo_actions::surface::FieldSurface]) -> Vec<UnitPath> {
+    fields
+        .iter()
+        .filter(|field| field.unit && field.ty.is_outbox())
+        .map(unit_of)
+        .collect()
+}
 
 /// The unit a unit field is, items as [`ANY_ITEM`].
 fn unit_of(field: &tilo_actions::surface::FieldSurface) -> UnitPath {
@@ -300,11 +351,23 @@ impl ReceiptSurface for KindSurface {
 
     fn editable(&self, path: &[PathStep]) -> bool {
         if path.is_empty() {
-            return self.0.fields.iter().any(|field| !field.readonly);
+            // The record unit offers a whole-record edit only where every field it holds offers
+            // an edit: a receiver that read the change judges the fields it wrote instead, and
+            // one that could not refuses the edit whenever a read-only field sits anywhere in
+            // it. A field kept as its own unit is not in the record unit, and the fields inside
+            // such a unit are its own.
+            record_unit_editable(&self.0.fields)
+        } else {
+            // An edit inside a field (an outbox entry settled, a map's key) edits the field it
+            // reaches, as the app offers it.
+            self.0.editable(path)
         }
-        // An edit inside a field (an outbox entry settled, a map's key)
-        // edits the field it reaches, as the app offers it.
-        self.0.editable(path)
+    }
+
+    fn names_field(&self, path: &[PathStep]) -> bool {
+        // A write of a root key the surface names no field for is judged by nothing it declares,
+        // as at the store: only the fields it lists are its type's to guard.
+        tilo_actions::surface::field_at(&self.0.fields, path).is_some()
     }
 
     fn footprint(&self, action: &ClaimedAction) -> Vec<UnitPath> {
@@ -314,10 +377,29 @@ impl ReceiptSurface for KindSurface {
             }
             ClaimedAction::Edit { path, .. } if path.is_empty() => self.every_unit(),
             ClaimedAction::Edit { path, .. } => vec![self.0.edit_unit(path)],
-            ClaimedAction::Group(members) => members
-                .iter()
-                .flat_map(|member| self.footprint(member))
-                .collect(),
+            ClaimedAction::Group(members) => {
+                // A store's change names the verb it was written under, and its whole-record
+                // edit bounds itself by the units that verb declares: the verb's own member
+                // says them. A window's edit of a whole record may write any unit.
+                let store_verb = action.store_verb();
+                let declared = members
+                    .iter()
+                    .find(|member| matches!(member, ClaimedAction::Verb { .. }))
+                    .filter(|_| store_verb.is_some())
+                    .map(|verb| self.footprint(verb))
+                    .unwrap_or_default();
+                members
+                    .iter()
+                    .flat_map(|member| match member {
+                        ClaimedAction::Edit { path, .. }
+                            if path.is_empty() && store_verb.is_some() =>
+                        {
+                            declared.clone()
+                        }
+                        _ => self.footprint(member),
+                    })
+                    .collect()
+            }
             // Taking back or bringing back a step, a record's first content
             // and a migration may touch any unit; what decides them is the
             // grant on their action.
@@ -326,12 +408,11 @@ impl ReceiptSurface for KindSurface {
     }
 
     fn outboxes(&self) -> Vec<UnitPath> {
-        self.0
-            .fields
-            .iter()
-            .filter(|field| field.unit && field.ty.is_outbox())
-            .map(unit_of)
-            .collect()
+        queue_units(&self.0.fields)
+    }
+
+    fn units(&self) -> Vec<Vec<String>> {
+        unit_patterns(&self.0.fields)
     }
 }
 
@@ -484,6 +565,15 @@ pub fn covers(allowed: &[PathStep], unit: &[PathStep]) -> bool {
             })
 }
 
+/// The first of `written` that no unit of `allowed` covers: a write of a unit
+/// the action may not write, or `None` when every one lies within it.
+#[must_use]
+pub fn uncovered<'a>(allowed: &[UnitPath], written: &'a [UnitPath]) -> Option<&'a UnitPath> {
+    written
+        .iter()
+        .find(|unit| !allowed.iter().any(|allowed| covers(allowed, unit)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,10 +663,40 @@ writes = ["document", "comments.*"]
         )
     }
 
+    /// A surface's unit patterns are the ones a change's writes are mapped by: a unit inside a
+    /// collection item sits under the value key a collection stores each item under, one inside a
+    /// keyed map's item at the entry itself, and a unit collection's own items under `*`.
+    #[test]
+    fn unit_patterns_spell_the_units_a_change_is_mapped_by() {
+        let surface: Surface = serde_json::from_value(serde_json::json!({
+            "kind": "test.nested",
+            "label": "Nested",
+            "version": 1,
+            "fields": [
+                {"path": "a", "stored": "collection", "type": {"collection": {"named": "Item"}}},
+                {"path": "a.*.b", "stored": "value", "type": "text", "unit": true},
+                {"path": "k", "stored": "keyed", "type": {"map": {"named": "Item"}}},
+                {"path": "k.*.b", "stored": "value", "type": "text", "unit": true},
+                {"path": "rows", "stored": "collection", "type": "text", "unit": true},
+            ],
+            "types": [],
+            "verbs": [],
+        }))
+        .expect("a surface");
+        let pattern = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            unit_patterns(&surface.fields),
+            vec![
+                pattern(&["a", "*", "v", "b"]),
+                pattern(&["k", "*", "b"]),
+                pattern(&["rows", "*"]),
+            ]
+        );
+    }
+
     tilo_test_env::scenario! {
         /// An app's surface file: the committed ones parse, and one named by hash decides claims.
         fn a_surface_file_parses_and_decides_claims_by_hash;
-
         phase a_surface_named_by_hash_decides_claims;
         // A surface fetched by its hash decides kinds, editable fields and
         // footprints; other bytes under that hash are not it.

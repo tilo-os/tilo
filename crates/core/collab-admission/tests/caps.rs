@@ -45,6 +45,9 @@ impl ReceiptSurface for Notes {
     fn footprint(&self, _: &ClaimedAction) -> Vec<UnitPath> {
         vec![Vec::new()]
     }
+    fn units(&self) -> Vec<Vec<String>> {
+        Vec::new()
+    }
 }
 
 impl SurfaceSource for Notes {

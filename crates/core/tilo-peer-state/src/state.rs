@@ -571,37 +571,6 @@ struct AppSurfaces(Option<std::sync::Arc<SurfaceOf>>);
 
 type SurfaceOf = dyn Fn(&str) -> Option<[u8; 32]> + Send + Sync;
 
-/// The record as this peer holds it, when it has units beside itself to
-/// tell `envelope`'s changes' writes apart by, or the changes bring it its
-/// first unit index (its app gained a unit after the record was made): the
-/// writes of those after it are told apart by that index. A record without
-/// units is not copied for every change it receives: an empty record stands
-/// in, by which each change writes the record itself, its only unit.
-fn held_units(
-    doc: &AutoCommit,
-    envelope: &SignedOp,
-    opened: Option<&[automerge::Change]>,
-) -> AutoCommit {
-    let brings_index = || {
-        if let Some(opened) = opened {
-            return collab_types::units::brings_index(opened);
-        }
-        envelope.encryption.is_none()
-            && tilo_failure::ignored!(
-                "change bytes that do not parse bring no index",
-                collab_types::DocumentMutation::decode(&envelope.payload)
-                    .ok()
-                    .and_then(|mutation| collab_admission::parse_changes(mutation.data()).ok())
-            )
-            .is_some_and(|changes| collab_types::units::brings_index(&changes))
-    };
-    if collab_types::units::has_units(doc) || brings_index() {
-        doc.clone()
-    } else {
-        AutoCommit::new()
-    }
-}
-
 /// The surface a record document's identity names (`tilo:record.surface`).
 fn document_surface(doc: &impl automerge::ReadDoc) -> Option<[u8; 32]> {
     let (_, meta) = doc.get(automerge::ROOT, "tilo:record").ok()??;

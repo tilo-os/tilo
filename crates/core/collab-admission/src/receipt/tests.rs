@@ -56,6 +56,9 @@ impl ReceiptSurface for Page {
             _ => vec![Vec::new()],
         }
     }
+    fn units(&self) -> Vec<Vec<String>> {
+        vec![vec!["comments".to_owned(), "*".to_owned()]]
+    }
 }
 
 fn comment(id: &str) -> UnitPath {
@@ -229,6 +232,7 @@ tilo_test_env::scenario! {
         );
         let written = |_: &[u8; 32]| collab_types::units::Written {
             units: vec![comment("c1")],
+            fields: Vec::new(),
             added: Vec::new(),
         };
         assert_eq!(
@@ -459,6 +463,9 @@ impl ReceiptSurface for Calendar {
     fn outboxes(&self) -> Vec<UnitPath> {
         vec![uploads()]
     }
+    fn units(&self) -> Vec<Vec<String>> {
+        vec![vec!["uploads".to_owned()]]
+    }
 }
 
 /// Whether Ada, who may make undoable changes but not reach outside the
@@ -473,6 +480,7 @@ fn calendar(claims: &[ChangeClaim], read: bool) -> Result<Receipt, ReceiptRefusa
             .cloned()
             .collect(),
         units: units.to_vec(),
+        fields: Vec::new(),
     };
     calendar_read(claims, read.then_some(&wrote))
 }
@@ -554,6 +562,7 @@ tilo_test_env::scenario! {
         );
         let made = |units: &[UnitPath]| collab_types::units::Written {
             units: units.to_vec(),
+            fields: Vec::new(),
             added: Vec::new(),
         };
         assert_eq!(
@@ -563,6 +572,7 @@ tilo_test_env::scenario! {
         );
         let queued = |_: &[UnitPath]| collab_types::units::Written {
             units: vec![Vec::new(), uploads()],
+            fields: Vec::new(),
             added: vec![uploads()],
         };
         assert!(
@@ -607,6 +617,9 @@ impl ReceiptSurface for ItemKind {
     }
     fn footprint(&self, _: &ClaimedAction) -> Vec<UnitPath> {
         vec![Vec::new()]
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        Vec::new()
     }
 }
 
@@ -661,6 +674,9 @@ impl ReceiptSurface for Messages {
     }
     fn footprint(&self, _: &ClaimedAction) -> Vec<UnitPath> {
         vec![Vec::new()]
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        Vec::new()
     }
 }
 
@@ -813,6 +829,11 @@ impl ReceiptSurface for TestKind {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        self.2
+            .map(|field| vec![vec![field.to_owned()]])
+            .unwrap_or_default()
     }
 }
 

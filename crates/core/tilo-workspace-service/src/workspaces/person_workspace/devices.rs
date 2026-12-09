@@ -133,7 +133,9 @@ pub struct Devices {
     pub moves: Collection<AccessoryMove>,
     /// Who drives each device's keyboard and pointer, or asked to, by the key of the device driven.
     pub inputs: Collection<InputHand>,
-    /// The notifications shown on each of the person's devices, by [`SharedNotice`] id.
+    /// The notifications shown on each of the person's devices, by [`SharedNotice`] id: changed
+    /// only by their verbs, so what a device answers is a key its notice offered.
+    #[model(readonly, unit)]
     pub notices: Collection<SharedNotice>,
     /// What app each device last had in front, by the key of the device that had it there.
     pub continuity: Collection<ContinuityOffer>,
@@ -2055,7 +2057,7 @@ impl Devices {
 
     /// Show `notice` on the person's other devices. Replaces what was kept under its id; what
     /// ran out by `notice.shown_ms` leaves the record.
-    #[action(housekeeping)]
+    #[action(housekeeping, writes = notices)]
     pub fn show_notice(&mut self, #[param(flatten)] notice: NoticeShown) -> Result<(), Refusal> {
         let NoticeShown {
             id,
@@ -2196,7 +2198,7 @@ impl Devices {
 
     /// Say the person answered the notification `id` on the device `device`: `chosen` the key of
     /// the action they chose, empty when they dismissed it. The first answer stands.
-    #[action]
+    #[action(writes = notices)]
     pub fn answer_notice(
         &mut self,
         id: String,
@@ -2218,7 +2220,7 @@ impl Devices {
     }
 
     /// Take the notification `id` off the person's devices.
-    #[action(housekeeping)]
+    #[action(housekeeping, writes = notices)]
     pub fn retire_notice(&mut self, id: String) -> Result<(), Refusal> {
         let id = Id::from_raw(id);
         self.notices.retain(|kept, _| *kept != id);

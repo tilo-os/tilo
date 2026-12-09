@@ -429,14 +429,11 @@ async fn a_record_its_app_answers_lists_and_answers_its_read_alone() {
 }
 
 /// The person's list of devices, as `tilo device ls` reads it through the record's read, shows a
-/// device revoked though a raw write took the revocation out of the record since: the read holds
-/// what this host saw revoked, and nothing writes it back into the record.
+/// device revoked though the record never held the revocation: the read holds what this host saw
+/// revoked.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_list_shows_a_device_revoked_after_a_raw_write_took_it_out_of_the_record() {
-    use crate::workspaces::person_workspace::{
-        self,
-        devices::{DEVICES, Devices},
-    };
+async fn a_list_shows_a_device_revoked_that_the_record_never_held() {
+    use crate::workspaces::person_workspace::{self, devices::DEVICES};
     use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
@@ -464,20 +461,7 @@ async fn a_list_shows_a_device_revoked_after_a_raw_write_took_it_out_of_the_reco
         signature: [0; 64],
     };
     sign_revocation_entry(&mut entry, &root).unwrap();
-    workspaces
-        .announce_revocations(vec![entry.clone()])
-        .await
-        .unwrap();
-    workspaces.refresh_blocked().await;
-    let kind = <Devices as tilo_resource::Resource>::KIND;
-    workspaces
-        .author_record_kept(
-            &own,
-            (DEVICES.0, kind, DEVICES.1),
-            crate::workspaces::fixtures::strip_revocations,
-        )
-        .await
-        .unwrap();
+    crate::workspaces::fixtures::revoked_past_the_record(workspaces, &own, &entry).await;
     let caller = Caller::authenticated(person, cert.device_public_key).in_workspace(own);
     let ReceiptStatus::Completed { output } =
         status(workspaces, &caller, read_of(DEVICES.0, "tilo.devices")).await

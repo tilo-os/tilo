@@ -452,6 +452,25 @@ impl ClaimedAction {
 /// record it wrote there, so a document of records is decided against that record's kind
 /// (`check_store_kinds`) and not held for naming none.
 fn named_by_context(action: ClaimedAction, context: Option<&ActionContext>) -> ClaimedAction {
+    // A restore writes what the version it restored held, and a step through history writes what
+    // the step it names wrote, which the change names nowhere else: each is judged as the step it
+    // is, not as a direct edit of the record whose fields it rewrote. A step that names no verb
+    // wrote none a holder could name, and the claim is judged as the write it says.
+    if let Some(tilo_actions::Did::History(step)) =
+        context.and_then(|context| context.what.as_ref())
+    {
+        match step.op {
+            tilo_actions::HistoryOp::Restore => {
+                return ClaimedAction::History(tilo_actions::HistoryOp::Restore);
+            }
+            tilo_actions::HistoryOp::Undo | tilo_actions::HistoryOp::Redo
+                if !step.verb.is_empty() =>
+            {
+                return ClaimedAction::History(step.op.clone());
+            }
+            _ => {}
+        }
+    }
     let Some(kind) = context
         .and_then(|context| context.resource.as_ref())
         .map(|resource| resource.kind.as_str())

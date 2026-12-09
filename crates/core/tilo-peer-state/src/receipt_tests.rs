@@ -58,13 +58,11 @@ impl ReceiptSurface for App {
                     PathStep::Item(item.clone()),
                 ],
             ],
-            ClaimedAction::Edit { path, .. }
-                if path.first() == Some(&PathStep::Field("notes".into())) =>
-            {
-                vec![vec![PathStep::Field("notes".into())]]
-            }
             _ => vec![Vec::new()],
         }
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        vec![vec!["comments".to_owned(), "*".to_owned()]]
     }
 }
 
@@ -101,6 +99,9 @@ impl ReceiptSurface for Mailbox {
     }
     fn outboxes(&self) -> Vec<UnitPath> {
         vec![vec![PathStep::Field("outbox".into())]]
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        vec![vec!["outbox".to_owned()]]
     }
 }
 
@@ -147,6 +148,12 @@ fn workspace_keeping(role: Role, units: &[&str]) -> (StatePeer, SigningKey, Devi
         }
     }
     body.put_object(ROOT, "comments", ObjType::Map).unwrap();
+    if units.contains(&"notices/*") {
+        // The person's shared notices: one shown on every device.
+        let notices = body.put_object(ROOT, "notices", ObjType::Map).unwrap();
+        let notice = body.put_object(&notices, "n1", ObjType::Map).unwrap();
+        body.put(&notice, "title", "a notice").unwrap();
+    }
     if units.contains(&"outbox") {
         // A resource that queues work for a device: one entry waiting to be
         // carried out.
@@ -624,11 +631,11 @@ tilo_test_env::scenario! {
         assert!(refused.contains("do not name exactly"), "{refused}");
     }
 
-    phase changes_after_the_first_unit_index_are_read_by_it;
-    // A record that had no units until a change gave it its index (its app
-    // gained a unit after it was made) has what the changes after it wrote
-    // read by that index: an edit of the notes that follows writes the notes'
-    // unit, not the whole record its claim could not name.
+    phase an_index_a_change_brings_moves_no_judge;
+    // A record that had no units until a change gave it an index (its app
+    // gained a unit after it was made) is judged by the units its kind
+    // declares, never by that index: an edit of the notes is an edit of the
+    // record, its kind declaring no notes unit.
     {
         let (mut peer, key, guest) = workspace_keeping(Role::Editor, &[]);
         let mut doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
@@ -659,7 +666,8 @@ tilo_test_env::scenario! {
             guest.user_public_key,
         );
         let written = signed_write(&mut doc, &heads, &key);
-        receive(&mut peer, &guest, written).expect("the notes edit wrote the notes alone");
+        receive(&mut peer, &guest, written)
+            .expect("the notes edit is the record's, as the kind declares");
     }
 
     phase a_settled_outbox_entry_is_no_reach_outside;
@@ -1757,6 +1765,9 @@ impl ReceiptSurface for WithoutTitle {
     fn footprint(&self, action: &ClaimedAction) -> Vec<UnitPath> {
         App.footprint(action)
     }
+    fn units(&self) -> Vec<Vec<String>> {
+        App.units()
+    }
 }
 
 /// The test app's surfaces by version: the newer one has no title.
@@ -1941,4 +1952,739 @@ fn a_surface_the_workspace_has_not_run_sets_a_change_aside() {
     assert_eq!(peer.surface_gate(APP, Some(NEWEST)), SurfaceGate::SetAside);
     assert_eq!(peer.surface_gate(APP, Some(PINNED)), SurfaceGate::Decide);
     assert_eq!(peer.surface_gate(APP, None), SurfaceGate::Decide);
+}
+
+/// The guest's direct write of the whole record: what `write` does, naming no finer action.
+fn whole_write(
+    peer: &StatePeer,
+    (key, guest): (&SigningKey, &DeviceCert),
+    seq: u64,
+    write: impl FnOnce(&mut AutoCommit),
+) -> NeighbourMsg {
+    let mut doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    doc.set_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    let heads = doc.get_heads();
+    write(&mut doc);
+    let by = tilo_member_types::Acting::person(hex::encode(guest.user_public_key));
+    doc.commit_with(CommitOptions::default().with_message(ActionContext::whole_edit_by(&by, &doc)));
+    signed_write_at(&mut doc, &heads, key, seq)
+}
+
+/// The person's devices as the app publishes them: the surface a peer decides a notice write
+/// against, generated from the real model rather than written by the test.
+struct DevicesKind;
+
+impl SurfaceSource for DevicesKind {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        _: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        use tilo_workspace_service::workspaces::person_workspace::devices::Devices;
+        let surface = tilo_resource::surface::surface_of::<Devices>();
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            surface,
+        ))))
+    }
+}
+
+/// The guest's signed write of the whole record stamped as a resource store writes it, under
+/// `stamp`: what a device that signs its own change sends, its own store never judging it.
+fn stamped_write(
+    peer: &StatePeer,
+    key: &SigningKey,
+    stamp: &collab_types::Stamp,
+    seq: u64,
+    write: impl FnOnce(&mut AutoCommit),
+) -> NeighbourMsg {
+    let mut doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    doc.set_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    let heads = doc.get_heads();
+    write(&mut doc);
+    doc.commit_with(CommitOptions::default().with_message(stamp.message()));
+    signed_write_at(&mut doc, &heads, key, seq)
+}
+
+/// Writes a notice into the record's notices, as a write past their verbs would.
+fn write_a_notice(doc: &mut AutoCommit) {
+    let notices = doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
+    let notice = doc.put_object(&notices, "n1", ObjType::Map).unwrap();
+    doc.put(&notice, "title", "a notice no verb wrote").unwrap();
+}
+
+/// Deletes the whole notices container, taking every notice in it.
+fn delete_the_notices(doc: &mut AutoCommit) {
+    doc.delete(ROOT, "notices").unwrap();
+}
+/// Replaces the notices container with an empty one, taking every notice in it.
+fn empty_the_notices(doc: &mut AutoCommit) {
+    doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
+}
+
+/// Points the record's unit index at a unit the record no longer keeps, so the notices read as
+/// the record's own unit.
+fn retarget_the_units(doc: &mut AutoCommit) {
+    let Some((automerge::Value::Object(ObjType::List), index)) =
+        doc.get(ROOT, collab_types::units::UNIT_INDEX).unwrap()
+    else {
+        panic!("the record keeps its units")
+    };
+    doc.put(&index, 0usize, "elsewhere/*").unwrap();
+}
+
+/// Deletes the record's unit index, so the record reads as one with no units beside it.
+fn delete_the_units(doc: &mut AutoCommit) {
+    doc.delete(ROOT, collab_types::units::UNIT_INDEX).unwrap();
+}
+
+/// Takes every notice in the record's notices, after hiding them behind an index that keeps no
+/// unit for them.
+fn retarget_the_units_and_delete_the_notices(doc: &mut AutoCommit) {
+    retarget_the_units(doc);
+    delete_the_notices(doc);
+}
+
+/// Takes every notice in the record's notices, after dropping the index that names them.
+fn delete_the_units_and_the_notices(doc: &mut AutoCommit) {
+    delete_the_units(doc);
+    delete_the_notices(doc);
+}
+
+/// The titles of the notices the record holds.
+fn notice_titles(peer: &StatePeer) -> Vec<String> {
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    let Some((automerge::Value::Object(ObjType::Map), notices)) = doc.get(ROOT, "notices").unwrap()
+    else {
+        return Vec::new();
+    };
+    doc.keys(&notices)
+        .filter_map(|key| match doc.get(&notices, key.as_str()).ok()?? {
+            (automerge::Value::Object(ObjType::Map), notice) => doc
+                .get(&notice, "title")
+                .ok()
+                .flatten()
+                .and_then(|(value, _)| match value {
+                    automerge::Value::Scalar(scalar) => scalar.as_str().map(str::to_owned),
+                    automerge::Value::Object(_) => None,
+                }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The direct-edit verb's stamp, made for the person whose device `key` is.
+fn type_stamp(peer: &StatePeer, key: &SigningKey, invocation: &str) -> collab_types::Stamp {
+    let person = tilo_member_types::MemberId::person(hex::encode(person_of(peer, key)));
+    collab_types::Stamp {
+        verb: collab_types::Stamp::TYPE_VERB.to_owned(),
+        invoker: collab_types::Stamp::by(&tilo_member_types::Actor::Member(person)),
+        invocation: invocation.to_owned(),
+        ..collab_types::Stamp::default()
+    }
+}
+
+/// A workspace holding the person's devices record, whose unit index maps a write inside a
+/// notice to the notices unit: where a holder reads what a change wrote.
+fn devices_workspace() -> (StatePeer, SigningKey, DeviceCert) {
+    workspace_keeping(Role::Editor, &["notices/*"])
+}
+
+/// A surface published for a test, from the fields it declares: what a peer decides against
+/// without an app's package.
+struct Published(serde_json::Value);
+
+impl SurfaceSource for Published {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        _: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        let surface =
+            serde_json::json!({ "kind": KIND, "label": "Test", "version": 1, "fields": self.0 });
+        let surface = serde_json::from_value(surface).expect("a surface");
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            surface,
+        ))))
+    }
+}
+
+/// A kind as `fields` publish it, `newer` under [`NEWER`]: two versions of one record.
+struct ProbeFields {
+    older: serde_json::Value,
+    newer: serde_json::Value,
+    verbs: serde_json::Value,
+}
+
+impl SurfaceSource for ProbeFields {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        named: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        let fields = if named == Some(&NEWER) {
+            &self.newer
+        } else {
+            &self.older
+        };
+        let surface = serde_json::json!({
+            "kind": KIND,
+            "label": "Test",
+            "version": 1,
+            "fields": fields,
+            "verbs": [self.verbs],
+        });
+        let surface = serde_json::from_value(surface).expect("a surface");
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            surface,
+        ))))
+    }
+}
+
+/// A whole-record edit writes only the fields of the record unit that offer edits: a read-only
+/// field there is refused, an editable one admitted, and a write into a read-only unit
+/// collection refused though the record unit offers edits beside it.
+#[test]
+fn a_whole_record_edit_writes_only_units_that_offer_edits() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let editable = serde_json::json!({ "path": "value", "type": "text" });
+    peer.set_surfaces(Surfaces::from_source(Arc::new(Published(
+        serde_json::json!([
+            editable,
+            { "path": "status", "type": "text", "readonly": true },
+        ]),
+    ))));
+    let write = whole_write(&peer, (&key, &guest), 1, |doc| {
+        doc.put(ROOT, "status", "forged").unwrap();
+    });
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+
+    let write = whole_write(&peer, (&key, &guest), 2, |doc| {
+        doc.put(ROOT, "value", "whole").unwrap();
+    });
+    receive(&mut peer, &guest, write).expect("the field it wrote offers edits");
+    assert_eq!(value(&peer), "\"whole\"");
+
+    peer.set_surfaces(Surfaces::from_source(Arc::new(Published(
+        serde_json::json!([
+            editable,
+            {
+                "path": "comments", "stored": "collection", "type": "text",
+                "readonly": true, "unit": true,
+            },
+        ]),
+    ))));
+    let write = whole_write(&peer, (&key, &guest), 3, |doc| {
+        let comments = doc.get(ROOT, "comments").unwrap().unwrap().1;
+        doc.put(&comments, "c1", "a comment no verb wrote").unwrap();
+    });
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+}
+
+/// An earlier version's store-stamped whole-record write of a field the running version keeps
+/// as a read-only unit is set aside: the change is decided again under both versions, whose
+/// units are the union of what each declares, so the write is told apart as the running
+/// version's unit.
+#[test]
+fn an_earlier_versions_write_of_a_now_read_only_unit_is_set_aside() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let typed = serde_json::json!({"id": "type", "kind": "undoable", "writes": ["record"]});
+    peer.set_surfaces(Surfaces::from_source(Arc::new(ProbeFields {
+        older: serde_json::json!([
+            { "path": "value", "type": "text" },
+            { "path": "status", "type": "text" },
+        ]),
+        newer: serde_json::json!([
+            { "path": "value", "type": "text" },
+            { "path": "status", "type": "text", "readonly": true, "unit": true },
+        ]),
+        verbs: typed,
+    })));
+    run_version(&mut peer, Some(release_of(PINNED, "1.0.0")));
+    run_version(&mut peer, Some(release_of(NEWER, "2.0.0")));
+    let stamp = type_stamp(&peer, &key, "typed-status");
+    let write = stamped_write(&peer, &key, &stamp, 1, |doc| {
+        doc.put(ROOT, "status", "forged").unwrap();
+    });
+    let _settled = peer.receive_from(
+        TransportOrigin::ServerDelta(guest.device_public_key),
+        write,
+        at(),
+    );
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    assert!(
+        doc.get(ROOT, "status").unwrap().is_none(),
+        "the running version's read-only unit was written"
+    );
+}
+
+/// The artwork as the app publishes it: the surface a peer decides a typed edit against,
+/// generated from the real model. Some of its fields inside the record unit are read-only, so
+/// its direct-edit verb still names the record unit.
+struct ArtworkKind;
+
+impl SurfaceSource for ArtworkKind {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        _: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        let surface = tilo_resource::surface::surface_of::<tilo_canvas_engine::model::Artwork>();
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            surface,
+        ))))
+    }
+}
+
+/// A device stamps a whole-record edit of a notice as the direct-edit verb: the receiving peer
+/// refuses it under the real surface the person's devices publish, whose notices only their
+/// verbs change, and the record keeps what it held.
+#[test]
+fn a_stamped_write_of_a_notice_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "typed-notice");
+    let write = stamped_write(&peer, &key, &stamp, 1, write_a_notice);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(
+        refused.contains("may not write the unit notices."),
+        "{refused}"
+    );
+    assert_eq!(value(&peer), "\"seed\"", "never applied");
+}
+
+/// A peer receiving a whole-record edit of a notice under the real surface the person's
+/// devices publish refuses it: the notices unit offers no edits, and the record keeps what it
+/// held.
+#[test]
+fn a_whole_record_edit_of_a_notice_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, write_a_notice);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    assert_eq!(value(&peer), "\"seed\"", "never applied");
+}
+/// A sealed store-stamped write of a notice, which a peer cannot open and decides by its claim,
+/// is refused when its claim names the notices unit: the direct-edit verb declares the record
+/// unit alone, since the notices are no unit it writes.
+#[test]
+fn a_sealed_stamp_of_a_notice_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "sealed-notice");
+    let write = stamped_write(&peer, &key, &stamp, 1, write_a_notice);
+    let notices: UnitPath = vec![
+        PathStep::Field("notices".into()),
+        PathStep::Item("n1".into()),
+    ];
+    let write = sealed(write, &key, &[Vec::new(), notices]);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(
+        refused.contains("notices") || refused.contains("field edit at (document)"),
+        "{refused}"
+    );
+    assert_eq!(value(&peer), "\"seed\"", "never applied");
+}
+
+/// A device stamps a delete of the whole notices container as the direct-edit verb: since the
+/// delete takes every notice in it, it writes the notices unit, which that verb does not write.
+/// The peer refuses it and the record keeps its notices.
+#[test]
+fn a_stamped_delete_of_the_notices_container_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "typed-wipe");
+    let write = stamped_write(&peer, &key, &stamp, 1, delete_the_notices);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(
+        refused.contains("may not write the unit notices.*"),
+        "{refused}"
+    );
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// The same as [`a_stamped_delete_of_the_notices_container_from_a_peer_is_refused`] for the
+/// other way of taking every notice: replacing the container with an empty one.
+#[test]
+fn a_stamped_replacement_of_the_notices_container_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "typed-empty");
+    let write = stamped_write(&peer, &key, &stamp, 1, empty_the_notices);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(
+        refused.contains("may not write the unit notices.*"),
+        "{refused}"
+    );
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// A stamped write that hides the notices by pointing the unit index at a unit the record has
+/// not, then takes every notice: the index is read before the change, so the write counts as
+/// writing every unit the record kept, the notices among them, which the direct-edit verb does
+/// not write. The peer refuses it and the record keeps its notices.
+#[test]
+fn a_stamped_write_that_retargets_the_unit_index_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "typed-index");
+    let write = stamped_write(
+        &peer,
+        &key,
+        &stamp,
+        1,
+        retarget_the_units_and_delete_the_notices,
+    );
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("notices"), "{refused}");
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// The same as [`a_stamped_write_that_retargets_the_unit_index_from_a_peer_is_refused`] with the
+/// index dropped instead: a change that drops the index of a record that kept one writes every
+/// unit it kept, so the notices it takes are still judged.
+#[test]
+fn a_stamped_write_that_drops_the_unit_index_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "typed-drop");
+    let write = stamped_write(&peer, &key, &stamp, 1, delete_the_units_and_the_notices);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("notices"), "{refused}");
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// A window's whole-record edit that retargets the unit index and takes every notice is judged by
+/// the units the record kept, the notices among them, which no direct edit writes: the peer
+/// refuses it.
+#[test]
+fn a_whole_record_edit_that_retargets_the_unit_index_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let write = whole_write(
+        &peer,
+        (&key, &guest),
+        1,
+        retarget_the_units_and_delete_the_notices,
+    );
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// The same with the index dropped: a whole-record edit of a record that kept units writes every
+/// one of them, though it leaves no index to read them by.
+#[test]
+fn a_whole_record_edit_that_drops_the_unit_index_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, delete_the_units_and_the_notices);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stand");
+}
+
+/// A device stamps a rename of an artwork's title as the direct-edit verb: the receiving peer
+/// admits it under the real surface the canvas publishes, whose record unit offers edits though
+/// some fields inside it only their verbs change, and the record holds the new title.
+#[test]
+fn a_typed_rename_of_an_artwork_from_a_peer_is_admitted() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(ArtworkKind)));
+    let stamp = type_stamp(&peer, &key, "typed-rename");
+    let write = stamped_write(&peer, &key, &stamp, 1, rename_artwork);
+    receive(&mut peer, &guest, write).expect("a typed rename of the artwork is admitted");
+    rename_held(&peer);
+}
+
+/// A window's own commit of an artwork's rename, naming no finer action, is a direct edit of
+/// the whole record: the receiving peer admits it, since the record unit holds fields that offer
+/// edits though some fields inside it are read-only.
+#[test]
+fn a_whole_record_edit_of_an_artwork_from_a_peer_is_admitted() {
+    // A real artwork has no units, so it keeps no unit index: the record is read for what it
+    // wrote, not taken as unread for keeping none.
+    let (mut peer, key, guest) = workspace_keeping(Role::Editor, &[]);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(ArtworkKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, rename_artwork);
+    receive(&mut peer, &guest, write).expect("the artwork's record unit offers edits");
+    rename_held(&peer);
+}
+/// Writes a new title into the record, as a rename of an artwork would.
+fn rename_artwork(doc: &mut AutoCommit) {
+    doc.put(ROOT, "title", "Renamed").unwrap();
+}
+
+/// The record holds the renamed title.
+fn rename_held(peer: &StatePeer) {
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    assert_eq!(
+        doc.get(ROOT, "title").unwrap().unwrap().0.to_string(),
+        "\"Renamed\""
+    );
+}
+
+/// Brings a unit index naming a unit the record has not, and a notice, as a change on a record
+/// that kept none would.
+fn bring_a_forged_index_and_a_notice(doc: &mut AutoCommit) {
+    let index = doc
+        .put_object(ROOT, collab_types::units::UNIT_INDEX, ObjType::List)
+        .unwrap();
+    doc.insert(&index, 0, "elsewhere/*").unwrap();
+    write_a_notice(doc);
+}
+
+/// A record that kept no index is judged by the units its kind declares, not by the index a
+/// change brings: a stamped change that brings a forged index and writes a notice is refused,
+/// and the record keeps no notice.
+#[test]
+fn a_forged_index_on_a_record_that_kept_none_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = workspace_keeping(Role::Editor, &[]);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "forged-index");
+    let write = stamped_write(&peer, &key, &stamp, 1, bring_a_forged_index_and_a_notice);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("notices"), "{refused}");
+    assert!(notice_titles(&peer).is_empty(), "no notice was written");
+}
+
+/// The field a store-stamped direct edit writes in the record unit is judged as an unstamped
+/// one's is: a read-only field there changes only by its verbs, so a device that signs its own
+/// `type` change setting one is refused by its peers, and the record keeps what it held.
+#[test]
+fn a_store_stamped_type_write_of_a_read_only_field_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(Published(
+        serde_json::json!([
+            { "path": "value", "type": "text" },
+            { "path": "status", "type": "text", "readonly": true },
+        ]),
+    ))));
+    let stamp = type_stamp(&peer, &key, "typed-status");
+    let write = stamped_write(&peer, &key, &stamp, 1, |doc| {
+        doc.put(ROOT, "status", "forged").unwrap();
+    });
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+    assert_eq!(value(&peer), "\"seed\"", "never applied");
+}
+
+/// The same store-stamped `type` write, sealed: a peer that cannot read it cannot tell which
+/// field it wrote, so it refuses whenever the record unit holds a read-only field.
+#[test]
+fn a_sealed_store_stamped_type_write_of_a_read_only_field_from_a_peer_is_refused() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(Published(
+        serde_json::json!([
+            { "path": "value", "type": "text" },
+            { "path": "status", "type": "text", "readonly": true },
+        ]),
+    ))));
+    let stamp = type_stamp(&peer, &key, "typed-status-sealed");
+    let write = stamped_write(&peer, &key, &stamp, 1, |doc| {
+        doc.put(ROOT, "status", "forged").unwrap();
+    });
+    let write = sealed(write, &key, &[Vec::new()]);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+}
+
+/// A whole-record edit that rewires a layer's mask writes a read-only field nested inside an
+/// editable one: the field it reached is judged, not only the top-level key it wrote under.
+#[test]
+fn a_whole_record_edit_of_a_read_only_field_nested_in_the_record_unit_is_refused() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(ArtworkKind)));
+    let write = whole_write(&peer, (&key, &guest), 1, |doc| {
+        let layers = doc.put_object(ROOT, "layers", ObjType::Map).unwrap();
+        let layer = doc.put_object(&layers, "L1", ObjType::Map).unwrap();
+        let value = doc.put_object(&layer, "v", ObjType::Map).unwrap();
+        doc.put(&value, "mask_of", "L0").unwrap();
+    });
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("field edit at (document)"), "{refused}");
+}
+
+/// A restore writes what the version it restores held, which the change names nowhere: no peer
+/// can tell one from a change that rewrote a unit the version never held, so it takes the units
+/// the change writes.
+#[test]
+fn a_restore_from_a_peer_is_taken_for_the_units_it_writes() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let person = tilo_member_types::MemberId::person(hex::encode(person_of(&peer, &key)));
+    let mut context = ActionContext::for_resource(RECORD, KIND, "Test");
+    context.what = Some(Did::History(tilo_actions::entry::HistoryStep {
+        op: tilo_actions::HistoryOp::Restore,
+        steps: 0,
+        of: None,
+        undoes: None,
+        verb: String::new(),
+    }));
+    let stamp = collab_types::Stamp {
+        verb: collab_types::Stamp::RESTORE_VERB.to_owned(),
+        invoker: collab_types::Stamp::by(&tilo_member_types::Actor::Member(person)),
+        invocation: "restore".to_owned(),
+        context: Some(Box::new(context)),
+        ..collab_types::Stamp::default()
+    };
+    let write = stamped_write(&peer, &key, &stamp, 1, write_a_notice);
+    receive(&mut peer, &guest, write).expect("a restore writes what the version held");
+}
+
+/// A record made before a field became a unit keeps no index for it: a store-stamped direct
+/// edit of that unit is still judged by the units its kind declares, never by the index the
+/// record keeps, and the notice is not written.
+#[test]
+fn a_store_stamped_type_write_of_a_notice_on_a_record_without_an_index_is_refused() {
+    let (mut peer, key, guest) = workspace_keeping(Role::Editor, &[]);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "no-index-notice");
+    let write = stamped_write(&peer, &key, &stamp, 1, write_a_notice);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("notices"), "{refused}");
+    assert!(notice_titles(&peer).is_empty(), "no notice was written");
+}
+
+/// Dropping the index first does not take the notices with it: the second direct edit is judged
+/// by the kind's units too, though the record now keeps no index.
+#[test]
+fn a_store_stamped_write_that_drops_the_index_then_takes_the_notices_is_refused() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "drop-index");
+    let write = stamped_write(&peer, &key, &stamp, 1, delete_the_units);
+    receive(&mut peer, &guest, write).expect("the index is the record unit's to drop");
+    let stamp = type_stamp(&peer, &key, "take-notices");
+    let write = stamped_write(&peer, &key, &stamp, 2, delete_the_notices);
+    let refused = receive(&mut peer, &guest, write).unwrap_err();
+    assert!(refused.contains("notices"), "{refused}");
+    assert_eq!(notice_titles(&peer), ["a notice"], "the notices stayed");
+}
+
+/// A step through history that takes back a notice's write is taken for what it writes, as a
+/// restore is: a peer judges it as the step it names, which wrote the notice, and admits it.
+#[test]
+fn an_undo_of_a_notice_step_from_a_peer_is_admitted() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let person = tilo_member_types::MemberId::person(hex::encode(person_of(&peer, &key)));
+    let mut context = ActionContext::for_resource(RECORD, KIND, "Test");
+    context.what = Some(Did::History(tilo_actions::entry::HistoryStep {
+        op: tilo_actions::HistoryOp::Undo,
+        steps: 1,
+        of: None,
+        undoes: Some("answered".to_owned()),
+        verb: "answer-notice".to_owned(),
+    }));
+    let stamp = collab_types::Stamp {
+        verb: collab_types::Stamp::UNDO_VERB.to_owned(),
+        invoker: collab_types::Stamp::by(&tilo_member_types::Actor::Member(person)),
+        invocation: "undo".to_owned(),
+        context: Some(Box::new(context)),
+        ..collab_types::Stamp::default()
+    };
+    let write = stamped_write(&peer, &key, &stamp, 1, write_a_notice);
+    receive(&mut peer, &guest, write).expect("a step through history writes what its step wrote");
+    assert_eq!(notice_titles(&peer), ["a notice no verb wrote"]);
+}
+
+/// A device still on the version that kept the notices inside its record shows one under the
+/// action that version offers: a peer running the version that keeps them apart admits it,
+/// judging the change by the units its own surface declares where the older one folds them into
+/// the record.
+#[test]
+fn a_show_notice_from_an_older_surface_reaches_a_newer_peer() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    peer.set_surfaces(Surfaces::from_source(Arc::new(NoticesVersioned)));
+    run_version(&mut peer, Some(release_of(PINNED, "1.0.0")));
+    run_version(&mut peer, Some(release_of(NEWER, "2.0.0")));
+    let stamp = collab_types::Stamp {
+        verb: "show-notice".to_owned(),
+        ..type_stamp(&peer, &key, "shown")
+    };
+    let write = stamped_write(&peer, &key, &stamp, 1, write_a_notice);
+    receive(&mut peer, &guest, write).expect("the notices the older surface writes as its record");
+    assert_eq!(notice_titles(&peer), ["a notice no verb wrote"]);
+}
+
+/// The person's devices as an older version published them and the version that keeps their
+/// notices apart: the older one's `show-notice` writes the record, the newer one's the notices.
+struct NoticesVersioned;
+
+impl SurfaceSource for NoticesVersioned {
+    fn surface(
+        &self,
+        _: &WrittenDocument<'_>,
+        _: Option<&str>,
+        named: Option<&[u8; 32]>,
+    ) -> Option<Arc<dyn ReceiptSurface>> {
+        let (unit, writes) = if named == Some(&NEWER) {
+            (true, serde_json::json!(["notices.*"]))
+        } else {
+            (false, serde_json::json!(["record"]))
+        };
+        let surface = serde_json::json!({
+            "kind": KIND,
+            "label": "Test",
+            "version": 1,
+            "fields": [
+                { "path": "value", "type": "text" },
+                {
+                    "path": "notices", "stored": "keyed", "readonly": true, "unit": unit,
+                    "type": {"map": {"named": "Notice"}},
+                },
+            ],
+            "verbs": [
+                { "id": "type", "kind": "undoable", "writes": ["record"] },
+                { "id": "show-notice", "kind": "undoable", "writes": writes },
+            ],
+        });
+        let surface = serde_json::from_value(surface).expect("a surface");
+        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+            surface,
+        ))))
+    }
+}
+
+/// Writes a root key no field of the devices' surface names, as a direct edit of the record does.
+fn write_an_unlisted_key(doc: &mut AutoCommit) {
+    doc.put(ROOT, "zzz", "kept").unwrap();
+}
+
+/// Whether the record holds the root key no field of the surface names.
+fn unlisted_held(peer: &StatePeer) -> bool {
+    let doc = AutoCommit::load(&peer.document(APP, RECORD).unwrap()).unwrap();
+    doc.get(ROOT, "zzz")
+        .unwrap()
+        .is_some_and(|(value, _)| value.to_string() == "\"kept\"")
+}
+
+/// A direct edit writes a root key the devices' surface names no field for: the store admits it,
+/// and a peer that read the change admits it too, as on main. Only the fields a surface names are
+/// its type's to guard, so the key is the write's to make.
+#[test]
+fn a_direct_edit_of_a_root_key_the_surface_names_no_field_for_from_a_peer_is_admitted() {
+    let (mut peer, key, guest) = devices_workspace();
+    peer.set_surfaces(Surfaces::from_source(Arc::new(DevicesKind)));
+    let stamp = type_stamp(&peer, &key, "typed-root-key");
+    let write = stamped_write(&peer, &key, &stamp, 1, write_an_unlisted_key);
+    receive(&mut peer, &guest, write).expect("a root key the surface names no field for");
+    assert!(
+        unlisted_held(&peer),
+        "the key is admitted, as the store admits it"
+    );
+    let write = whole_write(&peer, (&key, &guest), 2, write_an_unlisted_key);
+    receive(&mut peer, &guest, write).expect("a whole-record edit of the key is admitted too");
+    assert!(unlisted_held(&peer), "the key was written again");
 }

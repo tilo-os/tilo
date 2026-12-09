@@ -470,6 +470,80 @@ pub fn map_field(path: &str, owner: &str, title: &str) -> FieldSurface {
     }
 }
 
+/// Whether `field` offers an edit: it is stored, and neither it nor a field above it read-only.
+/// The one field-level check a store's direct-edit verb and a peer make of a write inside the
+/// record unit, so neither judges a field the other refuses.
+#[must_use]
+pub fn field_editable(fields: &[FieldSurface], field: &FieldSurface) -> bool {
+    !fields.iter().any(|candidate| {
+        candidate.readonly
+            && (field.path == candidate.path
+                || field.path.starts_with(&format!("{}.", candidate.path)))
+    })
+}
+
+/// The value a collection or keyed map stores each item under, inside its entry.
+const ITEM_VALUE: &str = "v";
+
+/// The stored field the keys of `path` (from the record's root) reach: the deepest one, an item
+/// of a collection or keyed map read as the `*` its paths name and the value key it stores each
+/// item under left out. `None` for a path no stored field names.
+#[must_use]
+pub fn field_at<'a>(fields: &'a [FieldSurface], path: &[PathStep]) -> Option<&'a FieldSurface> {
+    let mut dotted = String::new();
+    let mut found = None;
+    let mut collection = false; // the field the last step reached holds items
+    let mut item = false; // the last step was one of those items
+    for step in path {
+        let (part, was_item) = match step {
+            PathStep::Field(key) if item && key == ITEM_VALUE => {
+                item = false;
+                continue;
+            }
+            PathStep::Item(_) | PathStep::Key(_) | PathStep::Cell(..) => ("*", true),
+            PathStep::Field(key) if collection => ("*", true),
+            PathStep::Field(key) => (key.as_str(), false),
+        };
+        if !dotted.is_empty() {
+            dotted.push('.');
+        }
+        dotted.push_str(part);
+        let reached = fields.iter().find(|field| field.path == dotted);
+        found = reached.or(found);
+        collection =
+            reached.is_some_and(|field| matches!(field.stored.as_str(), "collection" | "keyed"));
+        item = was_item;
+    }
+    found
+}
+
+/// Whether the stored `fields` offer an edit at `path`: [`Surface::editable`] read from them.
+/// Reactions are the exception: their only edits record who invoked them, so they forge nothing
+/// a read-only field protects.
+#[must_use]
+pub fn field_editable_at(fields: &[FieldSurface], path: &[PathStep]) -> bool {
+    field_at(fields, path)
+        .is_some_and(|field| field.ty.is_reactions() || field_editable(fields, field))
+}
+
+/// Whether the record unit offers a whole-record edit: it stores a field, and every field it
+/// stores outside a storage unit of its own offers an edit. A record unit holding a read-only
+/// field changes only by the verbs that write it.
+#[must_use]
+pub fn record_unit_editable(fields: &[FieldSurface]) -> bool {
+    let in_unit = |path: &str| {
+        let under = |unit: &FieldSurface| path.starts_with(&format!("{}.", unit.path));
+        fields
+            .iter()
+            .any(|unit| unit.unit && (path == unit.path || under(unit)))
+    };
+    let mut stored = fields
+        .iter()
+        .filter(|field| !in_unit(&field.path))
+        .peekable();
+    stored.peek().is_some() && stored.all(|field| field_editable(fields, field))
+}
+
 /// The verb `id`, `label`led, that a change of a record's content names.
 #[must_use]
 pub fn content_verb(id: &str, label: &str) -> VerbSurface {
@@ -569,44 +643,11 @@ impl Surface {
             .map(|verb| (verb.kind, verb.field.clone()))
     }
 
-    /// The stored field a path (from the record's root) reaches: the
-    /// deepest one its steps name, items and keys as `*`.
-    fn field_at(&self, path: &[PathStep]) -> Option<&FieldSurface> {
-        let mut dotted = String::new();
-        let mut found = None;
-        for step in path {
-            let part = match step {
-                PathStep::Field(key) => key.as_str(),
-                PathStep::Item(_) | PathStep::Key(_) | PathStep::Cell(..) => "*",
-            };
-            if !dotted.is_empty() {
-                dotted.push('.');
-            }
-            dotted.push_str(part);
-            if let Some(field) = self.fields.iter().find(|field| field.path == dotted) {
-                found = Some(field);
-            }
-        }
-        found
-    }
-
     /// Whether the field at `path` offers edits: stored, and neither it nor
-    /// a field above it read-only. Reactions are the exception: their only
-    /// edits record who invoked them, so they forge nothing a read-only
-    /// field protects, and the record refuses any other edit of them.
+    /// a field above it read-only.
     #[must_use]
     pub fn editable(&self, path: &[PathStep]) -> bool {
-        let Some(field) = self.field_at(path) else {
-            return false;
-        };
-        if field.ty.is_reactions() {
-            return true;
-        }
-        !self.fields.iter().any(|candidate| {
-            candidate.readonly
-                && (field.path == candidate.path
-                    || field.path.starts_with(&format!("{}.", candidate.path)))
-        })
+        field_editable_at(&self.fields, path)
     }
 
     /// The storage unit a field edit at `path` writes: the field's unit, an

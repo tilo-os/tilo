@@ -173,6 +173,15 @@ pub struct Schema {
     pub verbs: Vec<Verb>,
     /// Who reads a resource of each kind that says, by kind: the store places it by this alone.
     pub readers: BTreeMap<String, ReaderRule>,
+    /// The storage units each kind's records queue work outside in, by kind, as its surface
+    /// lists them: a verb that queues writes them, as a peer admits it.
+    pub queues: BTreeMap<String, Vec<collab_types::claim::UnitPath>>,
+    /// The storage patterns of each kind's own record units, by kind, as its surface lists
+    /// them: what a change's writes are mapped to, rather than the document's own index.
+    pub units: BTreeMap<String, Vec<Vec<String>>>,
+    /// The fields each kind's own record stores, by kind, as its surface lists them: what a
+    /// direct edit writes is judged field by field against them, a read-only field included.
+    pub stored: BTreeMap<String, Vec<tilo_actions::surface::FieldSurface>>,
     /// The apps that declare each kind, by kind: an app writes the kinds it declares and never
     /// another app's, whoever carries the change, and a kind no schema names an owner of is
     /// refused by every holder. [`Schema::of_app`] fills it from the app's surface; a schema a
@@ -192,6 +201,11 @@ pub struct Schema {
 pub struct Verb {
     pub name: String,
     pub writes: BTreeMap<String, Writes>,
+    /// The storage units each kind's records the verb may write, by kind, as its surface
+    /// lists them: `record` for the record itself, `notices.*` for a unit collection's items.
+    /// Empty for a surface that declares no write-set of its own (a tilolang package's code
+    /// bounds its verbs).
+    pub units: BTreeMap<String, Vec<collab_types::claim::UnitPath>>,
     /// The kinds nested in the verb's own record that this surface does not type — a tilolang
     /// package publishes a surface per type, so a list's items are another surface's kind. The
     /// verb may make, move and remove them, and their own surface declares their fields.
@@ -455,6 +469,15 @@ impl Schema {
                 .map(|rule| (surface.kind.clone(), rule.clone()))
                 .collect(),
             owners: BTreeMap::from([(surface.kind.clone(), BTreeSet::from([app.to_owned()]))]),
+            queues: BTreeMap::from([(
+                surface.kind.clone(),
+                collab_types::surface::queue_units(&surface.fields),
+            )]),
+            units: BTreeMap::from([(
+                surface.kind.clone(),
+                collab_types::surface::unit_patterns(&surface.fields),
+            )]),
+            stored: BTreeMap::from([(surface.kind.clone(), surface.fields.clone())]),
         };
         for verb in &mut schema.verbs {
             if let Some(declared) = surface
@@ -497,7 +520,18 @@ impl Schema {
                 {
                     nested.insert(kind.clone());
                 }
-                let mut writes = writes_of(surface, own, &|_, field| units.contains(field), false);
+                let declared_units =
+                    BTreeMap::from([(surface.kind.clone(), surface.footprint(&verb.id, None))]);
+                // The framework's direct content edit (`type`) writes what a direct edit may: no
+                // read-only field, though it is no field edit and may make a record's content.
+                let direct = verb.id == tilo_actions::surface::TYPE_VERB;
+                let mut writes = writes_of(
+                    surface,
+                    own,
+                    &|_, field| units.contains(field),
+                    false,
+                    direct,
+                );
                 // A tilolang action on no resource is declared on its package's own surface,
                 // which holds no fields: its verb names that kind, so the package's code is
                 // what bounds it within the package's records, as for a verb of one of its types.
@@ -514,6 +548,7 @@ impl Schema {
                 Verb {
                     name: verb.id.clone(),
                     writes,
+                    units: declared_units,
                     nested,
                     outside,
                     notice: verb.notice,
@@ -522,7 +557,7 @@ impl Schema {
             })
             .chain(std::iter::once(Verb {
                 name: FIELD_EDIT.to_owned(),
-                writes: writes_of(surface, own, &|_, _| true, true),
+                writes: writes_of(surface, own, &|_, _| true, true, false),
                 ..Verb::default()
             }))
             .collect()
@@ -694,12 +729,14 @@ fn own_type(surface: &Surface) -> NamedType {
 
 /// The kinds and fields a verb of `surface` writes: everything `own`, the surface's type, holds
 /// outside a storage unit of its own, and the units `declared` names, wherever they sit. A field
-/// edit (`editing`) writes any unit and no read-only field.
+/// edit (`editing`) writes any unit and no read-only field; a direct edit (`direct`) writes the
+/// units `declared` names and no read-only field.
 fn writes_of(
     surface: &Surface,
     own: Option<&NamedType>,
     declared: &dyn Fn(&str, &str) -> bool,
     editing: bool,
+    direct: bool,
 ) -> BTreeMap<String, Writes> {
     // Each declared field's owner and name, as the surface lists them.
     let flags = |ty: &str, field: &str, flag: fn(&tilo_actions::surface::FieldSurface) -> bool| {
@@ -707,6 +744,15 @@ fn writes_of(
             flag(stored)
                 && stored.path.rsplit('.').next() == Some(field)
                 && (stored.owner.is_empty() || stored.owner == kebab(ty))
+        })
+    };
+    // Whether the surface says the field is read-only, by the one field-level check a peer also
+    // makes of a write inside the record unit.
+    let read_only = |ty: &str, field: &str| {
+        surface.fields.iter().any(|stored| {
+            stored.path.rsplit('.').next() == Some(field)
+                && (stored.owner.is_empty() || stored.owner == kebab(ty))
+                && !collab_types::surface::field_editable(&surface.fields, stored)
         })
     };
     let declared_types: Vec<&NamedType> = surface.types.iter().filter(|ty| !ty.is_enum()).collect();
@@ -741,7 +787,7 @@ fn writes_of(
         for field in &ty.fields {
             let unit = flags(&ty.name, &field.name, |stored| stored.unit);
             if (unit && !editing && !declared(&ty.name, &field.name))
-                || (editing && flags(&ty.name, &field.name, |stored| stored.readonly))
+                || ((editing || direct) && read_only(&ty.name, &field.name))
             {
                 continue;
             }

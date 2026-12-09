@@ -9,8 +9,8 @@ use tilo_action_policy::Answer;
 use super::written_under::Under;
 use super::{
     ActionKind, AutoCommit, DeviceCert, DeviceRow, MemberAccess, MembershipError, Role, Route,
-    SignedOp, StatePeer, SystemTime, TreePath, WorkspacePolicy, backend, document_surface,
-    held_units, now_ns, resource_type, workspace,
+    SignedOp, StatePeer, SystemTime, TreePath, WorkspacePolicy, backend, document_surface, now_ns,
+    resource_type, workspace,
 };
 use collab_types::signer::DeviceSigner;
 
@@ -2046,13 +2046,12 @@ impl StatePeer {
         let document = enforced.then_some(read_over).flatten();
         let kind = document.and_then(resource_type);
         let pinned = document.and_then(document_surface);
-        // A document this peer does not hold yet is read from its first
-        // changes: they carry its unit index from the start. A sealed write
-        // not opened here is decided by the claims its envelope carries, never
-        // by the record's units, so the record is not copied for it.
+        // A change is read over the record as this peer holds it: what it wrote is mapped by the
+        // kind's own units, never by an index the record keeps or one a change brings. A doc
+        // this peer does not hold yet is read over an empty one: its first changes found it.
         let held = match document {
             Some(_) if opened.is_none() && changes.encryption.is_some() => None,
-            Some(document) => Some(held_units(document, changes, opened)),
+            Some(document) => Some(document.clone()),
             None => enforced.then(AutoCommit::new),
         };
         let cx = tilo_action_policy::Context::at_time(authorization_time);
@@ -2929,15 +2928,41 @@ impl collab_types::ReceiptSurface for Both {
     fn editable(&self, path: &[tilo_actions::PathStep]) -> bool {
         self.named.editable(path) && self.running.editable(path)
     }
+    fn names_field(&self, path: &[tilo_actions::PathStep]) -> bool {
+        // A field either surface names is judged by both: one that does not name it offers no
+        // edit of it, so the write is refused rather than taken as a key neither guards.
+        self.named.names_field(path) || self.running.names_field(path)
+    }
     fn footprint(
         &self,
         action: &collab_types::claim::ClaimedAction,
     ) -> Vec<collab_types::UnitPath> {
-        let running = self.running.footprint(action);
-        self.named
+        // A surface that keeps a unit inside its record (`record`) writes it as part of the
+        // record: a change naming that surface may write what the running one keeps apart, as
+        // the version that wrote it does and every holder of its own admits it.
+        let named = self.named.footprint(action);
+        let patterns = self.named.units();
+        let takes_record = named.contains(&Vec::new());
+        let in_named_record = |unit: &collab_types::UnitPath| {
+            let keys: Vec<String> = unit
+                .iter()
+                .map(|step| match step {
+                    tilo_actions::PathStep::Field(key) => key.clone(),
+                    _ => collab_types::surface::ANY_ITEM.to_owned(),
+                })
+                .collect();
+            !patterns.iter().any(|pattern| {
+                let pattern: Vec<&String> = pattern.iter().filter(|key| *key != "v").collect();
+                pattern.len() <= keys.len()
+                    && pattern.iter().zip(&keys).all(|(want, key)| {
+                        want.as_str() == collab_types::surface::ANY_ITEM || *want == key
+                    })
+            })
+        };
+        self.running
             .footprint(action)
             .into_iter()
-            .filter(|unit| running.contains(unit))
+            .filter(|unit| named.contains(unit) || (takes_record && in_named_record(unit)))
             .collect()
     }
     fn outboxes(&self) -> Vec<collab_types::UnitPath> {
@@ -2947,5 +2972,16 @@ impl collab_types::ReceiptSurface for Both {
             .into_iter()
             .filter(|unit| running.contains(unit))
             .collect()
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        // The union is the finer partition: a unit either version declares is told apart, so a
+        // write of a unit the running version makes read-only is judged as writing it.
+        let mut units = self.named.units();
+        for unit in self.running.units() {
+            if !units.contains(&unit) {
+                units.push(unit);
+            }
+        }
+        units
     }
 }

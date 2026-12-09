@@ -1041,6 +1041,65 @@ fn tracker_surface() -> tilo_actions::surface::Surface {
     }))
 }
 
+/// A board whose notices are a storage unit of their own that only their verbs write, as the
+/// person's devices keep theirs: a direct edit of the record names the record unit alone.
+fn notice_board_surface() -> tilo_actions::surface::Surface {
+    toml_like(serde_json::json!({
+        "kind": "test.notice-board",
+        "label": "NoticeBoard",
+        "version": 1,
+        "verbs": [
+            {"id": "type", "kind": "undoable", "writes": ["record"]},
+            {"id": "show-notice", "kind": "undoable", "writes": ["record", "notices.*"]},
+        ],
+        "fields": [
+            {"path": "value", "owner": "board", "type": "text"},
+            {"path": "notices", "owner": "board", "stored": "keyed", "readonly": true,
+             "unit": true, "type": {"map": {"named": "Notice"}}},
+        ],
+        "types": [
+            {"name": "Notice", "fields": [{"name": "title", "type": "text"}]},
+        ],
+    }))
+}
+
+/// A surface holding a record of another kind in a field, with one verb: the kind the verb
+/// writes is the one that surface declares, and this one declares no unit of it.
+fn outer_surface() -> tilo_actions::surface::Surface {
+    toml_like(serde_json::json!({
+        "kind": "test.outer",
+        "label": "Outer",
+        "version": 1,
+        "verbs": [{"id": "act", "kind": "undoable"}],
+        "fields": [
+            {"path": "inner", "stored": "record", "type": {"resource": "test.inner"}},
+        ],
+        "types": [],
+    }))
+}
+
+/// The kind `outer_surface` holds a record of, whose `extra` is a unit collection of its own.
+fn inner_surface() -> tilo_actions::surface::Surface {
+    toml_like(serde_json::json!({
+        "kind": "test.inner",
+        "label": "Inner",
+        "version": 1,
+        "verbs": [{"id": "edit-inner", "kind": "undoable"}],
+        "fields": [
+            {"path": "value", "owner": "inner", "type": "text"},
+            {"path": "extra", "owner": "inner", "stored": "collection", "unit": true,
+             "type": {"collection": {"named": "Extra"}}},
+        ],
+        "types": [
+            {"name": "Inner", "fields": [
+                {"name": "value", "type": "text"},
+                {"name": "extra", "type": {"collection": {"named": "Extra"}}},
+            ]},
+            {"name": "Extra", "fields": [{"name": "text", "type": "text"}]},
+        ],
+    }))
+}
+
 /// A tilolang package's surface, as `package_surfaces` writes one: its record is described by
 /// the fields it lists, under the ids a document stores them by, and `types` names its enums
 /// only. The record is the surface's own kind, and no `types` entry names it.
@@ -1251,6 +1310,52 @@ fn a_verb_writes_what_its_type_holds_and_the_units_it_declares() {
     assert!(!edit.writes["Issue"].fields.contains("state"));
     assert!(edit.writes["Comment"].fields.contains("text"));
     assert!(!schema.verb("comment").unwrap().writes["Comment"].sets_only);
+}
+
+/// A newer declaration of a verb replaces what it may write of a kind, as it replaces the
+/// kind's patterns: a unit the earlier version declared and this one does not is no longer its
+/// to write.
+#[test]
+fn a_newer_declaration_replaces_what_a_verb_may_write_of_a_kind() {
+    use tilo_actions::PathStep;
+    use tilo_resource_store::Store;
+    let surface = |version: u32, read_only: bool| {
+        let writes = if read_only {
+            serde_json::json!(["record"])
+        } else {
+            serde_json::json!(["record", "status"])
+        };
+        toml_like(serde_json::json!({
+            "kind": "tasks.tracker",
+            "label": "Tracker",
+            "version": version,
+            "verbs": [{"id": "type", "kind": "undoable", "writes": writes}],
+            "fields": [
+                {"path": "title", "owner": "tracker", "type": "text"},
+                {"path": "status", "owner": "tracker", "type": "text",
+                 "readonly": read_only, "unit": true},
+            ],
+            "types": [
+                {"name": "Tracker", "fields": [
+                    {"name": "title", "type": "text"},
+                    {"name": "status", "type": "text"},
+                ]},
+            ],
+        }))
+    };
+    let mut store = Store::new(WORKSPACE);
+    store
+        .declare(Schema::of_app("so.tilo.test", &surface(1, false)))
+        .unwrap();
+    store
+        .declare(Schema::of_app("so.tilo.test", &surface(2, true)))
+        .unwrap();
+    let declared = store.schema().verb("type").expect("the verb is declared");
+    let units = &declared.units["tasks.tracker"];
+    assert!(
+        !units.contains(&vec![PathStep::Field("status".to_owned())]),
+        "the newer declaration replaces the earlier one: {units:?}"
+    );
 }
 
 fn toml_like(value: serde_json::Value) -> tilo_actions::surface::Surface {
@@ -5004,7 +5109,10 @@ mod store {
                     ..Verb::default()
                 }],
                 readers: BTreeMap::new(),
+                queues: BTreeMap::new(),
+                units: BTreeMap::new(),
                 owners: BTreeMap::new(),
+                ..Schema::default()
             })
             .unwrap();
         let change = issues()
@@ -5599,6 +5707,256 @@ mod store {
         ));
     }
 
+    /// A change that rewrites the record's unit index in the step that takes its notices is
+    /// refused by the store that receives it: the index is read before the change, so the step
+    /// counts as writing every unit the record kept, the notices among them, which a direct edit
+    /// may not write. A direct edit of the record alone is still admitted.
+    #[test]
+    fn a_change_that_rewrites_the_unit_index_is_refused_by_the_receiving_store() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{AutoCommit, ObjType, ROOT, ReadDoc as _};
+        use tilo_resource_store::{Refusal, content_id};
+
+        let doc_id = content_id(MEMBERS, "test.notice-board", "b");
+        let mut body = AutoCommit::new();
+        let index = body
+            .put_object(ROOT, collab_types::units::UNIT_INDEX, ObjType::List)
+            .unwrap();
+        body.insert(&index, 0, "notices/*").unwrap();
+        let notices = body.put_object(ROOT, "notices", ObjType::Map).unwrap();
+        let notice = body.put_object(&notices, "n1", ObjType::Map).unwrap();
+        body.put(&notice, "title", "a notice").unwrap();
+        body.put(ROOT, "value", "seed").unwrap();
+        body.commit_with(
+            automerge::transaction::CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+        );
+        let bytes = body.save();
+        let holder = || {
+            let mut store = issues();
+            store
+                .declare(Schema::of_app(
+                    "so.tilo.test",
+                    &super::notice_board_surface(),
+                ))
+                .unwrap();
+            store.load(&doc_id, &bytes).unwrap();
+            store
+        };
+        let anyone = |_: &Proposal<'_>| true;
+        let written = |body: &mut AutoCommit, stamped: Stamp, write: &dyn Fn(&mut AutoCommit)| {
+            write(body);
+            let hash = body
+                .commit_with(
+                    automerge::transaction::CommitOptions::default()
+                        .with_message(stamped.message()),
+                )
+                .unwrap();
+            Written {
+                doc: doc_id.clone(),
+                readers: MEMBERS.to_owned(),
+                change: body.get_change_by_hash(&hash).unwrap(),
+            }
+        };
+
+        // A direct edit that writes the record alone is admitted.
+        let mut there = holder();
+        let plain = written(&mut body.fork(), stamp("type", "i1"), &|body| {
+            body.put(ROOT, "value", "another").unwrap();
+        });
+        assert_eq!(deliver(&[plain], &mut there, &anyone), []);
+
+        // One that retargets the index at a unit the record has not, then takes the notices,
+        // writes every unit the record kept.
+        let mut there = holder();
+        let forged = written(&mut body.fork(), stamp("type", "i2"), &|body| {
+            let Some((automerge::Value::Object(ObjType::List), index)) =
+                body.get(ROOT, collab_types::units::UNIT_INDEX).unwrap()
+            else {
+                panic!("the record keeps its units")
+            };
+            body.put(&index, 0usize, "elsewhere/*").unwrap();
+            body.delete(ROOT, "notices").unwrap();
+        });
+        let refused = deliver(&[forged], &mut there, &anyone);
+        assert!(
+            matches!(refused.as_slice(), [Refusal::Undeclared(why)] if why.contains("notices")),
+            "the write of the notices is refused, not {refused:?}"
+        );
+        let held = there.document(&doc_id).expect("the record stands");
+        let (automerge::Value::Object(ObjType::Map), notices) = held
+            .get(ROOT, "notices")
+            .unwrap()
+            .expect("the notices stand")
+        else {
+            panic!("the notices are a map")
+        };
+        assert_eq!(held.length(&notices), 1, "the notice is still there");
+    }
+
+    /// A record that kept no unit index is judged by the units its kind declares, not by the
+    /// index a change brings: a change that brings a forged index and writes the notices is
+    /// refused, as one that brings the honest index and writes them is, and the record keeps
+    /// its notices.
+    #[test]
+    fn a_forged_index_on_a_record_that_kept_none_is_refused_by_the_store() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{AutoCommit, ObjType, ROOT, ReadDoc as _};
+        use tilo_resource_store::{Refusal, content_id};
+
+        let doc_id = content_id(MEMBERS, "test.notice-board", "b");
+        let mut body = AutoCommit::new();
+        let notices = body.put_object(ROOT, "notices", ObjType::Map).unwrap();
+        let notice = body.put_object(&notices, "n1", ObjType::Map).unwrap();
+        body.put(&notice, "title", "a notice").unwrap();
+        body.put(ROOT, "value", "seed").unwrap();
+        body.commit_with(
+            automerge::transaction::CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+        );
+        let bytes = body.save();
+        let holder = || {
+            let mut store = issues();
+            store
+                .declare(Schema::of_app(
+                    "so.tilo.test",
+                    &super::notice_board_surface(),
+                ))
+                .unwrap();
+            store.load(&doc_id, &bytes).unwrap();
+            store
+        };
+        let anyone = |_: &Proposal<'_>| true;
+        let written = |body: &mut AutoCommit, write: &dyn Fn(&mut AutoCommit)| {
+            write(body);
+            let hash = body
+                .commit_with(
+                    automerge::transaction::CommitOptions::default()
+                        .with_message(stamp("type", "i1").message()),
+                )
+                .unwrap();
+            Written {
+                doc: doc_id.clone(),
+                readers: MEMBERS.to_owned(),
+                change: body.get_change_by_hash(&hash).unwrap(),
+            }
+        };
+        for index in ["elsewhere/*", "notices/*"] {
+            let mut there = holder();
+            let forged = written(&mut body.fork(), &|body| {
+                let list = body
+                    .put_object(ROOT, collab_types::units::UNIT_INDEX, ObjType::List)
+                    .unwrap();
+                body.insert(&list, 0, index).unwrap();
+                let Some((automerge::Value::Object(ObjType::Map), notices)) =
+                    body.get(ROOT, "notices").unwrap()
+                else {
+                    panic!("the notices are a map")
+                };
+                let notice = body.put_object(&notices, "n2", ObjType::Map).unwrap();
+                body.put(&notice, "title", "a notice no verb wrote")
+                    .unwrap();
+            });
+            let refused = deliver(&[forged], &mut there, &anyone);
+            assert!(
+                matches!(refused.as_slice(), [Refusal::Undeclared(why)] if why.contains("notices")),
+                "the write of the notices is refused with the {index} index, not {refused:?}"
+            );
+            let held = there.document(&doc_id).expect("the record stands");
+            let (automerge::Value::Object(ObjType::Map), notices) = held
+                .get(ROOT, "notices")
+                .unwrap()
+                .expect("the notices stand")
+            else {
+                panic!("the notices are a map")
+            };
+            assert_eq!(held.length(&notices), 1, "no notice was written");
+            assert!(
+                held.get(ROOT, collab_types::units::UNIT_INDEX)
+                    .unwrap()
+                    .is_none(),
+                "the forged index is never written"
+            );
+        }
+    }
+
+    /// A verb declaring no unit of a kind it writes (a nested kind another surface declares)
+    /// may write that kind's record unit and its outboxes, and no unit beside them: the store
+    /// refuses a write of the nested kind's unit, as a peer refuses a unit outside the claim's
+    /// footprint.
+    #[test]
+    fn a_verb_declaring_no_units_of_a_kind_writes_only_its_record() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{AutoCommit, ObjType, ROOT};
+        use tilo_resource_store::{Refusal, content_id};
+
+        let doc_id = content_id(MEMBERS, "test.inner", "b");
+        let mut body = AutoCommit::new();
+        // The record keeps its extra's items as units, as its kind declares them.
+        let units = body
+            .put_object(ROOT, collab_types::units::UNIT_INDEX, ObjType::List)
+            .unwrap();
+        body.insert(&units, 0, "extra/*").unwrap();
+        let extra = body.put_object(ROOT, "extra", ObjType::Map).unwrap();
+        let entry = body.put_object(&extra, "e1", ObjType::Map).unwrap();
+        body.put(&entry, "text", "one").unwrap();
+        body.put(ROOT, "value", "seed").unwrap();
+        body.commit_with(
+            automerge::transaction::CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+        );
+        let bytes = body.save();
+
+        let holder = || {
+            let mut store = issues();
+            store
+                .declare(Schema::of_app("so.tilo.test", &super::outer_surface()))
+                .unwrap();
+            store
+                .declare(Schema::of_app("so.tilo.test", &super::inner_surface()))
+                .unwrap();
+            store.load(&doc_id, &bytes).unwrap();
+            store
+        };
+        let anyone = |_: &Proposal<'_>| true;
+        let mut there = holder();
+        let mut forked = body.fork();
+        forked.put(&entry, "text", "two").unwrap();
+        let hash = forked
+            .commit_with(
+                automerge::transaction::CommitOptions::default()
+                    .with_message(stamp("act", "i1").message()),
+            )
+            .unwrap();
+        let written = Written {
+            doc: doc_id.clone(),
+            readers: MEMBERS.to_owned(),
+            change: forked.get_change_by_hash(&hash).unwrap(),
+        };
+        let refused = deliver(&[written], &mut there, &anyone);
+        assert!(
+            matches!(refused.as_slice(), [Refusal::Undeclared(why)] if why.contains("extra")),
+            "the nested kind's unit is refused, not {refused:?}"
+        );
+
+        // The record unit alone is the verb's to write.
+        let mut there = holder();
+        let mut forked = body.fork();
+        forked.put(ROOT, "value", "another").unwrap();
+        let hash = forked
+            .commit_with(
+                automerge::transaction::CommitOptions::default()
+                    .with_message(stamp("act", "i2").message()),
+            )
+            .unwrap();
+        let written = Written {
+            doc: doc_id,
+            readers: MEMBERS.to_owned(),
+            change: forked.get_change_by_hash(&hash).unwrap(),
+        };
+        assert_eq!(deliver(&[written], &mut there, &anyone), []);
+    }
+
     /// Two devices whose workspace knows a type at versions 1 and 2, the newer only adding a
     /// field: each writes the fields of its own version and keeps the other's, the newer
     /// device's step reaches the older's store as the one it derives itself, and both stores
@@ -5969,7 +6327,10 @@ mod store {
                 verb("convert", &[ISSUE, "Comment"]),
             ],
             readers: BTreeMap::new(),
+            queues: BTreeMap::new(),
+            units: BTreeMap::new(),
             owners: BTreeMap::new(),
+            ..Schema::default()
         };
         let mut here = Store::new(crate::WORKSPACE);
         let mut holders = [
@@ -7797,6 +8158,381 @@ mod store {
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
+
+    /// A record whose surface declares one field read-only beside editable ones, and a
+    /// read-only field nested inside an editable one: what a direct edit may not write.
+    fn tracked_record() -> tilo_actions::surface::Surface {
+        super::toml_like(serde_json::json!({
+            "kind": "tasks.tracker",
+            "label": "Tracker",
+            "version": 1,
+            "verbs": [{"id": "type", "kind": "undoable", "writes": ["record"]}],
+            "fields": [
+                {"path": "title", "type": "text"},
+                {"path": "locked", "type": "text", "readonly": true},
+                {"path": "meta", "stored": "record", "type": "text"},
+                {"path": "meta.order", "owner": "meta", "type": "text", "readonly": true},
+                {"path": "meta.note", "owner": "meta", "type": "text"},
+            ],
+            "types": [
+                {"name": "tasks.tracker", "fields": [
+                    {"name": "title", "type": "text"},
+                    {"name": "locked", "type": "text"},
+                    {"name": "meta", "type": {"named": "Meta"}},
+                ]},
+                {"name": "Meta", "fields": [
+                    {"name": "order", "type": "text"},
+                    {"name": "note", "type": "text"},
+                ]},
+            ],
+        }))
+    }
+
+    /// A direct edit writes the fields of the record unit that offer edits: a read-only field,
+    /// at the top level or nested inside an editable one, is its verbs' alone, and the store
+    /// refuses a change that sets one as its peers do.
+    #[test]
+    fn a_type_stamped_change_writes_no_read_only_field_of_the_record_unit() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{AutoCommit, ObjType, ROOT, ReadDoc as _};
+        use tilo_resource_store::content_id;
+        let doc_id = content_id(MEMBERS, "tasks.tracker", "t");
+        let mut body = AutoCommit::new();
+        body.put(ROOT, "title", "seed").unwrap();
+        body.put(ROOT, "locked", "no").unwrap();
+        let meta = body.put_object(ROOT, "meta", ObjType::Map).unwrap();
+        body.put(&meta, "order", "a").unwrap();
+        body.put(&meta, "note", "n").unwrap();
+        body.commit_with(
+            automerge::transaction::CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+        );
+        let bytes = body.save();
+        let anyone = |_: &Proposal<'_>| true;
+        let mut run = |write: &dyn Fn(&mut AutoCommit)| {
+            let mut store = Store::new(crate::WORKSPACE);
+            store
+                .declare(Schema::of_app("so.tilo.test", &tracked_record()))
+                .unwrap();
+            store.load(&doc_id, &bytes).unwrap();
+            let mut fork = body.fork();
+            write(&mut fork);
+            let hash = fork
+                .commit_with(
+                    automerge::transaction::CommitOptions::default()
+                        .with_message(stamp("type", "a direct edit").message()),
+                )
+                .unwrap();
+            let written = Written {
+                doc: doc_id.clone(),
+                readers: MEMBERS.to_owned(),
+                change: fork.get_change_by_hash(&hash).unwrap(),
+            };
+            deliver(&[written], &mut store, &anyone)
+        };
+        let title = run(&|doc| doc.put(ROOT, "title", "x").unwrap());
+        let note = run(&|doc| {
+            let meta = doc.get(ROOT, "meta").unwrap().unwrap().1;
+            doc.put(&meta, "note", "x").unwrap();
+        });
+        let locked = run(&|doc| doc.put(ROOT, "locked", "yes").unwrap());
+        let order = run(&|doc| {
+            let meta = doc.get(ROOT, "meta").unwrap().unwrap().1;
+            doc.put(&meta, "order", "z").unwrap();
+        });
+        let unlisted = run(&|doc| doc.put(ROOT, "zzz", "kept").unwrap());
+        assert!(
+            title.is_empty() && note.is_empty(),
+            "honest edits: {title:?} {note:?}"
+        );
+        assert!(
+            unlisted.is_empty(),
+            "a root key the surface names no field for: {unlisted:?}"
+        );
+        assert!(
+            !locked.is_empty(),
+            "store admitted a read-only top-level field"
+        );
+        assert!(!order.is_empty(), "store admitted a nested read-only field");
+    }
+
+    /// A take-back of a step that wrote a unit writes that unit back: an undo of a notice the
+    /// board showed is admitted, and the notice goes. A take-back writes only what the step it
+    /// takes back wrote.
+    #[test]
+    fn an_undo_of_a_notice_step_takes_the_notice_back() {
+        use automerge::ReadDoc as _;
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let mut store = issues();
+        store
+            .declare(Schema::of_app(
+                "so.tilo.test",
+                &super::notice_board_surface(),
+            ))
+            .unwrap();
+        write(
+            &mut store,
+            Command::Put {
+                kind: "test.notice-board".to_owned(),
+                id: "b".to_owned(),
+                resource: Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: None,
+                    order: None,
+                    fields: BTreeMap::new(),
+                    read: None,
+                },
+                stamp: stamp("type", "i0"),
+            },
+        )
+        .unwrap();
+        // The board shows a notice: the step the person takes back.
+        write(
+            &mut store,
+            Command::Edit {
+                kind: "test.notice-board".to_owned(),
+                id: "b".to_owned(),
+                edits: vec![Edit::MapPut {
+                    field: "notices".to_owned(),
+                    key: "n1".to_owned(),
+                    value: json!({ "title": "a notice" }),
+                }],
+                stamp: stamp("show-notice", "i1"),
+            },
+        )
+        .expect("a notice verb writes the notices unit");
+        write(
+            &mut store,
+            Command::Undo {
+                invocation: "i1".to_owned(),
+                stamp: Stamp {
+                    undoes: Some("i1".to_owned()),
+                    ..stamp("$undo", "i2")
+                },
+            },
+        )
+        .expect("the take-back writes the unit its step wrote");
+        let gone = match store.content("test.notice-board", "b").unwrap() {
+            Some((doc, root)) => match doc.get(&root, "notices").unwrap() {
+                Some((automerge::Value::Object(automerge::ObjType::Map), notices)) => {
+                    doc.get(&notices, "n1").unwrap().is_none()
+                }
+                held => held.is_none(),
+            },
+            None => true,
+        };
+        assert!(gone, "the notice the step showed is gone");
+    }
+
+    /// A step through history a device took back is admitted by another holder, which judges it
+    /// by the verb its step names: an undo of a notice the board showed writes the notices unit
+    /// its step wrote, and the notice goes.
+    #[test]
+    fn a_received_undo_of_a_notice_step_writes_the_notices_unit() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{AutoCommit, ROOT, ReadDoc as _};
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::content_id;
+        use tilo_resource_store::wire::write;
+
+        let anyone = |_: &Proposal<'_>| true;
+        let board = || {
+            let mut store = issues();
+            store
+                .declare(Schema::of_app(
+                    "so.tilo.test",
+                    &super::notice_board_surface(),
+                ))
+                .unwrap();
+            write(
+                &mut store,
+                Command::Put {
+                    kind: "test.notice-board".to_owned(),
+                    id: "b".to_owned(),
+                    resource: Resource {
+                        readers: MEMBERS.to_owned(),
+                        parent: None,
+                        order: None,
+                        fields: BTreeMap::new(),
+                        read: None,
+                    },
+                    stamp: stamp("type", "i0"),
+                },
+            )
+            .unwrap();
+            store
+        };
+        // The device shows a notice, the step it takes back.
+        let mut device = board();
+        let shown = write(
+            &mut device,
+            Command::Edit {
+                kind: "test.notice-board".to_owned(),
+                id: "b".to_owned(),
+                edits: vec![Edit::MapPut {
+                    field: "notices".to_owned(),
+                    key: "n1".to_owned(),
+                    value: json!({ "title": "a notice" }),
+                }],
+                stamp: stamp("show-notice", "i1"),
+            },
+        )
+        .expect("a notice verb writes the notices unit");
+        let mut holder = board();
+        assert!(deliver(&shown, &mut holder, &anyone).is_empty());
+        // The device takes the step back, under the step's own name for it.
+        let mut context =
+            tilo_actions::ActionContext::for_resource("b", "test.notice-board", "Board");
+        context.what = Some(tilo_actions::Did::History(
+            tilo_actions::entry::HistoryStep {
+                op: tilo_actions::HistoryOp::Undo,
+                steps: 1,
+                of: None,
+                undoes: Some("i1".to_owned()),
+                verb: "show-notice".to_owned(),
+            },
+        ));
+        let undo = Stamp {
+            context: Some(Box::new(context)),
+            ..stamp(Stamp::UNDO_VERB, "i2")
+        };
+        let doc_id = content_id(MEMBERS, "test.notice-board", "b");
+        let (held, _) = device.content("test.notice-board", "b").unwrap().unwrap();
+        let mut fork = AutoCommit::from(held.clone());
+        let notices = fork.get(ROOT, "notices").unwrap().unwrap().1;
+        fork.delete(&notices, "n1").unwrap();
+        let hash = fork
+            .commit_with(
+                automerge::transaction::CommitOptions::default().with_message(undo.message()),
+            )
+            .unwrap();
+        let taken_back = Written {
+            doc: doc_id,
+            readers: MEMBERS.to_owned(),
+            change: fork.get_change_by_hash(&hash).unwrap(),
+        };
+        assert_eq!(
+            deliver(&[taken_back], &mut holder, &anyone),
+            [],
+            "the take-back writes the unit its step wrote"
+        );
+        let gone = match holder.content("test.notice-board", "b").unwrap() {
+            Some((doc, root)) => match doc.get(&root, "notices").unwrap() {
+                Some((automerge::Value::Object(automerge::ObjType::Map), notices)) => {
+                    doc.get(&notices, "n1").unwrap().is_none()
+                }
+                held => held.is_none(),
+            },
+            None => true,
+        };
+        assert!(gone, "the notice the step showed is gone");
+    }
+
+    /// A selective restore of a record whose version held a unit writes that unit back: the
+    /// restore is admitted, and the record comes to read as the version did.
+    #[test]
+    fn a_selective_restore_of_a_notice_step_is_admitted() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::{draft, write};
+
+        let mut store = issues();
+        store
+            .declare(Schema::of_app(
+                "so.tilo.test",
+                &super::notice_board_surface(),
+            ))
+            .unwrap();
+        write(
+            &mut store,
+            Command::Put {
+                kind: "test.notice-board".to_owned(),
+                id: "b".to_owned(),
+                resource: Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: None,
+                    order: None,
+                    fields: BTreeMap::new(),
+                    read: None,
+                },
+                stamp: stamp("type", "i0"),
+            },
+        )
+        .unwrap();
+        write(
+            &mut store,
+            Command::Edit {
+                kind: "test.notice-board".to_owned(),
+                id: "b".to_owned(),
+                edits: vec![Edit::MapPut {
+                    field: "notices".to_owned(),
+                    key: "n1".to_owned(),
+                    value: json!({ "title": "a notice" }),
+                }],
+                stamp: stamp("show-notice", "i1"),
+            },
+        )
+        .expect("a notice verb writes the notices unit");
+        // The person answers the notice: the step a restore of the earlier version takes back.
+        write(
+            &mut store,
+            Command::Edit {
+                kind: "test.notice-board".to_owned(),
+                id: "b".to_owned(),
+                edits: vec![Edit::MapPut {
+                    field: "notices".to_owned(),
+                    key: "n1".to_owned(),
+                    value: json!({ "title": "a notice", "chosen": "archive" }),
+                }],
+                stamp: stamp("show-notice", "i2"),
+            },
+        )
+        .expect("the answer writes the notices unit");
+        let version = {
+            let (doc, _) = store
+                .content("test.notice-board", "b")
+                .unwrap()
+                .expect("the board has content");
+            doc.get_changes(&[])
+                .into_iter()
+                .find(|change| Stamp::of(change).is_some_and(|stamp| stamp.invocation == "i1"))
+                .expect("the show-notice step is in the board's history")
+                .hash()
+                .0
+        };
+        let mut version_hex = String::with_capacity(64);
+        {
+            use std::fmt::Write as _;
+            for byte in version {
+                write!(version_hex, "{byte:02x}").unwrap();
+            }
+        }
+        let restore = draft(
+            &mut store,
+            Command::Restore {
+                resources: vec![("test.notice-board".to_owned(), "b".to_owned())],
+                change: version_hex,
+                only: None,
+                live: None,
+                stamp: stamp("$restore", "i3"),
+            },
+        )
+        .expect("the version is the board's");
+        assert!(
+            !restore.is_empty(),
+            "the version held no notice to put back"
+        );
+        let anyone = |_: &Proposal<'_>| true;
+        let refused = deliver(&restore, &mut store, &anyone);
+        assert!(
+            refused.is_empty(),
+            "a restore of what the version held is refused: {refused:?}"
+        );
+    }
 }
 
 /// An app's records, as a window that runs with no workspace keeps and reads them: through the
@@ -8110,7 +8846,10 @@ mod outside_effects {
                     here: false,
                 },
             )]),
+            queues: BTreeMap::new(),
+            units: BTreeMap::new(),
             owners: BTreeMap::new(),
+            ..Schema::default()
         }
     }
 
@@ -8281,7 +9020,10 @@ mod outside_effects {
                     here: false,
                 },
             )]),
+            queues: BTreeMap::new(),
+            units: BTreeMap::new(),
             owners: BTreeMap::new(),
+            ..Schema::default()
         };
         let held = |ready: bool| {
             let mut writer = store(schema());

@@ -1,16 +1,18 @@
 //! Which storage units a change writes, read without the app's code.
 //!
 //! A record with storage units beside itself (`#[model(unit)]` fields and
-//! the items of unit collections) keeps their storage patterns in its
-//! document under [`UNIT_INDEX`] (`comments/*`, `body`), as
-//! `tilo_resource::footprint` writes them. A receiver applies a change to
-//! the record as it was, lists the operations the change made, and maps
-//! each to the unit whose pattern it falls under: the record itself (the
-//! empty path) when it falls under none. The author lists the same units in
-//! the change's claim; a receiver refuses a change that wrote a unit its
-//! claim leaves out.
+//! the items of unit collections) is mapped by the storage patterns its kind
+//! declares (`comments/*`, `body`), as `tilo_resource::footprint` indexes
+//! them. A receiver applies a change to the record as it was, lists the
+//! operations the change made, and maps each to the unit whose pattern it
+//! falls under: the record itself (the empty path) when it falls under none.
+//! The patterns are the ones the kind declares, never the index the record
+//! keeps or the one a change brings, so a change cannot retarget the judge;
+//! a kind that declares no units has only the record unit. The author lists
+//! the same units in the change's claim; a receiver refuses a change that
+//! wrote a unit its claim leaves out.
 
-use automerge::{AutoCommit, Change, ObjType, Prop, ROOT, ReadDoc, Value};
+use automerge::{AutoCommit, Change, Prop};
 use tilo_actions::PathStep;
 use tilo_automerge::ApplyIncoming;
 
@@ -22,48 +24,42 @@ pub const UNIT_INDEX: &str = "_units";
 /// The key a collection item keeps its value under, inside its entry.
 const ITEM_VALUE: &str = "v";
 
-/// Whether `doc` keeps a unit index: whether it has units beside itself.
-pub fn has_units(doc: &impl ReadDoc) -> bool {
-    matches!(
-        doc.get(ROOT, UNIT_INDEX),
-        Ok(Some((Value::Object(ObjType::List), _)))
-    )
-}
-
-/// The unit patterns `doc` keeps, split into keys (`*` for any item).
-fn patterns(doc: &AutoCommit) -> Vec<Vec<String>> {
-    let Ok(Some((Value::Object(ObjType::List), list))) = doc.get(ROOT, UNIT_INDEX) else {
-        return Vec::new();
-    };
-    (0..doc.length(&list))
-        .filter_map(|at| match doc.get(&list, at).ok()?? {
-            (Value::Scalar(scalar), _) => scalar.as_str().map(str::to_owned),
-            _ => None,
-        })
-        .map(|pattern| pattern.split('/').map(str::to_owned).collect())
-        .collect()
-}
-
 /// The unit the storage keys `keys` fall under, by `patterns`, and how far
 /// below the unit's own key they lie: 0 at it (the unit made), 1 for an
 /// entry directly in it (an item put into an outbox), more for what is
 /// inside such an entry (its settlement).
+///
+/// A write whose keys are a prefix of a pattern writes the unit beneath it:
+/// making, replacing or deleting the container an item unit's entries live
+/// in writes every entry in it, so it is judged as a write of the unit. The
+/// closest such unit is the one it writes: a container clears every entry
+/// beneath it, never the units of one entry alone.
 fn unit_of(patterns: &[Vec<String>], keys: &[String]) -> (UnitPath, usize) {
-    let Some(pattern) = patterns
+    if keys.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let matches = |pattern: &&Vec<String>| {
+        pattern
+            .iter()
+            .zip(keys)
+            .all(|(want, key)| want == "*" || want == key)
+    };
+    let under = patterns
         .iter()
-        .filter(|pattern| {
-            pattern.len() <= keys.len()
-                && pattern
-                    .iter()
-                    .zip(keys)
-                    .all(|(want, key)| want == "*" || want == key)
-        })
-        .max_by_key(|pattern| pattern.len())
-    else {
+        .filter(|pattern| pattern.len() <= keys.len())
+        .filter(matches)
+        .max_by_key(|pattern| pattern.len());
+    let above = patterns
+        .iter()
+        .filter(|pattern| pattern.len() > keys.len())
+        .filter(matches)
+        .min_by_key(|pattern| pattern.len());
+    let Some(pattern) = under.or(above) else {
         return (Vec::new(), 0);
     };
     let mut unit = Vec::new();
     let mut after_item = false;
+    let shared = pattern.len().min(keys.len());
     for (want, key) in pattern.iter().zip(keys) {
         if want == "*" {
             unit.push(PathStep::Item(key.clone()));
@@ -72,6 +68,19 @@ fn unit_of(patterns: &[Vec<String>], keys: &[String]) -> (UnitPath, usize) {
             after_item = false;
         } else {
             unit.push(PathStep::Field(key.clone()));
+            after_item = false;
+        }
+    }
+    // The rest of a pattern the write sits above: the container of every
+    // entry beneath it.
+    for want in pattern.iter().skip(shared) {
+        if want == "*" {
+            unit.push(PathStep::Item(crate::surface::ANY_ITEM.to_owned()));
+            after_item = true;
+        } else if after_item && want == ITEM_VALUE {
+            after_item = false;
+        } else {
+            unit.push(PathStep::Field(want.clone()));
             after_item = false;
         }
     }
@@ -85,40 +94,45 @@ fn key_of(prop: &Prop) -> String {
     }
 }
 
-/// What one change writes: the units its operations fall under, and of
-/// those the units it put an entry into: what it queued in an outbox. An
-/// outbox made empty, an entry settled or taken out, queues nothing.
+/// What one change writes: the units its operations fall under, of those the units it put an
+/// entry into (what it queued in an outbox), and the record's own fields it wrote. An outbox
+/// made empty, an entry settled or taken out, queues nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Written {
     pub units: Vec<UnitPath>,
     pub added: Vec<UnitPath>,
+    /// The fields of the record unit the change wrote, from the root, each step as the key the
+    /// change wrote under. A receiver that read the change judges these as the direct-edit verb
+    /// judges a write of them; one that could not judges the record unit whole.
+    pub fields: Vec<Vec<PathStep>>,
 }
 
-/// The units `change` writes when applied to `before`, the record at the
-/// change's dependencies (or later, as long as it holds them). A record
-/// without a unit index has only itself.
+/// What `change` writes when applied to `before`, the record at the
+/// change's dependencies (or later, as long as it holds them), mapped by `patterns`, the
+/// kind's declared unit patterns. A kind that declares none has only the record unit.
 ///
 /// # Errors
 /// A change that does not apply to `before`.
-pub fn written_units(
-    before: &AutoCommit,
+pub fn written(
+    before: AutoCommit,
     change: &Change,
-) -> Result<Vec<UnitPath>, automerge::AutomergeError> {
-    applying(&mut before.clone(), change).map(|written| written.units)
+    patterns: &[Vec<String>],
+) -> Result<Written, automerge::AutomergeError> {
+    let mut before = before;
+    applying(&mut before, change, patterns)
 }
 
 /// Apply `change` to `doc` and return what it wrote: the diff of `doc`
-/// between its heads before and after, read in place.
-fn applying(doc: &mut AutoCommit, change: &Change) -> Result<Written, automerge::AutomergeError> {
+/// between its heads before and after, read in place. The units are the
+/// patterns the record's kind declares, never the index the record keeps or
+/// the one the change brings.
+fn applying(
+    doc: &mut AutoCommit,
+    change: &Change,
+    patterns: &[Vec<String>],
+) -> Result<Written, automerge::AutomergeError> {
     let before = doc.get_heads();
     doc.apply_incoming([change.clone()])?;
-    let patterns = patterns(doc);
-    if patterns.is_empty() {
-        return Ok(Written {
-            units: vec![Vec::new()],
-            added: Vec::new(),
-        });
-    }
     let mut written = Written::default();
     let after = doc.get_heads();
     for patch in doc.diff(&before, &after) {
@@ -134,9 +148,19 @@ fn applying(doc: &mut AutoCommit, change: &Change) -> Result<Written, automerge:
             }
             _ => {}
         }
-        let (unit, depth) = unit_of(&patterns, &keys);
+        let (unit, depth) = unit_of(patterns, &keys);
         if put && depth == 1 && !unit.is_empty() && !written.added.contains(&unit) {
             written.added.push(unit.clone());
+        }
+        if unit.is_empty() && keys.first().is_some_and(|field| field != UNIT_INDEX) {
+            // The record's own unit: the field path the write falls under, which the record's
+            // direct-edit verb offers an edit of or refuses, a read-only field at any depth
+            // included. The steps are the keys the change wrote under.
+            written.fields.push(
+                keys.iter()
+                    .map(|key| PathStep::Field(key.clone()))
+                    .collect(),
+            );
         }
         if !written.units.contains(&unit) {
             written.units.push(unit);
@@ -145,86 +169,42 @@ fn applying(doc: &mut AutoCommit, change: &Change) -> Result<Written, automerge:
     Ok(written)
 }
 
-/// What each of a received op's changes writes, and the units the record
-/// keeps an index of.
-#[derive(Clone, Debug, Default)]
-pub struct ByChange {
-    /// By change hash.
-    pub written: std::collections::BTreeMap<[u8; 32], Written>,
-    patterns: Vec<Vec<String>>,
-}
-
-impl ByChange {
-    /// Whether the record's index names `unit` itself, so what a change
-    /// writes there is told apart from the rest of the record. A record
-    /// indexed before `unit` was one does not.
-    #[must_use]
-    pub fn indexes(&self, unit: &UnitPath) -> bool {
-        // A unit whose items are any item (an outbox's entries) is indexed as
-        // the pattern naming its entries, `outbox/*`.
-        let keys: Option<Vec<&str>> = unit
-            .iter()
-            .map(|step| match step {
-                PathStep::Field(key) => Some(key.as_str()),
-                PathStep::Item(item) if item == crate::surface::ANY_ITEM => Some(item.as_str()),
-                _ => None,
-            })
-            .collect();
-        keys.is_some_and(|keys| {
-            self.patterns
-                .iter()
-                .any(|pattern| pattern.iter().map(String::as_str).eq(keys.iter().copied()))
-        })
-    }
-}
-
-/// Whether one of `changes` makes the record's unit index: what a record
-/// that kept none gains from the first action applied to it once its app
-/// has units, and what the changes after it are read by.
-#[must_use]
-pub fn brings_index(changes: &[Change]) -> bool {
-    use automerge::legacy::{Key, ObjectId};
-    changes.iter().any(|change| {
-        change.decode().operations.iter().any(|op| {
-            matches!(op.obj, ObjectId::Root)
-                && matches!(&op.key, Key::Map(key) if key == UNIT_INDEX)
-        })
-    })
-}
-
 /// What each of `changes` writes, applied in order to `held`, the
 /// receiver's own copy of the record (empty for a record it does not hold
 /// yet). A change that does not apply is left out: it is refused for that
-/// before its units matter. `None` when the record keeps no unit index even
-/// after the changes: it has no units to tell apart.
+/// before its units matter. The writes are mapped by `patterns`, the kind's
+/// declared unit patterns; a kind that declares none has only the record unit.
 #[must_use]
-pub fn units_by_change(held: AutoCommit, changes: &[Change]) -> Option<ByChange> {
+pub fn units_by_change(
+    held: AutoCommit,
+    changes: &[Change],
+    patterns: &[Vec<String>],
+) -> std::collections::BTreeMap<[u8; 32], Written> {
     let mut current = held;
     let mut written = std::collections::BTreeMap::new();
     for change in changes {
-        if let Ok(units) = applying(&mut current, change) {
-            written.insert(change.hash().0, units);
+        if let Ok(wrote) = applying(&mut current, change, patterns) {
+            written.insert(change.hash().0, wrote);
         }
     }
-    has_units(&current).then(|| ByChange {
-        written,
-        patterns: patterns(&current),
-    })
+    written
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use automerge::transaction::Transactable;
+    use automerge::{ObjType, ROOT, ReadDoc};
 
     tilo_test_env::scenario! {
         /// The units of a record a change writes, read from its operations.
         fn changes_write_the_units_their_operations_fall_under;
 
         phase a_change_writes_the_units_its_operations_fall_under;
-        // A record whose comments are units: a change to one comment writes
+        // A record whose kind declares its comments as units: a change to one comment writes
         // that comment's unit, a change elsewhere the record.
         {
+            let declared = vec![vec!["comments".to_owned(), "*".to_owned()]];
             let mut doc = automerge::AutoCommit::new();
             let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
             doc.insert(&index, 0, "comments/*").unwrap();
@@ -244,7 +224,7 @@ mod tests {
             let after = doc.document().clone();
             let change = |hash| after.get_change_by_hash(&hash).unwrap();
             assert_eq!(
-                written_units(&before, &change(comment)).unwrap(),
+                written(before.clone(), &change(comment), &declared).unwrap().units,
                 vec![vec![
                     PathStep::Field("comments".into()),
                     PathStep::Item("c1".into())
@@ -253,43 +233,45 @@ mod tests {
             let mut at_comment = before;
             at_comment.apply_incoming([change(comment)]).unwrap();
             assert_eq!(
-                written_units(&at_comment, &change(body)).unwrap(),
+                written(at_comment.clone(), &change(body), &declared).unwrap().units,
                 vec![Vec::<PathStep>::new()]
             );
         }
 
-        phase a_new_records_units_are_read_from_its_first_changes;
-        // A record the receiver does not hold yet is read from its first
-        // changes, which carry its unit index; one that never keeps an index
-        // has no units to tell apart.
+        phase a_change_is_read_by_its_kinds_units_never_the_index_it_brings;
+        // A record a receiver does not hold yet is read by the patterns its kind declares: one
+        // whose first change brings an index naming another unit is still mapped by its kind,
+        // and a kind that declares none has only the record unit.
         {
+            let declared = vec![vec!["uploads".to_owned()]];
             let mut doc = automerge::AutoCommit::new();
             let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
-            doc.insert(&index, 0, "uploads").unwrap();
-            doc.put(ROOT, "title", "Lounge").unwrap();
+            doc.insert(&index, 0, "elsewhere").unwrap();
+            doc.put(ROOT, "uploads", "a file").unwrap();
             let first = doc.commit().unwrap();
             let after = doc.document().clone();
             let changes = vec![after.get_change_by_hash(&first).unwrap()];
-            let units = units_by_change(AutoCommit::new(), &changes).expect("an indexed record");
-            assert_eq!(
-                units.written.get(&first.0).map(|written| &written.units),
-                Some(&vec![Vec::<PathStep>::new()])
+            let units = units_by_change(AutoCommit::new(), &changes, &declared);
+            assert!(
+                units[&first.0]
+                    .units
+                    .contains(&vec![PathStep::Field("uploads".into())]),
+                "the kind's unit, not the index the change brings"
             );
-            assert!(units.indexes(&vec![PathStep::Field("uploads".into())]));
-            assert!(!units.indexes(&vec![PathStep::Field("title".into())]));
 
-            let mut plain = automerge::AutoCommit::new();
-            plain.put(ROOT, "title", "Lounge").unwrap();
-            let only = plain.commit().unwrap();
-            let after = plain.document().clone();
-            let changes = vec![after.get_change_by_hash(&only).unwrap()];
-            assert!(units_by_change(AutoCommit::new(), &changes).is_none());
+            let plain = units_by_change(AutoCommit::new(), &changes, &[]);
+            assert_eq!(
+                plain[&first.0].units,
+                vec![Vec::<PathStep>::new()],
+                "a kind declaring no units has only the record unit"
+            );
         }
 
         phase an_item_stored_as_its_order_key_writes_its_own_unit;
         // An item kept as its order key alone is the scalar under its id; it
         // falls under its item's unit like an entry map does.
         {
+            let declared = vec![vec!["rows".to_owned(), "*".to_owned()]];
             let mut doc = automerge::AutoCommit::new();
             let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
             doc.insert(&index, 0, "rows/*").unwrap();
@@ -300,7 +282,7 @@ mod tests {
             let inserted = doc.commit().unwrap();
             let change = doc.document().get_change_by_hash(&inserted).unwrap();
             assert_eq!(
-                written_units(&before, &change).unwrap(),
+                written(before, &change, &declared).unwrap().units,
                 vec![vec![
                     PathStep::Field("rows".into()),
                     PathStep::Item("r1".into())
@@ -315,6 +297,7 @@ mod tests {
         // index names the outbox rather than taking every change as one that
         // queues.
         {
+            let declared = vec![vec!["outbox".to_owned(), "*".to_owned()]];
             let mut doc = automerge::AutoCommit::new();
             let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
             doc.insert(&index, 0, "outbox/*").unwrap();
@@ -328,15 +311,8 @@ mod tests {
             let settled = doc.commit().unwrap();
             let after = doc.document().clone();
             let change = after.get_change_by_hash(&settled).unwrap();
-            let units = units_by_change(before, &[change]).expect("a resource keeping units");
-            assert!(
-                units.indexes(&vec![
-                    PathStep::Field("outbox".into()),
-                    PathStep::Item(crate::surface::ANY_ITEM.into())
-                ]),
-                "the index names the outbox, its entries open"
-            );
-            let written = &units.written[&settled.0];
+            let units = units_by_change(before, &[change], &declared);
+            let written = &units[&settled.0];
             assert_eq!(
                 written.added,
                 Vec::<UnitPath>::new(),
@@ -355,6 +331,7 @@ mod tests {
         // Putting an entry in the outbox is what queues work for a device
         // outside the workspace; settling one it already holds queues nothing.
         {
+            let declared = vec![vec!["outbox".to_owned(), "*".to_owned()]];
             let mut doc = automerge::AutoCommit::new();
             let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
             doc.insert(&index, 0, "outbox/*").unwrap();
@@ -367,9 +344,8 @@ mod tests {
             doc.put(&value, "to", "bob@example.test").unwrap();
             let queued = doc.commit().unwrap();
             let after = doc.document().clone();
-            let written = &units_by_change(before, &[after.get_change_by_hash(&queued).unwrap()])
-                .expect("a resource keeping units")
-                .written[&queued.0];
+            let written = &units_by_change(before, &[after.get_change_by_hash(&queued).unwrap()], &declared)
+                [&queued.0];
             assert_eq!(
                 written.added,
                 vec![vec![
@@ -377,6 +353,105 @@ mod tests {
                     PathStep::Item("m2".into())
                 ]],
                 "the entry put into the outbox is what it queued"
+            );
+        }
+
+        phase a_write_of_a_units_container_writes_the_unit_beneath_it;
+        // Deleting or replacing the container an item unit's entries live in
+        // takes every entry: it writes the unit those entries are.
+        {
+            let declared = vec![vec!["notices".to_owned(), "*".to_owned()]];
+            let container = vec![
+                PathStep::Field("notices".into()),
+                PathStep::Item(crate::surface::ANY_ITEM.into()),
+            ];
+            for replace in [false, true] {
+                let mut doc = automerge::AutoCommit::new();
+                let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
+                doc.insert(&index, 0, "notices/*").unwrap();
+                let notices = doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
+                let notice = doc.put_object(&notices, "n1", ObjType::Map).unwrap();
+                doc.put(&notice, "title", "a notice").unwrap();
+                doc.commit();
+                let before = doc.clone();
+                if replace {
+                    doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
+                } else {
+                    doc.delete(ROOT, "notices").unwrap();
+                }
+                let change = doc.commit().unwrap();
+                let after = doc.document().clone();
+                let change = after.get_change_by_hash(&change).unwrap();
+                assert_eq!(
+                    written(before.clone(), &change, &declared).unwrap().units,
+                    vec![container.clone()],
+                    "the write at the container's own key writes every notice"
+                );
+            }
+            // A unit inside an entry is not what a write at the container's
+            // key writes: it clears every entry, not one entry's own unit.
+            let declared = vec![
+                vec!["notices".to_owned(), "*".to_owned()],
+                vec![
+                    "notices".to_owned(),
+                    "*".to_owned(),
+                    ITEM_VALUE.to_owned(),
+                    "chosen".to_owned(),
+                ],
+            ];
+            let mut doc = automerge::AutoCommit::new();
+            let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
+            doc.insert(&index, 0, "notices/*").unwrap();
+            doc.insert(&index, 1, "notices/*/v/chosen").unwrap();
+            let notices = doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
+            let notice = doc.put_object(&notices, "n1", ObjType::Map).unwrap();
+            let value = doc.put_object(&notice, ITEM_VALUE, ObjType::Map).unwrap();
+            doc.put(&value, "chosen", "archive").unwrap();
+            doc.commit();
+            let before = doc.clone();
+            doc.delete(ROOT, "notices").unwrap();
+            let change = doc.commit().unwrap();
+            let after = doc.document().clone();
+            let change = after.get_change_by_hash(&change).unwrap();
+            assert_eq!(
+                written(before, &change, &declared).unwrap().units,
+                vec![container],
+                "the container is the unit the write clears"
+            );
+        }
+
+        phase declared_patterns_judge_a_change_that_brings_its_own_index;
+        // A record whose kind declares its units is judged by them, not by the index a change
+        // brings: a record that kept none cannot gain a forged one that hides what the change
+        // wrote, and a rewrite of the index cannot retarget the judge.
+        {
+            let notice_unit = vec![
+                PathStep::Field("notices".into()),
+                PathStep::Item("n1".into()),
+            ];
+            let declared = vec![vec!["notices".to_owned(), crate::surface::ANY_ITEM.to_owned()]];
+            let mut doc = automerge::AutoCommit::new();
+            doc.put(ROOT, "body", "hello").unwrap();
+            doc.commit();
+            let before = doc.clone();
+            let index = doc.put_object(ROOT, UNIT_INDEX, ObjType::List).unwrap();
+            doc.insert(&index, 0, "elsewhere/*").unwrap();
+            let kept = doc.put_object(ROOT, "notices", ObjType::Map).unwrap();
+            let notice = doc.put_object(&kept, "n1", ObjType::Map).unwrap();
+            doc.put(&notice, "title", "a notice").unwrap();
+            let hash = doc.commit().unwrap();
+            let change = doc.document().get_change_by_hash(&hash).unwrap();
+            assert!(
+                written(before.clone(), &change, &declared)
+                    .unwrap()
+                    .units
+                    .contains(&notice_unit),
+                "the notices are written, though the change brings an index that names none"
+            );
+            let units = units_by_change(before, std::slice::from_ref(&change), &declared);
+            assert!(
+                units[&hash.0].units.contains(&notice_unit),
+                "the receiver judges the write by the kind's units"
             );
         }
     }

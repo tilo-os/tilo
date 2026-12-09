@@ -125,12 +125,14 @@ fn framework_verb(id: &str, writes: Vec<String>) -> VerbSurface {
     }
 }
 
-/// The units a change of `shape` may write: the record itself, and each field kept as its own
-/// storage unit (`tilo_resource::footprint`), a unit collection by any of its items.
+/// The units a direct edit of `shape` may write: the record itself, and each field kept as its
+/// own storage unit (`tilo_resource::footprint`), a unit collection by any of its items. A
+/// read-only field kept as its own unit changes only by the verbs that write it: no direct edit
+/// writes it.
 fn units_of(shape: Shape) -> Vec<String> {
     let mut units = vec![tilo_actions::surface::RESOURCE_UNIT.to_owned()];
     if let Shape::Record(fields) = shape {
-        for field in fields.iter().filter(|field| field.unit) {
+        for field in fields.iter().filter(|field| field.unit && !field.readonly) {
             let unit = match field.shape {
                 Shape::Collection(_) | Shape::Keyed(_) => format!("{}.*", field.key),
                 _ => field.key.to_owned(),

@@ -305,7 +305,7 @@ pub fn decide_op_rechecked(
 /// one on every path: a change that names nobody otherwise is too.
 fn cleartext_claims(
     changes: &[automerge::Change],
-    written: Option<&collab_types::units::ByChange>,
+    written: Option<&std::collections::BTreeMap<[u8; 32], collab_types::units::Written>>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
 ) -> Result<Vec<ChangeClaim>, ReceiptRefusal> {
     let calls = tilo_actions::stamp::KeptCalls::of_changes(changes);
@@ -313,7 +313,7 @@ fn cleartext_claims(
         .iter()
         .map(|change| {
             let units = written
-                .and_then(|written| written.written.get(&change.hash().0))
+                .and_then(|written| written.get(&change.hash().0))
                 .map_or_else(|| vec![Vec::new()], |written| written.units.clone());
             let mut claim = ChangeClaim::of_imported_change(
                 change.hash().0,
@@ -530,7 +530,10 @@ fn decide_cleartext_changes(
     let written_records = holding.or_else(|| held.as_mut().map(automerge::AutoCommit::document));
     let (kinds, unplaced) =
         collab_types::claim::store_record_kinds_placed(document.document, written_records, changes);
-    let written = held.and_then(|held| collab_types::units::units_by_change(held, changes));
+    // The units a change's writes are mapped by are the record's kind's own, which the surface
+    // declares: a change bringing its own index cannot retarget them.
+    let units = surface_for(kind).map_or_else(Vec::new, |surface| surface.units());
+    let written = held.map(|held| collab_types::units::units_by_change(held, changes, &units));
     // The nodes each change writes in a record of the workspace's files tree, as this receiver
     // holds it: a change of the tree is decided by what it writes, not by the file it names.
     let tree = tree_writes_for(
@@ -563,23 +566,18 @@ fn decide_cleartext_changes(
             return Ok(Receipt::Hold);
         };
         let claims = unread_claims((!reads).then_some(&*surface), claims);
-        // What this receiver read from the changes itself: what says a
-        // change queued nothing in an outbox. A record whose index does
-        // not name its outboxes (indexed before they were units), or a
-        // change this receiver could not apply, is taken as queueing.
+        // What this receiver read from the changes itself: what says a change queued nothing in
+        // an outbox. A change it could not apply is taken as queueing, as a sealed op is, since
+        // this receiver cannot tell that it queued nothing.
         let outboxes = surface.outboxes();
-        let told_apart = written
-            .as_ref()
-            .is_some_and(|written| outboxes.iter().all(|outbox| written.indexes(outbox)));
-        let read = |hash: &[u8; 32]| match written
-            .as_ref()
-            .and_then(|written| written.written.get(hash))
-        {
-            Some(read) if told_apart => read.clone(),
-            read => collab_types::units::Written {
-                units: read.map(|read| read.units.clone()).unwrap_or_default(),
-                added: outboxes.clone(),
-            },
+        let read = |hash: &[u8; 32]| {
+            written
+                .as_ref()
+                .and_then(|written| written.get(hash).cloned())
+                .unwrap_or_else(|| collab_types::units::Written {
+                    added: outboxes.clone(),
+                    ..collab_types::units::Written::default()
+                })
         };
         let read: Option<WrittenUnits<'_>> = written.is_some().then_some(&read as WrittenUnits<'_>);
         let nodes = |hash: &[u8; 32]| {

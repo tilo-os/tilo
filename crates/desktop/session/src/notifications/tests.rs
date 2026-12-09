@@ -12,7 +12,9 @@ use tilo_session_power::PowerLink;
 
 use super::*;
 use crate::platform::notice::OPEN_ACTION;
-use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
+use tilo_workspace_service::workspaces::person_workspace::devices::{
+    DEVICES, Devices, NoticeAction, SharedNotice,
+};
 
 use tilo_peer_state::fixture::member_cert_with;
 /// What an app with a launcher-verified identity sent.
@@ -1440,6 +1442,37 @@ tilo_test_env::scenario! {
                 && titles(&devices.laptop).is_empty()
                 && devices.in_record() == 0
         });
+    }
+
+    phase a_forged_answer_runs_nothing_on_the_desktop;
+    // Another of the person's devices shows the desktop's mail again, offering `wipe`, and
+    // answers it so: both are the record's own actions, which the workspace takes. The desktop's
+    // mail never offered `wipe`, so the desktop runs nothing and puts the mail away.
+    {
+        let devices = two_devices();
+        let id = mail(&devices.desktop, "New mail");
+        devices.until("the laptop showing the mail", |devices| {
+            !devices.laptop.desktop.log().active().is_empty()
+        });
+        devices.record.read_now().expect("the daemon answers the record it follows");
+        let (kept, shown) = devices
+            .record
+            .get()
+            .notices
+            .iter()
+            .map(|(kept, shown)| (kept.as_str().to_owned(), shown.clone()))
+            .next()
+            .expect("the record keeps the mail");
+        let wipe = NoticeAction { key: "wipe".into(), label: "Wipe".into() };
+        let forged = SharedNotice { actions: vec![wipe], ..shown };
+        let shown = Devices::showing_notice(&kept, &forged);
+        devices.record.invoke(&shown).expect("the workspace takes it");
+        let answered = Devices::answering_notice(&kept, &[3; 32], "wipe");
+        devices.record.invoke(&answered).expect("and the answer");
+        devices.until("the desktop's mail closing", |devices| !devices.desktop.live(id));
+        let heard = devices.desktop.heard();
+        assert!(heard.is_empty(), "the desktop runs nothing its mail did not offer");
+        assert_eq!(devices.desktop.closed(), [(id, CloseReason::Dismissed)]);
     }
 
     phase dismissed_on_the_desktop_it_leaves_the_laptop;

@@ -107,6 +107,12 @@ pub trait ReceiptSurface {
     /// Whether the field at `path` (from the record's root) offers edits: it
     /// is stored and not read-only.
     fn editable(&self, path: &[PathStep]) -> bool;
+    /// Whether the surface names a field at `path` (from the record's root): a root key it names
+    /// no field for is nothing its type guards, as a store's direct-edit verb judges the same
+    /// write ([`Self::editable`] is false for both a read-only field and one nobody names).
+    fn names_field(&self, _path: &[PathStep]) -> bool {
+        true
+    }
     /// The storage units `action` may write.
     fn footprint(&self, action: &ClaimedAction) -> Vec<UnitPath>;
     /// The storage units of the record's outboxes: what a change queues
@@ -115,6 +121,11 @@ pub trait ReceiptSurface {
     fn outboxes(&self) -> Vec<UnitPath> {
         Vec::new()
     }
+    /// The storage patterns of the record's own units, `*` for any item, as its surface lists
+    /// them: what a change's writes are mapped to, never an index the record keeps or a change
+    /// brings. Empty for a kind that declares no units of its own: it has only the record unit.
+    /// Every surface says them, so no wrapper can silently drop them for a fallback to choose.
+    fn units(&self) -> Vec<Vec<String>>;
 }
 
 /// The document an op writes, as the tree names it.
@@ -338,11 +349,15 @@ fn edit_node(resource: TreePath, path: &[PathStep]) -> TreePath {
     tree.action("field-edit")
 }
 
-/// The kind of `action` as the app publishes it, or why it is not published.
+/// The kind of `action` as the app publishes it, or why it is not published. `read` is what the
+/// receiver read the change write, when it read it.
 fn published_kind(
     document: &WrittenDocument<'_>,
     surface: &dyn ReceiptSurface,
     action: &ClaimedAction,
+    read: Option<&crate::units::Written>,
+    units: &[UnitPath],
+    unread: bool,
 ) -> Result<ActionKind, ReceiptRefusal> {
     match action {
         ClaimedAction::Verb { action, .. } => {
@@ -358,7 +373,30 @@ fn published_kind(
                 .ok_or_else(|| ReceiptRefusal::NotPublished(format!("{action}")))
         }
         ClaimedAction::Edit { kind, path } => {
-            if (!kind.is_empty() && kind != surface.kind()) || !surface.editable(path) {
+            // A whole-record edit offers edits of every unit it writes, the record's own when it
+            // names none: a unit holding a read-only field is its verbs' alone. A receiver that
+            // did not read the change cannot know which units it wrote, and a claim names what
+            // its action may write, not the part of that it used: it is judged as writing every
+            // unit the action may, so a claim cannot hide a read-only unit by leaving it out.
+            let every = (unread && path.is_empty()).then(|| surface.footprint(action));
+            let written: &[UnitPath] = if let Some(every) = every.as_deref() {
+                every
+            } else if path.is_empty() && !units.is_empty() {
+                units
+            } else {
+                std::slice::from_ref(path)
+            };
+            // A receiver that read the change judges the fields it wrote in the record unit as
+            // the store's direct-edit verb does, so a write of a read-only field is refused
+            // though another field of the same record offers edits.
+            let offers = |unit: &UnitPath| {
+                if unit.is_empty() && !unread {
+                    record_unit_offers(surface, read, false)
+                } else {
+                    surface.editable(unit)
+                }
+            };
+            if (!kind.is_empty() && kind != surface.kind()) || !written.iter().all(offers) {
                 return Err(ReceiptRefusal::NotPublished(format!(
                     "field edit at {}",
                     unit_label(path)
@@ -370,6 +408,71 @@ fn published_kind(
             Ok(ActionKind::Undoable)
         }
     }
+}
+
+/// Whether a change queues work outside its record, and the outbox units that reaches: what a
+/// change put into an outbox reaches outside whatever its action, and one that queued nothing did
+/// not, though its action may queue. A receiver that read the change goes by the entries it put
+/// into an outbox; one deciding a sealed op goes by its claim, and the devices that open it check
+/// what it really queued.
+fn queued_outside(
+    claim: &ChangeClaim,
+    read: Option<&crate::units::Written>,
+    outboxes: &[UnitPath],
+) -> (bool, Vec<UnitPath>) {
+    let in_outbox = |units: &[UnitPath]| {
+        units.iter().any(|unit| {
+            outboxes
+                .iter()
+                .any(|outbox| crate::surface::covers(outbox, unit))
+        })
+    };
+    // A history step or a framework change may touch any unit, and its claim says so rather than
+    // naming the entries it queued: what it really queued is left to the devices that open it, as
+    // for a sealed op.
+    let claims_any_unit = claim.action.members().into_iter().all(|member| {
+        matches!(
+            member,
+            ClaimedAction::History(_) | ClaimedAction::Framework(_)
+        )
+    });
+    // A sealed op's claim names what its action may write, not what it queued. An edit whose path
+    // lies inside an entry writes there, and a claim cannot tell that from a push on units alone:
+    // any other write of the outbox may have put an entry in it.
+    let inside = match &claim.action {
+        ClaimedAction::Edit { path, .. } => outboxes.iter().any(|outbox| inside_unit(outbox, path)),
+        _ => false,
+    };
+    let queues = match read {
+        Some(read) => in_outbox(&read.added),
+        None if claims_any_unit || inside => false,
+        None => in_outbox(&claim.units),
+    };
+    let footprint = if queues || in_outbox(&claim.units) {
+        outboxes.to_vec()
+    } else {
+        Vec::new()
+    };
+    (queues, footprint)
+}
+
+/// Whether a whole-record edit's fields in the record unit offer edits: a receiver that read the
+/// change judges each field it wrote that the surface names, as the store's direct-edit verb does,
+/// and one that could not refuses whenever the record unit holds a read-only field. A root key the
+/// surface names no field for is nothing its type guards, as at the store.
+fn record_unit_offers(
+    surface: &dyn ReceiptSurface,
+    read: Option<&crate::units::Written>,
+    unread: bool,
+) -> bool {
+    if unread {
+        return surface.editable(&[]);
+    }
+    read.is_none_or(|read| {
+        read.fields
+            .iter()
+            .all(|field| !surface.names_field(field) || surface.editable(field))
+    })
 }
 
 /// Whether `path` lies inside `unit`: a write to what it holds (an entry of
@@ -385,7 +488,9 @@ fn inside_unit(unit: &[PathStep], path: &[PathStep]) -> bool {
     under || entry
 }
 
-fn unit_label(unit: &[PathStep]) -> String {
+/// How a refusal names a storage unit, and `(document)` for the record itself.
+#[must_use]
+pub fn unit_label(unit: &[PathStep]) -> String {
     if unit.is_empty() {
         return "(document)".into();
     }
@@ -459,36 +564,14 @@ pub fn check_claims(
             })
         };
         let read = written.map(|written| written(&claim.change));
-        // A history step or a framework change may touch any unit, and its
-        // claim says so rather than naming the entries it queued: what it
-        // really queued is left to the devices that open it, as for a
-        // sealed op.
-        let claims_any_unit = claim.action.members().into_iter().all(|member| {
-            matches!(
-                member,
-                ClaimedAction::History(_) | ClaimedAction::Framework(_)
-            )
-        });
-        // A sealed op's claim names what its action may write, not what it
-        // queued. An edit whose path lies inside an entry writes there, and a
-        // claim cannot tell that from a push on units alone: any other write
-        // of the outbox may have put an entry in it.
-        let inside = match &claim.action {
-            ClaimedAction::Edit { path, .. } => {
-                outboxes.iter().any(|outbox| inside_unit(outbox, path))
-            }
-            _ => false,
-        };
-        let queues = match &read {
-            Some(read) => in_outbox(&read.added),
-            None if claims_any_unit || inside => false,
-            None => in_outbox(&claim.units),
-        };
+        let written_units = read.as_ref().map_or(&claim.units, |read| &read.units);
+        // A change whose writes the receiver did not read (a sealed op, a record it does not
+        // hold) cannot be told apart by them: what it wrote is unknown, and only what its
+        // action may write is known.
+        let unread = read.as_ref().is_none_or(|read| read.units.is_empty());
+        let (queues, mut footprint) = queued_outside(claim, read.as_ref(), &outboxes);
+        // A change that queued nothing did not reach outside, though its action may queue.
         let queued_nothing = !queues && !outboxes.is_empty();
-        let mut footprint: Vec<UnitPath> = Vec::new();
-        if queues || in_outbox(&claim.units) {
-            footprint.extend(outboxes.iter().cloned());
-        }
         // A store's change is decided as the verb it was written under, which the store judged
         // when it wrote it: its edits of whole records bound what it may write, and grant nothing
         // beside the verb.
@@ -497,13 +580,21 @@ pub fn check_claims(
         // document shared by several apps keeps per change, or the app its route was made under
         // for a write naming none (a device's own edit of the record).
         let app = claim_app(claim, document);
+        // A store's change writes what its group's footprint says, the one place that bounds its
+        // whole-record edit by the units of the verb it was written under.
+        if store_verb.is_some() {
+            footprint.extend(surface.footprint(&claim.action));
+        }
         for member in claim.action.members() {
             let store_member = store_verb.is_some();
             let kind = match member {
                 ClaimedAction::Verb { .. } if store_member => ActionKind::Undoable,
                 // The whole-record edit beside the verb grants nothing and only bounds what the
                 // verb wrote: it is of the record's kind, whether or not the record offers any
-                // field to edit directly (a record its verbs alone write, the vault's among them).
+                // field to edit directly (a record its verbs alone write, the vault's among
+                // them). A direct edit is judged by the fields it wrote in the record unit, as an
+                // unstamped one is: a read-only field there is its verbs' alone. The units beside
+                // it are bounded by the verb's footprint below.
                 ClaimedAction::Edit { kind, path } if store_member && path.is_empty() => {
                     if !kind.is_empty() && kind != surface.kind() {
                         return Err(ReceiptRefusal::NotPublished(format!(
@@ -511,17 +602,32 @@ pub fn check_claims(
                             unit_label(path)
                         )));
                     }
+                    let edited = record_unit_offers(surface, read.as_ref(), unread);
+                    if store_verb == Some(tilo_actions::surface::TYPE_VERB) && !edited {
+                        return Err(ReceiptRefusal::NotPublished(format!(
+                            "field edit at {}",
+                            unit_label(path)
+                        )));
+                    }
                     ActionKind::Undoable
                 }
-                _ => published_kind(document, surface, member)?,
+                _ => published_kind(
+                    document,
+                    surface,
+                    member,
+                    read.as_ref(),
+                    written_units,
+                    unread,
+                )?,
             };
             let kind = match kind {
                 _ if queues => ActionKind::Outside,
                 ActionKind::Outside if queued_nothing => ActionKind::Undoable,
                 kind => kind,
             };
+            // A store's whole-record edit grants nothing beside its verb, and the group's
+            // footprint above bounds what it wrote.
             if store_member && !matches!(member, ClaimedAction::Verb { .. }) {
-                footprint.extend(surface.footprint(member));
                 continue;
             }
             claim_allowed(
@@ -533,11 +639,7 @@ pub fn check_claims(
             )?;
             footprint.extend(surface.footprint(member));
         }
-        if let Some(unit) = claim.units.iter().find(|unit| {
-            !footprint
-                .iter()
-                .any(|allowed| crate::surface::covers(allowed, unit))
-        }) {
+        if let Some(unit) = crate::surface::uncovered(&footprint, &claim.units) {
             return Err(ReceiptRefusal::OutsideFootprint {
                 action: label(&claim.action),
                 unit: unit_label(unit),
@@ -1572,11 +1674,17 @@ impl ReceiptSurface for AllowedUnits<'_> {
     fn editable(&self, path: &[PathStep]) -> bool {
         self.of.editable(path)
     }
+    fn names_field(&self, path: &[PathStep]) -> bool {
+        self.of.names_field(path)
+    }
     fn footprint(&self, _: &ClaimedAction) -> Vec<UnitPath> {
         self.units.to_vec()
     }
     fn outboxes(&self) -> Vec<UnitPath> {
         self.of.outboxes()
+    }
+    fn units(&self) -> Vec<Vec<String>> {
+        self.of.units()
     }
 }
 

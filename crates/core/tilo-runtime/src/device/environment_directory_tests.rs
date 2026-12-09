@@ -112,6 +112,29 @@ fn an_app_makes_changes_and_lists_environments() {
         "the environment holds the grant: {granted:?}"
     );
 
+    // A write inside its grant goes through: the record queues it in its outbox, which is a unit
+    // of its own, and the store admits what a verb queues there as the peer does.
+    let inside = source.join("notes.txt");
+    call(
+        &tree,
+        &caller,
+        "touch",
+        json!({"record": created, "device": "this-device", "paths": [inside.display().to_string()]}),
+    )
+    .expect("a path the environment was granted is touched");
+    call(
+        &tree,
+        &caller,
+        "append",
+        json!({
+            "record": created,
+            "device": "this-device",
+            "paths": [inside.display().to_string()],
+            "text": "one line",
+        }),
+    )
+    .expect("a path the environment was granted is appended to");
+
     // It lists them, and the one it made is there.
     let listed = call(&tree, &caller, "list", json!({})).expect("the call is admitted");
     assert!(

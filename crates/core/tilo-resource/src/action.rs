@@ -1317,14 +1317,6 @@ fn apply_operation(
     let mut cx = ActionCx::for_apply(doc, payload, now_ms);
     let shape = record.shape;
     let units = crate::footprint::has_units(shape);
-    // The unit index, kept once something applied: a refused action
-    // writes nothing.
-    let index = |doc: &mut Doc| {
-        if units {
-            crate::footprint::index(doc, shape).map_err(automerge_refused)?;
-        }
-        Ok::<(), ActionError>(())
-    };
     let queues = operation.queues();
     // A member of a group whose record the group holds in memory runs on it there; a member
     // that writes the document itself (a field edit, a change an outbox queues on) first
@@ -1338,7 +1330,7 @@ fn apply_operation(
     }
     if operation.is_edit() {
         apply_edit_queued(record, operation, doc, &mut cx)?;
-        return index(doc);
+        return Ok(());
     }
     // An item method reads and writes its item alone; what it wrote is
     // its item's, within its footprint.
@@ -1348,7 +1340,7 @@ fn apply_operation(
         drop(minting);
         if let Some(performed) = performed {
             performed.map_err(refusal_refused)?;
-            return index(doc);
+            return Ok(());
         }
     }
     // The record the previous action of this type left behind, brought
@@ -1416,7 +1408,6 @@ fn apply_operation(
         _ => (record.write)(current.as_ref(), doc),
     }
     .map_err(model_refused)?;
-    index(doc)?;
     crate::apply_cache::seal_stored(doc);
     // Kept once all it wrote is written: inside a transaction still open (a caller applying
     // several actions before it commits), the record exactly as the action wrote it, which the
@@ -1612,9 +1603,6 @@ mod held {
             _ => (record.write)(current.as_ref(), doc),
         }
         .map_err(model_refused)?;
-        if units {
-            crate::footprint::index(doc, record.shape).map_err(super::automerge_refused)?;
-        }
         crate::apply_cache::seal_stored(doc);
         // The next action of its type in the same transaction starts from it as written.
         crate::apply_cache::keep_open((record.kind)(), current, doc);
