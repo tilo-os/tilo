@@ -204,7 +204,7 @@ type OutsideEmoji {
 
 /// A message. Who wrote it, when, and its edits come from the log.
 type Message {
-    body: RichText
+    body: RichText (readonly)
     /// The message this one answers inline, quoted above it.
     reply_to: Option<Message>
     /// The side conversation branched off this message.
@@ -233,16 +233,16 @@ type Message {
     live_share: Option<LiveShare> = .none
     /// Who wrote it, when it was written somewhere else: as that place shows them, with the
     /// picture they wear there and the service's name. None for a message written here.
-    outside: Option<OutsideAuthor> = .none
+    outside: Option<OutsideAuthor> (readonly) = .none
     /// The pictures its words carry from where it was written: that service's custom emoji,
     /// each drawn by the address it gives.
     outside_emoji: Collection<OutsideEmoji>
     /// Who wrote it where it was written, as that place named them, for a message carried over
     /// from the native Chat or relayed from another service: its own history names whoever
     /// carried or relayed it.
-    by: Text = ""
+    by: Text (readonly) = ""
     /// Where a message carried or relayed here was written.
-    written_in: Text = "the native Chat"
+    written_in: Text (readonly) = "the native Chat"
     /// When it was written there, in milliseconds since 1970; 0 for a message written here.
     written: Int = 0
     /// The reactions it had in the native Chat, each emoji with how many reacted with it: who
@@ -270,19 +270,19 @@ type Report (readers: author and moderator) {
     /// The message reported; none once it was deleted.
     message: Option<Message>
     /// Who wrote the reported message.
-    person: Option<Actor>
+    person: Option<Actor> (readonly)
     /// What the message said when it was reported, read again after it was deleted.
     said: Text
     /// Why, in the reporter's words.
     reason: Text
     /// What a moderator, or the workspace's moderation agent, decided about it: empty while it
     /// is open.
-    decision: Text = ""
+    decision: Text (readonly) = ""
     /// Why a moderator overturned that decision, which opens the report again: empty while the
     /// decision stands. Who decided and who overturned, and when, are the report's history.
     overturned: Text = ""
     /// The decision banned the person from the workspace: overturning it lets them back in.
-    banned: Bool = false
+    banned: Bool (readonly) = false
 }
 
 /// A separate conversation within a channel or a direct conversation.
@@ -357,9 +357,9 @@ type Attached {
 type RelayedReaction {
     emoji: Text
     /// Who gave it there, as the relay names them: the service and the account (`discord/3001`).
-    persona: Text
+    persona: Text (readonly)
     /// The name that place shows for them.
-    by: Text
+    by: Text (readonly)
 }
 
 /// A piece of a message kept as parts rather than as rich text: its text, or a block's source.

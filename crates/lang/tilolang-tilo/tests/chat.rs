@@ -3581,3 +3581,65 @@ fn a_messages_file_is_saved_where_the_person_says() {
         other => panic!("the export answers the file: {other:?}"),
     }
 }
+
+/// A direct edit of who wrote a message is refused: `by`, `written_in` and the outside author
+/// are the relay's to set, so a control or a program cannot say someone else wrote it. The body
+/// still edits, as its author's `edit` does.
+#[test]
+fn a_direct_edit_of_what_a_message_says_who_wrote_it_is_refused() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
+    let all = Value::resource(&ada.host.root_of(APP).unwrap());
+    ada.commit();
+    let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
+    ada.commit();
+    let sent = call(
+        &ada,
+        "send",
+        vec![design, rich("Hello there"), Value::none()],
+    );
+    ada.commit();
+    let message = match &sent {
+        Value::Ref(reference) => (*reference.target).clone(),
+        other => panic!("a message: {other:?}"),
+    };
+    let meta = ada.host.package(APP).unwrap().meta;
+    let kind = tilolang_tilo::meta::MetaExt::kind_of(&meta, "Message");
+    let plan_as = |action_id: &str, args: serde_json::Value| {
+        ada.host.plan(&tilolang_tilo::publish::PlanRequest {
+            app: APP,
+            kind: &kind,
+            action_id,
+            resource: Some(&message.id_string()),
+            args: args.as_object().unwrap(),
+            caller: None,
+            from: None,
+        })
+    };
+    let plan = |field: &str, value: serde_json::Value| {
+        plan_as(
+            "edit-text",
+            serde_json::json!({ "field": field, "value": value }),
+        )
+    };
+    let why = plan("by", serde_json::json!("someone else")).expect_err("`by` is the relay's");
+    assert_eq!(why, "`by` is changed only by the record's actions");
+    let why = plan("written_in", serde_json::json!("elsewhere")).expect_err("the relay says where");
+    assert_eq!(why, "`written_in` is changed only by the record's actions");
+    let why = plan("outside", serde_json::json!("{}")).expect_err("the relay says who wrote it");
+    assert_eq!(why, "`outside` is changed only by the record's actions");
+    // A paragraph edit of the body is a direct edit too, refused in the same words.
+    let paragraph = serde_json::json!({ "block": "body.0", "text": "Forged words" });
+    let why = plan_as("edit-block", paragraph).expect_err("the body is its author's `edit`");
+    assert_eq!(why, "`body` is changed only by the record's actions");
+    // The author's `edit` is the action that owns the body, and still changes it.
+    call(
+        &ada,
+        "edit",
+        vec![Value::resource(&message), rich("Edited words")],
+    );
+    ada.commit();
+    match ada.read(&message, "body") {
+        Value::Rich(rich) => assert_eq!(rich.written_text(), "Edited words"),
+        other => panic!("the message says: {other:?}"),
+    }
+}
