@@ -146,7 +146,8 @@ impl Runner {
                 ..collab_types::Stamp::default()
             };
             self.workspaces
-                .record_command(
+                .record_command_as(
+                    self.signer().await?,
                     workspace,
                     &app,
                     &reader,
@@ -266,7 +267,8 @@ impl Runner {
                 ..collab_types::Stamp::default()
             };
             self.workspaces
-                .record_command(
+                .record_command_as(
+                    self.signer().await?,
                     &workspace,
                     app,
                     &reader,

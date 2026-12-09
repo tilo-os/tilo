@@ -4900,7 +4900,26 @@ impl Workspaces {
         reader: &str,
         command: collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, RecordFailure> {
-        let device = self.signing_device();
+        self.record_command_as(self.signing_device(), workspace, app, reader, command)
+            .await
+    }
+
+    /// [`Self::record_command`], each write signed by `device`: this device's backup runner, a
+    /// workspace service it certified. Before the write, the runner's row holds the certificate
+    /// `device` has now, and this device lists it as its runner, so that every copy knows it
+    /// ([`tilo_peer_state::PeerGovernance::lists_backup_runner`]).
+    ///
+    /// # Errors
+    /// As [`Self::record_command`].
+    #[cfg(any(feature = "apps", feature = "agents"))]
+    pub async fn record_command_as(
+        &self,
+        device: std::sync::Arc<super::MemberDevice>,
+        workspace: &str,
+        app: &str,
+        reader: &str,
+        command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, RecordFailure> {
         if !command.writes() {
             return self
                 .resource_read(workspace, reader, &command)
@@ -4911,6 +4930,36 @@ impl Workspaces {
             .workspace(workspace)
             .await
             .map_err(|error| RecordFailure::Failed(error.to_string()))?;
+        let (runner, own) = (device.cert.device_public_key, self.signing_device());
+        if device.cert.capabilities.workspace_service
+            && device.cert.issuer.as_deref() == Some(&own.cert)
+        {
+            let mut hosted = state.lock().await;
+            if !hosted.peer().governance().lists_device(&device.cert)
+                || !hosted.peer().governance().lists_backup_runner(&runner)
+            {
+                let now = tilo_clock::wall();
+                let refused = |why| {
+                    let refusal = tilo_resource_store::Refusal::NotPermitted(why);
+                    RecordFailure::Refused(refused_words(&refusal))
+                };
+                let mut candidate = hosted.peer().clone();
+                candidate
+                    .governance_mut()
+                    .admit_member_device(&device.cert, device.signer.as_ref(), now)
+                    .map_err(refused)?;
+                candidate
+                    .governance_mut()
+                    .list_backup_runner(Some(runner), own.signer.as_ref(), now)
+                    .map_err(refused)?;
+                let collaboration = hosted.collaboration().clone();
+                hosted
+                    .keep(candidate, &self.inner.host.key, now, |_, _| {
+                        Ok(collaboration)
+                    })
+                    .map_err(RecordFailure::Failed)?;
+            }
+        }
         let by_app = app_records::written_by_app(&command, app);
         let (device, command) = (&device, &command);
         let written = write_with_keys(&state, move |hosted| {

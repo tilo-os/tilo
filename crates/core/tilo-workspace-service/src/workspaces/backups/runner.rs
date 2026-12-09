@@ -189,6 +189,10 @@ pub struct Runner {
     places: Arc<dyn Places>,
     /// The work under way here, by workspace and plan.
     running: Mutex<BTreeMap<(String, String), Arc<Stop>>>,
+    /// The key this runner writes what it restores under, certified by this device as one of its
+    /// workspace services, and listed by it as its backup runner: only a change it signs may bring
+    /// a record back from a backup.
+    signer: tokio::sync::Mutex<Option<Arc<super::super::MemberDevice>>>,
 }
 
 /// Why work did not finish.
@@ -219,7 +223,46 @@ impl Runner {
             workspaces,
             places,
             running: Mutex::new(BTreeMap::new()),
+            signer: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// The runner as it signs what it restores: its own key, certified by the device this service
+    /// signs as under that device's certificate of now. The key is the device's signature of one
+    /// fixed text, so the device has one runner, whichever process asks.
+    async fn signer(&self) -> Result<Arc<super::super::MemberDevice>, Failure> {
+        let device = self.workspaces.signing_device();
+        let mut held = self.signer.lock().await;
+        if let Some(runner) = held.as_ref()
+            && runner.cert.issuer.as_deref() == Some(&device.cert)
+        {
+            return Ok(Arc::clone(runner));
+        }
+        let failed =
+            |error: &dyn std::fmt::Display| Failure::Failed(format!("the backup runner: {error}"));
+        let seed = device
+            .signer
+            .sign(b"tilo backup runner".to_vec())
+            .await
+            .map_err(|error| failed(&error))?;
+        let key =
+            ed25519_dalek::SigningKey::from_bytes(&blake3::derive_key("tilo backup runner", &seed));
+        let mut cert = tilo_user_identity::prepare_service_cert(
+            &device.cert,
+            key.verifying_key().to_bytes(),
+            "Backups",
+            tilo_clock::unix_now_ns(),
+        );
+        tilo_user_identity::sign_device_cert_async(&mut cert, device.signer.as_ref())
+            .await
+            .map_err(|error| failed(&error))?;
+        let runner = Arc::new(super::super::MemberDevice {
+            cert,
+            signer: Arc::new(key),
+        });
+        *held = Some(Arc::clone(&runner));
+        drop(held);
+        Ok(runner)
     }
 
     /// Do the work due at `now_ms` in every workspace this device holds whose owner its person

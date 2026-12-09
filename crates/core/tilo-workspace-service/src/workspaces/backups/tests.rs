@@ -864,6 +864,93 @@ async fn a_selective_restore_is_one_step_an_undo_takes_back() {
     setup.host.shutdown().await;
 }
 
+/// The note `a` brought back from `run` at `at_ms`, by `setup`'s runner.
+async fn restores_a(setup: &Setup, run: &str, at_ms: i64) {
+    let chosen = format!("{APP}/{}/a", setup.kind);
+    let (plan, run) = (Id::from_raw(PLAN.to_owned()), run.to_owned());
+    setup
+        .apply(BackupPlans::RESTORE_RUN.with((plan, run, String::new(), vec![chosen], at_ms)))
+        .await;
+    let ran = setup.tick(at_ms.saturating_add(1)).await;
+    assert!(
+        matches!(ran, Ran::Restored(..)),
+        "the note was restored: {ran:?}"
+    );
+}
+
+/// The workspace services of this device that `setup`'s workspace lists as rows of their own,
+/// by key.
+async fn services(setup: &Setup) -> BTreeMap<[u8; 32], tilo_user_identity::DeviceCert> {
+    let device = setup.workspaces().signing_device().cert.device_public_key;
+    let state = setup
+        .workspaces()
+        .workspace(&setup.workspace)
+        .await
+        .unwrap();
+    let certificates = state.lock().await.peer().certificates();
+    let mut services = BTreeMap::new();
+    for cert in certificates {
+        if cert.capabilities.workspace_service
+            && cert.issuer.as_ref().map(|issuer| issuer.device_public_key) == Some(device)
+            && state.lock().await.peer().governance().lists_device(&cert)
+        {
+            services.insert(cert.device_public_key, cert);
+        }
+    }
+    services
+}
+
+/// A device has one backup runner, certified by the device's certificate of now. After the
+/// service starts again, a restore is written under the runner the one before used; after the
+/// device's certificate is renewed, under the same key, certified by the renewed one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_restores_under_one_runner_its_certificate_of_now_certifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut setup = Setup::new(dir.path(), None).await;
+    let run = Setup::kept(setup.tick(night(0)).await).remove(0);
+    setup.note("a", b"written after the run").await;
+    restores_a(&setup, &run, night(0).saturating_add(20)).await;
+    let first = services(&setup).await;
+    assert_eq!(first.len(), 1, "one runner: {first:?}");
+
+    let places = Arc::clone(&setup.account) as Arc<dyn Places>;
+    setup.runner = Runner::new(setup.workspaces().clone(), places);
+    setup.note("a", b"written after the first restore").await;
+    restores_a(&setup, &run, night(0).saturating_add(40)).await;
+    assert!(
+        services(&setup).await.keys().eq(first.keys()),
+        "the same runner after a start"
+    );
+
+    let device = setup.workspaces().signing_device();
+    let key = device.signer.device_signing_key().unwrap();
+    let renewed = tilo_peer_state::fixture::labelled_with(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        &key,
+        &device.cert.device_label,
+        device.cert.capabilities.clone(),
+        device.cert.issued_at_ns.saturating_add(1),
+        None,
+    );
+    setup
+        .workspaces()
+        .set_member_device(Arc::new(crate::workspaces::MemberDevice {
+            cert: renewed.clone(),
+            signer: Arc::new(key),
+        }));
+    setup.note("a", b"written after the renewal").await;
+    restores_a(&setup, &run, night(0).saturating_add(60)).await;
+    let now = services(&setup).await;
+    assert!(now.keys().eq(first.keys()), "the same key");
+    let runner = now.values().next().unwrap();
+    assert_eq!(
+        runner.issuer.as_deref(),
+        Some(&renewed),
+        "certified by the renewed device"
+    );
+    setup.host.shutdown().await;
+}
+
 /// Only the workspace's owner sets its backups: a member who edits everything else is refused
 /// every action of the plans.
 #[tokio::test(flavor = "multi_thread")]
