@@ -24,6 +24,15 @@ for f in /usr/libexec/tilo/tilo-runtime \
   [ "$mode" = 755 ] || { echo "$f has mode $mode, not 755" >&2; exit 1; }
 done
 
+# Tilo's portal asks what the frontend's access dialogs name by their icon: a frontend that shows
+# another icon than those Tilo's tests pin would be asked as a generic dialog unnoticed.
+shown="$(grep -aoE '[a-z0-9-]+-symbolic' /usr/libexec/xdg-desktop-portal | sort -u)"
+pinned="$(grep -v '^#' "$(dirname "$0")/portal-frontend-icons.txt")"
+if [ "$shown" != "$pinned" ]; then
+  printf 'the portal frontend shows the icons\n%s\nnot the pinned\n%s\n' "$shown" "$pinned" >&2
+  exit 1
+fi
+
 missing="$(ldd /usr/bin/tilo-session /usr/bin/xwayland-satellite | awk '/not found/ { print $1 }')"
 if [ -n "$missing" ]; then
   printf 'the session or xwayland-satellite has unresolved runtime libraries:\n%s\n' "$missing" >&2

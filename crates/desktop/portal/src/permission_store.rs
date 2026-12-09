@@ -34,24 +34,24 @@ use tilo_action_policy::Answer;
 use tilo_capabilities::DeviceCap;
 use tilo_capabilities::device_answers::DeviceGrants;
 
-/// The frontend's table of device permissions.
-const DEVICES_TABLE: &str = "devices";
 /// What the frontend writes for an app it allowed, and one it refused.
 const YES: &str = "yes";
 const NO: &str = "no";
 
 /// The device entry `id` of `table` is about, when it is one.
 fn device_of(table: &str, id: &str) -> Option<DeviceCap> {
-    if table != DEVICES_TABLE {
-        return None;
-    }
     DEVICE_ENTRIES
         .into_iter()
-        .find(|device| device.name() == id)
+        .find(|entry| (entry.0, entry.1) == (table, id))
+        .map(|(.., device)| device)
 }
 
-/// The devices the frontend's table has an entry for.
-const DEVICE_ENTRIES: [DeviceCap; 2] = [DeviceCap::Camera, DeviceCap::Microphone];
+/// The frontend's entries that are the person's device answers: table, id and device.
+const DEVICE_ENTRIES: [(&str, &str, DeviceCap); 3] = [
+    ("devices", "camera", DeviceCap::Camera),
+    ("devices", "microphone", DeviceCap::Microphone),
+    ("screenshot", "screenshot", DeviceCap::Screen),
+];
 
 const MAX_TABLE: usize = 96;
 const MAX_ID: usize = 512;
@@ -145,12 +145,14 @@ impl PermissionStore {
         self
     }
 
-    /// The apps the person answered for `device` on this device, as the frontend spells them.
+    /// The apps the person answered for `device` on this device, as the frontend spells them. An
+    /// app some workspace refuses it is left out: the frontend then asks, and the ask is refused.
     fn device_permissions(&self, device: DeviceCap) -> BTreeMap<String, Vec<String>> {
         self.devices
             .kept()
             .into_iter()
             .filter(|kept| kept.this_device && kept.answer.cap == device)
+            .filter(|kept| !self.devices.refused_somewhere(&kept.answer.app, device))
             .map(|kept| {
                 let word = if kept.answer.answer == Answer::Allow {
                     YES
@@ -164,16 +166,16 @@ impl PermissionStore {
 
     /// The device entries whose permissions changed since the frontend last heard of them, however
     /// they changed: here, or by the person on another of their devices.
-    pub fn changed_devices(&self) -> Vec<(String, ChangedEntry)> {
+    pub fn changed_devices(&self) -> Vec<(&'static str, &'static str, ChangedEntry)> {
         let mut announced = self.announced.lock_recover();
         DEVICE_ENTRIES
             .into_iter()
-            .filter_map(|device| {
+            .filter_map(|(table, id, device)| {
                 let now = self.device_permissions(device);
                 (announced.get(&device) != Some(&now)).then(|| {
                     announced.insert(device, now);
-                    let entry = self.viewed(DEVICES_TABLE, device.name(), StoredEntry::default());
-                    (device.name().to_owned(), changed_of(&entry))
+                    let entry = self.viewed(table, id, StoredEntry::default());
+                    (table, id, changed_of(&entry))
                 })
             })
             .collect()
@@ -460,9 +462,8 @@ impl PermissionStoreBackend {
 /// Tell the frontend about every device entry that changed since it last heard: the person's
 /// answers change on their other devices too, and the frontend keeps what it read.
 pub(crate) async fn announce_devices(connection: &zbus::Connection, store: &PermissionStore) {
-    for (id, changed) in store.changed_devices() {
-        if let Err(error) = announce(connection, DEVICES_TABLE.to_owned(), id, false, changed).await
-        {
+    for (table, id, changed) in store.changed_devices() {
+        if let Err(error) = announce(connection, table.into(), id.into(), false, changed).await {
             tracing::warn!(%error, "the frontend did not hear of a device answer");
         }
     }
@@ -870,18 +871,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_frontends_screenshot_entry_reads_the_persons_screen_answer() {
+        use std::sync::Arc;
+        use tilo_capabilities::device_answers::{AnswersRecord, DeviceAnswer};
+        use tilo_lock::MutexRecover as _;
+
+        let grants = DeviceGrants::unkept();
+        let kept: Arc<std::sync::Mutex<Vec<DeviceAnswer>>> = Arc::default();
+        let (shown, written) = (Arc::clone(&kept), Arc::clone(&kept));
+        grants.keep_in(AnswersRecord {
+            this_device: [0; 32],
+            kept: Arc::new(move || shown.lock_recover().clone()),
+            revision: Arc::new(|| 0),
+            devices: Arc::new(Vec::new),
+            answer: Arc::new(move |answer| written.lock_recover().push(answer)),
+            take_back: Arc::new(|_, _, _| {}),
+        });
+        let store = PermissionStore::load(None).answering(grants.clone());
+        grants.answer(
+            "org.example.App",
+            DeviceCap::Screen,
+            Answer::Deny,
+            tilo_action_types::Lifetime::UntilRevoked,
+        );
+        let (permissions, _) = store
+            .lookup("screenshot", "screenshot")
+            .expect("the screenshot entry reads");
+        assert_eq!(
+            permissions.get("org.example.App").map(Vec::as_slice),
+            Some(&[NO.to_owned()][..]),
+            "one answer for the screen, whichever asks"
+        );
+        assert!(
+            store
+                .set_permission(
+                    "screenshot",
+                    true,
+                    "screenshot",
+                    "org.example.App",
+                    vec![YES.to_owned()],
+                )
+                .is_err(),
+            "the screenshot device entry is read only"
+        );
+    }
+
     /// Each device entry is told to the frontend once until it changes.
     #[test]
     fn a_device_entry_is_announced_once_until_it_changes() {
         let store = PermissionStore::load(None);
-        let first: Vec<String> = store
+        let first: Vec<&str> = store
             .changed_devices()
             .into_iter()
-            .map(|(id, _)| id)
+            .map(|(_, id, _)| id)
             .collect();
         assert_eq!(
             first,
-            ["camera", "microphone"],
+            ["camera", "microphone", "screenshot"],
             "the frontend hears each entry once"
         );
         assert!(store.changed_devices().is_empty());

@@ -1,7 +1,9 @@
 //! `org.freedesktop.impl.portal.Access`: the frontend's generic "may this
 //! app...?" dialog (the camera, the location and other permissions the
 //! frontend keeps in its own permission store), asked as a question of
-//! kind [`crate::consent::ACCESS_QUESTION`] with the app's own words.
+//! kind [`crate::consent::ACCESS_QUESTION`]: in Tilo's words for what its
+//! icon names, and in the frontend's own words, never kept, for
+//! any other.
 
 use std::collections::HashMap;
 
@@ -11,9 +13,25 @@ use zbus::names::{InterfaceName, MemberName};
 use zbus::object_server::{DispatchResult2, SignalEmitter};
 use zbus::zvariant::OwnedValue;
 
-use crate::Portal;
+use tilo_capabilities::DeviceCap;
+
 use crate::consent::{ACCESS_QUESTION, AccessQuestion, AccessText};
 use crate::reply::{Reply, Results, answer};
+use crate::{Portal, question_handle};
+
+/// What the frontend's dialog asks for, by the icon it shows: the capability the card words, and
+/// the device it is the person's device answer for. The frontend is a system component, so its icon
+/// is a trusted signal. The icons it shows are pinned in `os/tests/portal-frontend-icons.txt`,
+/// which the image checks against the frontend it ships; its wallpaper icon stays a generic ask.
+const ICONS: [(&str, &str, Option<DeviceCap>); 3] = [
+    ("camera-web-symbolic", "camera", Some(DeviceCap::Camera)),
+    (
+        "applets-screenshooter-symbolic",
+        "screenshot",
+        Some(DeviceCap::Screen),
+    ),
+    ("find-location-symbolic", "location", None),
+];
 
 /// The bound on each of the app's texts.
 const MAX_TEXT: usize = 1024;
@@ -76,27 +94,46 @@ impl Access {
         connection: &zbus::Connection,
         call: AccessDialogCall,
     ) -> Reply {
-        let (handle, app_id, parent_window, title, subtitle, body, _options) = call;
+        let (handle, app_id, parent_window, title, subtitle, body, options) = call;
         answer(async {
             let auth = self
                 .portal
                 .authenticate(header, handle.as_str(), &app_id, Some(&parent_window))
                 .await?;
             let path = handle.as_str();
+            let icon = options
+                .get("icon")
+                .and_then(|icon| <&str>::try_from(icon).ok());
+            let typed = ICONS.into_iter().find(|(known, ..)| Some(*known) == icon);
             let question = AccessQuestion {
-                capability: "access".into(),
+                capability: typed
+                    .map_or("access", |(_, capability, _)| capability)
+                    .into(),
                 reason: None,
                 // The frontend keeps the answer in its permission store.
                 may_remember: false,
-                text: Some(AccessText {
+                text: typed.is_none().then(|| AccessText {
                     title: bounded(title),
                     subtitle: bounded(subtitle),
                     body: bounded(body),
                 }),
             };
-            let asked = self
-                .portal
-                .ask(&auth.caller, path, ACCESS_QUESTION, question);
+            let (caller, portal) = (&auth.caller, &self.portal);
+            let asked = async move {
+                match typed.and_then(|(.., device)| device) {
+                    Some(device) => {
+                        let handle = question_handle(path);
+                        portal
+                            .consents
+                            .decide(caller, &handle, device, question)
+                            .await
+                    }
+                    None => portal
+                        .ask(caller, path, ACCESS_QUESTION, question)
+                        .await
+                        .map(drop),
+                }
+            };
             self.portal
                 .requests
                 .run(connection, path, auth.owner.as_str(), async {

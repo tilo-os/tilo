@@ -156,6 +156,15 @@ impl DeviceGrants {
             .map_or(Answer::Ask, |(answer, _)| answer)
     }
 
+    /// Whether some workspace refuses `app` the device `cap`.
+    #[must_use]
+    pub fn refused_somewhere(&self, app: &str, cap: DeviceCap) -> bool {
+        self.refused
+            .lock_recover()
+            .iter()
+            .any(|(_, refused, device)| refused == app && *device == cap)
+    }
+
     /// The answer the person gave `app` for `cap` on this device that still
     /// stands, and how long it lasts: one for the session, else one kept.
     #[must_use]

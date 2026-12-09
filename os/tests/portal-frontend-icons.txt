@@ -1,0 +1,7 @@
+# The icons xdg-desktop-portal shows with the access dialogs it asks Tilo's portal backend, sorted:
+# every `-symbolic` name in its program. image-programs-contract.sh checks the shipped frontend
+# shows exactly these; the portal's tests check what Tilo asks for each.
+applets-screenshooter-symbolic
+camera-web-symbolic
+find-location-symbolic
+preferences-desktop-wallpaper-symbolic

@@ -1280,6 +1280,26 @@ async fn a_portal_question_is_raised_in_the_askers_workspace() {
 }
 /// The frontend's generic dialog, asked for `app` as request `request`.
 async fn access_dialog(from: &zbus::Connection, request: &str, app: &str) -> zbus::Result<Reply> {
+    access_dialog_with(from, request, app, None, "Allow it to use the camera?").await
+}
+
+/// The same, showing `icon` and titled `title`, as the frontend's own portals ask.
+async fn access_dialog_with(
+    from: &zbus::Connection,
+    request: &str,
+    app: &str,
+    icon: Option<&str>,
+    title: &str,
+) -> zbus::Result<Reply> {
+    let options: HashMap<String, OwnedValue> = icon
+        .map(|icon| {
+            (
+                "icon".to_owned(),
+                OwnedValue::from(zbus::zvariant::Str::from(icon)),
+            )
+        })
+        .into_iter()
+        .collect();
     from.call_method(
         Some(BUS_NAME),
         OBJECT_PATH,
@@ -1289,10 +1309,10 @@ async fn access_dialog(from: &zbus::Connection, request: &str, app: &str) -> zbu
             ObjectPath::try_from(request).expect("request path"),
             app,
             "",
-            "Allow it to use the camera?",
+            title,
             "It wants to use the camera.",
             "",
-            HashMap::<String, OwnedValue>::new(),
+            options,
         ),
     )
     .await?
@@ -1604,4 +1624,304 @@ async fn two_launched_apps_the_frontend_cannot_name_each_get_their_own_card() {
     let (one, two) = tokio::join!(access_dialog(&bed.frontend, &meet, ""), asking_again);
     assert_eq!(one.expect("replied").0, 0);
     assert_eq!(two.expect("replied").0, 1, "each app has its own answer");
+}
+
+const RECORDER: &str = "org.example.Recorder";
+const CAMERA_ICON: Option<&str> = Some("camera-web-symbolic");
+
+/// `bed`'s person keeps their device answers in a record of their own, as the daemon keeps them.
+fn kept_answers(bed: &Bed) {
+    use tilo_capabilities::device_answers::{AnsweringDevice, AnswersRecord, DeviceAnswer};
+    let kept: Arc<std::sync::Mutex<Vec<DeviceAnswer>>> = Arc::default();
+    let (shown, written) = (Arc::clone(&kept), Arc::clone(&kept));
+    bed.portal.consents().grants().keep_in(AnswersRecord {
+        this_device: [0; 32],
+        kept: Arc::new(move || shown.lock().expect("kept").clone()),
+        revision: Arc::new(|| 0),
+        devices: Arc::new(|| {
+            vec![AnsweringDevice {
+                device: [0; 32],
+                label: "laptop".to_owned(),
+            }]
+        }),
+        answer: Arc::new(move |answer| written.lock().expect("kept").push(answer)),
+        take_back: Arc::new(|_, _, _| {}),
+    });
+}
+
+/// The workspace `studio` refuses `app` the camera.
+fn studio_refuses_the_camera(bed: &Bed, app: &str) {
+    bed.portal.consents().grants().refuse_in(
+        [(
+            "studio".to_owned(),
+            app.to_owned(),
+            tilo_capabilities::DeviceCap::Camera,
+        )]
+        .into(),
+    );
+}
+
+/// What the frontend reads of `app` in the camera's entry.
+async fn camera_entry(bed: &Bed, app: &str) -> Option<Vec<String>> {
+    let (mut permissions, _): (HashMap<String, Vec<String>>, OwnedValue) = bed
+        .frontend
+        .call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some(PERMISSION_STORE),
+            "Lookup",
+            &("devices", "camera"),
+        )
+        .await
+        .expect("looked up")
+        .body()
+        .deserialize()
+        .expect("an entry");
+    permissions.remove(app)
+}
+
+/// The card asked as `request`, as the person sees it: its app and what it asks.
+fn card(bed: &Bed, request: &str) -> (Option<String>, serde_json::Value) {
+    let question = bed
+        .questions
+        .question(&question_handle(request))
+        .expect("asked");
+    assert_eq!(question.kind, crate::consent::ACCESS_QUESTION);
+    (question.app_id, question.details)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_that_refuses_the_camera_raises_no_card() {
+    let bed = bed().await;
+    studio_refuses_the_camera(&bed, RECORDER);
+    let handle = question_handle(REQUEST);
+    tokio::select! {
+        reply = access_dialog_with(&bed.frontend, REQUEST, RECORDER, CAMERA_ICON, "Camera?") => {
+            assert_eq!(reply.expect("replied").0, 1, "refused as a decline is");
+        }
+        () = asked(&bed.questions, &handle) => {
+            panic!("a card was raised for a refused camera");
+        }
+    }
+    assert!(bed.questions.pending().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_camera_allow_answers_no_where_the_workspace_refuses_it() {
+    let bed = bed().await;
+    kept_answers(&bed);
+    bed.portal.consents().grants().answer(
+        RECORDER,
+        tilo_capabilities::DeviceCap::Camera,
+        tilo_action_policy::Answer::Allow,
+        tilo_action_types::Lifetime::UntilRevoked,
+    );
+    studio_refuses_the_camera(&bed, RECORDER);
+    assert_eq!(
+        camera_entry(&bed, RECORDER).await,
+        None,
+        "the frontend does not read the kept yes, so it asks"
+    );
+    let (code, _) = access_dialog_with(&bed.frontend, REQUEST, RECORDER, CAMERA_ICON, "Camera?")
+        .await
+        .expect("replied");
+    assert_eq!(code, 1, "the ask is refused");
+    assert!(bed.questions.pending().is_empty(), "nobody was asked");
+    // The frontend writes back the no it was answered: device entries are read only, so the
+    // person's answer stands.
+    assert!(
+        bed.frontend
+            .call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some(PERMISSION_STORE),
+                "SetPermission",
+                &("devices", true, "camera", RECORDER, vec!["no"]),
+            )
+            .await
+            .is_err(),
+        "device entries are read only"
+    );
+    assert_eq!(
+        bed.portal
+            .consents()
+            .grants()
+            .given(RECORDER, tilo_capabilities::DeviceCap::Camera)
+            .map(|(answer, _)| answer),
+        Some(tilo_action_policy::Answer::Allow),
+        "the person's answer stands"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_camera_allow_answers_yes_where_the_workspace_allows_it() {
+    let bed = bed().await;
+    kept_answers(&bed);
+    bed.portal.consents().grants().answer(
+        RECORDER,
+        tilo_capabilities::DeviceCap::Camera,
+        tilo_action_policy::Answer::Allow,
+        tilo_action_types::Lifetime::UntilRevoked,
+    );
+    studio_refuses_the_camera(&bed, "org.example.Painter");
+    assert_eq!(
+        camera_entry(&bed, RECORDER).await,
+        Some(vec!["yes".to_owned()])
+    );
+    let (code, _) = access_dialog_with(&bed.frontend, REQUEST, RECORDER, CAMERA_ICON, "Camera?")
+        .await
+        .expect("replied");
+    assert_eq!(code, 0, "allowed as the person kept it");
+    assert!(bed.questions.pending().is_empty(), "nobody was asked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_the_workspace_allows_is_asked_and_answered_as_the_persons_device_answer() {
+    let bed = bed().await;
+    let answering = async {
+        asked(&bed.questions, &question_handle(REQUEST)).await;
+        let session = Answer {
+            choice: Some(1),
+            ..Answer::default()
+        };
+        assert!(bed.questions.answer(&question_handle(REQUEST), session));
+    };
+    let (reply, ()) = tokio::join!(
+        access_dialog_with(&bed.frontend, REQUEST, RECORDER, CAMERA_ICON, "Camera?"),
+        answering
+    );
+    assert_eq!(reply.expect("replied").0, 0);
+    let caller = PortalCaller {
+        workspace: Some("studio".into()),
+        ..PortalCaller::new(RECORDER)
+    };
+    assert!(
+        bed.portal
+            .consents()
+            .allowed(&caller, tilo_capabilities::DeviceCap::Camera),
+        "allowed for the session, as the person answered"
+    );
+}
+
+/// Each icon the shipped frontend shows with its dialogs (`os/tests/portal-frontend-icons.txt`,
+/// which the image checks against the frontend's own program), and what Tilo's card asks for it:
+/// a capability in Tilo's words and the device it answers, or the generic ask in the frontend's
+/// words. A frontend that shows another icon fails the image's check, and then this one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frontends_icons_are_asked_in_tilos_words() {
+    let bed = bed().await;
+    let icons = [
+        ("camera-web-symbolic", "camera", Some("camera")),
+        (
+            "applets-screenshooter-symbolic",
+            "screenshot",
+            Some("screen"),
+        ),
+        ("find-location-symbolic", "location", None),
+        ("preferences-desktop-wallpaper-symbolic", "access", None),
+    ];
+    let shipped: Vec<&str> = include_str!("../../../../os/tests/portal-frontend-icons.txt")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let mut asked_for: Vec<&str> = icons.iter().map(|(icon, ..)| *icon).collect();
+    asked_for.sort_unstable();
+    assert_eq!(
+        asked_for, shipped,
+        "every icon the frontend shows is asked for here"
+    );
+    for (icon, capability, device) in icons {
+        let answering = async {
+            asked(&bed.questions, &question_handle(REQUEST)).await;
+            let (app, details) = card(&bed, REQUEST);
+            assert_eq!(app.as_deref(), Some(RECORDER));
+            assert_eq!(details["capability"], capability, "{icon}");
+            let generic = capability == "access";
+            assert_eq!(details["text"].is_null(), !generic, "{icon}: whose words");
+            assert_eq!(details["device"].as_str(), device, "{icon}");
+            assert!(bed.questions.decline(&question_handle(REQUEST)));
+        };
+        let (reply, ()) = tokio::join!(
+            access_dialog_with(&bed.frontend, REQUEST, RECORDER, Some(icon), "Allow it?"),
+            answering
+        );
+        assert_eq!(reply.expect("replied").0, 1);
+    }
+}
+
+/// An icon Tilo maps to nothing, the frontend's wallpaper one, is the frontend's generic ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wallpaper_icon_asks_in_the_frontends_words_as_the_app_and_is_never_kept() {
+    let bed = bed().await;
+    let icon = Some("preferences-desktop-wallpaper-symbolic");
+    for _ in 0..2 {
+        let answering = async {
+            asked(&bed.questions, &question_handle(REQUEST)).await;
+            let (app, details) = card(&bed, REQUEST);
+            assert_eq!(app.as_deref(), Some(RECORDER), "asked as the app");
+            assert_eq!(details["capability"], "access", "not typed");
+            assert_eq!(details["may_remember"], false);
+            assert_eq!(details["text"]["title"], "Allow it?");
+            let always = Answer {
+                remember: true,
+                ..Answer::default()
+            };
+            assert!(bed.questions.answer(&question_handle(REQUEST), always));
+        };
+        let (reply, ()) = tokio::join!(
+            access_dialog_with(&bed.frontend, REQUEST, RECORDER, icon, "Allow it?"),
+            answering
+        );
+        assert_eq!(reply.expect("replied").0, 0);
+        assert!(bed.portal.consents().standing().is_empty(), "nothing kept");
+    }
+    // The same app's camera is the typed ask the generic one is not.
+    let answering = async {
+        asked(&bed.questions, &question_handle(REQUEST)).await;
+        let (_, details) = card(&bed, REQUEST);
+        assert_eq!(details["capability"], "camera");
+        assert!(bed.questions.decline(&question_handle(REQUEST)));
+    };
+    let _ = tokio::join!(
+        access_dialog_with(&bed.frontend, REQUEST, RECORDER, CAMERA_ICON, "Allow it?"),
+        answering
+    );
+}
+
+/// The frontend words the same camera ask differently from one call to the next; the second still
+/// waits on the first card and has its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_typed_ask_joins_the_first_card() {
+    let bed = bed().await;
+    let first = "/org/freedesktop/portal/desktop/request/1_9/a";
+    let second = "/org/freedesktop/portal/desktop/request/1_9/b";
+    let repeating = async {
+        asked(&bed.questions, &question_handle(first)).await;
+        let answering = async {
+            served(&bed.frontend, second).await;
+            let pending = bed.questions.pending();
+            assert_eq!(pending.len(), 1, "a second card: {pending:?}");
+            assert!(
+                bed.questions
+                    .answer(&question_handle(first), Answer::default())
+            );
+        };
+        let ask = "Allow Recorder to Use the Camera?";
+        tokio::join!(
+            access_dialog_with(&bed.frontend, second, RECORDER, CAMERA_ICON, ask),
+            answering
+        )
+        .0
+    };
+    let ask = "Allow Apps to Use the Camera?";
+    let (one, two) = tokio::join!(
+        access_dialog_with(&bed.frontend, first, RECORDER, CAMERA_ICON, ask),
+        repeating
+    );
+    assert_eq!(one.expect("replied").0, 0);
+    assert_eq!(
+        two.expect("replied").0,
+        0,
+        "the repeat has the first answer"
+    );
 }
