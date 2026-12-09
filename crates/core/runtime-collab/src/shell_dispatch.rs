@@ -296,14 +296,13 @@ impl ShellDispatch {
             ..CatalogueQuery::default()
         };
         let providers = Self::page(shell, workspace, publishers).await?.providers;
-        // An app's rows are listed by the address its actions are called at, whether it is closed
-        // (its installed surface, offered under that provider) or running (the surface its
-        // instance published, offered under the instance's peer, whether or not it was opened on
-        // a record): a caller finds it by its app, and a call reaches the instance running it.
-        // Each app is asked once, by that address, which the daemon answers with the surface
-        // whichever of its instances offers now: asked by an instance's peer, a window that keeps
-        // a directory of its records answers with that directory's top level, the containers it
-        // holds, and none of the app's actions.
+        // The apps running in the workspace, each listed once by the address its actions are
+        // called at, `application:<workspace>:<app>`: every live instance is listed by its peer,
+        // and a call reaches whichever instance the daemon runs it in. A window asked by its peer
+        // answers with its directory's top level, the containers it holds and none of its actions,
+        // so the app's address is asked instead: it is answered with the surface whichever
+        // instance offers now. A closed app is not listed here; what it keeps is offered under a
+        // `launchable:` provider, and search covers it through `with_offers`.
         let mut apps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for provider in providers {
             let (listed_in, app) =

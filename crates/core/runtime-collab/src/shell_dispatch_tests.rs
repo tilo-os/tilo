@@ -165,13 +165,48 @@ fn offered(provider: &str, app: &str, resource: &str) -> tilo_actions::remote::C
     )
 }
 
-/// A daemon whose listing in [`LISTED_IN`] names four publishers: Notes' window, opened on the app
-/// itself and so on no record; Tasks' window, opened on one of its records; Clocks, closed, by its
-/// installed surface; and a provider the device registered of its own. Each app answers one row,
-/// asked by its address, as the device's dispatch answers it.
+/// An app's rows as the daemon answers them when asked by the app's address: the row each of its
+/// running instances offers, under that instance's peer, and the workspace's own open row for it,
+/// called at the workspace rather than at the app.
+fn app_rows(
+    providers: &[tilo_actions::remote::CatalogueProvider],
+    asked: &str,
+) -> Vec<tilo_actions::remote::CatalogueRow> {
+    let (_, app) = tilo_actions::remote::application_provider(asked)
+        .unwrap_or_else(|| panic!("the listing names no application {asked}"));
+    let mut rows: Vec<_> = providers
+        .iter()
+        .filter(|provider| {
+            provider.live
+                && tilo_actions::remote::application_provider_token(
+                    &provider.workspace,
+                    &provider.app_id,
+                ) == asked
+        })
+        .map(|provider| {
+            offered(
+                &provider.provider,
+                app,
+                &format!("{}-item", provider.provider),
+            )
+        })
+        .collect();
+    assert!(!rows.is_empty(), "the listing names no instance of {asked}");
+    rows.push(offered(
+        &tilo_actions::remote::workspace_provider(LISTED_IN),
+        app,
+        &format!("app.{app}"),
+    ));
+    rows
+}
+
+/// A daemon whose listing in [`LISTED_IN`] names four publishers: Notes' two windows, one opened on
+/// the app itself and so on no record and one on a record; Tasks' window, opened on one of its
+/// records; and a provider the device registered of its own. An app asked by its address answers
+/// with each of its running instances' rows and with the workspace's own open row for it, as the
+/// device's dispatch answers it.
 fn listing(link: std::os::unix::net::UnixStream) {
     use tilo_actions::remote::{CataloguePage, CatalogueProvider};
-    let installed = tilo_actions::remote::application_provider_token(LISTED_IN, "so.tilo.clocks");
     let providers = vec![
         CatalogueProvider {
             provider: "3".to_owned(),
@@ -182,20 +217,20 @@ fn listing(link: std::os::unix::net::UnixStream) {
             live: true,
         },
         CatalogueProvider {
+            provider: "5".to_owned(),
+            app_id: "so.tilo.notes".to_owned(),
+            workspace: LISTED_IN.to_owned(),
+            document_id: "notes-record".to_owned(),
+            browsable: true,
+            live: true,
+        },
+        CatalogueProvider {
             provider: "4".to_owned(),
             app_id: "so.tilo.tasks".to_owned(),
             workspace: LISTED_IN.to_owned(),
             document_id: "tasks-record".to_owned(),
             browsable: true,
             live: true,
-        },
-        CatalogueProvider {
-            provider: installed,
-            app_id: "so.tilo.clocks".to_owned(),
-            workspace: LISTED_IN.to_owned(),
-            document_id: String::new(),
-            browsable: false,
-            live: false,
         },
         CatalogueProvider {
             provider: "tilo.settings".to_owned(),
@@ -236,27 +271,11 @@ fn listing(link: std::os::unix::net::UnixStream) {
                     ..CataloguePage::default()
                 }
             }
-            // An app asked by its address answers with the surface whichever of its instances
-            // offers now, under that instance's peer, or its installed surface while it is closed.
-            Some(asked) => {
-                let publisher = providers
-                    .iter()
-                    .filter(|provider| {
-                        provider.provider == asked
-                            || tilo_actions::remote::application_provider_token(
-                                &provider.workspace,
-                                &provider.app_id,
-                            ) == asked
-                    })
-                    .max_by_key(|provider| provider.live)
-                    .unwrap_or_else(|| panic!("the listing names no provider {asked}"));
-                let at = &publisher.provider;
-                CataloguePage {
-                    rows: vec![offered(at, &publisher.app_id, &format!("{at}-item"))],
-                    exhausted: true,
-                    ..CataloguePage::default()
-                }
-            }
+            Some(asked) => CataloguePage {
+                rows: app_rows(&providers, asked),
+                exhausted: true,
+                ..CataloguePage::default()
+            },
         };
         answered.complete(RemoteActionMessage::CatalogueResponse {
             correlation,
@@ -269,9 +288,9 @@ fn listing(link: std::os::unix::net::UnixStream) {
     std::mem::forget(daemon);
 }
 
-/// The shell lists every app's actions by the app, whether it runs or not: a window opened on the
-/// app itself names no record and is listed all the same, as one opened on a record is and as a
-/// closed app's installed surface is, each once, under the address its actions are called at. A
+/// The shell lists a running app's actions once, by the app, under the address its actions are
+/// called at: both of Notes' windows' rows, one opened on the app itself and so on no record and
+/// one on a record, though the workspace offers an open of the app too, at the workspace. A
 /// provider the device registered of its own is no app's, and is not among them.
 #[test]
 fn an_apps_window_opened_on_no_record_lists_its_actions() {
@@ -315,19 +334,18 @@ fn an_apps_window_opened_on_no_record_lists_its_actions() {
         .collect();
     listed.sort();
     let at = |app: &str| tilo_actions::remote::application_provider_token(LISTED_IN, app);
-    let installed = at("so.tilo.clocks");
     assert_eq!(
         listed,
         vec![
             (
-                "so.tilo.clocks".to_owned(),
-                installed.clone(),
-                format!("{installed}-item")
+                "so.tilo.notes".to_owned(),
+                at("so.tilo.notes"),
+                "3-item".to_owned()
             ),
             (
                 "so.tilo.notes".to_owned(),
                 at("so.tilo.notes"),
-                "3-item".to_owned()
+                "5-item".to_owned()
             ),
             (
                 "so.tilo.tasks".to_owned(),
@@ -335,6 +353,7 @@ fn an_apps_window_opened_on_no_record_lists_its_actions() {
                 "4-item".to_owned()
             ),
         ],
-        "each app's actions once, by its app, and none of the device's own provider"
+        "each app's actions once, by its app, both of Notes' instances', none of the \
+         workspace's own open row, and none of the device's own provider"
     );
 }
