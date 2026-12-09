@@ -1386,6 +1386,7 @@ imager-bring-choose = Bring along
 imager-bring-chooser-closed = The folder chooser closed without an answer.
 imager-bring-needs-installer = Folders come along only on an installer drive: choose a Tilo release to write.
 imager-bring-no-person = This computer names no home folder for the folders to come from.
+imager-bring-identity = { $folder } can’t come along: it holds { $store }, where Tilo keeps the secret keys of your identity, and those never go onto another computer. Choose a folder without it.
 
 ## Where a release runs, and the filesystem it installs
 imager-release-target-arm64 = ARM64

@@ -1108,6 +1108,7 @@ imager-bring-choose = Mitnehmen
 imager-bring-chooser-closed = Die Ordnerauswahl wurde ohne Antwort geschlossen.
 imager-bring-needs-installer = Ordner kommen nur auf einem Installer-Laufwerk mit: wähle eine Tilo-Version zum Schreiben.
 imager-bring-no-person = Dieser Computer nennt keinen Benutzerordner, aus dem die Ordner kommen.
+imager-bring-identity = { $folder } kann nicht mitkommen: Er enthält { $store }, wo Tilo die geheimen Schlüssel deiner Identität aufbewahrt, und die kommen nie auf einen anderen Computer. Wähle einen Ordner ohne sie.
 
 ## Where a release runs, and the filesystem it installs
 imager-release-target-arm64 = ARM64

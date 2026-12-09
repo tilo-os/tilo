@@ -376,6 +376,31 @@ pub fn account_dir_uid(identity_dir: &Path) -> Option<u32> {
     identity_dir.file_name()?.to_str()?.parse().ok()
 }
 
+/// Where the store `identity_dir` keeps the files its identities' secrets are held in.
+#[must_use]
+pub fn secrets_dir(identity_dir: &Path) -> PathBuf {
+    identity_dir.join("secrets")
+}
+
+/// Every store under the identity directory `root`: `root` itself, as a Windows profile or a
+/// computer set up before each account kept its own keeps it, and each account's below it.
+///
+/// # Errors
+/// The accounts' directory cannot be read.
+pub fn identity_stores(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut stores = vec![root.to_path_buf()];
+    match fs::read_dir(root.join("accounts")) {
+        Ok(accounts) => {
+            for account in accounts {
+                stores.push(account?.path());
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(stores)
+}
+
 /// The provider an identity in `identity_dir` keeps its private share in when this session's
 /// secrets are files: sealed with a key of the account where the directory is kept apart for
 /// one, and its private file alone where it is not.

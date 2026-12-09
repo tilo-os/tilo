@@ -230,15 +230,18 @@ pub fn check_brought_folders(folders: &[PathBuf]) -> Result<(), String> {
 /// folders as the stream holds them, links left out. Refused as [`check_brought_folders`] refuses.
 ///
 /// # Errors
-/// As [`check_brought_folders`], and a folder that does not read.
+/// As [`check_brought_folders`], a folder that does not read, and one that holds or lies in an
+/// identity directory that keeps secrets.
 pub fn brought_sizes(folders: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>, String> {
-    fn walk(dir: &Path) -> io::Result<u64> {
+    fn walk(folder: &Path, dir: &Path) -> Result<u64, String> {
+        refuse_identity_dir(folder, dir)?;
+        let unread = |error: io::Error| format!("{} does not read: {error}", folder.display());
         let mut size = TAR_BLOCK;
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let meta = entry.metadata()?;
+        for entry in fs::read_dir(dir).map_err(unread)? {
+            let entry = entry.map_err(unread)?;
+            let meta = entry.metadata().map_err(unread)?;
             if meta.is_dir() {
-                size += walk(&entry.path())?;
+                size += walk(folder, &entry.path())?;
             } else if meta.is_file() {
                 size += TAR_BLOCK + meta.len().div_ceil(TAR_BLOCK) * TAR_BLOCK;
             }
@@ -249,9 +252,8 @@ pub fn brought_sizes(folders: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>, String>
     folders
         .iter()
         .map(|folder| {
-            walk(folder)
-                .map(|size| (folder.clone(), size))
-                .map_err(|error| format!("{} does not read: {error}", folder.display()))
+            refuse_identity_above(folder)?;
+            Ok((folder.clone(), walk(folder, folder)?))
         })
         .collect()
 }
@@ -388,12 +390,14 @@ fn stream_brought(
         let name = folder.file_name().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "a brought folder has no name")
         })?;
+        refuse_identity_above(folder).map_err(io::Error::other)?;
         let mut stack = vec![(folder.clone(), home.join(name))];
         while let Some((from, to)) = stack.pop() {
             let meta = fs::symlink_metadata(&from)?;
             if !meta.is_dir() || !owned(&meta, owner) {
                 continue;
             }
+            refuse_identity_dir(folder, &from).map_err(io::Error::other)?;
             append_folder(&mut builder, &to, Some(&meta))?;
             let mut entries: Vec<_> = fs::read_dir(&from)?.collect::<Result<_, _>>()?;
             entries.sort_by_key(fs::DirEntry::file_name);
@@ -928,6 +932,42 @@ fn refuse_human_root_secret(staged_var: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether any store of the identity directory `identity` keeps secrets.
+fn keeps_secrets(identity: &Path) -> io::Result<bool> {
+    let stores = tilo_identity::store::identity_stores(identity)?;
+    Ok(stores
+        .iter()
+        .any(|store| fs::symlink_metadata(tilo_identity::store::secrets_dir(store)).is_ok()))
+}
+
+/// Refuse `dir`, in the brought `folder` or above it, when it is an identity directory
+/// (`tilo/identity`) that keeps secrets, or one that cannot be read: the person's root goes onto
+/// no other computer, brought along or not.
+fn refuse_identity_dir(folder: &Path, dir: &Path) -> Result<(), String> {
+    let named =
+        |path: Option<&Path>, name: &str| path.and_then(Path::file_name) == Some(name.as_ref());
+    if named(Some(dir), "identity")
+        && named(dir.parent(), "tilo")
+        && keeps_secrets(dir).unwrap_or(true)
+    {
+        let path = |path: &Path| tilo_ui_base::i18n::ArgValue::from(path.display().to_string());
+        return Err(crate::setup::strings::t_args(
+            "imager-bring-identity",
+            &[("folder", path(folder)), ("store", path(dir))],
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse the brought `folder` when it lies in an identity directory that keeps secrets
+/// ([`refuse_identity_dir`]), as its real path names the folders above it.
+fn refuse_identity_above(folder: &Path) -> Result<(), String> {
+    let real = fs::canonicalize(folder)
+        .map_err(|error| format!("{} does not read: {error}", folder.display()))?;
+    real.ancestors()
+        .try_for_each(|dir| refuse_identity_dir(folder, dir))
+}
+
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(from)?.is_dir() {
         return Err(io::Error::other("handoff source is not a real directory"));
@@ -1097,6 +1137,57 @@ mod brought_tests {
         let payload = pack_setup_handoff(stage.path()).unwrap();
         let packed = String::from_utf8_lossy(&payload);
         assert!(packed.contains(BROUGHT_NOTE) && !packed.contains(BROUGHT_STAGE));
+    }
+
+    /// A person's root never comes along in a brought folder: a home whose identity directory
+    /// keeps secrets, or a folder inside that directory, is refused as it is chosen, saying which
+    /// folder holds it; one whose store appeared after it was chosen is refused as the drive is
+    /// written, before any secret is on it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_holding_an_identity_store_is_not_brought_along() {
+        let homes = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(homes.path()).unwrap().join("ada");
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        fs::write(home.join("Documents/notes.txt"), b"notes").unwrap();
+        let identity = home.join(".config/tilo/identity");
+        let secrets = identity.join("accounts/1000/secrets");
+        fs::create_dir_all(&secrets).unwrap();
+        fs::write(secrets.join("root.key"), b"the person's root").unwrap();
+        std::os::unix::fs::symlink(identity.join("accounts"), home.join("accounts")).unwrap();
+        for chosen in [
+            home.clone(),
+            identity.join("accounts/1000"),
+            home.join("accounts/1000"),
+        ] {
+            let refused = brought_sizes(std::slice::from_ref(&chosen)).unwrap_err();
+            assert!(refused.contains(&chosen.display().to_string()), "{refused}");
+            assert!(
+                refused.contains(&identity.display().to_string()),
+                "{refused}"
+            );
+        }
+        assert!(brought_sizes(&[home.join("Documents")]).is_ok());
+
+        let stage = tempfile::tempdir().unwrap();
+        stage_brought_folders(stage.path(), "Linux", "ada", &[home]).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let device = medium(drive.path(), 64 << 20);
+        let refused = embed_setup_handoff(&device, 3 << 20, 64 << 20, stage.path()).unwrap_err();
+
+        assert!(
+            refused
+                .to_string()
+                .contains(&identity.display().to_string()),
+            "{refused}"
+        );
+        let written = fs::read(&device).unwrap();
+        assert!(
+            !written
+                .windows(17)
+                .any(|bytes| bytes == b"the person's root"),
+            "the root went onto the drive"
+        );
     }
 
     /// Folders that do not fit between the image and the handoff are refused in so many words.
