@@ -2876,7 +2876,12 @@ impl Workspaces {
         }
         for stub in hibernated {
             if !seen.contains(&stub.workspace) {
-                summaries.push(stub.summary);
+                // The stub keeps the list a sleeping workspace refuses with, which names this
+                // host's person where its governance holds them: a listing leaves them out of a
+                // sleeping workspace as it does of an awake one.
+                let mut summary = stub.summary.clone();
+                self.without_host(&stub.workspace, &mut summary);
+                summaries.push(summary);
             }
         }
         summaries
@@ -3890,15 +3895,22 @@ impl Workspaces {
     /// theirs ([`Self::member_list_without`]).
     fn people(&self, hosted: &HostedWorkspace) -> WorkspaceSummary {
         let mut summary = hosted.summary();
-        if let Some(host) = self.member_list_without(hosted.workspace()) {
-            summary
-                .members
-                .retain(|member| member.id.person_id() != Some(host.as_str()));
-            summary
-                .devices
-                .retain(|id, _| id.person_id() != Some(host.as_str()));
-        }
+        self.without_host(hosted.workspace(), &mut summary);
         summary
+    }
+
+    /// `summary` of `workspace`, with this host's own person left out where it runs workspaces of
+    /// people's own and this one is no workspace of theirs ([`Self::member_list_without`]).
+    fn without_host(&self, workspace: &str, summary: &mut WorkspaceSummary) {
+        let Some(host) = self.member_list_without(workspace) else {
+            return;
+        };
+        summary
+            .members
+            .retain(|member| member.id.person_id() != Some(host.as_str()));
+        summary
+            .devices
+            .retain(|id, _| id.person_id() != Some(host.as_str()));
     }
 
     /// The one person a listing of `workspace`'s people leaves out: this host's own person, where

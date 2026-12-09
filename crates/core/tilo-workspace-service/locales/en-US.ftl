@@ -66,6 +66,9 @@ workspace-site-removed = You removed this server from your own workspace. Add it
 # Said while a server a person takes out of a workspace still hands what it keeps on to the
 # workspace's other devices: it is taken out once it has, or at once if they choose Delete now.
 workspace-server-handing-on = { $server } is still handing what it keeps on to your other devices, and is taken out once it has. Choose Delete now to take it out without waiting: what only it keeps is then lost.
+# What a person reads when a workspace they are deleting changed hands while it was being
+# deleted: what this host keeps of it is its new owner's to delete.
+workspace-changed-hands = The workspace changed hands while it was being deleted. What this host keeps of it is its new owner's to delete.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the

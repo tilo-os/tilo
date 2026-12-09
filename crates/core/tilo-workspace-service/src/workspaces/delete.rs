@@ -70,8 +70,8 @@ fn owner_holding(hosted: &HostedWorkspace) -> [u8; 32] {
 impl Workspaces {
     /// The person `workspace`'s governance names as its owner: whose call deletes it. A workspace
     /// that sleeps here is woken for the answer, and its governance is the one place that says
-    /// whose it is: `None` for one this device does not have, so a call about a workspace that is
-    /// not here is refused as one is.
+    /// whose it is: `None` for one this device does not have, which every caller refuses as it
+    /// refuses any workspace that is not here.
     ///
     /// # Errors
     ///
@@ -87,8 +87,10 @@ impl Workspaces {
     /// Delete `workspace`, with everything this host keeps of it: final. `by` is the person the
     /// call is made for, and only the person the workspace's governance names as its owner may
     /// delete it: its owner is asked before its machine is, so a call that may not delete does not
-    /// start one, and again under the lock the deletion finishes in, so one that changes hands
-    /// while its machine is deleted is no more its former owner's.
+    /// start one, and again under the lock the deletion finishes in, so one this host hands to
+    /// another person while its machine is deleted is no more its former owner's. A hand-off that
+    /// arrives over a direct link writes the workspace's state without that lock and can still
+    /// land in between.
     ///
     /// `by_its_owner` is the deletion a device of the workspace's owner signed, where its owner
     /// deleted it: this host keeps it, with the people the workspace had then, and hands it to
@@ -99,9 +101,10 @@ impl Workspaces {
     ///
     /// # Errors
     ///
-    /// The workspace is not hosted here, the caller is not its owner, the deletion names another
-    /// one, its Linux machine could not be deleted, or the deletion could not be recorded. Once
-    /// recorded, what is left of it is removed when the host opens again.
+    /// The workspace is not hosted here, the caller is not its owner, it changed hands while it
+    /// was being deleted, the deletion names another one, its Linux machine could not be
+    /// deleted, or the deletion could not be recorded. Once recorded, what is left of it is
+    /// removed when the host opens again.
     pub async fn delete(
         &self,
         workspace: &str,
@@ -127,7 +130,11 @@ impl Workspaces {
         // It can change hands between the answer above and this lock, which the rest of the
         // deletion runs under: asked again here, a call its former owner made cannot finish.
         if owner_holding(&hosted) != by {
-            return Err(NOT_HERE.to_owned());
+            return Err(crate::i18n::message(
+                None,
+                "workspace-changed-hands",
+                &tilo_history::FluentArgs::new(),
+            ));
         }
         let workspace_id = hosted.workspace_id();
         if by_its_owner

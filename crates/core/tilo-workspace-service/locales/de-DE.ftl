@@ -56,6 +56,9 @@ workspace-word-taken-back = { $server } bewahrt deinen eigenen Arbeitsbereich ni
 workspace-word-not-later = Dieser Server kann deinen eigenen Arbeitsbereich noch nicht wieder aufbewahren: Die Uhr deines Geräts geht hinter dem Zeitpunkt nach, an dem du ihn zurückgenommen hast. Stell die Uhr richtig und melde dich dann wieder an.
 workspace-site-removed = Du hast diesen Server aus deinem eigenen Arbeitsbereich entfernt. Füge ihn auf einem deiner Geräte wieder hinzu, damit er ihn aufbewahrt.
 workspace-server-handing-on = { $server } übergibt noch, was er aufbewahrt, an deine anderen Geräte und wird entfernt, sobald das geschehen ist. Wähle „Jetzt löschen“, um ihn sofort zu entfernen: Was nur er aufbewahrt, geht dann verloren.
+# Was eine Person liest, wenn ein Arbeitsbereich, den sie löscht, während des Löschens an eine
+# andere Person übergeht: was dieser Host davon behält, gehört der Person, die ihn jetzt besitzt.
+workspace-changed-hands = Der Arbeitsbereich ging während des Löschens an eine andere Person über. Was dieser Host davon behält, kann nur noch die Person löschen, die ihn jetzt besitzt.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the

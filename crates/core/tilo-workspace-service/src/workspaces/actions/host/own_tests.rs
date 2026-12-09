@@ -3525,6 +3525,55 @@ async fn the_sites_person_deletes_a_sleeping_workspace_handed_to_them() {
     site.server.shutdown().await;
 }
 
+/// A workspace the site keeps for another person is listed without the site's own person asleep
+/// as it is awake: the stub keeps the list a sleeping workspace refuses with, which names them.
+#[tokio::test]
+async fn a_sleeping_workspace_is_listed_as_an_awake_one_is() {
+    let site = Site::new().await;
+    let (workspaces, host, root, _) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+    let host_person = hex::encode(site.owner.user_public_key);
+
+    let awake = workspaces
+        .list()
+        .await
+        .into_iter()
+        .find(|summary| summary.workspace == workspace)
+        .expect("the workspace is listed")
+        .members;
+    assert!(!awake.is_empty(), "its people are listed");
+    assert!(
+        awake
+            .iter()
+            .all(|member| member.id.person_id() != Some(host_person.as_str())),
+        "the site's own person is no member of what it lists awake"
+    );
+
+    assert!(workspaces.hibernate(&workspace).await.unwrap());
+    let asleep = workspaces
+        .list()
+        .await
+        .into_iter()
+        .find(|summary| summary.workspace == workspace)
+        .expect("the sleeping workspace is listed")
+        .members;
+    assert_eq!(
+        asleep.len(),
+        awake.len(),
+        "a sleeping workspace is listed with the people it was awake"
+    );
+    assert!(
+        asleep
+            .iter()
+            .all(|member| member.id.person_id() != Some(host_person.as_str())),
+        "a sleeping workspace leaves the site's own person out as an awake one does"
+    );
+    site.server.shutdown().await;
+}
+
 /// A sleeping workspace that cannot be opened is not answered as one this device does not have:
 /// its owner hears what went wrong. A stranger still hears what a workspace this device does not
 /// have is answered with.

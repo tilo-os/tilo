@@ -515,6 +515,8 @@ async fn a_workspace_changed_hands_deletes_for_its_new_owner_alone() {
 struct Gated {
     reached: tokio::sync::mpsc::UnboundedSender<()>,
     go: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// How many machines it was asked to delete, and deleted.
+    deleted: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl WorkspaceMachines for Gated {
@@ -531,6 +533,8 @@ impl WorkspaceMachines for Gated {
             .expect("the test's channel")
             .recv()
             .expect("the test lets the deletion go");
+        self.deleted
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -540,7 +544,8 @@ impl WorkspaceMachines for Gated {
 }
 
 /// A workspace that changes hands while its machine is being deleted is no more its former
-/// owner's to delete: the owner is asked again under the lock the deletion finishes in.
+/// owner's to delete: the owner is asked again under the lock the deletion finishes in, and hears
+/// that it changed hands.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete() {
     let dir = tempfile::tempdir().unwrap();
@@ -562,19 +567,23 @@ async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete(
 
     let (reached, mut reaching) = tokio::sync::mpsc::unbounded_channel();
     let (go, letting) = std::sync::mpsc::channel();
+    let machines_deleted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     workspaces.machines(Arc::new(Gated {
         reached,
         go: Mutex::new(letting),
+        deleted: Arc::clone(&machines_deleted),
     }));
-    let deleting = {
+    let mut deleting = {
         let workspaces = workspaces.clone();
         let workspace = made.workspace.clone();
         tokio::spawn(async move { workspaces.delete(&workspace, owner, None).await })
     };
-    reaching
-        .recv()
-        .await
-        .expect("the deletion reaches the machine");
+    // A deletion that answers before its machine leaves nothing to wait for: the failure says so
+    // rather than waiting for a machine that will not be asked.
+    tokio::select! {
+        reached = reaching.recv() => reached.expect("the deletion reaches the machine"),
+        ended = &mut deleting => panic!("the deletion ended before its machine: {ended:?}"),
+    }
 
     let heir = SigningKey::from_bytes(&[2; 32]);
     crate::workspaces::fixtures::made_as(
@@ -594,12 +603,22 @@ async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete(
     let refused = deleting.await.expect("the deletion's task ends");
     assert_eq!(
         refused,
-        Err("this device does not have that workspace".to_owned()),
-        "the former owner deleted a workspace handed to another person"
+        Err(
+            "The workspace changed hands while it was being deleted. What this host keeps of it \
+             is its new owner's to delete."
+                .to_owned()
+        ),
+        "the former owner hears that the workspace changed hands, and nothing about a machine \
+         that this call cannot know was there"
     );
     assert!(
         workspaces.summary(&made.workspace).await.is_ok(),
-        "a refusal deletes nothing"
+        "a refusal leaves the workspace here"
+    );
+    assert_eq!(
+        machines_deleted.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "its machine was deleted before the workspace changed hands was known"
     );
     server.shutdown().await;
 }
