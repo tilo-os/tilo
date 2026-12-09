@@ -2753,8 +2753,9 @@ impl Workspaces {
             Some(hosted) => hosted,
             None => self
                 .wake(workspace)
-                .await?
-                .ok_or("this device does not have that workspace")?,
+                .await
+                .map_err(|why| Self::did_not_open(workspace, &why))?
+                .ok_or_else(|| self.missing_or_closed(workspace))?,
         };
         let mut hosted = hosted.lock().await;
         if keeps(&hosted) {
@@ -2879,7 +2880,7 @@ impl Workspaces {
                 // The stub keeps the list a sleeping workspace refuses with, which names this
                 // host's person where its governance holds them: a listing leaves them out of a
                 // sleeping workspace as it does of an awake one.
-                let mut summary = stub.summary.clone();
+                let mut summary = stub.summary;
                 self.without_host(&stub.workspace, &mut summary);
                 summaries.push(summary);
             }
@@ -3830,18 +3831,32 @@ impl Workspaces {
         self.inner.closed.lock_recover().get(workspace).cloned()
     }
 
-    /// Why `workspace` is not made here: its record did not read when the service opened, and
-    /// its files stay as they are until someone fixes them. `None` for a workspace this service
-    /// never failed to open, including one it holds.
-    fn closed_refusal(&self, workspace: &str) -> Option<String> {
-        self.closed_workspace(workspace).map(|closed| {
-            format!(
-                "this host keeps that workspace already, but its record did not read when it \
-                 opened and it stays closed: {}: {}",
-                closed.file.display(),
-                closed.reason
-            )
-        })
+    /// What `workspace` is answered with where this device holds no copy of it: that it did not
+    /// open, for one a restart left closed here, and otherwise that it is not here.
+    fn missing_or_closed(&self, workspace: &str) -> String {
+        self.closed_workspace(workspace).map_or_else(
+            || "this device does not have that workspace".to_owned(),
+            |closed| Self::did_not_open(workspace, &closed.reason),
+        )
+    }
+
+    /// What a person reads when `workspace`, which is here on this device, does not open: one
+    /// wording for every path that finds one it cannot open, made again over it included. `why`
+    /// is what kept it from opening, which names a file and a version no person can act on, so
+    /// it is logged and not shown. A deletion gives it only where the workspace's list admits the
+    /// caller ([`Self::lists_to`]), and anyone else hears what a workspace that is not here is
+    /// answered with; the page's other calls answer with it before they ask who is calling.
+    fn did_not_open(workspace: &str, why: &str) -> String {
+        tracing::warn!(
+            %workspace,
+            %why,
+            "a workspace that is here does not open, and its files stay as they are"
+        );
+        crate::i18n::message(
+            None,
+            "workspace-did-not-open",
+            &tilo_history::FluentArgs::new(),
+        )
     }
 
     /// Record `workspace`, whose record `file` did not read for `reason`, as closed: what this
@@ -4196,21 +4211,19 @@ impl Workspaces {
         if let Some(woken) = self
             .wake(workspace)
             .await
-            .map_err(CollaborationError::new)?
+            .map_err(|why| CollaborationError::new(Self::did_not_open(workspace, &why)))?
         {
             return Ok(woken);
         }
         // A workspace this service did not open because its record did not read is not one it
-        // never had: whoever asks for it hears why it stays closed.
-        Err(match self.closed_workspace(workspace) {
-            Some(closed) => CollaborationError::new(format!(
-                "this service's record of that workspace did not read when it opened, and the \
-                 workspace stays closed: {}: {}",
-                closed.file.display(),
-                closed.reason
-            )),
-            None => collaboration::not_here(),
-        })
+        // never had: whoever asks for it hears why it does not open.
+        match self.closed_workspace(workspace) {
+            Some(closed) => Err(CollaborationError::new(Self::did_not_open(
+                workspace,
+                &closed.reason,
+            ))),
+            None => Err(collaboration::not_here()),
+        }
     }
 
     /// Hold the workspace, admitting only the members its signed list names,

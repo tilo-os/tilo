@@ -655,7 +655,7 @@ impl Workspaces {
     ) -> Result<WorkspacesReply, CollaborationError> {
         let person = device.user_public_key;
         let theirs = if self.lists_to(device, workspace) {
-            self.owner_of(workspace)
+            self.owner_of(workspace, true)
                 .await
                 .map_err(CollaborationError::new)?
                 .is_some_and(|owner| owner == person)

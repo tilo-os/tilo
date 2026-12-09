@@ -547,9 +547,9 @@ impl super::Workspaces {
         // A workspace whose record did not read as this host opened is not absent: its files are
         // there, and making it here would write a fresh record over them.
         if let Some(workspace) = workspace
-            && let Some(refusal) = self.closed_refusal(workspace)
+            && let Some(closed) = self.closed_workspace(workspace)
         {
-            return Err(refusal);
+            return Err(Self::did_not_open(workspace, &closed.reason));
         }
         if let Some(workspace) = workspace
             && self

@@ -411,7 +411,7 @@ impl Workspaces {
             let _ = self
                 .wake(workspace)
                 .await
-                .map_err(CollaborationError::new)?;
+                .map_err(|why| CollaborationError::new(Self::did_not_open(workspace, &why)))?;
             if let Some(reading) = self.inner.readings.held(workspace) {
                 return Ok(reading);
             }
@@ -423,9 +423,7 @@ impl Workspaces {
                 return Ok(reading);
             }
             if !self.inner.workspaces.contains_key(workspace) && !self.is_hibernated(workspace) {
-                return Err(CollaborationError::new(
-                    "this device does not have that workspace",
-                ));
+                return Err(CollaborationError::new(self.missing_or_closed(workspace)));
             }
             if kept.changed().await.is_err() {
                 return Err(CollaborationError::new(

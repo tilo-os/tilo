@@ -68,16 +68,45 @@ fn owner_holding(hosted: &HostedWorkspace) -> [u8; 32] {
 }
 
 impl Workspaces {
+    /// `workspace` opened, or `None` for one this device does not have. A workspace that is here
+    /// and does not open is refused with what its owner reads, where `told` says the caller is
+    /// one its list admits: a stranger hears what a workspace that is not here is answered with.
+    ///
+    /// # Errors
+    ///
+    /// The workspace is here and could not be opened: it is said, not that it is missing.
+    async fn opened(
+        &self,
+        workspace: &str,
+        told: bool,
+    ) -> Result<Option<Arc<tokio::sync::Mutex<HostedWorkspace>>>, String> {
+        match self.wake(workspace).await {
+            Ok(Some(hosted)) => Ok(Some(hosted)),
+            // A workspace a restart left closed is here: its record did not read as the host
+            // opened, and its files stayed as they were.
+            Ok(None) => match self.closed_workspace(workspace) {
+                Some(closed) if told => Err(Self::did_not_open(workspace, &closed.reason)),
+                _ => Ok(None),
+            },
+            Err(why) => Err(Self::did_not_open(workspace, &why)),
+        }
+    }
+
     /// The person `workspace`'s governance names as its owner: whose call deletes it. A workspace
     /// that sleeps here is woken for the answer, and its governance is the one place that says
     /// whose it is: `None` for one this device does not have, which every caller refuses as it
-    /// refuses any workspace that is not here.
+    /// refuses any workspace that is not here. `told` says the caller is one the workspace's list
+    /// admits: a workspace that is here but does not open says so to them, and to no one else.
     ///
     /// # Errors
     ///
     /// The workspace is here and could not be opened: why is said, not that it is missing.
-    pub(super) async fn owner_of(&self, workspace: &str) -> Result<Option<[u8; 32]>, String> {
-        let Some(hosted) = self.wake(workspace).await? else {
+    pub(super) async fn owner_of(
+        &self,
+        workspace: &str,
+        told: bool,
+    ) -> Result<Option<[u8; 32]>, String> {
+        let Some(hosted) = self.opened(workspace, told).await? else {
             return Ok(None);
         };
         let hosted = hosted.lock().await;
@@ -118,11 +147,20 @@ impl Workspaces {
         if sleeping.is_some_and(|stub| !lists(&stub.summary, by)) {
             return Err(NOT_HERE.to_owned());
         }
-        // Its governance decides, awake or woken for this call: one rule, read on the workspace.
-        if self.owner_of(workspace).await? != Some(by) {
+        // A workspace a restart left closed has no summary to refuse with: the index of whose
+        // workspaces are whose names who may hear that it is here but does not open, and every
+        // other caller hears what a workspace this device does not have is answered with.
+        let told = self.own().is_some_and(|own| own.is_of(&by, workspace));
+        let Some(hosted) = self.opened(workspace, told).await? else {
             return Err(NOT_HERE.to_owned());
+        };
+        // Its governance decides, awake or woken for this call: one rule, read on the workspace.
+        {
+            let hosted = hosted.lock().await;
+            if owner_holding(&hosted) != by {
+                return Err(NOT_HERE.to_owned());
+            }
         }
-        let hosted = self.wake(workspace).await?.ok_or(NOT_HERE)?;
         // Before the workspace is held: its machine's host enters it to be
         // asked, which takes the workspace's lock.
         self.delete_machine(workspace).await?;

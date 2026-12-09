@@ -66,6 +66,10 @@ workspace-site-removed = You removed this server from your own workspace. Add it
 # Said while a server a person takes out of a workspace still hands what it keeps on to the
 # workspace's other devices: it is taken out once it has, or at once if they choose Delete now.
 workspace-server-handing-on = { $server } is still handing what it keeps on to your other devices, and is taken out once it has. Choose Delete now to take it out without waiting: what only it keeps is then lost.
+# What a person reads when a workspace that is here does not open: it failed, and is neither
+# missing nor someone else's. Its record's own error names a file and a version no person can act
+# on, so it is logged and not shown.
+workspace-did-not-open = The workspace did not open: its data on this device can't be read.
 # What a person reads when a workspace they are deleting changed hands while it was being
 # deleted: what this host keeps of it is its new owner's to delete.
 workspace-changed-hands = The workspace changed hands while it was being deleted. What this host keeps of it is its new owner's to delete.

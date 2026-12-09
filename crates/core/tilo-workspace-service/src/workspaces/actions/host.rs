@@ -1163,7 +1163,7 @@ impl Workspaces {
                 // here.
                 let workspace = args.required_text("workspace")?;
                 let theirs = if self.lists_to(device, workspace) {
-                    self.owner_of(workspace)
+                    self.owner_of(workspace, true)
                         .await
                         .map_err(ActionCallError::refused)?
                         .is_some_and(|owner| owner == person)

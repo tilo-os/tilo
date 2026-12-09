@@ -3595,11 +3595,16 @@ async fn an_owner_hears_why_a_sleeping_workspace_does_not_open() {
     std::fs::write(&record, b"not a workspace record").unwrap();
 
     let refused = workspaces.delete(&workspace, person, None).await;
+    let words = refused
+        .as_ref()
+        .expect_err("the owner hears why their sleeping workspace does not open");
+    assert_eq!(
+        words, "The workspace did not open: its data on this device can't be read.",
+        "it says it did not open, in words a person can act on: {words}"
+    );
     assert!(
-        refused
-            .as_ref()
-            .is_err_and(|error| error.as_str() != "this device does not have that workspace"),
-        "the owner hears why their sleeping workspace does not open: {refused:?}"
+        !words.contains("does not have that workspace"),
+        "never the words a workspace this device does not have is answered with: {words}"
     );
     let (_, stranger) = guest_device();
     assert_eq!(
@@ -3614,6 +3619,121 @@ async fn an_owner_hears_why_a_sleeping_workspace_does_not_open() {
         "a failed opening keeps the workspace as it was"
     );
     site.server.shutdown().await;
+}
+
+/// A workspace that does not open says so to its owner, in words, on the host's own deletion
+/// operation too: never that it is someone else's, nor that it is not here.
+#[tokio::test]
+async fn the_owner_hears_a_workspace_that_does_not_open_in_words() {
+    let site = Site::new().await;
+    let (workspaces, host, _, _) = site.parts();
+    let made = workspaces.create("Sleeping").await.unwrap();
+    assert!(workspaces.hibernate(&made.workspace).await.unwrap());
+    // Its record no longer reads, so waking it fails.
+    let record = site
+        .dir
+        .path()
+        .join("workspaces")
+        .join(format!("{}.workspace", made.workspace));
+    std::fs::write(&record, b"not a workspace record").unwrap();
+
+    let refused = invoke(host, &site.owner, delete_request(&made.workspace))
+        .await
+        .expect_err("the owner's sleeping workspace does not open");
+    let ActionCallError::Refused { reason } = &refused else {
+        panic!("the owner hears why it did not open: {refused:?}");
+    };
+    assert_eq!(
+        reason, "The workspace did not open: its data on this device can't be read.",
+        "the owner hears it did not open, in words a person can act on: {reason}"
+    );
+    assert_ne!(
+        reason,
+        &AdminRefusal::NotYourOwn.to_reason(),
+        "and not that it is someone else's"
+    );
+    assert!(
+        workspaces.is_hibernated(&made.workspace),
+        "a failed opening keeps the workspace as it was"
+    );
+    site.server.shutdown().await;
+}
+
+/// A workspace whose record did not read as the host opened is closed after a restart, and its
+/// owner hears that it is here but does not open: on the direct deletion and on the host's own
+/// operation, never that it is missing or someone else's.
+#[tokio::test]
+async fn an_owner_hears_a_closed_workspace_after_a_restart() {
+    let site = Site::new().await;
+    let (_, host, root, person) = site.parts();
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let created = own_as_key(host, &key, json!({"name": "Applicant"})).await;
+    let workspace = created.workspace.workspace.clone();
+    {
+        let (workspaces, _, _, _) = site.parts();
+        assert!(workspaces.hibernate(&workspace).await.unwrap());
+    }
+    // Its record no longer reads, so opening again leaves it closed.
+    let record = site
+        .dir
+        .path()
+        .join("workspaces")
+        .join(format!("{workspace}.workspace"));
+    std::fs::write(&record, b"not a workspace record").unwrap();
+    let Site {
+        dir, server, keys, ..
+    } = site;
+    server.shutdown().await;
+    let (hkey, hcert) = hosting_device();
+    let again =
+        crate::workspaces::fixtures::test_host_holding(dir.path(), &hkey, &hcert, keys).await;
+    let workspaces = again.workspaces();
+    // The host opens with what it serves of people's own again, as its embedder asks every
+    // start: the index of whose each workspace is says who its owner is.
+    workspaces
+        .offer_own_workspaces(OwnWorkspaceOffer::free("tilo.test"))
+        .expect("the host offers workspaces of people's own");
+    assert!(
+        workspaces.closed_workspace(&workspace).is_some(),
+        "a record that does not read leaves the workspace closed"
+    );
+
+    let direct = workspaces
+        .delete(&workspace, person, None)
+        .await
+        .expect_err("the owner hears that it is here but does not open");
+    assert_eq!(
+        direct, "The workspace did not open: its data on this device can't be read.",
+        "the owner reads that its data can't be read, and no file or version"
+    );
+    let (_, stranger) = guest_device();
+    assert_eq!(
+        workspaces
+            .delete(&workspace, stranger.user_public_key, None)
+            .await,
+        Err("this device does not have that workspace".to_owned()),
+        "a stranger hears what a workspace this device does not have is answered with"
+    );
+
+    let host = crate::workspaces::fixtures::host_dispatch(workspaces);
+    let refused = invoke(&host, &key, delete_request(&workspace))
+        .await
+        .expect_err("the owner hears the same on the host's operation");
+    assert!(
+        matches!(&refused, ActionCallError::Refused { reason } if reason == &direct),
+        "the host's operation says what the workspace is, not that it is someone else's: {refused:?}"
+    );
+    let refused = invoke(&host, &stranger, delete_request(&workspace)).await;
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason }) if AdminRefusal::from_reason(reason) == Some(AdminRefusal::NotYourOwn)),
+        "a stranger hears what a workspace that is not theirs is answered with: {refused:?}"
+    );
+    assert!(
+        workspaces.closed_workspace(&workspace).is_some(),
+        "a refusal deletes nothing"
+    );
+    again.shutdown().await;
 }
 
 /// A host keeping workspaces of people's own, with one listed workspace its
