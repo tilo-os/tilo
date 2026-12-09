@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use automerge::{Change as AmChange, ScalarValue};
 use collab_types::touch::{Touch, Touched};
 
-use crate::schema::{Expected, Schema};
+use tilo_actions::{Did, HistoryOp};
+
+use crate::schema::{Expected, RESERVED_VERBS, Schema};
 
 pub use collab_types::stamp::{Group, Origin, Stamp};
 
@@ -359,9 +361,9 @@ pub(crate) fn within_verb(
 /// The verbs `stamp` names: its own, every distinct action of a group its entry says the change
 /// was one step of, and, for a step through history, the platform's verb for that step (a store
 /// stamp names the same one as `$undo` or `$restore`). Empty names are left out, and a name two
-/// of those say is said once.
-fn named_verbs(stamp: &Stamp) -> Vec<&str> {
-    use tilo_actions::{Did, HistoryOp};
+/// of those say is said once. A grants check asks for each of them, as any one admits its writes.
+#[must_use]
+pub fn named_verbs(stamp: &Stamp) -> Vec<&str> {
     let mut names = vec![stamp.verb.as_str()];
     if let Some(context) = stamp.context.as_deref() {
         match context.what.as_ref() {
@@ -390,6 +392,21 @@ fn named_verbs(stamp: &Stamp) -> Vec<&str> {
     names.sort_unstable();
     names.dedup();
     names
+}
+
+/// Refuses a change whose entry says it was one step of a group of actions that names a verb the
+/// platform reserves or writes under (a `$` name), as a change its author may not make: no app may
+/// declare one ([`RESERVED_VERBS`]), so no group of an app's actions names one, and under one the
+/// store admits a write of any field.
+pub(crate) fn group_of_app_actions(stamp: Option<&Stamp>) -> Result<(), Refusal> {
+    let platform = |name: &str| name.starts_with('$') || RESERVED_VERBS.contains(&name);
+    let named = |member: &Did| matches!(member, Did::Verb(verb) if platform(&verb.action.action));
+    match stamp.and_then(|stamp| stamp.context.as_deref()?.what.as_ref()) {
+        Some(Did::Group(group)) if group.members.iter().chain(&group.distinct).any(named) => Err(
+            Refusal::NotPermitted("its author may not make it".to_owned()),
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// Whether a change of a verb of history, `stamp`, making `operations` operations, writes

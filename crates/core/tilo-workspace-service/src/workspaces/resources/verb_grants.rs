@@ -13,7 +13,7 @@
 use web_time::SystemTime;
 
 use tilo_action_policy::MemberAccess;
-use tilo_resource_store::Schema;
+use tilo_resource_store::{Schema, admit::named_verbs};
 
 /// The grant lookup for one proposal batch: the author's access at the governance the batch's
 /// write names, and the app whose kinds its verbs are judged on.
@@ -148,8 +148,9 @@ impl VerbGrants {
     }
 
     /// Whether `author` may make the change `stamp` names on `record`, a record of `kind`, both
-    /// by its verb and, for a step through history, by whose step it moves ([`Self::may`],
-    /// [`Self::may_take_back`]), judged at that record's node; and if not, why.
+    /// by every verb it names ([`tilo_resource_store::admit::named_verbs`]) and, for a step
+    /// through history, by whose step it moves ([`Self::may`], [`Self::may_take_back`]), judged
+    /// at that record's node; and if not, why.
     pub(super) fn judge(
         &self,
         author: &[u8; 32],
@@ -166,10 +167,12 @@ impl VerbGrants {
                 "the governance it was written under grants its author no `{verb}` on `{kind}`"
             ),
         };
-        if !self.may(author, &stamp.verb, (kind, record)) {
-            return Err(tilo_resource_store::Refusal::NotPermitted(refused(
-                &stamp.verb,
-            )));
+        // Its own verb, and every action of a group its entry names: any of them admits its writes.
+        // An empty verb, which `named_verbs` leaves out, is asked for too.
+        let own = stamp.verb.is_empty().then_some("");
+        let mut verbs = own.into_iter().chain(named_verbs(stamp));
+        if let Some(verb) = verbs.find(|verb| !self.may(author, verb, (kind, record))) {
+            return Err(tilo_resource_store::Refusal::NotPermitted(refused(verb)));
         }
         if !self.may_take_back(author, stamp, taken_back, (kind, record)) {
             return Err(tilo_resource_store::Refusal::NotYourStep);

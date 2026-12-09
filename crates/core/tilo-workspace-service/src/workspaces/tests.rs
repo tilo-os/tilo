@@ -21,6 +21,7 @@ pub(crate) mod admission_cost;
 mod app_roots;
 mod change_log;
 mod declared_kinds;
+mod forged_group;
 mod frames;
 #[cfg(feature = "device-keys")]
 mod handed_and_entered;

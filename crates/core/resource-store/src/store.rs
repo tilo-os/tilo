@@ -4053,6 +4053,7 @@ impl Store {
         }
         let stamp = self.stamp_of(doc_id, &received.change)?;
         self.judge_ownership(schema, &touched, stamp.as_ref())?;
+        crate::admit::group_of_app_actions(stamp.as_ref())?;
         // The migration verb's two forms. A record's step to a storage version is admitted only
         // as the one its kind and id derive for that version, up to the version its type stands
         // at: the step every holder makes, whoever sends it. The app's rewrite of its content for
