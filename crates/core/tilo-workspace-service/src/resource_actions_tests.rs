@@ -545,3 +545,116 @@ async fn a_list_shows_a_device_revoked_that_the_record_never_held() {
     assert_eq!(revocation, Some(entry), "the list shows the laptop revoked");
     server.shutdown().await;
 }
+
+/// The record `app` keeps, as its own device's `tilo do` on `device` calls `action` on it with
+/// `arguments`: the record's own action, applied as the call's caller, the device's person,
+/// and written as that device's change, which this host then judges as every member's change.
+async fn called_on_their_device(
+    workspaces: &crate::workspaces::Workspaces,
+    workspace: &str,
+    (device, key): (&tilo_user_identity::DeviceCert, &ed25519_dalek::SigningKey),
+    (app, action): (&str, &str),
+    arguments: &serde_json::Value,
+) -> Result<(), String> {
+    let declared = super::Declared::all()
+        .into_iter()
+        .find(|declared| declared.app == app)
+        .expect("the system keeps the record");
+    let mut registry = tilo_actions::ActionRegistry::new();
+    declared.kind.register(&mut registry);
+    let person = tilo_actions::MemberId::person(hex::encode(device.user_public_key));
+    let ambient = tilo_actions::ActionContext::default()
+        .with_invoker(tilo_actions::ActionInvoker::member(person))
+        .with_app(app, app);
+    let address = tilo_actions::ActionAddress::new(declared.kind.kind(), action);
+    let arguments = arguments.as_object().cloned().unwrap_or_default();
+    let member = std::sync::Arc::new(crate::workspaces::MemberDevice {
+        cert: device.clone(),
+        signer: std::sync::Arc::new(key.clone()),
+    });
+    let names = (app, declared.kind.kind(), declared.id.as_str());
+    workspaces
+        .author_record_as(member, workspace, names, |doc| {
+            let tree = declared
+                .kind
+                .publish(declared.kind.kind(), doc)
+                .map_err(|error| error.to_string())?;
+            let actor = doc.get_actor().to_bytes().to_vec();
+            tilo_actions::api::invoke_json(
+                doc,
+                &[tree],
+                &address,
+                &arguments,
+                (
+                    tilo_actions::api::InvocationProvenance::caller(&actor).within(&ambient),
+                    false,
+                ),
+                &registry,
+                &mut tilo_actions::LocalTransport::new(),
+            )
+            .map(drop)
+            .map_err(|error| format!("{error:?}"))
+        })
+        .await
+}
+
+/// Every member may ask the workspace to take a record in, a viewer too: the asks are written by
+/// the record's actions alone. A viewer's field edit of their own ask, as `tilo do` on their
+/// device makes it, that says someone else asked, swaps what the record held or answers the ask,
+/// is refused, and the ask stays as its action wrote it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewers_field_edit_of_an_ask_is_refused() {
+    use crate::workspaces::fixtures;
+    use crate::workspaces::record_offers::{APP, RecordOffers};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, _, _) = fixtures::hosted_permissions(workspaces).await;
+    let (viewer_key, viewer) = fixtures::admit_device(workspaces, &workspace, &owner, 3).await;
+    let viewing = tilo_action_policy::Change::SetRole {
+        person: hex::encode(viewer.user_public_key),
+        role: tilo_workspace_join::Role::Viewer,
+    };
+    workspaces
+        .change(&workspace, (&owner, [4; 32]), viewing)
+        .await
+        .unwrap();
+    let viewers = async |action: &str, arguments: serde_json::Value| {
+        let device = (&viewer, &viewer_key);
+        called_on_their_device(workspaces, &workspace, device, (APP, action), &arguments).await
+    };
+    let ask = json!({
+        "id": "o1", "from_workspace": "w", "from_name": "Elsewhere", "app": "so.tilo.notes",
+        "kind": "note", "record": "r1", "title": "Plans", "keep": true, "content": "AAAA",
+    });
+    viewers("offer-record", ask).await.expect("the viewer asks");
+    let held = async || {
+        let id = crate::workspaces::record_offers::record();
+        let held = workspaces
+            .read_resource::<RecordOffers>(&workspace, (APP, &id))
+            .await
+            .expect("the asks read")
+            .expect("the asks are kept");
+        held.offers.get("o1").cloned().expect("the viewer's ask")
+    };
+    let asked = held().await;
+    let owners = tilo_actions::MemberId::person(hex::encode(owner.user_public_key));
+    for (field, value) in [
+        ("from", serde_json::to_value(owners).unwrap()),
+        ("content", json!("BBBB")),
+        ("state", json!("accepted")),
+    ] {
+        let edit = json!({"edit": {
+            "path": [{"field": "offers"}, {"key": "o1"}, {"field": field}],
+            "op": "set", "value": value,
+        }});
+        let forged = viewers("field-edit", edit).await;
+        assert!(
+            forged.is_err(),
+            "a viewer's field edit of the ask's {field} is refused: {forged:?}"
+        );
+    }
+    assert_eq!(held().await, asked, "the ask is as its action wrote it");
+    server.shutdown().await;
+}

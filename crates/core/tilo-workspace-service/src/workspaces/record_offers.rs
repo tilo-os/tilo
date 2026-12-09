@@ -39,6 +39,9 @@ const MAX_FIELD: usize = 256;
 /// What the members of a workspace asked it to take in, by the id of each ask.
 #[derive(Model, Default, Debug, Clone, PartialEq)]
 pub struct RecordOffers {
+    /// The asks a workspace was asked, which the actions below alone write: a viewer offers a
+    /// record, and whoever may write it there answers, as those actions decide.
+    #[model(readonly)]
     pub offers: Map<RecordOffer>,
 }
 
