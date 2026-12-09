@@ -1351,3 +1351,139 @@ fn followed_agents(followed: &super::super::FollowedAgents, workspace: &str) -> 
         .map(|agent| agent.id)
         .collect()
 }
+
+/// What the desktop's mail reads as answered on `reader`: who answered it and what, per notice.
+#[cfg(feature = "files")]
+async fn notice_answers(reader: &Workspaces, workspace: &str) -> Vec<(String, String)> {
+    read_on::<Devices>(reader, workspace, DEVICES)
+        .await
+        .unwrap()
+        .notices
+        .values()
+        .map(|notice| (notice.answered_on.clone(), notice.chosen.clone()))
+        .collect()
+}
+
+/// The desktop shows a mail on the person's other devices, offering to archive it, and the laptop
+/// reads it there.
+#[cfg(feature = "files")]
+async fn shows_a_mail(desk: &TestHost, desk_cert: &DeviceCert, laptop: &TestHost, own: &str) {
+    use person_workspace::devices::{NoticeAction, SharedNotice};
+    let now = i64::try_from(tilo_clock::unix_now_ns() / 1_000_000).unwrap();
+    let notice = SharedNotice {
+        from: hex::encode(desk_cert.device_public_key),
+        app_id: "so.tilo.mail".into(),
+        app_name: "Mail".into(),
+        title: "New mail".into(),
+        actions: vec![NoticeAction {
+            key: "archive".into(),
+            label: "Archive".into(),
+        }],
+        shown_ms: now,
+        until_ms: now.saturating_add(600_000),
+        ..SharedNotice::default()
+    };
+    let shown = Devices::showing_notice(&hex::encode([0x4d; 32]), &notice);
+    apply_on(desk.workspaces(), own, DEVICES, shown)
+        .await
+        .expect("the desktop shows its mail");
+    reads(
+        laptop.workspaces(),
+        own,
+        "the laptop reading the desktop's mail",
+        |devices| !devices.notices.is_empty(),
+    )
+    .await;
+}
+
+/// The laptop writes the record of the person's devices stamped as a record brought back from a
+/// backup (`$restore`), answering the desktop's mail `wipe`, an action it never offered. Only a
+/// backup runner brings a record back from a backup, and the laptop's own key signs this, so its
+/// own store refuses it and the mail stands unanswered on both devices.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_device_s_own_restore_cannot_answer_a_notice() {
+    use automerge::{ObjType, ReadDoc as _, Value, transaction::Transactable as _};
+    const NAME: &str = "a_device_s_own_restore_cannot_answer_a_notice";
+    if !tilo_test_env::in_own_process_here(module_path!(), NAME) {
+        return;
+    }
+    super::super::fixtures::decide_as_a_daemon();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    shows_a_mail(&desk, &desk_cert, &laptop, &own).await;
+
+    // The person whose root certifies both devices brings the record back.
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]).verifying_key();
+    let person = tilo_member_types::MemberId::person(hex::encode(root.to_bytes()));
+    let message = collab_types::Stamp {
+        verb: collab_types::Stamp::RESTORE_VERB.to_owned(),
+        invoker: collab_types::Stamp::by(&tilo_member_types::Actor::Member(person)),
+        invocation: "restore-wipe".to_owned(),
+        context: Some(Box::new(tilo_actions::ActionContext::for_resource(
+            DEVICES.1,
+            Devices::KIND,
+            "Devices",
+        ))),
+        ..collab_types::Stamp::default()
+    }
+    .message();
+    let wrote = laptop
+        .workspaces()
+        .author_record_kept(&own, (DEVICES.0, Devices::KIND, DEVICES.1), move |doc| {
+            let mut objects = vec![automerge::ROOT];
+            while let Some(object) = objects.pop() {
+                if doc
+                    .get(&object, "chosen")
+                    .map_err(|error| error.to_string())?
+                    .is_some()
+                {
+                    doc.put(&object, "answered_on", "laptop")
+                        .map_err(|error| error.to_string())?;
+                    doc.put(&object, "chosen", "wipe")
+                        .map_err(|error| error.to_string())?;
+                }
+                for key in doc.keys(&object).collect::<Vec<_>>() {
+                    if let Ok(Some((Value::Object(ObjType::Map), child))) =
+                        doc.get(&object, key.as_str())
+                    {
+                        objects.push(child);
+                    }
+                }
+            }
+            doc.commit_with(automerge::transaction::CommitOptions::default().with_message(message));
+            Ok(())
+        })
+        .await;
+    if wrote.is_ok() {
+        // Show what the restore did on the other device before failing.
+        reads(
+            desk.workspaces(),
+            &own,
+            "the desktop reading the laptop's restore",
+            |devices| {
+                devices
+                    .notices
+                    .values()
+                    .any(|notice| notice.chosen == "wipe")
+            },
+        )
+        .await;
+        panic!(
+            "the laptop's store took its own `$restore` that answered the mail `wipe`, and the \
+             desktop now reads {:?}",
+            notice_answers(desk.workspaces(), &own).await
+        );
+    }
+    let unanswered = [(String::new(), String::new())];
+    assert_eq!(
+        notice_answers(laptop.workspaces(), &own).await,
+        unanswered,
+        "the laptop's mail stands unanswered"
+    );
+    assert_eq!(
+        notice_answers(desk.workspaces(), &own).await,
+        unanswered,
+        "the desktop's mail stands unanswered"
+    );
+}

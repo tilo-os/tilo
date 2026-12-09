@@ -848,7 +848,7 @@ async fn a_selective_restore_is_one_step_an_undo_takes_back() {
                         tilo_member_types::MemberId::person(reader.clone()),
                     )),
                     invocation: uuid::Uuid::new_v4().to_string(),
-                    undoes: Some(collab_types::Stamp::RESTORE_VERB.to_owned()),
+                    undoes: Some(steps[0].clone()),
                     moment: tilo_clock::unix_now_ns(),
                     ..collab_types::Stamp::default()
                 },
@@ -947,6 +947,117 @@ async fn a_device_restores_under_one_runner_its_certificate_of_now_certifies() {
         runner.issuer.as_deref(),
         Some(&renewed),
         "certified by the renewed device"
+    );
+    setup.host.shutdown().await;
+}
+
+/// The note `id` of `setup`'s workspace brought back from a backup (`$restore`) under `device`,
+/// naming the content at `hash`.
+async fn restore_as(
+    setup: &Setup,
+    device: Arc<crate::workspaces::MemberDevice>,
+    id: &str,
+    hash: &str,
+) -> Result<Reply, crate::workspaces::RecordFailure> {
+    let reader = hex::encode(device.cert.user_public_key);
+    let invoker = collab_types::Stamp::by(&tilo_member_types::Actor::Member(
+        tilo_member_types::MemberId::person(reader.clone()),
+    ));
+    let mut command = names_content(
+        &setup.kind,
+        id,
+        "blob",
+        hash,
+        collab_types::EVERY_MEMBER,
+        &invoker,
+    );
+    if let Command::Put { stamp, .. } = &mut command {
+        stamp.verb = collab_types::Stamp::RESTORE_VERB.to_owned();
+        stamp.invocation = format!("restore-{hash}");
+    }
+    setup
+        .workspaces()
+        .record_command_as(device, &setup.workspace, APP, &reader, command)
+        .await
+}
+
+/// A backup runner of the device `issuer`, certified by `signer`: a workspace service of it.
+async fn runner_of(
+    issuer: &tilo_user_identity::DeviceCert,
+    signer: &dyn collab_types::signer::DeviceSigner,
+) -> Arc<crate::workspaces::MemberDevice> {
+    let key = ed25519_dalek::SigningKey::from_bytes(&rand::random());
+    let mut cert = tilo_user_identity::prepare_service_cert(
+        issuer,
+        key.verifying_key().to_bytes(),
+        "Backups",
+        tilo_clock::unix_now_ns(),
+    );
+    tilo_user_identity::sign_device_cert_async(&mut cert, signer)
+        .await
+        .unwrap();
+    Arc::new(crate::workspaces::MemberDevice {
+        cert,
+        signer: Arc::new(key),
+    })
+}
+
+/// Only a backup runner the workspace's owner lists brings a record back from a backup. A
+/// member's own key and a runner a member's device certified for itself are refused, as a verb
+/// they hold no grant of is, and the record stays as it was. The owner's runner brings it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_runner_the_owner_lists_brings_a_record_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new(dir.path(), None).await;
+    let (editor_key, editor) = guest_device();
+    entry_join_as(
+        setup.workspaces(),
+        setup.workspaces().device_cert(),
+        &setup.workspace,
+        (&editor_key, &editor),
+        61,
+        Role::Editor,
+    )
+    .await;
+    let then = setup.names(&setup.workspace, "a").await;
+    let own = Arc::new(crate::workspaces::MemberDevice {
+        cert: editor.clone(),
+        signer: Arc::new(editor_key.clone()),
+    });
+    // Each is refused in the words any write without a grant is.
+    let ungranted = crate::workspaces::RecordFailure::Refused(
+        "You don't have permission to make this change here. Ask a workspace owner for access."
+            .to_owned(),
+    );
+    assert_eq!(
+        restore_as(&setup, own, "a", "own").await.err(),
+        Some(ungranted.clone())
+    );
+    // A workspace service of the editor's device, which the member list holds.
+    let self_certified = runner_of(&editor, &editor_key).await;
+    let service = Arc::clone(&self_certified);
+    setup
+        .workspaces()
+        .name_host(&setup.workspace, move |governance, _, now| {
+            governance.admit_member_device(&service.cert, service.signer.as_ref(), now)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        restore_as(&setup, self_certified, "a", "self-certified")
+            .await
+            .err(),
+        Some(ungranted),
+        "a runner the owner did not list brings nothing back"
+    );
+    assert_eq!(setup.names(&setup.workspace, "a").await, then);
+
+    let owner = setup.workspaces().signing_device();
+    let listed = runner_of(&owner.cert, owner.signer.as_ref()).await;
+    restore_as(&setup, listed, "a", "restored").await.unwrap();
+    assert_eq!(
+        setup.names(&setup.workspace, "a").await.as_deref(),
+        Some("restored")
     );
     setup.host.shutdown().await;
 }

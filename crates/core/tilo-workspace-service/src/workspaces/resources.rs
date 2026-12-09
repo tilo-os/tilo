@@ -2528,6 +2528,9 @@ impl HostedWorkspace {
             }
         }
         .map_err(|why| format!("its author may not write {doc} of {app}: {why}"));
+        // The workspace's governance alone says a key is its owner's backup runner: the governance
+        // this copy holds as the write arrives, not the one it was written under.
+        let runner = permissions.is_ok() && self.peer().governance().lists_backup_runner(&author);
         let author_person = match permissions {
             Ok(member) => member
                 .acting
@@ -2561,6 +2564,7 @@ impl HostedWorkspace {
             permitted,
             author,
             author_person,
+            runner,
             grants: self.verb_grants(app, doc, envelope, author, now),
         };
         // A sealed write was decided, by members without its key, by the kinds its claims name;
@@ -6416,6 +6420,8 @@ struct WriteAdmission {
     permitted: Result<(), String>,
     author: [u8; 32],
     author_person: Option<[u8; 32]>,
+    /// Whether the author is a backup runner, which alone brings a record back from a backup.
+    runner: bool,
     grants: VerbGrants,
 }
 
@@ -6456,6 +6462,19 @@ impl tilo_resource_store::Admit for WriteAdmission {
             return Err(Refusal::NotPermitted(format!(
                 "its `{}` names no person its author's device is, and carries no call of theirs",
                 stamp.verb
+            )));
+        }
+        // What a backup brings back is the runner's to write, never a device's own change, and
+        // anyone else is refused as a verb they hold no grant of is. A take-back of it names its
+        // verb, and is judged as a take-back.
+        let restore = collab_types::Stamp::RESTORE_VERB;
+        if !self.runner
+            && stamp.undoes.is_none()
+            && tilo_resource_store::admit::named_verbs(stamp).contains(&restore)
+        {
+            return Err(Refusal::NotPermitted(format!(
+                "the governance this copy holds now lists its author as no backup runner, which \
+                 alone writes `{restore}`"
             )));
         }
         for (record, touch) in &proposal.touched.resources {
