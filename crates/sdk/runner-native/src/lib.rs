@@ -48,7 +48,16 @@ pub fn run_or_exit(spec: &LaunchSpec) {
 /// the person's presence on the connection the app's launcher handed it. A host process has no
 /// such connection, keeps its own sound output, and says no presence this way; it still answers
 /// the providers it serves its windows from.
+#[expect(
+    clippy::exit,
+    reason = "an app that cannot keep its service sockets from its programs does not start"
+)]
 fn install_from_launcher() {
+    // The service sockets the launcher handed are the app's own: no program it starts inherits them.
+    if let Err(error) = runtime_portal::mark_inherited_close_on_exec() {
+        eprintln!("the handed descriptors could not be kept from the app's programs: {error}");
+        std::process::exit(2);
+    }
     ui_app::remote_actions::install_serve(tilo_action_calls::serve);
     let Some(handed) = tilo_action_line::handed::connection() else {
         return;

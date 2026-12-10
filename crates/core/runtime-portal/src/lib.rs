@@ -198,6 +198,55 @@ pub fn connect_service_fd(name: &str) -> Result<OwnedFd, NotAvailable> {
     Ok(owned)
 }
 
+/// Mark every descriptor of this process beyond its standard streams close-on-exec.
+///
+/// A process the launcher starts takes its service sockets at fixed numbers it inherits open
+/// across the exec, which no parent can mark for it; it calls this first, before it starts any
+/// program of its own, so a language server or a build script it runs inherits none of them. The
+/// session calls it in a child between fork and exec, or in itself just before a launch started
+/// without a fork, so a launch gets only what it is handed. Async-signal-safe: `close_range`, or
+/// `fcntl` and `sysconf` on a kernel without it; nothing is allocated.
+///
+/// # Errors
+/// A descriptor that is open could not be marked.
+#[cfg(target_os = "linux")]
+pub fn mark_inherited_close_on_exec() -> io::Result<()> {
+    // SAFETY: plain syscalls on this process's own descriptor table.
+    unsafe {
+        let closed = libc::syscall(
+            libc::SYS_close_range,
+            3,
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        );
+        if closed == 0 {
+            return Ok(());
+        }
+        // A kernel without close_range: the same flag, one descriptor at a time.
+        let limit = libc::sysconf(libc::_SC_OPEN_MAX);
+        let limit = i32::try_from(limit).unwrap_or(1024).max(3);
+        for fd in 3..limit {
+            if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == -1 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::EBADF) {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`mark_inherited_close_on_exec`] where the launcher hands nothing at fixed numbers.
+///
+/// # Errors
+/// None.
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps, reason = "the Linux function's signature")]
+pub const fn mark_inherited_close_on_exec() -> io::Result<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

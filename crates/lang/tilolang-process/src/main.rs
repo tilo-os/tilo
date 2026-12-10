@@ -24,6 +24,12 @@ extern crate runtime_dylib;
 mod host;
 
 fn main() -> std::process::ExitCode {
+    // The service sockets the launcher handed are this process's own: no program it starts, such
+    // as a language server, inherits them.
+    if let Err(error) = runtime_portal::mark_inherited_close_on_exec() {
+        eprintln!("tilolang: the handed descriptors could not be kept from its programs: {error}");
+        return std::process::ExitCode::from(2);
+    }
     // A spare window process holds a process link and no storage: the session binds it to an
     // app over the link.
     #[cfg(all(target_os = "linux", feature = "app-launch"))]

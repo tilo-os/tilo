@@ -10,6 +10,8 @@
 )]
 
 mod engine_host;
+#[cfg(target_os = "linux")]
+mod handed_descriptors;
 mod idle_spare;
 mod process;
 mod workspace_mail;
