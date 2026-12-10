@@ -1401,33 +1401,28 @@ action new_tasks(
 ) -> List<Task> (icon: .plus, label: "New tasks", did: "added tasks") {
     require not titles.any(title -> title.trim().is_empty()) "A task needs a title"
     require items.all(item -> named_tree(item)) "A task needs a title"
-    // The tasks the titles make are read once from the place they land in, after the loop: a
-    // list grown item by item in the loop (`[made, [one]].flat_map(x -> x)`) copies what stands
-    // already on every item, so a batch of a thousand tasks costs a million copies.
+    // Each title's task is kept as it is inserted: reading the batch back from the collection
+    // would walk every task the workspace holds, once per batch.
     let first = tasks.numbers
-    for title in titles {
-        tasks.numbers += 1
-        let status: Status = if done { .done } else { .backlog }
-        tasks.items.insert(
+    let status: Status = if done { .done } else { .backlog }
+    let made: List<Task> = titles.map(
+        (title, i) -> tasks.items.insert(
             Task(
-                number: tasks.numbers,
+                number: first + i + 1,
                 title: title.trim(),
                 project: p,
                 status: status,
                 done: done,
             ),
-        )
-    }
-    // A filter of a collection answers the collection it reads: the list the action answers is
-    // the items themselves, read once.
-    let made: List<Task> = tasks.items.filter(x -> x.number > first).map(x -> x)
+        ),
+    )
+    tasks.numbers += titles.len()
     // The trees in the order each task is made, each naming the task over it by its place
     // among the trees' tasks: -1 at the top, else the place of the task it goes under. The
     // titles stand first in `made`, so the trees' places count on from theirs.
     let base = made.len()
     for step in flatten_trees(items) {
         tasks.numbers += 1
-        let status: Status = if done { .done } else { .backlog }
         let parent: Option<Task> = if step.under >= 0 { made.at(base + step.under) } else { .none }
         let one = tasks.items.insert(
             Task(
