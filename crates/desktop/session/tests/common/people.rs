@@ -3082,6 +3082,53 @@ impl Device {
         result.map(|read| serde_json::from_str(&read).expect("a reading is JSON"))
     }
 
+    /// The same read held on a connection of its own to this device's session, so the test can
+    /// act while it waits: the reading the session answers once the record moved past `after`, or
+    /// what the read was refused with. The hold outlives `wait_ms` only by the suite's hang bound.
+    pub fn read_held_apart(
+        &self,
+        workspace: &str,
+        route: (&str, &str),
+        after: &str,
+        wait_ms: u32,
+    ) -> std::thread::JoinHandle<Result<Value, tilo_actions::remote::ActionCallError>> {
+        let control = self.control.clone();
+        let label = self.label.clone();
+        let asked = serde_json::to_value(RemoteActionFrame::new(read_message(
+            workspace,
+            route,
+            Some(after),
+            Some(wait_ms),
+        )))
+        .expect("a frame");
+        std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(&control)
+                .unwrap_or_else(|error| panic!("{label}'s control socket: {error}"));
+            let waiting = Duration::from_millis(u64::from(wait_ms))
+                .saturating_add(tilo_test_env::hang_bound())
+                .min(tilo_test_env::hang_left());
+            stream
+                .set_read_timeout(Some(waiting.max(Duration::from_millis(1))))
+                .expect("a read timeout");
+            stream
+                .write_all(format!("{asked}\n").as_bytes())
+                .expect("the socket reads");
+            let mut line = String::new();
+            BufReader::new(stream)
+                .read_line(&mut line)
+                .unwrap_or_else(|error| panic!("{label} did not answer {asked}: {error}"));
+            let answer = serde_json::from_str::<RemoteActionFrame>(&line)
+                .unwrap_or_else(|error| panic!("{label} answered {asked} with {line}: {error}"))
+                .message;
+            let RemoteActionMessage::ResourceReading { result, .. } = answer else {
+                return Err(tilo_actions::remote::ActionCallError::Unavailable {
+                    reason: format!("{label} answered a read with {answer:?}"),
+                });
+            };
+            result.map(|read| serde_json::from_str(&read).expect("a reading is JSON"))
+        })
+    }
+
     /// Map a window of `app` called `title` on this device, as an app starting its own
     /// window does: a window of the workspace it shows, kept up while the returned value lives.
     pub fn window(&self, app: &str, title: &str) -> super::window::Client {

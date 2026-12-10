@@ -57,6 +57,7 @@ import itertools
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -102,6 +103,12 @@ VARIANTS = ("rust", "tl")
 # its app (`Walk.opens`), read from the session's own launch timings; the `app-walk/open` check
 # holds them to the bar (`--opens`), apart from the walks, which are red for their flows alone.
 OPEN_BAR_MS = 100
+# The longest a session holds a read for a write (`tilo_actions::remote::MAX_REMOTE_WAIT_MS`): a
+# step that waits longer holds its reads again.
+HELD_READ_MS = 10_000
+# How long a step waits for what it names before it says what it saw instead, unless the step
+# names its own `within`: the one bound the steps share, `holds` among them.
+STEP_WITHIN = 10.0
 # The person's settings, kept by the session's settings provider whether the app that shows
 # them is open or not: the appearance every app draws, and the action that changes it.
 SETTINGS = "tilo.settings"
@@ -1589,6 +1596,20 @@ def read_back(session: Session, app: str) -> dict:
     action = until_value(f"{app}'s read on {own}",
                          lambda: app_action(session, app, "read", own), 60)
     return value_of(session.invoke_row(action))
+
+
+def records_named(app: str, found) -> set[str]:
+    """The ids of `app`'s records that `found` names, as a resource (`tl:<app>:<id>`, or
+    `tl:<app>` for the app's record of the workspace) or anywhere in a read of it."""
+    if isinstance(found, dict):
+        return set().union(*(records_named(app, value) for value in found.values()))
+    if isinstance(found, list):
+        return set().union(*(records_named(app, value) for value in found))
+    if not isinstance(found, str):
+        return set()
+    if found == f"tl:{app}":
+        return {""}
+    return {found.removeprefix(f"tl:{app}:")} if found.startswith(f"tl:{app}:") else set()
 
 
 def held_in(read, wanted: list[str]) -> list[str]:
@@ -4184,31 +4205,104 @@ class Walk:
             return {"invoked": invoked}
 
     def op_holds(self, value) -> dict:
-        """What the app says it keeps now, read back through its own reads: the
+        """What the app says it keeps, read back through its own reads: the
         words named (`["Hello team"]`) must be in one of the reads the app
         publishes, so what the person made is proved from the app's own state
         and not only from what its window draws. An app reads its parts apart —
         a tracker's issues beside its record — so every read it offers is
-        tried, and the one that held them is kept."""
+        tried, and the one that held them is kept.
+
+        What the person did last may still be on its way: a key the window holds behind an
+        answer the app has not given yet, while the field already shows the words it will put
+        down. So each record the reads name is held, as a view holds what it shows, at the
+        revision read before the reads were asked; the reads are asked again each time one of
+        those records answers at another revision, and that record is held again there. The
+        step's patience (`STEP_WITHIN`) only bounds a wait for a change that never comes."""
         wanted = [pick(word, self.variant) for word in value]
-        reads = [row for row in self.session.actions(app=self.v["id"])
-                 if row.get("app_id") == self.v["id"]
+        app = self.v["id"]
+        reads = [row for row in self.session.actions(app=app)
+                 if row.get("app_id") == app
                  and address(row) is not None and address(row)[1] == "read"]
         if not reads:
-            raise Failed(f"{self.v['id']} publishes no read to ask")
-        tried: dict[str, str] = {}
-        for row in reads:
-            resource = address(row)[0]
-            try:
-                read = value_of(self.session.invoke_row(row))
-            except Failed as error:
-                tried[resource] = str(error)[:160]
-                continue
-            missing = held_in(read, wanted)
-            if not missing:
-                return {"holds": wanted, "read_at": resource}
-            tried[resource] = f"does not hold {missing}"
-        raise Failed(f"no read of {self.v['id']} holds {wanted}: {tried}")
+            raise Failed(f"{app} publishes no read to ask")
+        workspace = held_workspace(self.session)
+        if not workspace:
+            raise Failed(f"no workspace is in front to read {app}'s records in")
+        revisions: dict[str, str] = {}
+        holding: dict[str, real_apps.HeldRead] = {}
+        answers: queue.Queue = queue.Queue()
+        end = time.monotonic() + patience(STEP_WITHIN)
+
+        def hold(record_id: str) -> None:
+            wait_ms = max(1, min(HELD_READ_MS, round((end - time.monotonic()) * 1000)))
+            line = self.session.hold_record(workspace, app, record_id, revisions[record_id],
+                                            wait_ms)
+            holding[record_id] = line
+
+            def answered() -> None:
+                try:
+                    answers.put((record_id, line.answer()))
+                except Exception as error:  # noqa: BLE001 - the step fails with its cause
+                    answers.put((record_id, error))
+
+            threading.Thread(target=answered, daemon=True).start()
+
+        def held() -> tuple[str | None, dict[str, str]]:
+            # Every record a read names is held at a revision read before that read was asked:
+            # a read naming one not held yet is asked again once it is.
+            while True:
+                tried: dict[str, str] = {}
+                named: set[str] = set()
+                for row in reads:
+                    resource = address(row)[0]
+                    named |= records_named(app, resource)
+                    try:
+                        read = value_of(self.session.invoke_row(row))
+                    except Failed as error:
+                        tried[resource] = str(error)[:160]
+                        continue
+                    named |= records_named(app, read)
+                    missing = held_in(read, wanted)
+                    if not missing:
+                        return resource, tried
+                    tried[resource] = f"does not hold {missing}"
+                if named <= revisions.keys():
+                    return None, tried
+                if time.monotonic() >= end:
+                    raise Failed(f"no read of {app} holds {wanted} within "
+                                 f"{patience(STEP_WITHIN):g} s, and each time they were asked "
+                                 f"they named records not yet read: {sorted(revisions)}")
+                for record_id in sorted(named - revisions.keys()):
+                    revisions[record_id] = self.session.record(workspace, app,
+                                                               record_id)["revision"]
+
+        changes = 0
+        try:
+            read_at, tried = held()
+            if read_at is None and not revisions:
+                raise Failed(f"no read of {app} holds {wanted}, and none names a record of "
+                             f"{app}'s to wait on for a change: its reads said: {tried}")
+            while read_at is None:
+                for waiting in sorted(revisions.keys() - holding.keys()):
+                    hold(waiting)
+                try:
+                    record_id, reading = answers.get(timeout=max(end - time.monotonic(), 0))
+                except queue.Empty:
+                    raise Failed(f"no read of {app} holds {wanted} within {patience(STEP_WITHIN):g} s: "
+                                 f"{changes} changes to its records came, and after the last "
+                                 f"its reads said: {tried}") from None
+                holding.pop(record_id).close()
+                if isinstance(reading, Exception):
+                    raise Failed(f"the held read of {app}'s record {record_id!r} failed: "
+                                 f"{reading}")
+                if reading["revision"] != revisions[record_id]:
+                    changes += 1
+                    revisions[record_id] = reading["revision"]
+                    read_at, tried = held()
+        finally:
+            for held_read in holding.values():
+                held_read.close()
+        return {"holds": wanted, "read_at": read_at, "changes": changes}
 
     def op_notes(self, _value) -> dict:
         """How many notes the app holds now, read back through its own read;
@@ -4489,7 +4583,7 @@ class Walk:
         of selectors of which one is enough — the same thing, named differently
         by the versions. One missing is the step's failure, named."""
         wanted = value.get("see") if isinstance(value, dict) else value
-        deadline = patience(float(value.get("within", 10)) if isinstance(value, dict) else 10.0)
+        deadline = patience(float(value.get("within", STEP_WITHIN)) if isinstance(value, dict) else STEP_WITHIN)
         entries = [alternative(entry, self.variant) for entry in wanted]
         entries = [entry for entry in entries if entry is not None]
 
@@ -4542,7 +4636,7 @@ class Walk:
         selector = pick(value["see"], self.variant)
         wanted = int(value["is"])
         include = count_include(value)
-        deadline = patience(float(value.get("within", 10)))
+        deadline = patience(float(value.get("within", STEP_WITHIN)))
 
         def held() -> int:
             return sum(1 for target in counted_targets(targets_of(self.session, [selector]),
@@ -4566,7 +4660,7 @@ class Walk:
         """What must be gone now: a sheet closed, a banner dismissed. Each
         selector named must stop being drawn within the patience given."""
         wanted = value.get("see") if isinstance(value, dict) else value
-        deadline = patience(float(value.get("within", 10)) if isinstance(value, dict) else 10.0)
+        deadline = patience(float(value.get("within", STEP_WITHIN)) if isinstance(value, dict) else STEP_WITHIN)
         entries = [e for e in (alternative(entry, self.variant) for entry in wanted) if e]
 
         def still() -> list:
@@ -4927,7 +5021,7 @@ class Walk:
         now, such as an incoming transfer's Save."""
         value = pick(value, self.variant)
         row = until_value(f"{value.get('kind') or ''}#{value['action']} to be published",
-                          lambda: self.published_row(value), float(value.get("within", 10)))
+                          lambda: self.published_row(value), float(value.get("within", STEP_WITHIN)))
         return {"published": f"{address(row)[0]}#{value['action']}",
                 "label": (row.get("action") or {}).get("action_label")}
 
@@ -5232,7 +5326,7 @@ class Walk:
         if value is None:
             return {}
         wanted = {k: v for k, v in value.items() if k != "within"}
-        deadline = patience(float(value.get("within", 10)))
+        deadline = patience(float(value.get("within", STEP_WITHIN)))
 
         def read(dump: dict, path: str):
             return at_path(dump, path)
@@ -5643,7 +5737,7 @@ class Walk:
                 # The rows an app publishes are read while it republishes them: an app that
                 # just acted lists them a moment later, as a person's own press waits for it.
                 try:
-                    row = until_value(f"{app}'s {operation!r}", row_now, patience(10))
+                    row = until_value(f"{app}'s {operation!r}", row_now, patience(STEP_WITHIN))
                 except Failed:
                     row = None
                 if row is None:
@@ -5769,7 +5863,7 @@ class Walk:
         default), and say which; none coming is not a failure: a question an app
         asks only the first time it opens, which it then goes on without."""
         offered = [s for s in map(lambda o: alternative(o, self.variant), value["selectors"]) if s]
-        deadline = float(value.get("within", 10))
+        deadline = float(value.get("within", STEP_WITHIN))
 
         def shown():
             for selector in offered:

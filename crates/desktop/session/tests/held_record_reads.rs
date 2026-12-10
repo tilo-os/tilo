@@ -11,7 +11,7 @@
     reason = "test fixtures: a failed step is the assertion, and a device lives until its session ends"
 )]
 
-use crate::common::people::{Device, Person};
+use crate::common::people::{Device, Person, new_workspace};
 use serde_json::{Value, json};
 use tilo_actions::remote::MAX_REMOTE_WAIT_MS;
 use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT};
@@ -115,4 +115,48 @@ fn a_workspace_record_read_through_the_session_is_the_daemons() {
     at_rest(&laptop, &workspace, || {
         read(&laptop, &workspace, Some(NEVER), Some(MAX_REMOTE_WAIT_MS))
     });
+}
+
+/// The person's list of their workspaces, in the workspace that keeps what is theirs alone.
+const LIST: (&str, &str) = ("so.tilo.identity", "identity.workspaces");
+
+/// A read held through the session past the revision it last read is answered by the write that
+/// moves the record, not by its wait running out: the person makes a workspace while their list
+/// is held, and the hold answers with the list that names it. A hold its wait ended would answer
+/// at the revision it was held at, so every answer is at a revision the list moved to.
+#[test]
+fn a_write_answers_a_read_held_through_the_session() {
+    let ada = Person::new("Ada");
+    let mut laptop = ada.device("Ada's laptop");
+    laptop.start();
+    let own = tilo_action_policy::roles::person_workspace_id(&ada.public);
+    laptop.wait_reading(&own);
+    laptop.wait_showing(&own);
+    let listed = laptop
+        .read(&own, LIST, None, None)
+        .expect("the person's list reads through the session");
+    let mut at = revision(&listed).to_owned();
+    let mut held = laptop.read_held_apart(&own, LIST, &at, MAX_REMOTE_WAIT_MS);
+    let asked = laptop.act(&new_workspace(), &json!({}));
+    assert!(
+        asked.get("err").is_none(),
+        "{} makes a workspace: {asked}",
+        laptop.label
+    );
+    loop {
+        let answer = held
+            .join()
+            .expect("the held read answers")
+            .expect("a held read of the person's list answers through the session");
+        assert_ne!(
+            revision(&answer),
+            at,
+            "a held read is answered by a write, not by its wait running out: {answer}"
+        );
+        if answer["records"][0]["value"] != listed["records"][0]["value"] {
+            break;
+        }
+        at = revision(&answer).to_owned();
+        held = laptop.read_held_apart(&own, LIST, &at, MAX_REMOTE_WAIT_MS);
+    }
 }

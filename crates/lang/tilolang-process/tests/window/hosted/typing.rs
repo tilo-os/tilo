@@ -791,11 +791,18 @@ fn a_template_view_given_state_is_drawn_again_with_typing() {
 }
 
 /// Three tasks typed into the entry one after another, each put down with Enter, as a person
-/// writes a list: all three are made, the last as surely as the first.
+/// writes a list: all three are made, the last as surely as the first. Also on a loaded device,
+/// whose store holds back what the window's views read: every key of all three waits behind the
+/// answers, in order, and none is let go.
 #[test]
 fn three_tasks_typed_one_after_another_are_all_made() {
-    for settle_between in [false, true] {
-        let mut session = Session::live_tasks();
+    let slow = tilolang_process::testing::Slow::for_passes(3);
+    for (settle_between, over_slow_store) in [(false, false), (true, false), (false, true)] {
+        let mut session = if over_slow_store {
+            Session::over_slow_store(TASKS, &slow, Window::live)
+        } else {
+            Session::live_tasks()
+        };
         choose(&mut session, "New task");
         for (at, title) in ["Buy milk", "Call the landlord", "Ship the release"]
             .into_iter()
@@ -822,7 +829,7 @@ fn three_tasks_typed_one_after_another_are_all_made() {
         assert_eq!(
             made, typed,
             "each task was made once, in the order it was typed (settled between: \
-             {settle_between}): {titles:?}"
+             {settle_between}, over a slow store: {over_slow_store}): {titles:?}"
         );
     }
 }

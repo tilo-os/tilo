@@ -725,13 +725,23 @@ impl Session {
 
     /// [`Self::notes`] over a workspace store slow to answer what the window's views read.
     fn notes_over_slow_store(slow: &Rc<tilolang_process::testing::Slow>) -> Self {
-        let route = RouteSpec::app(NOTES, uuid::Uuid::new_v4());
-        let spec = Spec::new(NOTES, route.cluster_id.to_string(), 1, "ada").in_language("en-US");
+        Self::over_slow_store(NOTES, slow, Window::in_harness)
+    }
+
+    /// A person at a window of `app` over a workspace store slow to answer what its views read,
+    /// as a loaded device's store is.
+    fn over_slow_store(
+        app: &str,
+        slow: &Rc<tilolang_process::testing::Slow>,
+        window: impl FnOnce(HostedWindow) -> Window,
+    ) -> Self {
+        let route = RouteSpec::app(app, uuid::Uuid::new_v4());
+        let spec = Spec::new(app, route.cluster_id.to_string(), 1, "ada").in_language("en-US");
         let bus = Rc::new(tilolang_process::testing::Bus::default());
         let bundle = package(package_of(&spec.app));
         let spec = bus.launched(&route, spec, &bundle);
         let broker = Broker::on(&bus, route.clone(), &spec.person).over_slow_store(Rc::clone(slow));
-        let mut session = Self::launch_session(broker, &route, spec, None, Window::in_harness);
+        let mut session = Self::launch_session(broker, &route, spec, None, window);
         session.settle();
         session
     }

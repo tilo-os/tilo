@@ -38,6 +38,7 @@ a caller waits for that line instead of guessing. Stop a kept session with
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -487,18 +488,57 @@ def catalogue_revision(ask) -> str | None:
     return result["Ok"].get("revision") or None
 
 
-def record(ask, workspace: str, app: str, record_id: str, wait_ms: int | None = None) -> dict:
+def record(ask, workspace: str, app: str, record_id: str, wait_ms: int | None = None,
+           after: str | None = None) -> dict:
     """The record `record_id` of `app` in `workspace` as the session's record API reads it, held
-    up to `wait_ms` for a write: its readings (`records`, `revision`). `ask` sends one frame and
-    answers the frame that came back."""
+    up to `wait_ms` while its revision is still `after`: its readings (`records`, `revision`).
+    `ask` sends one frame and answers the frame that came back."""
     read = {"workspace": workspace, "app": app, "record": record_id}
     if wait_ms:
         read["wait_ms"] = wait_ms
+    if after is not None:
+        read["after"] = after
     answer = ask(frame({"ResourceRead": {"correlation": 1, "read": read}}))
     result = answer["message"]["ResourceReading"]["result"]
     if "Ok" not in result:
         raise Refused("read", refusal(result.get("Err", result)))
     return json.loads(result["Ok"])
+
+
+class HeldRead:
+    """A read of one record held on a connection of its own (`record`): answered once the
+    record's revision is not `after`, or when `wait_ms` passed. A write that landed before the
+    read was asked answers it at once, its revision being another already. `close` ends the
+    connection whether or not it was answered."""
+
+    def __init__(self, socket_path: Path | str, workspace: str, app: str, record_id: str,
+                 after: str, wait_ms: int) -> None:
+        self.read = (workspace, app, record_id)
+        self.after, self.wait_ms = after, wait_ms
+        self.line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.line.settimeout(wait_ms / 1000 + 30)
+        self.line.connect(str(socket_path))
+
+    def answer(self) -> dict:
+        return record(self.ask, *self.read, wait_ms=self.wait_ms, after=self.after)
+
+    def ask(self, message: dict) -> dict:
+        self.line.sendall(json.dumps(message).encode() + b"\n")
+        buf = b""
+        while b"\n" not in buf:
+            chunk = self.line.recv(1 << 20)
+            if not chunk:
+                raise Failed(f"the control socket closed the held read of {self.read[1:]}")
+            buf += chunk
+        reply = json.loads(buf.partition(b"\n")[0])
+        if "err" in reply:
+            raise Refused("read", reply["err"])
+        return reply
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self.line.shutdown(socket.SHUT_RDWR)
+        self.line.close()
 
 
 def address(row: dict) -> tuple[str, str] | None:
@@ -1284,6 +1324,15 @@ class Session:
             deadline,
             step=0.01,
         )
+
+    def record(self, workspace: str, app: str, record_id: str) -> dict:
+        """The record `record_id` of `app` in `workspace` as it reads now (`record`)."""
+        return record(self.control, workspace, app, record_id)
+
+    def hold_record(self, workspace: str, app: str, record_id: str, after: str,
+                    wait_ms: int) -> HeldRead:
+        """A read of that record held until its revision is not `after` (`HeldRead`)."""
+        return HeldRead(self.control_socket(), workspace, app, record_id, after, wait_ms)
 
     def invoke(self, provider: str, resource: str, action: str,
                args: dict | None = None) -> dict | str:

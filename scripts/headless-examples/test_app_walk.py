@@ -9,9 +9,11 @@ import datetime
 import importlib.util
 import json
 import re
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("app_walk", HERE / "app-walk.py")
@@ -3660,6 +3662,161 @@ class ReadingWhatAnAppHolds(unittest.TestCase):
 
     def test_a_read_answer_that_names_no_words_is_missing_them(self):
         self.assertEqual(walk.held_in(None, ["Buy milk"]), ["Buy milk"])
+
+
+class HoldingWhatTheLastKeyPutDown(unittest.TestCase):
+    """A loaded device answers late: the Enter that puts the last task down waits in the
+    window behind the app's answer to the one before it, while the field already shows the
+    words it will put down. `holds` holds each record the app's reads name, at the revision
+    read before them, and asks the reads again when one answers at another revision; only a
+    change ends the wait, and a wait no change ends fails naming what the reads lacked."""
+
+    TASKS = "so.tilo.tasks"
+    WANTED = ["Buy milk", "Call the landlord", "Ship the release"]
+
+    class Session:
+        """Tasks' one read over its root record, held the way the session holds a read: one
+        whose record is already at another revision than `after` answers at once, and one at
+        `after` waits for a write. Each held read waiting lets the next of `deliveries` land
+        (an app's write: Tasks' puts the last task down and moves its record); with none left
+        it waits until the walk closes it. `early` lands Tasks' write just after a read the
+        walk asks once it has the record's revision, before the walk holds it."""
+
+        def __init__(self, deliveries=(), early=False):
+            self.deliveries = list(deliveries)
+            self.early = early
+            self.titles = ["Buy milk", "Call the landlord"]
+            self.revision = 1
+            self.revision_read = False
+            self.held: list = []
+            self.changed = threading.Condition()
+
+        def land(self, app):
+            with self.changed:
+                if app == HoldingWhatTheLastKeyPutDown.TASKS:
+                    self.titles.append("Ship the release")
+                    self.revision += 1
+                self.changed.notify_all()
+
+        def state_dump(self):
+            return {"workspace_tree": {"active": "home"},
+                    "held_workspaces": [{"workspace": "home"}]}
+
+        def actions(self, query="", app=None):
+            return [{"app_id": HoldingWhatTheLastKeyPutDown.TASKS, "provider": "tl",
+                     "action": {"address": {"resource": "tl:so.tilo.tasks:root",
+                                            "action": "read"}}}]
+
+        def invoke_row(self, row, args=None):
+            answer = {"Completed": {"output": {"value": {
+                "fields": {"items": {"items": [{"title": t} for t in self.titles]}}}}}}
+            if self.early and self.revision_read:
+                self.early = False
+                self.land(HoldingWhatTheLastKeyPutDown.TASKS)
+            return answer
+
+        def record(self, workspace, app, record_id):
+            assert (workspace, app, record_id) == ("home", HoldingWhatTheLastKeyPutDown.TASKS,
+                                                   "root")
+            self.revision_read = True
+            return {"revision": str(self.revision), "records": []}
+
+        def hold_record(self, workspace, app, record_id, after, wait_ms):
+            session = self
+
+            class Held:
+                closed = False
+
+                def answer(self):
+                    with session.changed:
+                        while str(session.revision) == after and not self.closed:
+                            if session.deliveries:
+                                session.land(session.deliveries.pop(0))
+                            else:
+                                session.changed.wait()
+                        if self.closed:
+                            raise OSError("the walk closed the held read")
+                        return {"revision": str(session.revision), "records": []}
+
+                def close(self):
+                    with session.changed:
+                        self.closed = True
+                        session.changed.notify_all()
+
+            held = Held()
+            self.held.append((after, wait_ms, held))
+            return held
+
+    def walker(self, session):
+        spec = {"tl": {"id": self.TASKS}}
+        return walk.Walk(spec, "tl", Path("/nonexistent-out"), Path("/nonexistent-state"),
+                         session=session)
+
+    def test_the_last_task_is_held_once_its_write_lands(self):
+        session = self.Session(["so.tilo.notes", self.TASKS])
+        found = self.walker(session).op_holds(self.WANTED)
+        self.assertEqual(found["holds"], self.WANTED)
+        self.assertEqual(found["changes"], 1, "the Notes write does not move Tasks' record")
+        self.assertEqual([after for after, _, _ in session.held], ["1"])
+        self.assertTrue(all(held.closed for _, _, held in session.held))
+
+    def test_a_write_before_the_hold_answers_it_at_once(self):
+        session = self.Session(early=True)
+        found = self.walker(session).op_holds(self.WANTED)
+        self.assertEqual(found["holds"], self.WANTED)
+        self.assertEqual(found["changes"], 1)
+        self.assertEqual([after for after, _, _ in session.held], ["1"])
+        self.assertEqual(session.revision, 2)
+
+    def test_a_task_that_never_lands_is_the_finding(self):
+        session = self.Session(["so.tilo.notes"])
+        # The step's patience is the walk's, and this one waits no longer than it must: cut it
+        # as a step after a failed one is cut.
+        with mock.patch.object(walk, "patience", lambda seconds: min(seconds, 0.2)):
+            with self.assertRaises(walk.Failed) as failed:
+                self.walker(session).op_holds(["Ship the release"])
+        self.assertIn("0 changes to its records came", str(failed.exception))
+        self.assertIn("does not hold ['Ship the release']", str(failed.exception))
+        self.assertTrue(all(held.closed for _, _, held in session.held), "every hold is closed")
+        self.assertLessEqual(max(wait for _, wait, _ in session.held), 200,
+                             "no hold outlives the step's bound")
+
+    def test_reads_that_name_a_new_record_each_time_fail_at_the_bound(self):
+        session = self.Session()
+        named = iter(range(1_000_000))
+        session.invoke_row = lambda row, args=None: {"Completed": {"output": {"value": {
+            "draft": f"tl:{self.TASKS}:draft-{next(named)}"}}}}
+        session.record = lambda workspace, app, record_id: {"revision": "1", "records": []}
+        with mock.patch.object(walk, "patience", lambda seconds: min(seconds, 0.2)):
+            with self.assertRaises(walk.Failed) as failed:
+                self.walker(session).op_holds(["Ship the release"])
+        self.assertIn("named records not yet read", str(failed.exception))
+        self.assertEqual(session.held, [], "nothing is held")
+
+    def test_reads_that_name_no_record_fail_at_once(self):
+        session = self.Session()
+        session.actions = lambda query="", app=None: [{
+            "app_id": self.TASKS, "provider": "tl",
+            "action": {"address": {"resource": "tasks", "action": "read"}}}]
+        with self.assertRaises(walk.Failed) as failed:
+            self.walker(session).op_holds(["Ship the release"])
+        self.assertIn("none names a record", str(failed.exception))
+        self.assertEqual(session.held, [], "nothing is held")
+
+    def test_a_malformed_answer_fails_the_step_with_its_cause(self):
+        session = self.Session()
+        held = session.hold_record
+
+        def malformed(*args):
+            line = held(*args)
+            line.answer = lambda: {"no revision": True}["revision"]
+            return line
+
+        session.hold_record = malformed
+        with self.assertRaises(walk.Failed) as failed:
+            self.walker(session).op_holds(["Ship the release"])
+        self.assertIn("'revision'", str(failed.exception))
+        self.assertTrue(all(held.closed for _, _, held in session.held), "every hold is closed")
 
 
 class OpsOnAnotherDevice(unittest.TestCase):
