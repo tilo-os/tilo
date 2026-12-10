@@ -278,6 +278,13 @@ pub fn is_answer(grant: &Grant) -> bool {
         || crate::is_session_answer(grant)
 }
 
+/// Whether `writer` gives `grant` in their own name: its `granted_by` is them, and the agent it
+/// names, if any, is theirs. Nobody, an administrator included, answers for another's agent.
+pub fn given_by_its_writer(writer: &str, grant: &Grant) -> bool {
+    grant.granted_by.person_id() == Some(writer)
+        && !matches!(grant.grantee.as_agent(), Some((_, of)) if of.as_str() != writer)
+}
+
 /// Whether `grant` is an Allow kept at the workspace's own app as a whole: what "Members and
 /// settings" was kept at before it named its kinds ([`AnswerScope::kept_at`]). It decides
 /// nothing, for it would let through the records the workspace keeps for every app; the agent is

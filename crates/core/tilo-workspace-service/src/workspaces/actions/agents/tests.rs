@@ -18,7 +18,7 @@ use tilo_user_identity::{DeviceCapabilities, DeviceCert, sign_device_cert};
 
 use super::super::tests::{Answering, admit, answered, caller, hosted, offered, request, settled};
 use super::super::{ADD_MEMBER, ServiceWorkspaceActions};
-use crate::workspaces::fixtures::{admitted_key, awaited_signature, given};
+use crate::workspaces::fixtures::{admitted_key, awaited_signature, device_cert, given, made_as};
 use crate::workspaces::tests::{hosting_device, signed_pre_admission, test_host};
 use crate::workspaces::{PreAdmitRequest, Workspaces};
 use tilo_server_protocol::WorkspaceId;
@@ -559,4 +559,85 @@ fn the_members_and_settings_answer_names_the_workspaces_own_kinds() {
             tilo_resource_store::apps::KIND,
         ]
     );
+}
+
+/// Nobody but a person answers for their agent. Ada's answer letting her agent read and change
+/// what the seat's account serves is refused when Carol, whom the owner made an administrator,
+/// writes it in Ada's name, as a grant or as a member change, and when the agent's own key that
+/// Ada's root certified writes it: the workspace holds no answer the agent reaches anything by.
+/// Ada's own answer is taken, and so is the owner's for an agent of their own.
+#[tokio::test]
+async fn nobody_but_its_person_answers_for_their_agent() {
+    use tilo_action_policy::Change;
+    use tilo_actions::remote::SERVER_ACCOUNT_PROVIDER;
+    use tilo_user_identity::AgentScope;
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, _actions) = hosted(workspaces).await;
+    let ada_root = SigningKey::from_bytes(&rand::random());
+    let ada = device_of(&ada_root, "Ada's laptop", DeviceCapabilities::member());
+    let carol = device_of(
+        &SigningKey::from_bytes(&rand::random()),
+        "Carol's laptop",
+        DeviceCapabilities::member(),
+    );
+    let scope = AgentScope::agent_in(*workspace_id.as_uuid().as_bytes(), "scout");
+    let scout = device_cert(&ada_root, "scout", DeviceCapabilities::agent_grant(scope));
+    for (seed, (signer, device)) in [(2, &ada), (3, &carol), (4, &scout)] {
+        let_in(workspaces, &workspace, &owner, (signer, device), seed).await;
+        crate::workspaces::fixtures::remember_admitted(device, signer);
+    }
+    let made = (carol.1.user_public_key, Administrator);
+    workspaces
+        .change(&workspace, (&owner, rand::random()), made)
+        .await
+        .unwrap();
+    let person = hex::encode(ada.1.user_public_key);
+    let answer = |kind| {
+        agent_answers::grant(
+            &workspace,
+            ("scout", &person),
+            (&AnswerScope::app(SERVER_ACCOUNT_PROVIDER), kind),
+            Answer::Allow,
+            Grantee::person(person.clone()),
+        )
+    };
+    let answers = async |agent: &str, person: &str| {
+        let policy = workspaces.policy_of(&workspace).await.unwrap();
+        policy.grants_of_agent(agent, person).count()
+    };
+    let (read, change) = (answer(ActionKind::Read), answer(ActionKind::Undoable));
+    let member = |grant| WorkspaceMembershipCommand::Member {
+        change: Change::Grant(grant),
+    };
+    for (writer, command) in [
+        (
+            &carol.1,
+            WorkspaceMembershipCommand::Grant {
+                grant: read.clone(),
+            },
+        ),
+        (&carol.1, member(change.clone())),
+        (&scout.1, member(read.clone())),
+    ] {
+        let written = made_as(workspaces, &workspace, writer, command).await;
+        assert!(written.is_err(), "{} answers for Ada", writer.device_label);
+    }
+    assert_eq!(answers("scout", &person).await, 0, "Ada answered nothing");
+
+    for grant in [read, change] {
+        let written = made_as(workspaces, &workspace, &ada.1, member(grant)).await;
+        assert!(written.is_ok(), "Ada answers for her own agent");
+    }
+    assert_eq!(
+        answers("scout", &person).await,
+        2,
+        "Ada answers for her own"
+    );
+    answer_moving(workspaces, &workspace, &owner, Answer::Allow).await;
+    let owners = hex::encode(owner.user_public_key);
+    assert_eq!(answers("claude", &owners).await, 1, "the owner for theirs");
+    server.shutdown().await;
 }

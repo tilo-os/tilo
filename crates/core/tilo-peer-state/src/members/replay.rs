@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use automerge::{AutoCommit, ROOT, ReadDoc, ScalarValue, Value, transaction::Transactable};
+use tilo_action_policy::agent_answers::is_answer;
 use tilo_action_policy::{Change, Context, GrantId, Grantee, Role, WorkspacePolicy, roles};
 
 use super::op::{MembershipOpCommand, OpId, SignedMembershipOp};
@@ -1083,6 +1084,15 @@ fn effect(
         {
             crate::workspace::share::window_is_the_writers(&device, scope)
                 .map_err(|why| Box::new((change.clone(), why)))?;
+        }
+        // A key acting as an agent writes no answer: what an agent may do is its person's say.
+        let caps = &op.author.capabilities;
+        let agent = matches!(&caps.agent, Some(s) if s.agent_grant().is_some() || !caps.server_key);
+        if agent && matches!(change, Change::Grant(grant) if is_answer(grant)) {
+            return Err(Box::new((
+                change.clone(),
+                "an agent answers for no one".into(),
+            )));
         }
         let mut after = next.clone();
         let authority = next.person_on_device(&person, foreign);

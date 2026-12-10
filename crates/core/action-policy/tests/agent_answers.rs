@@ -681,3 +681,78 @@ fn the_workspaces_denial_of_an_agent_reaches_it_for_every_person() {
         "{other:?}"
     );
 }
+
+/// An administrator answers for no member's agent. An answer they write in the member's name, or
+/// in their own, is refused, so the workspace holds no answer the agent could reach anything by:
+/// it is decided as before. The member's own answer for their agent is admitted, and so is the
+/// owner's for an agent of the owner's own.
+#[test]
+fn an_administrator_answers_for_no_members_agent() {
+    use tilo_action_policy::{Change, Refusal, Role, roles};
+    use tilo_member_types::Acting;
+    const OWNER: &str = "0be7";
+    const ADMIN: &str = "ad41";
+    let mut policy = WorkspacePolicy::new(WORKSPACE, OWNER);
+    for person in [PERSON, ADMIN] {
+        policy
+            .members
+            .insert(person.to_owned(), Role::Editor.into());
+    }
+    let made = roles::administrator_grant(WORKSPACE, ADMIN, Grantee::person(OWNER));
+    policy.grants.push(made);
+    let read = policy.clone();
+    let as_person = |person: &str| Acting::person(person);
+    let (admin, member, owner) = (as_person(ADMIN), as_person(PERSON), as_person(OWNER));
+    let scope = AnswerScope::app("so.tilo.mail");
+    let theirs = Acting::handed_agent(AGENT, PERSON);
+    let preset = theirs.handed_preset(WORKSPACE);
+    let reach = |policy: &WorkspacePolicy| {
+        [ActionKind::Read, ActionKind::Undoable, ActionKind::Outside].map(|kind| {
+            Authority::of_acting(&theirs, policy, &preset)
+                .decide(&mail_action("send"), kind, &cx())
+                .answer
+        })
+    };
+    let before = reach(&policy);
+
+    // Reading mail, which the administrator holds themselves and so could give.
+    let in_members_name = answer(&scope, ActionKind::Read, Answer::Allow);
+    let mut in_own_name = in_members_name.clone();
+    in_own_name.granted_by = Grantee::person(ADMIN);
+    for forged in [in_members_name.clone(), in_own_name] {
+        let admin = Authority::of_acting(&admin, &read, &[]);
+        let applied = policy.apply(ADMIN, &admin, Change::Grant(forged), &cx(), false);
+        assert!(
+            matches!(applied, Err(Refusal::NotPermitted(_))),
+            "an administrator's answer for the member's agent is refused: {applied:?}"
+        );
+    }
+    assert_eq!(policy, read, "nothing of it is kept");
+    assert_eq!(policy.grants_of_agent(AGENT, PERSON).count(), 0);
+    assert!(!policy.answers_narrow(AGENT, PERSON, &cx()));
+    assert_eq!(reach(&policy), before, "the agent is decided as before");
+
+    let member = Authority::of_acting(&member, &read, &[]);
+    policy
+        .apply(
+            PERSON,
+            &member,
+            Change::Grant(in_members_name),
+            &cx(),
+            false,
+        )
+        .expect("the member answers for their own agent");
+    assert!(policy.answers_narrow(AGENT, PERSON, &cx()));
+    let owners = agent_answers::grant(
+        WORKSPACE,
+        (AGENT, OWNER),
+        (&scope, ActionKind::Outside),
+        Answer::Allow,
+        Grantee::person(OWNER),
+    );
+    let owner = Authority::of_acting(&owner, &read, &[]);
+    policy
+        .apply(OWNER, &owner, Change::Grant(owners), &cx(), false)
+        .expect("the owner answers for an agent of their own");
+    assert!(policy.answers_narrow(AGENT, OWNER, &cx()));
+}

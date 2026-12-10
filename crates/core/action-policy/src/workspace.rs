@@ -1386,7 +1386,9 @@ impl WorkspacePolicy {
     }
 
     /// The grant `change` places, `actor_person`'s own to write when it is an app's and they
-    /// reach the node; every other grant is the workspace's `grant` action to allow.
+    /// reach the node. An answer (`agent-answer:`) is admitted only in its writer's own name
+    /// ([`crate::agent_answers::given_by_its_writer`]); every other grant is the workspace's
+    /// `grant` action to allow.
     fn admit_grant(
         &self,
         actor_person: &str,
@@ -1397,6 +1399,10 @@ impl WorkspacePolicy {
     ) -> Result<Vec<GrantId>, Refusal> {
         if self.app_grant_of_member(actor_person, actor, grant, cx) {
             return Ok(Vec::new());
+        }
+        let answer = grant.id.as_str().starts_with(crate::agent_answers::PREFIX);
+        if answer && !crate::agent_answers::given_by_its_writer(actor_person, grant) {
+            return Err(Refusal::NotPermitted("not theirs to answer for".into()));
         }
         self.admit_grant_action(actor, grant, cx, approved)
     }
