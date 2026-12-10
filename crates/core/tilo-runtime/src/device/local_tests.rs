@@ -2405,21 +2405,17 @@ fn the_seat_refuses_a_session_surface_running_another_binary_at_the_path() {
 
 const PROGRAM_BOUND_TEST: &str = "device::local::tests::a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another";
 
-/// A program its person gave a grant in one of their workspaces is held to their grants in every
-/// workspace from the connection the daemon takes for it: in the workspace of its grant it reaches
-/// what the grant names and nothing beside it, and in another workspace, where they gave it
-/// nothing, it reaches nothing. Its person reaches both, and a program they gave nothing is them.
-#[test]
-fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
+/// A path its person's grant may name: a binary of the system, never a temporary one.
+const GRANTED_PROGRAM: &str = "/bin/sleep";
+
+/// A daemon whose person founded Studio beside their own workspace and gave the program at
+/// [`GRANTED_PROGRAM`] a grant to read Notes in their own workspace alone: the daemon, their
+/// own workspace, Studio and the person.
+fn granted_notes_in_own(root: &Path) -> (Arc<Daemon>, String, String, String) {
     use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
-    use tilo_action_types::{ActionKind, KindSet};
-    use tilo_actions::remote::Caller;
+    use tilo_action_types::KindSet;
     use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
-    use tilo_workspace_service::workspaces::server_controls::caller_may;
-    let Some(root) = isolated_root(PROGRAM_BOUND_TEST) else {
-        return;
-    };
-    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let daemon = Arc::new(Daemon::start_reporting(root, &mut |_| {}).unwrap());
     let own = daemon
         .workspace()
         .expect("the device founds its person's workspace");
@@ -2430,16 +2426,13 @@ fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
         .block_on(async move { founding.found(studio, "Studio").await })
         .expect("the runtime runs the founding")
         .expect("the device founds Studio");
-    let studio = studio.to_string();
     let copies = serving.copies();
     let person = hex::encode(copies.device_cert().user_public_key);
-    // A path its person's grant may name: a binary of the system, never a temporary one.
-    let (path, sha256) = ("/bin/sleep", [3; 32]);
     let grant = Grant::new(
         "program:tool",
         Grantee::Program {
-            path: path.to_owned(),
-            sha256,
+            path: GRANTED_PROGRAM.to_owned(),
+            sha256: [3; 32],
         },
         TreePath::workspace(&own).app("tilo.notes"),
         KindSet::READ,
@@ -2450,13 +2443,36 @@ fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
         .handle()
         .block_on(copies.commit_own_change(&own, WorkspaceMembershipCommand::Grant { grant }, None))
         .expect("the person's grant is written");
-    let as_program = |workspace: &str, path: &str| {
-        let image = (path.to_owned(), sha256);
-        let (_, caller) = daemon
-            .program_tree_from(Some(workspace), "tool", Some(&image))
-            .expect("the program's tree");
-        caller
+    (daemon, own, studio.to_string(), person)
+}
+
+/// The tree and caller of the program at `path` in `workspace`, as the daemon takes its
+/// connection with the image the kernel named.
+fn program_in(
+    daemon: &Arc<Daemon>,
+    workspace: &str,
+    path: &str,
+) -> (tilo_api::session::Provider, Caller) {
+    let image = (path.to_owned(), [3; 32]);
+    daemon
+        .program_tree_from(Some(workspace), "tool", Some(&image))
+        .expect("the program's tree")
+}
+
+/// A program its person gave a grant in one of their workspaces is held to their grants in every
+/// workspace from the connection the daemon takes for it: in the workspace of its grant it reaches
+/// what the grant names and nothing beside it, and in another workspace, where they gave it
+/// nothing, it reaches nothing. Its person reaches both, and a program they gave nothing is them.
+#[test]
+fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
+    use tilo_action_policy::TreePath;
+    use tilo_action_types::ActionKind;
+    use tilo_workspace_service::workspaces::server_controls::caller_may;
+    let Some(root) = isolated_root(PROGRAM_BOUND_TEST) else {
+        return;
     };
+    let (daemon, own, studio, person) = granted_notes_in_own(&root);
+    let copies = daemon.serving().copies();
     let may = |caller: &Caller, (workspace, app): (&str, &str)| {
         let policy = tilo_rt::app()
             .handle()
@@ -2465,7 +2481,7 @@ fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
         let node = TreePath::workspace(workspace).app(app);
         caller_may(&policy, caller, &node, ActionKind::Read)
     };
-    let granted = as_program(&own, path);
+    let granted = program_in(&daemon, &own, GRANTED_PROGRAM).1;
     assert!(
         may(&granted, (&own, "tilo.notes")),
         "within its grant it reads"
@@ -2474,7 +2490,7 @@ fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
         !may(&granted, (&own, "tilo.chat")),
         "beside its grant nothing"
     );
-    let elsewhere = as_program(&studio, path);
+    let elsewhere = program_in(&daemon, &studio, GRANTED_PROGRAM).1;
     assert!(
         !may(&elsewhere, (&studio, "tilo.notes")),
         "where its person gave it nothing it reads nothing"
@@ -2484,9 +2500,87 @@ fn a_program_its_person_granted_in_one_workspace_reaches_nothing_in_another() {
         may(&person, (&studio, "tilo.notes")),
         "its person reads there"
     );
-    let ungranted = as_program(&studio, "/bin/true");
+    let ungranted = program_in(&daemon, &studio, "/bin/true").1;
     assert!(
         may(&ungranted, (&studio, "tilo.notes")),
         "a program nobody gave a grant is its person"
     );
+}
+
+const PROGRAM_READS_TEST: &str =
+    "device::local::tests::a_program_granted_in_one_workspace_reads_and_finds_nothing_in_another";
+
+/// The daemon's own reader, which reads and search decide by, holds a program its person gave a
+/// grant in their own workspace alone to nothing in Studio: a record kept there answers it
+/// exactly as one nobody wrote, and search finds neither. Its person, and a program they gave
+/// nothing, read the kept record.
+#[test]
+fn a_program_granted_in_one_workspace_reads_and_finds_nothing_in_another() {
+    use tilo_actions::remote::{ActionProvider as _, ResourceAddress, ResourceCopy};
+    use tilo_workspace_service::workspaces::fixtures;
+    const APP: (&str, &str) = ("so.tilo.garden", "so.tilo.garden.Bed");
+    let Some(root) = isolated_root(PROGRAM_READS_TEST) else {
+        return;
+    };
+    let (daemon, _, studio, person) = granted_notes_in_own(&root);
+    let copies = daemon.serving().copies();
+    fixtures::declare_record_kind_named(copies, APP.0, APP.1);
+    tilo_rt::app()
+        .handle()
+        .block_on(async {
+            fixtures::runs_app(copies, &studio, APP.0).await?;
+            copies
+                .author_record(&studio, (APP.0, APP.1, "kept"), |document| {
+                    use automerge::transaction::Transactable as _;
+                    document
+                        .put(automerge::ROOT, "body", "roses")
+                        .map_err(|error| error.to_string())
+                })
+                .await
+        })
+        .expect("Studio runs the app and keeps its record");
+    let reads = daemon
+        .action_provider()
+        .expect("the daemon's provider")
+        .resource_reads()
+        .expect("the daemon's reader");
+    let address = |record: &str| ResourceAddress {
+        workspace: studio.clone(),
+        app: APP.0.to_owned(),
+        record: record.to_owned(),
+    };
+    let read = |caller: &Caller, record: &str| {
+        let answer = tilo_rt::app()
+            .handle()
+            .block_on(reads.read(caller, &address(record)));
+        let found = tilo_rt::app()
+            .handle()
+            .block_on(reads.may_read(caller, &address(record)));
+        (answer, found)
+    };
+    let program = program_in(&daemon, &studio, GRANTED_PROGRAM).1;
+    let (kept, found_kept) = read(&program, "kept");
+    let (made_up, found_made_up) = read(&program, "never");
+    assert_eq!(
+        format!("{kept:?}"),
+        format!("{made_up:?}"),
+        "a record kept where it was given nothing answers as one nobody wrote"
+    );
+    assert!(!matches!(kept, Ok(ResourceCopy::Document(_))), "{kept:?}");
+    assert!(
+        found_kept.is_err() && format!("{found_kept:?}") == format!("{found_made_up:?}"),
+        "search finds nothing there: {found_kept:?}"
+    );
+    let person = Caller::local_person(person).in_workspace(&studio);
+    let ungranted = program_in(&daemon, &studio, "/bin/true").1;
+    for (who, caller) in [
+        ("its person", person),
+        ("a program nobody granted", ungranted),
+    ] {
+        let (kept, found) = read(&caller, "kept");
+        assert!(
+            matches!(kept, Ok(ResourceCopy::Document(_))) && found.is_ok(),
+            "{who} reads it: {kept:?} {found:?}"
+        );
+    }
 }
