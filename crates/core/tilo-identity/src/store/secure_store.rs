@@ -13,6 +13,7 @@
 //! can implement it and pass it to the `_with_provider` APIs; this crate does
 //! not claim hardware protection merely because `/dev/tpm*` exists.
 use std::fs;
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -395,7 +396,7 @@ pub fn identity_stores(root: &Path) -> io::Result<Vec<PathBuf>> {
                 stores.push(account?.path());
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => {}
         Err(error) => return Err(error),
     }
     Ok(stores)

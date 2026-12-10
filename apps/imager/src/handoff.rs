@@ -4,10 +4,12 @@
 //! login keys and the human root secret never enter it.
 
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use tilo_identity::store::{identity_dir_from_env, identity_stores, secrets_dir};
 
 use crate::backend::profile::PROFILE_BLOCK_SIZE;
 use crate::model::InstallProfile;
@@ -182,11 +184,13 @@ pub fn stage_brought_folders(
         listed.push_str(&folder.to_string_lossy());
         listed.push('\n');
     }
+    let identity = identity_dir_from_env().unwrap_or_default();
     let dir = root.join(BROUGHT_STAGE);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     for (file, text) in [
         ("system", format!("{system}\n")),
         ("person", format!("{person}\n")),
+        ("identity", format!("{}\n", identity.display())),
         ("folders", listed),
     ] {
         fs::write(dir.join(file), text).map_err(|error| error.to_string())?;
@@ -227,7 +231,7 @@ pub fn check_brought_folders(folders: &[PathBuf]) -> Result<(), String> {
 /// As [`check_brought_folders`], a folder that does not read, and one that holds or lies in an
 /// identity directory that keeps secrets.
 pub fn brought_sizes(folders: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>, String> {
-    fn walk(folder: &Path, dir: &Path) -> Result<u64, String> {
+    fn walk(folder: &Path, dir: &Path, keys: &Keys) -> Result<u64, String> {
         refuse_identity_dir(folder, dir)?;
         let unread = |error: io::Error| format!("{} does not read: {error}", folder.display());
         let mut size = TAR_BLOCK;
@@ -235,19 +239,21 @@ pub fn brought_sizes(folders: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>, String>
             let entry = entry.map_err(unread)?;
             let meta = entry.metadata().map_err(unread)?;
             if meta.is_dir() {
-                size += walk(folder, &entry.path())?;
+                size += walk(folder, &entry.path(), keys)?;
             } else if meta.is_file() {
+                refuse_secret_file(folder, &entry.path(), keys)?;
                 size += TAR_BLOCK + meta.len().div_ceil(TAR_BLOCK) * TAR_BLOCK;
             }
         }
         Ok(size)
     }
     check_brought_folders(folders)?;
+    let keys = key_inodes(&identity_dir_from_env().unwrap_or_default());
     folders
         .iter()
         .map(|folder| {
             refuse_identity_above(folder)?;
-            Ok((folder.clone(), walk(folder, folder)?))
+            Ok((folder.clone(), walk(folder, folder, &keys)?))
         })
         .collect()
 }
@@ -295,6 +301,8 @@ const TAR_BLOCK: u64 = 512;
 struct Brought {
     system: String,
     person: String,
+    /// The person's identity directory, whose key files no brought file may be.
+    identity: PathBuf,
     folders: Vec<PathBuf>,
 }
 
@@ -306,6 +314,7 @@ impl Brought {
         Ok(Self {
             system: line("system")?,
             person: line("person")?,
+            identity: line("identity")?.into(),
             folders: fs::read_to_string(dir.join("folders"))?
                 .lines()
                 .filter(|line| !line.is_empty())
@@ -385,6 +394,7 @@ fn stream_brought(
             io::Error::new(io::ErrorKind::InvalidInput, "a brought folder has no name")
         })?;
         refuse_identity_above(folder).map_err(io::Error::other)?;
+        let keys = key_inodes(&brought.identity);
         let mut stack = vec![(folder.clone(), home.join(name))];
         while let Some((from, to)) = stack.pop() {
             let meta = fs::symlink_metadata(&from)?;
@@ -401,6 +411,7 @@ fn stream_brought(
                 if kind.is_dir() {
                     stack.push((path, to.join(entry.file_name())));
                 } else if kind.is_file() {
+                    refuse_secret_file(folder, &path, &keys).map_err(io::Error::other)?;
                     append_file(&mut builder, &path, &to.join(entry.file_name()), owner)?;
                 }
             }
@@ -915,7 +926,7 @@ fn refuse_human_root_secret(staged_var: &Path) -> io::Result<()> {
         return Ok(());
     };
     for home in homes {
-        if keeps_secrets(&home?.path().join(".config/tilo/identity"))? {
+        if keeps_secrets(&home?.path().join(".config/tilo/identity"))?.is_some() {
             return Err(io::Error::other(
                 "refusing to copy the human root secret onto the target",
             ));
@@ -924,31 +935,92 @@ fn refuse_human_root_secret(staged_var: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether any store of the identity directory `identity` keeps secrets.
-fn keeps_secrets(identity: &Path) -> io::Result<bool> {
-    let stores = tilo_identity::store::identity_stores(identity)?;
-    Ok(stores
-        .iter()
-        .any(|store| fs::symlink_metadata(tilo_identity::store::secrets_dir(store)).is_ok()))
+/// The key files the store `store` keeps its identities' secrets in: the `.key` files in its
+/// [`secrets_dir`], whatever the store is called.
+fn key_files(store: &Path) -> io::Result<Vec<PathBuf>> {
+    let files: Vec<PathBuf> = match fs::read_dir(secrets_dir(store)) {
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => return Ok(Vec::new()),
+        files => files?
+            .map(|file| Ok(file?.path()))
+            .collect::<io::Result<_>>()?,
+    };
+    let key = |file: &PathBuf| file.extension() == Some("key".as_ref());
+    Ok(files.into_iter().filter(key).collect())
 }
 
-/// Refuse `dir`, in the brought `folder` or above it, when it is an identity directory
-/// (`tilo/identity`) that keeps secrets, or one that cannot be read: the person's root goes onto
-/// no other computer, brought along or not.
-fn refuse_identity_dir(folder: &Path, dir: &Path) -> Result<(), String> {
-    let named =
-        |path: Option<&Path>, name: &str| path.and_then(Path::file_name) == Some(name.as_ref());
-    if named(Some(dir), "identity")
-        && named(dir.parent(), "tilo")
-        && keeps_secrets(dir).unwrap_or(true)
+/// The store, of `dir` taken as an identity directory, that keeps secrets: one with a key file.
+fn keeps_secrets(dir: &Path) -> io::Result<Option<PathBuf>> {
+    for store in identity_stores(dir)? {
+        if !key_files(&store)?.is_empty() {
+            return Ok(Some(store));
+        }
+    }
+    Ok(None)
+}
+
+/// Where the key files of the identity directory `identity`'s stores are kept, as files: a
+/// hard link to one is the same file, whatever it is called. A store this account cannot read
+/// holds no key it could link.
+type Keys = std::collections::HashSet<(u64, u64)>;
+
+fn key_inodes(identity: &Path) -> Keys {
+    let stores = Some(identity)
+        .filter(|dir| dir.is_absolute())
+        .map(identity_stores);
+    let stores = stores.and_then(Result::ok).unwrap_or_default();
+    let files = stores
+        .iter()
+        .flat_map(|store| key_files(store).unwrap_or_default());
+    files.filter_map(|file| inode(&file)).collect()
+}
+
+#[cfg(unix)]
+fn inode(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn inode(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// Refuse the file at `path` in the brought `folder` when it keeps a root: a key file of the
+/// person's own store under another name, or a file of the system's secret store (GNOME's
+/// keyring, KDE's wallet, the macOS Keychain), which keeps roots under the login password alone.
+fn refuse_secret_file(folder: &Path, path: &Path, keys: &Keys) -> Result<(), String> {
+    let keyring = ["keyring", "kwl", "keychain-db"].map(std::ffi::OsStr::new);
+    if path.extension().is_some_and(|kind| keyring.contains(&kind))
+        || inode(path).is_some_and(|inode| keys.contains(&inode))
     {
-        let path = |path: &Path| tilo_ui_base::i18n::ArgValue::from(path.display().to_string());
         return Err(crate::setup::strings::t_args(
-            "imager-bring-identity",
-            &[("folder", path(folder)), ("store", path(dir))],
+            "imager-bring-secret",
+            &[("folder", arg(folder)), ("file", arg(path))],
         ));
     }
     Ok(())
+}
+
+/// Refuse `dir`, in the brought `folder` or above it, when it is taken as an identity directory
+/// with a store that keeps secrets, or one that cannot be read, and the folder holds that store
+/// or lies in it: the person's root goes onto no other computer, brought along or not.
+fn refuse_identity_dir(folder: &Path, dir: &Path) -> Result<(), String> {
+    let Some(store) = keeps_secrets(dir).unwrap_or_else(|_| Some(dir.to_path_buf())) else {
+        return Ok(());
+    };
+    let store = fs::canonicalize(&store).unwrap_or(store);
+    let real = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let words = match (store.starts_with(&real), real.starts_with(&store)) {
+        (true, _) => "imager-bring-identity",
+        (_, true) => "imager-bring-identity-inside",
+        _ => return Ok(()),
+    };
+    let args = [("folder", arg(folder)), ("store", arg(&store))];
+    Err(crate::setup::strings::t_args(words, &args))
+}
+
+fn arg(path: &Path) -> tilo_ui_base::i18n::ArgValue {
+    path.display().to_string().into()
 }
 
 /// Refuse the brought `folder` when it lies in an identity directory that keeps secrets
@@ -1159,6 +1231,150 @@ mod brought_tests {
                 .any(|bytes| bytes == b"the person's root"),
             "the root went onto the drive"
         );
+    }
+
+    /// The file a store keeps an identity's secret in, as its locator names it.
+    const KEY: &str = "5ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2.key";
+
+    /// Ada's home, which `make` fills, is refused as it is chosen and again as the drive is
+    /// written, both times in words that name `named` below it, and `secret` stays off the drive.
+    #[cfg(unix)]
+    fn refused_both_ways(
+        make: impl FnOnce(&Path),
+        named: &str,
+        secret: &[u8],
+    ) -> tempfile::TempDir {
+        let homes = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(homes.path()).unwrap().join("ada");
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        fs::write(home.join("Documents/notes.txt"), b"notes").unwrap();
+        make(&home);
+        let named = home.join(named).display().to_string();
+
+        let refused = brought_sizes(std::slice::from_ref(&home)).unwrap_err();
+        assert!(refused.contains(&named), "{refused}");
+
+        let stage = tempfile::tempdir().unwrap();
+        stage_brought_folders(stage.path(), "Linux", "ada", &[home]).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let device = medium(drive.path(), 64 << 20);
+        let refused = embed_setup_handoff(&device, 3 << 20, 64 << 20, stage.path()).unwrap_err();
+        assert!(refused.to_string().contains(&named), "{refused}");
+        let written = fs::read(&device).unwrap();
+        assert!(
+            !written.windows(secret.len()).any(|bytes| bytes == secret),
+            "the secret went onto the drive"
+        );
+        homes
+    }
+
+    /// A store is known by what it holds, not where it is kept: a backup copy of the identity
+    /// directory, one in the trash and a named profile's store are each refused.
+    #[cfg(unix)]
+    #[test]
+    fn an_identity_store_under_another_name_is_not_brought_along() {
+        for (store, named) in [
+            (
+                ".config/tilo.bak/identity/accounts/1000",
+                ".config/tilo.bak/identity/accounts/1000",
+            ),
+            (
+                ".local/share/Trash/files/identity",
+                ".local/share/Trash/files/identity",
+            ),
+            ("profiles/vm/identity", "profiles/vm/identity"),
+        ] {
+            refused_both_ways(
+                |home| {
+                    let secrets = home.join(store).join("secrets");
+                    fs::create_dir_all(&secrets).unwrap();
+                    fs::write(secrets.join(KEY), b"a root kept elsewhere").unwrap();
+                },
+                named,
+                b"a root kept elsewhere",
+            );
+        }
+    }
+
+    /// A key file of the person's own store, hard linked into a brought folder under any name, is
+    /// refused: it is the same file.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_link_to_a_key_file_is_not_brought_along() {
+        let config = tempfile::tempdir().unwrap();
+        let secrets = config.path().join("tilo/identity/accounts/1000/secrets");
+        fs::create_dir_all(&secrets).unwrap();
+        fs::write(secrets.join(KEY), b"the linked root").unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("XDG_CONFIG_HOME", config.path())
+            .remove("TILO_RUNTIME_PROFILE");
+        refused_both_ways(
+            |home| fs::hard_link(secrets.join(KEY), home.join("Documents/notes.bin")).unwrap(),
+            "Documents/notes.bin",
+            b"the linked root",
+        );
+    }
+
+    /// The system's secret store keeps roots under the login password alone, so its files do not
+    /// come along in a home: GNOME's keyring, KDE's wallet and the macOS Keychain.
+    #[cfg(unix)]
+    #[test]
+    fn the_systems_secret_store_is_not_brought_along() {
+        for file in [
+            ".local/share/keyrings/login.keyring",
+            ".local/share/kwalletd/kdewallet.kwl",
+            "Library/Keychains/login.keychain-db",
+        ] {
+            refused_both_ways(
+                |home| {
+                    let path = home.join(file);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, b"the login keyring").unwrap();
+                },
+                file,
+                b"the login keyring",
+            );
+        }
+    }
+
+    /// An identity directory with a store that does not read is refused as one that keeps
+    /// secrets: another account's store that refuses its reader, or one that loops.
+    #[cfg(unix)]
+    #[test]
+    fn an_identity_store_that_does_not_read_is_not_brought_along() {
+        use std::os::unix::fs::PermissionsExt;
+        let identity = ".config/tilo/identity";
+        let homes = refused_both_ways(
+            |home| {
+                let accounts = home.join(identity).join("accounts");
+                fs::create_dir_all(accounts.join("1002/secrets")).unwrap();
+                fs::write(accounts.join("1002/secrets").join(KEY), b"another root").unwrap();
+                fs::set_permissions(accounts.join("1002"), fs::Permissions::from_mode(0o000))
+                    .unwrap();
+                std::os::unix::fs::symlink("1001", accounts.join("1001")).unwrap();
+            },
+            identity,
+            b"another root",
+        );
+        let accounts = fs::canonicalize(homes.path())
+            .unwrap()
+            .join("ada")
+            .join(identity)
+            .join("accounts/1002");
+        fs::set_permissions(accounts, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// Files that merely share a store's names (`accounts`, `secrets`) hold no store, and a home
+    /// with them comes along.
+    #[test]
+    fn files_named_like_a_store_come_along() {
+        let home = tempfile::tempdir().unwrap();
+        let notes = home.path().join("Notes");
+        fs::create_dir_all(&notes).unwrap();
+        fs::write(notes.join("accounts"), b"ledger").unwrap();
+        fs::write(notes.join("secrets"), b"a diary").unwrap();
+
+        assert!(brought_sizes(&[notes]).is_ok());
     }
 
     /// Folders that do not fit between the image and the handoff are refused in so many words.
