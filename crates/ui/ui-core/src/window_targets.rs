@@ -41,8 +41,13 @@ pub struct WindowTarget {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
-    /// Where it is drawn in the window's content, in logical pixels.
+    /// Where it is drawn in the window's content, in logical pixels, as its widget laid it out:
+    /// the place a press is aimed at once the control shows.
     pub rect: [f64; 4],
+    /// The part of it a person sees now: `None` when a scroll holds it wholly past its edge.
+    /// It stays listed either way, so a caller finds it by its words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<[f64; 4]>,
     pub actions: Vec<TargetAction>,
     /// How deep it stands in the tree it is a row of, as a reader hears it: 1 at the top level.
     /// Absent for a control that is no row of one.
@@ -70,7 +75,11 @@ impl WindowTarget {
 pub struct WindowControl {
     pub name: String,
     pub identity: Option<String>,
+    /// Where it stands in the window's own coordinates, as its widget laid it out.
     pub rect: (f64, f64, f64, f64),
+    /// The part a person sees now ([`WindowTarget::shown`]), in the same coordinates: `None`
+    /// when a scroll holds it wholly out of view.
+    pub shown: Option<(f64, f64, f64, f64)>,
     /// How deep it stands in the tree it is a row of ([`WindowTarget::level`]).
     pub level: Option<usize>,
     /// Whether it shows itself the chosen one now ([`WindowTarget::selected`]).
@@ -78,4 +87,43 @@ pub struct WindowControl {
     /// Whether a press on it does something ([`WindowTarget::pressable`]): a heading says
     /// words a caller reads, which a press would land beside.
     pub pressable: bool,
+}
+
+impl WindowControl {
+    /// The control moved onto the desktop by `x` and `y`: where it stands and the part of it
+    /// that shows move together, so a press aimed by either lands where the person sees it.
+    #[must_use]
+    pub fn moved(mut self, x: f64, y: f64) -> Self {
+        self.rect.0 += x;
+        self.rect.1 += y;
+        self.shown = self.shown.map(|(sx, sy, w, h)| (sx + x, sy + y, w, h));
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowControl;
+
+    fn button(shown: Option<(f64, f64, f64, f64)>) -> WindowControl {
+        WindowControl {
+            name: "Appearance".to_owned(),
+            identity: None,
+            rect: (8.0, 396.0, 260.0, 32.0),
+            shown,
+            level: None,
+            selected: false,
+            pressable: true,
+        }
+    }
+
+    /// The window's place moves where a control stands and the part of it that shows alike: a
+    /// press aimed by either lands where the person sees the control, not where the window's own
+    /// corner would have it.
+    #[test]
+    fn a_control_moved_onto_the_desktop_shows_where_it_went() {
+        let moved = button(Some((8.0, 396.0, 260.0, 32.0))).moved(120.0, 240.0);
+        assert_eq!(moved.shown, Some((128.0, 636.0, 260.0, 32.0)));
+        assert_eq!(button(None).moved(120.0, 240.0).shown, None);
+    }
 }

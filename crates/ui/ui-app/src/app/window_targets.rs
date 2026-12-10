@@ -96,6 +96,9 @@ impl App {
                     name: target.name,
                     identity: target.identity,
                     rect: (x0, y0, x1 - x0, y1 - y0),
+                    shown: target
+                        .shown
+                        .map(|[x0, y0, x1, y1]| (x0, y0, x1 - x0, y1 - y0)),
                     level: target.level,
                     selected: target.selected,
                     pressable,
@@ -124,9 +127,10 @@ impl App {
         Self::targets_of(self.shown_nodes(update))
     }
 
-    /// The nodes a window shows ([`seen`]) that a caller may point at, each with the area it
-    /// stands in: a row the accessibility tree cuts wholly away keeps the place its widget laid
-    /// it out in, so a caller finds it there, and a press has to scroll to it first.
+    /// The nodes a window shows ([`seen`]) that a caller may point at, each with the part of it a
+    /// scroll shows and whether the scrolls hold it wholly out of view: a control past an edge is
+    /// listed as out of view with no part on the screen, so a caller finds it by its words and
+    /// presses it by what it does.
     #[cfg(feature = "native")]
     fn shown_nodes(
         &self,
@@ -135,23 +139,27 @@ impl App {
         tilo_ui_base::accesskit::NodeId,
         tilo_ui_base::accesskit::Node,
         tilo_ui_base::accesskit::Rect,
+        Option<tilo_ui_base::accesskit::Rect>,
     )> {
-        seen(update)
-            .0
+        let (nodes, mut seen_part) = seen(update);
+        nodes
             .into_iter()
             .filter_map(|(node_id, described, bounds)| {
-                Some((
-                    node_id,
-                    described,
-                    bounds.or_else(|| self.standing_at(node_id))?,
-                ))
+                let standing = bounds.or_else(|| self.standing_at(node_id))?;
+                // The part a scroll shows is the part of the control a person sees: `None` when
+                // the scrolls hold it wholly past their edge. The place its widget laid it out
+                // in, and whether any scroll cuts it at all, stays with it either way.
+                let cut = seen_part.remove(&node_id);
+                let shown = cut.map_or(Some(standing), area);
+                Some((node_id, described, standing, shown))
             })
             .collect()
     }
 
     /// Where the control `node` stands, for one the accessibility tree gives no bounds of: a row
     /// a scroll holds wholly past its edge keeps the place its widget laid it out in, so a caller
-    /// finds it where it stands and presses it once a person has scrolled to it.
+    /// finds it where it stands; whether any part of it shows, and where a press lands, is
+    /// [`seen`]'s to say.
     #[cfg(feature = "native")]
     fn standing_at(
         &self,
@@ -176,11 +184,13 @@ impl App {
             tilo_ui_base::accesskit::NodeId,
             tilo_ui_base::accesskit::Node,
             tilo_ui_base::accesskit::Rect,
+            Option<tilo_ui_base::accesskit::Rect>,
         )>,
     ) -> Vec<WindowTarget> {
         let mut targets = Vec::new();
         let mut words: Vec<WindowTarget> = Vec::new();
-        for (_, described, bounds) in shown {
+        for (_, described, bounds, shown) in shown {
+            let visible = shown.map(|shown| [shown.x0, shown.y0, shown.x1, shown.y1]);
             if targets.len() == MAX_TARGETS {
                 break;
             }
@@ -259,6 +269,7 @@ impl App {
                         actions: actions.clone(),
                         level: described.level(),
                         selected: false,
+                        shown: visible,
                     });
                 }
             } else if written_in(&described)
@@ -279,6 +290,7 @@ impl App {
                     actions: actions.clone(),
                     level: described.level(),
                     selected: false,
+                    shown: visible,
                 });
             }
             if name.is_none() && identity.is_none() {
@@ -309,6 +321,7 @@ impl App {
                         actions: Vec::new(),
                         level: described.level(),
                         selected: false,
+                        shown: visible,
                     });
                     // What a region says stands there beyond its name — an empty state's
                     // message under its title — is what a person reads there, so a caller
@@ -324,6 +337,7 @@ impl App {
                                 actions: Vec::new(),
                                 level: described.level(),
                                 selected: false,
+                                shown: visible,
                             });
                         }
                     }
@@ -358,6 +372,7 @@ impl App {
                 // A strip's chosen segment carries its choice as a toggle's on state, a swatch as
                 // a list item's selected one: both mean the same to a caller, that this control
                 // is the chosen one.
+                shown: visible,
                 selected: described.is_selected().unwrap_or(false)
                     || matches!(
                         described.toggled(),
@@ -446,9 +461,9 @@ impl App {
         };
         let tree = self.build_a11y_tree_update(1.0);
         let in_dialog = under_open_dialogs(&tree.nodes);
-        // A control a scroll holds out of view is listed, so a caller finds it by its words,
-        // but a press by name takes only one the window shows, where the window shows it: it
-        // scrolls to the rest first. One the tree gives no bounds of shows nothing of it.
+        // A control a scroll holds out of view is listed, so a caller finds it by its words, and
+        // a press by name takes its action, where it has no place to point at. A node the tree
+        // gives no bounds of and no scroll holds is none a press by name reaches.
         let (nodes, seen_part) = seen(tree);
         let shown: Vec<(
             tilo_ui_base::accesskit::NodeId,
@@ -456,11 +471,19 @@ impl App {
         )> = nodes
             .into_iter()
             .filter_map(|(id, mut described, bounds)| {
-                bounds?;
+                // A control a scroll holds wholly past its edge is still listed, and a press on
+                // its name goes through its action: it has no place on the screen to point at.
+                let stranded = bounds.is_none()
+                    && (described.is_hidden()
+                        || described.role() == tilo_ui_base::accesskit::Role::Window
+                        || !seen_part.contains_key(&id));
+                if stranded {
+                    return None;
+                }
                 if let Some(part) = seen_part.get(&id) {
                     // The part a person sees is the only place a press lands: a control the
-                    // scrolls cut away, or the window's own edge does, takes none.
-                    described.set_bounds(pressed_area(*part)?);
+                    // scrolls cut away, or the window's own edge does, keeps no place at all.
+                    described.set_bounds(pressed_area(*part).unwrap_or_default());
                 }
                 Some((id, described))
             })
@@ -544,11 +567,17 @@ impl App {
         // node that leaves it to the pointer is clicked where it stands only when no node
         // handles it, so a press is never only a select beside the control it meant.
         let mut pointer = None;
-        for (node, _) in ordered {
+        for (node, described) in ordered {
             match self.dispatch_a11y_action_pressed(node, &verb, press) {
                 Ok(None) => return true,
-                Ok(Some((x, y))) => {
-                    pointer.get_or_insert((x, y));
+                Ok(Some(_)) => {
+                    // A press that falls back to the pointer lands on the part a person sees.
+                    if let Some(shown) = described.bounds().and_then(area) {
+                        pointer.get_or_insert((
+                            (shown.x0 + shown.x1) / 2.0,
+                            (shown.y0 + shown.y1) / 2.0,
+                        ));
+                    }
                 }
                 Err(_) => {}
             }
@@ -843,8 +872,9 @@ fn under_open_dialogs(
 
 /// Where `described` stands when a person can point at it: the area the tree gives it, `None`
 /// for the window itself, a hidden node, and a control drawn nowhere. A control a scroll holds
-/// past an edge keeps the place it was laid out in, above the window's top too, so a caller
-/// finds it where it stands; where a person may press it is [`seen`]'s to say.
+/// wholly past an edge keeps the place it was laid out in, above the window's top too, so a
+/// caller finds it where it stands; the part a person sees, and whether any of it shows, is
+/// [`seen`]'s to say.
 #[cfg(feature = "native")]
 fn pressable(described: &tilo_ui_base::accesskit::Node) -> Option<tilo_ui_base::accesskit::Rect> {
     if described.role() == tilo_ui_base::accesskit::Role::Window || described.is_hidden() {
@@ -867,11 +897,11 @@ fn area(bounds: tilo_ui_base::accesskit::Rect) -> Option<tilo_ui_base::accesskit
 }
 
 /// What a window holds: the nodes of `update` a person can point at, in reading order, each with
-/// the area it stands in ([`pressable`]) where the tree gives one — a row a scroll holds wholly
-/// past its edge has none, and stands where its widget laid it out (`App::standing_at`); and, for
-/// each node a scroll cuts, the part of it the scroll shows, so a press lands on what a person
-/// sees and a control none of which shows takes none. A menu, a dialog or a tooltip is drawn over
-/// the window wherever it opens, so the scrolls around where it opened from cut nothing of it.
+/// the area the tree gives it ([`pressable`]) — a row a scroll holds wholly past its edge has
+/// none, and stands where its widget laid it out (`App::standing_at`); and, for each node a scroll
+/// cuts, the part of it the scroll shows, whose absence says the scroll holds it out of view. A
+/// menu, a dialog or a tooltip is drawn over the window wherever it opens, so the scrolls around
+/// where it opened from cut nothing of it.
 #[cfg(feature = "native")]
 fn seen(
     update: tilo_ui_base::accesskit::TreeUpdate,
@@ -963,15 +993,17 @@ fn seen_at(
         );
     }
     // A control a scroll holds past its edge is still a control the window holds: a reader of
-    // the tree finds it by its words and reaches it by scrolling, so it is listed where it
-    // stands. Only the part a scroll shows is a place to point at: `seen_at` keeps that part for
-    // each node the scrolls cut.
+    // the tree finds it by its words. Only the part a scroll shows is a place to point at:
+    // `seen_at` keeps that part for each node the scrolls cut, and one with none of it shows is
+    // listed as out of view.
     let mut nodes = Vec::with_capacity(update.nodes.len());
     let mut seen_part = std::collections::HashMap::new();
     for (at, ((_, node), clip)) in update.nodes.iter().zip(clips).enumerate() {
         let bounds = pressable(node);
-        if let (Some(bounds), Some(clip)) = (bounds, clip.flatten()) {
-            seen_part.insert(at, bounds.intersect(clip));
+        // Every node a scroll holds stands in its part of the scroll's window; one the tree gives
+        // no bounds of its own stands nowhere in it, so no part of it shows.
+        if let Some(clip) = clip.flatten() {
+            seen_part.insert(at, bounds.unwrap_or(Rect::ZERO).intersect(clip));
         }
         nodes.push((at, bounds));
     }

@@ -615,7 +615,7 @@ impl Surfaces {
             let stands = surface
                 .controls()
                 .iter()
-                .any(|control| control.name == name && inside(control.rect));
+                .any(|control| control.name == name && control.shown.is_some_and(inside));
             if stands {
                 return surface.press_inside(name, area);
             }
@@ -714,6 +714,7 @@ mod tests {
                         name: (*name).to_owned(),
                         identity: None,
                         rect: (0.0, 0.0, 10.0, 10.0),
+                        shown: Some((0.0, 0.0, 10.0, 10.0)),
                         level: None,
                         selected: false,
                         pressable: true,

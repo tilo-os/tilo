@@ -949,6 +949,7 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
                 name,
                 identity: None,
                 rect: self.logical(rect),
+                shown: Some(self.logical(rect)),
                 level: None,
                 selected: false,
                 pressable: true,
@@ -981,6 +982,9 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
                 rect: self.logical(vello::kurbo::Rect::new(
                     bounds.x0, bounds.y0, bounds.x1, bounds.y1,
                 )),
+                shown: Some(self.logical(vello::kurbo::Rect::new(
+                    bounds.x0, bounds.y0, bounds.x1, bounds.y1,
+                ))),
                 level: node.level(),
                 // A chosen strip segment (toggled) and a chosen swatch (selected) mean the same.
                 selected: node.is_selected().unwrap_or(false)

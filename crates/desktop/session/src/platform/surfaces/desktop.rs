@@ -507,11 +507,7 @@ impl ShellDesktop {
             .handle()
             .window_controls()
             .into_iter()
-            .map(|mut control| {
-                control.rect.0 += f64::from(ox);
-                control.rect.1 += f64::from(oy);
-                control
-            })
+            .map(|control| control.moved(f64::from(ox), f64::from(oy)))
             .collect()
     }
 }

@@ -602,6 +602,9 @@ impl Published for SurfaceWindow {
                     name: target.name.clone(),
                     identity: target.identity.clone(),
                     rect: (f64::from(x) + x0, f64::from(y) + y0, x1 - x0, y1 - y0),
+                    shown: target.shown.map(|[sx0, sy0, sx1, sy1]| {
+                        (f64::from(x) + sx0, f64::from(y) + sy0, sx1 - sx0, sy1 - sy0)
+                    }),
                     level: target.level,
                     selected: target.selected,
                     pressable: target.pressable(),
@@ -638,7 +641,7 @@ impl Published for SurfaceWindow {
             .find(|target| {
                 target.name == name
                     && target.actions.contains(&TargetAction::Activate)
-                    && stands(target.rect)
+                    && target.shown.is_some_and(stands)
             })
             .cloned()
             .ok_or_else(|| format!("no control named {name} stands there"))?;
@@ -1583,6 +1586,7 @@ mod tests {
                 rect: [0.0, 0.0, 24.0, 24.0],
                 actions: vec![TargetAction::Activate],
                 level: None,
+                shown: Some([0.0, 0.0, 24.0, 24.0]),
                 selected: false,
             }];
             (window, told)

@@ -423,6 +423,10 @@ CUT_PATIENCE = 5.0
 #: a turn that moved the list is not taken for one that did not and turned again.
 TURN_FRAME_WITHIN = 0.25
 
+#: How long the turn that found the list's end waits for its window to draw one anyway: a busy
+#: machine may draw it late, and a frame it never draws is the end the wheel turns back at.
+TURN_END_WITHIN = 2.0
+
 #: The step whose failure cut the patience of the steps after it (`CUT_PATIENCE`), or None.
 patience_cut_by: str | None = None
 
@@ -1748,12 +1752,21 @@ def resolved(served: dict, value):
     return value
 
 
+def part_to_press(selector, target: dict) -> tuple[float, float, float, float]:
+    """Where a press on `target` lands: the part of it a person sees, as `drawn` reads it."""
+    part = target["shown"] if "shown" in target else target.get("rect")
+    if part is None:
+        raise Failed(f"the control {selector!r} shows nothing to press")
+    return (float(part[0]), float(part[1]), float(part[2]), float(part[3]))
+
+
 def drawn(target: dict) -> bool:
     """Whether `target` is drawn anywhere: a control a window holds open but does
     not show — a menu's items while its menu is closed — stands nowhere, and a
-    press aimed at it lands on nothing."""
-    x, y, w, h = target["rect"]
-    return w > 0 and h > 0 and x >= 0 and y >= 0
+    press aimed at it lands on nothing; one a scroll holds past its edge stays
+    listed, standing nowhere until the walk scrolls to it."""
+    shown = target["shown"] if "shown" in target else target.get("rect")
+    return shown is not None and shown[2] > 0 and shown[3] > 0 and shown[0] >= 0 and shown[1] >= 0
 
 
 #: The app the shell's own chrome belongs to. A window's tab in the strip
@@ -1987,10 +2000,10 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     # (a press by name) names no press of theirs, so a call it makes runs as the app's own and
     # asks before it changes anything — and a walk answers no question. Where the control is
     # drawn, the press lands on it.
-    rect = target.get("rect") or ()
     click_at = getattr(session, "click_at", None)
-    if verb == "activate" and click_at and len(rect) == 4 and rect[2] > 0 and rect[3] > 0:
-        return click_at(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
+    if verb == "activate" and click_at and drawn(target):
+        x, y, w, h = part_to_press(selector, target)
+        return click_at(x + w / 2, y + h / 2)
     # A control named by its stable key is pressed by it, whatever it is called and whatever
     # else is called the same.
     if isinstance(selector, dict) and "key" in selector:
@@ -2007,8 +2020,8 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     # control stands there, told apart by where it stands to the pixel.
     scoped = getattr(session, "click_named_within", None)
     if name:
-        rect = target.get("rect")
-        if window is not None and scoped is not None and rect and len(rect) == 4:
+        rect = target["shown"] if "shown" in target else target.get("rect")
+        if window is not None and scoped is not None and rect and len(rect) == 4 and drawn(target):
             tx, ty, tw, th = (float(v) for v in rect)
             at = [tx + tw / 2 - 1.0, ty + th / 2 - 1.0, 2.0, 2.0]
             return scoped(name, at, verb)
@@ -3316,7 +3329,7 @@ class Walk:
         target = until_shown(
             f"the control {selector!r}", lambda: self.window_control(selector))
         target = into_view(self.session, selector, self.window_of(), target)
-        x, y, w, h = target["rect"]
+        x, y, w, h = part_to_press(selector, target)
         self.session.click_at(x + w / 2, y + h / 2)
         return {"clicked": selector, "rect": target["rect"], **self.identity(target)}
 
@@ -3344,7 +3357,7 @@ class Walk:
         except Failed:
             return {"clicked": None, "offered_none": offered}
         target = into_view(self.session, selector, self.window_of(), target)
-        x, y, w, h = target["rect"]
+        x, y, w, h = part_to_press(selector, target)
         self.session.click_at(x + w / 2, y + h / 2)
         return {"clicked": selector, "rect": target["rect"], **self.identity(target)}
 
@@ -4677,32 +4690,35 @@ class Walk:
         return {"frames": frames(), "drew_again": True}
 
     def op_scroll(self, value) -> dict:
-        """Turn the wheel where the control `at` names, or the middle of the app's
-        window without one: `{"dy": -400}` turns the page down, as a wheel does,
-        and `{"dy": 400, "at": "Appearance"}` turns it back up over that row. With
-        `"to": "Add email"` it turns the wheel that way, a turn at a time, until that control
-        stands where a person can point at it: a window offers no control its scroll holds past
-        its edge, so a person scrolls to one before pressing it, and so does a walk. A control no
-        turn brings into view is the step's failure."""
+        """Turn the wheel where the control `at` names, or over the middle of the app's content:
+        `{"dy": -400}` turns the page down, as a wheel does, and `{"dy": 400, "at": "Appearance"}`
+        turns it back up over that row. With `"to": "Add email"` it turns by `dy` a turn at a
+        time until that control shows where a person can point at it, turning the other way at
+        the list's end. Without `"to"` it turns once, and `"from_out_of_view"` names a control
+        that must be listed showing nothing after the turn, read once that window has drawn it."""
         dy = float(value["dy"])
         at = value.get("at")
         to = value.get("to")
         # A control already where a person points at it is not scrolled to: the list it stands in
         # may show it at either end, and the row the wheel turns over may then be off screen.
-        if to is not None and (found := control(self.session, to)) is not None:
-            return {"scrolled_to": to, "turns": 0, "at": at, "rect": found["rect"]}
-        if at:
-            target = until_shown(f"the control {at!r}", lambda: control(self.session, at))
-            x, y, w, h = target["rect"]
-            x, y = x + w / 2, y + h / 2
-        else:
-            window = self.window_of()
-            if window is None or window.get("rect") is None:
-                raise Failed(f"no window of {self.v['id']} to scroll in")
-            left, top, wide, high = window["rect"]
-            x, y = left + wide / 2, top + high / 2
+        if to is not None and (found := control(self.session, to)) is not None and drawn(found):
+            return {"scrolled_to": to, "turns": 0, "at": at, "rect": found["shown"]}
+        over = until_shown(f"the control {at!r}", lambda: control(self.session, at)) if at else None
+        shown = over.get("shown") if over is not None and drawn(over) else None
+        content = shown or window_area(self.window_of()) or (self.window_of() or {}).get("rect")
+        if not content or len(content) != 4:
+            raise Failed(f"no window of {self.v['id']} to scroll in")
+        x, y = content[0] + content[2] / 2, content[1] + content[3] / 2
         if to is None:
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
+            if out := value.get("from_out_of_view"):
+                # A turn's frame reaches the listing after it is drawn: the control leaves the
+                # screen a frame later, never in the look that turned the wheel.
+                def gone() -> dict | None:
+                    target = control(self.session, out)
+                    return target if target is not None and not drawn(target) else None
+                until_value(f"{out!r} to leave the screen", gone, TURN_END_WITHIN)
+                return {"scrolled": dy, "at": at, "out_of_view": out}
             return {"scrolled": dy, "at": at}
         def settled() -> dict | None:
             # A turn eases the list to where it goes over several frames: the control is where a
@@ -4712,7 +4728,7 @@ class Walk:
                 found = control(self.session, to)
                 if found is None:
                     return last
-                if last is not None and found["rect"] == last["rect"]:
+                if last is not None and found.get("shown") == last.get("shown"):
                     return found
                 last = found
                 before = self.session.presented_frames()
@@ -4726,19 +4742,22 @@ class Walk:
             return last
 
         for turns in range(40):
-            if control(self.session, to) is not None and (found := settled()) is not None:
-                return {"scrolled_to": to, "turns": turns, "at": at, "rect": found["rect"]}
-            before = self.session.presented_frames()
+            found = control(self.session, to)
+            if found is not None and drawn(found):
+                stood = settled()
+                if stood is not None and drawn(stood):
+                    return {"scrolled_to": to, "turns": turns, "at": at, "rect": stood["shown"]}
+            frames = (self.window_of() or {}).get("frames", self.session.presented_frames())
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
-            try:
-                until(f"the frame the turn toward {to!r} drew",
-                      lambda: self.session.presented_frames() > before,
-                      TURN_FRAME_WITHIN, 0.01)
-            except Failed:
-                # A turn with nowhere left to go draws nothing; the read after it says so.
-                pass
-        if control(self.session, to) is not None and (found := settled()) is not None:
-            return {"scrolled_to": to, "turns": 40, "at": at, "rect": found["rect"]}
+            with contextlib.suppress(Failed):
+                # A turn with nowhere left to go draws nothing; a frame late on a busy machine
+                # still moves the list, so the end is read once this window's turn is drawn.
+                until(f"the window of {self.v['id']} to draw the turn",
+                      lambda: (self.window_of() or {})
+                      .get("frames", self.session.presented_frames()) > frames,
+                      TURN_END_WITHIN, 0.01)
+            if (self.window_of() or {}).get("frames", self.session.presented_frames()) == frames:
+                dy = -dy
         raise Failed(f"no turn of the wheel by {dy} brings {to!r} into view")
 
     def op_scroll_to(self, value) -> dict:

@@ -338,15 +338,7 @@ impl Published for AppProcess {
             let at = (control.name.clone(), control.identity.clone());
             shown
                 .entry(at)
-                .or_insert_with(|| ui::window_targets::WindowControl {
-                    rect: (
-                        f64::from(ox) + control.rect.0,
-                        f64::from(oy) + control.rect.1,
-                        control.rect.2,
-                        control.rect.3,
-                    ),
-                    ..control
-                });
+                .or_insert_with(|| control.moved(f64::from(ox), f64::from(oy)));
         }
         shown.into_values().collect()
     }

@@ -1854,6 +1854,7 @@ fn listed_targets(request: &Json, session: &Session<'_>) -> Vec<Json> {
                     "level": level,
                     "selected": selected,
                     "pressable": pressable,
+                    "shown": control.shown.map(|(x, y, w, h)| json!([x, y, w, h])),
                 }),
                 None => json!({
                     "name": control.name,
@@ -1861,6 +1862,7 @@ fn listed_targets(request: &Json, session: &Session<'_>) -> Vec<Json> {
                     "level": level,
                     "selected": selected,
                     "pressable": pressable,
+                    "shown": control.shown.map(|(x, y, w, h)| json!([x, y, w, h])),
                 }),
             }
         })

@@ -724,6 +724,7 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "WindowTarget.rect" = "[f64; 4]"
 "WindowTarget.role" = "String"
 "WindowTarget.selected" = "bool optional"
+"WindowTarget.shown" = "Option<[f64; 4]> optional"
 "WindowToolbar" = "struct"
 "WindowToolbar.actions" = "Vec<ToolbarAction> optional"
 "WindowToolbar.leading" = "Vec<ToolbarAction> optional"

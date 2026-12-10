@@ -1570,11 +1570,12 @@ fn scrolled_window() -> (App, UnixStream, Rc<Cell<u32>>) {
     (app, shell_side, pressed)
 }
 
-/// A control a scroll holds past its edge is a control the window holds all the same: a reader
-/// of its tree finds it where it stands, so a person finds it by its words. It takes no press
-/// by name until it is scrolled into view, as a person has to scroll to it too.
+/// A control a scroll holds past its edge stays listed, so a person finds it by its words, but
+/// with no place on the screen: a press at where it was laid out would land on the window's bar.
+/// Its press goes through what it does instead, and the wheel brings it into view for a person's
+/// own point.
 #[test]
-fn a_control_scrolled_out_of_view_is_listed_where_it_stands_and_takes_no_press() {
+fn a_control_scrolled_out_of_view_is_listed_out_of_view_and_takes_a_press_by_name() {
     let (mut app, mut shell, pressed) = scrolled_window();
     let targets = described(&mut app, &mut shell).expect("the window describes its controls");
     let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
@@ -1582,33 +1583,36 @@ fn a_control_scrolled_out_of_view_is_listed_where_it_stands_and_takes_no_press()
         names.contains(&"Seen"),
         "the control in view is listed: {names:?}"
     );
-    let below = targets
-        .iter()
-        .find(|target| target.name == "Below")
-        .unwrap_or_else(|| panic!("the control past the scroll's edge is listed: {names:?}"));
-    assert!(
-        below.rect[1] >= 200.0,
-        "it is listed where it stands, past the scroll's edge: {:?}",
-        below.rect
-    );
-    // A list's row the tree cuts wholly away is found where its widget laid it out, as any
-    // control is: the tree kept no bounds for it.
-    let deep = targets
-        .iter()
-        .find(|target| target.name == "Deep")
-        .unwrap_or_else(|| panic!("the row past the scroll's edge is listed: {names:?}"));
-    assert!(
-        deep.rect[1] >= 200.0,
-        "the row is listed where it stands, past the scroll's edge: {:?}",
-        deep.rect
-    );
+    for out in ["Below", "Deep"] {
+        let listed = targets
+            .iter()
+            .find(|target| target.name == out)
+            .unwrap_or_else(|| panic!("the control past the scroll's edge is listed: {names:?}"));
+        assert!(listed.shown.is_none(), "no part of it shows: {listed:?}");
+        assert!(
+            listed.rect[1] >= 200.0,
+            "it is listed where its widget laid it out: {:?}",
+            listed.rect
+        );
+        let control = app
+            .window_controls()
+            .into_iter()
+            .find(|control| control.name == out)
+            .unwrap_or_else(|| panic!("{out} is listed for a caller"));
+        assert!(control.shown.is_none(), "{out} shows nothing of itself");
+        assert!(
+            control.rect.2 > 0.0 && control.rect.3 > 0.0,
+            "{out} keeps where it was laid out: {:?}",
+            control.rect
+        );
+    }
 
     press(&mut shell, "Below", "Button", TargetAction::Activate);
     app.pump_floating_surface_service();
     assert_eq!(
         pressed.get(),
-        0,
-        "a control scrolled out of view takes no press until it is scrolled to"
+        1,
+        "a control scrolled out of view is pressed by what it does"
     );
 }
 
@@ -1790,23 +1794,19 @@ fn a_scrolls_frame_moves_the_listed_rect_and_a_press_follows_it() {
         before.iter().any(|control| control.name == "Seen"),
         "the frame lists the control at its top"
     );
-    // A control a scroll holds past its edge is listed where it stands, but a press aimed there
-    // lands on nothing until the wheel brings it into the window.
+    // A control a scroll holds past its edge shows nothing, so a press aimed at where it was
+    // laid out lands on nothing until the wheel brings it into the window.
     let below_before = before
         .iter()
         .find(|control| control.name == "Below")
         .unwrap_or_else(|| panic!("the control past the scroll's edge is listed: {before:?}"));
     assert!(
-        below_before.rect.1 >= 200.0,
-        "it is listed past the scroll's edge, where it stands: {:?}",
-        below_before.rect
-    );
-    let centre_before = (
-        below_before.rect.0 + below_before.rect.2 / 2.0,
-        below_before.rect.1 + below_before.rect.3 / 2.0,
+        below_before.shown.is_none(),
+        "no part of it shows: {:?}",
+        below_before.shown
     );
     assert!(
-        !app.dispatch_semantic_click(centre_before.0, centre_before.1),
+        !app.dispatch_semantic_click(160.0, 216.0),
         "a press where the control is not drawn reaches nothing"
     );
     // The pointer rests over the scroller: a wheel turns what is under it.
@@ -1835,10 +1835,8 @@ fn a_scrolls_frame_moves_the_listed_rect_and_a_press_follows_it() {
         .iter()
         .find(|control| control.name == "Below")
         .unwrap_or_else(|| panic!("the scrolled frame lists Below: {after:?}"));
-    let centre = (
-        below.rect.0 + below.rect.2 / 2.0,
-        below.rect.1 + below.rect.3 / 2.0,
-    );
+    let (x, y, w, h) = below.shown.expect("the wheel brought it into view");
+    let centre = (x + w / 2.0, y + h / 2.0);
     assert!(
         app.dispatch_semantic_click(centre.0, centre.1),
         "the listed point reaches the control the frame drew"

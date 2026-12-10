@@ -130,6 +130,65 @@
       "budget_ms": 30000
     },
     {
+      "id": "settings-reopened",
+      "said": "Reopen Settings above its side list, with Appearance listed out of view, and press it by name",
+      "ops": [
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "window"
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "time"
+            }
+          }
+        },
+        {
+          "wait_for": {
+            "title": "Date and time"
+          }
+        },
+        {
+          "restart_app": true
+        },
+        {
+          "wait_for": "window"
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "wait_for": {
+            "title": "Date and time"
+          }
+        },
+        {
+          "scroll": {
+            "dy": -800,
+            "at": "Appearance",
+            "from_out_of_view": "Appearance"
+          }
+        },
+        {
+          "press": "Appearance"
+        },
+        {
+          "wait_for": {
+            "title": "Appearance"
+          }
+        }
+      ],
+      "budget_ms": 90000
+    },
+    {
       "id": "dark",
       "said": "Switch the desktop to dark; the open Files window redraws without reopening",
       "ops": [

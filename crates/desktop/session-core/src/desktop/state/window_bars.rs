@@ -550,11 +550,11 @@ impl DesktopHandle {
     /// controls are offered only while it is drawn, and its app's coordinates are offset by the
     /// place its surface has drawn, so where a control is and where the person sees it agree.
     ///
-    /// Each control keeps the area its app gave it, even one a scroll holds past the window's
-    /// edge or one the app drew past the pixels its surface has committed: a reader of the
-    /// window finds a control where it stands and scrolls to it, and a press aimed at one lands
-    /// where the person sees it — never past the window's edge, where nothing of it is drawn. A
-    /// control that stands nowhere is the app's to leave out, which it does in what it offers.
+    /// Each control keeps the area its app gave it: the part a scroll shows, and none at all for
+    /// one the scrolls hold wholly past their edge, so a caller finds it by its words and a
+    /// press aimed at one lands where the person sees it — never past the window's edge, where
+    /// nothing of it is drawn. A control that stands nowhere is the app's to leave out, which it
+    /// does in what it offers.
     #[must_use]
     pub fn window_controls(&self) -> Vec<ui::window_targets::WindowControl> {
         let shared = self.shared.borrow();
@@ -581,6 +581,9 @@ impl DesktopHandle {
                         target.rect[2] - target.rect[0],
                         target.rect[3] - target.rect[1],
                     ),
+                    shown: target
+                        .shown
+                        .map(|[sx0, sy0, sx1, sy1]| (x0 + sx0, y0 + sy0, sx1 - sx0, sy1 - sy0)),
                     level: target.level,
                     selected: target.selected,
                     pressable: target.pressable(),
@@ -1058,6 +1061,7 @@ mod tests {
                 rect: [0.0, 0.0, 10.0, 10.0],
                 actions: vec![ui::window_targets::TargetAction::Activate],
                 level: None,
+                shown: Some([0.0, 0.0, 10.0, 10.0]),
                 selected: false,
             }],
         );
@@ -1102,6 +1106,7 @@ mod tests {
                 rect: [0.0, 0.0, 10.0, 10.0],
                 actions: vec![ui::window_targets::TargetAction::Activate],
                 level: None,
+                shown: Some([0.0, 0.0, 10.0, 10.0]),
                 selected: false,
             }],
         );
@@ -1145,6 +1150,7 @@ mod tests {
                 rect: [0.0, 0.0, 10.0, 10.0],
                 actions: vec![ui::window_targets::TargetAction::Activate],
                 level: None,
+                shown: Some([0.0, 0.0, 10.0, 10.0]),
                 selected: false,
             }],
         );
@@ -1452,6 +1458,7 @@ mod tests {
             rect,
             actions: vec![ui::window_targets::TargetAction::Activate],
             level: None,
+            shown: Some(rect),
             selected: false,
         };
         handle.declare_targets(
@@ -1470,7 +1477,8 @@ mod tests {
             ui::kurbo::Rect::new(0.0, 0.0, 800.0, 700.0),
         )]));
         // The client laid out for the whole frame and has drawn half of it: the low control keeps
-        // the area its app gave it, so a caller finds it and scrolls to it.
+        // the area its app gave it, so a caller finds it where it stands; whether any part of it
+        // shows is the listing's to say.
         handle.place_drawn_contents(std::collections::HashMap::from([(
             7,
             ui::kurbo::Rect::new(0.0, 0.0, 800.0, 500.0),
@@ -1523,6 +1531,7 @@ mod tests {
             rect,
             actions: vec![ui::window_targets::TargetAction::Activate],
             level: None,
+            shown: Some(rect),
             selected: false,
         };
         handle.declare_targets(7, 41, vec![target("Drawn", [10.0, 20.0, 110.0, 60.0])]);

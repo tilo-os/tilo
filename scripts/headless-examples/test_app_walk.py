@@ -1372,6 +1372,22 @@ class DiscoveringAViewsOwnControl(unittest.TestCase):
         self.assertEqual(found["rect"], [0, 30, 60, 24])
 
 
+class AControlAScrollHoldsOutOfView(unittest.TestCase):
+    """A listing names the part of a control a person sees: `shown` is that part, `null` is a
+    scroll holding it wholly past its edge, where the place it was laid out in still stands."""
+
+    def test_a_shown_part_is_where_the_control_shows(self):
+        self.assertTrue(walk.drawn({"name": "Appearance", "rect": [8, 396, 260, 32],
+                                    "shown": [8, 396, 260, 32]}))
+
+    def test_a_control_showing_nothing_is_not_drawn(self):
+        self.assertFalse(walk.drawn({"name": "Appearance", "rect": [8, -404, 260, 32],
+                                     "shown": None}))
+
+    def test_a_listing_with_no_shown_part_is_read_where_it_laid_the_control(self):
+        self.assertTrue(walk.drawn({"name": "Appearance", "rect": [8, 396, 260, 32]}))
+
+
 class TheTurnAListIsWheeled(unittest.TestCase):
     """A wheel turn is read after the frame it drew, never before it.
 
