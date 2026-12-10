@@ -912,9 +912,8 @@ impl AppBrokerState {
             {
                 Some(person.clone())
             }
-            // An answer to an asked record is no app's reach to declare: it reaches the device's
-            // one dispatch as the person using the app, which refuses every program
-            // ([`tilo_actions::remote::asked::AskedCalls`]).
+            // An answer to an asked record is no app's reach to declare: it reaches the broker as
+            // the person using the app, where every answer from a connection is refused.
             RemoteActionMessage::Invoke(request)
                 if tilo_actions::remote::asked::is_resolve(&request.target) =>
             {
@@ -2616,20 +2615,14 @@ impl AppBrokerState {
         if let Err(refused) = tilo_actions::appearance::refuse_here(request) {
             return Pending::ready(Err(refused));
         }
-        // An answer to an asked record is the person's, where Tilo asks them on their screen:
-        // never an app's reach to ask about, and never decided here by whoever the connection
-        // says it is. It goes to the device's one dispatch, which refuses every program at once
-        // with what only their own shell's answer is ([`tilo_actions::remote::asked::AskedCalls`]).
-        // Answering it here instead would either keep it as a question the person never asked or
-        // refuse it for a reason that is not the rule.
+        // An answer to an asked record is the person's press on the system's card, where Tilo
+        // asks them on their screen: nothing that reaches the broker (an app's line or window, its
+        // own record included, a page, an agent) answers one. It is refused at once, in the same
+        // words whether the record exists or not, never kept as a question the person never asked.
         if tilo_actions::remote::asked::is_resolve(&request.target) {
-            let (state, caller, request) = (Arc::clone(self), caller.clone(), request.clone());
-            return crate::off_loop::off_loop(move || match state.asked_calls() {
-                Some(answers) => answers.resolve(&caller, request),
-                None => Pending::ready(Err(ActionCallError::Refused {
-                    reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
-                })),
-            });
+            return Pending::ready(Err(ActionCallError::Refused {
+                reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
+            }));
         }
         // A call made from a resource is its caller's only where they may read that resource.
         if let Err(error) = check_execution(caller)

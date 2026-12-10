@@ -1238,8 +1238,8 @@ async fn what_an_app_declares_of_its_own_unpressed_call_is_asked_of_the_person()
         .await;
 }
 
-/// What an app's answer to an asked record is refused with when the device installed no
-/// dispatch: the rule that only the person answers, said where the app's call reaches it.
+/// What an app's answer to an asked record is refused with: the rule that only the person
+/// answers, said where the app's call reaches it.
 fn answers_no_question(answer: &tilo_actions::remote::RemoteActionMessage) -> bool {
     matches!(
         answer,
@@ -1280,65 +1280,26 @@ fn resolve(
     }
 }
 
-/// An app answers no question of its own: its `host.resolve` reaches the device's one dispatch,
-/// which refuses it at once with what only the person's own shell may answer. It is never kept as
-/// a question the person never asked, whether the app calls it inside an invocation or on its own,
-/// and whether or not its window named a press.
+/// An app answers no question of its own: its `host.resolve` is refused at once by the broker
+/// with what only the person answers, on the system's card. It is never kept as a question the
+/// person never asked, whether the app calls it inside an invocation or on its own, and whether
+/// or not its window named a press.
 #[tokio::test(flavor = "current_thread")]
 async fn an_apps_answer_to_an_asked_record_is_refused_at_once() {
-    use tilo_actions::remote::asked::AskedCalls;
-
-    struct TheDevice {
-        answered: std::sync::Mutex<Vec<String>>,
-    }
-
-    impl AskedCalls for TheDevice {
-        fn resolve(
-            &self,
-            _caller: &tilo_actions::remote::Caller,
-            request: tilo_actions::remote::InvokeRequest,
-        ) -> tilo_actions::remote::Pending<
-            Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
-        > {
-            self.answered
-                .lock()
-                .unwrap()
-                .push(request.target.address.resource);
-            tilo_actions::remote::Pending::ready(Err(
-                tilo_actions::remote::ActionCallError::Refused {
-                    reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
-                },
-            ))
-        }
-    }
-
     tokio::task::LocalSet::new()
         .run_until(async {
             let env = Environment::new(true).await;
             let rig = Rig::new(&env).await;
             let app = rig.worker.handle.clone();
-            let device = Arc::new(TheDevice {
-                answered: std::sync::Mutex::new(Vec::new()),
-            });
-            rig.state.serve_asked_calls(device.clone());
 
-            // On the app's own, the answer reaches the device's dispatch.
             let alone = app_asks(&app, resolve("asked-record", None)).await;
             assert!(answers_no_question(&alone), "{alone:?}");
-            assert_eq!(
-                device.answered.lock().unwrap().as_slice(),
-                ["asked-record".to_owned()]
-            );
 
-            // Naming a press no compositor is open on this device to attest, it is still the
-            // device's answer, never a wait: the call is decided at once.
+            // Naming a press no compositor is open on this device to attest, it is refused the
+            // same, never a wait: the call is decided at once.
             rig.state.bind_window_instance_for_test(903, 11);
             let unproven = app_asks_pressed(&app, resolve("another-record", None), Some(5)).await;
             assert!(answers_no_question(&unproven), "{unproven:?}");
-            assert_eq!(
-                device.answered.lock().unwrap().as_slice(),
-                ["asked-record".to_owned(), "another-record".to_owned()]
-            );
             rig.stop().await;
         })
         .await;
