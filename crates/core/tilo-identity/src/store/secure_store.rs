@@ -383,6 +383,15 @@ pub fn secrets_dir(identity_dir: &Path) -> PathBuf {
     identity_dir.join("secrets")
 }
 
+/// Whether `path` is named as a store names the file it keeps an identity's secret in:
+/// `<locator>.key`, wherever the file lies.
+#[must_use]
+pub fn is_secret_file(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.strip_suffix(".key")
+        .is_some_and(|locator| validate_software_locator(locator).is_ok())
+}
+
 /// Every store under the identity directory `root`: `root` itself, as a Windows profile or a
 /// computer set up before each account kept its own keeps it, and each account's below it.
 ///

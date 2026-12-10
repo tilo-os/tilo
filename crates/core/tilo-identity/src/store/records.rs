@@ -28,7 +28,7 @@ pub use recovery_words::{
 pub(crate) use secure_store::file_provider;
 pub use secure_store::{
     BrokerFileProvider, FILE_SECRETS_ENV, SEALED_FILE_BACKEND, SealedFileProvider, SecretProvider,
-    account_dir_uid, file_secrets_requested, identity_stores, secrets_dir,
+    account_dir_uid, file_secrets_requested, identity_stores, is_secret_file, secrets_dir,
 };
 pub use tilo_identity_client::PortableBackupInfo;
 

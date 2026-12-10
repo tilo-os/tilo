@@ -9,7 +9,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use tilo_identity::store::{identity_dir_from_env, identity_stores, secrets_dir};
+use tilo_identity::store::{identity_dir_from_env, identity_stores, is_secret_file, secrets_dir};
 
 use crate::backend::profile::PROFILE_BLOCK_SIZE;
 use crate::model::InstallProfile;
@@ -945,7 +945,7 @@ fn key_files(store: &Path) -> io::Result<Vec<PathBuf>> {
             .map(|file| Ok(file?.path()))
             .collect::<io::Result<_>>()?,
     };
-    files.retain(|file| file.extension() == Some("key".as_ref()));
+    files.retain(|file| is_secret_file(file));
     Ok(files)
 }
 
@@ -988,12 +988,14 @@ fn inode(_: &fs::Metadata) -> Option<(u64, u64)> {
     None
 }
 
-/// Refuse the file at `path` (its metadata `meta`) when it can keep a root: a key file of the
-/// person's own store under another name, or a file of the system's secret store (GNOME's keyring, KDE's wallet, the macOS Keychain), which keeps
+/// Refuse the file at `path` (its metadata `meta`) when it can keep a root: a key file a store
+/// names so, wherever it lies; a key file of the person's own store under another name; or a file
+/// of the system's secret store (GNOME's keyring, KDE's wallet, the macOS Keychain), which keeps
 /// roots under the login password alone.
 fn refuse_secret_file(path: &Path, meta: &fs::Metadata, keys: &Keys) -> Result<(), String> {
     let keyring = ["keyring", "kwl", "keychain-db"].map(std::ffi::OsStr::new);
     if path.extension().is_some_and(|kind| keyring.contains(&kind))
+        || is_secret_file(path)
         || inode(meta).is_some_and(|inode| keys.contains(&inode))
     {
         return Err(crate::setup::strings::t_args(
@@ -1379,6 +1381,34 @@ mod brought_tests {
         fs::write(identity.join("secrets"), b"a diary").unwrap();
 
         brought_sizes(&[home]).unwrap();
+    }
+
+    /// A project's own keys in its `secrets` folder are not an identity store's: they come along.
+    #[test]
+    fn a_projects_own_keys_come_along() {
+        let home = tempfile::tempdir().unwrap();
+        let projects = home.path().join("Projects");
+        let secrets = projects.join("web/secrets");
+        fs::create_dir_all(&secrets).unwrap();
+        fs::write(secrets.join("server.key"), b"tls").unwrap();
+
+        brought_sizes(&[projects]).unwrap();
+    }
+
+    /// A copy of a store's key file, out of any store and under another folder's name, is
+    /// refused by its name alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_key_file_is_not_brought_along() {
+        let copy = format!("Documents/keys-backup/{KEY}");
+        refused_both_ways(
+            |home| {
+                fs::create_dir_all(home.join("Documents/keys-backup")).unwrap();
+                fs::write(home.join(&copy), b"a copied root").unwrap();
+            },
+            &copy,
+            b"a copied root",
+        );
     }
 
     /// Folders that do not fit between the image and the handoff are refused in so many words.
