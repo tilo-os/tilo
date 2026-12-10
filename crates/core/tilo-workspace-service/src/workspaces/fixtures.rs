@@ -1157,10 +1157,12 @@ pub async fn founding_apps_written(workspaces: &Workspaces, workspace: &str) {
         .workspace(workspace)
         .await
         .expect("this host keeps the workspace");
+    let mut written = state.lock().await.resources.apps_written();
     tilo_test_env::within("the apps it was founded with are written", async {
-        while state.lock().await.apps_in_store().is_none() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        written
+            .wait_for(|written| *written)
+            .await
+            .expect("the workspace stays open while its founding apps are written");
     })
     .await;
 }

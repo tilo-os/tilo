@@ -2011,17 +2011,7 @@ async fn a_workspace_made_with_no_catalogue_starts_with_the_defaults_the_cache_h
         .unwrap();
     // A make answers with the workspace founded; the records of the apps it runs are written
     // when the keys that seal them are here, and this waits for that write.
-    let state = server
-        .workspaces()
-        .workspace(&made.workspace)
-        .await
-        .unwrap();
-    tilo_test_env::within("the apps it runs are recorded", async {
-        while state.lock().await.apps_in_store().is_none() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    super::fixtures::founding_apps_written(server.workspaces(), &made.workspace).await;
     let running = server
         .workspaces()
         .app_versions(&made.workspace)

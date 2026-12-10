@@ -1288,17 +1288,18 @@ mod tests {
             state.lock().await.apps_in_store().is_none(),
             "the app records wait for the keys that seal them"
         );
+        // While the founding is held the wait has not ended; it ends after the keys are let go.
+        let waiting = tokio::spawn({
+            let workspaces = workspaces.clone();
+            async move { fixtures::founding_apps_written(&workspaces, &made.workspace).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "the founding write is held");
         keys.let_openings_go();
-        let landed = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            while state.lock().await.apps_in_store().is_none() {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await;
-        assert!(
-            landed.is_ok(),
-            "the app records land once the keys are here"
-        );
+        waiting
+            .await
+            .expect("the app records land once the keys are here");
+        assert!(state.lock().await.apps_in_store().is_some());
         server.shutdown().await;
     }
 

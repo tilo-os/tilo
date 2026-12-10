@@ -411,6 +411,10 @@ pub(super) struct Resources {
     /// A change to the apps the workspace runs was taken in since the replica last read them
     /// ([`Self::take_apps_moved`]).
     apps_moved: bool,
+    /// Whether the store holds a record of the apps the workspace runs: a make answers before
+    /// the founding apps are written, and what waits for them waits on this
+    /// ([`Self::apps_written`]).
+    apps_written: tokio::sync::watch::Sender<bool>,
 }
 
 /// One write of an action across several documents, held until the action's other writes are
@@ -611,6 +615,8 @@ impl Resources {
                 unsnapshotted.insert(read.doc);
             }
         }
+        let apps_written =
+            tokio::sync::watch::Sender::new(tilo_resource_store::apps::ever_written(&store));
         let opened = Self {
             store: std::sync::Arc::new(super::shared_store::SharedStore::new(store)),
             root,
@@ -637,6 +643,7 @@ impl Resources {
             actions: BTreeMap::new(),
             batch: None,
             apps_moved: false,
+            apps_written,
         };
         Ok(opened)
     }
@@ -824,6 +831,7 @@ impl Resources {
             #[cfg(test)]
             write_work::apps_moved();
             self.apps_moved = true;
+            self.apps_written.send_replace(true);
         }
         self.kept(doc, &before, Some(&arrived))?;
         Ok(refused)
@@ -861,6 +869,11 @@ impl Resources {
     /// Whether a change to the apps the workspace runs was taken in since this was last asked.
     pub(super) fn take_apps_moved(&mut self) -> bool {
         std::mem::take(&mut self.apps_moved)
+    }
+
+    /// Whether the store holds a record of the apps the workspace runs, as it changes.
+    pub(super) fn apps_written(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.apps_written.subscribe()
     }
 
     /// The heads `doc` stands at, as the index knows it.
