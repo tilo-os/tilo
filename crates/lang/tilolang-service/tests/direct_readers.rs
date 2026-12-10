@@ -6,7 +6,7 @@
 //! conversation apart make one, and a conversation an earlier Chat kept with one person alone
 //! comes in with both of its people, or with that person alone when no person opened it.
 
-use collab_types::history::verbs::HistoryView;
+use collab_types::history::verbs::{HistoryEdit, HistoryView};
 use tilo_action_policy::{Answer, Grant, Grantee, MemberAccess, Role, TreePath, WorkspacePolicy};
 use tilo_action_types::KindSet;
 use tilo_actions::ResourceSpec;
@@ -508,22 +508,27 @@ fn published(at: &ResourceRef) -> String {
     resource_id(APP, &at.id_string())
 }
 
-/// The versions of the resources `at`, as the app's History lists them to `who` on `r`: what the
-/// store holds of each, oldest first, as that reader reads them.
-fn history_of(r: &Replica, who: &str, at: &[&ResourceRef]) -> Vec<serde_json::Value> {
+/// The published resources `at`, as the app on `r` publishes them: what a history verb is
+/// addressed to.
+fn trees_of(r: &Replica, at: &[&ResourceRef]) -> Vec<ResourceSpec> {
     let meta = r.host.package(APP).unwrap().meta;
     let planner: std::sync::Arc<dyn Planner> = std::sync::Arc::new(r.host.handle());
     let words = r.host.runtime().words();
     let types = ActionTypes::new(&meta, &planner, &*words);
-    let trees: Vec<ResourceSpec> = at
-        .iter()
+    at.iter()
         .map(|at| {
             let declared = meta
                 .type_named(&at.ty)
                 .unwrap_or_else(|| panic!("the type of {}", at.id_string()));
             publish_resource(&types, &declared.name, &at.id_string(), "")
         })
-        .collect();
+        .collect()
+}
+
+/// The versions of the resources `at`, as the app's History lists them to `who` on `r`: what the
+/// store holds of each, oldest first, as that reader reads them.
+fn history_of(r: &Replica, who: &str, at: &[&ResourceRef]) -> Vec<serde_json::Value> {
+    let trees = trees_of(r, at);
     let trees: Vec<&ResourceSpec> = trees.iter().collect();
     let listed = tilolang_service::history(
         &r.host,
@@ -589,6 +594,80 @@ fn bo_s_history_lists_nothing_of_ada_s_conversation_with_scout() {
             .any(|version| version["resource"] == serde_json::json!(channel)),
         "Bo's History lists the channel's changes: {bo_sees:?}"
     );
+    // Nor does an entry of his name them anywhere: the change of Chat that placed her
+    // conversation is his to see, the conversation it placed is not. The id of a direct
+    // conversation is made of its people, so naming it says whom Ada talks to.
+    let chat = bo.host.root_of(APP).expect("the chat root");
+    let kept = [with_scout.id_string(), message.id_string()];
+    let names_kept = |version: &serde_json::Value| {
+        let said = version.to_string();
+        kept.iter().any(|id| said.contains(id.as_str()))
+    };
+    let his: Vec<_> = history_of(&bo, "bo", &[&chat])
+        .into_iter()
+        .filter(names_kept)
+        .collect();
+    assert!(
+        his.is_empty(),
+        "Bo's entries name what is kept from him: {his:?}"
+    );
+    assert!(
+        history_of(&bo, "ada", &[&chat])
+            .iter()
+            .any(|version| version["placed"].to_string().contains(kept[0].as_str())),
+        "Ada's History says where her conversation was placed"
+    );
+}
+
+/// A version named by a checkpoint's name is the newest checkpoint of that name its reader
+/// reads: Ada naming a checkpoint of her conversation with Scout as Bo named one of Chat leaves
+/// his diff from that name where his checkpoint stands.
+#[test]
+fn a_checkpoints_name_finds_only_a_checkpoint_its_reader_reads() {
+    let Workspace {
+        ada,
+        general,
+        with_scout,
+        ..
+    } = workspace();
+    let general = target(&general);
+    let with_scout = target(&with_scout);
+    let chat = ada.host.root_of(APP).expect("the chat root");
+    let edit = |at: &ResourceRef, who: &str| {
+        let trees = trees_of(&ada, &[at]);
+        let trees: Vec<&ResourceSpec> = trees.iter().collect();
+        let name = HistoryEdit::Checkpoint {
+            name: "before lunch".to_owned(),
+        };
+        tilolang_service::version_edit(&ada.host, &trees, &name, &person(who))
+            .expect("the checkpoint");
+    };
+    edit(&chat, "bo");
+    call(
+        &ada,
+        "send",
+        vec![
+            Value::resource(&general),
+            rich("Lunch again"),
+            Value::none(),
+        ],
+    );
+    settle(&ada);
+    let sent = listed(&ada, &general, "messages")
+        .pop()
+        .expect("the new message");
+    edit(&with_scout, "ada");
+    let trees = trees_of(&ada, &[&chat]);
+    let trees: Vec<&ResourceSpec> = trees.iter().collect();
+    let diff = HistoryView::Diff {
+        from: "before lunch".to_owned(),
+        to: None,
+    };
+    let his = tilolang_service::history(&ada.host, &trees, &diff, &person("bo"));
+    assert!(
+        format!("{his:?}").contains(&published(&sent)),
+        "Bo's diff from his checkpoint names what was sent since: {his:?}"
+    );
 }
 
 /// A history edit writes only what its actor reads: Bo restoring Ada's conversation with Scout,
@@ -635,8 +714,9 @@ fn bo_s_restore_changes_nothing_of_a_conversation_he_cannot_read() {
     let mut service = bo.into_service("bo");
     service.settle();
     let refused = service
-        .invoke_as(
+        .invoke_for(
             &tilo_actions::ActionInvoker::person("bo"),
+            "",
             &root,
             "restore",
             &crate::args(serde_json::json!({
@@ -659,8 +739,9 @@ fn bo_s_restore_changes_nothing_of_a_conversation_he_cannot_read() {
     // One who reads it all restores it: Ada's own restore takes her message away.
     let mut hers = ada.into_service("ada");
     hers.settle();
-    hers.invoke_as(
+    hers.invoke_for(
         &tilo_actions::ActionInvoker::person("ada"),
+        "",
         &root,
         "restore",
         &crate::args(serde_json::json!({
@@ -752,8 +833,9 @@ fn asked(
 ) -> Result<(), String> {
     use tilo_service::Service as _;
     service
-        .invoke_as(
+        .invoke_for(
             &tilo_actions::ActionInvoker::person(who),
+            "",
             root,
             verb,
             &crate::args(arguments),
@@ -1028,8 +1110,9 @@ fn answered(
 ) -> Result<Option<serde_json::Value>, String> {
     use tilo_service::Service as _;
     service
-        .invoke_as(
+        .invoke_for(
             &tilo_actions::ActionInvoker::person(who),
+            "",
             root,
             verb,
             &crate::args(arguments),
@@ -1212,8 +1295,9 @@ fn a_review_names_no_head_kept_from_its_reader() {
     let mut theirs = ada.into_service("ada");
     theirs.settle();
     let helpers = theirs
-        .invoke_as(
+        .invoke_for(
             &tilo_actions::ActionInvoker::agent("helper", "bo"),
+            "",
             &root,
             "review-restore",
             &crate::args(serde_json::json!({ "version": version, "paths": [published(&lunch)] })),

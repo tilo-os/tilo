@@ -1364,3 +1364,100 @@ fn a_join_asked_from_outside_shows_the_channels_call() {
         "with the call's way in: {names:?}"
     );
 }
+
+/// Ada's agent asking her Chat window for its history, a diff and a review of a restore is
+/// answered as the agent reads, not as Ada does: her conversation with Bo, which the agent does
+/// not read, shows in none of them, while her own history of the window still lists it.
+#[test]
+fn an_agent_asking_a_window_for_its_history_reads_only_what_it_reads() {
+    use tilolang_tilo::runtime::{Actor, InvokeOutcome};
+    let bus = Rc::new(Bus::default());
+    let route = RouteSpec::app(CHAT, uuid::Uuid::new_v4());
+    bus.member(MemberId::person("ada"), "Ada");
+    bus.member(MemberId::person("bo"), "Bo");
+    bus.member(MemberId::agent(AGENT, "ada"), AGENT_NAME);
+    let workspace = route.cluster_id.to_string();
+    let mut policy = policy::WorkspacePolicy::new(workspace.as_str(), "ada");
+    policy
+        .members
+        .insert("bo".to_owned(), policy::Role::Editor.into());
+    policy.grants.push(policy::Grant::new(
+        format!("agent-member:{AGENT}"),
+        policy::Grantee::agent(AGENT, "ada"),
+        policy::TreePath::workspace(&workspace),
+        tilo_action_types::KindSet::READ_UNDOABLE,
+        policy::Answer::Allow,
+        policy::Grantee::person("ada"),
+    ));
+    bus.grants_changed(&route, "ada", MemberAccess::person(policy, "ada"));
+    let spec = spec_of(&route, "ada");
+    let mut session = Session::on_bus_window(&bus, &route, spec, |hosted| {
+        Window::in_harness_sized(hosted, (1280, 1600))
+    });
+    session.settle();
+    let host = session.instance_host();
+    let message_person = host
+        .find_in_packages(|package| {
+            package
+                .meta
+                .actions
+                .iter()
+                .find(|action| action.name == "message_person")
+                .map(|action| action.id.clone())
+        })
+        .expect("Chat's message_person");
+    let ada = Actor::from(MemberId::person("ada"));
+    let all = host.root_of(CHAT).expect("the conversations");
+    let bo = RtValue::Actor(Actor::from(MemberId::person("bo")));
+    let with_bo = match host
+        .runtime()
+        .invoke_action(
+            &ada,
+            (message_person.as_str(), vec![RtValue::resource(&all), bo]),
+        )
+        .expect("Ada messages Bo")
+    {
+        InvokeOutcome::Done(RtValue::Ref(at)) => (*at.target).clone(),
+        other => panic!("the conversation: {other:?}"),
+    };
+    session.settle();
+    person_says(&mut session, &with_bo, "The salaries sheet is ready");
+    session.settle();
+    let helper = Actor::from(MemberId::agent(AGENT, "ada"));
+    assert!(
+        !host.runtime().may_read(&helper, &with_bo),
+        "the agent does not read her conversation with Bo"
+    );
+    let kept = with_bo.id_string();
+    let root = tilolang_tilo::naming::package_resource_id(CHAT);
+    let agent = || Some(ui::tilo_actions::ActionInvoker::agent(AGENT, "ada").acting_for("ada"));
+    let args = |value: serde_json::Value| value.as_object().cloned().unwrap_or_default();
+    let said = |answer: Result<ui::tilo_actions::ActionOutput, String>| {
+        format!("{:?}", answer.map(|output| output.value))
+    };
+    let last = args(json!({ "last": 1000 }));
+    let hers = session
+        .invoke(None, None, &root, "history", &last)
+        .expect("Ada's history");
+    let first = hers
+        .value
+        .as_ref()
+        .and_then(|value| value["versions"][0]["change"].as_str())
+        .expect("a first version")
+        .to_owned();
+    assert!(
+        said(Ok(hers)).contains(&kept),
+        "Ada's history lists her conversation with Bo"
+    );
+    let history = said(session.invoke(agent(), None, &root, "history", &last));
+    let from = args(json!({ "from": first }));
+    let diff = said(session.invoke(agent(), None, &root, "diff", &from));
+    let review = args(json!({ "version": first, "paths": [] }));
+    let review = said(session.invoke(agent(), None, &root, "review-restore", &review));
+    for (verb, answer) in [("history", history), ("diff", diff), ("review", review)] {
+        assert!(
+            !answer.contains(&kept) && !answer.contains("salaries"),
+            "the agent's {verb} names her conversation with Bo: {answer}"
+        );
+    }
+}

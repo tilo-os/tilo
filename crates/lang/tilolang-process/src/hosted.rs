@@ -6204,7 +6204,7 @@ impl Hosted {
                 &encoded.payload,
                 &host,
                 &self.phrases,
-                &self.spec.person,
+                &invoker.acting.by,
             )
             .map(Ran::Done);
         }
@@ -6399,7 +6399,7 @@ impl Hosted {
 
     /// Answer a history view of the resource `address` names: the versions the store holds of
     /// it and of what it is published with, oldest first, as many as it asks for, each with the
-    /// sentence it reads as in the words of `phrases`, as the person `person` reads them.
+    /// sentence it reads as in the words of `phrases`, as `reader`, who asked, reads them.
     fn history_view(
         surface: &Surface,
         shown: &[String],
@@ -6407,14 +6407,13 @@ impl Hosted {
         payload: &[u8],
         host: &Host,
         phrases: &Phrases,
-        person: &str,
+        reader: &tilolang_tilo::runtime::Actor,
     ) -> Result<tilo_actions::ActionOutput, Refused> {
         let view = collab_types::history::verbs::view_from_payload(payload)
             .map_err(|error| Refused::new("action_invalid_arguments", error))?;
         let resources = surface.resources(Some(shown));
         let trees = history_trees(&resources, address)?;
-        let reader = tilolang_tilo::runtime::Actor::Member(MemberId::person(person));
-        let mut value = tilolang_service::history(host, &trees, &view, &reader)
+        let mut value = tilolang_service::history(host, &trees, &view, reader)
             .map_err(|error| Refused::new("action_failed", error))?;
         tilolang_tilo::versions::say_versions(&mut value, &resources, phrases, &phrases.locale());
         Ok(tilo_actions::ActionOutput {

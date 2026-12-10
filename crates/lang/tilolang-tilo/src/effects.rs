@@ -1079,13 +1079,17 @@ impl Host {
 
     /// Whether the reader `reader` may read a resource: what the workspace's grants give them, as
     /// the runtime was handed them ([`tilolang_runtime::Runtime::set_member_policy`]). A host
-    /// given no policy has none to decide by, and the API decided what the caller reaches.
+    /// given no policy (a window, whose device decides) has no grants to decide by, and the API
+    /// decided what the caller reaches; a record that names its readers still names them.
     pub fn reads_for<'a>(
         &'a self,
         reader: &'a tilolang_runtime::Actor,
     ) -> impl Fn(&ResourceRef) -> bool + 'a {
         let known = self.runtime().knows_members();
-        move |at| !known || self.runtime().may_read(reader, at)
+        move |at| {
+            self.runtime().readers_admit(reader, at)
+                && (!known || self.runtime().may_read(reader, at))
+        }
     }
 
     /// The resource a recorded invocation named by `id` is, for a caller that holds its id.
