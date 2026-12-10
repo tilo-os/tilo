@@ -174,6 +174,10 @@ fn host(args: &[String]) -> anyhow::Result<i32> {
                 opts.environment = Some(value()?);
                 i = i.saturating_add(2);
             }
+            ush::command_marks::KEY_ARG => {
+                opts.marks_key = ush::command_marks::take_key();
+                i = i.saturating_add(1);
+            }
             "--host-root" => {
                 opts.host_root = PathBuf::from(value()?);
                 i = i.saturating_add(2);

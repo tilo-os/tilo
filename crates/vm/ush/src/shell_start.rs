@@ -9,16 +9,14 @@ use std::path::Path;
 /// `--rcfile` would otherwise skip: `/etc/profile` (and with it the system's
 /// completion setup in `/etc/profile.d`), then the first of the person's
 /// `~/.bash_profile`, `~/.bash_login` and `~/.profile`; a home with none of
-/// them still gets its `~/.bashrc`. The marks come last when `marks`, so
-/// nothing the person's files set replaces them.
+/// them still gets its `~/.bashrc`. With `marks`, the session's key is read
+/// first, so no program the person's files start is handed it, and the marks
+/// come last, so nothing those files set replaces them.
 #[must_use]
 pub fn bash_rc(marks: bool) -> String {
-    let mut rc = String::from("# ush: the session's interactive login shell\n");
-    rc.push_str(LOGIN);
-    if marks {
-        rc.push_str(crate::command_marks::MARKS);
-    }
-    rc
+    use crate::command_marks::{KEY_READ, MARKS};
+    let (key, runs) = if marks { (KEY_READ, MARKS) } else { ("", "") };
+    format!("# ush: the session's interactive login shell\n{key}{LOGIN}{runs}")
 }
 
 const LOGIN: &str = r"[ -f /etc/profile ] && . /etc/profile
@@ -64,12 +62,13 @@ mod tests {
             assert_eq!(interactive_args(Path::new("/usr/bin/bash"), None), ["-l"]);
         }
 
-        phase the_marks_come_after_the_persons_files;
+        phase the_key_is_read_before_and_the_marks_come_after_the_persons_files;
         {
             let rc = bash_rc(true);
             let profile = rc.find(". /etc/profile").unwrap();
-            let marks = rc.find("__ush_marks_key").unwrap();
-            assert!(profile < marks, "{rc}");
+            let key = rc.find("read -r __ush_marks_key").unwrap();
+            let marks = rc.find("PROMPT_COMMAND").unwrap();
+            assert!(key < profile && profile < marks, "{rc}");
             assert!(!bash_rc(false).contains("__ush_marks_key"));
         }
     }

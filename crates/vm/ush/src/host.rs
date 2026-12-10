@@ -335,14 +335,14 @@ pub fn host_command(
     program: &[String],
     rc: Option<&Path>,
     commands: Option<&str>,
-) -> std::process::Command {
+) -> std::io::Result<std::process::Command> {
     use std::os::unix::process::CommandExt;
     let mut cmd = std::process::Command::new(&account.shell);
     cmd.env_remove(crate::command_marks::KEY_ENV);
     if program.is_empty() {
         cmd.args(crate::shell_start::interactive_args(&account.shell, rc));
         if let Some(key) = commands {
-            cmd.env(crate::command_marks::KEY_ENV, key);
+            crate::command_marks::hand_key(&mut cmd, key)?;
         }
     } else {
         let name = account
@@ -364,7 +364,7 @@ pub fn host_command(
     cmd.env("USER", &account.user);
     cmd.env("LOGNAME", &account.user);
     cmd.env("TERM", term);
-    cmd
+    Ok(cmd)
 }
 
 fn existing_dir(home: &Path) -> PathBuf {
@@ -477,14 +477,15 @@ mod tests {
                 home: dir.path().to_path_buf(),
                 shell: PathBuf::from("/usr/bin/fish"),
             };
-            let cmd = host_command(&account, "xterm-256color", &[], None, None);
+            let cmd = host_command(&account, "xterm-256color", &[], None, None).unwrap();
             assert_eq!(cmd.get_program(), "/usr/bin/fish");
             assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-l"]);
             assert_eq!(cmd.get_current_dir(), Some(dir.path()));
             let home = (std::ffi::OsStr::new("HOME"), Some(dir.path().as_os_str()));
             assert!(cmd.get_envs().any(|pair| pair == home));
 
-            let run = host_command(&account, "xterm", &["htop".into(), "-d".into()], None, None);
+            let run =
+                host_command(&account, "xterm", &["htop".into(), "-d".into()], None, None).unwrap();
             let args: Vec<_> = run.get_args().collect();
             assert_eq!(args, ["-c", "exec 'htop' '-d'"]);
         }

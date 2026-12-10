@@ -2,9 +2,11 @@
 //! command line, working directory and exit status, written into the pty stream as marks
 //! only Terminal can read.
 //!
-//! Terminal names a key per session (`"commands"` in `open-session`). A `bash` shell gets it
-//! through [`KEY_ENV`] in its rc file ([`crate::shell_start::bash_rc`]), where a `DEBUG`
-//! trap and a `PROMPT_COMMAND` write
+//! Terminal names a key per session (`"commands"` in `open-session`). The program that marks
+//! the session's runs is handed it on a socket at [`KEY_FD`] ([`hand_key`]), never in an
+//! environment `/proc` shows to every program of the account. A `bash` shell's rc file
+//! ([`crate::shell_start::bash_rc`]) reads it there, and a `DEBUG` trap and a
+//! `PROMPT_COMMAND` write
 //!
 //! ```text
 //! ESC ] 133 ; A ; k=<key> BEL                                       the prompt is shown
@@ -12,13 +14,53 @@
 //! ESC ] 133 ; D ; <status> ; k=<key> ; t=<n> BEL                    it ended with <status>
 //! ```
 //!
-//! The rc file takes the key into a shell variable and out of the environment before
-//! anything runs, so no program the session runs can write a mark Terminal believes. `t`
+//! The rc file reads the key into a shell variable it does not export and closes the descriptor
+//! before anything runs, so no program the session runs can write a mark Terminal believes. `t`
 //! is the command's number in the shell's history, so an empty line writes none.
 
+use std::io::Write as _;
+use std::os::fd::{AsRawFd as _, FromRawFd as _, RawFd};
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 
+/// The descriptor a session's key arrives on, and the flag that tells ush's own programs so.
+pub const KEY_FD: RawFd = 9;
+pub const KEY_ARG: &str = "--marks";
+/// The variable a parent may still put a key in. Ush reads nothing from it and starts no
+/// program with it.
 pub const KEY_ENV: &str = "TILO_USH_MARKS";
+
+/// Hand `key` to the program `cmd` starts at [`KEY_FD`], on a socket only it holds an end of:
+/// no environment holds the key, and `/proc` does not reopen a socket.
+///
+/// # Errors
+///
+/// No socket could be made.
+pub fn hand_key(cmd: &mut std::process::Command, key: &str) -> std::io::Result<()> {
+    let (read, mut write) = std::os::unix::net::UnixStream::pair()?;
+    write.write_all(key.as_bytes())?;
+    // SAFETY: between fork and exec the child only calls `dup2` and `fcntl`, which are
+    // async-signal-safe; `read` lives in the closure, so its descriptor is open until then.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::dup2(read.as_raw_fd(), KEY_FD) < 0 || libc::fcntl(KEY_FD, libc::F_SETFD, 0) < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+/// The key [`hand_key`] gave this process, read once; its descriptor is closed after.
+#[must_use]
+pub fn take_key() -> Option<String> {
+    tilo_process::descriptor::open(KEY_FD)?;
+    // SAFETY: [`KEY_ARG`] says [`KEY_FD`] is the key's socket, which this process alone holds.
+    let key = std::io::read_to_string(unsafe { std::fs::File::from_raw_fd(KEY_FD) }).ok()?;
+    valid_key(&key).then_some(key)
+}
 
 /// Whether `key` may mark a session's runs: 16 to 64 ASCII letters and
 /// digits, so it is safe inside a mark and a shell word.
@@ -32,9 +74,12 @@ pub fn is_bash(shell: &Path) -> bool {
     shell.file_name().is_some_and(|name| name == "bash")
 }
 
-pub(crate) const MARKS: &str = r#"__ush_marks_key=$TILO_USH_MARKS
-unset TILO_USH_MARKS
-__ush_marks_armed=0
+/// The rc file's first lines: the key, read from [`KEY_FD`] into a variable no program is
+/// given, then the descriptor closed, before the person's files run.
+pub(crate) const KEY_READ: &str =
+    "unset __ush_marks_key\nIFS= read -r __ush_marks_key <&9\nexec 9<&-\n";
+
+pub(crate) const MARKS: &str = r#"__ush_marks_armed=0
 __ush_marks_ran=0
 __ush_marks_seen=
 __ush_marks_b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
@@ -119,11 +164,13 @@ mod tests {
             let home = tempfile::tempdir().unwrap();
             let rc = home.path().join("runs.bash");
             std::fs::write(&rc, crate::shell_start::bash_rc(true)).unwrap();
+            std::fs::write(home.path().join(".bashrc"), "env > ~/bashrc-saw\n").unwrap();
             let key = "k3y0fth1ss3ss10n";
-            let output = std::process::Command::new(bash)
+            let mut bash = std::process::Command::new(bash);
+            hand_key(&mut bash, key).unwrap();
+            let output = bash
                 .args(["--rcfile", rc.to_str().unwrap(), "-i"])
                 .env("HOME", home.path())
-                .env(KEY_ENV, key)
                 .env("HISTFILE", home.path().join("history"))
                 .current_dir(home.path())
                 .stdin(std::process::Stdio::piped())
@@ -133,7 +180,7 @@ mod tests {
                 .and_then(|mut child| {
                     use std::io::Write as _;
                     child.stdin.take().unwrap().write_all(
-                        b"echo hello | tr h j\nfalse\nenv | grep -c TILO_USH_MARKS\nexit\n",
+                        b"echo hello | tr h j\nfalse\nenv | grep -c k3y0fth1ss3ss10n; cat <&9\nexit\n",
                     )?;
                     child.wait_with_output()
                 })
@@ -150,7 +197,7 @@ mod tests {
             let commands = [
                 ("echo hello | tr h j", 1, 0),
                 ("false", 2, 1),
-                ("env | grep -c TILO_USH_MARKS", 3, 1),
+                ("env | grep -c k3y0fth1ss3ss10n; cat <&9", 3, 1),
             ];
             for (line, number, status) in commands {
                 let mark = started(line, &number.to_string());
@@ -162,10 +209,12 @@ mod tests {
             assert!(
                 out.contains(&format!(
                     "{}0\n",
-                    started("env | grep -c TILO_USH_MARKS", "3")
+                    started("env | grep -c k3y0fth1ss3ss10n; cat <&9", "3")
                 )),
                 "no program sees the key: {out:?}"
             );
+            let bashrc = std::fs::read_to_string(home.path().join("bashrc-saw")).unwrap();
+            assert!(!bashrc.contains(key), "a program .bashrc starts: {bashrc}");
             assert!(out.contains(&format!("\x1b]133;A;k={key}\x07")), "{out:?}");
         }
     }

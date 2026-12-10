@@ -348,6 +348,17 @@ fn a_new_session_runs_ushs_own_shell_and_marks_its_commands() {
     let prompt = format!("\x1b]133;A;k={key};in=1\x07");
     let seen = read_until(fd, &prompt, tilo_test_env::hang_bound());
     assert!(seen.contains(&prompt), "no prompt mark:\n{seen:?}");
+    let guests = session_environments();
+    assert!(
+        !guests.is_empty(),
+        "no session's runtime among this process's children"
+    );
+    for environ in guests {
+        assert!(
+            !environ.contains(key),
+            "/proc/<ush run>/environ: {environ:?}"
+        );
+    }
 
     let line = format!("cd {} && ls | wc -l\r", granted.display());
     let written = unsafe { libc::write(fd, line.as_ptr().cast::<libc::c_void>(), line.len()) };
@@ -361,6 +372,24 @@ fn a_new_session_runs_ushs_own_shell_and_marks_its_commands() {
     assert!(seen.contains("133;C;"), "and as it starts:\n{seen:?}");
     let printed = seen.rsplit('\x07').nth(1).unwrap_or_default();
     assert!(printed.contains('3'), "three files in the grant:\n{seen:?}");
+}
+
+/// What `/proc` shows of the environment of each session runtime the supervisor serving in this
+/// process started.
+fn session_environments() -> Vec<String> {
+    let own = std::process::id();
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| parent_of(*pid) == Some(own))
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|line| line.split(|b| *b == 0).any(|arg| arg == b"--terminal-fd"))
+        })
+        .filter_map(|pid| std::fs::read(format!("/proc/{pid}/environ")).ok())
+        .map(|environ| String::from_utf8_lossy(&environ).into_owned())
+        .collect()
 }
 
 fn guests_started(store: &Store) -> usize {
@@ -1481,17 +1510,16 @@ fn peer_pid(stream: &UnixStream) -> u32 {
     u32::try_from(credentials.pid).unwrap()
 }
 
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(") ")?;
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
 fn descends_from(pid: u32, ancestor: u32) -> bool {
     let mut current = pid;
     for _ in 0..128 {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{current}/stat")) else {
-            return false;
-        };
-        let Some(parent) = stat
-            .rsplit_once(") ")
-            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-            .and_then(|parent| parent.parse::<u32>().ok())
-        else {
+        let Some(parent) = parent_of(current) else {
             return false;
         };
         if parent == ancestor {

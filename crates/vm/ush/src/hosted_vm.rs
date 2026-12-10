@@ -134,7 +134,7 @@ pub type HeldTerminal = std::sync::Arc<std::sync::Mutex<Option<OwnedFd>>>;
 
 pub struct HostedPrograms {
     target: HostedTarget,
-    /// The session's Terminal marks key ([`crate::command_marks::KEY_ENV`]): the
+    /// The session's Terminal marks key ([`crate::command_marks::KEY_FD`]): the
     /// held marks carry it, so no program can forge a prompt.
     marks_key: Option<String>,
     workspace: String,

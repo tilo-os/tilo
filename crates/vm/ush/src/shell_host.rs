@@ -7,8 +7,8 @@
 //! that is not tier 1 runs in the guest, so nothing a person relies on breaks.
 //!
 //! `tilo-ush sh` (the guest's `ush-sh`) is this shell: `-c SCRIPT`, a script file, or
-//! interactive on its terminal, marking each run for Terminal when the session's key is in
-//! [`crate::command_marks::KEY_ENV`].
+//! interactive on its terminal, marking each run for Terminal when it was started with
+//! [`crate::command_marks::KEY_ARG`] and the session's key on its descriptor.
 
 use std::io::{self, IsTerminal as _, Read, Write};
 use std::os::fd::{AsFd as _, OwnedFd};
@@ -619,6 +619,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut script = None;
     let mut operands = Vec::new();
     let mut interactive = false;
+    let mut runs_key = None;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -627,6 +628,7 @@ pub fn main(args: &[String]) -> i32 {
                 operands.extend(iter.by_ref().cloned());
             }
             "-i" => interactive = true,
+            crate::command_marks::KEY_ARG => runs_key = crate::command_marks::take_key(),
             "-l" | "--login" | "-s" => {}
             "--" => operands.extend(iter.by_ref().cloned()),
             flag if flag.starts_with('-') && operands.is_empty() => {
@@ -655,9 +657,7 @@ pub fn main(args: &[String]) -> i32 {
         stderr: Output::host(Std::Err, std::io::stderr()),
     };
     let mut shell = Shell::new(Arc::clone(&host), std::env::vars(), cwd, io);
-    let runs_key = shell
-        .take_var(crate::command_marks::KEY_ENV)
-        .filter(|k| crate::command_marks::valid_key(k));
+    let _ = shell.take_var(crate::command_marks::KEY_ENV);
     let _ = shell.take_var("TILO_USH_BROKER");
     shell.set_var("SHELL", &guest_shell_path().to_string_lossy());
     if let Some(script) = script {

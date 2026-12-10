@@ -61,9 +61,7 @@ impl Default for SessionOptions {
             term: std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
             host_root: PathBuf::from("/"),
             verbose: false,
-            marks_key: std::env::var(crate::command_marks::KEY_ENV)
-                .ok()
-                .filter(|key| crate::command_marks::valid_key(key)),
+            marks_key: None,
             editor: None,
             terminal: None,
             mcp_server: None,
@@ -1333,7 +1331,7 @@ fn serve_host(
     let Ok(endpoint) = shell_endpoint(writer, store, app, &id)? else {
         return Ok(Served::Refused);
     };
-    let mut shell = crate::host::host_command(&account, term, command, rc.as_deref(), commands);
+    let mut shell = crate::host::host_command(&account, term, command, rc.as_deref(), commands)?;
     // The shell's own programs ask the daemon itself who its account is, where their workspace
     // calls reach the shell's endpoint as Terminal. Only a Host request `decide_host` admitted
     // reaches here: Terminal's, by the person, on the device they own, with their allow.
@@ -1598,7 +1596,10 @@ fn spawn_attached(
     // Held until the spawn: the editor endpoint, moved off the descriptor
     // the terminal takes in the child.
     let moved_editor = match launch.editor {
-        Some(editor) if editor.as_fd().as_raw_fd() == crate::setup::TERMINAL_FD => {
+        Some(editor)
+            if [crate::setup::TERMINAL_FD, crate::command_marks::KEY_FD]
+                .contains(&editor.as_fd().as_raw_fd()) =>
+        {
             Some(editor.as_fd().try_clone_to_owned()?)
         }
         _ => None,
@@ -1646,6 +1647,10 @@ fn spawn_attached(
     } else {
         None
     };
+    if let Some(key) = launch.commands {
+        cmd.arg(crate::command_marks::KEY_ARG);
+        crate::command_marks::hand_key(&mut cmd, key)?;
+    }
     if !launch.command.is_empty() {
         cmd.arg("--").args(launch.command);
     }
@@ -1667,6 +1672,7 @@ fn spawn_attached(
         launch.store.workspace_id().as_str(),
     );
     cmd.env("TERM", launch.term);
+    cmd.env_remove(crate::command_marks::KEY_ENV);
     match launch.daemon {
         Some(daemon) => cmd.env(tilo_machine::DAEMON_NATIVE_VAR, daemon),
         None => cmd.env_remove(tilo_machine::DAEMON_NATIVE_VAR),
@@ -1674,10 +1680,6 @@ fn spawn_attached(
     // An environment's guest is the app's, never the person's own shell: its own-computer calls
     // stay its app's even where the supervisor inherited the person's daemon itself.
     cmd.env_remove(tilo_machine::DAEMON_OWN_VAR);
-    match launch.commands {
-        Some(key) => cmd.env(crate::command_marks::KEY_ENV, key),
-        None => cmd.env_remove(crate::command_marks::KEY_ENV),
-    };
     let (read, write) = diagnostics_pipe()?;
     let child = spawn_on_pty_with(cmd, slave, Some(write))?;
     drop(setup_line);
@@ -1707,7 +1709,6 @@ fn spawn_on_pty_with(
     slave: &std::fs::File,
     diagnostics: Option<OwnedFd>,
 ) -> std::io::Result<std::process::Child> {
-    use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
@@ -1719,7 +1720,6 @@ fn spawn_on_pty_with(
         None => cmd.stderr(Stdio::from(slave.try_clone()?)),
     };
 
-    let slave_fd = slave.as_raw_fd();
     // SAFETY: `pre_exec` runs between fork and exec in the child. Every call
     // here is async-signal-safe and none allocates. `setsid` is what makes the
     // child a session leader so `TIOCSCTTY` can hand it the pty; without a
@@ -1729,7 +1729,9 @@ fn spawn_on_pty_with(
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::ioctl(slave_fd, libc::TIOCSCTTY, 0) < 0 {
+            // Standard input, not the slave's own number: a descriptor handed at a fixed
+            // number ([`crate::command_marks::hand_key`]) may already have replaced that.
+            if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
             if terminal_too {
@@ -1878,7 +1880,7 @@ mod tests {
     }
 
     #[test]
-    fn a_marked_host_shell_is_a_login_shell_and_tab_completes() {
+    fn a_marked_host_shell_is_a_login_shell_that_tab_completes_and_shows_no_program_its_key() {
         use std::io::{Read as _, Write as _};
         let bash = std::env::var_os("PATH")
             .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
@@ -1890,9 +1892,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(
             home.path().join(".bash_profile"),
-            "export FROM_PROFILE=login\n",
+            "export FROM_PROFILE=login\n. ~/.bashrc\n",
         )
         .unwrap();
+        std::fs::write(home.path().join(".bashrc"), "env > ~/bashrc-saw\n").unwrap();
         std::fs::create_dir(home.path().join("fixture-unique-directory")).unwrap();
         let session = tempfile::tempdir().unwrap();
         let rc = session.path().join("shell.bash");
@@ -1902,13 +1905,10 @@ mod tests {
             home: home.path().to_path_buf(),
             shell: bash,
         };
-        let mut cmd = crate::host::host_command(
-            &account,
-            "xterm-256color",
-            &[],
-            Some(&rc),
-            Some("k3y0fth1ss3ss10n"),
-        );
+        let key = "k3y0fth1ss3ss10n";
+        let mut cmd =
+            crate::host::host_command(&account, "xterm-256color", &[], Some(&rc), Some(key))
+                .unwrap();
         cmd.env("HISTFILE", home.path().join("history"));
         cmd.env("INPUTRC", "/dev/null");
         let (mut master, slave) = open_pty(80, 24).unwrap();
@@ -1937,6 +1937,20 @@ mod tests {
                 .contains(expected)
                 .then_some(())
         });
+        let prompt = format!("\x1b]133;A;k={key}\x07");
+        assert!(
+            String::from_utf8_lossy(&output).contains(&prompt),
+            "{output:?}"
+        );
+        // After the rc file read the key, what other programs of the account can see.
+        let bashrc = std::fs::read_to_string(home.path().join("bashrc-saw")).unwrap();
+        let environ = std::fs::read(format!("/proc/{}/environ", child.id())).unwrap();
+        let environ = String::from_utf8_lossy(&environ);
+        assert_eq!(
+            (bashrc.contains(key), environ.contains(key)),
+            (false, false),
+            "a program .bashrc starts: {bashrc}\n/proc/<bash>/environ: {environ:?}"
+        );
         master.write_all(b"exit\n").unwrap();
         child.wait().unwrap();
     }
