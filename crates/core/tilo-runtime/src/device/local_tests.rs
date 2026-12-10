@@ -2743,3 +2743,160 @@ fn a_programs_action_frames_are_refused_the_seats_account() {
         "the seat's account is never asked"
     );
 }
+
+const ANSWERS_TEST: &str =
+    "device::local::tests::a_program_of_the_persons_writes_none_of_their_device_answers";
+
+/// The call the session makes when the person allows `app` the camera on the card, always: the
+/// record's own typed action, as its resource publishes it, on this device.
+pub(crate) fn allowing_the_camera(
+    cert: &tilo_user_identity::DeviceCert,
+    app: &str,
+) -> tilo_actions::remote::InvokeRequest {
+    use tilo_workspace_service::workspaces::person_workspace::device_answers::DeviceAnswers;
+    answers_call(&DeviceAnswers::answering(
+        &tilo_capabilities::device_answers::DeviceAnswer {
+            device: hex::encode(cert.device_public_key),
+            app: app.to_owned(),
+            cap: tilo_capabilities::DeviceCap::Camera,
+            answer: tilo_action_policy::Answer::Allow,
+            lifetime: tilo_action_types::Lifetime::UntilRevoked,
+        },
+    ))
+}
+
+/// `typed` as a call at the person's record of their device answers.
+fn answers_call(
+    typed: &tilo_resource::Invoke<
+        tilo_workspace_service::workspaces::person_workspace::device_answers::DeviceAnswers,
+    >,
+) -> tilo_actions::remote::InvokeRequest {
+    use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
+    use tilo_workspace_service::workspaces::person_workspace::device_answers::DEVICE_ANSWERS;
+    InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: DEVICE_ANSWERS.0.to_owned(),
+            address: typed.address(),
+        },
+        typed.arguments.clone(),
+    )
+}
+
+/// What `caller` is told of `request` by `provider`, in words a failed assertion shows.
+pub(crate) fn told_of(
+    provider: &dyn tilo_actions::remote::ActionProvider,
+    caller: &Caller,
+    request: tilo_actions::remote::InvokeRequest,
+) -> String {
+    use tilo_actions::remote::ReceiptStatus;
+    match provider
+        .invoke(caller, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+    {
+        Some(Ok(receipt)) => match receipt.status {
+            ReceiptStatus::Rejected { error } => format!("rejected: {error:?}"),
+            other => format!("accepted: {other:?}"),
+        },
+        Some(Err(error)) => format!("refused: {error:?}"),
+        None => "no answer".to_owned(),
+    }
+}
+
+/// What the daemon decides of `app` and the camera once `told` settled, while it is not `from`:
+/// a change to the person's record shows as soon as their record keeps it, and is waited for no
+/// longer than one takes.
+pub(crate) fn camera_decided(
+    daemon: &Daemon,
+    app: &str,
+    (told, from): (&str, tilo_action_policy::Answer),
+) -> tilo_action_policy::Answer {
+    let grants = daemon.apps().device_grants();
+    let decide = || grants.decide(app, None, tilo_capabilities::DeviceCap::Camera);
+    let deadline = tilo_test_env::hang_deadline();
+    let mut decided = decide();
+    while decided == from && told.starts_with("accepted") && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        decided = decide();
+    }
+    decided
+}
+
+/// Only the person's press on the system card answers for a device of theirs. A program of
+/// theirs that dialled the daemon's socket, sending what their session sends when they press,
+/// is told what it is told of an action there is none of, keeps no answer in their record, and
+/// the next time the app asks for the camera, they are asked.
+#[test]
+fn a_program_of_the_persons_writes_none_of_their_device_answers() {
+    use tilo_action_policy::Answer;
+    let Some(root) = isolated_root(ANSWERS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let socket = native_endpoint(&daemon, &root);
+    let cert = daemon.serving().device_cert();
+    let workspace = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+    let program = line_client(&socket, OWN);
+    let caller = Caller::local_system().in_workspace(&workspace);
+
+    let told = told_of(
+        &*program,
+        &caller,
+        allowing_the_camera(&cert, "org.example.Recorder"),
+    );
+    assert_eq!(
+        camera_decided(&daemon, "org.example.Recorder", (&told, Answer::Ask)),
+        Answer::Ask,
+        "a program kept the person's camera answer with no press of theirs (it was told {told})"
+    );
+    let mut missing = allowing_the_camera(&cert, "org.example.Recorder");
+    missing.target.address.resource = "tilo.no-such-record".to_owned();
+    assert_eq!(
+        told,
+        told_of(&*program, &caller, missing),
+        "the program is told what it is told of an action there is none of"
+    );
+}
+
+const SHELL_ANSWERS_TEST: &str =
+    "device::local::tests::the_persons_shell_keeps_and_takes_back_their_device_answers";
+
+/// What the person answers on the card reaches their record over the link the daemon made for
+/// their shell, as their session carries it: the camera is decided Allow from then on, and their
+/// Take back in the privacy list, carried the same way, makes the app ask again.
+#[test]
+fn the_persons_shell_keeps_and_takes_back_their_device_answers() {
+    use tilo_action_policy::Answer;
+    use tilo_workspace_service::workspaces::person_workspace::device_answers::DeviceAnswers;
+    let Some(root) = isolated_root(SHELL_ANSWERS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let cert = daemon.serving().device_cert();
+    let workspace = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+    let (shell, in_shell) = daemon.own_shell_in(&workspace).unwrap();
+
+    let told = told_of(
+        &*shell,
+        &in_shell,
+        allowing_the_camera(&cert, "org.example.Recorder"),
+    );
+    assert_eq!(
+        camera_decided(&daemon, "org.example.Recorder", (&told, Answer::Ask)),
+        Answer::Allow,
+        "the person's yes on the card was not kept (their shell was told {told})"
+    );
+
+    let taking_back = answers_call(&DeviceAnswers::taking_back(
+        &hex::encode(cert.device_public_key),
+        "org.example.Recorder",
+        tilo_capabilities::DeviceCap::Camera,
+    ));
+    let told = told_of(&*shell, &in_shell, taking_back);
+    assert_eq!(
+        camera_decided(&daemon, "org.example.Recorder", (&told, Answer::Allow)),
+        Answer::Ask,
+        "the person's Take back was not kept (their shell was told {told})"
+    );
+}

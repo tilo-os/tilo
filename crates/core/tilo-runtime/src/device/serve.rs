@@ -1332,6 +1332,46 @@ mod tests {
         runtime.block_on(socket.presence.close());
     }
 
+    const AGENT_ANSWERS_TEST: &str = "device::serve::tests::an_agent_on_the_device_socket_writes_none_of_the_persons_device_answers";
+
+    /// Only the person's press on the system card answers for a device of theirs. An agent on the
+    /// device's socket that sends, as its connection's first frame, what the person's session
+    /// sends when they press keeps no answer in their record, and the next time the app asks for
+    /// the camera, they are asked.
+    #[test]
+    fn an_agent_on_the_device_socket_writes_none_of_the_persons_device_answers() {
+        use crate::device::local::tests::{allowing_the_camera, camera_decided, told_of};
+        use tilo_action_policy::Answer;
+        let Some(root) = super::super::services::tests::isolated_root(AGENT_ANSWERS_TEST) else {
+            return;
+        };
+        let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+        let runtime = bridge_runtime().unwrap();
+        let socket = runtime.block_on(async {
+            let socket = Socket::new(&daemon).unwrap();
+            daemon.agents().serve(taking(Arc::clone(&socket)));
+            socket
+        });
+        let cert = daemon.serving().device_cert();
+        let workspace = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+
+        let agent = tilo_action_line::LineClient::of_stream(daemon.agents().connect()).unwrap();
+        let told = told_of(
+            &agent,
+            &tilo_actions::remote::Caller::local_system().in_workspace(&workspace),
+            allowing_the_camera(&cert, "org.example.Recorder"),
+        );
+        assert_eq!(
+            camera_decided(&daemon, "org.example.Recorder", (&told, Answer::Ask)),
+            Answer::Ask,
+            "an agent kept the person's camera answer with no press of theirs (it was told {told})"
+        );
+
+        drop(agent);
+        daemon.agents().withdraw();
+        runtime.block_on(socket.presence.close());
+    }
+
     /// A stop ends by itself inside the user service's timeout: every wait it makes, added
     /// up, is shorter than what the unit gives it before the process is killed, so a holder
     /// stopped while a bulk write is under way exits rather than being killed.

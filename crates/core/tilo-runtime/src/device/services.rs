@@ -73,6 +73,9 @@ use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::service::ServiceConfig;
 use tilo_workspace_service::workspaces::Refusal;
 use tilo_workspace_service::workspaces::person_workspace;
+use tilo_workspace_service::workspaces::person_workspace::device_answers::{
+    DEVICE_ANSWERS, DeviceAnswers,
+};
 use tilo_workspace_service::workspaces::person_workspace::devices::{self, Devices};
 use uuid::Uuid;
 
@@ -590,9 +593,6 @@ fn device_answers(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     devices: &tilo_workspace_service::workspaces::FollowedRecord,
 ) -> tilo_capabilities::device_answers::AnswersRecord {
-    use tilo_workspace_service::workspaces::person_workspace::device_answers::{
-        DEVICE_ANSWERS, DeviceAnswers,
-    };
     let cert = workspaces.device_cert().clone();
     let (moved, changes) = tokio::sync::watch::channel(0_u64);
     let answers = {
@@ -9395,6 +9395,18 @@ impl ActionProvider for RuntimeActionProvider {
         }
         if self.seat_kept_from(caller) && is_seat_provider(&request.target.provider) {
             return Pending::ready(Err(seat_refused()));
+        }
+        // The person's device answers are what they pressed on the system card, which their
+        // session carries on the link the daemon made for its shell: to any other caller (a
+        // program of theirs, an agent) the record's actions are none.
+        if request.target.provider == DEVICE_ANSWERS.0
+            && request.target.address.resource == <DeviceAnswers as tilo_resource::Resource>::KIND
+            && !self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.own_shell)
+        {
+            return Pending::ready(Err(ActionCallError::UnknownAction));
         }
         // The device's one search, answered from its index as the caller may read it, whoever
         // asks: the person's palette, a program of theirs and an agent alike.
