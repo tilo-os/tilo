@@ -434,8 +434,8 @@ async fn a_deletion_a_device_of_the_owner_signed_is_the_owners_call() {
     server.shutdown().await;
 }
 
-/// A caller who may not delete hears what one asking about a workspace this device does not have
-/// hears: denied equals missing.
+/// A caller who may not delete is answered as one asking about a workspace this device does not
+/// have is: denied equals missing.
 #[tokio::test]
 async fn a_call_that_is_not_its_owners_hears_what_a_missing_workspace_hears() {
     let dir = tempfile::tempdir().unwrap();
@@ -458,8 +458,8 @@ async fn a_call_that_is_not_its_owners_hears_what_a_missing_workspace_hears() {
     server.shutdown().await;
 }
 
-/// A workspace changed hands deletes for the person its governance names now, and for nobody
-/// else, on the function every path ends at.
+/// A workspace that changed hands deletes for the person its governance names now, and for
+/// nobody else, on the function every path ends at.
 #[tokio::test]
 async fn a_workspace_changed_hands_deletes_for_its_new_owner_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -544,8 +544,8 @@ impl WorkspaceMachines for Gated {
 }
 
 /// A workspace that changes hands while its machine is being deleted is no more its former
-/// owner's to delete: the owner is asked again under the lock the deletion finishes in, and hears
-/// that it changed hands.
+/// owner's to delete: the owner is asked once more where the workspace is deleted, and hears that
+/// it changed hands and that its machine is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete() {
     let dir = tempfile::tempdir().unwrap();
@@ -605,11 +605,10 @@ async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete(
         refused,
         Err(
             "The workspace changed hands while it was being deleted. What this host keeps of it \
-             is its new owner's to delete."
+             is its new owner's to delete. No machine of it is left on this host."
                 .to_owned()
         ),
-        "the former owner hears that the workspace changed hands, and nothing about a machine \
-         that this call cannot know was there"
+        "the former owner hears that the workspace changed hands, and that its machine is gone"
     );
     assert!(
         workspaces.summary(&made.workspace).await.is_ok(),
@@ -618,7 +617,154 @@ async fn a_transfer_while_its_machine_is_deleted_stops_the_former_owners_delete(
     assert_eq!(
         machines_deleted.load(std::sync::atomic::Ordering::SeqCst),
         1,
-        "its machine was deleted before the workspace changed hands was known"
+        "its machine was deleted before the change of hands was known"
     );
+    server.shutdown().await;
+
+    // The refusal left nothing behind: the host opening again finds the workspace, its new
+    // owner's.
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    assert_eq!(
+        workspaces
+            .owner_of(&made.workspace, false)
+            .await
+            .expect("the host opening again finds the workspace a refusal left"),
+        Some(heir.verifying_key().to_bytes()),
+        "and it is its new owner's"
+    );
+    server.shutdown().await;
+}
+
+/// A device of `workspace`'s owner dialled to its link as a member's device is, and the pairing
+/// between them, which ends with the test: the owner's changes go out over the link.
+async fn linked(
+    workspaces: &Workspaces,
+    workspace_id: WorkspaceId,
+    key: SigningKey,
+) -> (
+    tokio::task::JoinHandle<Result<(), String>>,
+    tilo_peer_state::direct::DirectSync,
+) {
+    let host = workspaces
+        .direct()
+        .link(workspace_id)
+        .expect("the host serves the workspace over a direct link");
+    let device = tilo_peer_state::direct::DirectSync::new(
+        host.read(Clone::clone)
+            .as_member_of(key.verifying_key().to_bytes()),
+        key,
+    );
+    let mut caught_up = device.caught_up();
+    let linked = device.clone();
+    let pairing =
+        tokio::spawn(
+            async move { tilo_peer_state::direct::DirectSync::pair(&linked, &host).await },
+        );
+    tilo_test_env::within("the device catches up with the host", async {
+        caught_up.wait_for(|caught_up| *caught_up).await
+    })
+    .await
+    .expect("the device catches up with the host");
+    (pairing, device)
+}
+
+/// A change of hands that lands over the workspace's own link while its machine is being deleted
+/// is no more its former owner's to delete: the owner is asked where the workspace is deleted,
+/// under the lock that link takes its changes under.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_of_hands_synced_over_its_link_stops_the_former_owners_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let made = workspaces.create("Handed on").await.unwrap();
+    let owner = workspaces.device_person();
+    let (owner_key, owner_device) = crate::workspaces::fixtures::device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    workspaces
+        .enter(&made.workspace, (&owner_device, &owner_key))
+        .await
+        .expect("a device of the owner's enters the workspace");
+
+    let (reached, mut reaching) = tokio::sync::mpsc::unbounded_channel();
+    let (go, letting) = std::sync::mpsc::channel();
+    let machines_deleted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    workspaces.machines(Arc::new(Gated {
+        reached,
+        go: Mutex::new(letting),
+        deleted: Arc::clone(&machines_deleted),
+    }));
+    let mut deleting = {
+        let workspaces = workspaces.clone();
+        let workspace = made.workspace.clone();
+        tokio::spawn(async move { workspaces.delete(&workspace, owner, None).await })
+    };
+    // A deletion that answers before its machine leaves nothing to wait for: the failure says so
+    // rather than waiting for a machine that will not be asked.
+    tokio::select! {
+        reached = reaching.recv() => reached.expect("the deletion reaches the machine"),
+        ended = &mut deleting => panic!("the deletion ended before its machine: {ended:?}"),
+    }
+
+    // The owner's device hands the workspace to another person over its link, which the host takes
+    // in while its machine is being deleted.
+    let heir = SigningKey::from_bytes(&[2; 32]);
+    let heir_person = heir.verifying_key().to_bytes();
+    let (pairing, device) = linked(workspaces, made.workspace_id, owner_key.clone()).await;
+    device.replica().write(|peer| {
+        peer.governance_mut()
+            .transfer_ownership(heir_person, &owner_key, tilo_clock::wall())
+            .expect("the owner's device hands the workspace on")
+    });
+    device
+        .send(
+            device
+                .replica()
+                .read(tilo_peer_state::StatePeer::workspace_message),
+        )
+        .expect("the change of hands goes out over the link");
+    let host = workspaces
+        .direct()
+        .link(made.workspace_id)
+        .expect("the host serves the workspace");
+    let mut changes = host.changes();
+    tilo_test_env::within("the host takes in the change of hands", async {
+        loop {
+            let owner_now = host
+                .replica()
+                .read(|peer| peer.governance().owner_user_public_key());
+            if owner_now == heir_person {
+                return;
+            }
+            changes.changed().await.expect("the host's copy changes");
+        }
+    })
+    .await;
+    go.send(()).expect("the deletion is let go");
+
+    let refused = deleting.await.expect("the deletion's task ends");
+    assert_eq!(
+        refused,
+        Err(
+            "The workspace changed hands while it was being deleted. What this host keeps of it \
+             is its new owner's to delete. No machine of it is left on this host."
+                .to_owned()
+        ),
+        "the former owner hears that the workspace changed hands, and that its machine is gone"
+    );
+    assert!(
+        workspaces.summary(&made.workspace).await.is_ok(),
+        "a refusal leaves the workspace here"
+    );
+    assert_eq!(
+        machines_deleted.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "its machine was deleted before the change of hands was known"
+    );
+    pairing.abort();
     server.shutdown().await;
 }

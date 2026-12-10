@@ -116,10 +116,9 @@ impl Workspaces {
     /// Delete `workspace`, with everything this host keeps of it: final. `by` is the person the
     /// call is made for, and only the person the workspace's governance names as its owner may
     /// delete it: its owner is asked before its machine is, so a call that may not delete does not
-    /// start one, and again under the lock the deletion finishes in, so one this host hands to
-    /// another person while its machine is deleted is no more its former owner's. A hand-off that
-    /// arrives over a direct link writes the workspace's state without that lock and can still
-    /// land in between.
+    /// start one, and once more under the lock the workspace's own link takes a change of hands
+    /// under, until that link is gone, so one that lands while its machine is deleted is no more
+    /// its former owner's.
     ///
     /// `by_its_owner` is the deletion a device of the workspace's owner signed, where its owner
     /// deleted it: this host keeps it, with the people the workspace had then, and hands it to
@@ -165,15 +164,6 @@ impl Workspaces {
         // asked, which takes the workspace's lock.
         self.delete_machine(workspace).await?;
         let hosted = hosted.lock().await;
-        // It can change hands between the answer above and this lock, which the rest of the
-        // deletion runs under: asked again here, a call its former owner made cannot finish.
-        if owner_holding(&hosted) != by {
-            return Err(crate::i18n::message(
-                None,
-                "workspace-changed-hands",
-                &tilo_history::FluentArgs::new(),
-            ));
-        }
         let workspace_id = hosted.workspace_id();
         if by_its_owner
             .as_ref()
@@ -195,24 +185,45 @@ impl Workspaces {
             Some(deleted) => postcard::to_stdvec(deleted).map_err(|error| error.to_string())?,
             None => Vec::new(),
         };
-        // Recorded first, with the owner's deletion in the marker: a host stopped halfway finishes
-        // when it opens, and still hands the deletion on.
-        // Written off the runtime's threads: a sync of a new file is disk
-        // latency, which every other request on this runtime would wait for.
+        // Its owner is asked under the lock its link takes a change of hands under, and the
+        // marker is written under it: one that lands before is in when the owner is read, and one
+        // that comes later waits until the link is gone, with nothing left to change. The
+        // marker is recorded with the owner's deletion before anything goes: a host stopped
+        // halfway finishes when it opens, and still hands the deletion on. Written off the
+        // runtime's threads: a sync of a new file is disk latency, which every other request on
+        // this runtime would wait for.
         let marker = hosted.path.with_extension(DELETED);
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
-            std::fs::write(&marker, &kept).map_err(|error| error.to_string())?;
-            let file = std::fs::File::open(&marker).map_err(|error| error.to_string())?;
-            file.sync_all().map_err(|error| error.to_string())?;
-            if let Some(dir) = marker.parent() {
-                std::fs::File::open(dir)
-                    .and_then(|dir| dir.sync_all())
-                    .map_err(|error| error.to_string())?;
+        let replica = hosted.peer.clone();
+        let direct = self.inner.direct.clone();
+        let refused = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+            let mut peer = replica.lock();
+            if peer.governance().owner_user_public_key() != by {
+                return Ok(true);
             }
-            Ok(())
+            peer.unlocked(|| -> Result<(), String> {
+                std::fs::write(&marker, &kept).map_err(|error| error.to_string())?;
+                let file = std::fs::File::open(&marker).map_err(|error| error.to_string())?;
+                file.sync_all().map_err(|error| error.to_string())?;
+                if let Some(dir) = marker.parent() {
+                    std::fs::File::open(dir)
+                        .and_then(|dir| dir.sync_all())
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(())
+            })?;
+            direct.delete(workspace_id, by_its_owner);
+            drop(peer);
+            Ok(false)
         })
         .await
         .map_err(|error| error.to_string())??;
+        if refused {
+            return Err(crate::i18n::message(
+                None,
+                "workspace-changed-hands",
+                &tilo_history::FluentArgs::new(),
+            ));
+        }
         self.inner.workspaces.remove(workspace);
         self.inner.hibernated.remove(workspace);
         self.abort_workspace_tasks(workspace);
@@ -220,8 +231,7 @@ impl Workspaces {
         // A workspace gone from here admits nobody at the handshake either.
         self.inner.memberships.forget(workspace);
         self.inner.host.access.people_moved();
-        self.inner.direct.delete(workspace_id, by_its_owner);
-        // Every link to it ends with the workspace's own deletion
+        // Every link to it ended with the workspace's own deletion
         // ([`tilo_peer_state::direct::Serving::delete`]), told why; nobody is
         // let in again.
         self.stop_serving(workspace_id).await;
@@ -234,7 +244,7 @@ impl Workspaces {
             .send((workspace.to_owned(), workspace_id));
         let _ = self.inner.changes.send(workspace.to_owned());
         // Gone from the owner's list too, remembered as gone so a device that was away lets it
-        // go: `by` is its owner, as the check above answered.
+        // go: `by` is its owner, as its deletion answered.
         self.unlist_for(&by, workspace).await;
         Ok(())
     }

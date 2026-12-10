@@ -71,8 +71,9 @@ workspace-server-handing-on = { $server } is still handing what it keeps on to y
 # on, so it is logged and not shown.
 workspace-did-not-open = The workspace did not open: its data on this device can't be read.
 # What a person reads when a workspace they are deleting changed hands while it was being
-# deleted: what this host keeps of it is its new owner's to delete.
-workspace-changed-hands = The workspace changed hands while it was being deleted. What this host keeps of it is its new owner's to delete.
+# deleted: what this host keeps of it is its new owner's to delete, and no machine of it is left
+# on this host.
+workspace-changed-hands = The workspace changed hands while it was being deleted. What this host keeps of it is its new owner's to delete. No machine of it is left on this host.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the

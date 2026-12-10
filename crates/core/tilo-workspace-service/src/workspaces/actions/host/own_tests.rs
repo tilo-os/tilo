@@ -3344,8 +3344,8 @@ async fn only_its_owner_deletes_a_workspace_and_everything_it_kept_goes_with_it(
     );
 }
 
-/// A workspace the site keeps for a person is theirs to delete by the owner its governance names:
-/// the site's own person deletes nothing of another person's.
+/// Only the owner its governance names deletes a workspace the site keeps for a person: the
+/// site's own person deletes nothing of another person's.
 #[tokio::test]
 async fn the_sites_person_deletes_no_workspace_of_another_person() {
     let site = Site::new().await;
@@ -3368,8 +3368,8 @@ async fn the_sites_person_deletes_no_workspace_of_another_person() {
     site.server.shutdown().await;
 }
 
-/// A workspace that sleeps here is no more the site's person's to delete: whose it is is its
-/// governance's, asked of it as it sleeps too.
+/// A workspace that sleeps here is still not the site's person's to delete: its governance names
+/// whose it is, asked of it as it sleeps too.
 #[tokio::test]
 async fn a_sleeping_workspace_is_no_more_the_sites_persons_to_delete() {
     let site = Site::new().await;
@@ -3525,7 +3525,7 @@ async fn the_sites_person_deletes_a_sleeping_workspace_handed_to_them() {
     site.server.shutdown().await;
 }
 
-/// A workspace the site keeps for another person is listed without the site's own person asleep
+/// A workspace the site keeps for another person is listed without the site's own person, asleep
 /// as it is awake: the stub keeps the list a sleeping workspace refuses with, which names them.
 #[tokio::test]
 async fn a_sleeping_workspace_is_listed_as_an_awake_one_is() {

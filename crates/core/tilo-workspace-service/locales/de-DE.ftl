@@ -61,8 +61,9 @@ workspace-server-handing-on = { $server } übergibt noch, was er aufbewahrt, an 
 # Version, mit denen niemand etwas anfangen kann, deshalb wird er protokolliert und nicht gezeigt.
 workspace-did-not-open = Der Arbeitsbereich ließ sich nicht öffnen: seine Daten auf diesem Gerät lassen sich nicht lesen.
 # Was eine Person liest, wenn ein Arbeitsbereich, den sie löscht, während des Löschens an eine
-# andere Person übergeht: was dieser Host davon behält, gehört der Person, die ihn jetzt besitzt.
-workspace-changed-hands = Der Arbeitsbereich ging während des Löschens an eine andere Person über. Was dieser Host davon behält, kann nur noch die Person löschen, die ihn jetzt besitzt.
+# andere Person übergeht: was dieser Host davon behält, kann nur noch die Person löschen, der er
+# jetzt gehört, und auf diesem Host ist keine Maschine von ihm mehr übrig.
+workspace-changed-hands = Der Arbeitsbereich ging während des Löschens an eine andere Person über. Was dieser Host davon behält, kann nur noch die Person löschen, der er jetzt gehört. Auf diesem Host ist keine Maschine von ihm mehr übrig.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the
