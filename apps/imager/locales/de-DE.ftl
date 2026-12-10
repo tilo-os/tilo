@@ -1110,7 +1110,7 @@ imager-bring-needs-installer = Ordner kommen nur auf einem Installer-Laufwerk mi
 imager-bring-no-person = Dieser Computer nennt keinen Benutzerordner, aus dem die Ordner kommen.
 imager-bring-identity = { $folder } kann nicht mitkommen: Er enthält { $store }, wo Tilo die geheimen Schlüssel deiner Identität aufbewahrt, und die kommen nie auf einen anderen Computer. Wähle einen Ordner ohne sie.
 imager-bring-identity-inside = { $folder } kann nicht mitkommen: Er liegt in { $store }, wo Tilo die geheimen Schlüssel deiner Identität aufbewahrt, und die kommen nie auf einen anderen Computer. Wähle einen Ordner außerhalb davon.
-imager-bring-secret = { $folder } kann nicht mitkommen: { $file } bewahrt geheime Schlüssel auf, darunter die deiner Identität, und die kommen nie auf einen anderen Computer. Wähle einen Ordner ohne sie.
+imager-bring-secret = { $file } kann nicht mitkommen: Darin liegen geheime Schlüssel, unter denen auch die deiner Identität sein können, und die kommen nie auf einen anderen Computer. Wähle einen Ordner ohne sie.
 
 ## Where a release runs, and the filesystem it installs
 imager-release-target-arm64 = ARM64
