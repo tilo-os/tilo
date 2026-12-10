@@ -56,6 +56,21 @@ struct Served {
     answers: Arc<dyn ActionProvider + Send + Sync>,
 }
 
+/// Why a call is unavailable while the shell's link to the device's daemon is down, in the words a
+/// person is shown: the daemon is Tilo on this computer to them.
+pub const TILO_NOT_ANSWERING: &str =
+    "Tilo on this computer isn't answering, so this can't be done right now.";
+
+/// A call the device's daemon cannot answer: its link ended, or it does not take a new one.
+fn not_answering() -> ActionCallError {
+    ActionCallError::Unavailable {
+        reason: TILO_NOT_ANSWERING.to_owned(),
+    }
+}
+
+/// Why a call is unavailable while the shell asks the daemon for a new link, as a person is told.
+const TILO_RECONNECTING: &str = "Tilo on this computer is reconnecting. Try again in a moment.";
+
 /// Whether the shell's link reaches its daemon now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellLink {
@@ -466,12 +481,27 @@ impl ShellClient {
         frame: RemoteActionFrame,
     ) -> Pending<Result<RemoteActionMessage, ActionCallError>> {
         match self.link() {
-            Ok(link) => link.client().ask_frame(frame),
-            Err(status) => Pending::ready(Err(ActionCallError::Unavailable {
-                reason: match status {
-                    ShellLink::Unreachable { why } => why,
-                    _ => "reconnecting to this device's daemon".to_owned(),
-                },
+            // An ask the link's end answered is told the daemon is gone, in the person's words,
+            // never the line's own word for its end.
+            Ok(link) => {
+                let asked_on = link.clone();
+                link.client()
+                    .ask_frame(frame)
+                    .map(move |answer| match answer {
+                        Err(ActionCallError::Unavailable { .. })
+                            if asked_on.client().ended() || asked_on.ended().is_some() =>
+                        {
+                            Err(not_answering())
+                        }
+                        answer => answer,
+                    })
+            }
+            Err(ShellLink::Unreachable { why }) => {
+                tracing::warn!(%why, "the device's daemon is not answering this shell's link");
+                Pending::ready(Err(not_answering()))
+            }
+            Err(_) => Pending::ready(Err(ActionCallError::Unavailable {
+                reason: TILO_RECONNECTING.to_owned(),
             })),
         }
     }

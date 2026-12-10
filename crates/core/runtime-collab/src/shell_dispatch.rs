@@ -11,7 +11,7 @@ use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
     InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReadAnswer, ReadsAnswer,
     ReceiptStatus, RemoteActionFrame, RemoteActionMessage, ResourceAddress, ResourceCopy,
-    ResourceReadRequest, ResourceReads, ResourceWake, UpdateMark,
+    ResourceReadRequest, ResourceReads, UpdateMark,
 };
 use tilo_actions::{ActionFailure, InvocationId};
 
@@ -548,7 +548,14 @@ impl ResourceReads for ShellDispatch {
                 .await
                 .unwrap_or_else(|error| RemoteActionMessage::ResourceReading {
                     correlation,
-                    result: Err(error),
+                    // An ask whose answer went with its link was never answered: the reader is
+                    // told the daemon is gone, not that it was slow.
+                    result: Err(match error {
+                        ActionCallError::Unanswered => ActionCallError::Unavailable {
+                            reason: crate::TILO_NOT_ANSWERING.to_owned(),
+                        },
+                        error => error,
+                    }),
                 })
         })
     }
@@ -579,18 +586,6 @@ impl ResourceReads for ShellDispatch {
                 _ => Err(unexpected()),
             }
         })
-    }
-
-    /// A record read over this link answers now: the daemon knows when a record moves, but the
-    /// link carries no word of it, so a reader waiting on a change is answered at its deadline
-    /// rather than never reading the record at all.
-    fn watch<'a>(
-        &'a self,
-        _: &'a Caller,
-        _: &'a ResourceAddress,
-        _: &'a ResourceWake,
-    ) -> ReadsAnswer<'a, ()> {
-        Box::pin(std::future::ready(Ok(())))
     }
 }
 

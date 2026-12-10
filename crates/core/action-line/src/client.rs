@@ -438,6 +438,13 @@ impl LineClient {
         }
     }
 
+    /// Whether the connection ended: set before any ask still waiting is answered with the end,
+    /// so whoever hears such an answer can tell it from one the other end gave.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.0.waiting.lock_recover().ended.is_some()
+    }
+
     /// Ask the other end `frame` as it stands (its workspace, the press and who it names), and
     /// hear what answers it: a request's correlation is this connection's own on the way, and
     /// the caller's again in the answer.

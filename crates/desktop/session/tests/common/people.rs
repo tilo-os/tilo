@@ -1577,16 +1577,8 @@ impl Device {
     /// The workspace this device's daemon names as the person's own: the one it founds, from its
     /// own status.
     pub fn daemon_workspace(&self) -> String {
-        let stream = UnixStream::connect(self.native_socket()).expect("the daemon answers");
-        stream
-            .set_read_timeout(Some(tilo_test_env::hang_left()))
-            .expect("a read bound");
-        writeln!(&stream, "{}", json!({"native": "status"})).expect("the status is asked");
-        let mut line = String::new();
-        BufReader::new(stream)
-            .read_line(&mut line)
-            .expect("the daemon answers");
-        let status: Value = serde_json::from_str(&line).expect("the daemon's status");
+        let status = ask_line(&self.native_socket(), &json!({"native": "status"}))
+            .expect("the daemon answers its status");
         status["workspace"].as_str().unwrap_or_default().to_owned()
     }
 
@@ -3081,19 +3073,7 @@ impl Device {
         after: Option<&str>,
         wait_ms: Option<u32>,
     ) -> Result<Value, tilo_actions::remote::ActionCallError> {
-        let answer = self.frame(RemoteActionMessage::ResourceRead {
-            correlation: 1,
-            on_behalf_of: None,
-            read: tilo_actions::remote::ResourceReadRequest {
-                workspace: workspace.to_owned(),
-                app: app.to_owned(),
-                record: record.to_owned(),
-                joined: false,
-                after: after.map(str::to_owned),
-                wait_ms,
-                answer: tilo_actions::remote::ReadAnswer::Reading,
-            },
-        });
+        let answer = self.frame(read_message(workspace, (app, record), after, wait_ms));
         let RemoteActionMessage::ResourceReading { result, .. } = answer else {
             return Err(tilo_actions::remote::ActionCallError::Unavailable {
                 reason: format!("{} answered a read with {answer:?}", self.label),
@@ -3139,23 +3119,12 @@ impl Device {
     /// was; one held past the caller's wait is not refused, and its window is what shows it ran.
     pub fn open_meanwhile(&self, app: &str) -> std::thread::JoinHandle<Result<(), String>> {
         let request = super::invocation(&self.open_target(app), &json!({}), None, None);
-        let asked =
-            serde_json::to_value(RemoteActionFrame::new(RemoteActionMessage::Invoke(request)))
-                .expect("a frame");
+        let asked = RemoteActionMessage::Invoke(request);
         let control = self.control.clone();
         std::thread::spawn(move || {
-            let stream = UnixStream::connect(&control).expect("the control socket");
-            stream
-                .set_read_timeout(Some(tilo_test_env::hang_left()))
-                .expect("a read timeout");
-            writeln!(&stream, "{asked}").expect("the socket reads");
-            let mut line = String::new();
-            BufReader::new(stream)
-                .read_line(&mut line)
+            let answer = ask_frame(&control, RemoteActionFrame::new(asked))
                 .map_err(|error| format!("the open was not answered: {error}"))?;
-            let answer: RemoteActionFrame = serde_json::from_str(&line)
-                .map_err(|error| format!("the open was answered with {line}: {error}"))?;
-            match answer.message {
+            match answer {
                 RemoteActionMessage::Receipt(receipt) => match receipt.status {
                     // Held past the caller's wait, it is not refused: it runs once it can, and
                     // what it did is what shows.
@@ -3169,6 +3138,28 @@ impl Device {
                 other => Err(format!("the open was answered with {other:?}")),
             }
         })
+    }
+
+    /// The record `record` of `app` in `workspace` read at this device's daemon itself, by a
+    /// program of the person's on its native endpoint, asked as [`Self::read`] asks the session:
+    /// the readings once it moved past `after` or `wait_ms` passed, or why it was not answered.
+    pub fn read_at_daemon(
+        &self,
+        workspace: &str,
+        record: (&str, &str),
+        after: Option<&str>,
+        wait_ms: Option<u32>,
+    ) -> Result<Value, String> {
+        let mut frame = RemoteActionFrame::new(read_message(workspace, record, after, wait_ms));
+        // The daemon serves every workspace it holds: the read names the one it is asked in.
+        frame.workspace = Some(workspace.to_owned());
+        let answer = ask_frame(&self.native_socket(), frame)?;
+        match answer {
+            RemoteActionMessage::ResourceReading { result, .. } => result
+                .map(|read| serde_json::from_str(&read).expect("a reading is JSON"))
+                .map_err(|error| error.to_string()),
+            other => Err(format!("the read was answered with {other:?}")),
+        }
     }
 
     /// The workspace's open of the installed app `app`, in the workspace in front: what the
@@ -3824,4 +3815,54 @@ pub fn new_workspace() -> RemoteActionTarget {
         "desktop:chrome",
         "new-workspace",
     )
+}
+
+/// The message a reader asks the record `record` of `app` in `workspace` with, once it moved past
+/// `after` or `wait_ms` passed.
+pub fn read_message(
+    workspace: &str,
+    (app, record): (&str, &str),
+    after: Option<&str>,
+    wait_ms: Option<u32>,
+) -> RemoteActionMessage {
+    RemoteActionMessage::ResourceRead {
+        correlation: 1,
+        on_behalf_of: None,
+        read: tilo_actions::remote::ResourceReadRequest {
+            workspace: workspace.to_owned(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+            joined: false,
+            after: after.map(str::to_owned),
+            wait_ms,
+            answer: tilo_actions::remote::ReadAnswer::Reading,
+        },
+    }
+}
+
+/// The one answer `frame` is answered on `socket`, within the suite's hang bound: what came back,
+/// or why nothing did.
+fn ask_frame(socket: &Path, frame: RemoteActionFrame) -> Result<RemoteActionMessage, String> {
+    let asked = serde_json::to_value(frame).expect("a frame");
+    let answer = ask_line(socket, &asked)?;
+    serde_json::from_value::<RemoteActionFrame>(answer)
+        .map(|answer| answer.message)
+        .map_err(|error| format!("the answer to {asked} does not read: {error}"))
+}
+
+/// `asked`, one line of JSON, asked on `socket`, within the suite's hang bound: the one line that
+/// answered it, or why nothing did.
+fn ask_line(socket: &Path, asked: &Value) -> Result<Value, String> {
+    let stream =
+        UnixStream::connect(socket).map_err(|error| format!("{}: {error}", socket.display()))?;
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_left()))
+        .expect("a read bound");
+    writeln!(&stream, "{asked}").expect("the socket reads");
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|error| format!("{asked} was not answered: {error}"))?;
+    serde_json::from_str(&line)
+        .map_err(|error| format!("{asked} was answered with {line}: {error}"))
 }

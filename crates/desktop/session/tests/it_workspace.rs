@@ -57,6 +57,8 @@ mod display_settings;
 mod do_action;
 #[path = "german_surfaces.rs"]
 mod german_surfaces;
+#[path = "held_record_reads.rs"]
+mod held_record_reads;
 #[path = "hosted_browser.rs"]
 mod hosted_browser;
 #[path = "idle_notes.rs"]

@@ -17,7 +17,8 @@ pub(crate) struct ServiceRecords {
 }
 
 impl ServiceRecords {
-    /// The device's reader of the workspaces' records, which decides each read as the caller.
+    /// The device's reader of the workspaces' records, which decides each read as the caller. With
+    /// no link to it, a workspace's record is not read at all: the session keeps none of them.
     fn workspace_reads(
         &self,
     ) -> Result<Arc<dyn tilo_actions::remote::ResourceReads>, ActionCallError> {
@@ -26,7 +27,7 @@ impl ServiceRecords {
             .and_then(std::sync::Weak::upgrade)
             .map(|dispatch| dispatch as Arc<dyn tilo_actions::remote::ResourceReads>)
             .ok_or_else(|| ActionCallError::Unavailable {
-                reason: tilo_actions::remote::RESOURCE_READS_UNAVAILABLE.to_owned(),
+                reason: runtime_collab::TILO_NOT_ANSWERING.to_owned(),
             })
     }
 }
@@ -41,6 +42,20 @@ impl tilo_actions::remote::ResourceReads for ServiceRecords {
     where
         Self: 'static,
     {
+        // A workspace's record is read where it is kept, by the device's daemon: it wakes a held
+        // read on the record's next write, which the session's link to it never reports, and every
+        // reading of the record names the one revision the daemon gives it.
+        if published_here(&read.app, &read.record).is_none() {
+            return match self.workspace_reads() {
+                Ok(reads) => reads.answer_read(caller, correlation, read),
+                Err(error) => Box::pin(std::future::ready(
+                    tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                        correlation,
+                        result: Err(error),
+                    },
+                )),
+            };
+        }
         Box::pin(tilo_action_calls::answer_read(
             self,
             caller.clone(),
@@ -66,7 +81,7 @@ impl tilo_actions::remote::ResourceReads for ServiceRecords {
 
     /// The resources the session's services publish themselves (the device's sound, its windows,
     /// its styles, Settings' sections) are read here ([`published_read`]); every other address is
-    /// an app's record, answered by the workspace.
+    /// a workspace's record, read at the device's daemon.
     fn read<'a>(
         &'a self,
         caller: &'a Caller,
@@ -82,20 +97,57 @@ impl tilo_actions::remote::ResourceReads for ServiceRecords {
         })
     }
 
-    /// A workspace's records change through the broker, which wakes its readers; what the session's
-    /// services publish is woken by the pass that moves it ([`SessionServices::watch_reading`]).
-    fn watch<'a>(
+    /// Whether a caller may read a workspace's record is decided where the record is kept, by the
+    /// device's daemon, as [`Self::answer_read`] asks it; what the session publishes is read here.
+    fn may_read<'a>(
         &'a self,
         caller: &'a Caller,
+        address: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        tilo_actions::remote::reads_answer(async move {
+            if published_here(&address.app, &address.record).is_some() {
+                return self.read(caller, address).await.map(|_| ());
+            }
+            self.workspace_reads()?.may_read(caller, address).await
+        })
+    }
+
+    /// Whether a caller may change a workspace's record is the daemon's decision, as its write
+    /// is decided where the record is kept: a caller that may read one may still be refused the
+    /// change. What the session publishes is the session's to allow.
+    fn may_write<'a>(
+        &'a self,
+        caller: &'a Caller,
+        address: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        tilo_actions::remote::reads_answer(async move {
+            if published_here(&address.app, &address.record).is_some() {
+                return self.read(caller, address).await.map(|_| ());
+            }
+            self.workspace_reads()?.may_write(caller, address).await
+        })
+    }
+
+    /// What the session's services publish is woken by the pass that moves it
+    /// ([`SessionServices::watch_reading`]). A workspace's record is never watched here: its held
+    /// reads are the daemon's ([`Self::answer_read`]). Refused, not unavailable: a reader that
+    /// holds a read itself (`tilo_action_calls::held`) takes an unavailable record for one still
+    /// arriving, and would wait for a wake that never comes.
+    fn watch<'a>(
+        &'a self,
+        _: &'a Caller,
         address: &'a tilo_actions::remote::ResourceAddress,
         wake: &'a tilo_actions::remote::ResourceWake,
     ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
         tilo_actions::remote::reads_answer(async move {
-            if published_here(&address.app, &address.record).is_some() {
-                self.session.watch_reading(wake);
-                return Ok(());
+            if published_here(&address.app, &address.record).is_none() {
+                return Err(ActionCallError::Refused {
+                    reason: "a workspace's record is held where it is kept, by the device's daemon"
+                        .to_owned(),
+                });
             }
-            self.workspace_reads()?.watch(caller, address, wake).await
+            self.session.watch_reading(wake);
+            Ok(())
         })
     }
 }
