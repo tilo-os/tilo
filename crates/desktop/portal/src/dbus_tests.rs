@@ -87,11 +87,13 @@ async fn bed_with_spooler(
     )
     .with_capture(capture)
     .with_spooler(spooler)
+    // As production builds it: the store answers its device entries from the grants the
+    // consents decide by.
+    .with_permissions(store)
     .with_consents(crate::consent::Consents::new(
         asks,
         tilo_capabilities::device_answers::DeviceGrants::unkept(),
-    ))
-    .with_permissions(store);
+    ));
     portal.serve(&backend).await.expect("served");
     let frontend = bus.connect().await;
     frontend
@@ -1075,4 +1077,162 @@ async fn only_the_frontend_may_keep_permissions() {
     assert_eq!(changed, permissions);
     let value: String = data.try_into().expect("value");
     assert_eq!(value, "where");
+}
+
+/// The person's kept device answers as their record holds them, for a bed whose grants keep in
+/// it: what the session's record of them would hold.
+fn kept_in_a_record(
+    bed: &Bed,
+) -> Arc<std::sync::Mutex<Vec<tilo_capabilities::device_answers::DeviceAnswer>>> {
+    use tilo_capabilities::device_answers::{AnswersRecord, DeviceAnswer};
+    use tilo_lock::MutexRecover as _;
+
+    let kept: Arc<std::sync::Mutex<Vec<DeviceAnswer>>> = Arc::default();
+    let (reading, answering, taking_back) = (kept.clone(), kept.clone(), kept.clone());
+    bed.portal.consents().grants().keep_in(AnswersRecord {
+        this_device: [7; 32],
+        kept: Arc::new(move || reading.lock_recover().clone()),
+        revision: Arc::new(|| 0),
+        devices: Arc::new(Vec::new),
+        answer: Arc::new(move |answer| answering.lock_recover().push(answer)),
+        take_back: Arc::new(move |device, app, cap| {
+            taking_back.lock_recover().retain(|kept| {
+                (kept.device.as_str(), kept.app.as_str(), kept.cap) != (device, app, cap)
+            });
+        }),
+    });
+    kept
+}
+
+/// The frontend gone, as before it is first started or after it stopped, and a program of the
+/// person's that is no portal frontend owning its name in its place.
+async fn a_program_in_the_frontends_place(bed: &Bed) -> zbus::Connection {
+    bed.frontend
+        .release_name(FRONTEND_BUS_NAME)
+        .await
+        .expect("the frontend let its name go");
+    bed.stranger
+        .request_name(FRONTEND_BUS_NAME)
+        .await
+        .expect("any program of the person's may own a free name on their session bus");
+    bed.stranger.clone()
+}
+
+/// Only the person's press on the system card answers for a device of theirs. A program that owns
+/// the frontend's name writes no answer through the permission store, and the next time the app
+/// asks for the camera, the person is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_in_the_frontends_place_writes_no_device_answer() {
+    use futures_util::FutureExt as _;
+    use tilo_capabilities::DeviceCap;
+
+    let bed = bed().await;
+    let kept = kept_in_a_record(&bed);
+    let program = a_program_in_the_frontends_place(&bed).await;
+
+    let set_permission = program
+        .call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some(PERMISSION_STORE),
+            "SetPermission",
+            &(
+                "devices",
+                true,
+                "camera",
+                "org.example.Recorder",
+                vec!["yes".to_owned()],
+            ),
+        )
+        .await;
+    let mut whole = HashMap::new();
+    whole.insert("org.example.Recorder".to_owned(), vec!["yes".to_owned()]);
+    let set = program
+        .call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some(PERMISSION_STORE),
+            "Set",
+            &(
+                "devices",
+                true,
+                "microphone",
+                whole,
+                OwnedValue::from(0_u32),
+            ),
+        )
+        .await;
+    {
+        use tilo_lock::MutexRecover as _;
+        let kept = kept.lock_recover().clone();
+        assert!(
+            kept.is_empty(),
+            "no press of the person's, yet their record keeps {kept:?} \
+             (SetPermission: {set_permission:?}, Set: {set:?})"
+        );
+    }
+
+    let recorder = PortalCaller::new("org.example.Recorder");
+    for device in [DeviceCap::Camera, DeviceCap::Microphone] {
+        let question = crate::consent::AccessQuestion {
+            capability: device.name().to_owned(),
+            reason: None,
+            may_remember: true,
+            text: None,
+        };
+        let mut deciding = Box::pin(bed.portal.consents().decide(
+            &recorder,
+            "recorder-asks",
+            device,
+            question,
+        ));
+        assert!(
+            (&mut deciding).now_or_never().is_none(),
+            "{device:?} was decided for the app without asking the person"
+        );
+        asked(&bed.questions, "recorder-asks").await;
+    }
+}
+
+/// Nor does such a program take back what the person answered on the card.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_in_the_frontends_place_takes_back_no_device_answer() {
+    use tilo_action_policy::Answer as Decided;
+    use tilo_action_types::Lifetime;
+    use tilo_capabilities::DeviceCap;
+
+    let bed = bed().await;
+    let kept = kept_in_a_record(&bed);
+    // What the card keeps when the person allows Notes the camera until they take it back.
+    bed.portal.consents().grants().answer(
+        "org.example.Notes",
+        DeviceCap::Camera,
+        Decided::Allow,
+        Lifetime::UntilRevoked,
+    );
+    let program = a_program_in_the_frontends_place(&bed).await;
+
+    let deleted = program
+        .call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some(PERMISSION_STORE),
+            "DeletePermission",
+            &("devices", "camera", "org.example.Notes"),
+        )
+        .await;
+    {
+        use tilo_lock::MutexRecover as _;
+        assert_eq!(
+            kept.lock_recover().len(),
+            1,
+            "the person's answer was taken back by a program (DeletePermission: {deleted:?})"
+        );
+    }
+    assert!(
+        bed.portal
+            .consents()
+            .allowed(&PortalCaller::new("org.example.Notes"), DeviceCap::Camera),
+        "what the person allowed still holds"
+    );
 }

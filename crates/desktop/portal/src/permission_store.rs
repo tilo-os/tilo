@@ -4,9 +4,9 @@
 //!
 //! Which app may use a device of this machine (the camera, the microphone)
 //! is not kept here: those entries are a view of the person's device answers
-//! ([`DeviceGrants`]), so what the frontend reads is what every other prompt
-//! and the person's other devices read, and taking an answer back anywhere
-//! takes it back here.
+//! ([`DeviceGrants`]), read and never written. Only the person's press on the
+//! system card answers for a device of theirs, and whoever owns the frontend's
+//! name is no proof of one.
 //!
 //! Which app may read the microphone, where a dialog was, what an app was
 //! granted: those are one person's decisions about the apps installed on
@@ -31,7 +31,6 @@ use zbus::zvariant::{OwnedValue, Str};
 
 use crate::Portal;
 use tilo_action_policy::Answer;
-use tilo_action_types::Lifetime;
 use tilo_capabilities::DeviceCap;
 use tilo_capabilities::device_answers::DeviceGrants;
 
@@ -180,22 +179,6 @@ impl PermissionStore {
             .collect()
     }
 
-    /// Keep what the frontend answered for `app` of `device` as the person's answer.
-    fn answer_device(&self, device: DeviceCap, app: &str, permissions: &[String]) {
-        let answer = if permissions.iter().any(|word| word == YES) {
-            Answer::Allow
-        } else {
-            Answer::Deny
-        };
-        self.devices
-            .answer(app, device, answer, Lifetime::UntilRevoked);
-    }
-
-    /// Take back what `app` was answered of `device` on this device.
-    fn revoke_device(&self, device: DeviceCap, app: &str) -> bool {
-        self.devices.revoke_here(app, device)
-    }
-
     /// `entry` with its permissions read from the person's answers when it is a device's.
     fn viewed(&self, table: &str, id: &str, mut entry: StoredEntry) -> StoredEntry {
         if let Some(device) = device_of(table, id) {
@@ -239,18 +222,9 @@ impl PermissionStore {
     ) -> zbus::fdo::Result<ChangedEntry> {
         valid_key(table, MAX_TABLE, "table")?;
         valid_key(id, MAX_ID, "id")?;
-        let mut permissions = checked_permissions(permissions)?;
+        writable(table, id)?;
+        let permissions = checked_permissions(permissions)?;
         let data = StoredValue::from_value(data)?;
-        if let Some(device) = device_of(table, id) {
-            for app in self.device_permissions(device).keys() {
-                if !permissions.contains_key(app) {
-                    self.revoke_device(device, app);
-                }
-            }
-            for (app, words) in std::mem::take(&mut permissions) {
-                self.answer_device(device, &app, &words);
-            }
-        }
         let viewed = self.with_mutation(|state| {
             let records = state.entries.entry(table.to_owned()).or_default();
             if !records.contains_key(id) {
@@ -275,27 +249,7 @@ impl PermissionStore {
     pub fn delete(&self, table: &str, id: &str) -> zbus::fdo::Result<ChangedEntry> {
         valid_key(table, MAX_TABLE, "table")?;
         valid_key(id, MAX_ID, "id")?;
-        if let Some(device) = device_of(table, id) {
-            let answered = self.device_permissions(device);
-            for app in answered.keys() {
-                self.revoke_device(device, app);
-            }
-            let data = self
-                .state
-                .lock_recover()
-                .entries
-                .get_mut(table)
-                .and_then(|entries| entries.remove(id))
-                .unwrap_or_default()
-                .data;
-            if answered.is_empty() && data == StoredValue::default() {
-                return Err(failed("permission-store entry does not exist"));
-            }
-            return Ok(changed_of(&StoredEntry {
-                permissions: answered,
-                data,
-            }));
-        }
+        writable(table, id)?;
         self.with_mutation(|state| {
             let entry = state
                 .entries
@@ -362,12 +316,9 @@ impl PermissionStore {
     ) -> zbus::fdo::Result<ChangedEntry> {
         valid_key(table, MAX_TABLE, "table")?;
         valid_key(id, MAX_ID, "id")?;
+        writable(table, id)?;
         valid_key(app, MAX_APP, "application id")?;
         let permissions = checked_permission_list(permissions)?;
-        if let Some(device) = device_of(table, id) {
-            self.answer_device(device, app, &permissions);
-            return self.lookup(table, id);
-        }
         self.with_mutation(|state| {
             let records = state.entries.entry(table.to_owned()).or_default();
             if !records.contains_key(id) {
@@ -399,13 +350,8 @@ impl PermissionStore {
     ) -> zbus::fdo::Result<ChangedEntry> {
         valid_key(table, MAX_TABLE, "table")?;
         valid_key(id, MAX_ID, "id")?;
+        writable(table, id)?;
         valid_key(app, MAX_APP, "application id")?;
-        if let Some(device) = device_of(table, id) {
-            if !self.revoke_device(device, app) {
-                return Err(failed("permission-store permission does not exist"));
-            }
-            return self.lookup(table, id);
-        }
         self.with_mutation(|state| {
             let entry = state
                 .entries
@@ -671,6 +617,16 @@ fn failed(message: &str) -> zbus::fdo::Error {
     zbus::fdo::Error::Failed(message.into())
 }
 
+/// Refused for a device entry: the person's answers, which only their press on the system card
+/// writes.
+fn writable(table: &str, id: &str) -> zbus::fdo::Result<()> {
+    device_of(table, id).map_or(Ok(()), |_| {
+        Err(zbus::fdo::Error::AccessDenied(
+            "the person answers for their devices on the system card".into(),
+        ))
+    })
+}
+
 fn invalid(message: &str) -> zbus::fdo::Error {
     zbus::fdo::Error::InvalidArgs(message.into())
 }
@@ -878,35 +834,39 @@ mod tests {
     }
 
     #[test]
-    fn the_frontends_camera_answer_is_the_persons_device_answer() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("permissions.json");
+    fn a_device_entry_is_read_and_never_written() {
         let grants = DeviceGrants::unkept();
-        let store = PermissionStore::load(Some(path.clone())).answering(grants.clone());
-        store
-            .set_permission(
-                "devices",
-                true,
-                "camera",
-                "org.example.App",
-                vec![YES.to_owned()],
-            )
-            .expect("the frontend's answer is taken");
-        assert_eq!(
-            grants.decide("org.example.App", None, DeviceCap::Camera),
+        let store = PermissionStore::load(None).answering(grants.clone());
+        grants.answer(
+            "org.example.App",
+            DeviceCap::Camera,
             Answer::Allow,
-            "the camera answer decides as every other device answer does"
+            tilo_action_types::Lifetime::Session,
         );
         assert!(
-            std::fs::read_to_string(&path).map_or(true, |kept| !kept.contains("org.example.App")),
-            "no table on this device keeps it"
+            store
+                .set_permission(
+                    "devices",
+                    true,
+                    "camera",
+                    "org.example.Other",
+                    vec![YES.to_owned()]
+                )
+                .is_err()
         );
-        store
-            .delete_permission("devices", "camera", "org.example.App")
-            .expect("the frontend takes it back");
+        assert!(
+            store
+                .delete_permission("devices", "camera", "org.example.App")
+                .is_err()
+        );
+        assert!(store.delete("devices", "camera").is_err());
+        assert_eq!(
+            grants.decide("org.example.Other", None, DeviceCap::Camera),
+            Answer::Ask
+        );
         assert_eq!(
             grants.decide("org.example.App", None, DeviceCap::Camera),
-            Answer::Ask
+            Answer::Allow
         );
     }
 
