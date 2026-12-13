@@ -1215,6 +1215,7 @@ impl Workspaces {
                 .iter()
                 .find_map(|source| source.read(workspace, app_id, hash))
         };
+        #[cfg(feature = "files")]
         if app_id == fs_protocol::tree::FILES_APP {
             return members().or_else(|| self.app_code(workspace, app_id, hash));
         }
