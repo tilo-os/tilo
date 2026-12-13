@@ -172,6 +172,9 @@ impl WebWindow {
                 tree,
                 ..
             } => {
+                if self.target_for(level) != Some(&target) {
+                    self.bound.retain(|(lvl, _), _| *lvl != level);
+                }
                 self.rows.retain(|(lvl, _), _| *lvl != level);
                 self.dirty_lists.retain(|(lvl, _)| *lvl != level);
                 match level {
@@ -356,7 +359,18 @@ impl WebWindow {
     #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
-        out.push_str("<div class=\"w-root\">");
+        out.push_str("<div class=\"w-root\"");
+        if let Some(root_target) = self.target_for(Level::Root)
+            && !root_target.id.is_empty()
+        {
+            let _ = write!(out, " data-root-target=\"{}\"", escape(&root_target.id));
+        }
+        if let Some(detail_target) = self.target_for(Level::Detail)
+            && !detail_target.id.is_empty()
+        {
+            let _ = write!(out, " data-detail-target=\"{}\"", escape(&detail_target.id));
+        }
+        out.push('>');
         let root_has_nav_shell = self.root.as_ref().is_some_and(contains_nav_shell);
         if let Some(root) = self.root.as_ref()
             && (self.detail.is_none() || root_has_nav_shell)
@@ -1478,6 +1492,14 @@ impl WebHost for WebNodeHost<'_> {
     fn node_kind(&self) -> &str {
         &self.node.kind
     }
+
+    fn binding_target(&self) -> Option<&str> {
+        self.node
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.field.as_ref().map(|(id, _)| id.as_str()))
+            .or_else(|| self.window.target_for(self.level).map(|r| r.id.as_str()))
+    }
 }
 
 struct AndroidNodeHost<'a> {
@@ -2037,6 +2059,51 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_notes_does_not_render_the_previous_title_while_waiting_for_values() {
+        use tilo_render_protocol::patch::{Binding, ResourceRef};
+
+        let mut window = WebWindow::new((390, 844), Theme::light());
+        let open = |id: &str| {
+            let mut tree = Node::empty("ui.TextInput", "title");
+            tree.binding = Some(Binding {
+                field: Some((id.into(), "title".into())),
+                kind: Some("tl.so.tilo.notes.Note".into()),
+                name: "Title".into(),
+            });
+            ToUi::Open {
+                level: Level::Root,
+                target: ResourceRef {
+                    id: id.into(),
+                    ty: "tl.so.tilo.notes.Note".into(),
+                },
+                tree,
+                front: None,
+                capture_protected: false,
+            }
+        };
+        let title = |value: &str| ToUi::Bound {
+            level: Level::Root,
+            key: "title".into(),
+            value: WireVal::Text(value.into()),
+            acked: 0,
+        };
+        window.apply(open("first"));
+        window.apply(title("First note"));
+        let first_html = window.render();
+        assert!(first_html.contains("First note"));
+        assert!(first_html.contains("data-bind-target=\"first\""));
+        assert!(first_html.contains("data-root-target=\"first\""));
+        window.apply(open("second"));
+        let waiting = window.render();
+        assert!(waiting.contains("<input"));
+        assert!(waiting.contains("data-bind-target=\"second\""));
+        assert!(waiting.contains("data-root-target=\"second\""));
+        assert!(!waiting.contains("First note"));
+        window.apply(title("Second note"));
+        assert!(window.render().contains("Second note"));
+    }
 
     #[test]
     fn every_described_component_has_native_and_web_renderer() {

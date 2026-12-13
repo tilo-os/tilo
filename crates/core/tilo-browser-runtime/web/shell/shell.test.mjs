@@ -1058,3 +1058,43 @@ test('shell recovery-words request stays browser-local, surfaces non-secret fall
   assert.equal(toasts.length, 2);
   assert.ok(!toasts[1].includes('abandon'), 'error toast never echoes secret words');
 });
+
+test('morphNode keeps focused edits on the same resource but replaces input and textarea values when switching resources', async () => {
+  const {morphNode} = await import('./tilolang-view.mjs');
+  const makeEl = (tagName, attrs = {}, value = '', textContent = '') => {
+    const map = new Map(Object.entries(attrs));
+    return {
+      nodeType: 1,
+      tagName,
+      value,
+      textContent,
+      childNodes: [],
+      dataset: {k: attrs['data-k'] || ''},
+      getAttributeNames: () => [...map.keys()],
+      getAttribute: name => (map.has(name) ? map.get(name) : null),
+      setAttribute: (name, val) => map.set(name, String(val)),
+      removeAttribute: name => map.delete(name),
+    };
+  };
+
+  // Same resource (`note-1`): focused input preserves live in-progress typing.
+  const input = makeEl('INPUT', {'data-k': 'title', 'data-bind-target': 'note-1', value: 'First'}, 'First (editing)');
+  const sameNext = makeEl('INPUT', {'data-k': 'title', 'data-bind-target': 'note-1', value: 'First'});
+  morphNode(input, sameNext, input, true);
+  assert.equal(input.value, 'First (editing)', 'same-target focused input keeps live edits');
+
+  // Switching to a different resource (`note-2`) with the same `data-k`: updates value immediately even while focused.
+  const switchedNext = makeEl('INPUT', {'data-k': 'title', 'data-bind-target': 'note-2', value: 'Second'});
+  morphNode(input, switchedNext, input, true);
+  assert.equal(input.value, 'Second', 'switched-target focused input replaces stale value');
+  assert.equal(input.getAttribute('data-bind-target'), 'note-2');
+
+  // Same check for focused <textarea> switching resources.
+  const ta = makeEl('TEXTAREA', {'data-k': 'body', 'data-bind-target': 'note-1'}, 'Old body typing', 'Old body');
+  const taSame = makeEl('TEXTAREA', {'data-k': 'body', 'data-bind-target': 'note-1'}, '', 'Old body');
+  morphNode(ta, taSame, ta, true);
+  assert.equal(ta.value, 'Old body typing', 'same-target focused textarea keeps live edits');
+  const taSwitched = makeEl('TEXTAREA', {'data-k': 'body', 'data-bind-target': 'note-2'}, '', 'New body');
+  morphNode(ta, taSwitched, ta, true);
+  assert.equal(ta.value, 'New body', 'switched-target focused textarea replaces stale value');
+});

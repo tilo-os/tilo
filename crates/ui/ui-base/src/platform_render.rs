@@ -121,6 +121,11 @@ pub trait WebHost {
     fn node_kind(&self) -> &str {
         ""
     }
+
+    /// Resource id targeted by the control's binding (or its owning level), when bound.
+    fn binding_target(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// Context passed to every component's [`WebRender::render_web`] implementation.
@@ -140,11 +145,18 @@ impl<'a> WebRenderCtx<'a> {
         self.host.key()
     }
 
-    /// Write ` data-k="<escaped key>"` into `out`.
+    /// Write ` data-k="<escaped key>"` (and ` data-bind-target="<resource id>"` for bound
+    /// controls so DOM morphing never preserves a focused value across resource switches).
     pub fn write_key_attr(&self, out: &mut String) {
         let k = self.host.key();
         if !k.is_empty() {
             let _ = write!(out, " data-k=\"{}\"", escape(k));
+        }
+        if self.host.has_binding()
+            && let Some(target) = self.host.binding_target()
+            && !target.is_empty()
+        {
+            let _ = write!(out, " data-bind-target=\"{}\"", escape(target));
         }
     }
 

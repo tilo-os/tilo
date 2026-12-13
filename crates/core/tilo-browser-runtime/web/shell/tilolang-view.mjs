@@ -194,7 +194,7 @@ function morphChildren(parent, nextParent, activeEl, preserveInputValue) {
   }
 }
 
-function morphNode(existing, next, activeEl, preserveInputValue) {
+export function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
     if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
     return;
@@ -205,7 +205,13 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
 
-  const isFocusedInput = activeEl === existing && (
+  // Never keep a focused input's in-progress value when the bound resource changed
+  // (e.g. switching between two notes or tasks that share the same `data-k` control key).
+  const bindingTargetChanged = (
+    (existing.getAttribute('data-bind-target') ?? '') !== (next.getAttribute('data-bind-target') ?? '')
+  );
+  const keepValue = preserveInputValue && !bindingTargetChanged;
+  const isFocusedInput = !bindingTargetChanged && activeEl === existing && (
     existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
   );
   const nextNames = new Set(next.getAttributeNames());
@@ -217,8 +223,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   for (const attr of nextNames) {
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
       const nextVal = next.getAttribute(attr) ?? '';
-      const clearedByApp = nextVal === '' && !preserveInputValue;
-      if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
+      const clearedByApp = nextVal === '' && !keepValue;
+      if (bindingTargetChanged || (!isFocusedInput && (!keepValue || existing.value === '')) || clearedByApp) {
         if (existing.value !== nextVal) existing.value = nextVal;
       }
       continue;
@@ -235,16 +241,16 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   }
   if (existing.tagName === 'TEXTAREA') {
     const nextVal = next.textContent ?? '';
-    const clearedByApp = nextVal === '' && !preserveInputValue;
-    if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
+    const clearedByApp = nextVal === '' && !keepValue;
+    if (bindingTargetChanged || (!isFocusedInput && (!keepValue || existing.value === '')) || clearedByApp) {
       if (existing.value !== nextVal) existing.value = nextVal;
     }
     return;
   }
   if (existing.tagName === 'SELECT') {
-    morphChildren(existing, next, activeEl, preserveInputValue);
+    morphChildren(existing, next, activeEl, keepValue);
     const selOpt = next.querySelector('option[selected]');
-    if (!isFocusedInput && selOpt && existing.value !== selOpt.value) {
+    if ((bindingTargetChanged || !isFocusedInput) && selOpt && existing.value !== selOpt.value) {
       existing.value = selOpt.value;
     }
     return;
@@ -1049,7 +1055,21 @@ export function mountTilolangApp({
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
-      morphChildren(surface, tpl.content, active, preserveInputValue);
+      const prevRoot = surface.firstElementChild;
+      const nextRoot = tpl.content.firstElementChild;
+      const rootTargetChanged = Boolean(
+        prevRoot && nextRoot && (
+          (prevRoot.getAttribute?.('data-root-target') ?? '') !== (nextRoot.getAttribute?.('data-root-target') ?? '')
+          || (prevRoot.getAttribute?.('data-detail-target') ?? '') !== (nextRoot.getAttribute?.('data-detail-target') ?? '')
+        ),
+      );
+      if (rootTargetChanged) lastComposerText = '';
+      morphChildren(
+        surface,
+        tpl.content,
+        rootTargetChanged ? null : active,
+        rootTargetChanged ? false : preserveInputValue,
+      );
     }
     enableEditableBlocks();
     positionOpenMenus();
