@@ -857,7 +857,7 @@ fn writing_to_an_agent_starts_its_turn_and_a_member_outside_the_conversation_is_
             "the turn answers in the conversation"
         );
         let read = read_root(host, host.workspace(), host.person()).await;
-        let (conversation, _) = direct_in(&read, SCOUT_ID)
+        let (conversation, _) = direct_in(&read, SCOUT)
             .unwrap_or_else(|| panic!("the person's conversation with their assistant: {read}"));
 
         // Bo edits the workspace but is not in the person's conversation with their assistant:
