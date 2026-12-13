@@ -457,11 +457,11 @@ async function pinnedFromEnvironment() {
  * `--enable-gpu --use-angle=vulkan --enable-features=Vulkan
  * --ignore-gpu-blocklist` there, and Chromium takes the switch it read last. */
 export async function launch({args = [], media = false} = {}) {
+  const browser = chromeBinary();
   const pinned = await pinnedFromEnvironment();
   sweepProfiles();
   const profile = newProfile(throwawayDir());
   const supervised = process.platform === 'linux';
-  const browser = chromeBinary();
   const browserArgs = [
     '--headless=new',
     '--remote-debugging-port=0',
