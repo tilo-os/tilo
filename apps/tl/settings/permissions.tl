@@ -56,7 +56,7 @@ view permissions_pane() {
     }
     ui.Section("Your answers") {
         ui.Text(
-            "What you answered when an application asked for the camera, the microphone, the screen or the keyboard and pointer, or to run its own native program, or a program asked to act as you. An answer holds only on the device it names.",
+            "What you answered when an application asked for the camera, the microphone, the screen or the keyboard and pointer, or to run its own native program or open your own shell, or a program asked to act as you. An answer holds only on the device it names.",
             role: .caption,
             secondary: true,
         )
@@ -75,7 +75,7 @@ view permissions_pane() {
                     .monitor
                 } else if answered.capability == .location {
                     .map_pin
-                } else if answered.capability == .api {
+                } else if answered.capability == .api or answered.capability == .host-shell {
                     .terminal
                 } else if answered.capability == .native { .cpu } else { .keyboard },
             ) {
@@ -272,6 +272,7 @@ fn capability_title(capability: device.Capability) -> Text {
         .system-audio => "Sound the machine plays",
         .api => "Acting as you",
         .native => "Its own native program, with the graphics card",
+        .host-shell => "Your own shell",
     }
 }
 
@@ -320,6 +321,7 @@ fn answer_words(answered: device.Answer) -> Text {
             .system-audio => "May not use the sound the machine plays",
             .api => "May not act as you",
             .native => "May not run its own native program",
+            .host-shell => "May not open your own shell",
         }
     }
     let where = if answered.this_device {

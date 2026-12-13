@@ -2,17 +2,8 @@
 //! inside a tile. Extends the base `Widget` trait with app-level metadata (kind, title, icon,
 //! permission hint, commands).
 
-use std::cell::RefCell;
-use std::rc::Weak;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_chrome::widget::AppKind;
-
-/// The person's answer to [`AppProcessIntent::AllowHostShell`]: `None` until they choose, then whether
-/// the device's own shell was allowed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HostShellAllow {
-    pub answer: Option<bool>,
-}
 
 /// A typed, device-local request from app content to shell chrome.
 #[derive(Debug, Clone)]
@@ -28,10 +19,6 @@ pub enum AppProcessIntent {
     ShowTaskRun { group: String },
     /// Open the platform search scoped to this app (or one part of it), with the query already typed.
     OpenSearch(tilo_ui_controls::widget::search_request::SearchRequest),
-    /// Terminal asks for the device's own shell, which the person has not allowed on this device yet.
-    AllowHostShell {
-        reply: Weak<RefCell<HostShellAllow>>,
-    },
 }
 
 impl AppProcessIntent {
@@ -64,10 +51,6 @@ impl PartialEq for AppProcessIntent {
                     && left.activity_entry() == right.activity_entry()
             }
             (Self::OpenSearch(left), Self::OpenSearch(right)) => left == right,
-            (
-                Self::AllowHostShell { reply: left_reply },
-                Self::AllowHostShell { reply: right_reply },
-            ) => Weak::ptr_eq(left_reply, right_reply),
             _ => false,
         }
     }

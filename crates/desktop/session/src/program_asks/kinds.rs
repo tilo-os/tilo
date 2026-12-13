@@ -517,7 +517,7 @@ fn what(capability: &str) -> String {
     match capability {
         "screenshot" | "screencast" | "remote-desktop" | "camera" | "microphone" | "speaker"
         | "location" | "print" | "usb" | "input-capture" | "global-shortcuts" | "notification"
-        | "secret" | "host-shell" => t(&format!("portal-access-{capability}")),
+        | "secret" => t(&format!("portal-access-{capability}")),
         _ => words("portal-access-generic", &[("capability", capability)]),
     }
 }

@@ -1977,9 +1977,6 @@ impl AppHandler {
                 }
                 | crate::floating_surface::FloatingSurfaceHostMessage::Pick { .. }
                 | crate::floating_surface::FloatingSurfaceHostMessage::ToolbarEvent { .. }
-                | crate::floating_surface::FloatingSurfaceHostMessage::HostShellAllowed {
-                    ..
-                }
                 | crate::floating_surface::FloatingSurfaceHostMessage::DrawsEmbeds
                 | crate::floating_surface::FloatingSurfaceHostMessage::EmbedStates { .. }
                 | crate::floating_surface::FloatingSurfaceHostMessage::OpenWindows { .. }

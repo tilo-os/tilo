@@ -1328,7 +1328,6 @@ portal-access-input-capture = deine Tastatur und deinen Zeiger
 portal-access-global-shortcuts = globale Tastenkürzel
 portal-access-notification = deine Benachrichtigungen
 portal-access-secret = deine gespeicherten Passwörter
-portal-access-host-shell = die Shell des Geräts
 portal-access-generic = { $capability }
 portal-access-network = das Internet
 portal-network-hosts = { $app } möchte diese Seiten erreichen. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.

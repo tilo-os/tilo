@@ -6,8 +6,7 @@ pub use {
 mod app_widget;
 pub use {
     app_widget::AppCommand, app_widget::AppProcessIntent, app_widget::AppWidget,
-    app_widget::DevRoot, app_widget::HostShellAllow, app_widget::IconDescriptor,
-    app_widget::WindowPublication,
+    app_widget::DevRoot, app_widget::IconDescriptor, app_widget::WindowPublication,
 };
 #[cfg(feature = "webview")]
 pub mod webview;

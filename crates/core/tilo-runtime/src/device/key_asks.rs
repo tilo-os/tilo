@@ -20,6 +20,7 @@ use tilo_lock::MutexRecover as _;
 use tilo_remote_actions::asked::AskedStore;
 use tilo_server_protocol::agent_requests::{DISPATCH, let_in};
 
+use super::ticket::failed_as;
 use crate::i18n::{t, t_args};
 
 /// How long a connection asking to work as the person's agent waits for their answer before it
@@ -32,9 +33,9 @@ type Asking = (RecordRef, Answered, InvokeRequest);
 /// A program process, by its pid and the kernel's start time for it.
 type Process = (u32, u64);
 
-/// The person's answer a question waits for: the choice an approve picked, or the words that
-/// refuse.
-type Answered = Pending<Result<usize, String>>;
+/// The person's answer a question waits for: the choice an approve picked, `None` when they
+/// declined, or the words that ended it unanswered.
+type Answered = Pending<Asked>;
 
 const ANSWERED_WITHIN: Duration = Duration::from_secs(300);
 
@@ -48,11 +49,16 @@ pub(crate) fn asked_for(action: &str) -> Option<&'static str> {
     }
 }
 
+/// A person's answer to a question of the device's: the choice they approved, `None` when they
+/// declined, or the words that ended it unanswered.
+pub(crate) type Asked = Result<Option<usize>, String>;
+
 pub(crate) struct KeyAsks {
     store: Arc<AskedStore>,
     records: Arc<dyn AskedRecords>,
-    /// The questions waiting: the choice an approve picked, or the words that refuse.
-    answers: Mutex<HashMap<InvocationId, Completer<Result<usize, String>>>>,
+    /// The questions waiting: the choice an approve picked, `None` for a decline, or the words
+    /// that end it unanswered.
+    answers: Mutex<HashMap<InvocationId, Completer<Asked>>>,
     /// The program processes asking to work as the person's agent, by pid and the kernel's start
     /// time for it (another process that reuses the pid is another): the answer each waits for.
     letting_in: Mutex<HashMap<Process, (RecordRef, Answered)>>,
@@ -103,13 +109,14 @@ impl KeyAsks {
         let (invocation, action) = (request.invocation, &request.target.address.action);
         let words = asked_for(action).ok_or("no question asks for this")?;
         let program = super::local::program_of(pid);
-        let (at, answered, kept) = self.ask(request.target.clone(), pid, words)?;
+        let (at, answered, kept) = self.ask_program(request.target.clone(), pid, words)?;
         let (me, waiting) = (Arc::downgrade(self), at.waiting(invocation));
         follow(waiting.clone());
         answered.then(move |answer| {
             let update = match answer.unwrap_or_else(|| Err(t("asked-program-unanswered"))) {
-                Ok(_) => run(),
-                Err(words) => super::ticket::failed_as(invocation, "declined", &words),
+                Ok(Some(_)) => run(),
+                Ok(None) => failed_as(invocation, "declined", &t("program-key-declined")),
+                Err(words) => failed_as(invocation, "declined", &words),
             };
             if let Some(me) = me.upgrade() {
                 me.record(&program, &kept, &update);
@@ -145,13 +152,15 @@ impl KeyAsks {
             asked
         } else {
             let target = let_in();
-            let (at, answered, _) = self.ask(target, pid, "asked-program-agent")?;
+            let (at, answered, _) = self.ask_program(target, pid, "asked-program-agent")?;
             (at, answered)
         };
         match answered.wait_timeout(within) {
-            Ok(answer) => answer
-                .unwrap_or_else(|| Err(t("asked-program-unanswered")))
-                .map(drop),
+            Ok(answer) => match answer.unwrap_or_else(|| Err(t("asked-program-unanswered"))) {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err(t("program-key-declined")),
+                Err(words) => Err(words),
+            },
             Err(answered) => {
                 if let Some((pid, start)) = process
                     && tilo_process::start_time(pid) == Some(start)
@@ -171,31 +180,17 @@ impl KeyAsks {
     /// Put to the person, in the words `words` names, that program process `pid` asks for the call
     /// at `target`: where it is kept, its answer, and the call kept, which names nothing of what
     /// the program sent.
-    fn ask(
+    fn ask_program(
         &self,
         target: RemoteActionTarget,
         pid: Option<u32>,
         words: &str,
     ) -> Result<Asking, String> {
-        // Asked from a connection's own thread too, which runs on no runtime of its own.
-        let _entered = tilo_rt::part().handle().enter();
         let image = pid.and_then(super::local::image_of).map(|(path, _)| path);
         let program = super::local::program_of(pid);
         // Records keep what the call does, never what it carries, under an id of the device's:
         // the program's own is only what it follows, and names no other call or question.
-        let kept = InvokeRequest {
-            argument: InvokeArgument::None,
-            invocation: InvocationId::new(),
-            context: None,
-            confirmation: None,
-            on_behalf_of: None,
-            appearance: None,
-            signed: None,
-            revision: None,
-            wait_ms: None,
-            asks: false,
-            target,
-        };
+        let kept = kept(target);
         let file = image.as_deref().and_then(|path| path.rsplit('/').next());
         let file = file.map(|f| f.trim_end_matches(" (deleted)").to_owned());
         let mut said = file.unwrap_or_else(|| t("asked-program-unnamed"));
@@ -213,17 +208,30 @@ impl KeyAsks {
             decline: Some(t("asked-program-decline")),
             ..AskedFacts::default()
         };
+        let (at, answered) = self.ask(&kept, &facts)?;
+        Ok((at, answered, kept))
+    }
+
+    /// Ask the person `facts` about `kept`, a call of this device's own, on their devices: its
+    /// record, and their answer once they give it or nobody did in time.
+    pub(crate) fn ask(
+        &self,
+        kept: &InvokeRequest,
+        facts: &AskedFacts,
+    ) -> Result<(RecordRef, Pending<Asked>), String> {
+        // Asked from a thread of its own too: the person is told on the daemon's runtime.
+        let _entered = tilo_rt::part().handle().enter();
         let (answer, answered) = pending();
         self.answers.lock_recover().insert(kept.invocation, answer);
         let at = (self.records)
-            .write_asked(&self.workspace, &self.asking, &kept, &facts)
+            .write_asked(&self.workspace, &self.asking, kept, facts)
             .inspect_err(|_| drop(self.answers.lock_recover().remove(&kept.invocation)))?;
         let (store, unanswered) = (Arc::clone(&self.store), at.clone());
         tilo_rt::part().handle().spawn(async move {
             tokio::time::sleep(ANSWERED_WITHIN).await;
             store.withdraw(&unanswered, &t("asked-program-unanswered"));
         });
-        Ok((at, answered, kept))
+        Ok((at, answered))
     }
 
     /// Record that `program` asked for `kept`: whether it was given, never what.
@@ -241,7 +249,7 @@ impl KeyAsks {
         (self.invocations).answered(InvocationState::new(invocation, ended));
     }
 
-    fn answered(&self, invocation: InvocationId, answer: Result<usize, String>) {
+    fn answered(&self, invocation: InvocationId, answer: Asked) {
         let waiting = self.answers.lock_recover().remove(&invocation);
         if let Some(waiting) = waiting {
             waiting.complete(answer);
@@ -272,17 +280,35 @@ impl AskedDispatch for KeyAsks {
         _: &Value,
     ) -> Result<(), ActionCallError> {
         let choice = request.approval().and_then(|approval| approval.choice);
-        self.answered(request.invocation, Ok(choice.unwrap_or(0)));
+        self.answered(request.invocation, Ok(Some(choice.unwrap_or(0))));
         Ok(())
     }
 
     fn declined(&self, _: &Caller, invocation: InvocationId) -> Result<(), ActionCallError> {
-        self.answered(invocation, Err(t("program-key-declined")));
+        self.answered(invocation, Ok(None));
         Ok(())
     }
 
     fn withdrawn(&self, _: &Caller, invocation: InvocationId, message: &str) {
         self.answered(invocation, Err(message.to_owned()));
+    }
+}
+
+/// A call at `target` as a question's record keeps it: what it does, never what it carries, under
+/// an id of the device's.
+pub(crate) fn kept(target: RemoteActionTarget) -> InvokeRequest {
+    InvokeRequest {
+        argument: InvokeArgument::None,
+        invocation: InvocationId::new(),
+        context: None,
+        confirmation: None,
+        on_behalf_of: None,
+        appearance: None,
+        signed: None,
+        revision: None,
+        wait_ms: None,
+        asks: false,
+        target,
     }
 }
 

@@ -12,7 +12,8 @@
 //!    which the Terminal forwards and the supervisor refuses regardless of any allow;
 //! 3. only for the device owner ([`DeviceOwnership`]);
 //! 4. only while the person allows it: their answer for the host shell is one of their device
-//!    answers, which the session keeps with the others and hands here ([`hand_allow`]).
+//!    answers, which the daemon keeps with the others and hands here before each open
+//!    ([`hand_allow`]), asking them first where they have not answered.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use tilo_action_types::Lifetime;
 use tilo_device_identity::persist::{IdentityPaths, collaboration_identity_root};
 
-/// How long the person allows the Host target on this device, as the session last handed it. Their
+/// How long the person allows the Host target on this device, as the daemon last handed it. Their
 /// answer lives in their own store with their other device answers; nothing of it is written here,
 /// and it is gone with the supervisor.
 static ALLOWED: std::sync::Mutex<Option<Lifetime>> = std::sync::Mutex::new(None);
@@ -31,7 +32,7 @@ fn allowed() -> std::sync::MutexGuard<'static, Option<Lifetime>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Take the person's answer the session handed: allowed for `lifetime`, or not at all.
+/// Take the person's answer the daemon handed: allowed for `lifetime`, or not at all.
 pub fn hand_allow(lifetime: Option<Lifetime>) {
     *allowed() = lifetime;
 }

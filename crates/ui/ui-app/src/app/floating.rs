@@ -79,7 +79,6 @@ pub(super) struct FloatingRuntime {
     /// The authenticated shell's palette survives private settings reloads.
     pub host_theme: Option<tilo_ui_base::Theme>,
     network_status_active: bool,
-    host_shell_allow: Option<std::rc::Weak<std::cell::RefCell<crate::widget::HostShellAllow>>>,
     pub presentations: HashMap<String, FloatingSurfacePresentation>,
     pub active_ids: HashSet<String>,
     pub prepared_ids: HashSet<String>,
@@ -282,7 +281,6 @@ impl FloatingRuntime {
             client,
             host_theme: None,
             network_status_active: false,
-            host_shell_allow: None,
             presentations: HashMap::new(),
             active_ids: HashSet::new(),
             prepared_ids: HashSet::new(),
@@ -729,16 +727,7 @@ impl App {
         // No shell reaches this window's strip: what a wheel left to it has
         // nowhere to go, and no later connection hears it.
         self.floating.sideways = 0.0;
-        let mut changed = if let Some(intent) = self.take_native_process_intent() {
-            if let crate::widget::AppProcessIntent::AllowHostShell { reply } = intent
-                && let Some(reply) = reply.upgrade()
-            {
-                reply.borrow_mut().answer = Some(false);
-            }
-            true
-        } else {
-            false
-        };
+        let mut changed = self.take_native_process_intent().is_some();
         // Outside a Tilo session there is no trusted shell chooser to open.
         // Drain the edge so reconnecting later cannot replay a stale gesture.
         self.root_widget.take_pip_area_request();
@@ -958,12 +947,7 @@ impl App {
         client: &mut FloatingSurfaceServiceClient,
         changed: &mut bool,
     ) -> Result<(), String> {
-        if let Some(intent) = self.take_native_process_intent() {
-            if let crate::widget::AppProcessIntent::AllowHostShell { reply } = intent {
-                self.floating.host_shell_allow = Some(reply);
-                client
-                    .send(&crate::floating_surface::FloatingSurfaceClientMessage::AllowHostShell)?;
-            }
+        if self.take_native_process_intent().is_some() {
             *changed = true;
         }
         let protected = self.withholds_captures();
@@ -1390,16 +1374,6 @@ impl App {
                         self.floating.capture_acknowledged = Some(*generation);
                     }
                 }
-                FloatingSurfaceHostMessage::HostShellAllowed { allowed } => {
-                    if let Some(reply) = self
-                        .floating
-                        .host_shell_allow
-                        .take()
-                        .and_then(|reply| reply.upgrade())
-                    {
-                        reply.borrow_mut().answer = Some(*allowed);
-                    }
-                }
                 FloatingSurfaceHostMessage::PrepareSurface {
                     id,
                     coordinate_offset,
@@ -1692,14 +1666,6 @@ impl App {
         if self.floating.network_status_active {
             tilo_net::status::clear_host_status();
             self.floating.network_status_active = false;
-        }
-        if let Some(reply) = self
-            .floating
-            .host_shell_allow
-            .take()
-            .and_then(|reply| reply.upgrade())
-        {
-            reply.borrow_mut().answer = Some(false);
         }
         // The previous compositor's acknowledgement cannot protect a frame on
         // another connection. Require a fresh generation before presenting it.
@@ -2267,31 +2233,5 @@ mod host_shell_allow_tests {
             );
             assert_eq!(calls.get(), 2);
         }
-    }
-
-    #[test]
-    fn shell_reply_resolves_native_permission_and_service_loss_refuses_it() {
-        let mut app = App::new_with_controlled_inputs(
-            crate::State::new(),
-            Box::new(crate::widget::Container::new()),
-        );
-        for allowed in [false, true] {
-            let reply = std::rc::Rc::new(std::cell::RefCell::new(
-                crate::widget::HostShellAllow::default(),
-            ));
-            app.floating.host_shell_allow = Some(std::rc::Rc::downgrade(&reply));
-            let wire =
-                serde_json::to_vec(&FloatingSurfaceHostMessage::HostShellAllowed { allowed })
-                    .unwrap();
-            app.apply_floating_host_messages(vec![serde_json::from_slice(&wire).unwrap()]);
-            assert_eq!(reply.borrow().answer, Some(allowed));
-            assert!(app.floating.host_shell_allow.is_none());
-        }
-        let reply = std::rc::Rc::new(std::cell::RefCell::new(
-            crate::widget::HostShellAllow::default(),
-        ));
-        app.floating.host_shell_allow = Some(std::rc::Rc::downgrade(&reply));
-        app.reattach_after_floating_service_loss();
-        assert_eq!(reply.borrow().answer, Some(false));
     }
 }

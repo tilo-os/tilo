@@ -3507,7 +3507,6 @@ impl Session {
                 &self.shared.desktop,
                 self.shared.launch.as_deref(),
                 &mut self.compositor,
-                self.desktop.as_deref(),
                 self.capture_studio.as_ref(),
             );
         }

@@ -107,7 +107,11 @@ const PRIVACY: &str = r#"{
          "this_device": true},
         {"$address": "portal:consent:Phone\u001fso.tilo.meet\u001fmicrophone",
          "app": "so.tilo.meet", "name": "Meet", "capability": "microphone", "allowed": false,
-         "standing": "session", "until_unix_ms": 0, "device": "Phone", "this_device": false}
+         "standing": "session", "until_unix_ms": 0, "device": "Phone", "this_device": false},
+        {"$address": "portal:consent:Laptop\u001fso.tilo.terminal\u001fhost-shell",
+         "app": "so.tilo.terminal", "name": "Terminal", "capability": "host-shell",
+         "allowed": false, "standing": "until-revoked", "until_unix_ms": 0, "device": "Laptop",
+         "this_device": true}
     ],
     "secrets": {"apps": [
         {"app": "binary:/usr/bin/chromium", "name": "Chromium", "allowed": true, "uses": 42,
@@ -148,6 +152,7 @@ fn the_pane_says_what_each_device_is_doing_and_what_was_answered() {
         "Camera, on this device · until you take it back",
         "Meet",
         "May not use the microphone, on Phone · until this session ends",
+        "May not open your own shell, on this device · until you take it back",
         "Allowed",
         "Refused",
     ] {

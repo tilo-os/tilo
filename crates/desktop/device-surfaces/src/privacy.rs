@@ -43,6 +43,8 @@ pub enum Capability {
     Api,
     /// Running a package's own native part on the device: a process of its own, with the GPU.
     Native,
+    /// The device's own login shell, which Terminal opens with everything the account may do.
+    HostShell,
 }
 
 /// Whether the machine's own switch lets its camera or microphone be used.

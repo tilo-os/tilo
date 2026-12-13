@@ -191,6 +191,10 @@ asked-program-unnamed = Ein Programm
 asked-program-once = Einmal erlauben
 asked-program-decline = Nicht erlauben
 program-key-declined = Du hast das auf deinen Geräten nicht erlaubt, daher hat sich nichts geändert.
+# Terminal opens the person's own shell on this computer, which asks them first.
+asked-host-shell = Deine eigene Shell auf diesem Computer öffnen, die alles kann, was dein Konto kann
+asked-host-shell-always = Immer erlauben
+host-shell-not-allowed = Du hast deine eigene Shell auf diesem Computer nicht erlaubt.
 program-key-unasked = Tilo fragt dich auf deinen Geräten, bevor ein Programm den Schlüssel dieses Computers verwendet, und kann sie noch nicht erreichen. Melde dich auf diesem Computer bei Tilo an und versuche es dann erneut.
 boot-unlock-no-root-device = Keines deiner Geräte, die deine Identität bewahren, ist gerade erreichbar. Schalte eines ein, verbinde es mit dem Internet und melde dich an, dann versuche es noch einmal.
 

@@ -132,8 +132,6 @@ pub enum FloatingSurfaceClientMessage {
         request: u64,
         result: Result<serde_json::Value, String>,
     },
-    /// Terminal asks for the existing host-shell permission prompt.
-    AllowHostShell,
     /// Ask the session to let the person pick an area of the screen to float, in its own capture
     /// studio: the app is given nothing the person did not pick.
     PickPictureInPictureArea,
@@ -430,10 +428,6 @@ pub enum FloatingSurfaceHostMessage {
     CaptureProtectionApplied {
         generation: u64,
         protected: bool,
-    },
-    /// The trusted shell's answer, after supervisor admission.
-    HostShellAllowed {
-        allowed: bool,
     },
     DisplayBounds {
         bounds: [f64; 4],

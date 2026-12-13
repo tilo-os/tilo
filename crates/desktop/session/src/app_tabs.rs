@@ -42,8 +42,6 @@ use crate::Launches;
 use crate::apps::Apps;
 use crate::assembly::BoxAsk;
 use crate::captures::CaptureStudio;
-use crate::desktop_services::DesktopServices;
-use crate::host_shell::HostShellAsks;
 use crate::page_track::{PageTracks, Watch};
 use ui::vello::kurbo::Rect;
 
@@ -254,8 +252,6 @@ pub struct AppTabs {
     /// The apps this session started, whose launches name each app window: what tells a window of
     /// an app from another window of the same app.
     launches: Arc<Launches>,
-    /// The questions the person is answering for Terminal's own shell.
-    host_shell: HostShellAsks,
     /// The listener the apps connect to, taken off on the session's own pass,
     /// and the socket's path, which goes when the session ends.
     socket: Socket,
@@ -448,7 +444,6 @@ impl AppTabs {
             links: BTreeMap::new(),
             cards,
             launches,
-            host_shell: HostShellAsks::default(),
             socket,
             report: None,
         })
@@ -590,7 +585,6 @@ impl AppTabs {
         desktop: &ShellDesktop,
         apps: Option<&Apps>,
         compositor: &mut Compositor,
-        services: Option<&DesktopServices>,
         studio: Option<&CaptureStudio>,
     ) {
         // The windows that connected since the last pass join here, so an ask they write is
@@ -604,7 +598,6 @@ impl AppTabs {
                 desktop,
                 apps,
                 compositor,
-                services,
                 studio,
                 withheld: &mut self.withheld,
                 links: &mut self.links,
@@ -618,7 +611,7 @@ impl AppTabs {
             for arrived in self.requests.try_iter() {
                 match arrived {
                     FromConnection::Ask(request) => {
-                        answered.answer(&mut self.host_shell, *request);
+                        answered.answer(*request);
                     }
                     // A connection this session took ended without a window on it: nothing of it
                     // is left to answer, and the pass that hears it is the one it woke.
@@ -653,9 +646,6 @@ impl AppTabs {
         // Where each app's own card stands this pass: the floating layer's place, which the shell
         // lays the app's window out by.
         self.follow_cards(desktop, compositor);
-        // The person may have changed their answer about the device's own shell, here or on
-        // another of their devices.
-        self.host_shell.follow(services);
     }
 
     /// Publish the pages someone shows, and tell the apps how their windows are watched: a window
@@ -1111,15 +1101,13 @@ fn window_of(
     })
 }
 
-/// What one pass of answers reaches: the shell, the services the person answers through, and the
-/// connections the answers go back on.
+/// What one pass of answers reaches: the shell, and the connections the answers go back on.
 struct Answers<'a> {
     desktop: &'a ShellDesktop,
     /// The launches of this session, which a window an app asks for starts through: it is planned
     /// here and started once the shell asks back for the tab it takes.
     apps: Option<&'a Apps>,
     compositor: &'a mut Compositor,
-    services: Option<&'a DesktopServices>,
     studio: Option<&'a CaptureStudio>,
     withheld: &'a mut BTreeMap<u64, String>,
     links: &'a mut BTreeMap<u64, Link>,
@@ -1329,7 +1317,7 @@ impl Answers<'_> {
         clippy::too_many_lines,
         reason = "one arm per message, so every one of them is answered here"
     )]
-    fn answer(&mut self, host_shell: &mut HostShellAsks, request: Request) {
+    fn answer(&mut self, request: Request) {
         let Request {
             app,
             workspace,
@@ -1372,11 +1360,9 @@ impl Answers<'_> {
                 if gone {
                     self.compositor.rearrange();
                 }
-                // What this connection declared for its window's bar goes with it, as does the
-                // question it waits on.
+                // What this connection declared for its window's bar goes with it.
                 self.desktop
                     .with_policy(|policy| policy.handle().bar_connection_closed(connection));
-                host_shell.closed(connection);
                 return;
             }
             Ask::Connected { network_allowed } => {
@@ -1657,14 +1643,6 @@ impl Answers<'_> {
                     .with_policy(|policy| policy.handle().search_app(tab, request)),
                 None => refuse(&reply, &app, &name, NO_WINDOW),
             },
-            FloatingSurfaceClientMessage::AllowHostShell => {
-                // The person allows the device's own shell, and the runtime (`ush`) records their
-                // answer; the app hears it here. Only an app whose launches are handed `ush` has a
-                // use for it, so no other app puts the question in front of the person.
-                if !host_shell.ask(self.services, &app, connection, Arc::clone(&reply)) {
-                    refuse(&reply, &app, &name, NO_USH);
-                }
-            }
             // The person picks the area in the session's own studio, so the app opens a chooser
             // and is given nothing it did not pick.
             FloatingSurfaceClientMessage::PickPictureInPictureArea => match self.studio {
@@ -2077,9 +2055,6 @@ const OTHER_WINDOW: &str = "this connection offered another window's page";
 
 /// An app asked for the capture studio where the session has none.
 const NO_CAPTURE: &str = "this session has no capture studio";
-
-/// An app that is handed no `ush` asked for the device's own shell.
-const NO_USH: &str = "only an app handed the device's shell (`ush`) asks for it";
 
 /// An app asked to float a surface over the desktop, which this session has
 /// no layer for.
@@ -2860,10 +2835,6 @@ mod tests {
             assert_eq!(
                 name_of(&FloatingSurfaceClientMessage::Hello { version: 21 }),
                 "hello"
-            );
-            assert_eq!(
-                name_of(&FloatingSurfaceClientMessage::AllowHostShell),
-                "allow_host_shell"
             );
             assert_eq!(
                 name_of(&FloatingSurfaceClientMessage::PickPictureInPictureArea),

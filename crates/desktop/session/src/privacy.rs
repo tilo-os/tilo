@@ -897,6 +897,7 @@ fn capability_of_device(cap: tilo_capabilities::DeviceCap) -> Option<Capability>
         DeviceCap::SystemAudio => Some(Capability::SystemAudio),
         DeviceCap::Api => Some(Capability::Api),
         DeviceCap::Native => Some(Capability::Native),
+        DeviceCap::HostShell => Some(Capability::HostShell),
         _ => None,
     }
 }
@@ -923,6 +924,7 @@ const fn capability_name(cap: Capability) -> &'static str {
         Capability::SystemAudio => "system-audio",
         Capability::Api => "api",
         Capability::Native => "native",
+        Capability::HostShell => "host-shell",
     }
 }
 
@@ -1176,6 +1178,26 @@ mod tests {
         assert!(recorder.allowed);
         assert!(recorder.this_device);
         assert_eq!(recorder.device, "Laptop");
+    }
+
+    /// The person's answer for their own shell on this device is listed with the others, where
+    /// they take it back.
+    #[test]
+    fn the_answer_for_the_own_shell_is_listed() {
+        let mut stand = machine();
+        let terminal = tilo_app_id::apps::TERMINAL;
+        stand.answers = vec![answer(
+            terminal,
+            tilo_capabilities::DeviceCap::HostShell,
+            false,
+        )];
+        let reading = reading_of(&stand, &heard_recorder().now().1);
+        let listed: Vec<_> = reading
+            .answers
+            .iter()
+            .map(|answer| (answer.capability, answer.allowed))
+            .collect();
+        assert_eq!(listed, [(Capability::HostShell, false)]);
     }
 
     /// Each answer is the consent resource the portal publishes for it: the address its own

@@ -12,9 +12,128 @@ use tilo_action_line_serve::shells::ShellSource;
 #[cfg(target_os = "linux")]
 pub(crate) fn source(daemon: &super::services::Daemon) -> Arc<dyn ShellSource> {
     let runtime: Arc<dyn ShellSource> = Arc::new(ush::app_shells::Runtime(super::ush_line::here()));
-    match daemon.own_shells() {
+    let rest: Arc<dyn ShellSource> = match daemon.own_shells() {
         Some(own) => Arc::new(ush::app_shells::WithOwn { own, rest: runtime }),
         None => runtime,
+    };
+    let (grants, asks) = (daemon.apps().device_grants().clone(), daemon.key_asks());
+    Arc::new(own::Allowed { rest, grants, asks })
+}
+
+/// This computer's own shell, opened once the person whose computer it is allows it. The shell
+/// runtime is handed their answer before each open; one it refuses for want of an answer asks
+/// them, on the card they answer every question on. Always is kept for this computer, once opens
+/// that one shell, and don't allow is kept too: from then on it is refused as a shell nobody
+/// allowed is, without asking.
+#[cfg(target_os = "linux")]
+mod own {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+    use tilo_action_line_serve::shells::{OpenedShell, ShellSource};
+    use tilo_action_policy::Answer;
+    use tilo_action_types::Lifetime;
+    use tilo_actions::api::ActionAddress;
+    use tilo_actions::remote::asked::{AskedBy, AskedFacts};
+    use tilo_actions::remote::shell::ShellOpen;
+    use tilo_actions::remote::{ActionCallError, RemoteActionTarget};
+    use tilo_capabilities::DeviceCap;
+    use tilo_capabilities::device_answers::DeviceGrants;
+    use tilo_workspace_service::workspaces::person_workspace::device_answers::DEVICE_ANSWERS;
+
+    use crate::device::key_asks::{KeyAsks, kept};
+    use crate::i18n::t;
+
+    const TERMINAL: &str = tilo_app_id::apps::TERMINAL;
+
+    pub(super) struct Allowed {
+        pub(super) rest: Arc<dyn ShellSource>,
+        pub(super) grants: DeviceGrants,
+        pub(super) asks: Option<Arc<KeyAsks>>,
+    }
+
+    impl ShellSource for Allowed {
+        fn open(&self, workspace: &str, open: &ShellOpen) -> Result<OpenedShell, ActionCallError> {
+            if open.target.get("kind").and_then(Value::as_str) != Some("host") {
+                return self.rest.open(workspace, open);
+            }
+            let given = self.grants.given(TERMINAL, DeviceCap::HostShell);
+            hand(
+                given
+                    .filter(|(answer, _)| *answer == Answer::Allow)
+                    .map(|(_, lasts)| lasts),
+            )?;
+            match self.rest.open(workspace, open) {
+                Err(ActionCallError::ConfirmationRequired(_)) if given.is_none() => {
+                    hand(Some(self.ask()?))?;
+                    self.rest.open(workspace, open).map_err(refused)
+                }
+                opened => opened.map_err(refused),
+            }
+        }
+    }
+
+    impl Allowed {
+        /// Ask the person whether Terminal opens their own shell, and keep what they answer.
+        fn ask(&self) -> Result<Lifetime, ActionCallError> {
+            let asks = self.asks.as_ref().ok_or_else(not_allowed)?;
+            let (app, resource) = DEVICE_ANSWERS;
+            let address = ActionAddress::new(resource, "answer");
+            let target = RemoteActionTarget {
+                provider: app.to_owned(),
+                address,
+            };
+            let by = AskedBy::App {
+                app: TERMINAL.to_owned(),
+                title: TERMINAL.to_owned(),
+                author: None,
+            };
+            let facts = AskedFacts {
+                words: t("asked-host-shell"),
+                choices: vec![t("asked-host-shell-always"), t("asked-program-once")],
+                decline: Some(t("asked-program-decline")),
+                ..AskedFacts::by(by)
+            };
+            let (_, answered) = asks
+                .ask(&kept(target), &facts)
+                .map_err(|reason| ActionCallError::Refused { reason })?;
+            let (answer, lasts) = match answered.wait().ok_or_else(not_allowed)? {
+                Ok(Some(0)) => (Answer::Allow, Lifetime::UntilRevoked),
+                Ok(Some(_)) => return Ok(Lifetime::Once),
+                Ok(None) => (Answer::Deny, Lifetime::UntilRevoked),
+                Err(reason) => return Err(ActionCallError::Refused { reason }),
+            };
+            self.grants
+                .answer(TERMINAL, DeviceCap::HostShell, answer, lasts);
+            (answer == Answer::Allow)
+                .then_some(lasts)
+                .ok_or_else(not_allowed)
+        }
+    }
+
+    /// Hand the shell runtime how long the person allows their own shell; `None`: not at all.
+    fn hand(lasts: Option<Lifetime>) -> Result<(), ActionCallError> {
+        let allow = json!({ "op": "allow-host", "expiry": lasts });
+        super::super::ush_line::here()
+            .ask_value("", &allow)
+            .map(drop)
+            .map_err(|error| ActionCallError::Unavailable {
+                reason: error.to_string(),
+            })
+    }
+
+    /// An open the person did not allow, refused alike whether they were never asked or said no.
+    fn refused(error: ActionCallError) -> ActionCallError {
+        match error {
+            ActionCallError::ConfirmationRequired(_) => not_allowed(),
+            other => other,
+        }
+    }
+
+    fn not_allowed() -> ActionCallError {
+        ActionCallError::Refused {
+            reason: t("host-shell-not-allowed"),
+        }
     }
 }
 
@@ -135,3 +254,7 @@ mod platform {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "host_shells_tests.rs"]
+mod tests;

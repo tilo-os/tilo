@@ -63,6 +63,10 @@ impl ShellSource for Runtime {
                     reason: error.to_string(),
                 })?;
         let said: Value = serde_json::from_slice(&answer.line).unwrap_or_default();
+        // This computer's own shell waits for its person's yes, which whoever opens it asks for.
+        if said.get("result").and_then(Value::as_str) == Some("host-not-allowed") {
+            return Err(ActionCallError::ConfirmationRequired(Box::default()));
+        }
         if answer.descriptors.is_empty() {
             return Err(ActionCallError::Refused {
                 reason: refusal(&said, &answer.line),

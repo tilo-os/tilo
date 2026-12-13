@@ -1318,7 +1318,6 @@ portal-access-input-capture = your keyboard and pointer
 portal-access-global-shortcuts = global keyboard shortcuts
 portal-access-notification = your notifications
 portal-access-secret = your saved passwords
-portal-access-host-shell = the device's own shell
 portal-access-generic = { $capability }
 portal-access-network = the internet
 portal-network-hosts = { $app } wants to reach these sites. Everyone in this workspace sees this and can take it back.

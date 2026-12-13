@@ -15,7 +15,7 @@
 
 use std::fs;
 
-use std::io::{BufRead as _, Write as _};
+use std::io::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -724,21 +724,6 @@ fn probe_session(
     tilo_test_env::StandIn,
 ) {
     probe_session_on(home, started, None)
-}
-
-/// The same session with the desktop services of a login running beside it,
-/// which is where the questions the person answers on the sheet are asked.
-fn probe_session_with_services(
-    home: &mut tilo_test_env::TestHome,
-    started: &Path,
-    bus: &tilo_test_env::PrivateBus,
-) -> (
-    crate::common::held::Hosted,
-    Rc<Apps>,
-    Arc<Launches>,
-    tilo_test_env::StandIn,
-) {
-    probe_session_on(home, started, Some(bus))
 }
 
 /// The session `home` starts its apps in, with `bus` 's desktop services beside it when there is a
@@ -2133,145 +2118,6 @@ fn an_apps_own_slots_stand_in_its_windows_bar_in_a_running_session() {
         },
     );
     capture_to(&mut session, "app-slots-in-the-bar");
-
-    // The session serves no question about the device's own shell here, so even an app handed
-    // it is told the target stays closed on the connection it asked on.
-    probe_declares_ush(&home);
-    device_shell_stays_closed(&mut session, &launches, pid, tab);
-}
-
-/// Ask, for [`PROBE`]'s window, for the device's own shell: the app is told the target stays
-/// closed on the connection it asked on. What it was told, as the test reads it.
-fn device_shell_stays_closed(
-    session: &mut Session,
-    launches: &Arc<Launches>,
-    pid: u32,
-    tab: u64,
-) -> String {
-    let mut asking = ask(
-        launches,
-        PROBE,
-        pid,
-        tab,
-        &FloatingSurfaceClientMessage::AllowHostShell,
-    );
-    let closed = FloatingSurfaceHostMessage::HostShellAllowed { allowed: false };
-    let told = host_frames(session, &mut asking, |told| told.contains(&closed));
-    assert!(
-        told.contains(&closed),
-        "the app is told the target stays closed: {told:?}"
-    );
-    format!("{told:?}")
-}
-
-/// Make [`PROBE`]'s package declare the runtime (`ush`), as Terminal's does: only such an app asks
-/// for the device's own shell.
-fn probe_declares_ush(home: &tilo_test_env::TestHome) {
-    let manifest = home
-        .data()
-        .join("tilo-apps")
-        .join("payload")
-        .join(PROBE)
-        .join("manifest.toml");
-    let mut source = fs::read_to_string(&manifest).unwrap();
-    source.push_str("\n[sandbox.services]\nush = \"required@31\"\n");
-    fs::write(&manifest, source).unwrap();
-}
-
-/// An app not handed the device's shell never puts the question in front of the person: it is told
-/// the target stays closed, and why.
-#[test]
-fn only_an_app_handed_the_device_shell_asks_for_it() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut home = tilo_test_env::TestHome::new().unwrap();
-    let started = home.home().join("starts");
-    let bus = tilo_test_env::PrivateBus::start();
-    let (mut session, apps, launches, _launcher) =
-        probe_session_with_services(&mut home, &started, &bus);
-    let (pid, _, tab) = probe_showing(&mut session, &apps, &started);
-
-    let told = device_shell_stays_closed(&mut session, &launches, pid, tab);
-    assert!(told.contains("only an app handed"), "and why: {told}");
-    session.step(Duration::from_millis(1)).unwrap();
-    assert!(
-        crate::common::person_asked_now().is_empty(),
-        "the person is asked nothing"
-    );
-}
-
-/// The person's answer to the question about the device's own shell reaches the app: the question
-/// is asked of the person, the answer is handed to the runtime's supervisor as the allow it
-/// records, and the app hears on the connection it asked on that the target is open.
-#[test]
-fn the_answer_to_the_device_shell_question_reaches_the_app() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut home = tilo_test_env::TestHome::new().unwrap();
-    let started = home.home().join("starts");
-    let bus = tilo_test_env::PrivateBus::start();
-    let (mut session, apps, launches, _launcher) =
-        probe_session_with_services(&mut home, &started, &bus);
-    let (pid, _, tab) = probe_showing(&mut session, &apps, &started);
-    probe_declares_ush(&home);
-
-    // The runtime's supervisor stands where the session dials it, and records the allow it is
-    // handed.
-    let socket = launcher::services::socket_for("ush");
-    fs::create_dir_all(socket.parent().expect("a socket in a directory")).unwrap();
-    let supervisor =
-        std::os::unix::net::UnixListener::bind(&socket).expect("the supervisor listens");
-    let recorded = std::thread::spawn(move || {
-        let (stream, _) = supervisor.accept().expect("the session dials in");
-        let mut line = String::new();
-        std::io::BufReader::new(&stream)
-            .read_line(&mut line)
-            .expect("the allow");
-        let request: serde_json::Value = serde_json::from_str(line.trim()).expect("a request");
-        assert_eq!(
-            request["op"], "allow-host",
-            "the allow is the only op asked for"
-        );
-        assert!(
-            request.get("expiry").is_some(),
-            "the allow names how long it lasts: {request}"
-        );
-        (&stream)
-            .write_all(b"{\"result\":\"allowed\"}\n")
-            .expect("the recorded allow is answered");
-    });
-
-    let mut asking = ask(
-        &launches,
-        PROBE,
-        pid,
-        tab,
-        &FloatingSurfaceClientMessage::AllowHostShell,
-    );
-    crate::common::person_answers(&mut session, tilo_service::Answer::default());
-
-    asking
-        .set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
-    // The answer reaches the app on a turn of the session's; a counted number of turns is not the
-    // answer arriving, so the wait is for the answer itself.
-    let mut seen = Vec::new();
-    let heard = crate::common::wait_maybe(&mut session, |session| {
-        session.step(Duration::from_millis(1)).unwrap();
-        let mut chunk = [0u8; 512];
-        match std::io::Read::read(&mut asking, &mut chunk) {
-            Ok(read) => seen.extend_from_slice(&chunk[..read]),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(error) => panic!("the connection broke: {error}"),
-        }
-        String::from_utf8_lossy(&seen)
-            .contains("\"allowed\":true")
-            .then_some(())
-    });
-    assert!(
-        heard.is_some(),
-        "the app hears the target is open: {:?}",
-        String::from_utf8_lossy(&seen)
-    );
-    recorded.join().expect("the supervisor saw the allow");
 }
 
 /// The class the X11 app's window announces: no program name here matches it,

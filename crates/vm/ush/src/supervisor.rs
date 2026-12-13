@@ -1144,7 +1144,7 @@ pub fn unbuildable(
 }
 
 /// Take the person's answer for Terminal's Host target. Only a caller outside every app sandbox —
-/// the session, which keeps the answer — may hand it.
+/// the daemon, which keeps the answer — may hand it.
 fn allow_host(
     caller: &crate::host::Caller,
     expiry: Option<tilo_action_types::Lifetime>,
