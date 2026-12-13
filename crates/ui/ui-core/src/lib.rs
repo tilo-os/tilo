@@ -175,7 +175,6 @@ pub mod widgets {
     };
 }
 pub use tilo_lock::deferred;
-pub mod reader_hud;
 /// Rich text as a component shows it: paragraphs with their marks, and how each reference in them reads
 /// (`ui.BlockEditor`'s value), the one model the runtime sends and the window draws.
 pub use tilo_ui_graph::rich;
@@ -212,10 +211,6 @@ pub use tilo_lock as lock;
 pub use tilo_rt as rt;
 pub use {pictures::BLOB_SCHEME, pictures::Pictures, pictures::Shown as ShownPicture};
 pub use {pictures::lend_content, pictures::set_remote_fetcher};
-pub use {
-    reader_hud::HudAction, reader_hud::HudControls, reader_hud::HudPlacement, reader_hud::HudSide,
-    reader_hud::HudSwatch, reader_hud::MarkerDrag, reader_hud::SelectionHud,
-};
 pub use {
     tilo_text_layout::paragraph::ComposedLine, tilo_text_layout::paragraph::ParagraphBox,
     tilo_text_layout::paragraph::ParagraphOptions, tilo_text_layout::paragraph::compose_paragraph,

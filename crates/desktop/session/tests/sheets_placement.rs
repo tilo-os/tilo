@@ -87,23 +87,7 @@ fn rect(session: &mut Session, app: &str) -> (i32, i32, i32, i32) {
 }
 
 /// The displays the shell publishes, in reading order.
-fn displays(session: &Session) -> Vec<ResourceSpec> {
-    fn find(resources: &[ResourceSpec], hit: &dyn Fn(&ResourceSpec) -> bool) -> Vec<ResourceSpec> {
-        resources
-            .iter()
-            .flat_map(|resource| {
-                let mut found = find(&resource.children, hit);
-                if hit(resource) {
-                    found.insert(0, resource.clone());
-                }
-                found
-            })
-            .collect()
-    }
-    find(&session.resources(), &|resource| {
-        resource.kind == DISPLAY_KIND
-    })
-}
+use crate::common::helpers::displays;
 
 fn focuses(session: &mut Session, client: &mut Client, index: usize) {
     let display = displays(session)[index].id.clone();

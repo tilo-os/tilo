@@ -57,31 +57,7 @@ fn packages(home: &mut tilo_test_env::TestHome, packages: &[(&str, &str, &str)])
         let manifest = payload.join("manifest.toml");
         fs::write(
             &manifest,
-            format!(
-                "[package]\n\
-                 id = \"{id}\"\n\
-                 version = \"1.0.0\"\n\
-                 kind = \"app\"\n\
-                 name = \"{name}\"\n\
-                 \n\
-                 [publisher]\n\
-                 identity = \"ed25519:{key}\"\n\
-                 signature = \"\"\n\
-                 \n\
-                 [sandbox]\n\
-                 namespaces = [\"user\"]\n\
-                 seccomp = \"tilo-default\"\n\
-                 landlock = \"strict\"\n\
-                 \n\
-                 [sandbox.net]\n\
-                 mode = \"off\"\n\
-                 \n\
-                 [entrypoint]\n\
-                 bin = \"bin/app\"\n\
-                 type = \"gui\"\n\
-                 {more}\n",
-                key = "11".repeat(32),
-            ),
+            crate::common::helpers::test_package_manifest(id, name, &format!("{more}\n")),
         )
         .unwrap();
         write!(

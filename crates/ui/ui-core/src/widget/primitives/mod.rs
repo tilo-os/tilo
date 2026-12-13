@@ -5,7 +5,6 @@ mod bar_chip;
 #[path = "bar_chip_component.rs"]
 mod bar_chip_component;
 mod bar_control;
-mod control_row_paint;
 mod disclosure_row;
 mod facts;
 mod floating_panel;
@@ -21,7 +20,6 @@ mod text_stack;
 pub use bar_chip::{BarChipFace, BarChipLayout};
 pub use bar_chip_component::{BarChip, BarChipProps};
 pub use bar_control::{BarControlFace, IconButton};
-pub use control_row_paint::{control_fill, control_radius, paint_control_row, paint_severity_rail};
 pub use disclosure_row::{DisclosureGroup, DisclosureRow, DisclosureRowProps, DisclosureState};
 pub use facts::{Fact, FactMark, FactProps, Facts, FactsFace, FactsProps};
 pub use surfaces_component::{
@@ -31,7 +29,7 @@ pub use surfaces_component::{
 
 pub use floating_panel::{FloatingPanel, FloatingPanelFace, FloatingPanelLayout, snap_to_edges};
 pub use key_hint::{KeyHint, KeyHintProps, KeyHints, KeyHintsFace, KeyHintsProps};
-pub use surface::{DensityRegion, Surface, SurfaceLevel, paint_surface, paint_window_card};
+pub use surface::{Surface, SurfaceLevel, paint_surface, paint_window_card};
 pub use text_stack::{
     StackSize, TextLineAlign, TextLineFace, TextStack, TextStackFace, TextStackProps,
 };

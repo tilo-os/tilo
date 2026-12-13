@@ -45,12 +45,6 @@ pub fn in_app(app: &str) -> String {
     crate::desktop::i18n::t_args("people-panel-in-app", &[("app", app.to_owned().into())])
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RosterStatus {
-    pub text: String,
-    pub source: LineSource,
-}
-
 /// Who wrote a line shown about someone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineSource {

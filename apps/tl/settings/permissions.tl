@@ -10,6 +10,7 @@ view permissions_pane() {
     state confirming_revoke: Bool = false
     state revoke_id: Text = ""
     state revoke_holder: Text = ""
+    state revoke_workspace: Text = ""
     let p = device.privacy
     let access = workspace.access
     ui.Section("This device") {
@@ -184,11 +185,13 @@ view permissions_pane() {
         } else if access.workspaces.is_empty() {
             ui.Text("No workspace here gives anything beyond its own documents.", role: .caption)
         }
+        let active_workspace = if let gov = access.governance { gov.workspace } else { "" }
         for granted_in in access.workspaces {
             ui.Text(
                 if granted_in.name == "" { "This workspace" } else { granted_in.name },
                 role: .label,
             )
+            let is_active_workspace = active_workspace == "" or granted_in.id == active_workspace
             for grant in granted_in.grants {
                 ui.ListRow(grant.holder, secondary: grant.allows, icon: .shield) {
                     trailing: {
@@ -202,11 +205,14 @@ view permissions_pane() {
                                 )
                             }
                             ui.Chip(grant.section, tone: .neutral)
-                            if grant.can_revoke {
+                            if grant.can_revoke and is_active_workspace {
                                 ui.Button("Take back", size: .small, role: .destructive) {
                                     on press: set(revoke_id, grant.id)
                                         .then(
                                             set(revoke_holder, grant.holder),
+                                        )
+                                        .then(
+                                            set(revoke_workspace, granted_in.id),
                                         )
                                         .then(
                                             set(confirming_revoke, true),
@@ -218,6 +224,13 @@ view permissions_pane() {
                 }
             }
         }
+        let revoke_matches_workspace = access.known
+            and revoke_workspace != ""
+            and (active_workspace == "" or revoke_workspace == active_workspace)
+            and access.workspaces.any(
+                w -> w.id == revoke_workspace
+                    and w.grants.any(g -> g.id == revoke_id and g.can_revoke),
+            )
         ui.ModalDialog(
             title: "Take back this permission?",
             description: "It stops applying at once. Review its activity first if you are unsure.",
@@ -225,14 +238,24 @@ view permissions_pane() {
             tertiary: "Review activity first",
             primary: "Take back permission",
             destructive: true,
-            open: confirming_revoke,
+            open: confirming_revoke and revoke_matches_workspace,
         ) {
-            on act_primary: workspace.access
-                .revoke(id: revoke_id)
+            on act_primary: {
+                if revoke_matches_workspace {
+                    workspace.access
+                        .revoke(id: revoke_id)
+                        .then(set(confirming_revoke, false))
+                        .then(set(revoke_workspace, ""))
+                } else {
+                    set(confirming_revoke, false).then(set(revoke_workspace, ""))
+                }
+            }
+            on act_secondary: set(confirming_revoke, false).then(set(revoke_workspace, ""))
+            on act_tertiary: workspace.access
+                .review_activity()
                 .then(set(confirming_revoke, false))
-            on act_secondary: set(confirming_revoke, false)
-            on act_tertiary: workspace.access.review_activity().then(set(confirming_revoke, false))
-            on dismiss: set(confirming_revoke, false)
+                .then(set(revoke_workspace, ""))
+            on dismiss: set(confirming_revoke, false).then(set(revoke_workspace, ""))
             ui.Text(revoke_holder, role: .caption, secondary: true)
         }
     }

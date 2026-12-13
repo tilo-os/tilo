@@ -458,42 +458,6 @@ fn item_bounds(
         .then_some(only)
 }
 
-/// Exact resource geometry after the host has translated a checked publication.
-pub fn resource_bounds(
-    tree: &crate::a11y_tree::SemanticTree,
-    bindings: &[tilo_ui_base::widget::ControlBindingMetadata],
-    address: &tilo_actions::ActionAddress,
-) -> Option<(vello::kurbo::Rect, u64)> {
-    let resource = tree.node(&tilo_ui_base::a11y::SemanticId(format!(
-        "r:{}",
-        address.resource
-    )))?;
-    if !resource.durable_identity || resource.action(&address.action).is_none() {
-        return None;
-    }
-    let mut only = None;
-    let mut ambiguous = false;
-    visit_action_ui_routes(tree, bindings, address, &mut |_, _, node| {
-        if let Some(previous) = only {
-            ambiguous |= previous != &node.id;
-        } else {
-            only = Some(&node.id);
-        }
-    });
-    if ambiguous {
-        return None;
-    }
-    let node = tree.node(only?)?;
-    let bounds = node.bounds?;
-    let widget = node.widget_taffy_id?;
-    ([bounds.x0, bounds.y0, bounds.x1, bounds.y1]
-        .into_iter()
-        .all(f64::is_finite)
-        && bounds.width() > 0.0
-        && bounds.height() > 0.0)
-        .then_some((bounds, widget))
-}
-
 fn names_a_place(bounds: vello::kurbo::Rect, viewport: vello::kurbo::Rect) -> bool {
     bounds.width() < viewport.width() - 1.0 || bounds.height() < viewport.height() - 1.0
 }

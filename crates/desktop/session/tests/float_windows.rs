@@ -432,23 +432,7 @@ fn shots() -> PathBuf {
 fn capture(session: &mut Session, name: &str) {
     let dir = shots();
     std::fs::create_dir_all(&dir).expect("the shots directory");
-    let shot = session
-        .compositor()
-        .screenshot("HEADLESS-1")
-        .expect("screenshot");
-    image::save_buffer(
-        dir.join(format!("{name}.png")),
-        &shot.rgba,
-        shot.width,
-        shot.height,
-        image::ColorType::Rgba8,
-    )
-    .expect("write the frame");
-    std::fs::write(
-        dir.join(format!("{name}.labels")),
-        session.accessible_labels().join("\n"),
-    )
-    .expect("write the labels");
+    crate::common::helpers::save_shot(session, &dir, name, true);
 }
 
 /// The chord lifts the window in front above the shell at the floating window's size, the place it

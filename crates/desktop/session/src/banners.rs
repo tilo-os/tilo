@@ -3,12 +3,6 @@
 
 use tilo_notifications_service::centre::{DesktopNotifications, Notification};
 
-/// The margin a panel pinned to a display's top-right corner keeps from its edge: one number for
-/// the banner stack, the notification centre and quick settings, so the corner reads as one place
-/// rather than three panels that nearly line up. The overlay stack that hangs the centre and
-/// quick settings under the bar reads this constant too.
-pub const CORNER_INSET: f64 = 8.0;
-
 /// What a surface shows: a copy of the live banners.
 #[derive(Clone, Debug, Default)]
 pub struct BannerFeed {

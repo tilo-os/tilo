@@ -102,6 +102,17 @@ impl WebWindow {
         self.notices.clear();
     }
 
+    /// Dismiss one active notice by index, or clear all notices when `index` is `None`.
+    pub fn dismiss_notice(&mut self, index: Option<usize>) {
+        match index {
+            Some(idx) if idx < self.notices.len() => {
+                self.notices.remove(idx);
+            }
+            None => self.notices.clear(),
+            _ => {}
+        }
+    }
+
     /// Dismiss the active form overlay.
     pub fn clear_form(&mut self) {
         self.active_form = None;
@@ -242,14 +253,20 @@ impl WebWindow {
                     Words::Phrase { id, .. } => crate::i18n::t(&id),
                 };
                 let mut msg = raw.trim();
-                for prefix in [
-                    "the action failed and was rolled back:",
-                    "trap:",
-                    "abort:",
-                    "abort:",
-                ] {
-                    if let Some(rest) = msg.strip_prefix(prefix) {
-                        msg = rest.trim();
+                loop {
+                    let before = msg;
+                    for prefix in [
+                        "Error:",
+                        "the action failed and was rolled back:",
+                        "trap:",
+                        "abort:",
+                    ] {
+                        if let Some(rest) = msg.strip_prefix(prefix) {
+                            msg = rest.trim();
+                        }
+                    }
+                    if msg == before {
+                        break;
                     }
                 }
                 let message = msg.to_owned();
@@ -333,7 +350,7 @@ impl WebWindow {
         }
         if !self.notices.is_empty() {
             out.push_str("<div class=\"w-notices\" aria-live=\"polite\">");
-            for notice in &self.notices {
+            for (i, notice) in self.notices.iter().enumerate() {
                 let kind_cls = match notice.kind {
                     NoticeKind::Error => " kind-error",
                     NoticeKind::Warning => " kind-warning",
@@ -342,10 +359,19 @@ impl WebWindow {
                 };
                 let _ = write!(
                     out,
-                    "<div class=\"w-notice{kind_cls}\" role=\"status\"><span>{}</span>\
-                     <button type=\"button\" class=\"w-notice-dismiss\" aria-label=\"Dismiss\" \
-                     onclick=\"this.closest('.w-notice')?.remove()\">×</button></div>",
+                    "<div class=\"w-notice{kind_cls}\" role=\"status\"><span class=\"w-notice-msg\">{}</span><div class=\"w-notice-actions\">",
                     escape(&notice.message)
+                );
+                if notice.undo {
+                    out.push_str(
+                        "<button type=\"button\" class=\"w-btn plain small w-notice-undo\" data-a=\"undo\">Undo</button>",
+                    );
+                }
+                let _ = write!(
+                    out,
+                    "<button type=\"button\" class=\"w-notice-dismiss\" aria-label=\"Dismiss\" \
+                     data-dismiss-notice=\"{i}\" data-a=\"dismiss_notice\" data-val=\"{i}\">{}</button></div></div>",
+                    tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::X)
                 );
             }
             out.push_str("</div>");
@@ -399,9 +425,10 @@ impl WebWindow {
     pub(crate) fn render_node(&self, level: Level, node: &Node, out: &mut String) {
         if let Some(name) = component_name(&node.kind) {
             if let Some(desc) = catalogue().get(name) {
-                // Attached overlays (ContextMenu, HoverToolbar, SwipeActions) attach to their
-                // parent control and only open on demand — never render inline in normal flow.
-                if desc.semantics.attaches {
+                // Attached overlays (ContextMenu, SwipeActions) attach to their parent control
+                // and only open on demand — never render inline in normal flow. HoverToolbar
+                // renders as a hover-revealed trailing toolbar.
+                if desc.semantics.attaches && name != "HoverToolbar" {
                     return;
                 }
                 let mut source = WebNodeSource {
@@ -544,17 +571,86 @@ impl WebWindow {
                     .get("state")
                     .and_then(wire_text)
                     .unwrap_or("view");
+                let title = node
+                    .props
+                    .get("title")
+                    .or_else(|| node.props.get("label"))
+                    .or_else(|| node.props.get("app"))
+                    .and_then(wire_text)
+                    .unwrap_or("");
+                let target_ref = node
+                    .props
+                    .get("target")
+                    .or_else(|| node.props.get("ref"))
+                    .or_else(|| node.props.get("resource"))
+                    .map(wire_display)
+                    .filter(|s| !s.is_empty());
+                let editable = node
+                    .props
+                    .get("editable")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
                 let _ = write!(
                     out,
                     "<div class=\"w-embed-view\" data-state=\"{}\"",
                     escape(state)
                 );
+                if let Some(ref target) = target_ref {
+                    let _ = write!(out, " data-embed-target=\"{}\"", escape(target));
+                }
                 write_node_key(node, out);
                 out.push('>');
+                if !title.is_empty()
+                    || target_ref.is_some()
+                    || editable
+                    || node.events.contains_key("edit")
+                    || node.events.contains_key("save")
+                {
+                    out.push_str("<div class=\"w-embed-view-head\">");
+                    let _ = write!(
+                        out,
+                        "<span class=\"w-embed-view-title\">{}</span><div class=\"w-embed-view-actions\">",
+                        escape(if title.is_empty() {
+                            "Embedded view"
+                        } else {
+                            title
+                        })
+                    );
+                    if let Some(ref target) = target_ref {
+                        let _ = write!(
+                            out,
+                            "<button type=\"button\" class=\"w-btn plain small\" data-split-open=\"{}\" data-stop-prop=\"true\" aria-label=\"Split beside\" title=\"Split beside\">{}<span>Split</span></button>",
+                            escape(target),
+                            tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::PanelRight)
+                        );
+                    }
+                    if editable || node.events.contains_key("edit") {
+                        out.push_str("<button type=\"button\" class=\"w-btn plain small\" data-embed-edit=\"1\"");
+                        if node.events.contains_key("edit") {
+                            write_node_event(node, None, "edit", out);
+                        }
+                        let _ = write!(
+                            out,
+                            " data-stop-prop=\"true\" aria-label=\"Edit\">{}<span>Edit</span></button>",
+                            tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Pencil)
+                        );
+                    }
+                    if node.events.contains_key("save") {
+                        out.push_str("<button type=\"button\" class=\"w-btn primary small\" data-embed-save=\"1\"");
+                        write_node_event(node, None, "save", out);
+                        let _ = write!(
+                            out,
+                            " data-stop-prop=\"true\" aria-label=\"Save\">{}<span>Save</span></button>",
+                            tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Save)
+                        );
+                    }
+                    out.push_str("</div></div>");
+                }
+                out.push_str("<div class=\"w-embed-view-body\">");
                 for child in &node.children {
                     self.render_node(level, child, out);
                 }
-                out.push_str("</div>");
+                out.push_str("</div></div>");
             }
             _ => {
                 out.push_str("<div class=\"w-box\"");
@@ -642,6 +738,13 @@ impl WebWindow {
                         other => Some(other),
                     }
                 }
+                if let Some(group_heading) = format_list_group(node) {
+                    let _ = write!(
+                        out,
+                        "<div class=\"w-list-group-head\">{}</div>",
+                        escape(&group_heading)
+                    );
+                }
                 let author_val = node.props.get("author").and_then(unwrap_opt);
                 let author_name = author_val.and_then(|v| match v {
                     WireVal::Actor(a) if !a.name.trim().is_empty() => {
@@ -655,6 +758,13 @@ impl WebWindow {
                         .map(|s| s.trim().to_owned()),
                     _ => None,
                 });
+                let author_hue: Option<u8> = author_val.and_then(|v| match v {
+                    WireVal::Actor(a) => a.hue,
+                    WireVal::Map(m) => map_get(m, "hue")
+                        .and_then(wire_int)
+                        .and_then(|n| u8::try_from(n).ok()),
+                    _ => None,
+                });
                 let is_agent = author_val.is_some_and(|v| match v {
                     WireVal::Actor(a) => matches!(
                         a.id.member_id(),
@@ -666,14 +776,38 @@ impl WebWindow {
                     }
                     _ => false,
                 });
+                let done = node.props.get("done").and_then(wire_bool).unwrap_or(false)
+                    || node
+                        .props
+                        .get("removed")
+                        .and_then(wire_bool)
+                        .unwrap_or(false);
+                let depth = node
+                    .props
+                    .get("depth")
+                    .and_then(wire_int)
+                    .unwrap_or(0)
+                    .clamp(0, 8);
+                let formatted_time = node.props.get("time").and_then(format_wire_list_date);
                 let has_header = author_name.is_some();
-                out.push_str(if has_header {
-                    "<div class=\"w-list-item w-msg\""
+                let mut cls = String::from(if has_header {
+                    "w-list-item w-msg"
                 } else {
-                    "<div class=\"w-list-item\""
+                    "w-list-item"
                 });
+                if done {
+                    cls.push_str(" done");
+                }
+                let _ = write!(out, "<div class=\"{cls}\"");
                 if is_agent {
                     out.push_str(" data-agent=\"1\"");
+                }
+                if depth > 0 {
+                    let _ = write!(
+                        out,
+                        " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
+                        depth * 20
+                    );
                 }
                 write_node_key(node, out);
                 out.push('>');
@@ -684,13 +818,25 @@ impl WebWindow {
                         .unwrap_or('?')
                         .to_uppercase()
                         .to_string();
+                    let hue_style = author_hue.map_or_else(String::new, |h| {
+                        let slot = usize::from(h) % tilo_ui_base::tokens::colors::PRESENCE_LEN;
+                        format!(
+                            " style=\"background:var(--tilo-presence-{slot});color:var(--tilo-on-accent)\""
+                        )
+                    });
                     let _ = write!(
                         out,
-                        "<div class=\"w-msg-head\"><span class=\"w-msg-avatar{}\" aria-hidden=\"true\">{}</span><span class=\"w-msg-author\">{}</span></div>",
+                        "<div class=\"w-msg-head\"><span class=\"w-msg-avatar{}\"{hue_style} aria-hidden=\"true\">{}</span><span class=\"w-msg-author\">{}</span>",
                         if is_agent { " agent" } else { "" },
                         escape(&initial),
                         escape(&name),
                     );
+                    if let Some(ts) = formatted_time.as_deref() {
+                        let _ = write!(out, "<time class=\"w-msg-time\">{}</time>", escape(ts));
+                    }
+                    out.push_str("</div>");
+                } else if let Some(ts) = formatted_time.as_deref() {
+                    let _ = write!(out, "<time class=\"w-msg-time\">{}</time>", escape(ts));
                 }
                 for child in &node.children {
                     if matches!(child.kind.as_str(), "part" | "slot")
@@ -740,7 +886,9 @@ impl WebWindow {
                 {
                     out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
                 } else if icon_only {
-                    out.push_str("⋯");
+                    out.push_str(&tilo_ui_base::icons::glyph_svg(
+                        tilo_ui_base::icons::Icon::MoreHorizontal,
+                    ));
                 }
                 if !icon_only && !label.is_empty() {
                     let _ = write!(out, "<span>{}</span>", escape(label));
@@ -780,17 +928,312 @@ impl WebWindow {
             }
             "BoardList" => {
                 let title = node.props.get("title").and_then(wire_text).unwrap_or("");
+                let count = node.props.get("count").and_then(wire_int);
+                let action = node
+                    .props
+                    .get("action")
+                    .and_then(wire_text)
+                    .filter(|s| !s.is_empty());
                 out.push_str("<section class=\"w-board-col\"");
                 write_node_key(node, out);
                 let _ = write!(
                     out,
-                    "><header class=\"w-board-col-head\">{}</header><div class=\"w-board-col-body\">",
+                    "><header class=\"w-board-col-head\"><span>{}</span>",
                     escape(title)
                 );
+                if let Some(cnt) = count
+                    && cnt > 0
+                {
+                    let _ = write!(out, "<span class=\"w-badge tone-neutral\">{cnt}</span>");
+                }
+                out.push_str("</header><div class=\"w-board-col-body\">");
+                let mut foot_nodes = Vec::new();
+                for child in &node.children {
+                    if matches!(child.kind.as_str(), "part" | "slot")
+                        && child.props.get("name").and_then(wire_text) == Some("foot")
+                    {
+                        foot_nodes.extend(child.children.iter());
+                        continue;
+                    }
+                    self.render_node(level, child, out);
+                }
+                out.push_str("</div>");
+                if !foot_nodes.is_empty() || action.is_some() {
+                    out.push_str("<div class=\"w-board-col-foot\">");
+                    for foot_child in foot_nodes {
+                        self.render_node(level, foot_child, out);
+                    }
+                    if let Some(act_label) = action {
+                        out.push_str("<button type=\"button\" class=\"w-btn plain small\"");
+                        write_node_event(node, None, "act", out);
+                        let _ = write!(out, ">{}</button>", escape(act_label));
+                    }
+                    out.push_str("</div>");
+                }
+                out.push_str("</section>");
+            }
+            "TreeViewNode" => {
+                let label = node.props.get("label").and_then(wire_text).unwrap_or("");
+                let selected = node
+                    .props
+                    .get("selected")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let removed = node
+                    .props
+                    .get("removed")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let branch = node
+                    .props
+                    .get("branch")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let depth = node
+                    .props
+                    .get("depth")
+                    .and_then(wire_int)
+                    .unwrap_or(0)
+                    .clamp(0, 8);
+                let progress = node
+                    .props
+                    .get("progress")
+                    .and_then(wire_text)
+                    .filter(|s| !s.is_empty());
+                let mut cls = String::from("w-tree-node");
+                if selected {
+                    cls.push_str(" selected");
+                }
+                if removed {
+                    cls.push_str(" done");
+                }
+                let _ = write!(
+                    out,
+                    "<div class=\"{cls}\" role=\"treeitem\" aria-selected=\"{selected}\""
+                );
+                if depth > 0 {
+                    let _ = write!(
+                        out,
+                        " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
+                        10 + depth * 18
+                    );
+                }
+                write_node_key(node, out);
+                let navigates = node.props.get("navigates").and_then(wire_bool);
+                if node.events.contains_key("activate") {
+                    write_node_event(node, None, "activate", out);
+                } else if navigates != Some(false) {
+                    write_node_event(node, catalogue().get("TreeViewNode"), "activate", out);
+                }
+                out.push_str(" tabindex=\"0\">");
+                if branch {
+                    let _ = write!(
+                        out,
+                        "<span class=\"w-tree-fold\" aria-hidden=\"true\">{}</span>",
+                        tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::ChevronRight)
+                    );
+                }
+                let mut row_node: Option<&Node> = None;
+                let mut toolbar_nodes: Vec<&Node> = Vec::new();
+                for child in &node.children {
+                    if matches!(child.kind.as_str(), "part" | "slot") {
+                        match child.props.get("name").and_then(wire_text) {
+                            Some("row") => {
+                                row_node = child.children.first();
+                            }
+                            Some("toolbar") => {
+                                toolbar_nodes.extend(child.children.iter());
+                            }
+                            _ => {}
+                        }
+                    } else if component_name(&child.kind) == Some("TreeViewRow") {
+                        row_node = Some(child);
+                    }
+                }
+                if let Some(rn) = row_node {
+                    if let Some(checked) = rn.props.get("checkbox").and_then(wire_bool) {
+                        let _ = write!(
+                            out,
+                            "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\"{}>",
+                            escape(&node.key),
+                            if checked { " checked" } else { "" }
+                        );
+                    }
+                    if let Some(icon_name) = rn.props.get("icon").and_then(wire_text)
+                        && let Some(icon) = tilo_ui_base::icons::Icon::from_name(icon_name)
+                    {
+                        out.push_str("<span class=\"w-row-icon\">");
+                        out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                        out.push_str("</span>");
+                    }
+                }
+                let _ = write!(out, "<span class=\"w-tree-label\">{}</span>", escape(label));
+                if let Some(rn) = row_node {
+                    if let Some(sec) = rn
+                        .props
+                        .get("secondary")
+                        .and_then(wire_text)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let _ = write!(
+                            out,
+                            "<span class=\"w-tree-secondary\">{}</span>",
+                            escape(sec)
+                        );
+                    }
+                    if let Some(tr) = rn
+                        .props
+                        .get("trailing")
+                        .and_then(wire_text)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let _ =
+                            write!(out, "<span class=\"w-tree-trailing\">{}</span>", escape(tr));
+                    }
+                }
+                if let Some(prog) = progress {
+                    let _ = write!(
+                        out,
+                        "<span class=\"w-badge tone-neutral\">{}</span>",
+                        escape(prog)
+                    );
+                }
+                if !toolbar_nodes.is_empty() {
+                    out.push_str("<div class=\"w-tree-toolbar\" data-stop-prop=\"true\">");
+                    for tb in toolbar_nodes {
+                        self.render_node(level, tb, out);
+                    }
+                    out.push_str("</div>");
+                }
+                out.push_str("</div>");
+            }
+            "TreeViewRow" => {
+                out.push_str("<span class=\"w-tree-row\"");
+                write_node_key(node, out);
+                out.push('>');
+                if let Some(checked) = node.props.get("checkbox").and_then(wire_bool) {
+                    let _ = write!(
+                        out,
+                        "<input type=\"checkbox\" class=\"w-row-check\" data-stop-prop=\"true\"{}>",
+                        if checked { " checked" } else { "" }
+                    );
+                }
+                if let Some(icon_name) = node.props.get("icon").and_then(wire_text)
+                    && let Some(icon) = tilo_ui_base::icons::Icon::from_name(icon_name)
+                {
+                    out.push_str("<span class=\"w-row-icon\">");
+                    out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                    out.push_str("</span>");
+                }
+                if let Some(sec) = node
+                    .props
+                    .get("secondary")
+                    .and_then(wire_text)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = write!(
+                        out,
+                        "<span class=\"w-tree-secondary\">{}</span>",
+                        escape(sec)
+                    );
+                }
+                if let Some(tr) = node
+                    .props
+                    .get("trailing")
+                    .and_then(wire_text)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = write!(out, "<span class=\"w-tree-trailing\">{}</span>", escape(tr));
+                }
+                out.push_str("</span>");
+            }
+            "ToolbarButton" => {
+                let label = node.props.get("label").and_then(wire_text).unwrap_or("");
+                let labelled = node
+                    .props
+                    .get("labelled")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let enabled = node
+                    .props
+                    .get("enabled")
+                    .and_then(wire_bool)
+                    .unwrap_or(true);
+                let toggled = node.props.get("toggled").and_then(wire_bool);
+                let dot = node.props.get("dot").and_then(wire_bool).unwrap_or(false);
+                let icon = node
+                    .props
+                    .get("icon")
+                    .and_then(wire_text)
+                    .and_then(tilo_ui_base::icons::Icon::from_name);
+                let icon_only = icon.is_some() && !labelled;
+                let mut cls = String::from("w-btn plain small");
+                if toggled == Some(true) {
+                    cls.push_str(" toggled");
+                }
+                if icon_only {
+                    cls.push_str(" icon-only");
+                }
+                let dis = if !enabled { " disabled" } else { "" };
+                let _ = write!(out, "<button type=\"button\" class=\"{cls}\"{dis}");
+                write_node_key(node, out);
+                if enabled {
+                    write_node_event(node, None, "press", out);
+                }
+                if let Some(on) = toggled {
+                    let _ = write!(out, " aria-pressed=\"{on}\"");
+                }
+                if !label.is_empty() {
+                    let desc = node
+                        .props
+                        .get("description")
+                        .and_then(wire_text)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(label);
+                    let _ = write!(
+                        out,
+                        " aria-label=\"{}\" title=\"{}\"",
+                        escape(label),
+                        escape(desc)
+                    );
+                }
+                out.push('>');
+                if let Some(ic) = icon {
+                    out.push_str(&tilo_ui_base::icons::glyph_svg(ic));
+                }
+                if !icon_only && !label.is_empty() {
+                    let _ = write!(out, "<span>{}</span>", escape(label));
+                }
+                if dot {
+                    out.push_str("<span class=\"w-dot tone-accent\"></span>");
+                }
+                if !icon_only
+                    && let Some(key_hint) = node
+                        .props
+                        .get("key")
+                        .and_then(wire_text)
+                        .filter(|s| !s.is_empty())
+                {
+                    let _ = write!(out, "<kbd class=\"w-kbd\">{}</kbd>", escape(key_hint));
+                }
+                out.push_str("</button>");
+            }
+            "ToolbarSeparator" => {
+                out.push_str("<span class=\"w-toolbar-sep\" role=\"separator\"></span>");
+            }
+            "ToolbarSpacer" => {
+                out.push_str("<span class=\"w-toolbar-spacer\"></span>");
+            }
+            "HoverToolbar" => {
+                out.push_str(
+                    "<div class=\"w-hover-toolbar\" role=\"toolbar\" data-stop-prop=\"true\"",
+                );
+                write_node_key(node, out);
+                out.push('>');
                 for child in &node.children {
                     self.render_node(level, child, out);
                 }
-                out.push_str("</div></section>");
+                out.push_str("</div>");
             }
             "DataTableRow" => {
                 out.push_str("<tr class=\"w-table-row\"");
@@ -1456,6 +1899,91 @@ fn wire_display(v: &WireVal) -> String {
         WireVal::Opt(Some(inner)) => wire_display(inner),
         _ => String::new(),
     }
+}
+
+fn format_wire_list_date(v: &WireVal) -> Option<String> {
+    match v {
+        WireVal::Opt(Some(inner)) => format_wire_list_date(inner),
+        WireVal::Text(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Ok(ts) = tilo_failure::ignored!(
+                "timestamp strings may be ISO dates or epoch integers; try next format",
+                trimmed.parse::<tilo_ui_base::format::Timestamp>()
+            ) {
+                let formatted = tilo_ui_base::format::list_date(&ts);
+                return (!formatted.is_empty()).then_some(formatted);
+            }
+            if let Ok(dt) = tilo_failure::ignored!(
+                "date strings may be epoch integers rather than DateTime; try next format",
+                trimmed.parse::<tilo_ui_base::format::DateTime>()
+            ) {
+                let formatted = tilo_ui_base::format::list_date(&dt);
+                return (!formatted.is_empty()).then_some(formatted);
+            }
+            if let Ok(ms) = tilo_failure::ignored!(
+                "unrecognized date strings fall back to no formatted timestamp",
+                trimmed.parse::<i64>()
+            ) {
+                let formatted = if ms.abs() >= 100_000_000_000 {
+                    tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixMillis(ms))
+                } else {
+                    tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixSecs(ms))
+                };
+                return (!formatted.is_empty()).then_some(formatted);
+            }
+            None
+        }
+        WireVal::Int(n) => {
+            let formatted = if n.abs() >= 100_000_000_000 {
+                tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixMillis(*n))
+            } else {
+                tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixSecs(*n))
+            };
+            (!formatted.is_empty()).then_some(formatted)
+        }
+        _ => None,
+    }
+}
+
+fn format_list_group(node: &Node) -> Option<String> {
+    if let Some(date_str) = node
+        .props
+        .get("group_date")
+        .and_then(wire_text)
+        .filter(|s| !s.trim().is_empty())
+    {
+        if let Ok(day) = tilo_failure::ignored!(
+            "group_date falls back to the plain group text when not a calendar date",
+            date_str.trim().parse::<tilo_ui_base::format::Date>()
+        ) {
+            let today = tilo_ui_base::clock::today();
+            let group_done = node
+                .props
+                .get("group_done")
+                .and_then(wire_bool)
+                .unwrap_or(false);
+            let label = if group_done {
+                tilo_ui_base::format::Formats::current().day_done(day, today)
+            } else {
+                tilo_ui_base::format::Formats::current()
+                    .day_fact(day, None, today)
+                    .text
+            };
+            if !label.is_empty() {
+                return Some(label);
+            }
+        }
+        return Some(date_str.trim().to_owned());
+    }
+    node.props
+        .get("group")
+        .and_then(wire_text)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 fn render_ask_overlay(ask: &Ask, out: &mut String) {

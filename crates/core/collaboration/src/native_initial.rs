@@ -167,16 +167,12 @@ pub fn take_manager() -> Option<CollaborationManager> {
 /// Why [`service_capture_bridge`] found no route on a thread building no window: a view the
 /// session draws in its own process, or one an app builds again after its window was made.
 pub const NOT_BUILDING: &str = "no window is being built on this thread";
+#[cfg(feature = "broker-transport")]
 const NO_BROKER: &str = "the window's connection is not to a broker";
+#[cfg(feature = "broker-transport")]
 const OTHER_TRANSPORT: &str = "the window's connection is not the session's broker";
+#[cfg(not(feature = "broker-transport"))]
 const NO_SESSION_BUILD: &str = "this build reaches no session";
-/// Whether `why` [`service_capture_bridge`] found no route says the window is the session's own
-/// (drawn in its process, on a connection that is no broker's) rather than an app's in a session
-/// whose route went missing.
-#[must_use]
-pub fn session_own(why: &str) -> bool {
-    [NO_BROKER, OTHER_TRANSPORT, NO_SESSION_BUILD].contains(&why)
-}
 #[cfg(feature = "broker-transport")]
 pub fn service_capture_bridge() -> Result<InitialReadBridge, &'static str> {
     let construction = current().ok_or(NOT_BUILDING)?;

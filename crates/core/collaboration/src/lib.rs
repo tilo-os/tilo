@@ -174,7 +174,7 @@ pub mod native_initial;
 
 pub use collab_types::{CommitAuthor, CommitPart, DocumentMutation, UnitMutation, WorkspaceCommit};
 pub use runtime_collab::NearbyTransferPhase;
-pub use runtime_collab::{file_clipboard, recall};
+pub use runtime_collab::file_clipboard;
 
 pub use collab_types::MemberId;
 pub use collab_types::presence::{Member, Person, PersonId, PresencePayload};

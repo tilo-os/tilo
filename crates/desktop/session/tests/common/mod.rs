@@ -1457,32 +1457,10 @@ pub fn probe_app(home: &mut tilo_test_env::TestHome, app: &str, name: &str) {
     let manifest = payload.join("manifest.toml");
     std::fs::write(
         &manifest,
-        format!(
-            "[package]\n\
-             id = \"{app}\"\n\
-             version = \"1.0.0\"\n\
-             kind = \"app\"\n\
-             name = \"{name}\"\n\
-             \n\
-             [publisher]\n\
-             identity = \"ed25519:{key}\"\n\
-             signature = \"\"\n\
-             \n\
-             [sandbox]\n\
-             namespaces = [\"user\"]\n\
-             seccomp = \"tilo-default\"\n\
-             landlock = \"strict\"\n\
-             \n\
-             [sandbox.net]\n\
-             mode = \"off\"\n\
-             \n\
-             [entrypoint]\n\
-             bin = \"bin/app\"\n\
-             type = \"gui\"\n\
-             \n\
-             [providers]\n\
-             schemes = [\"probe\"]\n",
-            key = "11".repeat(32),
+        crate::common::helpers::test_package_manifest(
+            app,
+            name,
+            "\n[providers]\nschemes = [\"probe\"]\n",
         ),
     )
     .expect("the app's manifest");

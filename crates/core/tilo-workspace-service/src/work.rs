@@ -711,9 +711,34 @@ pub async fn takes_turn_in(
     turn: &Turn,
     order: Order,
 ) -> Result<Claim, NotTaken> {
+    takes_turn_inner(workspaces, workspace, turn, order, false).await
+}
+
+/// Like [`takes_turn`], except an explicit user retry bypasses a prior `Done` record so a failed
+/// or finished turn can be run again. Still enforces eligibility and live leases so two devices
+/// never run the turn concurrently.
+///
+/// # Errors
+///
+/// As [`takes_turn`], except [`NotTaken::Done`] is bypassed.
+pub async fn takes_turn_retrying(
+    workspaces: &Workspaces,
+    workspace: &str,
+    turn: &Turn,
+) -> Result<Claim, NotTaken> {
+    takes_turn_inner(workspaces, workspace, turn, Order::WORKSPACE, true).await
+}
+
+async fn takes_turn_inner(
+    workspaces: &Workspaces,
+    workspace: &str,
+    turn: &Turn,
+    order: Order,
+    bypass_done: bool,
+) -> Result<Claim, NotTaken> {
     let lease = turn.lease();
-    tracing::debug!(%workspace, %lease, "a turn's claim is read");
-    if let Some(answer) = turn_done(workspaces, workspace, turn).await {
+    tracing::debug!(%workspace, %lease, bypass_done, "a turn's claim is read");
+    if !bypass_done && let Some(answer) = turn_done(workspaces, workspace, turn).await {
         return Err(NotTaken::Done(answer));
     }
     tracing::debug!(%workspace, %lease, "a turn's done state is read");
@@ -1354,6 +1379,76 @@ pub trait AgentEngine: Send + Sync {
         let _ = reports;
         self.answer(workspace, agent, place, event, saver, invocation)
     }
+
+    /// [`Self::answer_reporting`], carrying whether the invocation is an explicit user retry
+    /// (which bypasses a prior `Done` record) and returning structured [`TurnFailure`] so the
+    /// scheduler does not retry permanent refusals (missing model, invalid key, etc.).
+    #[cfg(feature = "agents")]
+    fn answer_turn(
+        &self,
+        workspace: String,
+        agent: String,
+        place: Where,
+        event: tilo_automation::dispatch::DocumentEvent,
+        saver: String,
+        invocation: (
+            tilo_actions::InvocationId,
+            Arc<std::sync::atomic::AtomicBool>,
+        ),
+        reports: TurnReports,
+        explicit_retry: bool,
+    ) -> Pending<Result<Started, TurnFailure>> {
+        let _ = explicit_retry;
+        self.answer_reporting(workspace, agent, place, event, saver, invocation, reports)
+            .map(|result| result.map_err(TurnFailure::retryable))
+    }
+}
+
+/// Why an agent's turn failed, and whether the scheduler should retry it automatically.
+#[cfg(feature = "agents")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnFailure {
+    /// Human-readable reason the turn did not complete.
+    pub message: String,
+    /// `false` for permanent refusals (no model linked, invalid key, denied policy) that must
+    /// not be automatically re-queued by the trigger scheduler.
+    pub retryable: bool,
+}
+
+#[cfg(feature = "agents")]
+impl TurnFailure {
+    /// A transient failure that the scheduler may retry with backoff.
+    #[must_use]
+    pub fn retryable(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: true,
+        }
+    }
+
+    /// A permanent refusal that must not be automatically retried (still retryable explicitly
+    /// by the user once they fix the underlying configuration).
+    #[must_use]
+    pub fn permanent(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: false,
+        }
+    }
+}
+
+#[cfg(feature = "agents")]
+impl From<TurnFailure> for String {
+    fn from(failure: TurnFailure) -> Self {
+        failure.message
+    }
+}
+
+#[cfg(feature = "agents")]
+impl std::fmt::Display for TurnFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 /// What a turn tells the invocation that started it as it goes.
@@ -1431,6 +1526,7 @@ impl Where {
                 .as_ref()
                 .and_then(|after| after.pointer("/$in/$id"))
                 .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty())
                 .map_or_else(|| event.record.clone(), str::to_owned),
             change: event.change.clone(),
         })
@@ -1450,7 +1546,8 @@ impl Where {
         serde_json::json!({"app": self.app, "kind": self.kind, "id": self.item, "label": ""})
     }
 
-    /// Where the ask is in the workspace, by its address: `app/conversation`.
+    /// Internal turn/policy key naming where the ask lives (`app/record`). This is an internal
+    /// resource key (often a UUID), not an MCP tool path.
     #[must_use]
     pub fn conversation(&self) -> String {
         format!("{}/{}", self.app, self.record)

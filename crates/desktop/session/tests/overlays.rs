@@ -170,20 +170,7 @@ fn quick_click(session: &mut Session, x: f64, y: f64) {
 
 /// A press at `(x, y)` on the shell, wherever that lands.
 fn press(session: &mut Session, x: f64, y: f64) {
-    session
-        .compositor()
-        .input(InputEvent::PointerMotion { x, y })
-        .expect("the pointer");
-    for pressed in [true, false] {
-        session
-            .compositor()
-            .input(InputEvent::PointerButton {
-                button: 0x110,
-                pressed,
-            })
-            .expect("the button");
-        session.step(REFRESH).expect("step");
-    }
+    crate::common::helpers::click_point(session, x, y, REFRESH);
 }
 
 #[test]

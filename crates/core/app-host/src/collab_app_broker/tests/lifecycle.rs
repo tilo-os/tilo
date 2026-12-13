@@ -247,24 +247,6 @@ tilo_test_env::scenario! {
 /// keeps. The app must hear why, as an ordinary failed call.
 #[test]
 fn an_unattested_launch_is_told_why_it_was_refused() {
-    struct NoLaunchDocuments;
-    impl crate::services::LauncherServices for NoLaunchDocuments {
-        fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
-            Vec::new()
-        }
-        fn launch(
-            &self,
-            _: &str,
-            _: &tilo_desktop_model::Workspace,
-            _: Option<&str>,
-            _: &crate::services::LaunchPlace,
-        ) -> Result<(), String> {
-            Err("this broker launches nothing".into())
-        }
-        fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
-            false
-        }
-    }
     let directory = tempfile::tempdir().expect("temporary socket directory");
     let socket = lifecycle_socket(&directory, "unattested");
     let config = crate::NativePeerBrokerConfig {
@@ -277,7 +259,7 @@ fn an_unattested_launch_is_told_why_it_was_refused() {
         PeerPublisher::disabled(),
         Some(&config),
         ProcessServices {
-            launcher: Some(Arc::new(NoLaunchDocuments)),
+            launcher: Some(Arc::new(TestLauncher::none())),
             ..Default::default()
         },
         None,

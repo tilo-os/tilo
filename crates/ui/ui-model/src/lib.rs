@@ -189,15 +189,11 @@ pub use history_source::groups as history_groups;
 pub use widget::history::author_face;
 pub use {
     history_source::ActivityBrief, history_source::ActivityBriefAction,
-    history_source::ActivityDigest, history_source::ActivityNarrator,
-    history_source::AuthorDirectory, history_source::CompareError,
-    history_source::GroundedNarrative, history_source::HistoryComparison,
-    history_source::HistoryFacetIndex, history_source::HistoryResourceTarget,
-    history_source::HistorySelectionDetail, history_source::HistorySource,
-    history_source::NarrativeRequest, history_source::NarrativeSource,
-    history_source::compare_entries, history_source::deterministic_narrative,
-    history_source::heads_for_entry, history_source::validate_narrative,
-    history_source::version_index_for_entry,
+    history_source::ActivityDigest, history_source::AuthorDirectory, history_source::CompareError,
+    history_source::HistoryComparison, history_source::HistoryFacetIndex,
+    history_source::HistoryResourceTarget, history_source::HistorySelectionDetail,
+    history_source::HistorySource, history_source::compare_entries,
+    history_source::heads_for_entry, history_source::version_index_for_entry,
 };
 pub use {
     history_source::invocations::AgentSession, history_source::invocations::InvocationStep,

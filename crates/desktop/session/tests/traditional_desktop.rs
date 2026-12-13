@@ -79,34 +79,7 @@ fn preset_menu_gone(session: &Session) -> bool {
 /// Place `resource` on the canvas through the layout's published `place`, as the canvas's
 /// own typed line and an agent do: at `(x, y)`, `width` by `height`. Its place's key.
 fn place(session: &mut Session, resource: &str, x: i64, y: i64, width: i64, height: i64) -> String {
-    let (workspace, row, strip, place) = {
-        let tree = session.handle().read(Clone::clone);
-        let workspace = tree.active_workspace().expect("a workspace is in front");
-        (
-            workspace.id().to_string(),
-            workspace.strips.first().expect("a row").id.0,
-            session.handle().mint_id(),
-            session.handle().mint_id(),
-        )
-    };
-    let arguments: Map<String, Value> = json!({
-        "workspace": workspace,
-        "row": row,
-        "strip": strip,
-        "place": place,
-        "resource": resource,
-        "x": x,
-        "y": y,
-        "width": width,
-        "height": height,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    place.to_string()
+    crate::common::helpers::place_at(session, resource, x, y, width, height).to_string()
 }
 
 /// The canvas rectangle each placed frame stands at, as the layout keeps it: `(x, y, w, h)`,

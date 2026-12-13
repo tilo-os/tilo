@@ -171,66 +171,6 @@ impl KeyboardMap {
         self
     }
 
-    /// Read the mounted map's current paint state, never a keystroke history.
-    /// Live symbols require actual foreground native configuration; preview
-    /// legends remain explicitly identified as compiled preview data.
-    pub fn inspection_snapshot(&self) -> Result<serde_json::Value, String> {
-        let state = self.input.state.lock_recover();
-        let mounted = self.rect.is_finite() && self.rect.width() > 0.0 && self.rect.height() > 0.0;
-        let native = state.foreground.then_some(state.layout.as_ref()).flatten();
-        let selected = self
-            .inspected_key
-            .as_ref()
-            .and_then(|name| self.keys.iter().find(|key| &key.name == name));
-        let native_key = selected.and_then(|key| {
-            native?
-                .keys
-                .iter()
-                .find(|entry| entry.physical == key.physical)
-        });
-        let available =
-            mounted && selected.is_some() && (!self.live_layout || native_key.is_some());
-        let symbols = selected
-            .filter(|_| available)
-            .map(|key| self.legend_values_at(key, &state))
-            .unwrap_or_default();
-        let mut pressed = self
-            .keys
-            .iter()
-            .filter(|key| mounted && state.foreground && state.keys.contains(&key.physical))
-            .map(|key| key.name.clone())
-            .collect::<Vec<_>>();
-        pressed.compact_sort();
-        if self.keys.len() > 256
-            || self.source.len() > 128
-            || self.model.len() > 32
-            || self
-                .inspected_key
-                .as_ref()
-                .is_some_and(|name| name.len() > 32)
-            || pressed.iter().any(|name| name.len() > 32)
-            || pressed.len() > 256
-            || symbols.len() > 32
-            || symbols.iter().any(|symbol| symbol.len() > 1024)
-        {
-            return Err("The keyboard inspection exceeds its bound.".into());
-        }
-        Ok(serde_json::json!({
-            "available": available,
-            "page_visible": mounted,
-            "foreground": state.foreground,
-            "mode": if self.live_layout { "live" } else { "preview" },
-            "source": (!self.live_layout).then_some(&self.source),
-            "model": self.model,
-            "inspected_key": self.inspected_key,
-            "selected_symbols": symbols,
-            "native_layout_available": native.is_some(),
-            "native_group": native.map(|layout| layout.group),
-            "native_modifiers": native.map(|layout| [layout.depressed, layout.latched, layout.locked]),
-            "pressed_physical_keys": pressed,
-        }))
-    }
-
     /// Keep the owning page's private press state across retained recomposition.
     #[must_use]
     pub fn with_input(mut self, input: KeyboardMapInput) -> Self {
@@ -246,40 +186,6 @@ impl KeyboardMap {
         self.preview_level = level;
         self.single_level = true;
         self
-    }
-
-    /// Whether the focused seat types what this map shows: `None` without
-    /// focused-seat evidence, otherwise whether every letter key's base
-    /// legend matches the seat's. A page that configures a layout uses it to
-    /// say that the configuration has not reached the keyboard.
-    pub fn live_agrees(&self) -> Option<bool> {
-        let state = self.input.state.lock_recover();
-        let layout = state.layout.as_ref()?;
-        let caps = tilo_ui_base::keycaps::active();
-        let mut compared = 0_usize;
-        for key in &self.keys {
-            let Some(shown) = key.levels.first().filter(|legend| {
-                let mut chars = legend.chars();
-                chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none()
-            }) else {
-                continue;
-            };
-            let Some(entry) = layout
-                .keys
-                .iter()
-                .find(|entry| entry.physical == key.physical)
-            else {
-                continue;
-            };
-            let Some(symbol) = entry.symbols.first() else {
-                continue;
-            };
-            compared += 1;
-            if caps.native_symbol(&symbol.name, &symbol.text) != *shown {
-                return Some(false);
-            }
-        }
-        (compared > 0).then_some(true)
     }
 
     /// Show the actual focused seat's effective symbols. Explicit layout

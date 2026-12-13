@@ -302,6 +302,11 @@ struct Options {
     viewer_id: Option<String>,
     #[serde(default, alias = "viewerName")]
     viewer_name: Option<String>,
+    /// Optional additional app packages (directories like `"apps/tl/tasks"`, slugs like `"tasks"`,
+    /// or app ids like `"so.tilo.tasks"`) loaded alongside the main app so embedded dynamic views
+    /// (`embed(m.sent_view, ...)`) can compile against and hydrate live cross-app resources.
+    #[serde(default, rename = "extraPackages", alias = "extra_packages")]
+    extra_packages: Option<Vec<String>>,
 }
 
 struct PreparedAppOpen {
@@ -396,6 +401,75 @@ fn prepare_app_open(
             return Err(refused(format!("{dir}: no package")));
         };
         app = host;
+    }
+    if let Some(extras) = options.extra_packages.as_deref()
+        && !extras.is_empty()
+        && let Ok(files) = load_files(&mut files_opt)
+    {
+        let mut have: std::collections::BTreeSet<String> =
+            built.iter().map(|p| p.compiled.meta.app.clone()).collect();
+        let mut have_published: std::collections::BTreeSet<String> =
+            published.iter().map(|m| m.app.clone()).collect();
+        let has_dir = |dir: &str| {
+            let prefix = format!("{dir}/");
+            files.keys().any(|k| k.starts_with(&prefix))
+        };
+        for raw in extras {
+            let trimmed = raw.trim().trim_start_matches("./").trim_end_matches('/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            let dir = if has_dir(trimmed) {
+                trimmed.to_owned()
+            } else if !trimmed.contains('/') {
+                let candidate = format!("apps/tl/{trimmed}");
+                if has_dir(&candidate) {
+                    candidate
+                } else if let Some(slug) = trimmed.strip_prefix("so.tilo.") {
+                    let from_id = format!("apps/tl/{slug}");
+                    if has_dir(&from_id) {
+                        from_id
+                    } else {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            };
+            let extra_cached = if use_cache {
+                COMPILED_CACHE.with(|cache| cache.borrow().get(&dir).cloned())
+            } else {
+                None
+            };
+            let extra_compiled = match extra_cached {
+                Some(hit) => Ok(hit),
+                None => {
+                    let res = compile(files.clone(), &dir);
+                    if let Ok(ref ok) = res
+                        && use_cache
+                    {
+                        COMPILED_CACHE.with(|cache| {
+                            cache.borrow_mut().insert(dir.clone(), ok.clone());
+                        });
+                    }
+                    res
+                }
+            };
+            if let Ok((extra_built, extra_published)) = extra_compiled {
+                for pkg in extra_built {
+                    if have.insert(pkg.compiled.meta.app.clone()) {
+                        built.push(pkg);
+                    }
+                }
+                for meta in extra_published {
+                    if have_published.insert(meta.app.clone()) {
+                        published.push(meta);
+                    }
+                }
+            }
+        }
     }
     let scenario = if opened.is_some() || options.link.is_some() {
         None

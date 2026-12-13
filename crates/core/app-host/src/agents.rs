@@ -772,9 +772,13 @@ struct Answer {
     saver: String,
     /// The `#answer` invocation, and the stop its cancel sets.
     invocation: (InvocationId, Arc<AtomicBool>),
-    started: tilo_actions::remote::Completer<Result<tilo_workspace_service::work::Started, String>>,
+    started: tilo_actions::remote::Completer<
+        Result<tilo_workspace_service::work::Started, tilo_workspace_service::work::TurnFailure>,
+    >,
     /// What the turn tells its invocation as it goes: how far it got, and its steps.
     reports: tilo_workspace_service::work::TurnReports,
+    /// Whether this invocation is an explicit user retry (`host.retry`), which bypasses `Done`.
+    explicit_retry: bool,
 }
 
 impl tilo_workspace_service::work::AgentEngine for EngineKeys {
@@ -856,7 +860,26 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
         invocation: (InvocationId, Arc<AtomicBool>),
         reports: tilo_workspace_service::work::TurnReports,
     ) -> Pending<Result<tilo_workspace_service::work::Started, String>> {
-        tracing::debug!(%workspace, %agent, "an agent's turn is taken");
+        self.answer_turn(
+            workspace, agent, place, event, saver, invocation, reports, false,
+        )
+        .map(|result| result.map_err(|failure| failure.message))
+    }
+
+    fn answer_turn(
+        &self,
+        workspace: String,
+        agent: String,
+        place: tilo_workspace_service::work::Where,
+        event: tilo_automation::dispatch::DocumentEvent,
+        saver: String,
+        invocation: (InvocationId, Arc<AtomicBool>),
+        reports: tilo_workspace_service::work::TurnReports,
+        explicit_retry: bool,
+    ) -> Pending<
+        Result<tilo_workspace_service::work::Started, tilo_workspace_service::work::TurnFailure>,
+    > {
+        tracing::debug!(%workspace, %agent, explicit_retry, "an agent's turn is taken");
         let (started, answer) = pending();
         let asked = Answer {
             workspace,
@@ -867,16 +890,26 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
             invocation,
             started,
             reports,
+            explicit_retry,
         };
         if let Err(refused) = self.answers.send(asked) {
             refused
                 .0
                 .started
-                .complete(Err("this device's agents stopped".to_owned()));
+                .complete(Err(tilo_workspace_service::work::TurnFailure::retryable(
+                    "this device's agents stopped",
+                )));
         }
         answer
     }
 }
+
+/// Deterministic reply-message cache keyed by `(workspace, agent_id, triggering_message_id)` so
+/// retries reuse and edit the single reply message instead of posting duplicate error cards.
+type ReplyCache = Arc<Mutex<BTreeMap<(String, String, String), String>>>;
+
+/// Maximum reply-message mappings kept in memory per engine.
+const MAX_REPLY_CACHE: usize = 2048;
 
 /// The agents a host runs for the workspaces it hosts.
 #[derive(Clone)]
@@ -926,6 +959,9 @@ pub struct ServerAgents {
     carriers: asks::Carriers,
     /// Shared TTL caches for intro, device-context distillation, and model checks.
     caches: Arc<turn_context::AgentCaches>,
+    /// Deterministic reply message id per `(workspace, agent_id, cause_message)` so retries
+    /// update the existing reply in place instead of posting duplicates.
+    replies: ReplyCache,
 }
 
 impl ServerAgents {
@@ -1016,6 +1052,7 @@ impl ServerAgents {
             coders: None,
             carriers: asks::Carriers::default(),
             caches: Arc::default(),
+            replies: ReplyCache::default(),
         }
     }
 
@@ -1248,12 +1285,12 @@ impl ServerAgents {
                     Box::pin(self.distill_all_device_contexts()).await;
                 }
                 answer = asked.recv() => {
-                    let Some(Answer { workspace, agent, place, event, saver, invocation, started, reports }) = answer else {
+                    let Some(Answer { workspace, agent, place, event, saver, invocation, started, reports, explicit_retry }) = answer else {
                         return;
                     };
                     let agents = self.clone();
                     tokio::spawn(async move {
-                        let taken = Box::pin(agents.triggered_reporting(&workspace, &agent, place, event, saver, invocation, reports)).await;
+                        let taken = Box::pin(agents.triggered_turn(&workspace, &agent, place, event, saver, invocation, reports, explicit_retry)).await;
                         started.complete(taken);
                     });
                 }
@@ -1435,17 +1472,54 @@ impl ServerAgents {
         (invocation, stop): (InvocationId, Arc<AtomicBool>),
         reports: tilo_workspace_service::work::TurnReports,
     ) -> Result<tilo_workspace_service::work::Started, String> {
+        self.triggered_turn(
+            workspace,
+            agent,
+            place,
+            event,
+            saver,
+            (invocation, stop),
+            reports,
+            false,
+        )
+        .await
+        .map_err(|failure| failure.message)
+    }
+
+    /// [`Self::triggered_reporting`], carrying whether this is an explicit user retry (which
+    /// bypasses a prior `Done` record) and returning [`tilo_workspace_service::work::TurnFailure`]
+    /// so permanent refusals are recorded done and not re-queued by the scheduler.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors triggered_reporting with explicit retry flag"
+    )]
+    pub async fn triggered_turn(
+        &self,
+        workspace: &str,
+        agent: &str,
+        place: tilo_workspace_service::work::Where,
+        event: tilo_automation::dispatch::DocumentEvent,
+        saver: String,
+        (invocation, stop): (InvocationId, Arc<AtomicBool>),
+        reports: tilo_workspace_service::work::TurnReports,
+        explicit_retry: bool,
+    ) -> Result<tilo_workspace_service::work::Started, tilo_workspace_service::work::TurnFailure>
+    {
+        use tilo_workspace_service::work::TurnFailure;
         let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
         let roster = self
             .read::<WorkspaceAgents>(workspace, AGENTS_OWNER, &record)
-            .await?
-            .ok_or("the workspace keeps no list of its agents")?;
+            .await
+            .map_err(TurnFailure::retryable)?
+            .ok_or_else(|| TurnFailure::permanent("the workspace keeps no list of its agents"))?;
         let agent = roster
             .agents
             .iter()
             .find(|its| its.id.0 == agent)
             .cloned()
-            .ok_or_else(|| format!("the workspace has no agent `{agent}`"))?;
+            .ok_or_else(|| {
+                TurnFailure::permanent(format!("the workspace has no agent `{agent}`"))
+            })?;
         tracing::debug!(
             %workspace,
             agent = %agent.id.0,
@@ -1454,7 +1528,10 @@ impl ServerAgents {
         // A paused agent answers nothing: the turn its trigger would start is refused here, so
         // resuming it makes the same trigger start one again.
         if !agent.is_active() {
-            return Err(format!("the agent `{}` does not work now", agent.id.0));
+            return Err(TurnFailure::permanent(format!(
+                "the agent `{}` does not work now",
+                agent.id.0
+            )));
         }
         // A task is worked on over many agent sessions: the turn is told the task, and its
         // session is begun, placed and counted around it.
@@ -1495,7 +1572,7 @@ impl ServerAgents {
             task,
         };
         let ask = triggered::answer_at(&turn.agent.id.0, &place);
-        let claim = match self.claim(workspace, &turn).await {
+        let claim = match self.claim(workspace, &turn, explicit_retry).await {
             Ok(claim) => claim,
             // Why this device did not take the turn, in the person's words: the shortcut's last
             // run says it, so work the exclusion stops never stops silently.
@@ -1520,7 +1597,7 @@ impl ServerAgents {
                     going.ended().await;
                 }
                 going::Entered::Closed => {
-                    return Err("this device's agents are stopping".to_owned());
+                    return Err(TurnFailure::retryable("this device's agents are stopping"));
                 }
             }
         };
@@ -1535,11 +1612,30 @@ impl ServerAgents {
             tracing::warn!(%workspace, agent = %turn.agent.id.0, %error, "an agent's turn did not finish");
         }
         drop(going);
-        // A turn that failed is not kept done: the shortcut's one retry asks the answer again
-        // with the same cause, and this turn runs for that attempt. It fails with the reason
-        // it could not go on, unless writing that to its reply failed first.
-        if let Some(why) = failed {
-            return Err(ended.err().unwrap_or(why));
+        // Transient failures are left undone so the scheduler may retry them; permanent refusals
+        // (e.g. no model linked, invalid key) are recorded done so the scheduler does not repeat
+        // the same error reply, while still allowing an explicit user `host.retry` to re-run.
+        if let Some(failure) = failed {
+            if !failure.retryable {
+                let done = json!({
+                    "answered": false,
+                    "failed": failure.message,
+                    "retryable": false,
+                });
+                if let Err(error) =
+                    tilo_workspace_service::work::keep_done(&self.workspaces, workspace, &ask, done)
+                        .await
+                {
+                    tracing::warn!(%workspace, %error, "a permanently failed turn is not kept as done");
+                }
+            }
+            return Err(match ended {
+                Err(write_err) => TurnFailure {
+                    message: write_err,
+                    retryable: failure.retryable,
+                },
+                Ok(()) => failure,
+            });
         }
         let done = json!({"answered": ended.is_ok()});
         if let Err(error) =
@@ -1552,20 +1648,26 @@ impl ServerAgents {
 
     /// This device's claim on `turn` of `workspace`, or why it took none: another device has it,
     /// did it, or comes first, or this one may not take it
-    /// ([`tilo_workspace_service::work::takes_turn`]). A triggered turn starts on the device whose
-    /// trigger fired, and a device the person excluded says so, so the nested shortcut's last run
-    /// tells them the work waits.
+    /// ([`tilo_workspace_service::work::takes_turn`]). An explicit user retry (`explicit_retry`)
+    /// bypasses a prior `Done` record so a failed turn can be run again.
     async fn claim(
         &self,
         workspace: &str,
         turn: &Turn,
+        explicit_retry: bool,
     ) -> Result<Arc<tilo_workspace_service::work::Claim>, String> {
         use tilo_workspace_service::work::NotTaken;
         let agent = &turn.agent.id.0;
         let Ask::Triggered(place) = &turn.ask;
         let ask = triggered::started_here(&self.workspaces, agent, place);
-        tracing::debug!(%workspace, %agent, "the agent's turn claims its lease");
-        match tilo_workspace_service::work::takes_turn(&self.workspaces, workspace, &ask).await {
+        tracing::debug!(%workspace, %agent, explicit_retry, "the agent's turn claims its lease");
+        let claimed = if explicit_retry {
+            tilo_workspace_service::work::takes_turn_retrying(&self.workspaces, workspace, &ask)
+                .await
+        } else {
+            tilo_workspace_service::work::takes_turn(&self.workspaces, workspace, &ask).await
+        };
+        match claimed {
             Ok(claim) => {
                 tracing::debug!(%workspace, %agent, "this device claims the agent's turn");
                 Ok(Arc::new(claim))
@@ -1646,6 +1748,7 @@ impl ServerAgents {
                 .workspaces
                 .tilolang()
                 .map(|tilolang| tilolang.rich_text),
+            replies: Arc::clone(&self.replies),
         };
         team::join_with(self, turn, stop, &mut scope).await;
         across::join(&self.workspaces, self.placed.as_ref(), turn, &mut scope).await;
@@ -1702,18 +1805,34 @@ impl ServerAgents {
         going: &going::Going,
         claim: Arc<tilo_workspace_service::work::Claim>,
         progress: &TurnProgress,
-    ) -> (Result<(), String>, Value, Option<String>) {
+    ) -> (
+        Result<(), String>,
+        Value,
+        Option<tilo_workspace_service::work::TurnFailure>,
+    ) {
         let scope = match Box::pin(self.scope(workspace, turn, going.stop_flag())).await {
             Ok(scope) => scope,
             // A turn whose scope could not be made failed: the same cause may run again.
-            Err(error) => return (Err(error.clone()), Value::Null, Some(error)),
+            Err(error) => {
+                return (
+                    Err(error.clone()),
+                    Value::Null,
+                    Some(tilo_workspace_service::work::TurnFailure::retryable(error)),
+                );
+            }
         };
         let mut turn = turn.clone();
-        turn.history = scope.recall(&turn).await;
+        let (recalled, existing_reply) = scope.recall(&turn).await;
+        turn.history = recalled;
         // The person's stop of this run reaches the turn at its next step, and ends a model call
         // under way: it is the cancel of the invocation that began the turn, whose flag
         // [`going::Going`] holds.
         let mut reply = scope.reply(&turn);
+        if reply.message.lock_recover().is_none()
+            && let Some(existing) = existing_reply
+        {
+            reply.remember(&existing);
+        }
         reply.claim = Some((claim, going.stop_flag()));
         progress.steps_of(&reply);
         let _run = TurnRun(reply.caller.execution_lease());
@@ -1732,7 +1851,11 @@ impl ServerAgents {
         (scope, mut turn, mut reply): (TurnScope, Turn, Reply),
         going: &going::Going,
         progress: &TurnProgress,
-    ) -> (Result<(), String>, Value, Option<String>) {
+    ) -> (
+        Result<(), String>,
+        Value,
+        Option<tilo_workspace_service::work::TurnFailure>,
+    ) {
         // A task is worked on over many agent sessions: the session is begun and its place
         // made before the model is asked, and one that may not begin ends here with its plain
         // line.
@@ -1759,7 +1882,7 @@ impl ServerAgents {
             )
             .await;
         let keeping = learned::Keeping::of(&self.workspaces, workspace, &turn);
-        let (outcome, cost, usage) = match (asked, limit) {
+        let (outcome, cost, usage, failure_retryable) = match (asked, limit) {
             (_, Some(limit)) if spent_before >= limit => (
                 Outcome::Stopped(format!(
                     "I stopped before starting: today's limit of {} is reached.",
@@ -1767,8 +1890,14 @@ impl ServerAgents {
                 )),
                 0,
                 TurnUsage::default(),
+                false,
             ),
-            (Err(why), _) => (Outcome::Failed(why), 0, TurnUsage::default()),
+            (Err(failure), _) => (
+                Outcome::Failed(failure.message),
+                0,
+                TurnUsage::default(),
+                failure.retryable,
+            ),
             (Ok((model, planning)), _) => {
                 say_planning(&reply, workspace, &planning).await;
                 // The day's limit and the task's own budget both bound the turn: the smaller.
@@ -1858,7 +1987,10 @@ impl ServerAgents {
                 .await;
         }
         let failed = match &outcome {
-            Outcome::Failed(why) => Some(why.clone()),
+            Outcome::Failed(why) => Some(tilo_workspace_service::work::TurnFailure {
+                message: why.clone(),
+                retryable: failure_retryable,
+            }),
             Outcome::Answered(_) | Outcome::Stopped(_) | Outcome::Cancelled => None,
         };
         let ended = reply.finished(&outcome).await;
@@ -2078,7 +2210,8 @@ impl ServerAgents {
         turn: &Turn,
         day: &str,
         stop: Arc<AtomicBool>,
-    ) -> Result<(Model, String), String> {
+    ) -> Result<(Model, String), tilo_workspace_service::work::TurnFailure> {
+        use tilo_workspace_service::work::TurnFailure;
         let theirs = {
             // Every call is counted on the agent's day as it is answered, so turns of
             // one agent going at once cannot each spend the day's whole limit.
@@ -2106,7 +2239,7 @@ impl ServerAgents {
         let language = self.language();
         let linked = tokio::task::spawn_blocking(move || asked.linked())
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| TurnFailure::retryable(error.to_string()))?
             .map(|linked| {
                 let context_chars = linked.model.context_chars();
                 let planning = planning_line(language.as_deref(), &linked);
@@ -2130,8 +2263,11 @@ impl ServerAgents {
                 .model
                 .clone()
                 .map(|model| (model, String::new()))
-                .ok_or_else(|| refused.words(language.as_deref())),
-            Err(refused) => Err(refused.words(language.as_deref())),
+                .ok_or_else(|| TurnFailure::permanent(refused.words(language.as_deref()))),
+            Err(refused) => Err(TurnFailure {
+                message: refused.words(language.as_deref()),
+                retryable: refusal_retryable(&refused),
+            }),
         }
     }
 
@@ -2141,6 +2277,43 @@ impl ServerAgents {
             tracing::warn!(%workspace, agent = %agent.id.0, %error, "an agent's spend is not counted");
         }
     }
+}
+
+/// Whether a [`ModelRefusal`] is transient (worth automatic scheduler retry) vs permanent (needs
+/// user action such as linking a model, updating a key, or signing in).
+fn refusal_retryable(refusal: &ModelRefusal) -> bool {
+    match refusal {
+        ModelRefusal::NoModelLinked { .. }
+        | ModelRefusal::ChoiceUnusable { .. }
+        | ModelRefusal::NoKey { .. }
+        | ModelRefusal::SignedOut { .. }
+        | ModelRefusal::AddressRefused { .. }
+        | ModelRefusal::CannotTake { .. }
+        | ModelRefusal::WorkspaceRefuses { .. }
+        | ModelRefusal::DayLimitReached { .. }
+        | ModelRefusal::KeyRefused { .. } => false,
+        ModelRefusal::Provider(error) => model_error_retryable(error.kind),
+        _ => true,
+    }
+}
+
+/// Whether a [`tilo_model_gateway::host_backend::protocol::ErrorKind`] is transient.
+const fn model_error_retryable(
+    kind: tilo_model_gateway::host_backend::protocol::ErrorKind,
+) -> bool {
+    use tilo_model_gateway::host_backend::protocol::ErrorKind;
+    !matches!(
+        kind,
+        ErrorKind::NoProvider
+            | ErrorKind::Authentication
+            | ErrorKind::PermissionDenied
+            | ErrorKind::CreditsExhausted
+            | ErrorKind::InvalidRequest
+            | ErrorKind::Refused
+            | ErrorKind::Unsupported
+            | ErrorKind::ContextLimit
+            | ErrorKind::Cancelled
+    )
 }
 
 /// Say a turn's first line in its reply before the model is asked: the person reads which model
@@ -2382,6 +2555,8 @@ struct TurnScope {
     /// What writes the rich text its record's actions take, where the program mounted a
     /// language runtime.
     rich_text: Option<Arc<dyn tilo_workspace_service::tl_records::RichText>>,
+    /// Deterministic reply message cache shared across retries on this engine.
+    replies: ReplyCache,
 }
 
 impl TurnScope {
@@ -2415,13 +2590,25 @@ impl TurnScope {
             .asked(&turn.asked)
             .on_roster_turn(cause)
             .in_new_execution();
+        let reply_key = turn.ask.message().map(|msg| {
+            (
+                self.workspace.clone(),
+                turn.agent.id.0.clone(),
+                msg.item.clone(),
+            )
+        });
+        let cached = reply_key
+            .as_ref()
+            .and_then(|key| self.replies.lock_recover().get(key).cloned());
         Reply {
             provider: self.provider.clone(),
             caller,
             workspace: self.workspace.clone(),
             ask: turn.ask.clone(),
             turn: turn.invocation.clone().unwrap_or_default(),
-            message: Arc::default(),
+            message: Arc::new(Mutex::new(cached)),
+            reply_key,
+            replies: Arc::clone(&self.replies),
             written: Written::default(),
             claim: None,
             rich_text: self.rich_text.clone(),
@@ -2429,14 +2616,15 @@ impl TurnScope {
     }
 
     /// What was said in `turn`'s conversation before the message that asked it, read as the
-    /// turn's agent reads it: the conversation's summary, then its messages up to that one.
-    /// Nothing for a task's turn, or where the conversation does not read.
-    async fn recall(&self, turn: &Turn) -> Vec<Recalled> {
+    /// turn's agent reads it: the conversation's summary, then its messages up to that one, plus
+    /// the published id of any existing non-view reply already written by this agent for the
+    /// triggering message so retries edit it in place.
+    async fn recall(&self, turn: &Turn) -> (Vec<Recalled>, Option<String>) {
         let Some(place) = turn.ask.message() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let Some(reads) = self.provider.resource_reads() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let caller = self.agent.clone();
         let address = tilo_actions::remote::ResourceAddress {
@@ -2445,16 +2633,60 @@ impl TurnScope {
             record: triggered::published(CHAT, &place.record),
         };
         match reads.read(&caller, &address).await {
-            Ok(tilo_actions::remote::ResourceCopy::Read(read)) => {
-                recalled(&read, &place.item, &turn.agent.id.0)
-            }
-            Ok(_) => Vec::new(),
+            Ok(tilo_actions::remote::ResourceCopy::Read(read)) => (
+                recalled(&read, &place.item, &turn.agent.id.0),
+                existing_reply(&read, &place.item, &turn.agent.id.0),
+            ),
+            Ok(_) => (Vec::new(), None),
             Err(error) => {
                 tracing::warn!(workspace = %self.workspace, %error, "a turn's conversation did not read");
-                Vec::new()
+                (Vec::new(), None)
             }
         }
     }
+}
+
+/// Find the latest non-view reply message written by `agent` in response to `asked` so retries
+/// update that single message in place instead of posting duplicates.
+fn existing_reply(read: &Value, asked: &str, agent: &str) -> Option<String> {
+    let messages = field(read, "messages")
+        .map(|messages| messages.get("items").unwrap_or(messages))
+        .and_then(Value::as_array)?;
+    let matches_id = |value: &Value| {
+        let id = value.as_str().or_else(|| {
+            ["$id", "id"]
+                .iter()
+                .find_map(|key| value.get(*key).and_then(Value::as_str))
+        });
+        id.is_some_and(|id| id == asked || id.ends_with(&format!(":{asked}")))
+    };
+    messages.iter().rev().find_map(|message| {
+        let sent_view = message
+            .get("sent_view")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !sent_view.trim().is_empty() {
+            return None;
+        }
+        let reply_to = message.get("reply_to")?;
+        if !matches_id(reply_to) {
+            return None;
+        }
+        let who = message.pointer("/created/who")?;
+        let by_agent =
+            who.get("agent").and_then(Value::as_str) == Some(agent) || who.as_str() == Some(agent);
+        if !by_agent {
+            return None;
+        }
+        let id = ["$id", "id"]
+            .iter()
+            .find_map(|key| message.get(*key).and_then(Value::as_str))?;
+        if id.starts_with("tl:") {
+            Some(id.to_owned())
+        } else {
+            Some(triggered::published(CHAT, id))
+        }
+    })
 }
 
 /// What `read`, a conversation of Chat as its core read answers it, says before the message
@@ -2532,6 +2764,10 @@ struct Reply {
     turn: String,
     /// The reply's message once Chat made it, by its published id.
     message: Arc<Mutex<Option<String>>>,
+    /// Cache key `(workspace, agent_id, cause_message)` for reusing the reply on retries.
+    reply_key: Option<(String, String, String)>,
+    /// Shared reply cache on [`ServerAgents`].
+    replies: ReplyCache,
     /// What the model wrote into the reply so far ([`Written`]).
     written: Written,
     /// This device's claim on the turn, with the turn's stop: renewed with each write, and the
@@ -2679,10 +2915,29 @@ impl Reply {
         }
     }
 
+    /// Record `message_id` as the deterministic reply message for this turn's ask.
+    fn remember(&self, message_id: &str) {
+        *self.message.lock_recover() = Some(message_id.to_owned());
+        if let Some(key) = &self.reply_key {
+            let mut cache = self.replies.lock_recover();
+            if cache.len() >= MAX_REPLY_CACHE && !cache.contains_key(key) {
+                cache.pop_first();
+            }
+            cache.insert(key.clone(), message_id.to_owned());
+        }
+    }
+
     /// Tell the person the turn is taken, where their ask shows it: the reply stands from then
-    /// on, naming the turn, and takes what the turn's model writes while it writes.
+    /// on, naming the turn, and takes what the turn's model writes while it writes. If a prior
+    /// attempt already posted a reply for this ask, update it in place instead of posting another.
     async fn taken(&self) {
-        if self.ask.message().is_none() || self.message.lock_recover().is_some() {
+        if self.ask.message().is_none() {
+            return;
+        }
+        if self.message.lock_recover().is_some() {
+            if let Err(error) = self.say("").await {
+                tracing::warn!(workspace = %self.workspace, %error, "the existing reply of an agent's retried turn was not updated");
+            }
             return;
         }
         if let Err(error) = self.send("").await {
@@ -2729,7 +2984,9 @@ impl Reply {
             );
         })?;
         tracing::debug!(workspace = %self.workspace, %resource, "an agent's reply message stands");
-        *self.message.lock_recover() = made_resource(&made);
+        if let Some(id) = made_resource(&made) {
+            self.remember(&id);
+        }
         Ok(())
     }
 
@@ -2853,11 +3110,12 @@ impl Reply {
     }
 
     /// Send the view `source`, called `title`, into the reply's conversation through Chat's own
-    /// `send_view`, as the agent acting for the person inside this turn.
+    /// `send_view`, linked to the turn and triggering message so Undo and edits work cleanly,
+    /// returning the posted message's published id when Chat reports it.
     ///
     /// # Errors
     /// The turn answers in no conversation, or Chat refused it.
-    async fn send_view(&self, title: &str, source: &str) -> Result<(), String> {
+    async fn send_view(&self, title: &str, source: &str) -> Result<Option<String>, String> {
         let Some(place) = self.ask.message() else {
             return Err("only an answer in a conversation carries a view".to_owned());
         };
@@ -2865,12 +3123,48 @@ impl Reply {
         let mut arguments = Map::new();
         arguments.insert("title".into(), json!(title));
         arguments.insert("definition".into(), json!(source));
-        invoke_named(
+        arguments.insert("reply_to".into(), place.reference());
+        if !self.turn.is_empty() {
+            arguments.insert("turn".into(), json!(self.turn));
+        }
+        let made = invoke_named(
             &self.provider,
             &self.caller,
             &self.chat(),
             &triggered::published(CHAT, &place.record),
             "send_view",
+            arguments,
+        )
+        .await?;
+        Ok(made_resource(&made))
+    }
+
+    /// Update an existing view message `message` (published id `tl:so.tilo.chat:<id>`) in place
+    /// through Chat's `rewrite_view`.
+    ///
+    /// # Errors
+    /// The turn answers in no conversation, or Chat refused it.
+    async fn rewrite_view_message(
+        &self,
+        message: &str,
+        title: Option<&str>,
+        source: &str,
+    ) -> Result<(), String> {
+        if self.ask.message().is_none() {
+            return Err("only an answer in a conversation rewrites a view".to_owned());
+        }
+        self.kept().await?;
+        let mut arguments = Map::new();
+        if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+            arguments.insert("title".into(), json!(title));
+        }
+        arguments.insert("definition".into(), json!(source));
+        invoke_named(
+            &self.provider,
+            &self.caller,
+            &self.chat(),
+            message,
+            "rewrite_view",
             arguments,
         )
         .await
@@ -3230,7 +3524,7 @@ async fn work(
     reply: &mut Reply,
     going: &going::Going,
     beside: Beside<'_>,
-) -> (Outcome, u64, TurnUsage) {
+) -> (Outcome, u64, TurnUsage, bool) {
     let Beside {
         told,
         live_request,
@@ -3252,13 +3546,21 @@ async fn work(
             ),
             0,
             TurnUsage::default(),
+            false,
         );
     };
     let server = match McpServer::for_turn(reply.provider.clone(), reply.caller.clone())
         .map(|server| server.with_observation(steps::observed()))
     {
         Ok(server) => server,
-        Err(error) => return (Outcome::Failed(error.to_string()), 0, TurnUsage::default()),
+        Err(error) => {
+            return (
+                Outcome::Failed(error.to_string()),
+                0,
+                TurnUsage::default(),
+                true,
+            );
+        }
     };
     let reads = steps::reads(&server).await;
     let loop_state = turn_loop::TurnLoopState::new(reads);
@@ -3296,10 +3598,12 @@ async fn work(
     let agent = turn.agent.id.0.clone();
     let is_sub = turn.agent.is_sub();
     let usage = Arc::new(Mutex::new(TurnUsage::default()));
+    let last_error_retryable = Arc::new(AtomicBool::new(true));
     let model = Arc::new(Mutex::new(Asking {
         usage: Arc::clone(&usage),
         turns: asking::again(turns, going.stop_flag()),
         cause: loop_config.call_cause.clone(),
+        last_error_retryable: Arc::clone(&last_error_retryable),
     }));
     let written = reply.written.clone();
     let answering = Answering {
@@ -3326,7 +3630,12 @@ async fn work(
         tracing::info!(%agent, cost, said = words.len(), "an agent on the workspace's server answered");
     }
     let usage = usage.lock_recover().clone();
-    (outcome, cost, usage)
+    (
+        outcome,
+        cost,
+        usage,
+        last_error_retryable.load(Ordering::Relaxed),
+    )
 }
 
 /// A turn's model as the turn asks it: each call asked again where it fails for a moment
@@ -3336,6 +3645,7 @@ struct Asking {
     usage: Arc<Mutex<TurnUsage>>,
     turns: Box<dyn PlanTurns>,
     cause: tilo_agent_session::model::CallCause,
+    last_error_retryable: Arc<AtomicBool>,
 }
 
 impl tilo_agent_turn::Model for Asking {
@@ -3359,7 +3669,12 @@ impl tilo_agent_turn::Model for Asking {
             self.turns
                 .turn_streaming(request, key, deadline, false, heard)
         })
-        .map_err(|error| format!("My model did not answer: {}", error.message))?;
+        .map_err(|error| {
+            self.last_error_retryable
+                .store(model_error_retryable(error.kind), Ordering::Relaxed);
+            format!("My model did not answer: {}", error.message)
+        })?;
+        self.last_error_retryable.store(true, Ordering::Relaxed);
         let mut usage = self.usage.lock_recover();
         if let Some(answered) = self.turns.answered_by() {
             usage.answered = Some(answered);
@@ -3484,6 +3799,14 @@ impl tilo_agent_turn::Doing<offered::Offered<WorkspaceActionProvider>> for Answe
                 Ok(turn_tools::Call::View { title, source }) => {
                     let at = self.at.lock().await;
                     Box::pin(at.1.view(&title, &source)).await
+                }
+                Ok(turn_tools::Call::RewriteView {
+                    message,
+                    title,
+                    source,
+                }) => {
+                    let at = self.at.lock().await;
+                    Box::pin(at.1.rewrite_view(&message, title.as_deref(), &source)).await
                 }
                 Ok(turn_tools::Call::Document { path, title }) => {
                     let at = self.at.lock().await;

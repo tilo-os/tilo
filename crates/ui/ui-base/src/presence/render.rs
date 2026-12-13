@@ -1144,47 +1144,6 @@ fn paint_chat_bubble_frame(
     )
 }
 
-/// This person's own cursor-chat bubble while they type, beside their
-/// pointer at `at`: the same bubble everyone else sees, in their colour and
-/// under their name, sized for `message` and at least `min_text_w` wide,
-/// kept inside `bounds` (left of or above the pointer near an edge).
-/// Paints its shape and name and returns the bubble and the one-line rect
-/// the caller puts its text field in.
-pub fn paint_own_chat_bubble(
-    scene: &mut Scene,
-    transform: Affine,
-    text_renderer: &mut TextRenderer,
-    theme: &Theme,
-    (at, label, color): (Point, &str, Color),
-    (message, min_text_w, bounds): (&str, f64, Rect),
-) -> (Rect, Rect) {
-    let name = pill_label_style(theme);
-    let body = chat_text_style(theme);
-    let (nw, nh) = text_renderer.measure_style(label, None, &name);
-    let (tw, _) = text_renderer.measure_style(message, None, &body);
-    let line = f64::from(body.line_height_px());
-    let text_w = f64::from(nw.max(tw + CARET_GAP))
-        .max(min_text_w)
-        .min(CHAT_MAX_W - CHAT_PAD_X * 2.0);
-    let width = text_w + CHAT_PAD_X * 2.0;
-    let height = f64::from(nh) + CHAT_NAME_GAP + line + CHAT_PAD_Y * 2.0;
-    let gap = RING_R + PILL_GAP;
-    let x0 = if at.x + gap + width > bounds.x1 {
-        at.x - gap - width
-    } else {
-        at.x + gap
-    };
-    let y0 = if at.y + gap + height > bounds.y1 {
-        at.y - gap - height
-    } else {
-        at.y + gap
-    };
-    let rect = Rect::new(x0, y0, x0 + width, y0 + height);
-    let text =
-        paint_chat_bubble_frame(scene, transform, text_renderer, theme, rect, (label, color));
-    (rect, text)
-}
-
 /// A reaction rising from a pointer at `at`; returns where it painted.
 #[allow(
     clippy::arithmetic_side_effects,
@@ -1594,32 +1553,6 @@ fn draw_name_chip(ctx: &mut PaintCtx<'_>, color: Color, name: &str, anchor: Poin
         color,
         name,
         Rect::new(anchor.x, cy, anchor.x + w, cy + h),
-    );
-}
-
-/// The ring a speaking member's tile wears over its picture: their
-/// colour, as strong as their voice is now (`level`, 0 to 1), a chrome rule
-/// thick on each side of the tile's edge.
-pub fn paint_speaking_ring(
-    scene: &mut Scene,
-    transform: Affine,
-    tile: RoundedRect,
-    colour: Color,
-    level: f32,
-    theme: &Theme,
-) {
-    if level <= 0.0 {
-        return;
-    }
-    let ring = 2.0 * f64::from(theme.tokens.metrics.chrome_rule_px);
-    let rect = tile.rect();
-    let radius = tile.radii().top_left;
-    scene.stroke(
-        &Stroke::new(ring),
-        transform,
-        colour.multiply_alpha(level),
-        None,
-        &RoundedRect::from_rect(rect.inset(-ring / 2.0), (radius - ring / 2.0).max(0.0)),
     );
 }
 

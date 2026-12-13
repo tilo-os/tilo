@@ -271,12 +271,10 @@ view settings_window(s: Settings) {
                         ui.NavItem("billing", "Billing", icon: .landmark) {
                             on select: open_pane("billing")
                         }
-                        if not is_browser {
-                            ui.NavItem("users", "Users", icon: .user) {
-                                // The pane reads the identities when the person opens it, never from a
-                                // clock: the read is another provider's action, which the person allows.
-                                on select: open_pane("users").then(read_identities(s))
-                            }
+                        ui.NavItem("users", "Users", icon: .user) {
+                            // The pane reads the identities when the person opens it, never from a
+                            // clock: the read is another provider's action, which the person allows.
+                            on select: open_pane("users").then(read_identities(s))
                         }
                         ui.NavItem("permissions", "Permissions", icon: .shield) {
                             on select: open_pane("permissions")
@@ -464,8 +462,12 @@ view settings_window(s: Settings) {
                     } else if s.pane == "shell" {
                         shell_pane()
                     } else if s.pane == "users" {
-                        read_pane(of: device.users, what: what) {
+                        if is_browser {
                             users_pane(s)
+                        } else {
+                            read_pane(of: device.users, what: what) {
+                                users_pane(s)
+                            }
                         }
                     } else if s.pane == "permissions" {
                         permissions_pane()
@@ -2917,6 +2919,8 @@ fn pane_of_page(page: Text) -> Text {
         "time"
     } else if page == "default-apps" {
         "default_apps"
+    } else if page == "models" {
+        "agent_models"
     } else if page == "external_accounts" { "accounts" } else { page }
 }
 

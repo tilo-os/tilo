@@ -17,34 +17,17 @@ const NOTES: &str = "so.tilo.notes";
 const SHEETS: &str = "so.tilo.sheets";
 
 /// A launcher with `apps` installed.
-struct Installed(Vec<&'static str>);
-
-impl crate::services::LauncherServices for Installed {
-    fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
-        self.0
-            .iter()
-            .map(|app| crate::services::LaunchableApplication {
-                capabilities: Vec::new(),
-                package_id: (*app).into(),
-                display_name: app.rsplit('.').next().unwrap_or(app).into(),
-                unconfined: false,
-                offers: Vec::new(),
-                surface: None,
+fn installed_launcher(apps: &[&'static str]) -> Arc<dyn crate::services::LauncherServices> {
+    Arc::new(crate::collab_app_broker::tests::TestLauncher::with_apps(
+        apps.iter()
+            .map(|app| {
+                crate::collab_app_broker::tests::TestLauncher::app(
+                    app,
+                    app.rsplit('.').next().unwrap_or(app),
+                )
             })
-            .collect()
-    }
-    fn launch(
-        &self,
-        _: &str,
-        _: &tilo_desktop_model::Workspace,
-        _: Option<&str>,
-        _: &crate::services::LaunchPlace,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-    fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
-        false
-    }
+            .collect(),
+    ))
 }
 
 /// What the Notes package publishes, as its signed surface.
@@ -54,31 +37,12 @@ const SURFACE: &str =
 /// A launcher holding the reader from the Notes package: its row is offered
 /// with what its package publishes, so an agent generates its types before
 /// the app opens.
-struct Surfaced;
-
-impl crate::services::LauncherServices for Surfaced {
-    fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
-        vec![crate::services::LaunchableApplication {
-            capabilities: Vec::new(),
-            package_id: NOTES.into(),
-            display_name: "Notes".into(),
-            unconfined: false,
-            offers: Vec::new(),
-            surface: Some(SURFACE.into()),
-        }]
-    }
-    fn launch(
-        &self,
-        _: &str,
-        _: &tilo_desktop_model::Workspace,
-        _: Option<&str>,
-        _: &crate::services::LaunchPlace,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-    fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
-        false
-    }
+fn surfaced() -> Arc<dyn crate::services::LauncherServices> {
+    let mut notes = crate::collab_app_broker::tests::TestLauncher::app(NOTES, "Notes");
+    notes.surface = Some(SURFACE.into());
+    Arc::new(crate::collab_app_broker::tests::TestLauncher::with_apps(
+        vec![notes],
+    ))
 }
 
 /// An agent `agent` acting for `person` in `workspace`.
@@ -108,7 +72,7 @@ fn broker(
     apps: Vec<&'static str>,
     attached: bool,
 ) -> Arc<AppBrokerState> {
-    broker_with(Arc::new(Installed(apps)), workspaces, attached)
+    broker_with(installed_launcher(&apps), workspaces, attached)
 }
 
 /// As [`broker`], with `launcher` holding the apps.
@@ -202,7 +166,7 @@ tilo_test_env::scenario! {
     {
         let workspace = workspace();
         let workspace_id = workspace.id().to_string();
-        let state = broker_with(Arc::new(Surfaced), vec![workspace], true);
+        let state = broker_with(surfaced(), vec![workspace], true);
         let agent = agent_caller("scribe", "owner", &workspace_id);
         let page = installed(&state, &agent, &workspace_id).expect("the workspace is reachable");
         let row = page
@@ -652,44 +616,18 @@ tilo_test_env::scenario! {
     // A computer's own program (its Chromium, its text editor) is no Tilo package: it is an
     // entry the machine keeps, offered to the person here as `applications.host-app`.
     {
-        struct Hosts;
-        impl crate::services::LauncherServices for Hosts {
-            fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
-                vec![
-                    crate::services::LaunchableApplication {
-                        capabilities: Vec::new(),
-                        package_id: NOTES.into(),
-                        display_name: "Notes".into(),
-                        unconfined: false,
-                        offers: Vec::new(),
-                        surface: None,
-                    },
-                    crate::services::LaunchableApplication {
-                        capabilities: Vec::new(),
-                        package_id: "host:chromium-browser".into(),
-                        display_name: "Chromium Web Browser".into(),
-                        unconfined: true,
-                        offers: Vec::new(),
-                        surface: None,
-                    },
-                ]
-            }
-            fn launch(
-                &self,
-                _: &str,
-                _: &tilo_desktop_model::Workspace,
-                _: Option<&str>,
-                _: &crate::services::LaunchPlace,
-            ) -> Result<(), String> {
-                Ok(())
-            }
-            fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
-                false
-            }
-        }
+        let mut chromium = crate::collab_app_broker::tests::TestLauncher::app(
+            "host:chromium-browser",
+            "Chromium Web Browser",
+        );
+        chromium.unconfined = true;
+        let hosts = Arc::new(crate::collab_app_broker::tests::TestLauncher::with_apps(vec![
+            crate::collab_app_broker::tests::TestLauncher::app(NOTES, "Notes"),
+            chromium,
+        ]));
         let workspace = workspace();
         let workspace_id = workspace.id().to_string();
-        let state = broker_with(Arc::new(Hosts), vec![workspace], true);
+        let state = broker_with(hosts, vec![workspace], true);
         let person = Caller::local_person("owner".to_owned()).in_workspace(&workspace_id);
         let page = state
             .action_query(

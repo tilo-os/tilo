@@ -1078,49 +1078,6 @@ impl BarGauge {
         });
         GaugeLines { label, value }
     }
-
-    /// A label-less span gauge: `track` is the full rounded track and the
-    /// fill covers `from..=to` of it (fractions, clamped and ordered) — a
-    /// day's low–high on the week's range, an interval on a scale. `fill` is
-    /// any brush, so a caller can lay one gradient across the whole track and
-    /// let each span show its slice of it. An empty span still paints as a
-    /// round dot the track's height wide, so a single value stays visible.
-    pub fn draw_span(
-        scene: &mut Scene,
-        transform: Affine,
-        track: Rect,
-        theme: &Theme,
-        (from, to): (f32, f32),
-        fill: &Brush,
-    ) {
-        if track.width() <= 0.0 || track.height() <= 0.0 {
-            return;
-        }
-        let radius = track.height() / 2.0;
-        scene.fill(
-            Fill::NonZero,
-            transform,
-            theme.tokens.colors.intent.value_track,
-            None,
-            &RoundedRect::from_rect(track, radius),
-        );
-        let (lo, hi) = {
-            let (a, b) = (
-                f64::from(from.clamp(0.0, 1.0)),
-                f64::from(to.clamp(0.0, 1.0)),
-            );
-            (a.min(b), a.max(b))
-        };
-        let x0 = track.x0 + track.width() * lo;
-        let x1 = (track.x0 + track.width() * hi).max(x0 + track.height());
-        scene.fill(
-            Fill::NonZero,
-            transform,
-            fill,
-            None,
-            &RoundedRect::new(x0, track.y0, x1, track.y1, radius),
-        );
-    }
 }
 
 /// Where a [`BarGauge`] draws its label and its value, as the last frame placed them.

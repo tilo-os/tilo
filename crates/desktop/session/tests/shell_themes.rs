@@ -210,33 +210,14 @@ fn find(resources: &[tilo_actions::ResourceSpec], ty: &str, label: &str) -> Opti
 /// through the layout's published `place` : what an agent does when it puts something on the
 /// canvas for the person.
 fn place(session: &mut Session, resource: &str, x: i32, y: i32, width: i32, height: i32) {
-    let (workspace, row, strip, place) = {
-        let tree = session.handle().read(Clone::clone);
-        let workspace = tree.active_workspace().expect("a workspace is in front");
-        (
-            workspace.id().to_string(),
-            workspace.strips.first().expect("a row").id.0,
-            session.handle().mint_id(),
-            session.handle().mint_id(),
-        )
-    };
-    let arguments: Map<String, Value> = json!({
-        "workspace": workspace,
-        "row": row,
-        "strip": strip,
-        "place": place,
-        "resource": resource,
-        "x": x,
-        "y": y,
-        "width": width,
-        "height": height,
-    })
-    .as_object()
-    .expect("an object")
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
+    crate::common::helpers::place_at(
+        session,
+        resource,
+        i64::from(x),
+        i64::from(y),
+        i64::from(width),
+        i64::from(height),
+    );
 }
 
 /// The whole laid-out tree, in place: every window's node, as assistive technology reads it from
@@ -655,25 +636,11 @@ fn open_window(session: &mut Session, app: &str) -> u64 {
         .find(|workspace| workspace.id() == active)
         .expect("a workspace is in front");
     let strip = workspace.strips.first_mut().expect("a strip is in front");
-    strip.window_groups.push(tilo_desktop_model::WindowGroup {
-        id: group,
-        tabs: vec![tilo_desktop_model::Tab {
-            id: tab,
-            title: app.to_owned(),
-            tile: tilo_desktop_model::TileContent::LocalApp {
-                app_id: app.to_owned(),
-                label: app.to_owned(),
-                note: String::new(),
-            },
-            app_title: None,
-            view: String::new(),
-            pinned: false,
-        }],
-        active_tab: tab,
-        width: tilo_desktop_model::WindowWidth::Normal,
-        maximized: false,
-        focus_history: Vec::new(),
-    });
+    strip
+        .window_groups
+        .push(crate::common::helpers::local_app_group(
+            group, tab, app, app,
+        ));
     handle.replace_tree(tree);
     step(session, 1);
     tab

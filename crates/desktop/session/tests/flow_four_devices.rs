@@ -31,28 +31,12 @@ use crate::common::people::{
 const NOTES: &str = "so.tilo.notes";
 
 /// The resource a window of `app` shows on `device`, as its place reads it.
-fn shown_resource(device: &Device, app: &str) -> Option<String> {
-    let windows = device.ask(&json!({"op": "windows"}));
-    windows["answer"]["windows"]
-        .as_array()?
-        .iter()
-        .find(|row| row["app_id"] == app && row["resource"].is_string())
-        .and_then(|row| row["resource"].as_str())
-        .map(str::to_owned)
-}
+use crate::common::helpers::device_shown_resource as shown_resource;
 
 use crate::common::helpers::root_of_device as root_of;
 
 /// Open `resource` on `device`, as a person opening it from search or Files does.
-fn open_here(device: &Device, resource: &str) {
-    let open = device
-        .offered("shell:layout", "open")
-        .unwrap_or_else(|| panic!("{} publishes the layout's open", device.label));
-    tilo_test_env::wait_for(format!("{} to open {resource}", device.label), || {
-        let opened = device.act(&open, &json!({ "resource": resource }));
-        opened.get("err").is_none().then_some(())
-    });
-}
+use crate::common::helpers::device_open_here as open_here;
 
 /// Wait until a window of `app` on `device` shows `resource`.
 fn waits_showing(what: &str, site: &Site, device: &Device, app: &str, resource: &str) {
@@ -62,14 +46,7 @@ fn waits_showing(what: &str, site: &Site, device: &Device, app: &str, resource: 
 }
 
 /// The tab of the window of `app` on `device` that shows `resource`.
-fn tab_showing(device: &Device, app: &str, resource: &str) -> Option<String> {
-    let windows = device.ask(&json!({"op": "windows"}));
-    windows["answer"]["windows"]
-        .as_array()?
-        .iter()
-        .find(|row| row["app_id"] == app && row["resource"] == resource)
-        .map(|row| row["tab"].to_string())
-}
+use crate::common::helpers::device_tab_showing as tab_showing;
 
 use crate::common::helpers::targets_ending;
 

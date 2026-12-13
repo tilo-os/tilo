@@ -55,29 +55,7 @@ fn session() -> (Session, Vec<String>) {
 
 /// Place `resource` on the workspace in front, in a strip of its own: the place's id.
 fn place(session: &mut Session, resource: &str) -> u64 {
-    let before: Vec<String> = crate::common::places(session)
-        .into_iter()
-        .map(|place| place.key)
-        .collect();
-    let arguments: Map<String, Value> = json!({
-        "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 480,
-        "height": 360,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    let made = crate::common::wait_for(session, "the place is in the record", |session| {
-        crate::common::places(session)
-            .into_iter()
-            .find(|place| !before.contains(&place.key))
-    });
-    crate::common::number(&made.key)
+    crate::common::helpers::place_resource(session, resource).0
 }
 
 /// The share of its row the strip `strip` keeps, in per-mille.

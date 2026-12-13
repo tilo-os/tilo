@@ -55,6 +55,10 @@ const REFRESH_BATCH: usize = 32;
 /// that may be secret.
 pub const NOT_KEPT: &str = "what it was asked with is not kept with its record: ask for it again";
 
+/// Facet attached to a retried invocation's [`tilo_actions::ActionContext`] naming the original
+/// invocation id, so once-only turns know an explicit user retry asked to run again.
+pub const RETRY_FACET: &str = "tilo.retry_of";
+
 pub use tilo_action_services::workspace_invocations::NO_HISTORY;
 
 /// `state`, with what a secret answer said replaced by the word that it was given.
@@ -1231,6 +1235,14 @@ impl Invocations {
         let original = recorded.request.invocation;
         let mut request = recorded.request.clone();
         request.invocation = InvocationId::new();
+        let context = request
+            .context
+            .get_or_insert_with(tilo_actions::ActionContext::default);
+        context.facets.retain(|facet| facet.key != RETRY_FACET);
+        context.facets.push(tilo_actions::ActionFacet::new(
+            RETRY_FACET,
+            original.0.to_string(),
+        ));
         let fresh = request.invocation;
         records.recorded(
             &recorded.caller,
@@ -2122,6 +2134,97 @@ mod tests {
             Err(ActionCallError::Refused { reason }) => assert_eq!(reason, NOT_KEPT),
             other => panic!("run again without what it was asked with: {other:?}"),
         }
+    }
+
+    /// Explicit user retry attaches [`RETRY_FACET`] naming the original invocation so once-only
+    /// turns know to bypass a prior `Done` record.
+    #[test]
+    fn explicit_retry_tags_request_with_retry_facet() {
+        #[derive(Default)]
+        struct RetryRuns {
+            received: Mutex<Vec<InvokeRequest>>,
+        }
+        impl ActionProvider for RetryRuns {
+            fn query(
+                &self,
+                _: &Caller,
+                _: CatalogueQuery,
+            ) -> Pending<Result<CataloguePage, ActionCallError>> {
+                Pending::ready(Ok(CataloguePage::default()))
+            }
+            fn invoke(
+                &self,
+                _: &Caller,
+                request: InvokeRequest,
+            ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+                let invocation = request.invocation;
+                self.received.lock().unwrap().push(request);
+                Pending::ready(Ok(InvocationReceipt {
+                    invocation,
+                    status: ReceiptStatus::Completed {
+                        output: ActionOutput::default(),
+                    },
+                }))
+            }
+            fn observe(&self, _: &Caller, id: &InvocationId) -> Option<InvocationState> {
+                Some(InvocationState::new(
+                    *id,
+                    InvocationUpdate::Succeeded {
+                        invocation: *id,
+                        output: ActionOutput::default(),
+                    },
+                ))
+            }
+            fn cancel(&self, _: &Caller, _: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+                Pending::ready(Ok(()))
+            }
+        }
+
+        let invocations = Arc::new(Invocations::default());
+        let asked = Caller::local_person("ada").in_new_execution();
+        let request = request();
+        let original = request.invocation;
+        let runs = Arc::new(RetryRuns::default());
+        invocations.record(
+            &asked,
+            &asked,
+            &request,
+            Some("w1"),
+            (Arc::clone(&runs) as _, asked.clone()),
+        );
+        let never = |_: &Caller, _: &Origin| false;
+        let receipt = answered(
+            &invocations,
+            &asked,
+            &record_action(&original, RETRY),
+            &never,
+        )
+        .expect("retry succeeds");
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("expected completed receipt");
+        };
+        let fresh_str = output
+            .value
+            .as_ref()
+            .and_then(|v| v.get("invocation"))
+            .and_then(serde_json::Value::as_str)
+            .expect("retry returns new invocation id");
+        let fresh = InvocationId(uuid::Uuid::parse_str(fresh_str).unwrap());
+        let retried = invocations.get(&asked, &fresh).expect("retried recorded");
+        assert_eq!(retried.retries, Some(original));
+        let received = runs.received.lock().unwrap();
+        assert_eq!(received.len(), 1, "provider received the retried request");
+        let facets = &received[0]
+            .context
+            .as_ref()
+            .expect("retry sets context")
+            .facets;
+        assert!(
+            facets
+                .iter()
+                .any(|f| f.key == RETRY_FACET && f.value == original.0.to_string()),
+            "retry facet should reference original invocation: {facets:?}"
+        );
     }
 
     /// A vault reveal and a cloud mount's sign-in answer secrets, asked of their provider or

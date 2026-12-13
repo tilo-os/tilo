@@ -54,7 +54,7 @@ pub use render::{
     FOLLOWED_POINTER_REACH, PeerCursor, PillPlacement, PillRequest, SpotMark, contrast_ink,
     draw_peer_cursors, draw_peer_presence, draw_peer_spots, draw_remote_cursors,
     draw_remote_presence, layout_peer_pills, paint_follow_frame, paint_followed_pointer,
-    paint_own_chat_bubble, paint_reaction, paint_speaking_ring,
+    paint_reaction,
 };
 pub use written::written_under;
 

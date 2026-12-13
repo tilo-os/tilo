@@ -45,11 +45,9 @@ pub mod facets;
 pub mod folder;
 pub mod groups;
 mod log;
-pub mod narrative;
 /// Taking back a run of changes, below the toolkit.
 pub use collab_types::history::revert;
 pub mod invocations;
-pub mod schema_ops;
 pub mod sentence;
 pub use authors::{
     AuthorDirectory, HistoryAgent, MemberNames, RosterAgent, UNKNOWN_AUTHOR_NAME, actor_handle,
@@ -83,15 +81,10 @@ pub use invocations::{
     is_invocation_marker, read_invocations, record_invocation, record_invocation_with_details,
 };
 pub use log::HistoryLog;
-pub use narrative::{
-    ActivityNarrator, GroundedNarrative, NarrativeRequest, NarrativeSource,
-    deterministic_narrative, validate_narrative,
-};
 pub use revert::{
     ChangeRange, KeptSlot, RevertError, RevertOutcome, Slot, latest_invocation_by, plan_revert,
     revert_invocation, revert_step,
 };
-pub use schema_ops::{SchemaChange, SchemaCreation, SchemaObjectId, schema_changes_since};
 pub use sentence::ThreadWords;
 
 /// The structural path materialises one snapshot per version, so cost is

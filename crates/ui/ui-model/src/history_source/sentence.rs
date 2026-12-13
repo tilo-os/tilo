@@ -400,38 +400,6 @@ pub fn learn_declared<R: tilo_resource::Resource>() {
     });
 }
 
-/// Remember the titles of the fields `shape` lays out (and those of its
-/// nested records and items), so entries name a field by its title.
-pub fn learn_field_titles(shape: &tilo_resource::Shape) {
-    fn walk(
-        shape: &tilo_resource::Shape,
-        titles: &mut std::collections::HashMap<(String, String), String>,
-        depth: usize,
-    ) {
-        if depth > 16 {
-            return;
-        }
-        match shape {
-            tilo_resource::Shape::Record(fields) => {
-                for field in *fields {
-                    titles.insert(
-                        (field.owner.to_owned(), field.key.to_owned()),
-                        field.title.to_owned(),
-                    );
-                    walk(&field.shape, titles, depth.saturating_add(1));
-                }
-            }
-            tilo_resource::Shape::Collection(item)
-            | tilo_resource::Shape::Keyed(item)
-            | tilo_resource::Shape::Map(item) => {
-                walk(item, titles, depth.saturating_add(1));
-            }
-            tilo_resource::Shape::Value => {}
-        }
-    }
-    FIELD_TITLES.with(|titles| walk(shape, &mut titles.borrow_mut(), 0));
-}
-
 /// The published labels learned on this thread.
 pub struct ThreadLabels;
 

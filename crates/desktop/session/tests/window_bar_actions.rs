@@ -79,34 +79,7 @@ fn show(session: &mut Session, root: &std::path::Path, preset: &str) {
 /// Place `resource` on the canvas through the layout's published `place`, as the canvas's
 /// own typed line and an agent do. Its place's key.
 fn place(session: &mut Session, resource: &str) -> String {
-    let (workspace, row, strip, place) = {
-        let tree = session.handle().read(Clone::clone);
-        let workspace = tree.active_workspace().expect("a workspace is in front");
-        (
-            workspace.id().to_string(),
-            workspace.strips.first().expect("a row").id.0,
-            session.handle().mint_id(),
-            session.handle().mint_id(),
-        )
-    };
-    let arguments = serde_json::json!({
-        "workspace": workspace,
-        "row": row,
-        "strip": strip,
-        "place": place,
-        "resource": resource,
-        "x": 100,
-        "y": 120,
-        "width": 480,
-        "height": 360,
-    })
-    .as_object()
-    .expect("an object")
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    place.to_string()
+    crate::common::helpers::place_at(session, resource, 100, 120, 480, 360).to_string()
 }
 
 /// Whether the note `record` is pinned in its own app's record, read through the session's API

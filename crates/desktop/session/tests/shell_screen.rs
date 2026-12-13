@@ -71,36 +71,7 @@ fn session_at(width: i32, height: i32) -> (Session, Vec<String>) {
 
 /// Place `resource` on the canvas of the workspace in front, through the layout's published
 /// `place` .
-fn place(session: &mut Session, resource: &str) -> u64 {
-    let (workspace, row, strip, place) = {
-        let tree = session.handle().read(Clone::clone);
-        let workspace = tree.active_workspace().expect("a workspace is in front");
-        (
-            workspace.id().to_string(),
-            workspace.strips.first().expect("a row").id.0,
-            session.handle().mint_id(),
-            session.handle().mint_id(),
-        )
-    };
-    let arguments: Map<String, Value> = json!({
-        "workspace": workspace,
-        "row": row,
-        "strip": strip,
-        "place": place,
-        "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 480,
-        "height": 360,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    place
-}
+use crate::common::helpers::place_note as place;
 
 /// The whole screen: the bar's controls stand on it, the preset changes what stands there, and a
 /// note placed on the canvas stands on it as the notes app draws it.

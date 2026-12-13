@@ -62,34 +62,7 @@ fn note(session: &Session, title: &str) -> String {
 /// Place `resource` on the canvas of the workspace in front, through the layout's published
 /// `place`, as an agent puts it there.
 fn place(session: &mut Session, resource: &str) -> u64 {
-    let (workspace, row, strip, place) = {
-        let tree = session.handle().read(Clone::clone);
-        let workspace = tree.active_workspace().expect("a workspace is in front");
-        (
-            workspace.id().to_string(),
-            workspace.strips.first().expect("a row").id.0,
-            session.handle().mint_id(),
-            session.handle().mint_id(),
-        )
-    };
-    let arguments = serde_json::json!({
-        "workspace": workspace,
-        "row": row,
-        "strip": strip,
-        "place": place,
-        "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 720,
-        "height": 620,
-    })
-    .as_object()
-    .expect("arguments")
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    place
+    crate::common::helpers::place_at(session, resource, 80, 60, 720, 620)
 }
 
 /// Where the canvas stands the resource `record` (by its published id): its point and size, once the

@@ -1,37 +1,509 @@
 /**
  * Pure `tilo-ui -> web` runtime host.
  *
- * Zero manual HTML UI, zero manual CSS. Mounts the real `apps/tl/shell` (`so.tilo.shell:web`)
- * alongside the active `apps/tl/*` app via `tilolang-web` WebAssembly, wired live to the
- * workspace `peer` via `client.mjs`.
+ * Mounts the real `apps/tl/shell` (`so.tilo.shell:web`) alongside the active `apps/tl/*`
+ * app (and optional side-by-side Split Stage pane) via `tilolang-web` WebAssembly, wired
+ * live to the workspace `peer` via `client.mjs`.
  */
 
-import {createWorkspaceClient} from './client.mjs';
-import {loadTilolangEngine, mountTilolangApp} from './tilolang-view.mjs';
+import {createWorkspaceClient, normalizeAppId} from './client.mjs';
+import {
+  applyAccentToken,
+  buildPeopleReading,
+  extractReadingRecord,
+  loadTilolangEngine,
+  mountTilolangApp,
+} from './tilolang-view.mjs';
 
 const THEME_KEY = 'tilo-theme';
+const ACCENT_KEY = 'tilo-accent';
 
-function resolveInitialDark() {
+function resolveThemeMode() {
   try {
     const saved = globalThis.localStorage?.getItem(THEME_KEY);
-    if (saved === 'light') return false;
-    if (saved === 'dark') return true;
+    if (saved === 'light' || saved === 'dark' || saved === 'automatic') return saved;
   } catch {}
+  return 'automatic';
+}
+
+function resolveDarkForMode(mode) {
+  if (mode === 'light') return false;
+  if (mode === 'dark') return true;
   return globalThis.matchMedia?.('(prefers-color-scheme: light)')?.matches ? false : true;
 }
+
+/** Parse a `#/w/<workspaceId>` hash route, returning the decoded workspace id or `""`. */
+export function parseWorkspaceHash(hash) {
+  const raw = String(hash ?? '').trim();
+  const match = raw.match(/^#\/w\/([^/?#]+)/);
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function normalizeAppSlug(raw) {
+  const norm = normalizeAppId(raw);
+  if (!norm) return '';
+  const slug = norm
+    .replace(/^apps\/tl\//, '')
+    .replace(/^so\.tilo\./, '')
+    .replace(/_/g, '-')
+    .toLowerCase();
+  if (slug === 'file-explorer') return 'files';
+  return slug;
+}
+
+function normalizeThreadId(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  const tlMatch = text.match(/^tl:[^:]+:(.+)$/);
+  if (tlMatch) return tlMatch[1].trim();
+  return text;
+}
+
+function extractNotificationTarget(record) {
+  const about = record?.about && typeof record.about === 'object' ? record.about : {};
+  const app = String(about.app || record?.app || '').trim();
+  const workspace = String(about.workspace || record?.workspace || '').trim();
+  const resource = String(about.resource || record?.resource || '').trim();
+  const recordId = String(about.record || record?.record || '').trim();
+  const thread = String(
+    record?.conversation
+    || record?.thread
+    || record?.channel
+    || resource
+    || recordId
+    || '',
+  ).trim();
+  return {
+    workspace,
+    app,
+    slug: normalizeAppSlug(app || resource),
+    resource,
+    record: recordId,
+    thread: normalizeThreadId(thread),
+  };
+}
+
+/**
+ * Unified notification bridge for the Web Shell.
+ *
+ * Guarantees:
+ * - Foreground suppression checks BOTH document visibility/focus (`visibilityState === 'visible'`
+ *   AND `hasFocus()` / focus state) AND whether the active app + conversation/thread matches the
+ *   replying notification. Suppresses both the notification and unread badge when focused & visible
+ *   on that conversation; delivers when unfocused, backgrounded, or viewing a different app/thread.
+ * - Strictly ONE notification per reply across native Web `Notification` API and in-app toast paths.
+ * - Click focuses window, opens target app/resource, and sends the `'opened'` answer.
+ * - Dismissal sends the `'dismissed'` answer.
+ * - Record removal/withdrawal closes any open notification WITHOUT sending a click/dismiss answer.
+ */
+export function createNotificationBridge({
+  client = null,
+  doc = globalThis.document,
+  win = globalThis.window ?? globalThis,
+  NotificationCtor = globalThis.Notification,
+  deviceName = 'Tilo Web',
+  getActiveContext = () => ({app: '', record: '', resource: '', thread: '', conversation: ''}),
+  onOpenTarget = () => {},
+  onToast = () => null,
+  onUnreadChange = () => {},
+  sendAnswer = null,
+} = {}) {
+  let disposed = false;
+  let windowFocused = typeof doc?.hasFocus === 'function' ? Boolean(doc.hasFocus()) : true;
+  const seenIds = new Set();
+  const unreadById = new Map(); // id -> {record, target}
+  const openHandles = new Map(); // id -> {record, target, kind, close, answered, suppressCloseAnswer}
+
+  function isFocusedAndVisible() {
+    const visible = doc?.visibilityState != null
+      ? doc.visibilityState === 'visible'
+      : doc?.hidden !== true;
+    if (!visible) return false;
+    if (typeof doc?.hasFocus === 'function') {
+      return Boolean(doc.hasFocus());
+    }
+    return windowFocused;
+  }
+
+  function matchesActiveView(target) {
+    const ctx = getActiveContext?.() || {};
+    const activeSlug = normalizeAppSlug(ctx.app || ctx.slug || '');
+    const activeThread = normalizeThreadId(
+      ctx.conversation || ctx.thread || ctx.resource || ctx.record || '',
+    );
+    if (target.slug && activeSlug !== target.slug) return false;
+    if (target.thread) {
+      return Boolean(activeThread) && activeThread === target.thread;
+    }
+    return Boolean(target.slug) && activeSlug === target.slug;
+  }
+
+  function emitUnread() {
+    const countsByApp = {};
+    for (const {target} of unreadById.values()) {
+      const slug = target.slug || 'other';
+      countsByApp[slug] = (countsByApp[slug] || 0) + 1;
+    }
+    try {
+      onUnreadChange({total: unreadById.size, byApp: countsByApp});
+    } catch {}
+  }
+
+  async function dispatchAnswer(record, by) {
+    const id = String(record?.id ?? '');
+    if (!id) return;
+    if (typeof sendAnswer === 'function') {
+      await sendAnswer({id, by, record, device: deviceName});
+      return;
+    }
+    if (!client?.invoke) return;
+    try {
+      await client.invoke(
+        'tilo.telling',
+        'acknowledge',
+        {told: id, device: deviceName, by},
+        {resource: 'told'},
+      );
+    } catch {}
+  }
+
+  function closeSilently(id) {
+    const entry = openHandles.get(id);
+    if (entry) {
+      entry.suppressCloseAnswer = true;
+      openHandles.delete(id);
+      try { entry.close?.(); } catch {}
+    }
+    if (unreadById.delete(id)) {
+      emitUnread();
+    }
+  }
+
+  function handleClick(id) {
+    const entry = openHandles.get(id);
+    if (!entry || entry.answered) return;
+    entry.answered = true;
+    entry.suppressCloseAnswer = true;
+    openHandles.delete(id);
+    if (unreadById.delete(id)) emitUnread();
+    try { win?.focus?.(); } catch {}
+    try { onOpenTarget(entry.target, entry.record); } catch {}
+    try { entry.close?.(); } catch {}
+    void dispatchAnswer(entry.record, 'opened');
+  }
+
+  function handleDismiss(id) {
+    const entry = openHandles.get(id);
+    if (!entry || entry.answered || entry.suppressCloseAnswer) return;
+    entry.answered = true;
+    openHandles.delete(id);
+    if (unreadById.delete(id)) emitUnread();
+    try { entry.close?.(); } catch {}
+    void dispatchAnswer(entry.record, 'dismissed');
+  }
+
+  function ingest(record) {
+    if (disposed || !record || typeof record !== 'object') return {delivered: false, reason: 'invalid'};
+    const id = String(record.id ?? '').trim();
+    if (!id) return {delivered: false, reason: 'missing-id'};
+
+    // Acknowledged, withdrawn, or removed record closes any open notification without sending an answer.
+    if (record.acknowledged || record.withdrawnAtMs != null || record.removed) {
+      closeSilently(id);
+      return {delivered: false, reason: 'closed'};
+    }
+
+    if (seenIds.has(id)) {
+      return {delivered: false, reason: 'duplicate'};
+    }
+
+    const target = extractNotificationTarget(record);
+
+    // Foreground suppression: requires BOTH visibility + focus AND matching active app/conversation.
+    if (isFocusedAndVisible() && matchesActiveView(target)) {
+      seenIds.add(id);
+      if (unreadById.delete(id)) emitUnread();
+      return {delivered: false, reason: 'suppressed'};
+    }
+
+    seenIds.add(id);
+    unreadById.set(id, {record, target});
+    emitUnread();
+
+    const title = String(record.title || record.from?.name || 'Tilo').trim() || 'Tilo';
+    const body = String(record.words ?? record.body ?? '').trim();
+
+    // Strictly ONE notification path per reply: native Web Notification when granted, else in-app toast.
+    if (typeof NotificationCtor === 'function' && NotificationCtor.permission === 'granted') {
+      try {
+        const notif = new NotificationCtor(title, {body, tag: id, data: target});
+        const entry = {
+          record,
+          target,
+          kind: 'native',
+          close: () => notif.close?.(),
+          answered: false,
+          suppressCloseAnswer: false,
+        };
+        openHandles.set(id, entry);
+        notif.onclick = () => handleClick(id);
+        notif.onclose = () => handleDismiss(id);
+        return {delivered: true, channel: 'native'};
+      } catch {
+        // Fall through to in-app toast ONCE if browser rejects native Notification constructor.
+      }
+    }
+
+    const toastHandle = onToast({
+      id,
+      title,
+      body,
+      target,
+      onClick: () => handleClick(id),
+      onDismiss: () => handleDismiss(id),
+    });
+    openHandles.set(id, {
+      record,
+      target,
+      kind: 'toast',
+      close: () => toastHandle?.close?.(),
+      answered: false,
+      suppressCloseAnswer: false,
+    });
+    return {delivered: true, channel: 'toast'};
+  }
+
+  function remove(id) {
+    const clean = String(id ?? '').trim();
+    if (!clean) return;
+    closeSilently(clean);
+  }
+
+  function sync(records) {
+    if (disposed) return;
+    const list = Array.isArray(records) ? records : [];
+    const activeIds = new Set();
+    for (const rec of list) {
+      const id = String(rec?.id ?? '').trim();
+      if (!id) continue;
+      if (rec.acknowledged || rec.withdrawnAtMs != null || rec.removed) {
+        closeSilently(id);
+        continue;
+      }
+      activeIds.add(id);
+      ingest(rec);
+    }
+    for (const openId of [...openHandles.keys()]) {
+      if (!activeIds.has(openId)) {
+        closeSilently(openId);
+      }
+    }
+    let unreadChanged = false;
+    for (const unreadId of [...unreadById.keys()]) {
+      if (!activeIds.has(unreadId)) {
+        unreadById.delete(unreadId);
+        unreadChanged = true;
+      }
+    }
+    if (unreadChanged) emitUnread();
+  }
+
+  function onActiveViewChanged() {
+    if (disposed || !isFocusedAndVisible()) return;
+    let changed = false;
+    for (const [id, item] of [...unreadById.entries()]) {
+      if (matchesActiveView(item.target)) {
+        const entry = openHandles.get(id);
+        if (entry) {
+          entry.suppressCloseAnswer = true;
+          openHandles.delete(id);
+          try { entry.close?.(); } catch {}
+        }
+        unreadById.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) emitUnread();
+  }
+
+  const onFocus = () => {
+    windowFocused = true;
+    onActiveViewChanged();
+  };
+  const onBlur = () => {
+    windowFocused = false;
+  };
+  const onVisibilityChange = () => {
+    if (doc?.visibilityState === 'visible') onActiveViewChanged();
+  };
+
+  win?.addEventListener?.('focus', onFocus);
+  win?.addEventListener?.('blur', onBlur);
+  doc?.addEventListener?.('visibilitychange', onVisibilityChange);
+
+  return {
+    ingest,
+    remove,
+    sync,
+    click: handleClick,
+    dismiss: handleDismiss,
+    onActiveViewChanged,
+    isFocusedAndVisible,
+    unreadCount: () => unreadById.size,
+    unreadForApp: app => {
+      const slug = normalizeAppSlug(app);
+      let count = 0;
+      for (const {target} of unreadById.values()) {
+        if (target.slug === slug) count++;
+      }
+      return count;
+    },
+    openCount: () => openHandles.size,
+    dispose() {
+      disposed = true;
+      win?.removeEventListener?.('focus', onFocus);
+      win?.removeEventListener?.('blur', onBlur);
+      doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
+      for (const id of [...openHandles.keys()]) closeSilently(id);
+      unreadById.clear();
+      seenIds.clear();
+    },
+  };
+}
+
+const SPLIT_STAGE_CSS = `
+.w-split-stage {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  position: relative;
+  overflow: hidden;
+}
+.w-split-primary {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+.w-split-resizer {
+  flex: 0 0 6px;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  border-left: 1px solid var(--tilo-border, rgba(255,255,255,0.1));
+  transition: background 120ms ease;
+  touch-action: none;
+  z-index: 15;
+}
+.w-split-resizer:hover,
+.w-split-resizer[data-dragging="true"] {
+  background: color-mix(in srgb, var(--tilo-accent, #5474d6) 32%, transparent);
+}
+.w-split-pane {
+  flex: 0 0 44%;
+  min-width: 280px;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--tilo-ground);
+  overflow: hidden;
+}
+.w-split-pane[hidden],
+.w-split-resizer[hidden] {
+  display: none !important;
+}
+.w-split-header {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--tilo-border, rgba(255,255,255,0.1));
+  background: var(--tilo-sidebar, var(--tilo-ground));
+}
+.w-split-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--tilo-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.w-split-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.w-split-body {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+@media (max-width: 900px) {
+  .w-split-stage[data-split-open="true"] {
+    flex-direction: column;
+  }
+  .w-split-stage[data-split-open="true"] .w-split-primary {
+    flex: 1 1 50% !important;
+    width: 100%;
+  }
+  .w-split-resizer {
+    flex: 0 0 6px;
+    width: 100%;
+    height: 6px;
+    cursor: row-resize;
+    border-left: 0;
+    border-top: 1px solid var(--tilo-border, rgba(255,255,255,0.1));
+  }
+  .w-split-pane {
+    flex: 1 1 50% !important;
+    min-width: 0;
+    width: 100%;
+  }
+}
+`;
 
 /**
  * Mount the real `apps/tl/shell` (`so.tilo.shell:web`) and the active workspace app
  * into `document.body`, using only `tilo-ui`'s own `PAGE_CSS` and `theme_css`.
  */
-export function mountWebShell({peer, route = null, entry = null}) {
+export function mountWebShell({peer: initialPeer, route = null, entry = null, switchWorkspace = null}) {
   const doc = globalThis.document;
   if (!doc?.body) return null;
 
-  const client = createWorkspaceClient(peer);
-  let dark = resolveInitialDark();
+  let activePeer = initialPeer;
+  let client = createWorkspaceClient(activePeer, {route, entry});
+  let themeMode = resolveThemeMode();
+  let dark = resolveDarkForMode(themeMode);
   let locale = (globalThis.navigator?.language || 'en-US').trim() || 'en-US';
   let overlayHere = 'none';
+  let cachedMayInvite = false;
+  let unsubPresence = null;
+  let unsubNotifChanges = null;
+  let unsubNotifDurable = null;
+  let notifPollSeq = 0;
+
   const queryApp = (() => {
     try {
       const p = new URLSearchParams(globalThis.location?.search || '').get('app');
@@ -51,6 +523,8 @@ export function mountWebShell({peer, route = null, entry = null}) {
   const MAX_MOUNTED_APPS = 8;
   const mountedApps = new Map(); // slug -> handle (insertion order = LRU)
   let shellHandle = null;
+  let splitHandle = null;
+  let splitTarget = null;
   let activeVoiceChannel = null;
   let resizeRaf = 0;
 
@@ -58,6 +532,7 @@ export function mountWebShell({peer, route = null, entry = null}) {
 
   function applyThemeChrome(isDark) {
     doc.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    doc.documentElement.dataset.themeMode = themeMode;
     doc.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
     const bg = isDark ? '#121214' : '#f7f7f9';
     doc.body.style.background = bg;
@@ -67,11 +542,21 @@ export function mountWebShell({peer, route = null, entry = null}) {
     }
   }
 
+  // Restore saved accent color token if set
+  try {
+    const savedAccent = globalThis.localStorage?.getItem(ACCENT_KEY);
+    if (savedAccent) applyAccentToken(doc, savedAccent);
+  } catch {}
+
   // Minimal full-viewport 2-column (or compact bottom-bar) layout container; all visuals come from tilo-ui
   doc.documentElement.style.cssText = 'margin:0;padding:0;height:100%;overflow:hidden;';
   doc.body.style.cssText = 'margin:0;padding:0;height:100%;overflow:hidden;display:flex;flex-direction:row;';
   applyThemeChrome(dark);
   doc.body.innerHTML = '';
+
+  const splitStyle = doc.createElement('style');
+  splitStyle.textContent = SPLIT_STAGE_CSS;
+  doc.head?.appendChild?.(splitStyle);
 
   const railSlot = doc.createElement('div');
   railSlot.className = 'tilo-web-rail';
@@ -80,41 +565,255 @@ export function mountWebShell({peer, route = null, entry = null}) {
   const appSlot = doc.createElement('div');
   appSlot.style.cssText = 'flex:1;min-width:0;min-height:0;height:100%;display:flex;flex-direction:column;position:relative;overflow:hidden;';
 
+  // Split Stage: primary pane + pointer-draggable resizer + live side-by-side Tilolang pane
+  const splitStage = doc.createElement('div');
+  splitStage.className = 'w-split-stage';
+
+  const splitPrimary = doc.createElement('div');
+  splitPrimary.className = 'w-split-primary';
+
+  const splitResizer = doc.createElement('div');
+  splitResizer.className = 'w-split-resizer';
+  splitResizer.setAttribute('role', 'separator');
+  splitResizer.setAttribute('aria-orientation', 'vertical');
+  splitResizer.setAttribute('aria-label', 'Resize split pane');
+  splitResizer.hidden = true;
+
+  const splitPane = doc.createElement('section');
+  splitPane.className = 'w-split-pane';
+  splitPane.setAttribute('aria-label', 'Side pane');
+  splitPane.hidden = true;
+
+  const splitHeader = doc.createElement('header');
+  splitHeader.className = 'w-split-header';
+
+  const splitTitle = doc.createElement('span');
+  splitTitle.className = 'w-split-title';
+
+  const splitActions = doc.createElement('div');
+  splitActions.className = 'w-split-actions';
+
+  const splitExpandBtn = doc.createElement('button');
+  splitExpandBtn.type = 'button';
+  splitExpandBtn.className = 'w-btn plain small';
+  splitExpandBtn.dataset.splitExpand = 'true';
+  splitExpandBtn.textContent = 'Open full';
+
+  const splitCloseBtn = doc.createElement('button');
+  splitCloseBtn.type = 'button';
+  splitCloseBtn.className = 'w-btn plain icon-only small';
+  splitCloseBtn.dataset.splitClose = 'true';
+  splitCloseBtn.setAttribute('aria-label', 'Close split pane');
+  splitCloseBtn.textContent = '×';
+
+  splitActions.append(splitExpandBtn, splitCloseBtn);
+  splitHeader.append(splitTitle, splitActions);
+
+  const splitBody = doc.createElement('div');
+  splitBody.className = 'w-split-body';
+
+  splitPane.append(splitHeader, splitBody);
+  splitStage.append(splitPrimary, splitResizer, splitPane);
+  appSlot.appendChild(splitStage);
+
   const toastHost = doc.createElement('div');
+  toastHost.className = 'w-toast-host';
   toastHost.setAttribute('aria-live', 'polite');
-  toastHost.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:300;display:flex;flex-direction:column;gap:8px;max-width:min(380px,calc(100vw - 32px));pointer-events:none;';
+  toastHost.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:300;display:flex;flex-direction:column;gap:8px;max-width:min(380px,calc(100vw - 32px));pointer-events:none;transition:bottom 140ms ease;';
 
   doc.body.append(railSlot, appSlot, toastHost);
 
-  function showToast(message) {
-    const text = String(message ?? '').trim();
-    if (!text) return;
-    // Don't stack duplicate active toasts with identical text.
-    if ([...toastHost.children].some(el => el.dataset.toastText === text)) return;
+  /** Coordinate `toastHost` placement so host toasts NEVER overlap `.w-notices` / `.w-notice`. */
+  function positionToastHost() {
+    const baseBottom = isCompact() ? 72 : 16;
+    let noticesHeight = 0;
+    for (const group of doc.querySelectorAll('.w-notices')) {
+      const count = group.querySelectorAll('.w-notice').length;
+      if (count === 0) continue;
+      const rect = group.getBoundingClientRect?.();
+      const h = rect && rect.height > 0 ? Math.ceil(rect.height) : count * 52;
+      if (h > noticesHeight) noticesHeight = h;
+    }
+    const offset = noticesHeight > 0 ? baseBottom + noticesHeight + 10 : baseBottom;
+    toastHost.style.bottom = `${offset}px`;
+  }
+
+  const noticesObserver = typeof MutationObserver === 'function'
+    ? new MutationObserver(() => positionToastHost())
+    : null;
+  noticesObserver?.observe(appSlot, {childList: true, subtree: true});
+
+  function activeNoticeTexts() {
+    const out = new Set();
+    for (const el of doc.querySelectorAll('.w-notice')) {
+      const span = el.querySelector('span');
+      const txt = (span?.textContent || el.textContent || '').trim();
+      if (txt) out.add(txt);
+    }
+    return out;
+  }
+
+  function showToast(messageOrSpec) {
+    const isSpec = messageOrSpec && typeof messageOrSpec === 'object';
+    const text = isSpec
+      ? [messageOrSpec.title, messageOrSpec.body].filter(Boolean).join(' — ').trim()
+      : String(messageOrSpec ?? '').trim();
+    if (!text) return null;
+    // Coordinate with `.w-notice` so identical messages never double-stack or overlap.
+    if (!isSpec && activeNoticeTexts().has(text)) {
+      positionToastHost();
+      return null;
+    }
+    if (!isSpec && [...toastHost.children].some(el => el.dataset.toastText === text)) {
+      positionToastHost();
+      return null;
+    }
     const item = doc.createElement('div');
     item.dataset.toastText = text;
+    if (isSpec && messageOrSpec.id) item.dataset.notificationId = String(messageOrSpec.id);
     item.setAttribute('role', 'status');
-    item.style.cssText = 'pointer-events:auto;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--tilo-overlay,#1e1f24);color:var(--tilo-text,#ececf0);box-shadow:0 8px 28px rgba(0,0,0,0.36),inset 0 0 0 1px var(--tilo-border,rgba(255,255,255,0.12));font-size:13px;line-height:1.4;backdrop-filter:blur(16px);';
-    const span = doc.createElement('span');
-    span.style.cssText = 'flex:1;min-width:0;';
-    span.textContent = text;
+    item.style.cssText = 'pointer-events:auto;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--tilo-floating-ground,var(--tilo-overlay,#1e1f24));color:var(--tilo-text,#ececf0);box-shadow:0 8px 28px rgba(0,0,0,0.36),inset 0 0 0 1px var(--tilo-border,rgba(255,255,255,0.12));font-size:13px;line-height:1.4;backdrop-filter:blur(16px);';
+
+    const bodyWrap = doc.createElement('div');
+    bodyWrap.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;';
+    if (isSpec && messageOrSpec.title) {
+      const strong = doc.createElement('strong');
+      strong.style.cssText = 'font-weight:600;font-size:13px;';
+      strong.textContent = String(messageOrSpec.title);
+      bodyWrap.appendChild(strong);
+      if (messageOrSpec.body) {
+        const sub = doc.createElement('span');
+        sub.style.cssText = 'font-size:12.5px;opacity:0.86;';
+        sub.textContent = String(messageOrSpec.body);
+        bodyWrap.appendChild(sub);
+      }
+      if (typeof messageOrSpec.onClick === 'function') {
+        bodyWrap.style.cursor = 'pointer';
+        bodyWrap.addEventListener('click', () => messageOrSpec.onClick());
+      }
+    } else {
+      const span = doc.createElement('span');
+      span.textContent = text;
+      bodyWrap.appendChild(span);
+    }
+
+    let timer = 0;
+    const closeDom = () => {
+      clearTimeout(timer);
+      timer = 0;
+      item.remove();
+      positionToastHost();
+    };
+
     const close = doc.createElement('button');
     close.type = 'button';
     close.textContent = '×';
     close.setAttribute('aria-label', 'Dismiss');
     close.style.cssText = 'all:unset;cursor:pointer;padding:2px 6px;border-radius:6px;opacity:0.7;font-size:15px;line-height:1;';
-    close.addEventListener('click', () => item.remove());
-    item.append(span, close);
+    close.addEventListener('click', ev => {
+      ev.stopPropagation();
+      closeDom();
+      if (isSpec) messageOrSpec.onDismiss?.();
+    });
+    item.append(bodyWrap, close);
     toastHost.appendChild(item);
     while (toastHost.children.length > 4) toastHost.firstElementChild?.remove();
-    let timer = setTimeout(() => { item.remove(); }, 5000);
-    const pause = () => { clearTimeout(timer); timer = 0; };
-    const resume = () => { if (!timer) timer = setTimeout(() => { item.remove(); }, 3000); };
-    item.addEventListener('mouseenter', pause);
-    item.addEventListener('focusin', pause);
-    item.addEventListener('mouseleave', resume);
-    item.addEventListener('focusout', resume);
+    positionToastHost();
+
+    if (!isSpec) {
+      timer = setTimeout(closeDom, 5000);
+      const pause = () => { clearTimeout(timer); timer = 0; };
+      const resume = () => { if (!timer) timer = setTimeout(closeDom, 3000); };
+      item.addEventListener('mouseenter', pause);
+      item.addEventListener('focusin', pause);
+      item.addEventListener('mouseleave', resume);
+      item.addEventListener('focusout', resume);
+    }
+
+    return {close: closeDom};
   }
+
+  // Split resizer pointer-drag handling
+  let splitDrag = null;
+  splitResizer.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || splitPane.hidden) return;
+    ev.preventDefault();
+    splitDrag = {pointerId: ev.pointerId};
+    splitResizer.dataset.dragging = 'true';
+    splitResizer.classList.add('dragging');
+    splitResizer.setPointerCapture?.(ev.pointerId);
+  });
+  splitResizer.addEventListener('pointermove', ev => {
+    if (!splitDrag || splitPane.hidden) return;
+    const rect = splitStage.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const ratio = Math.max(0.25, Math.min(0.75, (ev.clientX - rect.left) / rect.width));
+    splitPrimary.style.flex = `0 0 ${(ratio * 100).toFixed(2)}%`;
+    splitPane.style.flex = '1 1 0%';
+  });
+  const endSplitDrag = () => {
+    if (!splitDrag) return;
+    splitDrag = null;
+    delete splitResizer.dataset.dragging;
+    splitResizer.classList.remove('dragging');
+  };
+  splitResizer.addEventListener('pointerup', endSplitDrag);
+  splitResizer.addEventListener('pointercancel', endSplitDrag);
+
+  function closeSplitPane() {
+    splitHandle?.dispose?.();
+    splitHandle = null;
+    splitTarget = null;
+    splitBody.innerHTML = '';
+    splitPane.hidden = true;
+    splitResizer.hidden = true;
+    delete splitStage.dataset.splitOpen;
+    splitPrimary.style.flex = '1 1 0%';
+    splitPane.style.flex = '';
+  }
+
+  function openSplitPane(target) {
+    const rawApp = typeof target === 'string'
+      ? target
+      : (target?.app || target?.slug || target?.id || '');
+    const appDir = resolveAppDir(rawApp || 'notes');
+    const slug = appDir.replace(/^apps\/tl\//, '');
+    if (!slug) return false;
+    closeSplitPane();
+    splitTarget = typeof target === 'object' && target ? {...target, slug} : {slug};
+    const matched = installedApps.find(a => resolveAppDir(a.key) === appDir);
+    splitTitle.textContent = splitTarget.title
+      || matched?.name
+      || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    splitStage.dataset.splitOpen = 'true';
+    splitPrimary.style.flex = '0 0 55%';
+    splitPane.style.flex = '1 1 0%';
+    splitResizer.hidden = false;
+    splitPane.hidden = false;
+    splitHandle = mountTilolangApp({
+      container: splitBody,
+      client,
+      appDir,
+      appId: '',
+      appLabel: slug,
+      dark,
+      locale,
+      initialSection: splitTarget.section || splitTarget.page || '',
+      onToast: showToast,
+      onSessionAction: handleSessionAction,
+      onSplitOpen: openSplitPane,
+      onNoticesChanged: positionToastHost,
+      voiceController,
+    });
+    return true;
+  }
+
+  splitCloseBtn.addEventListener('click', () => closeSplitPane());
+  splitExpandBtn.addEventListener('click', () => {
+    const cur = splitTarget;
+    closeSplitPane();
+    if (cur?.slug) openApp(cur.slug, {section: cur.section || cur.page || ''});
+  });
 
   function updateRailWidth() {
     const compact = isCompact();
@@ -138,7 +837,6 @@ export function mountWebShell({peer, route = null, entry = null}) {
       railSlot.style.borderRight = '0';
       railSlot.style.borderTop = '1px solid var(--tilo-border,rgba(255,255,255,0.08))';
       appSlot.style.height = 'auto';
-      toastHost.style.bottom = '72px';
     } else {
       doc.body.style.flexDirection = 'row';
       railSlot.style.position = '';
@@ -150,10 +848,54 @@ export function mountWebShell({peer, route = null, entry = null}) {
       railSlot.style.borderRight = '1px solid var(--tilo-border,rgba(255,255,255,0.08))';
       railSlot.style.borderTop = '0';
       appSlot.style.height = '100%';
-      toastHost.style.bottom = '16px';
     }
+    positionToastHost();
   }
   updateRailWidth();
+
+  // Notification bridge wired to active app + conversation context and unified toast host
+  const notificationBridge = createNotificationBridge({
+    client,
+    doc,
+    win: globalThis.window ?? globalThis,
+    NotificationCtor: globalThis.Notification,
+    getActiveContext: () => {
+      const handle = mountedApps.get(activeSlug);
+      const thread = handle?.getActiveThreadId?.() || '';
+      return {app: activeSlug, slug: activeSlug, thread, conversation: thread};
+    },
+    onOpenTarget: target => {
+      if (target?.slug) {
+        openApp(target.slug);
+      }
+    },
+    onToast: spec => showToast(spec),
+    onUnreadChange: ({total, byApp}) => {
+      shellHandle?.setReading('session:notifications', {
+        unread: total,
+        by_app: byApp,
+      });
+    },
+  });
+
+  async function pollTellingNotifications() {
+    const seq = ++notifPollSeq;
+    try {
+      if (typeof client.hasAction !== 'function' || !(await client.hasAction('tilo.telling', 'list'))) {
+        return;
+      }
+      const out = await client.invoke(
+        'tilo.telling',
+        'list',
+        {after: null, waitMs: 0, device: 'Tilo Web'},
+        {resource: 'told'},
+      );
+      if (seq !== notifPollSeq) return;
+      const val = out?.value ?? out;
+      const rows = Array.isArray(val?.told) ? val.told : [];
+      notificationBridge.sync(rows);
+    } catch {}
+  }
 
   // Pure headless voice controller bridging Chat `.tl` join/leave & `.tilo-call[data-live]` tiles to `peer.voice`
   const voiceController = {
@@ -229,16 +971,54 @@ export function mountWebShell({peer, route = null, entry = null}) {
     shellHandle?.setReading('session:live', {rows});
   }
 
-  function syncPeopleReading(members) {
-    const list = Array.isArray(members) ? members : client.onlineMembers();
-    shellHandle?.setReading('session:people', {
-      online: list.map(m => ({
-        key: m.publisher || m.user || m.label,
-        name: m.label || 'Member',
-        agent: Boolean(m.agent),
-        colour: m.colour || m.color || '',
-      })),
-      may_invite: true,
+  async function refreshMayInvite() {
+    try {
+      if (typeof activePeer?.membership?.mayInvite === 'function') {
+        cachedMayInvite = Boolean(await activePeer.membership.mayInvite());
+      } else {
+        cachedMayInvite = false;
+      }
+    } catch {
+      cachedMayInvite = false;
+    }
+    syncPeopleReading();
+    return cachedMayInvite;
+  }
+
+  function syncPeopleReading() {
+    shellHandle?.setReading('session:people', buildPeopleReading(client, {mayInvite: cachedMayInvite}));
+  }
+
+  async function syncShellDevicesReading() {
+    const wsKey = client.workspace || 'current';
+    const wsName = client.workspaceName || 'Workspace';
+    let workspaces = [{key: wsKey, name: wsName}];
+    try {
+      const listed = typeof activePeer?.personalWorkspaces === 'function'
+        ? await activePeer.personalWorkspaces()
+        : (typeof activePeer?.workspaces?.list === 'function' ? await activePeer.workspaces.list() : null);
+      if (Array.isArray(listed) && listed.length > 0) {
+        workspaces = listed.map(w => ({
+          key: String(w.workspace ?? w.id ?? w.key ?? ''),
+          name: String(w.name || 'Workspace'),
+        })).filter(w => w.key);
+        if (wsKey && !workspaces.some(w => w.key === wsKey)) {
+          workspaces.unshift({key: wsKey, name: wsName});
+        }
+      }
+    } catch {}
+    shellHandle?.setReading('session:devices', {
+      devices: [],
+      access: [],
+      playing: null,
+      chosen: null,
+      sounds: [],
+      routes: [],
+      asks: [],
+      signed_in: true,
+      workspace: wsKey,
+      workspaces,
+      refused: '',
     });
   }
 
@@ -335,7 +1115,9 @@ export function mountWebShell({peer, route = null, entry = null}) {
   function resolveAppDir(appKeyOrSlug) {
     const raw = String(appKeyOrSlug || 'assistant').trim();
     if (appDirById.has(raw)) return appDirById.get(raw);
-    const slug = raw
+    const normalized = raw.startsWith('apps/tl/') ? raw : (normalizeAppId(raw) || raw);
+    if (appDirById.has(normalized)) return appDirById.get(normalized);
+    const slug = normalized
       .replace(/^apps\/tl\//, '')
       .replace(/^so\.tilo\./, '')
       .replace(/_/g, '-');
@@ -343,10 +1125,11 @@ export function mountWebShell({peer, route = null, entry = null}) {
     return `apps/tl/${slug}`;
   }
 
-  function openApp(appKeyOrSlug) {
+  function openApp(appKeyOrSlug, {section = '', page = ''} = {}) {
     const appDir = resolveAppDir(appKeyOrSlug);
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!slug) return;
+    const requestedSection = String(section || page || '').trim();
     if (overlayHere !== 'none') {
       overlayHere = 'none';
       shellHandle?.setReading('desktop:overlays', {here: 'none', spotlight: ''});
@@ -361,8 +1144,8 @@ export function mountWebShell({peer, route = null, entry = null}) {
         icon: iconForApp(slug),
         strip: '',
         strip_key: '',
-        workspace: entry?.workspaceName || 'Workspace',
-        workspace_key: peer?.workspace || '',
+        workspace: client.workspaceName || entry?.workspaceName || 'Workspace',
+        workspace_key: client.workspace || activePeer?.workspace || '',
         group_key: 'web-active',
         tab_index: 0,
         share: 1.0,
@@ -420,21 +1203,24 @@ export function mountWebShell({peer, route = null, entry = null}) {
       h.setVisible(k === slug);
     }
     if (mountedApps.has(slug)) {
-      // Refresh LRU position
       const existing = mountedApps.get(slug);
       mountedApps.delete(slug);
       mountedApps.set(slug, existing);
+      if (requestedSection) existing?.selectSection?.(requestedSection);
     } else {
       const h = mountTilolangApp({
-        container: appSlot,
+        container: splitPrimary,
         client,
         appDir,
         appId: '',
         appLabel: slug,
         dark,
         locale,
+        initialSection: requestedSection,
         onToast: showToast,
         onSessionAction: handleSessionAction,
+        onSplitOpen: openSplitPane,
+        onNoticesChanged: positionToastHost,
         voiceController,
         onReady: slug === 'settings' ? async ({setReading}) => {
           setReading('host-info', {
@@ -448,14 +1234,15 @@ export function mountWebShell({peer, route = null, entry = null}) {
             memory_bytes: 0,
             firmware: '',
           });
-          // Populate `session:devices` with this browser and all reachable workspace/identity devices
+          // Properly unwrap `so.tilo.devices` `.records` (falling back to online presence when absent)
           const wsKey = client.workspace || 'current';
           const wsName = client.workspaceName || 'Workspace';
           let deviceList = [];
           try {
-            const devRead = await client.read('tilo.devices');
-            if (Array.isArray(devRead?.devices)) {
-              deviceList = devRead.devices;
+            const devRead = await client.read('so.tilo.devices', 'devices');
+            const unwrapped = extractReadingRecord(devRead);
+            if (Array.isArray(unwrapped?.devices)) {
+              deviceList = unwrapped.devices;
             }
           } catch {}
           if (deviceList.length === 0) {
@@ -515,26 +1302,138 @@ export function mountWebShell({peer, route = null, entry = null}) {
         oldest?.dispose?.();
       }
     }
+    notificationBridge.onActiveViewChanged();
+  }
+
+  function bindClientSubscriptions() {
+    unsubPresence?.();
+    unsubNotifChanges?.();
+    unsubNotifDurable?.();
+    unsubPresence = client.onPresence(() => syncPeopleReading());
+    unsubNotifChanges = client.onChanges(changed => {
+      if (changed.some(c => c.app === 'tilo.telling' || c.app === 'so.tilo.assistant' || c.app === 'so.tilo.chat')) {
+        void pollTellingNotifications();
+      }
+    });
+    unsubNotifDurable = client.onDurable(ev => {
+      const app = ev?.record?.app;
+      if (!app || app === 'tilo.telling' || app === 'so.tilo.assistant' || app === 'so.tilo.chat') {
+        void pollTellingNotifications();
+      }
+    });
+  }
+
+  /** Cleanly switch workspace via `#/w/<id>` without leaking stale peer/client/view state. */
+  async function performWorkspaceSwitch(targetWorkspaceId, {fromHash = false} = {}) {
+    const clean = String(targetWorkspaceId ?? '').trim();
+    if (!clean || clean === client.workspace) return false;
+    const switcher = typeof switchWorkspace === 'function'
+      ? switchWorkspace
+      : (typeof entry?.switchWorkspace === 'function' ? entry.switchWorkspace : null);
+
+    // Tear down all workspace-scoped views & caches before re-binding.
+    closeSplitPane();
+    for (const h of mountedApps.values()) h.dispose();
+    mountedApps.clear();
+    cachedMayInvite = false;
+    lastSearchRows = [];
+
+    if (!fromHash && globalThis.location) {
+      const nextHash = `#/w/${encodeURIComponent(clean)}`;
+      if (globalThis.location.hash !== nextHash) {
+        globalThis.location.hash = nextHash;
+      }
+    }
+
+    if (switcher) {
+      try {
+        const nextPeer = await switcher(clean);
+        if (!nextPeer) return false;
+        const prevClient = client;
+        activePeer = nextPeer;
+        client = createWorkspaceClient(activePeer, {route, entry});
+        prevClient.dispose?.();
+        bindClientSubscriptions();
+        await refreshMayInvite();
+        await syncShellDevicesReading();
+        shellHandle?.refresh?.();
+        openApp(activeSlug);
+        void pollTellingNotifications();
+        return true;
+      } catch (err) {
+        showToast(`Could not switch workspace: ${err?.message ?? err}`);
+        return false;
+      }
+    }
+
+    // Without an in-place peer connector, reload on the `#/w/<id>` hash so admission mounts the target peer cleanly.
+    globalThis.location?.reload?.();
+    return true;
+  }
+
+  function setThemeMode(nextMode) {
+    const clean = String(nextMode || 'automatic').trim().toLowerCase();
+    themeMode = clean === 'light' || clean === 'dark' ? clean : 'automatic';
+    try {
+      if (themeMode === 'automatic') {
+        globalThis.localStorage?.removeItem(THEME_KEY);
+      } else {
+        globalThis.localStorage?.setItem(THEME_KEY, themeMode);
+      }
+    } catch {}
+    dark = resolveDarkForMode(themeMode);
+    applyThemeChrome(dark);
+    shellHandle?.setTheme(dark);
+    for (const h of mountedApps.values()) h.setTheme(dark);
+    splitHandle?.setTheme(dark);
   }
 
   function handleSessionAction(pressed) {
     const action = String(pressed?.action || '').replace(/_/g, '-');
     const arg = pressed?.argument ?? {};
+    if (action === 'open-split' || action === 'open-beside' || action === 'split-open') {
+      return openSplitPane(arg);
+    }
+    if (action === 'close-split') {
+      closeSplitPane();
+      return true;
+    }
     if (action === 'open-app' || action === 'open') {
       const target = arg.app || arg.slug || arg.id || '';
+      if (arg.beside || arg.split) {
+        return openSplitPane({...arg, app: target});
+      }
       if (target) {
-        openApp(target);
+        openApp(target, {section: arg.section || arg.page || ''});
         return true;
       }
     }
-    if (action === 'open-settings' || action === 'workspace-settings') {
-      openApp('settings');
+    if (action === 'open-settings') {
+      openApp('settings', {section: arg.section || arg.page || ''});
+      return true;
+    }
+    if (action === 'workspace-settings' || action === 'show-invite') {
+      openApp('settings', {section: 'workspace'});
       return true;
     }
     if (action === 'switch-workspace' && arg.workspace) {
-      const rawBase = String(entry?.base ?? '/');
-      const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-      globalThis.location?.assign?.(`${base}w/${encodeURIComponent(arg.workspace)}`);
+      void performWorkspaceSwitch(arg.workspace);
+      return true;
+    }
+    if (action === 'rename-workspace') {
+      void syncShellDevicesReading();
+      return true;
+    }
+    if (action === 'leave-workspace' || action === 'delete-workspace') {
+      closeSplitPane();
+      if (globalThis.location) {
+        globalThis.location.hash = '#/';
+        globalThis.location.reload?.();
+      }
+      return true;
+    }
+    if (action === 'set-theme-mode') {
+      setThemeMode(arg.mode);
       return true;
     }
     if (action === 'show-surface') {
@@ -590,6 +1489,8 @@ export function mountWebShell({peer, route = null, entry = null}) {
     locale,
     onToast: showToast,
     onSessionAction: handleSessionAction,
+    onSplitOpen: openSplitPane,
+    onNoticesChanged: positionToastHost,
     voiceController,
     onReady: ({engine, setReading}) => {
       for (const a of engine?.apps ?? []) {
@@ -605,8 +1506,6 @@ export function mountWebShell({peer, route = null, entry = null}) {
           category: a.slug === 'settings' ? 'system' : 'work',
         }));
       installedApps = installed;
-      // Stage `session:apps`, `desktop:overlays`, and `session:devices` BEFORE switching to
-      // `so.tilo.shell:web` so the web rail renders with its full app list on frame 1.
       setReading('session:apps', {installed});
       setReading('desktop:overlays', {here: overlayHere, spotlight: ''});
       const wsKey = client.workspace || 'current';
@@ -627,10 +1526,22 @@ export function mountWebShell({peer, route = null, entry = null}) {
       setReading('tilo.styles', {current: 'so.tilo.shell:web', offered: []});
       syncPeopleReading();
       syncLiveReading();
+      void refreshMayInvite();
+      void syncShellDevicesReading();
+      void pollTellingNotifications();
     },
   });
 
-  const unsubPresence = client.onPresence(members => syncPeopleReading(members));
+  bindClientSubscriptions();
+
+  const onHashChange = () => {
+    const nextWs = parseWorkspaceHash(globalThis.location?.hash || '');
+    if (nextWs && nextWs !== client.workspace) {
+      void performWorkspaceSwitch(nextWs, {fromHash: true});
+    }
+  };
+  globalThis.addEventListener?.('hashchange', onHashChange);
+
   const onWindowResize = () => {
     if (resizeRaf) return;
     resizeRaf = (globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16)))(() => {
@@ -668,16 +1579,15 @@ export function mountWebShell({peer, route = null, entry = null}) {
   // Open initial active app immediately
   openApp(activeSlug);
 
-  // Follow live OS / browser light-dark appearance changes when user hasn't forced an override
+  // Follow live OS / browser light-dark appearance changes when mode is automatic
   const lightMq = globalThis.matchMedia?.('(prefers-color-scheme: light)');
-  const onSchemeChange = (ev) => {
-    try {
-      if (globalThis.localStorage?.getItem(THEME_KEY)) return;
-    } catch {}
+  const onSchemeChange = ev => {
+    if (themeMode !== 'automatic') return;
     dark = !ev.matches;
     applyThemeChrome(dark);
     shellHandle?.setTheme(dark);
     for (const h of mountedApps.values()) h.setTheme(dark);
+    splitHandle?.setTheme(dark);
   };
   lightMq?.addEventListener?.('change', onSchemeChange);
 
@@ -685,14 +1595,15 @@ export function mountWebShell({peer, route = null, entry = null}) {
   void loadTilolangEngine();
 
   const api = {
-    client,
+    get client() { return client; },
+    notificationBridge,
     openApp,
+    openSplitPane,
+    closeSplitPane,
+    switchWorkspace: performWorkspaceSwitch,
+    setThemeMode,
     setTheme(nextDark) {
-      dark = Boolean(nextDark);
-      try { globalThis.localStorage?.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch {}
-      applyThemeChrome(dark);
-      shellHandle?.setTheme(dark);
-      for (const h of mountedApps.values()) h.setTheme(dark);
+      setThemeMode(nextDark ? 'dark' : 'light');
     },
     async setLocale(nextLocale) {
       const clean = String(nextLocale || '').trim();
@@ -702,7 +1613,6 @@ export function mountWebShell({peer, route = null, entry = null}) {
       if (typeof engine?.mod?.set_locale === 'function') {
         engine.mod.set_locale(clean);
       }
-      // Re-mount active app under new locale so all Fluent strings re-resolve
       const cur = activeSlug;
       for (const h of mountedApps.values()) h.dispose();
       mountedApps.clear();
@@ -713,14 +1623,21 @@ export function mountWebShell({peer, route = null, entry = null}) {
         (globalThis.cancelAnimationFrame || clearTimeout)(resizeRaf);
         resizeRaf = 0;
       }
+      noticesObserver?.disconnect();
       doc.removeEventListener('keydown', onKeyDown, true);
       globalThis.removeEventListener?.('resize', onWindowResize);
+      globalThis.removeEventListener?.('hashchange', onHashChange);
       lightMq?.removeEventListener?.('change', onSchemeChange);
       unsubPresence?.();
+      unsubNotifChanges?.();
+      unsubNotifDurable?.();
+      notificationBridge.dispose();
+      closeSplitPane();
       shellHandle?.dispose();
       for (const h of mountedApps.values()) h.dispose();
       mountedApps.clear();
       client.dispose?.();
+      splitStyle.remove();
       railSlot.remove();
       appSlot.remove();
       toastHost.remove();

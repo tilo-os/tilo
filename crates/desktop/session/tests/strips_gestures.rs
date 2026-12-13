@@ -187,16 +187,7 @@ fn width_of(session: &Session, strip: u64) -> i64 {
 }
 
 /// The name the shell shows the place under `title` by, as the session resolved it.
-fn shown_as(session: &Session, title: &str) -> String {
-    crate::common::layout(session)
-        .places
-        .into_iter()
-        .find(|place| place.title == title)
-        .map_or_else(
-            || panic!("the shell holds a place for {title}"),
-            |place| place.name,
-        )
-}
+use crate::common::helpers::shown_as;
 
 /// A press, a travel of `steps` past the drag threshold, and a release: what a drag with the
 /// pointer is, as a person makes one.
@@ -345,25 +336,7 @@ use crate::common::helpers::tab_of_title as tab_of;
 
 /// Tab the place `place` into the strip `strip`, as letting its window's bar go over that
 /// window's bar does: the layout's published `move` with the strip it becomes a tab of.
-fn tab_into(session: &mut Session, place: u64, strip: u64) {
-    let row = crate::common::strip(session, strip)
-        .expect("the strip reads")
-        .row;
-    let arguments: Map<String, Value> = json!({
-        "row": format!("shell:row:{row}"),
-        "strip": format!("shell:strip:{strip}"),
-        "before": Value::Null,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke(&format!("shell:place:{place}"), "move", &arguments)
-        .unwrap_or_else(|error| panic!("tab {place} into {strip}: {error:?}"));
-    until(session, "the place is a tab of the strip", |session| {
-        strip_of(session, place) == Some(strip)
-    });
-}
+use crate::common::helpers::tab_into;
 
 /// The middle of the rect `(x, y, w, h)`.
 fn middle((x, y, w, h): (f64, f64, f64, f64)) -> (f64, f64) {

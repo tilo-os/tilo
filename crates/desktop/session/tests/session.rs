@@ -2692,25 +2692,11 @@ fn placed_window(session: &mut Session, app: &str) -> u64 {
         .strips
         .last_mut()
         .expect("the workspace has a strip");
-    strip.window_groups.push(tilo_desktop_model::WindowGroup {
-        id: group,
-        tabs: vec![tilo_desktop_model::Tab {
-            id: tab,
-            title: app.to_owned(),
-            tile: tilo_desktop_model::TileContent::LocalApp {
-                app_id: app.to_owned(),
-                label: app.to_owned(),
-                note: String::new(),
-            },
-            app_title: None,
-            view: String::new(),
-            pinned: false,
-        }],
-        active_tab: tab,
-        width: tilo_desktop_model::WindowWidth::Normal,
-        maximized: false,
-        focus_history: Vec::new(),
-    });
+    strip
+        .window_groups
+        .push(crate::common::helpers::local_app_group(
+            group, tab, app, app,
+        ));
     handle.replace_tree(tree);
     session.step(Duration::from_millis(1)).unwrap();
     tab

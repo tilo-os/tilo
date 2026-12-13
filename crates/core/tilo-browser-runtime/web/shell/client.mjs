@@ -331,14 +331,19 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     if (TERMINAL.has(receipt.state)) {
       if (receipt.state === 'failed') {
         const msg = receipt.error?.message || receipt.error?.code || 'Action failed';
+        const code = String(receipt.error?.code ?? '').toLowerCase();
+        // Never replay a failed mutation automatically; only invalidate cached
+        // catalogue entries when the host reports a stale or missing action so a
+        // subsequent user action refreshes the catalogue.
         if (
           typeof targetOrApp === 'string'
-          && !opts._retriedCatalogue
-          && /unknown|not found|no action/i.test(String(msg))
+          && (
+            code === 'unknown-action'
+            || /no such action|unknown action|no action|action .* not found/i.test(String(msg))
+          )
         ) {
           catalogueCache = null;
           providerCatalogueCache.clear();
-          return invoke(targetOrApp, actionOrArg, maybeArg, {...opts, _retriedCatalogue: true});
         }
         throw new Error(msg);
       }
@@ -445,28 +450,6 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
       try { base = new URL(peer.origin).origin; } catch {}
     }
     return path.startsWith('http') ? path : `${base}${path}`;
-  }
-
-  /**
-   * Send a message to the workspace's Assistant (creating it first if needed).
-   * Optional `context` attaches structured metadata about what the user right-clicked
-   * or selected so the agent can inspect and act on it directly.
-   */
-  async function askAssistant(promptText, context = null) {
-    const text = String(promptText ?? '').trim();
-    if (!text) throw new Error('Type a message first');
-    const fullBody = context ? formatContextPrompt(text, context) : text;
-    try {
-      return await invoke('so.tilo.assistant', 'ask', {body: fullBody});
-    } catch (err) {
-      const msg = String(err?.message ?? err);
-      if (/not set up|assistant/i.test(msg)) {
-        // Attempt to initialize the workspace assistant automatically once.
-        await invoke('so.tilo.assistant', 'make_assistant', {});
-        return invoke('so.tilo.assistant', 'ask', {body: fullBody});
-      }
-      throw err;
-    }
   }
 
   /** Background reactive loop: wakes whenever any workspace record changes. */
@@ -642,7 +625,6 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     listResources,
     uploadFile,
     downloadLink,
-    askAssistant,
     onlineMembers,
     publishPresence,
     onPresence,

@@ -10,7 +10,101 @@
 
 import {normalizeActionName} from './client.mjs';
 
-function formatFriendlyError(action, raw) {
+export const EXTRA_EMBED_PACKAGES = Object.freeze([
+  'tasks',
+  'notes',
+  'browser',
+  'files',
+  'calendar',
+]);
+
+const EXTRA_EMBED_APP_IDS = Object.freeze({
+  tasks: 'so.tilo.tasks',
+  notes: 'so.tilo.notes',
+  browser: 'so.tilo.browser',
+  files: 'so.tilo.file-explorer',
+  calendar: 'so.tilo.calendar',
+});
+
+const ACCENT_HEX = Object.freeze({
+  red: '#d94c4c',
+  orange: '#df7838',
+  amber: '#c99a2e',
+  olive: '#7d9a32',
+  green: '#3e9b5c',
+  teal: '#2c9a8d',
+  cyan: '#2d95b5',
+  sky: '#3d87cc',
+  blue: '#5474d6',
+  violet: '#8462d4',
+  magenta: '#b858b5',
+  pink: '#d45488',
+});
+
+const SETTINGS_PANE_LABELS = Object.freeze({
+  appearance: 'Appearance',
+  themes: 'Themes',
+  shell: 'Shell',
+  accessibility: 'Accessibility',
+  notifications: 'Notifications',
+  shortcuts: 'Keyboard shortcuts',
+  region: 'Region and formats',
+  spelling: 'Spelling and text',
+  default_apps: 'Default apps',
+  workspace: 'People and access',
+  content: 'Content limits',
+  accounts: 'Accounts',
+  billing: 'Billing',
+  users: 'Users',
+  permissions: 'Permissions',
+  apps: 'Apps',
+  agent_models: 'Agent models',
+  devices: 'Devices and access',
+  continuity: 'Continuity',
+});
+
+export function resolveSettingsPane(section) {
+  const raw = String(section ?? '').trim().toLowerCase().replace(/-/g, '_');
+  if (!raw) return '';
+  if (raw === 'models' || raw === 'agent_models') return 'agent_models';
+  if (raw === 'external_accounts' || raw === 'accounts') return 'accounts';
+  if (raw === 'people' || raw === 'members' || raw === 'workspace') return 'workspace';
+  if (raw === 'devices_access' || raw === 'devices_sync' || raw === 'devices') return 'devices';
+  if (raw === 'keyboard' || raw === 'pointing') return 'input';
+  if (raw === 'keyboard_shortcuts') return 'shortcuts';
+  if (raw === 'region_formats') return 'region';
+  if (raw === 'time_date') return 'time';
+  return raw;
+}
+
+export function applyAccentToken(doc, accent) {
+  if (!doc?.documentElement?.style) return;
+  const clean = typeof accent === 'string' ? accent.trim().toLowerCase() : '';
+  const hex = ACCENT_HEX[clean] || (/^#[0-9a-f]{3,8}$/i.test(clean) ? clean : '');
+  if (hex) {
+    doc.documentElement.style.setProperty('--tilo-accent', hex);
+    try { globalThis.localStorage?.setItem('tilo-accent', clean); } catch {}
+  } else {
+    doc.documentElement.style.removeProperty('--tilo-accent');
+    try { globalThis.localStorage?.removeItem('tilo-accent'); } catch {}
+  }
+}
+
+export function extractReadingRecord(reading) {
+  if (!reading || typeof reading !== 'object') return null;
+  if (Array.isArray(reading.records)) {
+    for (const rec of reading.records) {
+      if (!rec || rec.absent) continue;
+      const cand = rec.value ?? rec.fields ?? rec.data ?? (rec.document ? null : rec);
+      if (cand != null && typeof cand === 'object') return cand;
+    }
+    return null;
+  }
+  if (reading.absent) return null;
+  return reading.value ?? reading.fields ?? reading.data ?? null;
+}
+
+export function formatFriendlyError(action, raw) {
   let text = String(raw ?? '').trim();
   if (!text) return 'Something went wrong. Please try again.';
   // Unwrap tilolang runtime trap/abort wrappers to expose the authored `require` message.
@@ -22,8 +116,11 @@ function formatFriendlyError(action, raw) {
     .replace(/^abort:\s*/i, '')
     .trim();
   if (!text) return 'Something went wrong. Please try again.';
-  if (/not offered|not permitted|may not invoke|permission denied|forbidden/i.test(text)) {
+  if (/not permitted|may not invoke|permission denied|forbidden|unauthorized|access denied/i.test(text)) {
     return 'You don’t have permission to do that in this workspace.';
+  }
+  if (/not offered|not available|not supported|action .* unavailable|no such action/i.test(text)) {
+    return 'This action isn’t available in this session.';
   }
   if (/bad arguments|does not fit a parameter|missing required|invalid argument|expected/i.test(text)) {
     return 'That action could not be completed. Please try again.';
@@ -288,11 +385,14 @@ export function mountTilolangApp({
   appLabel = '',
   dark = true,
   locale = '',
+  initialSection = '',
   onToast = () => {},
   onAppId = () => {},
   onReady = null,
   onSessionAction = null,
   onOpenAnotherApp = null,
+  onSplitOpen = null,
+  onNoticesChanged = null,
   voiceController = null,
 }) {
   const doc = container.ownerDocument;
@@ -302,6 +402,8 @@ export function mountTilolangApp({
   let isDark = Boolean(dark);
   let resolvedAppId = appId;
   let watchedApps = new Set(appId ? [appId] : []);
+  let pendingSection = String(initialSection || '').trim();
+  let lastInviteState = {link: '', ticket: ''};
   let resizeObserver = null;
   let resizeTimer = null;
   let hydrateDebounceTimer = null;
@@ -335,23 +437,32 @@ export function mountTilolangApp({
   function renderError(title, detail) {
     host.innerHTML = '';
     const wrap = doc.createElement('div');
-    wrap.className = 't-empty';
+    wrap.className = 'w-empty';
     wrap.style.cssText = 'margin:auto;max-width:420px;padding:32px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;';
     const h = doc.createElement('h2');
-    h.className = 't-empty-title';
+    h.className = 'w-empty-title';
     h.style.cssText = 'margin:0;font-size:18px;font-weight:650;';
     h.textContent = title || 'Could not open app';
     const p = doc.createElement('p');
-    p.className = 't-empty-msg t-empty-err';
+    p.className = 'w-empty-msg w-empty-err';
     p.style.cssText = 'margin:0;font-size:13.5px;opacity:0.8;line-height:1.5;';
     p.textContent = formatFriendlyError('', detail);
     const btn = doc.createElement('button');
     btn.type = 'button';
-    btn.className = 't-btn t-btn-primary';
+    btn.className = 'w-btn primary';
     btn.textContent = 'Retry';
     btn.addEventListener('click', () => { void open(); });
     wrap.append(h, p, btn);
     host.appendChild(wrap);
+  }
+
+  function autogrowTextarea(ta) {
+    if (!ta || ta.tagName !== 'TEXTAREA') return;
+    ta.style.height = 'auto';
+    const max = Number(ta.dataset?.autogrowMax) || 180;
+    const min = Number(ta.dataset?.autogrowMin) || 36;
+    const next = Math.min(max, Math.max(min, ta.scrollHeight || min));
+    ta.style.height = `${next}px`;
   }
 
   function attachCallTiles() {
@@ -369,7 +480,7 @@ export function mountTilolangApp({
 
   function enableEditableBlocks() {
     for (const el of surface.querySelectorAll('[data-a="edit"]')) {
-      if (!el.getAttribute('contenteditable')) {
+      if (!el.getAttribute('contenteditable') && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT') {
         try {
           el.setAttribute('contenteditable', 'plaintext-only');
           if (el.contentEditable !== 'plaintext-only') {
@@ -379,6 +490,9 @@ export function mountTilolangApp({
           el.setAttribute('contenteditable', 'true');
         }
       }
+    }
+    for (const ta of surface.querySelectorAll('textarea[data-autogrow], .w-docked-foot textarea.w-input')) {
+      autogrowTextarea(ta);
     }
     attachCallTiles();
   }
@@ -451,8 +565,182 @@ export function mountTilolangApp({
         if (openModelSettings('permissions')) continue;
       }
 
+      // Split-stage open-beside intent from Assistant / Chat / embeds
+      if (
+        (normAction === 'open-split' || normAction === 'open-beside' || normAction === 'split-open')
+        || ((normAction === 'open-app' || normAction === 'open') && (p.argument?.beside || p.argument?.split))
+      ) {
+        const splitPayload = {
+          app: p.argument?.app || p.argument?.slug || p.argument?.id || '',
+          resource: p.argument?.resource || p.resource || '',
+          record: p.argument?.record || '',
+          section: p.argument?.section || p.argument?.page || '',
+          title: p.argument?.title || '',
+        };
+        if (typeof onSplitOpen === 'function' && onSplitOpen(splitPayload)) {
+          continue;
+        }
+        if (typeof onSessionAction === 'function' && onSessionAction({action: 'open-split', argument: splitPayload})) {
+          continue;
+        }
+      }
+
       // Local shell UI state actions (e.g. launcher_query, close_launcher) stay in-process
       if (targetApp === 'so.tilo.shell' || targetApp === 'tl:so.tilo.shell') {
+        continue;
+      }
+
+      const answerPendingCall = async (callId, payload) => {
+        if (!callId || !engine || handle == null || disposed) return;
+        if (typeof engine.mod.web_answer_call !== 'function') return;
+        try {
+          const ans = JSON.parse(engine.mod.web_answer_call(handle, String(callId), JSON.stringify(payload)));
+          if (disposed) return;
+          if (ans.ok) {
+            if (typeof ans.body === 'string') applyWebBody(ans.body);
+            const followUp = Array.isArray(ans.pressed) ? ans.pressed : [];
+            if (followUp.length > 0) await forwardPressed(followUp);
+          } else if (ans.message) {
+            console.error(`tilolang-web answer_call ${callId} failed:`, ans.message);
+            onToast(formatFriendlyError(p.action, ans.message));
+          }
+        } catch (err) {
+          console.error(`tilolang-web answer_call ${callId} threw:`, err);
+        }
+      };
+
+      // Bridge `device.issue_invitation` to `peer.membership.createInvitation` with lowercase role matching daemon schema
+      if (normAction === 'issue-invitation' && (targetApp === 'so.tilo.device' || targetApp === 'desktop' || resolvedAppId === 'so.tilo.settings')) {
+        try {
+          const role = String(p.argument?.role || 'editor').trim().toLowerCase() || 'editor';
+          const inviteeName = p.argument?.invitee_name ? String(p.argument.invitee_name).trim() : undefined;
+          let rawInvite = '';
+          if (typeof client.peer?.membership?.createInvitation === 'function') {
+            rawInvite = await client.peer.membership.createInvitation({role});
+          } else {
+            const out = await client.invoke('tilo.workspace', 'invite', {
+              role,
+              ...(inviteeName ? {invitee_name: inviteeName} : {}),
+            });
+            const unwrapped = unwrapActionOutput(out);
+            rawInvite = typeof unwrapped === 'string'
+              ? unwrapped
+              : String(unwrapped?.link ?? unwrapped?.invitation ?? unwrapped?.text ?? '');
+          }
+          if (disposed) return;
+          const wsId = String(p.argument?.workspace || client.workspace || '').trim();
+          let link = String(rawInvite || '').trim();
+          if (link && !/^https?:\/\//i.test(link) && wsId && globalThis.location?.origin) {
+            const pathBase = String(globalThis.location.pathname || '/');
+            link = `${globalThis.location.origin}${pathBase}#/w/${encodeURIComponent(wsId)}?invite=${encodeURIComponent(link)}`;
+          }
+          lastInviteState = {link, ticket: ''};
+          setReading('session:invite', lastInviteState);
+          await answerPendingCall(p.call_id, {ok: true, output: {link}});
+          invokedWorkspace = true;
+        } catch (err) {
+          if (disposed) return;
+          const friendly = formatFriendlyError(p.action, err?.message ?? err);
+          await answerPendingCall(p.call_id, {ok: false, error: friendly});
+          onToast(friendly);
+        }
+        continue;
+      }
+
+      // Bridge `settings.set_mode` & `settings.set_accent` live to `document.documentElement`
+      if (targetApp === 'so.tilo.settings.sections' && normAction === 'set-mode') {
+        const rawMode = String(p.argument?.mode ?? p.argument?.value ?? 'automatic').trim().toLowerCase();
+        const mode = rawMode === 'light' || rawMode === 'dark' || rawMode === 'automatic' || rawMode === 'system'
+          ? (rawMode === 'system' ? 'automatic' : rawMode)
+          : 'automatic';
+        onSessionAction?.({action: 'set-theme-mode', argument: {mode}});
+        setReading('settings/appearance', buildAppearanceReading({mode}));
+        if (typeof client.hasAction === 'function' && await client.hasAction('so.tilo.settings.sections', 'set-mode')) {
+          try { await client.invoke('so.tilo.settings.sections', 'set-mode', {mode}); } catch {}
+        }
+        await answerPendingCall(p.call_id, {ok: true, output: null});
+        continue;
+      }
+      if (targetApp === 'so.tilo.settings.sections' && normAction === 'set-accent') {
+        const accent = p.argument?.accent ?? p.argument?.value ?? null;
+        applyAccentToken(doc, accent);
+        setReading('settings/appearance', buildAppearanceReading({accent: accent || null}));
+        if (typeof client.hasAction === 'function' && await client.hasAction('so.tilo.settings.sections', 'set-accent')) {
+          try { await client.invoke('so.tilo.settings.sections', 'set-accent', {accent}); } catch {}
+        }
+        await answerPendingCall(p.call_id, {ok: true, output: null});
+        continue;
+      }
+
+      // Bridge `session.rename`, `session.leave_workspace`, `session.delete_workspace`
+      if (targetApp === 'so.tilo.session' && normAction === 'rename') {
+        const newName = String(p.argument?.name ?? '').trim();
+        if (!newName) {
+          const msg = 'Enter workspace name';
+          await answerPendingCall(p.call_id, {ok: false, error: msg});
+          onToast(msg);
+          continue;
+        }
+        try {
+          if (typeof client.hasAction === 'function' && await client.hasAction('tilo.workspace', 'rename')) {
+            await client.invoke('tilo.workspace', 'rename', {name: newName});
+          } else if (typeof client.hasAction === 'function' && await client.hasAction('tilo.workspace', 'name')) {
+            await client.invoke('tilo.workspace', 'name', {name: newName});
+          } else {
+            await client.invoke('tilo.workspace', 'rename', {name: newName});
+          }
+          invokedWorkspace = true;
+          client.peer?.noteWorkspaceName?.(newName);
+          onSessionAction?.({action: 'rename-workspace', argument: {workspace: p.argument?.workspace || client.workspace, name: newName}});
+          await answerPendingCall(p.call_id, {ok: true, output: {name: newName}});
+        } catch (err) {
+          if (disposed) return;
+          const friendly = formatFriendlyError(p.action, err?.message ?? err);
+          await answerPendingCall(p.call_id, {ok: false, error: friendly});
+          onToast(friendly);
+        }
+        continue;
+      }
+      if (targetApp === 'so.tilo.session' && normAction === 'leave-workspace') {
+        try {
+          const ws = p.argument?.workspace || client.workspace;
+          if (typeof client.hasAction === 'function' && await client.hasAction('tilo.workspace', 'leave')) {
+            await client.invoke('tilo.workspace', 'leave', {workspace: ws});
+          } else if (typeof client.peer?.membership?.remove === 'function' && client.peer?.userPublicKey) {
+            await client.peer.membership.remove(client.peer.userPublicKey);
+          } else {
+            await client.invoke('tilo.workspace', 'leave', {workspace: ws});
+          }
+          invokedWorkspace = true;
+          onSessionAction?.({action: 'leave-workspace', argument: {workspace: ws}});
+          await answerPendingCall(p.call_id, {ok: true, output: null});
+        } catch (err) {
+          if (disposed) return;
+          const friendly = formatFriendlyError(p.action, err?.message ?? err);
+          await answerPendingCall(p.call_id, {ok: false, error: friendly});
+          onToast(friendly);
+        }
+        continue;
+      }
+      if (targetApp === 'so.tilo.session' && normAction === 'delete-workspace') {
+        try {
+          const ws = p.argument?.workspace || client.workspace;
+          if (typeof client.hasAction === 'function' && await client.hasAction('tilo.workspace', 'delete')) {
+            await client.invoke('tilo.workspace', 'delete', {workspace: ws});
+          } else if (typeof client.hasAction === 'function' && await client.hasAction('tilo.host', 'delete-workspace')) {
+            await client.invoke('tilo.host', 'delete-workspace', {workspace: ws});
+          } else {
+            await client.invoke('tilo.workspace', 'delete', {workspace: ws});
+          }
+          invokedWorkspace = true;
+          onSessionAction?.({action: 'delete-workspace', argument: {workspace: ws}});
+          await answerPendingCall(p.call_id, {ok: true, output: null});
+        } catch (err) {
+          if (disposed) return;
+          const friendly = formatFriendlyError(p.action, err?.message ?? err);
+          await answerPendingCall(p.call_id, {ok: false, error: friendly});
+          onToast(friendly);
+        }
         continue;
       }
 
@@ -460,7 +748,7 @@ export function mountTilolangApp({
       if (
         (
           (targetApp === 'so.tilo.session' && (SESSION_OPEN_ACTIONS.has(p.action) || SESSION_OPEN_ACTIONS.has(normAction) || normAction === 'switch-workspace' || normAction === 'workspace-settings' || normAction === 'search' || normAction === 'choose-search-row' || normAction === 'filter-search'))
-          || ((targetApp === 'so.tilo.device' || targetApp === 'desktop') && (normAction === 'show-surface' || normAction === 'hide-surface' || normAction === 'close-surface' || normAction === 'set-spotlight' || normAction === 'search'))
+          || ((targetApp === 'so.tilo.device' || targetApp === 'desktop') && (normAction === 'show-surface' || normAction === 'hide-surface' || normAction === 'close-surface' || normAction === 'set-spotlight' || normAction === 'search' || normAction === 'show-invite'))
           || (targetApp === 'so.tilo.settings.sections' && normAction === 'learn-control-hint')
         )
         && typeof onSessionAction === 'function'
@@ -508,25 +796,6 @@ export function mountTilolangApp({
         await triggerDownload(p.argument.content || p.argument.ref, p.argument.name || p.argument.filename);
         continue;
       }
-
-      const answerPendingCall = async (callId, payload) => {
-        if (!callId || !engine || handle == null || disposed) return;
-        if (typeof engine.mod.web_answer_call !== 'function') return;
-        try {
-          const ans = JSON.parse(engine.mod.web_answer_call(handle, String(callId), JSON.stringify(payload)));
-          if (disposed) return;
-          if (ans.ok) {
-            if (typeof ans.body === 'string') applyWebBody(ans.body);
-            const followUp = Array.isArray(ans.pressed) ? ans.pressed : [];
-            if (followUp.length > 0) await forwardPressed(followUp);
-          } else if (ans.message) {
-            console.error(`tilolang-web answer_call ${callId} failed:`, ans.message);
-            onToast(formatFriendlyError(p.action, ans.message));
-          }
-        } catch (err) {
-          console.error(`tilolang-web answer_call ${callId} threw:`, err);
-        }
-      };
 
       // OAuth / device-code sign-in flow (`Sign in with ChatGPT`, `Sign in with GitHub Copilot`, accounts)
       if (normAction === 'begin-sign-in' && (targetApp === 'tilo.models' || targetApp === 'tilo.accounts')) {
@@ -723,6 +992,7 @@ export function mountTilolangApp({
           applyWebBody,
           onToast,
           isDisposed: () => disposed,
+          inviteState: lastInviteState,
         });
       }
       if (disposed || byId.size === 0) return;
@@ -749,24 +1019,53 @@ export function mountTilolangApp({
 
   /** Render new semantic HTML body from `WebUiPage`, preserving focus, caret, scroll, and floating menu placement. */
   function positionOpenMenus() {
-    for (const menu of surface.querySelectorAll('.t-menu[data-menu-for]')) {
-      const key = menu.dataset.menuFor;
-      const trigger = surface.querySelector(`[data-menu-toggle="${CSS.escape(key)}"]`);
+    const vw = globalThis.innerWidth || 1280;
+    const vh = globalThis.innerHeight || 800;
+    for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
+      const key = menu.dataset?.menuFor;
+      const trigger = key
+        ? surface.querySelector(`[data-menu-toggle="${CSS.escape(key)}"]`)
+        : menu.closest('.w-menu-wrap')?.querySelector('[data-a="menu_toggle"], [data-menu-toggle]');
       if (!trigger) continue;
-      const tr = trigger.getBoundingClientRect();
-      const vw = globalThis.innerWidth || 1280;
-      const vh = globalThis.innerHeight || 800;
-      // Measure menu dimensions after render
-      const mw = Math.max(224, menu.offsetWidth || 240);
-      const mh = Math.min(400, menu.offsetHeight || 260);
-      const inLeftRail = tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
-      let left = inLeftRail ? tr.right + 8 : tr.left;
-      let top = inLeftRail ? tr.top : tr.bottom + 6;
-      if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
-      if (top + mh > vh - 8) top = Math.max(8, tr.top - mh - 6);
-      menu.style.left = `${Math.round(left)}px`;
-      menu.style.top = `${Math.round(top)}px`;
+      const tr = trigger.getBoundingClientRect?.();
+      if (!tr || (tr.width === 0 && tr.height === 0)) continue;
+      if (key) {
+        const mw = Math.max(224, menu.offsetWidth || 240);
+        const mh = Math.min(400, menu.offsetHeight || 260);
+        const inLeftRail = tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
+        let left = inLeftRail ? tr.right + 8 : tr.left;
+        let top = inLeftRail ? tr.top : tr.bottom + 6;
+        if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
+        if (top + mh > vh - 8) top = Math.max(8, tr.top - mh - 6);
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+      } else {
+        const rect = menu.getBoundingClientRect?.();
+        if (rect && rect.right > vw - 8) {
+          menu.style.left = 'auto';
+          menu.style.right = '0';
+        }
+        if (rect && rect.bottom > vh - 8 && tr.top > rect.height + 12) {
+          menu.style.top = 'auto';
+          menu.style.bottom = 'calc(100% + 4px)';
+        }
+      }
     }
+  }
+
+  function findFollowEndContainers() {
+    const out = new Set();
+    for (const el of surface.querySelectorAll('[data-follow-end="true"], [data-follow-end="1"], .w-vlist[data-follow-end], .w-scroll[data-follow-end]')) {
+      out.add(el);
+      const scrollParent = el.closest('.w-docked-content, .w-scroll, .w-nav-content');
+      if (scrollParent) out.add(scrollParent);
+    }
+    if (resolvedAppId === 'so.tilo.assistant' || resolvedAppId === 'so.tilo.chat') {
+      for (const el of surface.querySelectorAll('.w-docked-content')) {
+        out.add(el);
+      }
+    }
+    return [...out];
   }
 
   function applyWebBody(html, {preserveInputValue = false} = {}) {
@@ -775,9 +1074,18 @@ export function mountTilolangApp({
       positionOpenMenus();
       return;
     }
+    const wasEmpty = surface.childNodes.length === 0;
+    const followStates = [];
+    if (!wasEmpty) {
+      for (const el of findFollowEndContainers()) {
+        const gap = (el.scrollHeight || 0) - (el.scrollTop || 0) - (el.clientHeight || 0);
+        const nearBottom = gap <= 96 || (el.scrollHeight || 0) <= (el.clientHeight || 0) + 4;
+        followStates.push({el, nearBottom, hadScroll: el.scrollHeight > 0});
+      }
+    }
     lastRenderedHtml = html;
     const active = doc.activeElement;
-    if (surface.childNodes.length === 0) {
+    if (wasEmpty) {
       surface.innerHTML = html;
     } else {
       const tpl = doc.createElement('template');
@@ -786,6 +1094,24 @@ export function mountTilolangApp({
     }
     enableEditableBlocks();
     positionOpenMenus();
+    if (wasEmpty) {
+      for (const el of findFollowEndContainers()) {
+        el.scrollTop = el.scrollHeight;
+      }
+    } else {
+      const tracked = new Map(followStates.map(s => [s.el, s]));
+      for (const el of findFollowEndContainers()) {
+        const prev = tracked.get(el);
+        if (!prev || prev.nearBottom || !prev.hadScroll) {
+          el.scrollTop = el.scrollHeight;
+        }
+      }
+    }
+    if (pendingSection && resolvedAppId === 'so.tilo.settings') {
+      const sec = pendingSection;
+      if (selectSectionNow(sec)) pendingSection = '';
+    }
+    onNoticesChanged?.();
   }
 
   function sendWebCmd(cmd, {debounceForward = false} = {}) {
@@ -813,8 +1139,116 @@ export function mountTilolangApp({
     }
   }
 
+  function dismissModalBackdrop(backdrop) {
+    const form = backdrop.querySelector('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
+    if (form) {
+      sendWebCmd({kind: 'form_cancel', form: Number(form.dataset.formId)});
+      return true;
+    }
+    const decline = backdrop.querySelector('button[data-a="answer"][data-val="decline"], button[data-cmd="ask_answer"][data-answer="no"]');
+    if (decline) {
+      decline.click();
+      return true;
+    }
+    const dismissBtn = backdrop.querySelector('[data-ev="dismiss"], [data-ev="act_secondary"], .w-modal-actions button.secondary');
+    if (dismissBtn) {
+      dismissBtn.click();
+      return true;
+    }
+    const modalEl = backdrop.querySelector('.w-modal[data-k]');
+    if (modalEl?.dataset?.k) {
+      sendWebCmd({kind: 'fire', key: modalEl.dataset.k, event: 'dismiss'});
+      return true;
+    }
+    return false;
+  }
+
   // Click handling for direct `WebUiPage` elements
   surface.addEventListener('click', ev => {
+    const stopEl = ev.target?.closest?.('[data-stop-prop]');
+    const stopPropActive = Boolean(stopEl && stopEl.dataset.stopProp !== 'false');
+    if (stopPropActive) ev.stopPropagation();
+
+    // Backdrop click outside `.w-modal` dismisses the modal cleanly
+    if (ev.target?.classList?.contains?.('w-modal-backdrop')) {
+      ev.preventDefault();
+      dismissModalBackdrop(ev.target);
+      return;
+    }
+
+    // Notice dismiss button (`[data-dismiss-notice]` or `.w-notice-dismiss`)
+    const dismissNoticeEl = ev.target?.closest?.('[data-dismiss-notice], .w-notice-dismiss');
+    if (dismissNoticeEl) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const noticeEl = dismissNoticeEl.closest('.w-notice');
+      let idx = Number(dismissNoticeEl.dataset.dismissNotice ?? dismissNoticeEl.dataset.index);
+      if (!Number.isFinite(idx) && noticeEl?.parentElement) {
+        idx = [...noticeEl.parentElement.children].indexOf(noticeEl);
+      }
+      sendWebCmd({a: 'dismiss_notice', kind: 'dismiss_notice', index: Number.isFinite(idx) && idx >= 0 ? idx : 0});
+      if (noticeEl?.isConnected) noticeEl.remove();
+      onNoticesChanged?.();
+      return;
+    }
+
+    // Split-stage open-beside trigger (`[data-split-open]`, `[data-open-beside]`)
+    const splitEl = ev.target?.closest?.('[data-split-open], [data-open-beside]');
+    if (splitEl) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const payload = {
+        app: splitEl.dataset.splitApp || splitEl.dataset.splitOpen || splitEl.dataset.openBeside || '',
+        resource: splitEl.dataset.splitResource || splitEl.dataset.open || '',
+        record: splitEl.dataset.splitRecord || '',
+        section: splitEl.dataset.splitSection || '',
+        title: splitEl.dataset.splitTitle || splitEl.getAttribute('title') || '',
+      };
+      if (typeof onSplitOpen === 'function') {
+        onSplitOpen(payload);
+      } else {
+        onSessionAction?.({action: 'open-split', argument: payload});
+      }
+      return;
+    }
+
+    // Code block Copy button (`[data-copy-code]`) with visual "Copied" feedback
+    const copyCodeEl = ev.target?.closest?.('[data-copy-code]');
+    if (copyCodeEl) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const explicitCode = copyCodeEl.dataset.copyCode;
+      let txt = copyCodeEl.dataset.copyText
+        ?? (explicitCode && explicitCode !== 'true' && explicitCode !== '1' ? explicitCode : '');
+      if (!txt) {
+        const block = copyCodeEl.closest('.w-code-block, .w-reading-code, .w-code-editor, pre');
+        const codeNode = block?.querySelector?.('code, textarea, pre');
+        txt = codeNode ? (codeNode.value ?? codeNode.textContent ?? '') : '';
+      }
+      const markCopied = () => {
+        const labelNode = copyCodeEl.querySelector('span') || copyCodeEl;
+        if (!copyCodeEl.dataset.origLabel) {
+          copyCodeEl.dataset.origLabel = labelNode.textContent || 'Copy';
+        }
+        labelNode.textContent = 'Copied';
+        copyCodeEl.dataset.copied = 'true';
+        clearTimeout(copyCodeEl._copyTimer);
+        copyCodeEl._copyTimer = setTimeout(() => {
+          labelNode.textContent = copyCodeEl.dataset.origLabel || 'Copy';
+          delete copyCodeEl.dataset.copied;
+        }, 1800);
+      };
+      if (globalThis.navigator?.clipboard?.writeText) {
+        globalThis.navigator.clipboard.writeText(txt).then(
+          () => markCopied(),
+          () => onToast('Could not copy to clipboard'),
+        );
+      } else {
+        markCopied();
+      }
+      return;
+    }
+
     const dlEl = ev.target?.closest?.('[data-download], [data-content-ref]');
     if (dlEl) {
       const ref = dlEl.dataset.contentRef || dlEl.dataset.download;
@@ -823,6 +1257,28 @@ export function mountTilolangApp({
         void triggerDownload(ref, dlEl.dataset.fileName || dlEl.getAttribute('download') || '');
         return;
       }
+    }
+
+    const formCancelEl = ev.target?.closest?.('[data-a="form_cancel"]');
+    if (formCancelEl) {
+      ev.preventDefault();
+      const formEl = formCancelEl.closest('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
+      sendWebCmd({kind: 'form_cancel', form: formEl ? Number(formEl.dataset.formId) : undefined});
+      return;
+    }
+
+    const answerEl = ev.target?.closest?.('[data-a="answer"][data-val]');
+    if (answerEl) {
+      ev.preventDefault();
+      sendWebCmd({kind: 'answer', val: answerEl.dataset.val});
+      return;
+    }
+
+    const backEl = ev.target?.closest?.('[data-a="back"]');
+    if (backEl) {
+      ev.preventDefault();
+      sendWebCmd({kind: 'back'});
+      return;
     }
 
     const menuToggle = ev.target?.closest?.('[data-menu-toggle], [data-a="menu_toggle"]');
@@ -845,9 +1301,22 @@ export function mountTilolangApp({
       return;
     }
 
+    const drawerOpenBtn = ev.target?.closest?.('[data-drawer-open="true"]:not(.w-nav-shell)');
+    if (drawerOpenBtn) {
+      const shell = drawerOpenBtn.closest('.w-nav-shell') || surface.querySelector('.w-nav-shell');
+      shell?.setAttribute('data-drawer-open', 'true');
+      return;
+    }
+
+    const drawerClose = ev.target?.closest?.('[data-drawer-close="true"]');
+    if (drawerClose) {
+      (drawerClose.closest('.w-nav-shell') || surface.querySelector('.w-nav-shell'))?.removeAttribute('data-drawer-open');
+      return;
+    }
+
     const drawerToggle = ev.target?.closest?.('[data-drawer-toggle="true"], [data-a="toggle_sidebar"]');
     if (drawerToggle) {
-      const shell = drawerToggle.closest('.w-nav-shell, .t-nav-shell');
+      const shell = drawerToggle.closest('.w-nav-shell');
       if (shell) {
         const isMobile = (doc.defaultView?.innerWidth ?? 1200) <= 768;
         if (isMobile) {
@@ -863,18 +1332,12 @@ export function mountTilolangApp({
     }
 
     const openEl = ev.target?.closest?.('[data-a="open"][data-open]');
-    if (openEl) {
+    if (openEl && (!stopPropActive || openEl === stopEl || stopEl.contains(openEl))) {
       sendWebCmd({
         kind: 'open',
         key: openEl.dataset.k || '',
         open: openEl.dataset.open,
       });
-      return;
-    }
-
-    const drawerClose = ev.target?.closest?.('[data-drawer-close="true"]');
-    if (drawerClose) {
-      drawerClose.closest('.w-nav-shell, .t-nav-shell')?.removeAttribute('data-drawer-open');
       return;
     }
 
@@ -922,7 +1385,9 @@ export function mountTilolangApp({
 
     const evEl = ev.target?.closest?.('[data-ev][data-k]');
     if (evEl) {
-      if (ev.target?.closest?.('[data-stop-prop="true"]')) ev.stopPropagation();
+      if (stopPropActive && evEl !== stopEl && evEl.contains(stopEl)) {
+        return;
+      }
       const cmd = {
         kind: 'fire',
         level: evEl.dataset.lvl || 'root',
@@ -932,16 +1397,19 @@ export function mountTilolangApp({
       if (evEl.dataset.evVal !== undefined) cmd.value = evEl.dataset.evVal;
       else if (evEl.dataset.val !== undefined) cmd.value = evEl.dataset.val;
       else if (evEl.dataset.evInt !== undefined) cmd.value = Number(evEl.dataset.evInt);
-      if (evEl.classList.contains('w-nav-item') || evEl.classList.contains('t-nav-item')) {
-        evEl.closest('.w-nav-shell, .t-nav-shell')?.removeAttribute('data-drawer-open');
+      if (evEl.classList.contains('w-nav-item')) {
+        evEl.closest('.w-nav-shell')?.removeAttribute('data-drawer-open');
       }
       sendWebCmd(cmd);
       return;
     }
 
     // Clicking anywhere outside an open menu closes it cleanly
-    if (surface.querySelector('.w-menu, .t-menu') && !ev.target?.closest?.('.w-menu, .t-menu')) {
+    if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup') && !ev.target?.closest?.('.w-menu-wrap, .w-menu-popup, .w-overflow-menu')) {
       sendWebCmd({kind: 'menu_close'});
+    }
+    for (const det of surface.querySelectorAll('details.w-overflow-menu[open]')) {
+      if (!det.contains(ev.target)) det.removeAttribute('open');
     }
   });
 
@@ -1034,7 +1502,7 @@ export function mountTilolangApp({
         const sy = paintCanvas.height / Math.max(1, rect.height);
         const x = (ev.clientX - rect.left) * sx;
         const y = (ev.clientY - rect.top) * sy;
-        ctx2d.strokeStyle = getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim() || '#5b8cff';
+        ctx2d.strokeStyle = getComputedStyle(doc.documentElement).getPropertyValue('--tilo-accent').trim() || '#5b8cff';
         ctx2d.lineWidth = 3;
         ctx2d.lineCap = 'round';
         ctx2d.lineJoin = 'round';
@@ -1269,15 +1737,20 @@ export function mountTilolangApp({
 
   // Close open floating menu when clicking anywhere in the document outside this surface
   const onDocClick = ev => {
-    if (!disposed && surface.querySelector('.w-menu, .t-menu') && !surface.contains(ev.target)) {
-      sendWebCmd({kind: 'menu_close'});
+    if (!disposed && !surface.contains(ev.target)) {
+      if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup')) {
+        sendWebCmd({kind: 'menu_close'});
+      }
+      for (const det of surface.querySelectorAll('details.w-overflow-menu[open]')) {
+        det.removeAttribute('open');
+      }
     }
   };
   doc.addEventListener('click', onDocClick);
 
-  // Handle native `<form class="t-dialog-form">` submit (Enter key or Submit button)
+  // Handle native `<form class="w-modal" data-a="form_submit" data-form-id="...">` submit (Enter key or Submit button)
   surface.addEventListener('submit', ev => {
-    const formEl = ev.target?.closest?.('form.t-dialog-form[data-form-id]');
+    const formEl = ev.target?.closest?.('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
     if (!formEl) return;
     ev.preventDefault();
     flushPendingEditPressed();
@@ -1287,8 +1760,14 @@ export function mountTilolangApp({
   // Input & change handling for `<input>`, `<textarea>`, `<select>`, `<input type="range">`
   surface.addEventListener('input', ev => {
     const el = ev.target;
+    if (el?.tagName === 'TEXTAREA' && (el.hasAttribute?.('data-autogrow') || el.closest?.('.w-docked-foot'))) {
+      autogrowTextarea(el);
+    }
     if (!el?.dataset?.k) return;
-    const formHost = el.closest?.('form.t-dialog-form[data-form-id]');
+    if (el.tagName === 'TEXTAREA' && el.closest?.('.w-docked-foot')) {
+      lastComposerText = String(el.value ?? '');
+    }
+    const formHost = el.closest?.('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
     if (formHost) {
       sendWebCmd({
         kind: 'form_edit',
@@ -1303,10 +1782,10 @@ export function mountTilolangApp({
       const max = Number(el.max ?? 1);
       const val = Number(el.value ?? 0);
       const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
-      el.style.setProperty('--t-pct', `${pct.toFixed(2)}%`);
+      el.style.setProperty('--w-pct', `${pct.toFixed(2)}%`);
     }
-    if (el.tagName === 'TEXTAREA' && (el.classList.contains('w-code-area') || el.classList.contains('t-code-area'))) {
-      const gutter = el.parentElement?.querySelector?.('.w-code-gutter, .t-code-gutter');
+    if (el.tagName === 'TEXTAREA' && (el.classList.contains('w-code-textarea') || el.classList.contains('w-code-area'))) {
+      const gutter = el.parentElement?.querySelector?.('.w-code-gutter');
       if (gutter) {
         const lines = el.value.split('\n').length;
         if (gutter.childElementCount !== lines) {
@@ -1354,35 +1833,31 @@ export function mountTilolangApp({
 
   surface.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
-      const openDrawer = surface.querySelector('.t-nav-shell[data-drawer-open="true"]');
+      const openDrawer = surface.querySelector('.w-nav-shell[data-drawer-open="true"]');
       if (openDrawer) {
         ev.preventDefault();
         openDrawer.removeAttribute('data-drawer-open');
         return;
       }
-      const formBackdrop = surface.querySelector('[data-form-backdrop]');
-      if (formBackdrop) {
+      const modalBackdrop = surface.querySelector('.w-modal-backdrop');
+      if (modalBackdrop && dismissModalBackdrop(modalBackdrop)) {
         ev.preventDefault();
-        sendWebCmd({kind: 'form_cancel', form: Number(formBackdrop.dataset.formBackdrop)});
         return;
       }
-      const alertDialog = surface.querySelector('.t-dialog-backdrop [role="alertdialog"]');
-      if (alertDialog) {
-        const cancelBtn = alertDialog.querySelector('button[data-cmd="ask_answer"][data-answer="no"], button[data-cmd="ask_answer"]:last-of-type');
-        if (cancelBtn) {
-          ev.preventDefault();
-          cancelBtn.click();
-          return;
-        }
+      const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
+      if (openOverflow) {
+        ev.preventDefault();
+        openOverflow.removeAttribute('open');
+        return;
       }
     }
-    if (ev.key === 'Escape' && surface.querySelector('.t-menu')) {
+    if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup')) {
       ev.preventDefault();
       sendWebCmd({kind: 'menu_close'});
       return;
     }
-    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && surface.querySelector('.t-menu')) {
-      const items = [...surface.querySelectorAll('.t-menu .t-menuitem:not(:disabled)')];
+    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup')) {
+      const items = [...surface.querySelectorAll('.w-menu-popup .w-menu-item:not(:disabled)')];
       if (items.length > 0) {
         ev.preventDefault();
         const idx = items.indexOf(doc.activeElement);
@@ -1393,8 +1868,8 @@ export function mountTilolangApp({
         return;
       }
     }
-    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target?.closest?.('.t-autocomplete')) {
-      const opts = [...ev.target.closest('.t-autocomplete').querySelectorAll('.t-ac-row')];
+    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target?.closest?.('.w-autocomplete')) {
+      const opts = [...ev.target.closest('.w-autocomplete').querySelectorAll('.w-ac-item')];
       if (opts.length > 0) {
         ev.preventDefault();
         const idx = opts.indexOf(doc.activeElement);
@@ -1432,7 +1907,7 @@ export function mountTilolangApp({
   // Keyboard accessibility: Tab focus trap in modals, Tab indent in code editors, Enter/Space on custom interactive rows
   surface.addEventListener('keydown', ev => {
     if (ev.key === 'Tab') {
-      const modal = surface.querySelector('.t-dialog-backdrop, [data-form-backdrop]');
+      const modal = surface.querySelector('.w-modal-backdrop');
       if (modal) {
         const focusables = [...modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
         if (focusables.length > 0) {
@@ -1450,7 +1925,7 @@ export function mountTilolangApp({
           }
         }
       }
-      if (ev.target?.tagName === 'TEXTAREA' && ev.target.classList.contains('t-code-area')) {
+      if (ev.target?.tagName === 'TEXTAREA' && (ev.target.classList.contains('w-code-textarea') || ev.target.classList.contains('w-code-area'))) {
         ev.preventDefault();
         const ta = ev.target;
         const start = ta.selectionStart ?? 0;
@@ -1508,12 +1983,35 @@ export function mountTilolangApp({
     scheduleHydrate(100);
   });
 
+  function selectSectionNow(rawSection) {
+    const pane = resolveSettingsPane(rawSection);
+    if (!pane || !engine || handle == null || disposed) return false;
+    const expectedLabel = (SETTINGS_PANE_LABELS[pane] || pane.replace(/_/g, ' ')).toLowerCase();
+    const items = [...surface.querySelectorAll('.w-nav-item[data-k]')];
+    const match = items.find(btn => {
+      const k = String(btn.dataset.k || '').toLowerCase();
+      if (k === pane || k.endsWith(`/${pane}`) || k.endsWith(`:${pane}`) || k.includes(`"${pane}"`)) return true;
+      const lbl = (btn.querySelector('.w-nav-item-label')?.textContent || btn.textContent || '').trim().toLowerCase();
+      return lbl === expectedLabel;
+    });
+    if (!match) return false;
+    sendWebCmd({kind: 'fire', level: match.dataset.lvl || 'root', key: match.dataset.k, event: match.dataset.ev || 'select'});
+    return true;
+  }
+
   async function open() {
     try {
       engine = await loadTilolangEngine();
       if (disposed) return;
+      const slug = appDir.replace(/^apps\/tl\//, '').replace(/\/.*$/, '');
+      const wantsExtraEmbeds = slug === 'assistant' || slug === 'chat';
       if (typeof engine.ensureAppFiles === 'function') {
         await engine.ensureAppFiles(appDir);
+        if (wantsExtraEmbeds) {
+          await Promise.all(
+            EXTRA_EMBED_PACKAGES.map(pkg => engine.ensureAppFiles(`apps/tl/${pkg}`).catch(() => {})),
+          );
+        }
       }
       if (disposed) return;
       if (handle != null) {
@@ -1531,9 +2029,19 @@ export function mountTilolangApp({
         opts.viewerId = viewerId;
         opts.viewerName = client?.member?.label || 'You';
       }
-      const opened = JSON.parse(
+      if (wantsExtraEmbeds) {
+        opts.extraPackages = [...EXTRA_EMBED_PACKAGES];
+      }
+      let opened = JSON.parse(
         engine.mod.web_open_app(engine.filesCached ? '' : engine.filesJson, appDir, JSON.stringify(opts)),
       );
+      // Graceful fallback when running against a WASM build that does not yet accept `extraPackages`.
+      if (!opened.ok && opts.extraPackages && /unknown field.*extraPackages/i.test(String(opened.message || ''))) {
+        const {extraPackages: _dropExtra, ...fallbackOpts} = opts;
+        opened = JSON.parse(
+          engine.mod.web_open_app(engine.filesCached ? '' : engine.filesJson, appDir, JSON.stringify(fallbackOpts)),
+        );
+      }
       if (disposed) {
         if (opened.ok && opened.handle != null) engine.mod.web_close_app(opened.handle);
         return;
@@ -1547,6 +2055,12 @@ export function mountTilolangApp({
       watchedApps = new Set([resolvedAppId]);
       for (const pkg of opened.packages ?? []) {
         if (pkg?.app) watchedApps.add(pkg.app);
+      }
+      if (wantsExtraEmbeds) {
+        for (const pkg of EXTRA_EMBED_PACKAGES) {
+          const extraId = EXTRA_EMBED_APP_IDS[pkg];
+          if (extraId) watchedApps.add(extraId);
+        }
       }
       host.dataset.tlApp = resolvedAppId;
       onAppId(resolvedAppId);
@@ -1592,7 +2106,11 @@ export function mountTilolangApp({
         resizeObserver.observe(host);
       }
       if (typeof onReady === 'function') {
-        onReady({engine, handle, setReading});
+        await onReady({engine, handle, setReading, selectSection: selectSectionNow});
+      }
+      if (pendingSection) {
+        const sec = pendingSection;
+        if (selectSectionNow(sec)) pendingSection = '';
       }
     } catch (err) {
       if (disposed) return;
@@ -1622,7 +2140,21 @@ export function mountTilolangApp({
 
   return {
     host,
+    surface,
     setReading,
+    selectSection(section) {
+      pendingSection = String(section || '').trim();
+      if (pendingSection && selectSectionNow(pendingSection)) {
+        pendingSection = '';
+        return true;
+      }
+      return false;
+    },
+    getActiveThreadId() {
+      const sel = surface.querySelector('.w-nav-item.selected[data-k], .w-list-row.selected[data-k], [data-active-thread], [data-conversation-id]');
+      if (!sel) return '';
+      return String(sel.dataset?.activeThread || sel.dataset?.conversationId || sel.dataset?.k || '');
+    },
     refresh() { void hydrateFromWorkspace(); },
     setVisible(visible) {
       host.style.display = visible ? 'flex' : 'none';
@@ -1672,11 +2204,92 @@ export function mountTilolangApp({
   };
 }
 
+function buildAppearanceReading(overrides = {}) {
+  let savedMode = 'automatic';
+  let savedAccent = null;
+  try {
+    const t = globalThis.localStorage?.getItem('tilo-theme');
+    if (t === 'light' || t === 'dark' || t === 'automatic') savedMode = t;
+    const a = globalThis.localStorage?.getItem('tilo-accent');
+    if (a) savedAccent = a;
+  } catch {}
+  return {
+    mode: overrides.mode ?? savedMode,
+    dark_theme: 'tilo-dark',
+    light_theme: 'tilo-light',
+    high_contrast: false,
+    reduce_motion: false,
+    reduce_transparency: false,
+    text_scale: 1.0,
+    ui_scale: 1.0,
+    accent: 'accent' in overrides ? overrides.accent : savedAccent,
+    ui_face: null,
+    wallpaper_target: 'background',
+    wallpaper_scope: 'workspace',
+    ...overrides,
+  };
+}
+
+function roleDisplayName(role) {
+  const r = String(role || 'viewer').trim().toLowerCase();
+  return r ? `${r[0].toUpperCase()}${r.slice(1)}` : 'Viewer';
+}
+
+export function buildPeopleReading(client, {mayInvite = false} = {}) {
+  const viewerId = String(client?.peer?.userPublicKey || '');
+  const meName = client?.member?.label || 'You';
+  const meColour = String(client?.member?.colour || client?.member?.color || '').replace(/^#/, '');
+  const online = typeof client?.onlineMembers === 'function' ? client.onlineMembers() : [];
+  const toPerson = (m, isMe = false) => ({
+    key: String(m.publisher || m.user || (isMe ? (viewerId || 'self') : m.label || 'member')),
+    name: String(m.label || (isMe ? meName : 'Member')),
+    colour: String(m.colour || m.color || '').replace(/^#/, ''),
+    photo: String(m.photo || ''),
+    agent: Boolean(m.agent),
+    bot: false,
+    automatic: false,
+    me: isMe,
+    availability: String(m.availability || 'available'),
+    doing: '',
+    activity: String(m.activity || ''),
+    in_app: '',
+    call: String(m.call || ''),
+    follows: '',
+    joined: '',
+    following: false,
+    follower: false,
+    can_message: !isMe,
+    given: '',
+    colour_id: '',
+    colour_slot: null,
+    devices: [],
+    linked: [],
+    agent_client: '',
+    user_key: String(m.user || (isMe ? viewerId : '')),
+  });
+  return {
+    rows: online.map(m => toPerson(m, Boolean(viewerId && m.user === viewerId))),
+    me: toPerson({publisher: viewerId || 'self', user: viewerId, label: meName, colour: meColour, photo: client?.peer?.photo || ''}, true),
+    showing: '',
+    following: '',
+    stopped: '',
+    waved: '',
+    waved_to: '',
+    arrived: [],
+    arrived_keys: [],
+    arrived_seen: '',
+    may_invite: Boolean(mayInvite),
+    workspace: client?.workspaceName || 'Workspace',
+  };
+}
+
 /**
  * Stage live workspace platform readings (`models`, workspace agents, authoritative
- * `workspace/members`) into a mounted `tilolang-web` handle. On an absent or refused
- * `workspace/members` read, clears any stale membership reading (`"null"`) and surfaces a
- * recoverable user error instead of keeping a stale member list.
+ * `workspace/members`, `workspace/access`, `workspace/content`, `accounts`, `session:invite`,
+ * `session:people`, `session:privacy`, `settings/*`, `session:devices` via `so.tilo.devices`)
+ * into a mounted `tilolang-web` handle. On an absent or refused `workspace/members` read,
+ * clears any stale membership reading (`"null"`) and surfaces a recoverable user error
+ * instead of keeping a stale member list.
  */
 export async function hydratePlatformReadings({
   engine,
@@ -1685,6 +2298,7 @@ export async function hydratePlatformReadings({
   applyWebBody = () => {},
   onToast = () => {},
   isDisposed = () => false,
+  inviteState = null,
 }) {
   const pushReading = (resource, value) => {
     if (isDisposed()) return;
@@ -1700,8 +2314,7 @@ export async function hydratePlatformReadings({
     let payload = null;
     try {
       const modelsReading = await client.read('tilo.models', '');
-      const first = modelsReading?.records?.[0];
-      const cand = first?.value ?? first?.fields ?? first?.data ?? (first && !first.absent && !first.document ? first : null);
+      const cand = extractReadingRecord(modelsReading);
       if (cand && Array.isArray(cand.providers)) payload = cand;
     } catch {}
     if (!payload && typeof client.hasAction === 'function' && await client.hasAction('tilo.models', 'list')) {
@@ -1713,16 +2326,17 @@ export async function hydratePlatformReadings({
   } catch {}
   try {
     const agentsReading = await client.read('tilo.workspace', 'derived:tilo.workspace.agent@tab:0000000000000000');
-    const first = agentsReading?.records?.[0];
-    const val = first && !first.absent ? (first.value ?? first.fields ?? first.data) : null;
+    const val = extractReadingRecord(agentsReading);
     pushReading('workspace:tilo.workspace.agent', val);
   } catch {
     pushReading('workspace:tilo.workspace.agent', null);
   }
+  // Authoritative `workspace/members`: ALWAYS throw on transport/refusal error and clear stale
+  // membership to `"null"` on absent or refused reads even when `workspace:tilo.workspace.agent`
+  // remains populated, surfacing a recoverable error toast.
   try {
     const membersReading = await client.read('tilo.workspace', 'workspace/members', {throwOnError: true});
-    const first = membersReading?.records?.[0];
-    const val = first && !first.absent ? (first.value ?? first.fields ?? first.data) : null;
+    const val = extractReadingRecord(membersReading);
     pushReading('workspace/members', val);
   } catch (err) {
     pushReading('workspace/members', null);
@@ -1731,6 +2345,172 @@ export async function hydratePlatformReadings({
       onToast(formatFriendlyError('read', err?.message ?? err));
     }
   }
+
+  // Authoritative `may_invite` capability from `peer.membership.mayInvite()` (fail-closed false).
+  let mayInvite = false;
+  try {
+    if (typeof client.peer?.membership?.mayInvite === 'function') {
+      mayInvite = Boolean(await client.peer.membership.mayInvite());
+    }
+  } catch {
+    mayInvite = false;
+  }
+
+  // Authoritative `workspace/access`: ALWAYS request with `{throwOnError: true}`, invalidate any
+  // stale grants / `can_administer` reading to `"null"` on absent or refused reads, and NEVER
+  // fabricate governance capabilities (`can_administer`, `can_grant`, `can_transfer`, empty grants)
+  // from `peer.membership.list()`. Distinguish unsupported hosts from denied/refused reads.
+  try {
+    const accessReading = await client.read('tilo.workspace', 'workspace/access', {throwOnError: true});
+    let accessVal = extractReadingRecord(accessReading);
+    if (!accessVal) {
+      pushReading('workspace/access', null);
+    } else {
+      if (accessVal.governance && typeof client.peer?.membership?.mayInvite === 'function') {
+        accessVal = {
+          ...accessVal,
+          governance: {
+            ...accessVal.governance,
+            can_invite: Boolean(accessVal.governance.can_invite) && mayInvite,
+          },
+        };
+      }
+      pushReading('workspace/access', accessVal);
+    }
+  } catch (err) {
+    pushReading('workspace/access', null);
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || err || '');
+    const unsupportedHost =
+      code === 'unknown-action' ||
+      code === 'not-offered' ||
+      code === 'unsupported' ||
+      /\b(not offered|unknown resource|unsupported)\b/i.test(msg);
+    if (!isDisposed() && !unsupportedHost) {
+      console.warn('tilolang-web workspace/access read failed:', err);
+      onToast(formatFriendlyError('read', msg));
+    }
+  }
+
+  // `workspace/content`
+  try {
+    const contentVal = extractReadingRecord(await client.read('tilo.workspace', 'workspace/content'))
+      ?? {file_bytes: 0, member_bytes: 0, hourly_bytes: 0, refusals: []};
+    pushReading('workspace/content', contentVal);
+  } catch {}
+
+  // `accounts` (`tilo.accounts`)
+  try {
+    const acctReading = await client.read('tilo.accounts', '');
+    let acctVal = extractReadingRecord(acctReading);
+    if (!acctVal) {
+      acctVal = {accounts: [], connected: [], connections: []};
+    } else if (Array.isArray(acctVal)) {
+      acctVal = {accounts: acctVal, connected: [], connections: []};
+    } else if (!Array.isArray(acctVal.accounts)) {
+      acctVal = {accounts: [], connected: [], connections: [], ...acctVal};
+    }
+    pushReading('accounts', acctVal);
+  } catch {}
+
+  // `session:invite`
+  try {
+    const inviteVal = extractReadingRecord(await client.read('so.tilo.device', 'session:invite'))
+      ?? inviteState
+      ?? {link: '', ticket: ''};
+    pushReading('session:invite', inviteVal);
+  } catch {}
+
+  // `session:people` (personal identity kept strictly separate from workspace membership)
+  try {
+    const peopleVal = extractReadingRecord(await client.read('so.tilo.device', 'session:people'))
+      ?? buildPeopleReading(client, {mayInvite});
+    pushReading('session:people', peopleVal);
+  } catch {}
+
+  // `session:privacy`
+  try {
+    const privacyVal = extractReadingRecord(await client.read('so.tilo.device', 'session:privacy'))
+      ?? {capabilities: [], answers: [], secrets: null, security: null};
+    pushReading('session:privacy', privacyVal);
+  } catch {}
+
+  // `settings/*` sections
+  try {
+    const appearanceDaemon = extractReadingRecord(await client.read('so.tilo.settings.sections', 'settings/appearance'));
+    pushReading('settings/appearance', buildAppearanceReading(appearanceDaemon || {}));
+    for (const [sec, fallback] of [
+      ['settings/accessibility', {}],
+      ['settings/notifications', {}],
+      ['settings/locale', {
+        currency: 'USD',
+        date_format: 'Language',
+        time_format: 'Language',
+        measurement: 'Metric',
+        number_style: 'DecimalPoint',
+        first_day_of_week: 'Monday',
+      }],
+      ['settings/text-assistance', {}],
+      ['settings/shortcuts-table', {}],
+      ['settings/continuity', {}],
+      ['settings/identity', {}],
+      ['settings/agent-models', {}],
+    ]) {
+      const liveVal = extractReadingRecord(await client.read('so.tilo.settings.sections', sec));
+      pushReading(sec, liveVal ?? fallback);
+    }
+  } catch {}
+
+  // `so.tilo.devices` -> `session:devices` (properly unwrapping `.records`)
+  try {
+    const devRead = await client.read('so.tilo.devices', 'devices');
+    const devVal = extractReadingRecord(devRead);
+    const rawDevices = Array.isArray(devVal?.devices)
+      ? devVal.devices
+      : (Array.isArray(devRead?.devices) ? devRead.devices : []);
+    const deviceList = rawDevices.map(d => ({
+      id: String(d.id ?? ''),
+      label: String(d.label ?? d.name ?? 'Device'),
+      online: Boolean(d.online ?? true),
+      nearby: Boolean(d.nearby ?? false),
+      local: Boolean(d.local ?? false),
+      display: Boolean(d.display ?? true),
+      wakeable: Boolean(d.wakeable ?? false),
+      audio_output: Boolean(d.audio_output ?? false),
+      seen_ms: Number(d.seen_ms ?? Date.now()),
+      storage: Array.isArray(d.storage) ? d.storage : [],
+    }));
+    const wsKey = client.workspace || 'current';
+    const wsName = client.workspaceName || 'Workspace';
+    let workspaces = [{key: wsKey, name: wsName}];
+    try {
+      const listedWs = typeof client.peer?.personalWorkspaces === 'function'
+        ? await client.peer.personalWorkspaces()
+        : (typeof client.peer?.workspaces?.list === 'function' ? await client.peer.workspaces.list() : null);
+      if (Array.isArray(listedWs) && listedWs.length > 0) {
+        workspaces = listedWs.map(w => ({
+          key: String(w.workspace ?? w.id ?? w.key ?? ''),
+          name: String(w.name || 'Workspace'),
+        })).filter(w => w.key);
+        if (wsKey && !workspaces.some(w => w.key === wsKey)) {
+          workspaces.unshift({key: wsKey, name: wsName});
+        }
+      }
+    } catch {}
+    pushReading('session:devices', {
+      devices: deviceList,
+      access: [],
+      playing: null,
+      chosen: null,
+      sounds: [],
+      routes: [],
+      asks: [],
+      signed_in: true,
+      workspace: wsKey,
+      workspaces,
+      refused: '',
+    });
+  } catch {}
 }
 
 /**

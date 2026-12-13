@@ -454,6 +454,14 @@ impl WebUiPage {
                 self.window.close_menus();
                 return Ok(self.render());
             }
+            "dismiss_notice" => {
+                let index = cmd.get("index").or(val_json).and_then(|v| {
+                    v.as_u64()
+                        .map(|n| n as usize)
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
+                });
+                return Ok(self.dismiss_notice(index));
+            }
             "back" => {
                 self.send_app(ToApp::Back);
             }
@@ -636,6 +644,11 @@ impl WebUiPage {
             .instance
             .share_link(resource)
             .map(|url| serde_json::json!({ "url": url }))
+    }
+
+    pub fn dismiss_notice(&mut self, index: Option<usize>) -> String {
+        self.window.dismiss_notice(index);
+        self.render()
     }
 
     pub fn set_catalogue_actions(&mut self, _offered: Vec<(String, String)>) -> String {

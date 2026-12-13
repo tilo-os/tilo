@@ -50,18 +50,7 @@ static SHORTCUTS: Mutex<()> = Mutex::new(());
 
 /// The lock, with the settings holding the defaults a fresh device has.
 fn take_turns() -> MutexGuard<'static, ()> {
-    let guard = SHORTCUTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // The test process stands for the person's process beside the session, saving the table
-    // before any session of its own installs settings: it registers the source such a process's
-    // starter registers ([`settings_store::register_outside`]), so the save is kept on the device
-    // for the session the test starts next.
-    settings_store::register_outside();
-    ShortcutConfig::default()
-        .save()
-        .expect("a fresh shortcut table");
-    guard
+    crate::common::helpers::take_shortcut_turns(&SHORTCUTS)
 }
 
 /// A session with the person's own settings: the sections' own provider, as the session binary
@@ -115,15 +104,7 @@ use crate::common::helpers::key_edge as key;
 
 use crate::common::helpers::tap;
 
-/// Press `keys` together, then let go of them in reverse.
-fn chord(session: &mut Session, keys: &[u32]) {
-    for keycode in keys {
-        key(session, *keycode, true);
-    }
-    for keycode in keys.iter().rev() {
-        key(session, *keycode, false);
-    }
-}
+use crate::common::helpers::chord;
 
 use crate::common::helpers::until_ref_ok as until;
 
@@ -222,23 +203,7 @@ fn drawn(session: &Session) -> Option<(f64, f64, f64, f64)> {
 }
 
 /// The displays the shell publishes, in reading order.
-fn displays(session: &Session) -> Vec<ResourceSpec> {
-    fn find(resources: &[ResourceSpec], hit: &dyn Fn(&ResourceSpec) -> bool) -> Vec<ResourceSpec> {
-        resources
-            .iter()
-            .flat_map(|resource| {
-                let mut found = find(&resource.children, hit);
-                if hit(resource) {
-                    found.insert(0, resource.clone());
-                }
-                found
-            })
-            .collect()
-    }
-    find(&session.resources(), &|resource| {
-        resource.kind == DISPLAY_KIND
-    })
-}
+use crate::common::helpers::displays;
 
 /// Work on the display `index` of the shell, counting from the left.
 fn focus(session: &mut Session, index: usize) {

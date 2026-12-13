@@ -50,7 +50,6 @@ pub mod connection;
 pub mod event;
 #[cfg(feature = "client")]
 pub mod live_activity;
-pub mod recall;
 pub mod route;
 #[cfg(feature = "client")]
 pub mod settings;

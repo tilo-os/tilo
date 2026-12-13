@@ -32,6 +32,7 @@ view workspace_pane() {
     state revoke_id: Text = ""
     state revoke_holder: Text = ""
     let access = workspace.access
+    let can_admin = if let gov = access.governance { gov.can_administer } else { false }
     if let gov = access.governance {
         ui.Section("This workspace") {
             if gov.can_rename {
@@ -266,7 +267,7 @@ view workspace_pane() {
                 ui.Text("No role of your own yet.", role: .caption)
             }
             for role in gov.custom_roles {
-                custom_role_row(role)
+                custom_role_row(role, gov.can_administer)
             }
             if gov.can_administer {
                 row(gap: .related, align: .center, wrap: true) {
@@ -302,31 +303,33 @@ view workspace_pane() {
                                     agent_state_words(agent.state),
                                     tone: if agent.state == .active { .success } else { .neutral },
                                 )
-                                ui.MenuButton("Manage {agent.name}", icon: .ellipsis) {
-                                    if agent.state == .paused {
-                                        ui.MenuItem("Let it work again") {
-                                            on choose: workspace.resume_agent(
+                                if can_admin {
+                                    ui.MenuButton("Manage {agent.name}", icon: .ellipsis) {
+                                        if agent.state == .paused {
+                                            ui.MenuItem("Let it work again") {
+                                                on choose: workspace.resume_agent(
+                                                    workspace.agents,
+                                                    agent: agent.id,
+                                                )
+                                            }
+                                        } else {
+                                            ui.MenuItem("Pause it") {
+                                                on choose: workspace.pause_agent(
+                                                    workspace.agents,
+                                                    agent: agent.id,
+                                                )
+                                            }
+                                        }
+                                        ui.MenuItem(
+                                            "Take it out of the workspace",
+                                            destructive: true,
+                                            icon: .trash,
+                                        ) {
+                                            on choose: workspace.retire_agent(
                                                 workspace.agents,
                                                 agent: agent.id,
                                             )
                                         }
-                                    } else {
-                                        ui.MenuItem("Pause it") {
-                                            on choose: workspace.pause_agent(
-                                                workspace.agents,
-                                                agent: agent.id,
-                                            )
-                                        }
-                                    }
-                                    ui.MenuItem(
-                                        "Take it out of the workspace",
-                                        destructive: true,
-                                        icon: .trash,
-                                    ) {
-                                        on choose: workspace.retire_agent(
-                                            workspace.agents,
-                                            agent: agent.id,
-                                        )
                                     }
                                 }
                             }
@@ -334,36 +337,38 @@ view workspace_pane() {
                     }
                 }
             }
-            row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(bind: new_agent, placeholder: "Enter new agent name", fill)
-                ui.Button("Add an agent", icon: .plus, role: .primary, size: .small) {
-                    on press: workspace.create_agent(workspace.agents, name: new_agent)
+            if can_admin {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(bind: new_agent, placeholder: "Enter new agent name", fill)
+                    ui.Button("Add an agent", icon: .plus, role: .primary, size: .small) {
+                        on press: workspace.create_agent(workspace.agents, name: new_agent)
+                    }
                 }
-            }
-            row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(bind: limit_agent, placeholder: "Enter agent name", fill)
-                ui.TextInput(bind: limit_dollars, placeholder: "Daily limit in USD (optional)")
-                ui.Button("Set its limit", size: .small) {
-                    on press: workspace.set_agent_spend_limit(
-                        workspace.agents,
-                        agent: limit_agent,
-                        limit_micros: if limit_dollars == "" {
-                            .none
-                        } else {
-                            .some((limit_dollars.to_int() ?? 0) * 1000000)
-                        },
-                    )
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(bind: limit_agent, placeholder: "Enter agent name", fill)
+                    ui.TextInput(bind: limit_dollars, placeholder: "Daily limit in USD (optional)")
+                    ui.Button("Set its limit", size: .small) {
+                        on press: workspace.set_agent_spend_limit(
+                            workspace.agents,
+                            agent: limit_agent,
+                            limit_micros: if limit_dollars == "" {
+                                .none
+                            } else {
+                                .some((limit_dollars.to_int() ?? 0) * 1000000)
+                            },
+                        )
+                    }
                 }
-            }
-            row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(bind: limit_agent, placeholder: "Enter agent name", fill)
-                ui.TextInput(bind: agent_model, placeholder: "Planning model (optional)")
-                ui.Button("Set its model", size: .small) {
-                    on press: workspace.set_agent_model(
-                        workspace.agents,
-                        agent: limit_agent,
-                        model: if agent_model == "" { .none } else { .some(agent_model) },
-                    )
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(bind: limit_agent, placeholder: "Enter agent name", fill)
+                    ui.TextInput(bind: agent_model, placeholder: "Planning model (optional)")
+                    ui.Button("Set its model", size: .small) {
+                        on press: workspace.set_agent_model(
+                            workspace.agents,
+                            agent: limit_agent,
+                            model: if agent_model == "" { .none } else { .some(agent_model) },
+                        )
+                    }
                 }
             }
             ui.Text(
@@ -745,14 +750,21 @@ view workspace_pane() {
                     trailing: {
                         row(gap: .tight, align: .center, wrap: true) {
                             for rule in entry.rules {
-                                ui.MenuButton(
-                                    "{who_text(rule.recipient)}: {rule.access}",
-                                    icon: .shield,
-                                ) {
-                                    document_choices(entry, rule.recipient, "view")
-                                    document_choices(entry, rule.recipient, "edit")
-                                    document_choices(entry, rule.recipient, "no-access")
-                                    document_choices(entry, rule.recipient, "inherit")
+                                if can_admin {
+                                    ui.MenuButton(
+                                        "{who_text(rule.recipient)}: {rule.access}",
+                                        icon: .shield,
+                                    ) {
+                                        document_choices(entry, rule.recipient, "view")
+                                        document_choices(entry, rule.recipient, "edit")
+                                        document_choices(entry, rule.recipient, "no-access")
+                                        document_choices(entry, rule.recipient, "inherit")
+                                    }
+                                } else {
+                                    ui.Chip(
+                                        "{who_text(rule.recipient)}: {rule.access}",
+                                        tone: .neutral,
+                                    )
                                 }
                             }
                             if let gov = access.governance {
@@ -1074,23 +1086,25 @@ fn app_id(subject: Text) -> Text {
 }
 
 /// One of the workspace's own roles: its name, and a field to rename it.
-template view custom_role_row(role: workspace.CustomRole) {
+template view custom_role_row(role: workspace.CustomRole, can_administer: Bool = false) {
     state typed: Text = ""
     ui.ListRow(role.name, secondary: role.id, icon: .shield) {
         trailing: {
-            row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(bind: typed, placeholder: "A new name for it")
-                ui.Button("Rename it", size: .small) {
-                    on press: workspace.access.define_role(role: role.id, name: typed)
-                }
-                ui.Button(
-                    "Remove",
-                    icon: .trash,
-                    icon_only: true,
-                    role: .destructive,
-                    size: .small,
-                ) {
-                    on press: workspace.access.remove_custom_role(role: role.id)
+            if can_administer {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.TextInput(bind: typed, placeholder: "A new name for it")
+                    ui.Button("Rename it", size: .small) {
+                        on press: workspace.access.define_role(role: role.id, name: typed)
+                    }
+                    ui.Button(
+                        "Remove",
+                        icon: .trash,
+                        icon_only: true,
+                        role: .destructive,
+                        size: .small,
+                    ) {
+                        on press: workspace.access.remove_custom_role(role: role.id)
+                    }
                 }
             }
         }

@@ -30,7 +30,8 @@ default view window for Assistant
 /// anyone.
 action ask(a: Assistant, body: RichText) (icon: .send, label: "Ask the assistant") {
     require not body.is_empty() "Type a message first"
-    require chat.assistant_member(workspace.agents) != .none "Your assistant isn't set up yet"
+    require chat.assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require chat.assistant_member(workspace.agents) != .none "Your assistant is unavailable"
     if let member = chat.assistant_member(workspace.agents) {
         chat.write_to(chat.conversations, member, body)
     }
@@ -41,7 +42,8 @@ action new_chat(a: Assistant, title: Text = std.say("New chat")) -> chat.Thread 
     icon: .plus,
     label: "New chat",
 ) {
-    require main_assistant_member() != .none "Your assistant isn't set up yet"
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant_member() != .none "Your assistant is unavailable"
     let who = main_assistant_member() ?? invoker.principal()
     chat.new_direct_thread(chat.conversations, who, name: title)
 }
@@ -50,10 +52,17 @@ action ask_in_thread(a: Assistant, thread: chat.Thread, body: RichText) (
     icon: .send,
     label: "Ask in chat",
 ) {
+    require not body.is_empty() "Type a message first"
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant_member() != .none "Your assistant is unavailable"
+    require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
     chat.send(thread, body)
 }
 
 action archive_chat(a: Assistant, thread: chat.Thread) (icon: .archive, label: "Archive chat") {
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant_member() != .none "Your assistant is unavailable"
+    require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
     chat.archive_thread(thread, archived: true)
 }
 
@@ -167,6 +176,18 @@ fn main_assistant_member() -> Option<Actor> {
 /// message.
 fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
     chat.direct_of(chat.conversations, chat.people_of(me, who))
+}
+
+/// Whether `thread` belongs to `me`'s direct conversation with the live authorized main
+/// assistant.
+fn is_own_assistant_thread(me: Actor, thread: chat.Thread) -> Bool {
+    match main_assistant_member() {
+        .none => false,
+        .some(who) => match conversation_with(me, who) {
+            .none => false,
+            .some(d) => d.threads.any(t -> t == thread),
+        },
+    }
 }
 
 /// The window: setting up a model while the workspace has none, making the assistant while it has
@@ -983,7 +1004,7 @@ view conversation(
                     typed,
                     "Ask your assistant",
                     if let t = thread {
-                        chat.send(t, typed)
+                        ask_in_thread(a, t, typed)
                     } else if let d = held {
                         chat.send(d, typed)
                     } else {
@@ -1078,7 +1099,7 @@ view turn_trace(m: chat.Message) {
                 stack(gap: .tight) {
                     for c in t.calls {
                         if let s = invoked(c) {
-                            step_trace_card(s)
+                            step_trace_card(c, s)
                         }
                     }
                     if t.output != "" {
@@ -1128,8 +1149,8 @@ view turn_trace(m: chat.Message) {
 }
 
 /// One typed action call inside a turn trace: status icon, human title, exact action address,
-/// duration, clickable target resource chips, inline approval controls, and expandable output.
-view step_trace_card(s: host.Invoked) {
+/// duration, clickable target resource chips, shared host-offer approval controls, and output.
+view step_trace_card(call_id: Text, s: host.Invoked) {
     let place = acted_in(s)
     stack(gap: .tight) {
         row(gap: .tight, align: .center, wrap: true) {
@@ -1192,17 +1213,7 @@ view step_trace_card(s: host.Invoked) {
             }
         }
         if s.state == "waiting" {
-            row(gap: .tight) {
-                ui.Button("Allow", icon: .check, role: .primary, size: .small) {
-                    on press: host.resolve(s.record, "approve")
-                }
-                ui.Button("Always", size: .small) {
-                    on press: host.resolve(s.record, "always")
-                }
-                ui.Button("Deny", icon: .x, role: .destructive, size: .small) {
-                    on press: host.resolve(s.record, "decline")
-                }
-            }
+            chat.step_approval(call_id, s)
         }
         if s.failure != "" {
             ui.Text(human_failure(s.failure), role: .caption)

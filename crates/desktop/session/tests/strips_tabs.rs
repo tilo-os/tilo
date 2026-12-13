@@ -73,42 +73,11 @@ fn front_of(session: &Session, strip: u64) -> Option<u64> {
     crate::common::strip(session, strip).map(|strip| strip.active.parse().expect("a place id"))
 }
 
-/// The name the shell shows the place under `title` by, as the session resolved it: what the
-/// window's bar and its menus call it.
-fn shown_as(session: &Session, title: &str) -> String {
-    crate::common::layout(session)
-        .places
-        .into_iter()
-        .find(|place| place.title == title)
-        .map_or_else(
-            || panic!("the shell holds a place for {title}"),
-            |place| place.name,
-        )
-}
+use crate::common::helpers::shown_as;
 
 use crate::common::helpers::tab_of_title as tab_of;
 
-/// Tab the place `place` into the strip `strip`, as letting its window's bar go over that
-/// window's bar does: the layout's published `move` with the strip it becomes a tab of.
-fn tab_into(session: &mut Session, place: u64, strip: u64) {
-    let row = crate::common::strip(session, strip)
-        .expect("the strip reads")
-        .row;
-    let arguments: Map<String, Value> = json!({
-        "row": format!("shell:row:{row}"),
-        "strip": format!("shell:strip:{strip}"),
-        "before": Value::Null,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke(&format!("shell:place:{place}"), "move", &arguments)
-        .unwrap_or_else(|error| panic!("tab {place} into {strip}: {error:?}"));
-    until(session, "the place is a tab of the strip", |session| {
-        strip_of(session, place) == Some(strip)
-    });
-}
+use crate::common::helpers::tab_into;
 
 /// Two notes, the second tabbed into the first's window: both places, and the strip.
 fn two_tabs(session: &mut Session, notes: &[String]) -> (u64, u64, u64) {

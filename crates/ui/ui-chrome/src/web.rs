@@ -17,7 +17,11 @@ impl WebRender for Breadcrumb {
         out.push('>');
         for (i, seg) in props.segments.iter().enumerate() {
             if i > 0 {
-                out.push_str("<span class=\"w-bc-sep\" aria-hidden=\"true\">/</span>");
+                let _ = write!(
+                    out,
+                    "<span class=\"w-bc-sep\" aria-hidden=\"true\">{}</span>",
+                    ctx.icon_svg(tilo_ui_base::icons::Icon::ChevronRight)
+                );
             }
             let current = i + 1 == props.segments.len();
             if current {
@@ -83,7 +87,11 @@ impl WebRender for EmojiPickerButton {
         );
         ctx.write_key_attr(out);
         ctx.write_event_attrs("pick", out);
-        out.push_str(">☺</button>");
+        let _ = write!(
+            out,
+            ">{}</button>",
+            ctx.icon_svg(tilo_ui_base::icons::Icon::SmilePlus)
+        );
     }
 }
 

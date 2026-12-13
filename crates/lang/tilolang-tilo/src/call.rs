@@ -639,11 +639,15 @@ fn declared_value(
     use tilolang_runtime::meta::Ty;
     use tilolang_runtime::value::{EnumValue, RecordInit};
     // A value a host already encoded as the runtime's own (`{record, fields}`, `{list}`): read
-    // as it is rather than as plain data of the declared type.
+    // as it is rather than as plain data of the declared type. Plain declared records may carry a
+    // field named `record` (such as `InvocationRecord`), so require the encoded shape itself.
     if json.as_object().is_some_and(|object| {
-        ["record", "enum", "list", "tuple", "some", "none", "ref"]
-            .iter()
-            .any(|tag| object.contains_key(*tag))
+        (object.contains_key("record") && object.contains_key("fields"))
+            || (object.contains_key("enum") && object.contains_key("variant"))
+            || (object.len() == 1
+                && ["list", "tuple", "some", "none", "ref"]
+                    .iter()
+                    .any(|tag| object.contains_key(*tag)))
     }) {
         return from_json(json);
     }

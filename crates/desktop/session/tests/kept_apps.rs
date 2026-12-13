@@ -1418,15 +1418,7 @@ fn x11_server(number: u32) -> Option<u32> {
 }
 
 /// The X servers a keeper can start here, so a machine without them skips the test.
-fn x_servers() -> Result<(), String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for program in ["xwayland-satellite", "Xwayland"] {
-        if !std::env::split_paths(&path).any(|dir| dir.join(program).is_file()) {
-            return Err(format!("{program} is not on PATH"));
-        }
-    }
-    Ok(())
-}
+use crate::common::helpers::x_servers;
 
 /// A client of the display a keeper bound in `dir`: connecting starts its server, as the launch's
 /// own X program would.

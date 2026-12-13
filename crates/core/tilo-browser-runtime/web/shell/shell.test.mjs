@@ -8,9 +8,17 @@ import {
   normalizeAppId,
 } from './client.mjs';
 import {
+  createNotificationBridge,
+  parseWorkspaceHash,
+} from './host.mjs';
+import {
+  EXTRA_EMBED_PACKAGES,
+  extractReadingRecord,
+  formatFriendlyError,
   hydratePlatformReadings,
   mergePendingEdits,
   parseTargetApp,
+  resolveSettingsPane,
 } from './tilolang-view.mjs';
 
 test('normalizeActionName converts underscores to hyphens and trims', () => {
@@ -227,5 +235,509 @@ test('createWorkspaceClient forwards signed invocations and propagates refusal e
     () => client.invoke('so.tilo.tasks', 'delete_all', {}),
     /Viewer may not delete/,
   );
+  client.dispose();
+});
+
+test('createWorkspaceClient dispatches failed mutations strictly ONCE on "Unknown assignee" and "Model not found" and never replays', async () => {
+  let onceCalls = 0;
+  let catalogueCalls = 0;
+  const peer = {
+    actions: {
+      async catalogue() {
+        catalogueCalls++;
+        return {
+          rows: [
+            {provider: 'so.tilo.tasks', address: {resource: 'so.tilo.tasks', action: 'assign'}},
+            {provider: 'tilo.models', address: {resource: 'tilo.models', action: 'select'}},
+            {provider: 'so.tilo.tasks', address: {resource: 'so.tilo.tasks', action: 'stale-op'}},
+          ],
+        };
+      },
+      async once(target) {
+        onceCalls++;
+        if (target.address?.action === 'assign') {
+          return {state: 'failed', error: {code: 'invalid-argument', message: 'Unknown assignee'}};
+        }
+        if (target.address?.action === 'select') {
+          return {state: 'failed', error: {code: 'not-found', message: 'Model not found'}};
+        }
+        return {state: 'failed', error: {code: 'unknown-action', message: 'No such action'}};
+      },
+    },
+  };
+  const client = createWorkspaceClient(peer);
+  assert.equal('askAssistant' in client, false, 'unused askAssistant auto-replay helper must be removed');
+
+  await assert.rejects(
+    () => client.invoke('so.tilo.tasks', 'assign', {assignee: 'ghost'}),
+    /Unknown assignee/,
+  );
+  assert.equal(onceCalls, 1, 'Unknown assignee must dispatch once strictly ONCE');
+
+  await assert.rejects(
+    () => client.invoke('tilo.models', 'select', {model: 'missing'}),
+    /Model not found/,
+  );
+  assert.equal(onceCalls, 2, 'Model not found must dispatch once strictly ONCE');
+
+  const beforeStaleCatCalls = catalogueCalls;
+  await assert.rejects(
+    () => client.invoke('so.tilo.tasks', 'stale_op', {}),
+    /No such action/,
+  );
+  assert.equal(onceCalls, 3, 'Stale action error must still dispatch once strictly ONCE');
+
+  // Catalogue cache was invalidated on stale action, so a future read refreshes it.
+  await client.catalogue();
+  assert.ok(catalogueCalls > beforeStaleCatCalls, 'stale action error invalidates cached catalogue for future actions');
+  client.dispose();
+});
+
+test('createNotificationBridge suppresses notification and unread badge ONLY when visible, focused, AND on the matching conversation', () => {
+  let visibilityState = 'visible';
+  let focused = true;
+  let active = {app: 'so.tilo.assistant', conversation: 'conv-1'};
+  const toasts = [];
+  const unreadEvents = [];
+
+  const doc = {
+    get visibilityState() { return visibilityState; },
+    hasFocus: () => focused,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    focus() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const bridge = createNotificationBridge({
+    doc,
+    win,
+    NotificationCtor: undefined,
+    getActiveContext: () => active,
+    onToast: spec => {
+      const handle = {closed: false, close() { this.closed = true; }};
+      toasts.push({spec, handle});
+      return handle;
+    },
+    onUnreadChange: ev => unreadEvents.push(ev),
+  });
+
+  // 1. Focused + visible + matching Assistant conversation -> suppressed (0 notifications, 0 unread).
+  const r1 = bridge.ingest({
+    id: 'reply-1',
+    title: 'Assistant',
+    words: 'Job finished',
+    about: {app: 'so.tilo.assistant', record: 'conv-1'},
+  });
+  assert.equal(r1.delivered, false);
+  assert.equal(r1.reason, 'suppressed');
+  assert.equal(toasts.length, 0);
+  assert.equal(bridge.unreadCount(), 0);
+
+  // 2. Visible BUT unfocused (`hasFocus() === false`) on the same conversation -> DELIVERED!
+  focused = false;
+  const r2 = bridge.ingest({
+    id: 'reply-2',
+    title: 'Assistant',
+    words: 'Second update',
+    about: {app: 'so.tilo.assistant', record: 'conv-1'},
+  });
+  assert.equal(r2.delivered, true);
+  assert.equal(r2.channel, 'toast');
+  assert.equal(toasts.length, 1);
+  assert.equal(bridge.unreadCount(), 1);
+
+  // 3. Focused BUT hidden (`visibilityState === 'hidden'`) -> DELIVERED!
+  focused = true;
+  visibilityState = 'hidden';
+  const r3 = bridge.ingest({
+    id: 'reply-3',
+    title: 'Assistant',
+    words: 'Background reply',
+    about: {app: 'so.tilo.assistant', record: 'conv-1'},
+  });
+  assert.equal(r3.delivered, true);
+  assert.equal(toasts.length, 2);
+  assert.equal(bridge.unreadCount(), 2);
+
+  // 4. Focused + visible BUT viewing a different conversation -> DELIVERED!
+  visibilityState = 'visible';
+  focused = true;
+  active = {app: 'so.tilo.assistant', conversation: 'conv-1'};
+  const r4 = bridge.ingest({
+    id: 'reply-4',
+    title: 'Assistant',
+    words: 'Other thread reply',
+    about: {app: 'so.tilo.assistant', record: 'conv-2'},
+  });
+  assert.equal(r4.delivered, true);
+  assert.equal(toasts.length, 3);
+
+  // 5. Focused + visible BUT viewing a different app -> DELIVERED!
+  active = {app: 'so.tilo.notes', conversation: 'note-9'};
+  const r5 = bridge.ingest({
+    id: 'reply-5',
+    title: 'Assistant',
+    words: 'While in Notes',
+    about: {app: 'so.tilo.assistant', record: 'conv-1'},
+  });
+  assert.equal(r5.delivered, true);
+  assert.equal(toasts.length, 4);
+
+  bridge.dispose();
+});
+
+test('createNotificationBridge handles click, dismissal, silent record removal, and strictly-one native vs toast delivery', async () => {
+  const nativeCreated = [];
+  class FakeNotification {
+    static permission = 'granted';
+    constructor(title, opts) {
+      this.title = title;
+      this.opts = opts;
+      this.closed = false;
+      this.onclick = null;
+      this.onclose = null;
+      nativeCreated.push(this);
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      // Real browsers fire onclose even on programmatic `.close()`.
+      this.onclose?.();
+    }
+  }
+
+  let focusCalls = 0;
+  const openedTargets = [];
+  const answers = [];
+  const toasts = [];
+  const doc = {visibilityState: 'hidden', hasFocus: () => false, addEventListener() {}, removeEventListener() {}};
+  const win = {focus() { focusCalls++; }, addEventListener() {}, removeEventListener() {}};
+
+  const bridge = createNotificationBridge({
+    doc,
+    win,
+    NotificationCtor: FakeNotification,
+    getActiveContext: () => ({app: 'so.tilo.notes', conversation: ''}),
+    onOpenTarget: target => openedTargets.push(target),
+    onToast: spec => {
+      toasts.push(spec);
+      return {close() {}};
+    },
+    sendAnswer: ans => answers.push(ans),
+  });
+
+  // Strictly ONE notification via native Notification API (zero toasts) even across repeated syncs.
+  const recA = {id: 'n-click', title: 'Chat', words: 'Ping', about: {app: 'so.tilo.chat', record: 'chan-1'}};
+  const recB = {id: 'n-dismiss', title: 'Chat', words: 'FYI', about: {app: 'so.tilo.chat', record: 'chan-2'}};
+  const recC = {id: 'n-remove', title: 'Assistant', words: 'Done', about: {app: 'so.tilo.assistant', record: 'conv-9'}};
+
+  bridge.sync([recA, recB, recC]);
+  bridge.sync([recA, recB, recC]); // duplicate sync must not re-fire
+  assert.equal(nativeCreated.length, 3);
+  assert.equal(toasts.length, 0, 'native path must never double-notify with in-app toast');
+  assert.equal(bridge.unreadCount(), 3);
+
+  // 1. Click -> focuses window, opens target app/resource, sends 'opened' answer ONLY (no 'dismissed').
+  nativeCreated[0].onclick();
+  assert.equal(focusCalls, 1);
+  assert.equal(openedTargets.length, 1);
+  assert.equal(openedTargets[0].slug, 'chat');
+  assert.equal(openedTargets[0].record, 'chan-1');
+  assert.equal(nativeCreated[0].closed, true);
+  assert.deepEqual(answers.map(a => [a.id, a.by]), [['n-click', 'opened']]);
+
+  // 2. User dismissal -> sends 'dismissed' answer.
+  nativeCreated[1].onclose();
+  assert.deepEqual(answers.map(a => [a.id, a.by]), [['n-click', 'opened'], ['n-dismiss', 'dismissed']]);
+
+  // 3. Record removal -> closes open notification WITHOUT sending a click or dismiss answer.
+  bridge.sync([]);
+  assert.equal(nativeCreated[2].closed, true);
+  assert.equal(bridge.openCount(), 0);
+  assert.equal(bridge.unreadCount(), 0);
+  assert.deepEqual(
+    answers.map(a => [a.id, a.by]),
+    [['n-click', 'opened'], ['n-dismiss', 'dismissed']],
+    'record removal must close open notification without sending click/dismiss answer',
+  );
+
+  // 4. When native permission is not granted, strictly ONE in-app toast is created (zero native Notifications).
+  FakeNotification.permission = 'denied';
+  bridge.ingest({id: 'n-toast-only', title: 'Tasks', words: 'Assigned', about: {app: 'so.tilo.tasks', record: 't-1'}});
+  assert.equal(nativeCreated.length, 3);
+  assert.equal(toasts.length, 1);
+
+  bridge.dispose();
+});
+
+test('formatFriendlyError distinguishes unavailable actions from permission denials, and helpers parse routes/panes', () => {
+  assert.match(
+    formatFriendlyError('run', 'Action "foo" is not offered on "so.tilo.tasks" for this caller'),
+    /isn’t available/i,
+  );
+  assert.match(
+    formatFriendlyError('delete', 'permission denied: viewer may not invoke delete'),
+    /don’t have permission/i,
+  );
+  assert.equal(resolveSettingsPane('models'), 'agent_models');
+  assert.equal(resolveSettingsPane('accounts'), 'accounts');
+  assert.equal(resolveSettingsPane('workspace'), 'workspace');
+  assert.equal(resolveSettingsPane('users'), 'users');
+  assert.equal(resolveSettingsPane('permissions'), 'permissions');
+  assert.equal(parseWorkspaceHash('#/w/ws-42?invite=abc'), 'ws-42');
+  assert.equal(parseWorkspaceHash('#/w/team%20alpha/so.tilo.chat'), 'team alpha');
+  assert.equal(parseWorkspaceHash('#/me/settings'), '');
+  assert.deepEqual([...EXTRA_EMBED_PACKAGES], ['tasks', 'notes', 'browser', 'files', 'calendar']);
+  assert.deepEqual(
+    extractReadingRecord({records: [{absent: true}, {value: {devices: [{id: 'd1'}]}}]}),
+    {devices: [{id: 'd1'}]},
+  );
+});
+
+test('hydratePlatformReadings stages settings/governance/devices readings, computes may_invite accurately, and keeps identity separate from membership', async () => {
+  const staged = new Map();
+  const engine = {
+    mod: {
+      web_set_reading(_handle, resource, json) {
+        staged.set(resource, JSON.parse(json));
+        return JSON.stringify({ok: true, body: ''});
+      },
+    },
+  };
+  let allowInvite = false;
+  const peer = {
+    workspace: 'ws-9',
+    workspaceName: 'Studio',
+    userPublicKey: 'pk-ada',
+    member: {label: 'Ada', colour: '#5474d6'},
+    membership: {
+      async mayInvite() { return allowInvite; },
+      async list() {
+        return {
+          workspace: 'ws-9',
+          name: 'Studio',
+          members: [
+            {member: 'pk-bo', name: 'Bo', role: 'owner', administrator: false, self: false},
+            {member: 'pk-ada', name: 'Ada', role: 'editor', administrator: false, self: true},
+          ],
+        };
+      },
+    },
+    actions: {
+      async read(app, record) {
+        if (app === 'tilo.workspace' && record === 'workspace/members') {
+          return {records: [{value: {people: [{actor: {member: {person: 'pk-bo'}}, name: 'Bo'}]}}]};
+        }
+        if (app === 'tilo.workspace' && record === 'workspace/access') {
+          return {
+            records: [{
+              value: {
+                known: true,
+                workspaces: [{id: 'ws-9', name: 'Studio', grants: []}],
+                governance: {
+                  workspace: 'ws-9',
+                  name: 'Studio',
+                  can_administer: false,
+                  can_invite: true,
+                },
+              },
+            }],
+          };
+        }
+        if (app === 'tilo.workspace' && record === 'workspace/content') {
+          return {records: [{value: {file_bytes: 10485760, member_bytes: 0, hourly_bytes: 0, refusals: []}}]};
+        }
+        if (app === 'tilo.accounts') {
+          return {records: [{value: {accounts: [{id: 'acc-1', name: 'Work Mail'}], connected: [], connections: []}}]};
+        }
+        if (app === 'so.tilo.devices' && record === 'devices') {
+          return {records: [{value: {devices: [{id: 'dev-1', label: 'Laptop', online: true, local: false}]}}]};
+        }
+        return {records: []};
+      },
+    },
+  };
+  const client = createWorkspaceClient(peer);
+
+  await hydratePlatformReadings({engine, handle: 1, client});
+  assert.equal(staged.get('workspace/access')?.governance?.can_invite, false);
+  assert.equal(staged.get('workspace/access')?.governance?.can_administer, false);
+  assert.equal(staged.get('session:people')?.may_invite, false);
+  assert.equal(staged.get('session:people')?.me?.name, 'Ada');
+  assert.equal(staged.get('session:people')?.me?.user_key, 'pk-ada');
+  assert.equal(staged.get('workspace/content')?.file_bytes, 10485760);
+  assert.equal(staged.get('accounts')?.accounts?.[0]?.id, 'acc-1');
+  assert.deepEqual(staged.get('session:invite'), {link: '', ticket: ''});
+  assert.ok(Array.isArray(staged.get('session:privacy')?.capabilities));
+  assert.ok(staged.has('settings/appearance'));
+  assert.equal(staged.get('session:devices')?.devices?.[0]?.id, 'dev-1');
+
+  // Re-check when mayInvite flips to true.
+  allowInvite = true;
+  await hydratePlatformReadings({engine, handle: 1, client});
+  assert.equal(staged.get('workspace/access')?.governance?.can_invite, true);
+  assert.equal(staged.get('session:people')?.may_invite, true);
+  client.dispose();
+});
+
+test('browser identity actions reach tilo.device/devices directly and propagate read -> refusal -> recovery', async () => {
+  const calls = [];
+  let mode = 'ok';
+  const peer = {
+    actions: {
+      async catalogue() {
+        return {
+          rows: [
+            {provider: 'tilo.device', address: {resource: 'tilo.device/devices', action: 'identities'}},
+            {provider: 'tilo.device', address: {resource: 'tilo.device/devices', action: 'useIdentity'}},
+            {provider: 'tilo.device', address: {resource: 'tilo.device/devices', action: 'removeIdentity'}},
+          ],
+        };
+      },
+      async once(target, argument) {
+        calls.push({target, argument});
+        if (mode === 'denied') {
+          return {state: 'failed', error: {code: 'permission-denied', message: 'Device refused identity read'}};
+        }
+        return {
+          state: 'succeeded',
+          output: {value: JSON.stringify([{identity_id: 'id-1', display_name: 'Ada', active: true}])},
+        };
+      },
+    },
+  };
+  const client = createWorkspaceClient(peer);
+
+  // 1. Successful device identity read reaches `tilo.device/devices#identities` directly.
+  const first = await client.invoke('tilo.device', 'identities', {}, {resource: 'tilo.device/devices'});
+  assert.equal(calls[0].target.provider, 'tilo.device');
+  assert.equal(calls[0].target.address.resource, 'tilo.device/devices');
+  assert.equal(calls[0].target.address.action, 'identities');
+  assert.equal(first.value[0].identity_id, 'id-1');
+
+  // 2. Refusal/denial fails cleanly (no auto-replay) so Settings clears stale `s.identities`.
+  mode = 'denied';
+  await assert.rejects(
+    () => client.invoke('tilo.device', 'identities', {}, {resource: 'tilo.device/devices'}),
+    /Device refused identity read/,
+  );
+  assert.equal(calls.length, 2);
+
+  // 3. Recovery succeeds once device permits again.
+  mode = 'ok';
+  const recovered = await client.invoke('tilo.device', 'identities', {}, {resource: 'tilo.device/devices'});
+  assert.equal(recovered.value[0].identity_id, 'id-1');
+  assert.equal(calls.length, 3);
+  client.dispose();
+});
+
+test('hydratePlatformReadings clears stale workspace/access grants and admin flags on absent, denied, or unsupported reads without fabricating from membership.list', async () => {
+  const writes = [];
+  const toasts = [];
+  const engine = {
+    mod: {
+      web_set_reading(_handle, resource, payload) {
+        writes.push({resource, payload});
+        return JSON.stringify({ok: true});
+      },
+    },
+  };
+  let accessMode = 'admin';
+  const peer = {
+    userPublicKey: 'pk-owner',
+    member: {label: 'Ada', colour: '#5474d6'},
+    membership: {
+      async mayInvite() { return true; },
+      async list() {
+        return {
+          workspace: 'ws-1',
+          name: 'Studio',
+          members: [{member: 'pk-owner', name: 'Ada', role: 'owner', administrator: true, self: true}],
+        };
+      },
+    },
+    actions: {
+      async read(app, record) {
+        if (app === 'tilo.workspace' && record === 'workspace/members') {
+          return {records: [{value: {people: [{actor: {member: {person: 'pk-owner'}}, name: 'Ada'}]}}]};
+        }
+        if (app === 'tilo.workspace' && record === 'workspace/access') {
+          if (accessMode === 'admin') {
+            return {
+              records: [{
+                value: {
+                  known: true,
+                  workspaces: [{
+                    id: 'ws-1',
+                    name: 'Studio',
+                    grants: [{id: 'g-1', holder: 'Scout', allows: 'Read files', can_revoke: true}],
+                  }],
+                  governance: {
+                    workspace: 'ws-1',
+                    name: 'Studio',
+                    can_administer: true,
+                    can_grant: true,
+                    can_transfer: true,
+                    can_invite: true,
+                  },
+                },
+              }],
+            };
+          }
+          if (accessMode === 'absent') {
+            return {absent: true, records: []};
+          }
+          if (accessMode === 'denied') {
+            const err = new Error('Permission denied reading workspace/access');
+            err.code = 'permission-denied';
+            throw err;
+          }
+          if (accessMode === 'unsupported') {
+            const err = new Error('Action not offered by host');
+            err.code = 'not-offered';
+            throw err;
+          }
+        }
+        return {records: []};
+      },
+    },
+  };
+  const client = createWorkspaceClient(peer);
+
+  // 1. Initial admin read stages grant + admin flags.
+  await hydratePlatformReadings({engine, handle: 1, client, onToast: m => toasts.push(m)});
+  const accessWrites = () => writes.filter(w => w.resource === 'workspace/access');
+  assert.equal(accessWrites().length, 1);
+  const firstVal = JSON.parse(accessWrites()[0].payload);
+  assert.equal(firstVal.governance.can_administer, true);
+  assert.equal(firstVal.workspaces[0].grants[0].id, 'g-1');
+
+  // 2. Subsequent absent read clears stale grants and can_administer to "null" (never fabricates from membership.list).
+  accessMode = 'absent';
+  await hydratePlatformReadings({engine, handle: 1, client, onToast: m => toasts.push(m)});
+  assert.equal(accessWrites().length, 2);
+  assert.equal(accessWrites()[1].payload, 'null');
+
+  // 3. Re-stage admin, then permission-denied clears to "null", warns via toast, and never fabricates admin powers.
+  accessMode = 'admin';
+  await hydratePlatformReadings({engine, handle: 1, client, onToast: m => toasts.push(m)});
+  accessMode = 'denied';
+  toasts.length = 0;
+  await hydratePlatformReadings({engine, handle: 1, client, onToast: m => toasts.push(m)});
+  assert.equal(accessWrites().at(-1).payload, 'null');
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0], /permission/i);
+
+  // 4. Unsupported host clears to "null" without fabricating admin powers and without a permission-denied toast.
+  accessMode = 'unsupported';
+  toasts.length = 0;
+  await hydratePlatformReadings({engine, handle: 1, client, onToast: m => toasts.push(m)});
+  assert.equal(accessWrites().at(-1).payload, 'null');
+  assert.equal(toasts.length, 0);
+
   client.dispose();
 });

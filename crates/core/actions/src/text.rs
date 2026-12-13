@@ -154,25 +154,6 @@ pub fn clip_bytes(s: &str, max_bytes: usize) -> &str {
     }
 }
 
-/// Return a UTF-8 prefix of `s` of at most `max_bytes` bytes, appending `…` when truncated.
-#[must_use]
-pub fn clip_bytes_ellipsis(s: &str, max_bytes: usize) -> (String, bool) {
-    if s.len() <= max_bytes {
-        return (s.to_owned(), false);
-    }
-    let ellipsis_len = '…'.len_utf8();
-    if max_bytes < ellipsis_len {
-        return (clip_bytes(s, max_bytes).to_owned(), true);
-    }
-    (
-        format!(
-            "{}…",
-            clip_bytes(s, max_bytes.saturating_sub(ellipsis_len)).trim_end()
-        ),
-        true,
-    )
-}
-
 /// Return at most `max_chars` Unicode scalar values from `s`, replacing the last with `…` when
 /// truncated.
 #[must_use]
@@ -188,13 +169,6 @@ pub fn clip_chars_ellipsis(s: &str, max_chars: usize) -> String {
         return s.to_owned();
     }
     format!("{}…", s.get(..cut_at).unwrap_or_default())
-}
-
-/// Retain only the trailing UTF-8 bytes of `s` within `max_bytes`.
-pub fn clip_tail_bytes(s: &mut String, max_bytes: usize) {
-    if s.len() > max_bytes {
-        s.drain(..s.ceil_char_boundary(s.len().saturating_sub(max_bytes)));
-    }
 }
 
 /// Minimal XML/HTML text and attribute escaping shared across crates.
@@ -327,30 +301,19 @@ mod tests {
         );
         assert_eq!(
             (
-                clip_bytes_ellipsis("hello   world", 10),
-                clip_bytes_ellipsis("hello", 2)
-            ),
-            (("hello…".into(), true), ("he".into(), true))
-        );
-        assert_eq!(
-            (
                 clip_chars_ellipsis("hello", 4),
                 clip_chars_ellipsis("😀😁😂😃", 3)
             ),
             ("hel…".into(), "😀😁…".into())
         );
-        let mut s = "aéé".to_owned();
-        clip_tail_bytes(&mut s, 3);
         assert_eq!(
             (
-                s.as_str(),
                 xml_escape::escape_text(ALL).as_str(),
                 xml_escape::escape_attr(ALL).as_str(),
                 xml_escape::escape_attr_quotes(ALL).as_str(),
                 xml_escape::escape_html_attr(ALL).as_str()
             ),
             (
-                "é",
                 r#"a&amp;b&lt;c&gt;d"e'f"#,
                 r"a&amp;b&lt;c&gt;d&quot;e'f",
                 "a&amp;b&lt;c&gt;d&quot;e&apos;f",

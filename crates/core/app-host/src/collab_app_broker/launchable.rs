@@ -2562,28 +2562,6 @@ mod tests {
         }
     }
 
-    /// The host's installed applications: Files, with what its manifest
-    /// offers. Launches go through the test's stand-in launcher.
-    struct Installed(Vec<crate::services::LaunchableApplication>);
-
-    impl crate::services::LauncherServices for Installed {
-        fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
-            self.0.clone()
-        }
-        fn launch(
-            &self,
-            _: &str,
-            _: &tilo_desktop_model::Workspace,
-            _: Option<&str>,
-            _: &LaunchPlace,
-        ) -> Result<(), String> {
-            Err("the test's stand-in launcher starts apps".into())
-        }
-        fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
-            false
-        }
-    }
-
     /// [`broker`], on a host where Files is installed and its manifest
     /// offers `new-window`, `empty-trash` (confirmed), and an action the
     /// app never publishes.
@@ -2593,22 +2571,20 @@ mod tests {
         let mut tree = WorkspaceTree::default();
         tree.desktop.workspaces.push(workspace.clone());
         let tree = tree.shared();
-        let installed = Installed(vec![crate::services::LaunchableApplication {
-            capabilities: Vec::new(),
-            package_id: APP.into(),
-            display_name: "Files".into(),
-            unconfined: false,
-            offers: vec![
-                offer("new-window", OfferKind::Undoable, false),
-                offer("empty-trash", OfferKind::Undoable, true),
-                offer("never-published", OfferKind::Read, false),
-                tilo_app_package::manifest::OfferedAction {
-                    operation: tilo_app_package::manifest::OfferOperation::View,
-                    ..offer(collab_types::app_actions::OPEN_LINK, OfferKind::Read, false)
-                },
-            ],
-            surface: None,
-        }]);
+        let mut files = crate::collab_app_broker::tests::TestLauncher::app(APP, "Files");
+        files.offers = vec![
+            offer("new-window", OfferKind::Undoable, false),
+            offer("empty-trash", OfferKind::Undoable, true),
+            offer("never-published", OfferKind::Read, false),
+            tilo_app_package::manifest::OfferedAction {
+                operation: tilo_app_package::manifest::OfferOperation::View,
+                ..offer(collab_types::app_actions::OPEN_LINK, OfferKind::Read, false)
+            },
+        ];
+        let installed = crate::collab_app_broker::tests::TestLauncher {
+            apps: vec![files],
+            allow_launch: false,
+        };
         let (state, _bridge) = AppBrokerState::test_state(
             Some(tree.authority()),
             crate::services::ProcessServices {
@@ -3385,14 +3361,12 @@ mod tests {
         let mut tree = WorkspaceTree::default();
         tree.desktop.workspaces.push(workspace.clone());
         let tree = tree.shared();
-        let installed = Installed(vec![crate::services::LaunchableApplication {
-            capabilities: Vec::new(),
-            package_id: APP.into(),
-            display_name: "Files".into(),
-            unconfined: false,
-            offers: Vec::new(),
-            surface: Some(compiled_surface()),
-        }]);
+        let mut files = crate::collab_app_broker::tests::TestLauncher::app(APP, "Files");
+        files.surface = Some(compiled_surface());
+        let installed = crate::collab_app_broker::tests::TestLauncher {
+            apps: vec![files],
+            allow_launch: false,
+        };
         let (state, _bridge) = AppBrokerState::test_state(
             Some(tree.authority()),
             crate::services::ProcessServices {

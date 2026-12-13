@@ -8,6 +8,8 @@ app so.tilo.chat "Chat" (
 )
 
 use tilo.workspace as workspace
+use tilo.actions as actions
+use tilo.invocations as invocations
 use so.tilo.settings.sections as settings
 use so.tilo.device as device
 use so.tilo.session as session
@@ -1291,16 +1293,23 @@ action summarize(to: TextChannel | Thread | Direct, summary: Text) (
 }
 
 /// Sends a view as a message: its title as what the message says, its definition for anyone
-/// who reads it to add to their own views.
-action send_view(to: TextChannel | Thread | Direct, title: Text, definition: Text) -> Message (
-    icon: .eye,
-    label: "Send a view",
-) {
+/// who reads it to add to their own views. Optionally links `reply_to` and `turn` so agent-authored
+/// views attach to the turn that created them for Undo and live rewriting.
+action send_view(
+    to: TextChannel | Thread | Direct,
+    title: Text,
+    definition: Text,
+    reply_to: Option<Message> = .none,
+    turn: Text = "",
+) -> Message (icon: .eye, label: "Send a view") {
     require definition != "" "The view is empty"
-    let m = Message(body: RichText(title), sent_view: definition)
+    let m = Message(body: RichText(title), reply_to: reply_to, turn: turn, sent_view: definition)
     match to {
         c: TextChannel => c.messages.insert(m),
-        t: Thread => t.messages.insert(m),
+        t: Thread => {
+            t.archived = false
+            t.messages.insert(m)
+        }
         d: Direct => d.messages.insert(m),
     }
 }
@@ -1318,6 +1327,143 @@ action rewrite_view(m: Message, title: Text = m.body.excerpt, definition: Text) 
     require definition != "" "The view is empty"
     m.body = RichText(title)
     m.sent_view = definition
+}
+
+/// Extracts the saved `WrittenView` resource address from `views#add`'s JSON output.
+fn extract_saved_view(value: json.Value) -> Text {
+    match value {
+        .string(text) => text.trim(),
+        .object(fields) => {
+            if let hit = fields.get("resource") {
+                let found = extract_saved_view(hit)
+                if found != "" {
+                    return found
+                }
+            }
+            if let hit = fields.get("id") {
+                let found = extract_saved_view(hit)
+                if found != "" {
+                    return found
+                }
+            }
+            if let hit = fields.get("resources") {
+                let found = extract_saved_view(hit)
+                if found != "" {
+                    return found
+                }
+            }
+            if let hit = fields.get("value") {
+                return extract_saved_view(hit)
+            }
+            ""
+        }
+        .array(items) => if let first = items.first() { extract_saved_view(first) } else { "" },
+        .number(_) => "",
+        .bool(_) => "",
+        .null => "",
+    }
+}
+
+/// Normalizes a saved `WrittenView` id to its published `tl:so.tilo.lang.views:<id>` address.
+fn saved_view_address(raw: Text) -> Text {
+    let trimmed = raw.trim()
+    if trimmed == "" {
+        ""
+    } else if trimmed.starts_with("tl:") { trimmed } else { "tl:so.tilo.lang.views:{trimmed}" }
+}
+
+/// Saves the view carried by `m` into the invoker's own Views through Views' `add` action, keeping
+/// the message's original author as the view's code author. When `existing` is non-empty, reuses
+/// it without creating a duplicate. Returns the saved view's resource address on success, or
+/// `"err:<reason>"` when refused or failed.
+action save_view(m: Message, existing: Text = "") -> Text (
+    icon: .bookmark,
+    label: "Save to Views",
+    did: "saved a view",
+) {
+    require m.sent_view != "" "The message carries no view"
+    if existing.trim() != "" {
+        return existing.trim()
+    }
+    let id_json = json.encode(m.id())
+    let label_json = json.encode(m.body.excerpt)
+    let payload = "\{\"m\":\{\"app\":\"so.tilo.chat\",\"kind\":\"tl.so.tilo.chat.Message\",\"id\":{id_json},\"label\":{label_json}\}\}"
+    match json.parse(payload) {
+        .ok(arguments) => {
+            let answer = actions.call(address: "so.tilo.lang.views/views#add", arguments: arguments)
+            if answer.status == .ended {
+                let from_output = if let out = answer.output {
+                    saved_view_address(extract_saved_view(out))
+                } else { "" }
+                if from_output != "" {
+                    from_output
+                } else if let rec = answer.records.first() {
+                    saved_view_address(rec.record)
+                } else { "err:Couldn't save view" }
+            } else {
+                let reason = if let why = answer.failure { why } else { "Couldn't save view" }
+                "err:{reason}"
+            }
+        }
+        .err(_) => "err:Couldn't save view",
+    }
+}
+
+/// Opens a specific saved view resource in its own window, optionally beside the current window.
+/// Returns `""` on success, or an error message if opening was refused.
+action open_saved_view(resource: Text, beside: Bool = false) -> Text (
+    icon: .external_link,
+    label: "Open view",
+) {
+    require resource.trim() != "" "Save the view first"
+    let res_json = json.encode(resource.trim())
+    let payload = if beside {
+        "\{\"resource\":{res_json},\"beside\":\"right\"\}"
+    } else { "\{\"resource\":{res_json}\}" }
+    match json.parse(payload) {
+        .ok(arguments) => {
+            let answer = actions.call(address: "so.tilo.session/shell#open", arguments: arguments)
+            if answer.status == .ended {
+                ""
+            } else if let why = answer.failure { why } else { "Couldn't open view" }
+        }
+        .err(_) => "Couldn't open view",
+    }
+}
+
+/// Ensures `m`'s view is saved once (reusing `existing` when present) and opens that specific
+/// saved view resource. Returns `"err:<reason>"` without navigating if saving fails,
+/// `"open_err:<saved>|<reason>"` if saving succeeded but opening failed, or `<saved>` on success.
+action save_and_open_view(m: Message, existing: Text = "", beside: Bool = false) -> Text (
+    icon: .external_link,
+    label: "Open view",
+) {
+    let saved = save_view(m, existing: existing)
+    if saved.starts_with("err:") {
+        return saved
+    }
+    let open_err = open_saved_view(saved, beside: beside)
+    if open_err != "" {
+        return "open_err:{saved}|{open_err}"
+    }
+    saved
+}
+
+fn view_result_id(res: Text, fallback: Text) -> Text {
+    if res.starts_with("err:") {
+        fallback
+    } else if res.starts_with("open_err:") {
+        res.slice(9, res.len()).split("|").first() ?? fallback
+    } else { res }
+}
+
+fn view_result_error(res: Text) -> Text {
+    if res.starts_with("err:") {
+        res.slice(4, res.len())
+    } else if res.starts_with("open_err:") {
+        let rest = res.slice(9, res.len())
+        if let bar = rest.find("|") { rest.slice(bar + 1, rest.len()) } else { rest }
+    } else { "" }
 }
 
 /// Shares one of the person's windows live into a conversation: the shell shares the window with
@@ -4007,7 +4153,7 @@ view turn_steps(m: Message) {
             }
             for c in t.calls {
                 if let s = invoked(c) {
-                    turn_step(s)
+                    turn_step(c, s)
                 }
             }
             if t.failure != "" {
@@ -4031,10 +4177,77 @@ fn turn_said(t: host.Invoked) -> Text {
     "{state}{model}{cost}"
 }
 
+/// Shared approval UI for a waiting step across Chat and Assistant: shows the reason, target, and
+/// labelled facts/destination from the host's `Asked` record before approval, derives visible
+/// decisions strictly from `a.offers` (never offering Always unless the host offers
+/// `approve_and_grant` with verb/plural on a non-destructive action), and never offers a blind
+/// Allow before the matching asked record arrives.
+view step_approval(call_id: Text, s: host.Invoked) {
+    let waiting = query(invocations.Invocation, status: .waiting).find(q -> q.id == call_id)
+    if let a = waiting?.asked {
+        let labelled = a.facts.filter(f -> f.label != "")
+        let lines = a.facts.filter(f -> f.label == "")
+        let yes = if a.name != "" {
+            a.name
+        } else if a.verb != "" { a.verb } else { std.say("Allow") }
+        let can_always = a.offers.contains(.approve_and_grant)
+            and a.verb != ""
+            and a.plural != .none
+            and not a.destructive
+        stack(gap: .tight) {
+            if a.words != "" {
+                ui.Text(a.words, role: .caption)
+            }
+            if let on = a.on {
+                ui.Text(on, role: .caption, secondary: true)
+            }
+            for f in lines {
+                ui.Text(f.value, role: .caption, secondary: true)
+            }
+            if not labelled.is_empty() {
+                ui.PropertyList {
+                    for f in labelled {
+                        ui.Property(f.label, f.value)
+                    }
+                }
+            }
+            row(gap: .tight, wrap: true) {
+                if a.offers.contains(.approve) {
+                    ui.Button(
+                        yes,
+                        icon: .check,
+                        role: if a.destructive { .destructive } else { .primary },
+                        size: .small,
+                    ) {
+                        on press: host.resolve(s.record, "approve")
+                    }
+                }
+                if can_always {
+                    ui.Button("Always", size: .small) {
+                        on press: host.resolve(s.record, "approve_and_grant")
+                    }
+                }
+                if a.offers.contains(.decline) {
+                    ui.Button(
+                        a.decline ?? std.say("Deny"),
+                        icon: .x,
+                        role: .destructive,
+                        size: .small,
+                    ) {
+                        on press: host.resolve(s.record, "decline")
+                    }
+                }
+            }
+        }
+    } else {
+        ui.Spinner(label: "Waiting for approval details…", beside: .caption)
+    }
+}
+
 /// One step of an agent's turn: what it did, with the app it acted in as a chip that opens what
 /// the step made there, or the app where it made nothing, and, for one that asks the person,
-/// Allow, Always and Deny, answered through the system's ask-answer action on its record.
-view turn_step(s: host.Invoked) {
+/// the shared host-offer approval UI.
+view turn_step(call_id: Text, s: host.Invoked) {
     let place = acted_in(s)
     stack(gap: .tight) {
         row(gap: .tight, align: .center) {
@@ -4078,17 +4291,7 @@ view turn_step(s: host.Invoked) {
             }
         }
         if s.state == "waiting" {
-            row(gap: .tight) {
-                ui.Button("Allow", role: .primary) {
-                    on press: host.resolve(s.record, "approve")
-                }
-                ui.Button("Always") {
-                    on press: host.resolve(s.record, "always")
-                }
-                ui.Button("Deny", role: .destructive) {
-                    on press: host.resolve(s.record, "decline")
-                }
-            }
+            step_approval(call_id, s)
         }
     }
 }
@@ -4163,14 +4366,148 @@ view said(m: Message) {
         rich_text(RichText.from_markdown(p.body))
     }
     if m.sent_view != "" {
-        // The view the message sends, drawn where the message stands, as its author wrote it.
-        if let made = created(m) {
-            embed(m.sent_view, author: made.who, invocation: .none)
-        }
-        ui.Text("A view, to add to your own views", role: .caption, secondary: true)
+        sent_view_card(m)
     }
     if history(m).any(v -> v.is(edit)) {
         edit_history(m)
+    }
+}
+
+/// A live generated view carried by a message, with Save to Views, Edit, and Open beside controls.
+/// Reuses the saved `WrittenView` reference once saved so subsequent Edit/Open beside presses never
+/// create duplicate views, targets that exact saved view resource, and surfaces any denial visibly
+/// without navigating.
+view sent_view_card(m: Message) {
+    state editing_view: Bool = false
+    state view_title: Text = ""
+    state view_source: Text = ""
+    state saved_view_id: Text = ""
+    state saved_source: Text = ""
+    state saved_note: Text = ""
+    state saved_error: Bool = false
+    let mine = created(m)?.owner == invoker
+    let existing_saved = if saved_view_id != "" and saved_source == m.sent_view {
+        saved_view_id
+    } else { "" }
+    stack(gap: .tight) {
+        if let made = created(m) {
+            embed(m.sent_view, author: made.who, invocation: .none)
+        }
+        if editing_view and mine {
+            ui.Card(title: "Edit view") {
+                stack(gap: .related) {
+                    ui.TextInput(bind: view_title, placeholder: "View title")
+                    ui.CodeEditor(
+                        bind: view_source,
+                        language: .plain_text,
+                        placeholder: "view my_view() \{ ... \}",
+                        min_lines: 6,
+                        max_lines: 16,
+                        gutter: true,
+                    )
+                    row(gap: .tight, align: .center) {
+                        ui.Button("Save changes", icon: .check, role: .primary, size: .small) {
+                            on press: rewrite_view(m, title: view_title, definition: view_source)
+                                .then(set(editing_view, false))
+                        }
+                        ui.Button("Cancel", role: .plain, size: .small) {
+                            on press: set(editing_view, false)
+                        }
+                    }
+                }
+            }
+        }
+        row(gap: .tight, align: .center, wrap: true) {
+            ui.Button(
+                if existing_saved != "" { "Saved" } else { "Save to Views" },
+                icon: .bookmark,
+                role: .plain,
+                size: .small,
+            ) {
+                on press: {
+                    let res = save_view(m, existing: existing_saved)
+                    let err = view_result_error(res)
+                    let id = view_result_id(res, existing_saved)
+                    set(saved_view_id, id)
+                        .then(
+                            set(saved_source, if id != "" { m.sent_view } else { saved_source }),
+                        )
+                        .then(set(saved_error, err != ""))
+                        .then(
+                            set(
+                                saved_note,
+                                if err != "" { err } else { std.say("Saved to Views") },
+                            ),
+                        )
+                }
+            }
+            if mine {
+                ui.Button(
+                    if editing_view { "Close editor" } else { "Edit" },
+                    icon: .code,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: set(view_title, m.body.excerpt)
+                        .then(set(view_source, m.sent_view))
+                        .then(set(editing_view, not editing_view))
+                }
+            } else {
+                ui.Button("Edit", icon: .code, role: .plain, size: .small) {
+                    on press: {
+                        let res = save_and_open_view(m, existing: existing_saved, beside: false)
+                        let err = view_result_error(res)
+                        let id = view_result_id(res, existing_saved)
+                        set(saved_view_id, id)
+                            .then(
+                                set(
+                                    saved_source,
+                                    if id != "" { m.sent_view } else { saved_source },
+                                ),
+                            )
+                            .then(set(saved_error, err != ""))
+                            .then(
+                                set(
+                                    saved_note,
+                                    if err != "" { err } else { std.say("Saved to Views") },
+                                ),
+                            )
+                    }
+                }
+            }
+            ui.Button("Open beside", icon: .external_link, role: .plain, size: .small) {
+                on press: {
+                    let res = save_and_open_view(m, existing: existing_saved, beside: true)
+                    let err = view_result_error(res)
+                    let id = view_result_id(res, existing_saved)
+                    set(saved_view_id, id)
+                        .then(
+                            set(saved_source, if id != "" { m.sent_view } else { saved_source }),
+                        )
+                        .then(set(saved_error, err != ""))
+                        .then(
+                            set(
+                                saved_note,
+                                if err != "" { err } else { std.say("Saved to Views") },
+                            ),
+                        )
+                }
+            }
+            if not saved_error {
+                ui.Text(
+                    if saved_note != "" {
+                        saved_note
+                    } else {
+                        std.say("A view, to add to your own views")
+                    },
+                    role: .caption,
+                    secondary: true,
+                )
+            }
+        }
+        if saved_error and saved_note != "" {
+            ui.StatusLine(saved_note, status: .warning)
+        }
     }
 }
 

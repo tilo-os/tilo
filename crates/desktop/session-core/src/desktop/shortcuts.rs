@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use ui::shortcut_table::{FixedAction, KeyChord, ShortcutAction, ShortcutConfig};
 use ui::winit::event::Modifiers;
-use ui::winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use ui::winit::keyboard::{Key, ModifiersState, NamedKey};
 
 /// The desktop's one shortcut table, shared: what the shell matches a press against, what it shows
 /// beside its rows, and what a person's rebinding changes for both at once.
@@ -162,192 +162,20 @@ fn chord_as_pressed(logical_key: &Key, modifiers: Modifiers) -> Option<KeyChord>
     })
 }
 
-/// The shortcut a key press in a browser page asks for, from the same table the native shell reads.
-/// A browser passes Super through only sometimes, so the page also takes a stand-in for it that no
-/// browser or system binds: Alt+Shift, or Ctrl+Option on a Mac (Option+Shift selects by words
-/// there). The stand-in reads as Super; any other modifier held with it stays, so Ctrl with the
-/// stand-in is Ctrl+Super. Because the stand-in's own keys change what a letter or digit types
-/// (Shift+1 types `!` , Option+O `ø` ), those keys are read by their place on the keyboard.
-/// Super+Tab, the overview, is the system's in most browsers, so O stands in for its Tab.
-pub fn page_shortcut_action(
-    shortcuts: &ShortcutConfig,
-    logical_key: &Key,
-    physical_key: PhysicalKey,
-    modifiers: Modifiers,
-    mac: bool,
-) -> Option<ShortcutAction> {
-    let (key, modifiers) = page_chord(logical_key, physical_key, modifiers, mac)?;
-    configured_shortcut_action(shortcuts, &key, modifiers).or_else(|| {
-        (key == Key::Character("o".into()))
-            .then(|| configured_shortcut_action(shortcuts, &Key::Named(NamedKey::Tab), modifiers))
-            .flatten()
-    })
-}
-
-/// The fixed action a key press in a browser page asks for: the chords Settings cannot rebind, read
-/// from the same table the native shell reads. A chord with Super in it reads Super, or the page's
-/// stand-in for it; one with no Super at all — F1, Alt+F4 — is read as the browser reports it.
-/// `None` for a chord the keys answer where they are resolved (the window walk, the workspace
-/// steps) and for the ones no [`FixedAction`] carries.
-pub fn page_fixed_action(
-    logical_key: &Key,
-    physical_key: PhysicalKey,
-    modifiers: Modifiers,
-    mac: bool,
-) -> Option<FixedAction> {
-    match page_chord(logical_key, physical_key, modifiers, mac) {
-        Some((key, modifiers)) => fixed_shortcut_action(&key, modifiers),
-        None => fixed_shortcut_action(logical_key, modifiers),
-    }
-}
-
-/// The fixed action a key press asks for in a page installed as an app window, beyond
-/// [`page_fixed_action`]: the browser hands such a window the keys it keeps for itself in a tab,
-/// and Ctrl+W, Ctrl+T and Ctrl+N close, duplicate and open windows there as in any app. A Mac's Cmd
-/// is Super, which the table answers already.
-pub fn app_window_fixed_action(
-    physical_key: PhysicalKey,
-    modifiers: Modifiers,
-    mac: bool,
-) -> Option<FixedAction> {
-    if mac || modifiers.state() != ModifiersState::CONTROL {
-        return None;
-    }
-    match physical_key {
-        PhysicalKey::Code(ui::winit::keyboard::KeyCode::KeyW) => Some(FixedAction::CloseTab),
-        PhysicalKey::Code(ui::winit::keyboard::KeyCode::KeyT) => Some(FixedAction::DuplicateTab),
-        PhysicalKey::Code(ui::winit::keyboard::KeyCode::KeyN) => Some(FixedAction::NewWindow),
-        _ => None,
-    }
-}
-
-/// The key and modifiers [`page_shortcut_action`] looks up, or `None` when neither Super nor the
-/// stand-in is held.
-pub fn page_chord(
-    logical_key: &Key,
-    physical_key: PhysicalKey,
-    modifiers: Modifiers,
-    mac: bool,
-) -> Option<(Key, Modifiers)> {
-    let mut state = modifiers.state();
-    if state.super_key() {
-        return Some((logical_key.clone(), modifiers));
-    }
-    let stand_in = if mac {
-        ModifiersState::CONTROL | ModifiersState::ALT
-    } else {
-        ModifiersState::ALT | ModifiersState::SHIFT
-    };
-    if !state.contains(stand_in) {
-        return None;
-    }
-    state.remove(stand_in);
-    state.insert(ModifiersState::SUPER);
-    let place = match physical_key {
-        PhysicalKey::Code(code) => {
-            let name = format!("{code:?}");
-            name.strip_prefix("Key")
-                .or_else(|| name.strip_prefix("Digit"))
-                .filter(|place| place.len() == 1)
-                .map(str::to_lowercase)
-        }
-        PhysicalKey::Unidentified(_) => None,
-    };
-    let key = place.map_or_else(|| logical_key.clone(), |place| Key::Character(place.into()));
-    Some((key, state.into()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui::winit::keyboard::{KeyCode, NativeKeyCode};
-
-    fn press(
-        logical: &Key,
-        code: Option<KeyCode>,
-        state: ModifiersState,
-        mac: bool,
-    ) -> Option<ShortcutAction> {
-        let physical = code.map_or(
-            PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
-            PhysicalKey::Code,
-        );
-        page_shortcut_action(
-            &ShortcutConfig::default(),
-            logical,
-            physical,
-            state.into(),
-            mac,
-        )
-    }
 
     fn native(logical: &Key, state: ModifiersState) -> Option<ShortcutAction> {
         configured_shortcut_action(&ShortcutConfig::default(), logical, state.into())
     }
 
     tilo_test_env::scenario! {
-        fn the_page_resolves_and_runs_chords_as_the_native_shell_does;
+        fn the_native_shell_resolves_chords_from_the_shortcut_table;
 
-        phase the_page_resolves_chords_as_the_native_shell_does;
-        // The page and the native shell read one table: Super+Up maximizes and Ctrl+Super+Up goes to
-        // the strip above in both, Super+3 shows the third strip, whether Super itself or the page's
-        // stand-in is held.
+        phase the_native_shell_resolves_configured_chords;
         {
             let sup = ModifiersState::SUPER;
-            let alt_shift = ModifiersState::ALT | ModifiersState::SHIFT;
-            let ctrl_opt = ModifiersState::CONTROL | ModifiersState::ALT;
-            let up = Key::Named(NamedKey::ArrowUp);
-            let cases = [
-                (up.clone(), Some(KeyCode::ArrowUp), ModifiersState::empty()),
-                (up, Some(KeyCode::ArrowUp), ModifiersState::CONTROL),
-                (
-                    Key::Named(NamedKey::ArrowDown),
-                    Some(KeyCode::ArrowDown),
-                    ModifiersState::empty(),
-                ),
-                (
-                    Key::Named(NamedKey::ArrowLeft),
-                    Some(KeyCode::ArrowLeft),
-                    ModifiersState::empty(),
-                ),
-                (
-                    Key::Named(NamedKey::PageDown),
-                    Some(KeyCode::PageDown),
-                    ModifiersState::empty(),
-                ),
-                (
-                    Key::Character("3".into()),
-                    Some(KeyCode::Digit3),
-                    ModifiersState::empty(),
-                ),
-                (
-                    Key::Character("3".into()),
-                    Some(KeyCode::Digit3),
-                    ModifiersState::CONTROL,
-                ),
-            ];
-            for (key, code, extra) in cases {
-                let want = native(&key, sup | extra);
-                assert!(want.is_some(), "{key:?} with {extra:?} is a native chord");
-                assert_eq!(press(&key, code, sup | extra, false), want, "Super {key:?}");
-                // The stand-in's Shift turns 3 into #, which its place still reads.
-                let shifted = match &key {
-                    Key::Character(_) => Key::Character("#".into()),
-                    other => other.clone(),
-                };
-                assert_eq!(
-                    press(&shifted, code, alt_shift | extra, false),
-                    want,
-                    "Alt+Shift {key:?} with {extra:?}"
-                );
-                if extra.is_empty() {
-                    assert_eq!(
-                        press(&key, code, ctrl_opt, true),
-                        want,
-                        "Ctrl+Option {key:?}"
-                    );
-                }
-            }
             assert_eq!(
                 native(&Key::Named(NamedKey::ArrowUp), sup),
                 Some(ShortcutAction::MaximizeWindow)
@@ -400,128 +228,6 @@ mod tests {
             assert_eq!(
                 shortcut_chord_from_event(&mark("/"), (sup | shift).into()),
                 KeyChord::parse("Super+/").ok()
-            );
-        }
-
-        phase o_opens_the_overview_and_plain_keys_are_no_chord;
-        // O stands in for Tab, so the overview opens where the browser keeps Super+Tab; without Super
-        // or the stand-in nothing is a chord.
-        {
-            assert_eq!(
-                press(
-                    &Key::Character("\u{f8}".into()),
-                    Some(KeyCode::KeyO),
-                    ModifiersState::CONTROL | ModifiersState::ALT,
-                    true,
-                ),
-                Some(ShortcutAction::WorkspaceOverview)
-            );
-            for state in [
-                ModifiersState::empty(),
-                ModifiersState::ALT,
-                ModifiersState::SHIFT,
-                ModifiersState::CONTROL | ModifiersState::ALT,
-            ] {
-                assert_eq!(
-                    press(
-                        &Key::Named(NamedKey::ArrowUp),
-                        Some(KeyCode::ArrowUp),
-                        state,
-                        false
-                    ),
-                    None,
-                    "{state:?}"
-                );
-            }
-        }
-
-        phase an_app_window_closes_opens_and_duplicates_windows_with_ctrl;
-        // Installed as an app, the page is handed Ctrl+W, Ctrl+T and Ctrl+N; in a tab the browser
-        // keeps them, and a Mac's Cmd is Super already.
-        {
-            let app = |code: KeyCode, state: ModifiersState, mac: bool| {
-                app_window_fixed_action(PhysicalKey::Code(code), state.into(), mac)
-            };
-            assert_eq!(
-                app(KeyCode::KeyW, ModifiersState::CONTROL, false),
-                Some(FixedAction::CloseTab)
-            );
-            assert_eq!(
-                app(KeyCode::KeyT, ModifiersState::CONTROL, false),
-                Some(FixedAction::DuplicateTab)
-            );
-            assert_eq!(
-                app(KeyCode::KeyN, ModifiersState::CONTROL, false),
-                Some(FixedAction::NewWindow)
-            );
-            assert_eq!(
-                app(KeyCode::KeyW, ModifiersState::CONTROL | ModifiersState::SHIFT, false),
-                None,
-                "Ctrl+Shift+W is another chord"
-            );
-            assert_eq!(app(KeyCode::KeyW, ModifiersState::CONTROL, true), None);
-            assert_eq!(app(KeyCode::KeyA, ModifiersState::CONTROL, false), None);
-        }
-
-        phase the_page_runs_the_fixed_chords_as_the_native_shell_does;
-        // The fixed chords Settings cannot rebind resolve on the page from the same table: Super
-        // itself or the page's stand-in for it, and a chord with no Super at all — F1 — as the browser
-        // reports it. A plain key is none of them.
-        {
-            let fixed = |logical: &Key, code: KeyCode, state: ModifiersState| {
-                page_fixed_action(logical, PhysicalKey::Code(code), state.into(), false)
-            };
-            let stand_in = ModifiersState::ALT | ModifiersState::SHIFT;
-            let chord = [
-                ("W", KeyCode::KeyW, FixedAction::CloseTab),
-                ("N", KeyCode::KeyN, FixedAction::NewWindow),
-                ("T", KeyCode::KeyT, FixedAction::DuplicateTab),
-                ("H", KeyCode::KeyH, FixedAction::WorkspaceHistory),
-            ];
-            for (letter, code, want) in chord {
-                // The stand-in's Shift types a capital; its place reads the letter.
-                assert_eq!(
-                    fixed(&Key::Character(letter.into()), code, stand_in),
-                    Some(want),
-                    "Alt+Shift+{letter}"
-                );
-                // Super itself.
-                assert_eq!(
-                    fixed(&Key::Character(letter.into()), code, ModifiersState::SUPER),
-                    Some(want),
-                    "Super+{letter}"
-                );
-                assert_eq!(
-                    fixed(
-                        &Key::Character(letter.to_lowercase().into()),
-                        code,
-                        ModifiersState::empty()
-                    ),
-                    None,
-                    "a bare {letter}"
-                );
-            }
-            // S alone with the stand-in is the strip switcher; with Super passed through, the chord
-            // that also holds Shift is the capture.
-            assert_eq!(
-                fixed(&Key::Character("S".into()), KeyCode::KeyS, stand_in),
-                Some(FixedAction::StripSwitcher)
-            );
-            assert_eq!(
-                fixed(
-                    &Key::Character("S".into()),
-                    KeyCode::KeyS,
-                    ModifiersState::SUPER | ModifiersState::SHIFT
-                ),
-                Some(FixedAction::CaptureScreenshot)
-            );
-            assert_eq!(
-                fixed(
-                    &Key::Named(NamedKey::F1),
-                    KeyCode::F1,
-                    ModifiersState::empty()
-                ),
-                Some(FixedAction::ShortcutGuide)
             );
         }
     }

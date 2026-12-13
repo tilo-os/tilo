@@ -129,20 +129,7 @@ fn place(node: &Node) -> (f64, f64, f64, f64) {
 
 /// A press at `(x, y)` on the session's screen, wherever that lands.
 fn press(session: &mut Session, (x, y): (f64, f64)) {
-    session
-        .compositor()
-        .input(InputEvent::PointerMotion { x, y })
-        .expect("the pointer");
-    for pressed in [true, false] {
-        session
-            .compositor()
-            .input(InputEvent::PointerButton {
-                button: 0x110,
-                pressed,
-            })
-            .expect("the button");
-        session.step(REFRESH).expect("a step");
-    }
+    crate::common::helpers::click_point(session, x, y, REFRESH);
 }
 
 /// The person's own avatar in the bar, as a screen reader finds it: its id and where it stands. The

@@ -237,6 +237,23 @@ struct Two {
     app: Option<App>,
 }
 
+fn notes_host(seed: u8) -> Box<Member> {
+    tilo_window_share::flatpak_share::read_encoders();
+    let salt = tilo_desktop_model::ids::device_salt_of_key(device(seed).as_bytes());
+    Box::new(member_minting_under(
+        seed,
+        shell(
+            TileContent::LocalApp {
+                app_id: APP.to_owned(),
+                label: "Notes".to_owned(),
+                note: String::new(),
+            },
+            tilo_desktop_model::ids::compose_id(salt, 1),
+        ),
+        salt,
+    ))
+}
+
 impl Two {
     /// The device of the first seed opens a window whose app says it draws a page, and shares it
     /// with the workspace; the device of the second lists the window as one that runs on the
@@ -252,20 +269,7 @@ impl Two {
     }
 
     fn made(seeds: [u8; 2], connected: bool) -> Self {
-        tilo_window_share::flatpak_share::read_encoders();
-        let salt = tilo_desktop_model::ids::device_salt_of_key(device(seeds[0]).as_bytes());
-        let mut host = Box::new(member_minting_under(
-            seeds[0],
-            shell(
-                TileContent::LocalApp {
-                    app_id: APP.to_owned(),
-                    label: "Notes".to_owned(),
-                    note: String::new(),
-                },
-                tilo_desktop_model::ids::compose_id(salt, 1),
-            ),
-            salt,
-        ));
+        let mut host = notes_host(seeds[0]);
         let mut window = Some(mapped(&mut host.session, APP));
         // The window's app runs a page engine, and said so when its window opened.
         let (tab, app) = if connected {
@@ -1184,20 +1188,7 @@ struct TwoWindows {
 
 impl TwoWindows {
     fn opened(seeds: [u8; 3]) -> Self {
-        tilo_window_share::flatpak_share::read_encoders();
-        let salt = tilo_desktop_model::ids::device_salt_of_key(device(seeds[0]).as_bytes());
-        let mut host = Box::new(member_minting_under(
-            seeds[0],
-            shell(
-                TileContent::LocalApp {
-                    app_id: APP.to_owned(),
-                    label: "Notes".to_owned(),
-                    note: String::new(),
-                },
-                tilo_desktop_model::ids::compose_id(salt, 1),
-            ),
-            salt,
-        ));
+        let mut host = notes_host(seeds[0]);
         let mut clients = vec![mapped(&mut host.session, APP)];
         let mut second = TestClient::connect(host.session.compositor());
         until_window(&mut host.session, &mut second, |_, seen| {

@@ -22,14 +22,7 @@ const PROMPTLY: Duration = Duration::from_secs(5);
 /// Make a task titled `title` in the workspace's Tasks on `device`, as a person does: in Tasks'
 /// window, through the `new_task` it publishes.
 fn make_issue(device: &Device, title: &str) {
-    device.open(APP);
-    device.wait_for_window(APP);
-    let made = device.app_act(APP, "new_task", &json!({ "title": title }));
-    assert!(
-        made.get("err").is_none(),
-        "{} made no task: {made}",
-        device.label
-    );
+    crate::common::helpers::device_make_issue(device, APP, title);
 }
 
 /// Wait until `device` reads every task of `wanted` in Tasks, and answer how long it took.

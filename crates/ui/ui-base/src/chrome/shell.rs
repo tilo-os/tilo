@@ -376,24 +376,6 @@ pub fn selection_floor(theme: &Theme, ground: Color) -> Color {
     selection_floor_ramp(theme, SelectionState::default(), ground)
 }
 
-/// An alignment guide: the line a dragged object lines up with while it is near enough to snap (a
-/// display on the layout canvas, a shape on a slide), from `from` to `to`.
-pub fn paint_alignment_guide(
-    scene: &mut Scene,
-    transform: Affine,
-    from: Point,
-    to: Point,
-    theme: &Theme,
-) {
-    scene.stroke(
-        &vello::kurbo::Stroke::new(f64::from(theme.tokens.metrics.chrome_rule_px)),
-        transform,
-        theme.tokens.colors.intent.accent_ink,
-        None,
-        &vello::kurbo::Line::new(from, to),
-    );
-}
-
 /// OKLCH lightness distance between two colours.
 pub fn lightness_step(a: Color, b: Color) -> f32 {
     use crate::color::Oklch;

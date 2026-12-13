@@ -30,12 +30,7 @@ use crate::common::{HEIGHT, PERSON, WIDTH, notebook as notes, until};
 const SHELL_WINDOW: &str = "Desktop shell";
 
 fn options() -> Options {
-    Options {
-        presentation: ui::headless::fixture_runner_inputs,
-        person: PERSON.to_owned(),
-        collab: false,
-        ..Options::default()
-    }
+    crate::common::helpers::shell_fixture_options(PERSON)
 }
 
 /// A session on the displays `places` name, each [`WIDTH`] by [`HEIGHT`] .

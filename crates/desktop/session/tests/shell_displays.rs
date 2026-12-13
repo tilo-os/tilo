@@ -30,12 +30,7 @@ const HEIGHT: i32 = 700;
 const PERSON: &str = "Pat";
 
 fn options() -> Options {
-    Options {
-        presentation: ui::headless::fixture_runner_inputs,
-        person: PERSON.to_owned(),
-        collab: false,
-        ..Options::default()
-    }
+    crate::common::helpers::shell_fixture_options(PERSON)
 }
 
 /// A session on `outputs` , each `WIDTH` x `HEIGHT` at its place.
@@ -67,18 +62,7 @@ const REST: u32 = 10;
 /// then draws it hundreds of times more.
 #[track_caller]
 fn until_at_rest(session: &mut Session) {
-    crate::common::wait_for(session, "the shell to come to rest", |session| {
-        let before = session.shell_work()?;
-        for _ in 0..REST {
-            session.settle_services();
-            session.step(Duration::from_millis(1)).unwrap();
-        }
-        let after = session.shell_work()?;
-        (after.drawn > 0
-            && (after.turns, after.drawn) == (before.turns, before.drawn)
-            && !session.compositor().owes_frame())
-        .then_some(())
-    });
+    crate::common::helpers::until_at_rest(session, REST);
 }
 
 /// Where the part on `output` stands, `(x, y, w, h)` , and whether it stepped aside: `None` while

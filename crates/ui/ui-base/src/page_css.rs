@@ -181,21 +181,44 @@ pub fn theme_css(theme: &Theme) -> String {
     let tokens = &theme.tokens;
     let inset = f64::from(tokens.spacing.s2);
     let line = f64::from(theme.text(TextRole::Body).line_height_px());
+    let ground = crate::chrome::panel_ground(theme);
+    let success = colors.ink_on_any(
+        &[ground],
+        colors.semantic.success,
+        crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
+    );
+    let warning = colors.ink_on_any(
+        &[ground],
+        colors.semantic.warning,
+        crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
+    );
+    let info = colors.ink_on_any(
+        &[ground],
+        colors.semantic.info,
+        crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
+    );
     let danger = colors.ink_on_any(
-        &[crate::chrome::panel_ground(theme)],
+        &[ground],
         colors.semantic.danger,
         crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
     );
     let (secondary_rest, face_edge, _) = secondary_face_colors(theme, false, false);
     let (secondary_hover, _, _) = secondary_face_colors(theme, true, false);
     let (held, _, _) = secondary_face_colors(theme, false, true);
-    let danger_wash = {
+    let wash = |tone: Color| {
         let l = crate::color::Oklch::from_color(secondary_rest).l;
-        let d = crate::color::Oklch::from_color(colors.semantic.danger);
-        crate::color::oklch(l, 0.035, d.h)
+        let t = crate::color::Oklch::from_color(tone);
+        crate::color::oklch(l, 0.035, t.h)
     };
+    let success_wash = wash(colors.semantic.success);
+    let warning_wash = wash(colors.semantic.warning);
+    let info_wash = wash(colors.semantic.info);
+    let danger_wash = wash(colors.semantic.danger);
     let field_edge = crate::surface::edge_on(colors.surfaces.raised);
-    let ground = crate::chrome::panel_ground(theme);
+    let mut presence_props = String::new();
+    for (i, color) in colors.presence.colors.iter().enumerate() {
+        let _ = write!(presence_props, "--tilo-presence-{i}:{};", rgba(*color));
+    }
     let lift = crate::surface::floating_lift(theme)
         .iter()
         .rev()
@@ -222,8 +245,23 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(colors.surfaces.material),
         colors.surfaces.material_blur_px,
     );
+    let semantic_props = format!(
+        "--tilo-success:{};--tilo-success-wash:{};--tilo-warning:{};--tilo-warning-wash:{};--tilo-info:{};--tilo-info-wash:{};--tilo-danger:{};--tilo-danger-wash:{};--tilo-on-state:{};--tilo-value-fill:{};--tilo-value-track:{};--tilo-field-bg:{};--tilo-font-mono:ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;--tilo-font-serif:Georgia,\"Iowan Old Style\",\"Palatino Linotype\",serif;",
+        rgba(success),
+        rgba(success_wash),
+        rgba(warning),
+        rgba(warning_wash),
+        rgba(info),
+        rgba(info_wash),
+        rgba(danger),
+        rgba(danger_wash),
+        rgba(colors.intent.on_state),
+        rgba(colors.intent.value_fill),
+        rgba(colors.intent.value_track),
+        rgba(colors.surfaces.raised),
+    );
     let menu_props = format!(
-        "{floating}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};--tilo-danger:{};--tilo-danger-wash:{};",
+        "{floating}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
         face_edge.map_or_else(|| "transparent".to_owned(), rgba),
         rgba(field_edge),
         rgba(held),
@@ -234,8 +272,6 @@ pub fn theme_css(theme: &Theme) -> String {
         tokens.metrics.icon_sm,
         tokens.spacing.s2,
         rgba(crate::chrome::panel_border(theme)),
-        rgba(danger),
-        rgba(danger_wash),
     );
     format!(
         ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-selected-hover:{};--tilo-selection-tint:{};--tilo-base:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-inspector:{};--tilo-content-edge:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-accent-hover:{};--tilo-accent-pressed:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;--tilo-item-radius:{}px;{type_roles}}}",

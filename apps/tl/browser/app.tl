@@ -3564,7 +3564,7 @@ view page_view(p: Page) {
     if p.fullscreen {
         page_presented(p, failed)
     } else {
-        ui.NavShell(content_kind: .document, title: if p.title == "" { p.url } else { p.title }) {
+        ui.NavShell(content_kind: .canvas, title: if p.title == "" { p.url } else { p.title }) {
             // The window's search is the page's find: the words are found in the page as they are
             // typed, and cleared, the marks go with them.
             on search(typed: Text): find_in_page(p, typed)

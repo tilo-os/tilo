@@ -1272,13 +1272,6 @@ impl ActionSpec {
         self
     }
 
-    /// Where another provider than the resource's publisher runs this
-    /// action ([`Self::run_by`]).
-    #[must_use]
-    pub fn run_by_provider(&self) -> Option<&RunBy> {
-        self.provider.as_deref()
-    }
-
     /// The provider that runs this action, when it is another than the
     /// resource's publisher ([`Self::run_by`]).
     #[must_use]

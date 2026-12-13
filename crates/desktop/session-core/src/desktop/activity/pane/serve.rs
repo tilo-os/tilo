@@ -284,10 +284,6 @@ impl WorkspaceActivityPane {
             brief.entry_ids.hash(&mut hasher);
             brief.title.hash(&mut hasher);
         }
-        self.narrative
-            .as_ref()
-            .map(|narrative| &narrative.text)
-            .hash(&mut hasher);
         self.replay_frames.len().hash(&mut hasher);
         self.replay_frames
             .last()
@@ -616,10 +612,7 @@ impl WorkspaceActivityPane {
                     entries: brief.entry_ids.iter().map(hex).collect(),
                 })
                 .collect(),
-            narrative: self
-                .narrative
-                .as_ref()
-                .map(|narrative| narrative.text.clone()),
+            narrative: None,
             resume: local_resume_snapshot(self.timeline.entries(), &self.local_user()).map(
                 |resume| wire::Resume {
                     target: target(&resume.target),

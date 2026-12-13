@@ -70,15 +70,7 @@ use crate::common::helpers::key_edge as key;
 
 use crate::common::helpers::tap;
 
-/// Press `keys` together, then let go of them in reverse.
-fn chord(session: &mut Session, keys: &[u32]) {
-    for keycode in keys {
-        key(session, *keycode, true);
-    }
-    for keycode in keys.iter().rev() {
-        key(session, *keycode, false);
-    }
-}
+use crate::common::helpers::chord;
 
 use crate::common::helpers::until_ok as until;
 

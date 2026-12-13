@@ -177,62 +177,6 @@ impl CallPictures {
         self.decoded.lock_recover().pending
     }
 
-    /// Code a short run of a moving test picture (colour bars with a block sweeping across, shaded by
-    /// `variant`) exactly as a call codes a camera or screen, and decode it for `person`'s `source`:
-    /// screenshots and tests show pictures that went through the real encoder and decoder.
-    pub fn feed_test_pattern(
-        &mut self,
-        person: &str,
-        source: PictureSource,
-        (width, height): (u16, u16),
-        variant: u8,
-    ) -> bool {
-        use tilo_actions::remote::native_media::{PictureCodec, PictureLayer, PictureUnit};
-        const FRAMES: u8 = 8;
-        let mut config = media::EncoderConfig::new(
-            media::StreamCodec::H264,
-            u32::from(width),
-            u32::from(height),
-            30,
-        );
-        config.bitrate_bps = 1_500_000;
-        let Ok(mut encoder) = media::RealtimeEncoder::new(&config) else {
-            return false;
-        };
-        let stream = format!("test/{person}/{variant}");
-        let mut pictures = Vec::new();
-        for frame in 0..FRAMES {
-            let rgba = test_pattern(width, height, variant, frame);
-            let pts = std::time::Duration::from_millis(u64::from(frame).saturating_mul(33));
-            let Ok(units) = encoder.encode(media::InputFrame::Packed(&rgba), pts) else {
-                return false;
-            };
-            for unit in units {
-                let object = PictureUnit {
-                    keyframe: unit.keyframe,
-                    codec: PictureCodec::H264,
-                    width,
-                    height,
-                    payload: &unit.data,
-                }
-                .to_object(
-                    PictureLayer::Mid,
-                    u64::from(frame),
-                    u64::try_from(pts.as_micros()).unwrap_or(u64::MAX),
-                );
-                pictures.push(Picture {
-                    person: person.to_owned(),
-                    stream: stream.clone(),
-                    source,
-                    object,
-                });
-            }
-        }
-        let fed = !pictures.is_empty();
-        self.receive(pictures);
-        fed
-    }
-
     /// Put a picture decoded elsewhere in place (a browser's page decodes its).
     pub fn insert(&mut self, person: &str, source: PictureSource, image: ImageData) {
         let mut decoded = self.decoded.lock_recover();
@@ -368,76 +312,12 @@ fn image_of(decoded: media::DecodedPicture) -> Option<ImageData> {
     })
 }
 
-/// One frame of the moving test picture: colour bars, shaded by `variant`, with a light block sweeping
-/// across by `frame`.
-fn test_pattern(width: u16, height: u16, variant: u8, frame: u8) -> Vec<u8> {
-    const BARS: [[u8; 3]; 7] = [
-        [192, 192, 192],
-        [192, 192, 0],
-        [0, 192, 192],
-        [0, 192, 0],
-        [192, 0, 192],
-        [192, 0, 0],
-        [0, 0, 192],
-    ];
-    let (width, height) = (usize::from(width), usize::from(height));
-    let bar_width = width.checked_div(BARS.len()).unwrap_or(0).max(1);
-    let block = (height / 4).max(1);
-    let block_x = usize::from(frame)
-        .saturating_mul(width / 16)
-        .checked_rem(width)
-        .unwrap_or(0);
-    let shade = u16::from(variant % 4).saturating_mul(24);
-    let mut rgba = Vec::with_capacity(width.saturating_mul(height).saturating_mul(4));
-    for y in 0..height {
-        for x in 0..width {
-            let bar = BARS
-                .get(
-                    x.checked_div(bar_width)
-                        .unwrap_or(0)
-                        .min(BARS.len().saturating_sub(1)),
-                )
-                .copied()
-                .unwrap_or([0, 0, 0]);
-            let in_block = y >= height / 2
-                && y < (height / 2).saturating_add(block)
-                && x >= block_x
-                && x < block_x.saturating_add(block);
-            let [r, g, b] = if in_block {
-                [240, 240, 240]
-            } else {
-                bar.map(|channel| {
-                    u8::try_from(u16::from(channel).saturating_sub(shade)).unwrap_or(0)
-                })
-            };
-            rgba.extend_from_slice(&[r, g, b, 255]);
-        }
-    }
-    rgba
-}
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
     tilo_test_env::scenario! {
         fn call_pictures_show_test_bars_hold_back_and_retain;
-
-        phase the_test_picture_is_colour_bars_with_a_moving_block;
-        {
-            let first = test_pattern(70, 40, 0, 0);
-            let later = test_pattern(70, 40, 0, 4);
-            assert_eq!(first.len(), 70 * 40 * 4);
-            assert_eq!(&first[..4], &[192, 192, 192, 255]);
-            let last = 69 * 4;
-            assert_eq!(&first[last..last + 4], &[0, 0, 192, 255]);
-            assert_ne!(first, later, "the block moves");
-            assert_ne!(
-                test_pattern(70, 40, 1, 0),
-                first,
-                "each variant has its own shade"
-            );
-        }
 
         phase a_dropped_picture_holds_its_stream_back_until_a_keyframe;
         {

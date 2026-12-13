@@ -331,21 +331,7 @@ fn wait_for_the_title_to_change(
 
 /// How many pixels of `rect` differ between the two pictures.
 fn changed_in(a: &image::RgbaImage, b: &image::RgbaImage, rect: [f64; 4]) -> usize {
-    let x0 = rect[0].max(0.0) as u32;
-    let y0 = rect[1].max(0.0) as u32;
-    let x1 = ((rect[0] + rect[2]).max(0.0) as u32).min(a.width());
-    let y1 = ((rect[1] + rect[3]).max(0.0) as u32).min(a.height());
-    let mut changed = 0;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let p = a.get_pixel(x, y).0;
-            let q = b.get_pixel(x, y).0;
-            if p.iter().zip(q.iter()).any(|(p, q)| p.abs_diff(*q) > DRAWN) {
-                changed += 1;
-            }
-        }
-    }
-    changed
+    crate::common::helpers::changed_in(a, b, rect, DRAWN)
 }
 
 #[test]

@@ -107,14 +107,7 @@ fn the_session_publishes_whether_its_clock_is_synchronised() {
     );
 }
 
-fn centre(session: &Session) -> tilo_session::hosted::NotificationCentre {
-    serde_json::from_value(
-        session
-            .read("session:notifications")
-            .expect("the session publishes its notifications"),
-    )
-    .expect("the notifications read as the centre")
-}
+use crate::common::helpers::notification_centre as centre;
 
 /// What the bar names of the person's layout: who they are, the workspace and the row in
 /// front, every workspace and who else is here.
@@ -994,38 +987,7 @@ impl Drop for SessionBus {
 
 /// A window of `app` on the shell, its tab's id: a tab of the strip in front.
 fn open_window(session: &mut Session, app: &str) -> u64 {
-    let handle = session.handle().clone();
-    let mut tree = handle.read(Clone::clone);
-    let tab = handle.mint_id();
-    let workspace = tree
-        .workspaces
-        .iter_mut()
-        .find(|workspace| workspace.id() == tree.active)
-        .expect("a workspace is in front");
-    let strip = workspace.strips.first_mut().expect("a strip is in front");
-    let group = handle.mint_id();
-    strip.window_groups.push(tilo_desktop_model::WindowGroup {
-        id: group,
-        tabs: vec![tilo_desktop_model::Tab {
-            id: tab,
-            title: app.to_owned(),
-            tile: tilo_desktop_model::TileContent::LocalApp {
-                app_id: app.to_owned(),
-                label: app.to_owned(),
-                note: String::new(),
-            },
-            app_title: None,
-            view: String::new(),
-            pinned: false,
-        }],
-        active_tab: tab,
-        width: tilo_desktop_model::WindowWidth::Normal,
-        maximized: false,
-        focus_history: Vec::new(),
-    });
-    handle.replace_tree(tree);
-    session.step(Duration::from_millis(1)).unwrap();
-    tab
+    crate::common::helpers::open_local_app(session, app, app)
 }
 
 /// The shell's surface up now, as the shell's reading names it.

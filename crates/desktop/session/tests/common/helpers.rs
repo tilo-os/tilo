@@ -211,8 +211,16 @@ pub fn place_resource(session: &mut Session, resource: &str) -> (u64, u64) {
     (id, crate::common::number(&made.strip))
 }
 
-/// Place `resource` at an explicit minted id in the active workspace's first row, returning its id.
-pub fn place_note(session: &mut Session, resource: &str) -> u64 {
+/// Place `resource` at an explicit minted id and rectangle in the active workspace's first row,
+/// returning its place id.
+pub fn place_at(
+    session: &mut Session,
+    resource: &str,
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+) -> u64 {
     let id = session.handle().mint_id();
     let (workspace, row, strip) = {
         let tree = session.handle().read(Clone::clone);
@@ -229,10 +237,10 @@ pub fn place_note(session: &mut Session, resource: &str) -> u64 {
         "strip": strip,
         "place": id,
         "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 480,
-        "height": 360,
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
     })
     .as_object()
     .unwrap()
@@ -241,6 +249,11 @@ pub fn place_note(session: &mut Session, resource: &str) -> u64 {
         .invoke("shell:layout", "place", &arguments)
         .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
     id
+}
+
+/// Place `resource` at an explicit minted id in the active workspace's first row, returning its id.
+pub fn place_note(session: &mut Session, resource: &str) -> u64 {
+    place_at(session, resource, 80, 60, 480, 360)
 }
 
 /// Count differing RGBA pixels between `before` and `after` in rows `from..to`.
@@ -518,4 +531,346 @@ pub fn device_snapshot(device: &Device, path: &std::path::Path) {
         path.display(),
         device.diagnostic()
     );
+}
+
+/// Move the pointer to `(x, y)` and click the primary button, stepping `step` after each edge.
+pub fn click_point(session: &mut Session, x: f64, y: f64, step: Duration) {
+    session
+        .compositor()
+        .input(InputEvent::PointerMotion { x, y })
+        .expect("the pointer");
+    for pressed in [true, false] {
+        session
+            .compositor()
+            .input(InputEvent::PointerButton {
+                button: 0x110,
+                pressed,
+            })
+            .expect("the button");
+        session.step(step).expect("a step");
+    }
+}
+
+/// Click the centre of `(x, y, width, height)`, stepping `step` after each button edge.
+pub fn click_rect(
+    session: &mut Session,
+    (x, y, width, height): (f64, f64, f64, f64),
+    step: Duration,
+) {
+    click_point(session, x + width / 2.0, y + height / 2.0, step);
+}
+
+/// Press `keys` together, then release them in reverse order.
+pub fn chord(session: &mut Session, keys: &[u32]) {
+    for keycode in keys {
+        key_edge(session, *keycode, true);
+    }
+    for keycode in keys.iter().rev() {
+        key_edge(session, *keycode, false);
+    }
+}
+
+/// Open a `LocalApp` window group for `app` titled `title` in the active workspace's first strip.
+pub fn open_local_app(session: &mut Session, app: &str, title: &str) -> u64 {
+    let handle = session.handle().clone();
+    let mut tree = handle.read(Clone::clone);
+    let tab = handle.mint_id();
+    let group = handle.mint_id();
+    let active = tree.active;
+    let workspace = tree
+        .workspaces
+        .iter_mut()
+        .find(|workspace| workspace.id() == active)
+        .expect("a workspace is in front");
+    let strip = workspace.strips.first_mut().expect("a strip is in front");
+    strip
+        .window_groups
+        .push(local_app_group(group, tab, app, title));
+    handle.replace_tree(tree);
+    session.step(Duration::from_millis(1)).unwrap();
+    tab
+}
+
+/// Build a single-tab [`tilo_desktop_model::WindowGroup`] for `LocalApp` `app` titled `title`.
+pub fn local_app_group(
+    group: u64,
+    tab: u64,
+    app: &str,
+    title: &str,
+) -> tilo_desktop_model::WindowGroup {
+    tilo_desktop_model::WindowGroup {
+        id: group,
+        tabs: vec![tilo_desktop_model::Tab {
+            id: tab,
+            title: title.to_owned(),
+            tile: tilo_desktop_model::TileContent::LocalApp {
+                app_id: app.to_owned(),
+                label: app.to_owned(),
+                note: String::new(),
+            },
+            app_title: None,
+            view: String::new(),
+            pinned: false,
+        }],
+        active_tab: tab,
+        width: tilo_desktop_model::WindowWidth::Normal,
+        maximized: false,
+        focus_history: Vec::new(),
+    }
+}
+
+/// Save a compositor screenshot of `HEADLESS-1` to `dir/{name}.png` (and `.labels` when requested).
+pub fn save_shot(session: &mut Session, dir: &std::path::Path, name: &str, with_labels: bool) {
+    let shot = shot_of(session, "HEADLESS-1");
+    image::save_buffer(
+        dir.join(format!("{name}.png")),
+        &shot.rgba,
+        shot.width,
+        shot.height,
+        image::ColorType::Rgba8,
+    )
+    .expect("write the frame");
+    if with_labels {
+        std::fs::write(
+            dir.join(format!("{name}.labels")),
+            session.accessible_labels().join("\n"),
+        )
+        .expect("write the labels");
+    }
+}
+
+/// Tab `place` into `strip` via `shell:place:{place} move` and wait until it lands there.
+pub fn tab_into(session: &mut Session, place: u64, strip: u64) {
+    let row = crate::common::strip(session, strip)
+        .expect("the strip reads")
+        .row;
+    invoke(
+        session,
+        &format!("shell:place:{place}"),
+        "move",
+        json!({
+            "row": format!("shell:row:{row}"),
+            "strip": format!("shell:strip:{strip}"),
+            "before": Value::Null,
+        }),
+    );
+    until_ref(session, "the place is a tab of the strip", |session| {
+        crate::common::strip_of(session, place).map(|s| crate::common::number(&s.key))
+            == Some(strip)
+    });
+}
+
+/// The name the shell shows the place under `title` by, as resolved in the layout reading.
+#[track_caller]
+pub fn shown_as(session: &Session, title: &str) -> String {
+    crate::common::layout(session)
+        .places
+        .into_iter()
+        .find(|place| place.title == title)
+        .map_or_else(
+            || panic!("the shell holds a place for {title}"),
+            |place| place.name,
+        )
+}
+
+/// Count pixels in `rect` whose channel difference between `a` and `b` exceeds `threshold`.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped non-negative pixel coordinates inside the screenshot bounds"
+)]
+pub fn changed_in(
+    a: &image::RgbaImage,
+    b: &image::RgbaImage,
+    rect: [f64; 4],
+    threshold: u8,
+) -> usize {
+    let x0 = rect[0].max(0.0) as u32;
+    let y0 = rect[1].max(0.0) as u32;
+    let x1 = ((rect[0] + rect[2]).max(0.0) as u32).min(a.width());
+    let y1 = ((rect[1] + rect[3]).max(0.0) as u32).min(a.height());
+    let mut changed = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = a.get_pixel(x, y).0;
+            let q = b.get_pixel(x, y).0;
+            if p.iter()
+                .zip(q.iter())
+                .any(|(p, q)| p.abs_diff(*q) > threshold)
+            {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+/// Collect all published display resources in `session`.
+pub fn displays(session: &Session) -> Vec<tilo_actions::ResourceSpec> {
+    fn find(resources: &[tilo_actions::ResourceSpec], out: &mut Vec<tilo_actions::ResourceSpec>) {
+        for resource in resources {
+            if resource.kind == tilo_session_core::desktop::verbs::DISPLAY_KIND {
+                out.push(resource.clone());
+            }
+            find(&resource.children, out);
+        }
+    }
+    let mut out = Vec::new();
+    find(&session.resources(), &mut out);
+    out
+}
+
+/// Standard fixture-runner [`tilo_session::Options`] for `person` without collaboration.
+pub fn shell_fixture_options(person: &str) -> tilo_session::Options {
+    tilo_session::Options {
+        presentation: ui::headless::fixture_runner_inputs,
+        person: person.to_owned(),
+        collab: false,
+        ..tilo_session::Options::default()
+    }
+}
+
+/// Wait until the shell has drawn at least once and performs no further work across `rest` steps.
+pub fn until_at_rest(session: &mut Session, rest: usize) {
+    crate::common::wait_for(session, "the shell to come to rest", |session| {
+        let before = session.shell_work()?;
+        for _ in 0..rest {
+            session.settle_services();
+            session.step(Duration::from_millis(1)).unwrap();
+        }
+        let after = session.shell_work()?;
+        (after.drawn > 0
+            && (after.turns, after.drawn) == (before.turns, before.drawn)
+            && !session.compositor().owes_frame())
+        .then_some(())
+    });
+}
+
+/// Wait up to `deadline` for a control target on `device` matching `prefix`.
+#[track_caller]
+pub fn device_wait_prefix(device: &Device, prefix: &str, deadline: Duration) -> Value {
+    let end = Instant::now() + deadline;
+    loop {
+        let answer = device.ask(&json!({"op": "list_targets", "prefixes": [prefix]}));
+        if let Some(target) = answer["targets"].as_array().and_then(|rows| rows.first()) {
+            return target.clone();
+        }
+        assert!(
+            Instant::now() < end,
+            "{} draws {prefix:?}:\n{}",
+            device.label,
+            device.diagnostic()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The resource currently shown by `app` on `device`, if any.
+pub fn device_shown_resource(device: &Device, app: &str) -> Option<String> {
+    let windows = device.ask(&json!({"op": "windows"}));
+    windows["answer"]["windows"]
+        .as_array()?
+        .iter()
+        .find(|row| row["app_id"] == app && row["resource"].is_string())
+        .and_then(|row| row["resource"].as_str())
+        .map(str::to_owned)
+}
+
+/// Open `resource` via `shell:layout open` on `device`, waiting until it succeeds.
+#[track_caller]
+pub fn device_open_here(device: &Device, resource: &str) {
+    let open = device
+        .offered("shell:layout", "open")
+        .unwrap_or_else(|| panic!("{} publishes the layout's open", device.label));
+    tilo_test_env::wait_for(format!("{} to open {resource}", device.label), || {
+        let opened = device.act(&open, &json!({ "resource": resource }));
+        opened.get("err").is_none().then_some(())
+    });
+}
+
+/// The tab id showing `resource` in `app` on `device`, if any.
+pub fn device_tab_showing(device: &Device, app: &str, resource: &str) -> Option<String> {
+    let windows = device.ask(&json!({"op": "windows"}));
+    windows["answer"]["windows"]
+        .as_array()?
+        .iter()
+        .find(|row| row["app_id"] == app && row["resource"] == resource)
+        .map(|row| row["tab"].to_string())
+}
+
+/// Check that `xwayland-satellite` and `Xwayland` are present on `PATH`.
+pub fn x_servers() -> Result<(), String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for program in ["xwayland-satellite", "Xwayland"] {
+        if !std::env::split_paths(&path).any(|dir| dir.join(program).is_file()) {
+            return Err(format!("{program} is not on PATH"));
+        }
+    }
+    Ok(())
+}
+
+/// Read the session's published notification centre.
+pub fn notification_centre(session: &Session) -> tilo_session::hosted::NotificationCentre {
+    serde_json::from_value(
+        session
+            .read("session:notifications")
+            .expect("the session publishes its notifications"),
+    )
+    .expect("the notifications read as the centre")
+}
+
+/// Open `app` on `device` and create a task titled `title`.
+#[track_caller]
+pub fn device_make_issue(device: &Device, app: &str, title: &str) {
+    device.open(app);
+    device.wait_for_window(app);
+    let made = device.app_act(app, "new_task", &json!({ "title": title }));
+    assert!(
+        made.get("err").is_none(),
+        "{} made no task: {made}",
+        device.label
+    );
+}
+
+/// Lock the process-wide shortcut table mutex and reset it to defaults for a test.
+pub fn take_shortcut_turns(
+    lock: &'static std::sync::Mutex<()>,
+) -> std::sync::MutexGuard<'static, ()> {
+    let guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    settings_store::register_outside();
+    ui::shortcut_table::ShortcutConfig::default()
+        .save()
+        .expect("a fresh shortcut table");
+    guard
+}
+
+/// Build a minimal sandboxed GUI app package manifest TOML with optional `extra` sections.
+pub fn test_package_manifest(app: &str, name: &str, extra: &str) -> String {
+    format!(
+        "[package]\n\
+         id = \"{app}\"\n\
+         version = \"1.0.0\"\n\
+         kind = \"app\"\n\
+         name = \"{name}\"\n\
+         \n\
+         [publisher]\n\
+         identity = \"ed25519:{key}\"\n\
+         signature = \"\"\n\
+         \n\
+         [sandbox]\n\
+         namespaces = [\"user\"]\n\
+         seccomp = \"tilo-default\"\n\
+         landlock = \"strict\"\n\
+         \n\
+         [sandbox.net]\n\
+         mode = \"off\"\n\
+         \n\
+         [entrypoint]\n\
+         bin = \"bin/app\"\n\
+         type = \"gui\"\n\
+         {extra}",
+        key = "11".repeat(32),
+    )
 }

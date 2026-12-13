@@ -245,18 +245,7 @@ fn shots() -> PathBuf {
 fn capture(session: &mut Session, name: &str) {
     let dir = shots();
     std::fs::create_dir_all(&dir).expect("the shots directory");
-    let shot = session
-        .compositor()
-        .screenshot("HEADLESS-1")
-        .expect("a screenshot");
-    image::save_buffer(
-        dir.join(format!("{name}.png")),
-        &shot.rgba,
-        shot.width,
-        shot.height,
-        image::ColorType::Rgba8,
-    )
-    .expect("write the frame");
+    crate::common::helpers::save_shot(session, &dir, name, false);
 }
 
 /// A window on the foot's dock fills the room: the same gap under the bar as above the dock, and

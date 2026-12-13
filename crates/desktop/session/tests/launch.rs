@@ -603,32 +603,10 @@ fn installed_probe_package(home: &mut tilo_test_env::TestHome) {
     let manifest = payload.join("manifest.toml");
     fs::write(
         &manifest,
-        format!(
-            "[package]\n\
-             id = \"{PROBE}\"\n\
-             version = \"1.0.0\"\n\
-             kind = \"app\"\n\
-             name = \"Probe\"\n\
-             \n\
-             [publisher]\n\
-             identity = \"ed25519:{key}\"\n\
-             signature = \"\"\n\
-             \n\
-             [sandbox]\n\
-             namespaces = [\"user\"]\n\
-             seccomp = \"tilo-default\"\n\
-             landlock = \"strict\"\n\
-             \n\
-             [sandbox.net]\n\
-             mode = \"off\"\n\
-             \n\
-             [entrypoint]\n\
-             bin = \"bin/app\"\n\
-             type = \"gui\"\n\
-             \n\
-             [providers]\n\
-             schemes = [\"probe\"]\n",
-            key = "11".repeat(32),
+        crate::common::helpers::test_package_manifest(
+            PROBE,
+            "Probe",
+            "\n[providers]\nschemes = [\"probe\"]\n",
         ),
     )
     .unwrap();
@@ -2125,23 +2103,7 @@ fn shots_dir() -> PathBuf {
 fn capture_to(session: &mut Session, name: &str) {
     let dir = shots_dir();
     fs::create_dir_all(&dir).expect("create the shots directory");
-    let shot = session
-        .compositor()
-        .screenshot("HEADLESS-1")
-        .expect("screenshot");
-    image::save_buffer(
-        dir.join(format!("{name}.png")),
-        &shot.rgba,
-        shot.width,
-        shot.height,
-        image::ColorType::Rgba8,
-    )
-    .expect("write the frame");
-    fs::write(
-        dir.join(format!("{name}.labels")),
-        session.accessible_labels().join("\n"),
-    )
-    .expect("write the labels");
+    crate::common::helpers::save_shot(session, &dir, name, true);
 }
 
 /// The slots a window of an app in its own process declares over its

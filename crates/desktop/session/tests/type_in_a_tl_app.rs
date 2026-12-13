@@ -72,26 +72,7 @@ fn wait_still(device: &Device, name: &str) -> Value {
 #[track_caller]
 fn click(device: &Device, name: &str) -> Value {
     let target = wait_still(device, name);
-    let rect = target["rect"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{}'s control has a place: {target}", device.label));
-    let at = |index: usize| {
-        rect[index]
-            .as_f64()
-            .unwrap_or_else(|| panic!("a rect of numbers: {target}"))
-    };
-    let answer = device.ask(&json!({
-        "op": "click_at",
-        "x": at(0) + at(2) / 2.0,
-        "y": at(1) + at(3) / 2.0,
-    }));
-    assert!(
-        answer.get("err").is_none(),
-        "{} clicks {:?} where it stands: {answer}\n{}",
-        device.label,
-        target["name"],
-        device.diagnostic()
-    );
+    crate::common::helpers::device_click_target(device, &target);
     target
 }
 

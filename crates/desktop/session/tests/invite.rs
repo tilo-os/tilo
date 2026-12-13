@@ -119,24 +119,8 @@ fn bar_control(session: &Session) -> Option<(f64, f64, f64, f64)> {
 }
 
 /// A press at the centre of `rect` , through the compositor's own input.
-fn press(session: &mut Session, (x, y, width, height): (f64, f64, f64, f64)) {
-    session
-        .compositor()
-        .input(InputEvent::PointerMotion {
-            x: x + width / 2.0,
-            y: y + height / 2.0,
-        })
-        .expect("the pointer");
-    for pressed in [true, false] {
-        session
-            .compositor()
-            .input(InputEvent::PointerButton {
-                button: 0x110,
-                pressed,
-            })
-            .expect("the button");
-        session.step(Duration::from_millis(16)).expect("a turn");
-    }
+fn press(session: &mut Session, rect: (f64, f64, f64, f64)) {
+    crate::common::helpers::click_rect(session, rect, Duration::from_millis(16));
 }
 
 /// The invite sheet as the session publishes it (`desktop:invite-sheet`): what the shell draws.

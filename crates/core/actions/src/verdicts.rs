@@ -200,14 +200,6 @@ impl Verdicts {
         })
     }
 
-    /// Whether these withhold from what a window publishes exactly what `earlier` withheld: what
-    /// a filter by `earlier` kept of it, a filter by these keeps. Verdicts for actions published
-    /// since leave it so unless they refuse.
-    #[must_use]
-    pub fn withhold_as(&self, earlier: &Self) -> bool {
-        self.reading == earlier.reading && self.shown.refuse_as(&earlier.shown)
-    }
-
     /// Whether the person may take `question`: allowed, or once they confirm it.
     #[must_use]
     pub fn permits(&self, question: &ShownAction) -> bool {
@@ -281,17 +273,6 @@ impl Verdicts {
         }
     }
 
-    /// Whether the person may take `action` on `resource`, published by `app`.
-    #[must_use]
-    pub fn permits_published(
-        &self,
-        app: &str,
-        resource: &ResourceSpec,
-        action: &ActionSpec,
-    ) -> bool {
-        self.permits(&question(app, resource, action))
-    }
-
     /// Whether a control of `action` on `resource`, published by `app`, shows: unless the device
     /// refuses it. One still being checked shows, as not yet decided.
     #[must_use]
@@ -310,25 +291,10 @@ impl Verdicts {
     /// device refuses (one still being checked stays, shown as not yet decided), and the nested
     /// resources that keep any. `None` when nothing is left.
     #[must_use]
-    pub fn permitted_resource(&self, app: &str, resource: ResourceSpec) -> Option<ResourceSpec> {
-        self.sifted(app, resource, false)
-    }
-
-    /// [`Self::permitted_resource`] for a caller that addresses actions rather than seeing
-    /// controls (an agent through a view with no window): where it may take any action of a
-    /// resource, one the device refuses stays listed, marked not allowed in the device's words,
-    /// so it hears why rather than that there is no such action. A resource it may take nothing
-    /// on discloses none of its actions.
-    #[must_use]
-    pub fn listed_resource(&self, app: &str, resource: ResourceSpec) -> Option<ResourceSpec> {
-        self.sifted(app, resource, true)
-    }
-
-    fn sifted(
+    pub fn permitted_resource(
         &self,
         app: &str,
         mut resource: ResourceSpec,
-        lists_refused: bool,
     ) -> Option<ResourceSpec> {
         let mut shown: Vec<bool> = resource
             .actions
@@ -353,35 +319,11 @@ impl Verdicts {
             .filter(|(_, shown)| !**shown)
             .map(|(action, _)| action.id.clone())
             .collect();
-        if lists_refused && shown.iter().any(|shown| *shown) {
-            let reasons: Vec<Option<String>> = resource
-                .actions
-                .iter()
-                .zip(&shown)
-                .map(|(action, shown)| {
-                    (!*shown).then(|| {
-                        self.refusal(&question(app, &resource, action))
-                            .unwrap_or_else(|| REFUSED.to_owned())
-                    })
-                })
-                .collect();
-            for (action, reason) in resource.actions.iter_mut().zip(reasons) {
-                if let Some(reason) = reason {
-                    action.type_mut().contract.availability = crate::Availability::Unavailable {
-                        code: crate::Availability::NOT_ALLOWED.to_owned(),
-                        reason,
-                    };
-                }
-            }
-        } else {
-            let mut kept = shown.into_iter();
-            resource.retain_actions(|_| kept.next().unwrap_or(false));
-        }
+        let mut kept = shown.into_iter();
+        resource.retain_actions(|_| kept.next().unwrap_or(false));
         // What a typed edit or a group beside them names is cut by these same verdicts: a call of
-        // a refused action through one is refused too, so neither names it. Where the refused
-        // stay listed, the edit or group keeps naming them, and a call of one through it is
-        // refused saying why, as a call of the action itself is.
-        if !refused.is_empty() && !lists_refused {
+        // a refused action through one is refused too, so neither names it.
+        if !refused.is_empty() {
             let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
             for action in &mut resource.actions {
                 action.without_carried(&refused);
@@ -390,7 +332,7 @@ impl Verdicts {
         resource.children = resource
             .children
             .into_iter()
-            .filter_map(|child| self.sifted(app, child, lists_refused))
+            .filter_map(|child| self.permitted_resource(app, child))
             .collect();
         (!resource.actions.is_empty() || !resource.children.is_empty()).then_some(resource)
     }
@@ -523,71 +465,6 @@ impl From<Verdicts> for SharedPermissions {
 impl std::fmt::Debug for SharedPermissions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("SharedPermissions")
-            .field(&*self.0.borrow())
-            .finish()
-    }
-}
-
-/// The verdicts as they stand *now*, following every change the device sends while the app runs.
-/// Read-only here: only the device's verdicts change them.
-#[derive(Clone)]
-pub struct LivePermissions(SharedPermissions);
-
-impl LivePermissions {
-    /// Follow the verdicts the host shares with its components.
-    #[must_use]
-    pub fn shared(verdicts: SharedPermissions) -> Self {
-        Self(verdicts)
-    }
-
-    /// Verdicts that never change: a preview of a past version, a capture.
-    #[must_use]
-    pub fn fixed(verdicts: Verdicts) -> Self {
-        Self(SharedPermissions::new(verdicts))
-    }
-
-    /// Whether the person may take `question`, as of now.
-    #[must_use]
-    pub fn permits(&self, question: &ShownAction) -> bool {
-        self.0.borrow().permits(question)
-    }
-
-    /// The verdicts in force now.
-    #[must_use]
-    pub fn current(&self) -> Verdicts {
-        self.0.get()
-    }
-
-    /// A call refused as `why` says, or, while the device has not answered what the window read
-    /// ([`Verdicts::undecided`]), as not yet decided: asked again once it has, the call is decided.
-    #[must_use]
-    pub fn refused(&self, why: String) -> String {
-        if self.0.borrow().undecided() {
-            CHECKING.to_owned()
-        } else {
-            why
-        }
-    }
-
-    /// The window names what it publishes and shows ([`Verdicts::ask`]).
-    pub fn ask(&self, published: impl IntoIterator<Item = ShownAction>) {
-        self.0.update(|verdicts| verdicts.ask(published));
-    }
-
-    /// The questions read and not asked yet move into what is asked ([`Verdicts::take_missed`]).
-    pub fn take_missed(&self) -> bool {
-        self.0.update(Verdicts::take_missed)
-    }
-
-    /// The device's verdicts arrived ([`Verdicts::decide`]).
-    pub fn decide(&self, decisions: &[ActionDecision]) {
-        self.0.update(|verdicts| verdicts.decide(decisions));
-    }
-}
-
-impl std::fmt::Debug for LivePermissions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("LivePermissions")
             .field(&*self.0.borrow())
             .finish()
     }

@@ -1894,15 +1894,7 @@ fn a_kept_program_keeps_its_filtered_network_through_a_restart_and_a_revoked_gra
 }
 
 /// Whether the X server a keeper serves an X11 display with is installed here.
-fn x_servers() -> Result<(), String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for program in ["xwayland-satellite", "Xwayland"] {
-        if !std::env::split_paths(&path).any(|dir| dir.join(program).is_file()) {
-            return Err(format!("{program} is not on PATH"));
-        }
-    }
-    Ok(())
-}
+use crate::common::helpers::x_servers;
 
 /// A Proton program shows through X11 (the pinned Proton has no Wayland driver): its launch asks
 /// its keeper for an X11 display, the program's window on it reaches the desktop, and program, X

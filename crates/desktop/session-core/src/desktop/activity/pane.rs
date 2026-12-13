@@ -47,7 +47,7 @@ use ui::widget::EntryKind;
 use ui::{
     ActivityDigest, ActivityTimeline, AgentSession, AuthorDirectory, BandUndoRequest, ChangeRange,
     DocumentId, GroupNameRequest, HistoryComparison, HistoryFacetIndex, HistorySelectionDetail,
-    HistorySource, NamedRange, NarrativeRequest, format_relative_time,
+    HistorySource, NamedRange, format_relative_time,
 };
 use ui::{widget::HistoryClassification, widget::HistoryEntry, widget::HistoryFilter};
 
@@ -476,8 +476,6 @@ pub struct WorkspaceActivityPane {
     pub(super) replay_checkpoints: HashMap<HistoryEntryId, super::replay::ReplayCheckpoint>,
     pub(super) replay_index: usize,
     pub(super) replay_playing: bool,
-    narrative: Option<ui::GroundedNarrative>,
-    narrative_request: Option<NarrativeRequest>,
     /// Task receipts live beside the records they describe. They are indexed here so selecting any
     /// affected change can explain the whole task.
     agent_sessions: Vec<IndexedAgentSession>,
@@ -630,8 +628,6 @@ impl WorkspaceActivityPane {
             replay_checkpoints: HashMap::new(),
             replay_index: 0,
             replay_playing: false,
-            narrative: None,
-            narrative_request: None,
             agent_sessions: Vec::new(),
             agent_undo_notice: None,
             unreverted: Vec::new(),
@@ -702,7 +698,6 @@ impl WorkspaceActivityPane {
             self.catchup_frontier = departure.frontier.clone();
             self.digest = self.away_digest.clone();
             self.away_workspace = Some(workspace);
-            self.reset_narrative();
             return;
         }
         self.catchup_frontier = self
@@ -711,7 +706,6 @@ impl WorkspaceActivityPane {
             .cloned()
             .unwrap_or_default();
         self.digest = self.passive_digest.clone();
-        self.reset_narrative();
     }
 
     pub fn finish_view(&mut self, workspace: WorkspaceId) {
@@ -780,7 +774,6 @@ impl WorkspaceActivityPane {
             5,
             &self.named,
         );
-        self.reset_narrative();
         if self.persistent_frontiers {
             self.persist_frontiers();
         }
@@ -1917,9 +1910,6 @@ impl WorkspaceActivityPane {
             super::index::MAX_FEED_ENTRIES,
             &self.named,
         ));
-        if changed {
-            self.reset_narrative();
-        }
     }
 
     #[allow(
@@ -2016,7 +2006,6 @@ impl WorkspaceActivityPane {
             self.passive_rows.clone_from(&digest_rows);
             self.passive_digest = self.digest.clone();
         }
-        self.reset_narrative();
 
         // Filters and counts name the people history resolved; a change it could not name still
         // shows under Everyone.
@@ -2032,17 +2021,6 @@ impl WorkspaceActivityPane {
             self.clear_comparison();
         }
         self.timeline.set_named_ranges(self.named.clone());
-    }
-
-    fn reset_narrative(&mut self) {
-        let request = NarrativeRequest::from_digest(&self.digest);
-        if self.narrative_request == request {
-            return;
-        }
-        // The deterministic summary only restates the brief titles below it, so the card waits for
-        // prose that adds something.
-        self.narrative = None;
-        self.narrative_request = request;
     }
 
     pub fn set_scope(&mut self, scope: WorkspaceScope, tree: &impl ActivityTree) {

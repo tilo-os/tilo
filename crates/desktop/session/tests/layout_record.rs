@@ -146,25 +146,11 @@ fn open_window_called(session: &mut Session, app: &str, title: &str) -> u64 {
         .expect("a workspace is in front");
     let strip = workspace.strips.first_mut().expect("a strip is in front");
     let group = handle.mint_id();
-    strip.window_groups.push(tilo_desktop_model::WindowGroup {
-        id: group,
-        tabs: vec![tilo_desktop_model::Tab {
-            id: tab,
-            title: title.to_owned(),
-            tile: tilo_desktop_model::TileContent::LocalApp {
-                app_id: app.to_owned(),
-                label: app.to_owned(),
-                note: String::new(),
-            },
-            app_title: None,
-            view: String::new(),
-            pinned: false,
-        }],
-        active_tab: tab,
-        width: tilo_desktop_model::WindowWidth::Normal,
-        maximized: false,
-        focus_history: Vec::new(),
-    });
+    strip
+        .window_groups
+        .push(crate::common::helpers::local_app_group(
+            group, tab, app, title,
+        ));
     handle.replace_tree(tree);
     step(session);
     tab

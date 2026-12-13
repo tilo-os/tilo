@@ -40,7 +40,7 @@ pub(super) fn answers_with_a_reply(turn: &Turn) -> bool {
     turn.ask.message().is_some()
 }
 
-/// The view the model wrote: what it is called, in one line, and its source.
+/// The view the model wrote: what it is called, in one line, and its validated `.tl` source.
 fn view_asked(title: &str, source: &str) -> Result<(String, String), String> {
     let source = source.trim();
     if source.is_empty() {
@@ -52,7 +52,251 @@ fn view_asked(title: &str, source: &str) -> Result<(String, String), String> {
             source.len()
         ));
     }
+    validate_view_source(source)?;
     Ok((one_line(Some(title)).unwrap_or_default(), source.to_owned()))
+}
+
+/// Validate written `.tl` view source before posting so broken views are returned to the agent to
+/// fix and retry instead of landing as broken cards in Chat.
+///
+/// Mirrors `tilolang::written::check_view_ui`'s structural (`E116`/`E117`), delimiter, and
+/// removed-UI-primitive (`E096`) checks without pulling the compiler crate into `tilo-app-host`.
+fn validate_view_source(source: &str) -> Result<(), String> {
+    if source.starts_with("```") || source.ends_with("```") {
+        return Err("Pass raw tilolang source without markdown code fences (```).".to_owned());
+    }
+
+    // Walk source tracking comments, string literals, delimiter balance, and top-level statements.
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    let mut line = 1usize;
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut top_level_lines: Vec<(usize, String)> = Vec::new();
+    let mut current_top = String::new();
+    let mut current_top_line = 1usize;
+    let mut in_block_comment = false;
+
+    while i < bytes.len() {
+        let ch = source[i..].chars().next().unwrap_or('\0');
+        let ch_len = ch.len_utf8();
+        if in_block_comment {
+            if ch == '\n' {
+                line += 1;
+            } else if ch == '*' && bytes.get(i + 1) == Some(&b'/') {
+                in_block_comment = false;
+                i += 2;
+                continue;
+            }
+            i += ch_len;
+            continue;
+        }
+        // Line comment.
+        if ch == '/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment.
+        if ch == '/' && bytes.get(i + 1) == Some(&b'*') {
+            in_block_comment = true;
+            i += 2;
+            continue;
+        }
+        // String literal (supporting escapes and simple `{...}` interpolations).
+        if ch == '"' {
+            let start_line = line;
+            i += 1;
+            let mut interp_depth = 0usize;
+            let mut closed = false;
+            while i < bytes.len() {
+                let c = source[i..].chars().next().unwrap_or('\0');
+                let c_len = c.len_utf8();
+                if c == '\n' {
+                    line += 1;
+                }
+                if c == '\\' {
+                    i += c_len;
+                    if i < bytes.len() {
+                        let next_c = source[i..].chars().next().unwrap_or('\0');
+                        if next_c == '\n' {
+                            line += 1;
+                        }
+                        i += next_c.len_utf8();
+                    }
+                    continue;
+                }
+                if c == '{' {
+                    interp_depth += 1;
+                } else if c == '}' && interp_depth > 0 {
+                    interp_depth -= 1;
+                } else if c == '"' && interp_depth == 0 {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += c_len;
+            }
+            if !closed {
+                return Err(format!(
+                    "Invalid tilolang view: unterminated string literal starting on line {start_line}."
+                ));
+            }
+            continue;
+        }
+        if ch == '\n' {
+            if stack.is_empty() && !current_top.trim().is_empty() {
+                top_level_lines.push((current_top_line, std::mem::take(&mut current_top)));
+            }
+            line += 1;
+            current_top_line = line;
+            i += ch_len;
+            continue;
+        }
+        if matches!(ch, '{' | '(' | '[') {
+            if stack.is_empty() && !current_top.trim().is_empty() {
+                top_level_lines.push((current_top_line, std::mem::take(&mut current_top)));
+            }
+            stack.push((ch, line));
+            i += ch_len;
+            continue;
+        }
+        if matches!(ch, '}' | ')' | ']') {
+            let expected = match ch {
+                '}' => '{',
+                ')' => '(',
+                ']' => '[',
+                _ => '\0',
+            };
+            match stack.pop() {
+                Some((open, _)) if open == expected => {}
+                Some((open, open_line)) => {
+                    return Err(format!(
+                        "Invalid tilolang view: mismatched `{ch}` on line {line} (opened `{open}` on line {open_line})."
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "Invalid tilolang view: unexpected `{ch}` on line {line}."
+                    ));
+                }
+            }
+            if stack.is_empty() {
+                current_top_line = line;
+            }
+            i += ch_len;
+            continue;
+        }
+        if stack.is_empty() {
+            if current_top.trim().is_empty() && !ch.is_whitespace() {
+                current_top_line = line;
+            }
+            current_top.push(ch);
+        }
+        i += ch_len;
+    }
+    if in_block_comment {
+        return Err("Invalid tilolang view: unterminated block comment `/*`.".to_owned());
+    }
+    if let Some((open, open_line)) = stack.pop() {
+        return Err(format!(
+            "Invalid tilolang view: unclosed `{open}` opened on line {open_line}."
+        ));
+    }
+    if !current_top.trim().is_empty() {
+        top_level_lines.push((current_top_line, current_top));
+    }
+
+    // Check top-level declarations (E116 / E117).
+    let mut view_count = 0usize;
+    let mut fn_count = 0usize;
+    for (ln, stmt) in &top_level_lines {
+        let trimmed = stmt.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("use ") {
+            return Err(format!(
+                "Invalid tilolang view (line {ln}, E116): a written view names no app with \
+                 `use`: every installed app is in scope by its name already (`mail`, `tasks`)."
+            ));
+        }
+        const FORBIDDEN: &[&str] = &[
+            "app ",
+            "type ",
+            "enum ",
+            "root ",
+            "action ",
+            "default view ",
+            "row view ",
+            "place view ",
+            "scenario ",
+            "primary ",
+            "destructive ",
+            "migration ",
+            "initial ",
+            "opened ",
+        ];
+        if let Some(kw) = FORBIDDEN.iter().find(|kw| trimmed.starts_with(*kw)) {
+            return Err(format!(
+                "Invalid tilolang view (line {ln}, E116): `{}` is not allowed here — a written \
+                 view holds one `view` declaration and the `fn` helpers it calls; types, roots \
+                 and actions belong to apps.",
+                kw.trim()
+            ));
+        }
+        if trimmed.starts_with("view ") {
+            view_count += 1;
+        } else if trimmed.starts_with("fn ") {
+            fn_count += 1;
+        }
+    }
+    if view_count > 1 {
+        return Err(format!(
+            "Invalid tilolang view (E117): a written view must contain exactly one `view` \
+             declaration (found {view_count})."
+        ));
+    }
+    if fn_count > 0 && view_count == 0 {
+        return Err(
+            "Invalid tilolang view (E117): a written view must declare one `view`, such as \
+             `view summary() { ... }`."
+                .to_owned(),
+        );
+    }
+
+    // Check for removed UI primitives (E096) at statement starts (including inline `{ ... }` blocks).
+    for (idx, raw_line) in source.lines().enumerate() {
+        let trimmed = raw_line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        for segment in trimmed.split(['{', ';']) {
+            let seg = segment.trim_start();
+            for (removed, guidance) in [
+                (
+                    "heading(",
+                    "`heading` is gone: use `ui.Text(x, role: .title)` or `ui.Section(\"Title\") { }`",
+                ),
+                (
+                    "list_row(",
+                    "`list_row` is now `row` inside a list or `ui.ListRow(...)`",
+                ),
+                ("column(", "`column` is `stack`: use `stack { ... }`"),
+                ("column ", "`column` is `stack`: use `stack { ... }`"),
+                ("card(", "bare `card` is gone: use `ui.Card(...) { ... }`"),
+                ("card ", "bare `card` is gone: use `ui.Card { ... }`"),
+            ] {
+                if seg.starts_with(removed) || seg == removed.trim_end() {
+                    return Err(format!(
+                        "Invalid tilolang view (line {}, E096): {guidance}.",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What the model asked to show: the path it worked on the thing with, without an action, and
@@ -73,17 +317,23 @@ fn one_line(text: Option<&str>) -> Option<String> {
 }
 
 /// The card of the document `document` of `app`: a window of that app on it. An app's own
-/// document of the workspace has no id of its own, and is named by its app.
+/// document of the workspace has no id of its own, and is named by its app. Tilolang resources
+/// carry the `tl:<app>:<doc>` prefix required by `tilolang_runtime::rich::resource_id`.
 fn card((app, document): (&str, &str)) -> Reference {
-    let mut reference = Reference::resource(
-        app,
-        WINDOW_KIND,
-        if document.is_empty() { app } else { document },
-    );
+    let prefix = format!("tl:{app}:");
+    let id = if document.is_empty() {
+        app.to_owned()
+    } else if document.starts_with(&prefix) {
+        document.to_owned()
+    } else {
+        super::triggered::published(app, document)
+    };
+    let mut reference = Reference::resource(app, WINDOW_KIND, &id);
     if let Reference::Resource(at) = &mut reference
         && !document.is_empty()
     {
-        at.record = Some(document.to_owned());
+        let raw = document.strip_prefix(&prefix).unwrap_or(document);
+        at.record = Some(raw.to_owned());
     }
     reference
 }
@@ -97,13 +347,67 @@ impl Reply {
             Err(why) => return (why, true),
         };
         match self.send_view(&title, &source).await {
-            Ok(()) => (
+            Ok(Some(message_id)) => (
+                format!(
+                    "The view goes with your reply as `{message_id}`, for everyone who reads it \
+                     to add to their own views (you can edit it in place later with \
+                     `rewrite_view` using `message: \"{message_id}\"`). Now say in a sentence or \
+                     two what it shows."
+                ),
+                false,
+            ),
+            Ok(None) => (
                 "The view goes with your reply, for everyone who reads it to add to their own \
                  views. Now say in a sentence or two what it shows."
                     .to_owned(),
                 false,
             ),
             Err(why) => (format!("The view was not posted: {why}"), true),
+        }
+    }
+
+    /// Rewrite an existing view message in place after validating the updated `.tl` source.
+    pub(super) async fn rewrite_view(
+        &self,
+        message: &str,
+        title: Option<&str>,
+        source: &str,
+    ) -> (String, bool) {
+        let message = message.trim();
+        if message.is_empty() || message.contains('#') {
+            return (
+                "`message` must be the Chat message id returned by `answer_with_view`".to_owned(),
+                true,
+            );
+        }
+        let chat_prefix = format!("tl:{}:", super::CHAT);
+        let published = if message.starts_with("tl:") {
+            if !message.starts_with(&chat_prefix) || message.len() == chat_prefix.len() {
+                return (
+                    format!(
+                        "`message` must name a Chat message (`{chat_prefix}<id>`), not `{message}`"
+                    ),
+                    true,
+                );
+            }
+            message.to_owned()
+        } else {
+            super::triggered::published(super::CHAT, message)
+        };
+        let (clean_title, source) = match view_asked(title.unwrap_or_default(), source) {
+            Ok(asked) => asked,
+            Err(why) => return (why, true),
+        };
+        let next_title = (!clean_title.is_empty()).then_some(clean_title.as_str());
+        match self
+            .rewrite_view_message(&published, next_title, &source)
+            .await
+        {
+            Ok(()) => (
+                format!("Updated the view in place (`{published}`). Now say briefly what changed."),
+                false,
+            ),
+            Err(why) => (format!("The view was not updated: {why}"), true),
         }
     }
 
@@ -408,6 +712,22 @@ mod tests {
         );
         assert!(view_asked("Open", " ").is_err());
         assert!(view_asked("", &"x".repeat(MOST_SOURCE_BYTES + 1)).is_err());
+        // Broken tilolang views are rejected before posting so the agent can fix and retry.
+        for bad in [
+            "```tl\nview open() { text(\"3\") }\n```",
+            "use so.tilo.tasks as tasks\nview open() { text(\"3\") }",
+            "type Foo { x: Int }\nview open() { text(\"3\") }",
+            "view a() { text(\"1\") }\nview b() { text(\"2\") }",
+            "fn helper() -> Int { 1 }",
+            "view open() { text(\"unterminated) }",
+            "view open() { stack { text(\"missing brace\") }",
+            "view open() { column { text(\"old prim\") } }",
+        ] {
+            assert!(
+                view_asked("Broken", bad).is_err(),
+                "expected err for: {bad}"
+            );
+        }
         assert_eq!(
             asked(" word-processor ", None),
             Ok(("word-processor".to_owned(), "word-processor".to_owned()))
@@ -416,8 +736,8 @@ mod tests {
         assert!(asked(" ", None).is_err());
     }
 
-    /// A card names the document of the app it shows, and an app's own document of the
-    /// workspace by the app.
+    /// A card names the document of the app it shows with the `tl:<app>:<doc>` prefix required
+    /// by `rich::resource_id`, and an app's own document of the workspace by the app.
     #[test]
     fn a_card_names_the_document_it_shows() {
         let Reference::Resource(at) = card(("so.tilo.word-processor", "poem")) else {
@@ -425,7 +745,15 @@ mod tests {
         };
         assert_eq!(at.app, "so.tilo.word-processor");
         assert_eq!(at.record.as_deref(), Some("poem"));
-        assert_eq!(at.reference.id, "poem");
+        assert_eq!(at.reference.id, "tl:so.tilo.word-processor:poem");
+        // Idempotent when already prefixed.
+        let Reference::Resource(at) =
+            card(("so.tilo.word-processor", "tl:so.tilo.word-processor:poem"))
+        else {
+            panic!("a card names a resource");
+        };
+        assert_eq!(at.record.as_deref(), Some("poem"));
+        assert_eq!(at.reference.id, "tl:so.tilo.word-processor:poem");
         let Reference::Resource(at) = card(("so.tilo.word-processor", "")) else {
             panic!("a card names a resource");
         };

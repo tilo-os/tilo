@@ -38,22 +38,7 @@ fn says(device: &Device, words: &str) -> bool {
 }
 
 /// The first control `device` shows whose name starts with `prefix`, once it draws one.
-fn drawn(device: &Device, prefix: &str, deadline: std::time::Duration) -> Value {
-    let end = std::time::Instant::now() + deadline;
-    loop {
-        let answer = device.ask(&json!({"op": "list_targets", "prefixes": [prefix]}));
-        if let Some(target) = answer["targets"].as_array().and_then(|rows| rows.first()) {
-            return target.clone();
-        }
-        assert!(
-            std::time::Instant::now() < end,
-            "{} draws {prefix:?}:\n{}",
-            device.label,
-            device.diagnostic()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
+use crate::common::helpers::device_wait_prefix as drawn;
 
 /// Press `name` as assistive technology does.
 fn press(device: &Device, name: &str) {

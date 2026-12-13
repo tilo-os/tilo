@@ -16,20 +16,7 @@ const HELD: usize = 64;
 /// Two devices of one workspace as [`Two`] has them, before anything is shared or offered: the
 /// first maps a window of the app, the second lists that window as one that runs on the first.
 fn before_any_share(seeds: [u8; 2]) -> Two {
-    tilo_window_share::flatpak_share::read_encoders();
-    let salt = tilo_desktop_model::ids::device_salt_of_key(device(seeds[0]).as_bytes());
-    let mut host = Box::new(member_minting_under(
-        seeds[0],
-        shell(
-            TileContent::LocalApp {
-                app_id: APP.to_owned(),
-                label: "Notes".to_owned(),
-                note: String::new(),
-            },
-            tilo_desktop_model::ids::compose_id(salt, 1),
-        ),
-        salt,
-    ));
+    let mut host = notes_host(seeds[0]);
     let window = Some(mapped(&mut host.session, APP));
     // The tab the shell shows the window in: what a share that names nothing else names.
     let tab = foreign_tab(&host.session);

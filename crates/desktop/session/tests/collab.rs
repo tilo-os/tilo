@@ -677,30 +677,7 @@ fn install(store: &Path, app: &str, name: &str) {
     let manifest = payload.join("manifest.toml");
     std::fs::write(
         &manifest,
-        format!(
-            "[package]\n\
-             id = \"{app}\"\n\
-             version = \"1.0.0\"\n\
-             kind = \"app\"\n\
-             name = \"{name}\"\n\
-             \n\
-             [publisher]\n\
-             identity = \"ed25519:{key}\"\n\
-             signature = \"\"\n\
-             \n\
-             [sandbox]\n\
-             namespaces = [\"user\"]\n\
-             seccomp = \"tilo-default\"\n\
-             landlock = \"strict\"\n\
-             \n\
-             [sandbox.net]\n\
-             mode = \"off\"\n\
-             \n\
-             [entrypoint]\n\
-             bin = \"bin/app\"\n\
-             type = \"gui\"\n",
-            key = "11".repeat(32),
-        ),
+        crate::common::helpers::test_package_manifest(app, name, ""),
     )
     .expect("the package's manifest");
     std::fs::write(
@@ -719,24 +696,8 @@ fn install(store: &Path, app: &str, name: &str) {
 const REFRESH: Duration = Duration::from_millis(16);
 
 /// A press at the centre of `rect` , through the compositor's own input.
-fn press(session: &mut Session, (x, y, width, height): (f64, f64, f64, f64)) {
-    session
-        .compositor()
-        .input(InputEvent::PointerMotion {
-            x: x + width / 2.0,
-            y: y + height / 2.0,
-        })
-        .expect("the pointer");
-    for pressed in [true, false] {
-        session
-            .compositor()
-            .input(InputEvent::PointerButton {
-                button: 0x110,
-                pressed,
-            })
-            .expect("the button");
-        session.step(REFRESH).expect("a turn of the session");
-    }
+fn press(session: &mut Session, rect: (f64, f64, f64, f64)) {
+    crate::common::helpers::click_rect(session, rect, REFRESH);
 }
 
 /// Ada is here on two of her devices, heard once the shell is up: presence written before the

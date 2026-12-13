@@ -6,148 +6,159 @@ view users_pane(s: Settings) {
     state username: Text = ""
     state password: Text = ""
     state removing: Text = ""
-    let users = device.users
-    ui.Section("Login accounts") {
-        if let error = users.read_error {
-            ui.StatusLine(error, status: .error)
-        } else if users.accounts.is_empty() {
-            ui.EmptyState("No login account", icon: .user, inline: true)
-        }
-        for account in users.accounts {
-            ui.ListRow(
-                account.full_name,
-                secondary: account_words(account),
-                selected: account.current,
-                icon: .user,
-            ) {
-                trailing: {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Button(
-                            if account.admin { "Administrator" } else { "Standard" },
-                            size: .small,
-                            toggled: account.admin,
-                        ) {
-                            on press: device.set_admin(
-                                device.users,
-                                user: account.username,
-                                admin: not account.admin,
-                            )
-                        }
-                        ui.Button(
-                            if account.automatic_login {
-                                "Signs in by itself"
-                            } else { "Asks for a password" },
-                            size: .small,
-                            toggled: account.automatic_login,
-                        ) {
-                            on press: device.set_automatic_login(
-                                device.users,
-                                user: account.username,
-                                on: not account.automatic_login,
-                            )
-                        }
-                        if not account.current {
+    let is_browser = device.host_info.kernel == "web" or device.host_info.arch == "wasm32"
+    if not is_browser {
+        let users = device.users
+        ui.Section("Login accounts") {
+            if let error = users.read_error {
+                ui.StatusLine(error, status: .error)
+            } else if users.accounts.is_empty() {
+                ui.EmptyState("No login account", icon: .user, inline: true)
+            }
+            for account in users.accounts {
+                ui.ListRow(
+                    account.full_name,
+                    secondary: account_words(account),
+                    selected: account.current,
+                    icon: .user,
+                ) {
+                    trailing: {
+                        row(gap: .tight, align: .center, wrap: true) {
                             ui.Button(
-                                "Remove this account",
-                                icon: .trash,
-                                icon_only: true,
-                                role: .destructive,
+                                if account.admin { "Administrator" } else { "Standard" },
                                 size: .small,
+                                toggled: account.admin,
                             ) {
-                                on press: set(removing, account.username)
+                                on press: device.set_admin(
+                                    device.users,
+                                    user: account.username,
+                                    admin: not account.admin,
+                                )
+                            }
+                            ui.Button(
+                                if account.automatic_login {
+                                    "Signs in by itself"
+                                } else { "Asks for a password" },
+                                size: .small,
+                                toggled: account.automatic_login,
+                            ) {
+                                on press: device.set_automatic_login(
+                                    device.users,
+                                    user: account.username,
+                                    on: not account.automatic_login,
+                                )
+                            }
+                            if not account.current {
+                                ui.Button(
+                                    "Remove this account",
+                                    icon: .trash,
+                                    icon_only: true,
+                                    role: .destructive,
+                                    size: .small,
+                                ) {
+                                    on press: set(removing, account.username)
+                                }
                             }
                         }
                     }
                 }
-            }
-            ui.ModalDialog(
-                title: "Remove {account.full_name}?",
-                secondary: "Cancel",
-                primary: "Remove, keeping the files",
-                destructive: true,
-                open: removing == account.username,
-            ) {
-                on act_primary: device
-                    .remove(
-                        device.users,
-                        user: account.username,
-                        keep_files: true,
-                    )
-                    .then(set(removing, ""))
-                on act_secondary: set(removing, "")
-                on dismiss: set(removing, "")
-                ui.Text(
-                    "The home folder stays. Sign this account out before removing it.",
-                    role: .caption,
-                )
-                ui.Button("Remove the account and its files", icon: .trash, role: .destructive) {
-                    on press: device
+                ui.ModalDialog(
+                    title: "Remove {account.full_name}?",
+                    secondary: "Cancel",
+                    primary: "Remove, keeping the files",
+                    destructive: true,
+                    open: removing == account.username,
+                ) {
+                    on act_primary: device
                         .remove(
                             device.users,
                             user: account.username,
-                            keep_files: false,
+                            keep_files: true,
                         )
                         .then(set(removing, ""))
+                    on act_secondary: set(removing, "")
+                    on dismiss: set(removing, "")
+                    ui.Text(
+                        "The home folder stays. Sign this account out before removing it.",
+                        role: .caption,
+                    )
+                    ui.Button(
+                        "Remove the account and its files",
+                        icon: .trash,
+                        role: .destructive,
+                    ) {
+                        on press: device
+                            .remove(
+                                device.users,
+                                user: account.username,
+                                keep_files: false,
+                            )
+                            .then(set(removing, ""))
+                    }
                 }
             }
         }
-    }
-    ui.Section("Add an account") {
-        ui.TextInput(bind: full_name, placeholder: "The person's full name")
-        ui.TextInput(bind: username, placeholder: "The login name, lowercase")
-        ui.TextInput(bind: password, placeholder: "The password")
-        row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Create the account", icon: .plus, role: .primary) {
-                on press: device.add(
-                    device.users,
-                    username: username,
-                    full_name: full_name,
-                    password: password,
-                )
+        ui.Section("Add an account") {
+            ui.TextInput(bind: full_name, placeholder: "The person's full name")
+            ui.TextInput(bind: username, placeholder: "The login name, lowercase")
+            ui.TextInput(bind: password, placeholder: "The password")
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Button("Create the account", icon: .plus, role: .primary) {
+                    on press: device.add(
+                        device.users,
+                        username: username,
+                        full_name: full_name,
+                        password: password,
+                    )
+                }
             }
         }
     }
     ui.Section("Your Tilo identities") {
         if s.identities_problem != "" {
             ui.StatusLine(s.identities_problem, status: .error)
-        }
-        let known = known_identities(s)
-        if known.is_empty() and s.identities_problem == "" {
-            ui.Text(
-                "No signing identity yet. You set one up in your own session.",
-                role: .caption,
-                secondary: true,
-            )
-        }
-        for identity in known {
-            ui.ListRow(
-                identity.display_name,
-                secondary: identity_words(identity),
-                selected: identity.active,
-                icon: .key,
-            ) {
-                trailing: {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        if identity.active {
-                            ui.Chip("Active", tone: .success)
-                        } else {
-                            ui.Button("Use", size: .small) {
-                                on press: change_identity("useIdentity", identity.identity_id)
+        } else {
+            let known = known_identities(s)
+            if known.is_empty() {
+                ui.Text(
+                    "No signing identity yet. You set one up in your own session.",
+                    role: .caption,
+                    secondary: true,
+                )
+            }
+            for identity in known {
+                ui.ListRow(
+                    identity.display_name,
+                    secondary: identity_words(identity),
+                    selected: identity.active,
+                    icon: .key,
+                ) {
+                    trailing: {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            if identity.active {
+                                ui.Chip("Active", tone: .success)
+                            } else {
+                                ui.Button("Use", size: .small) {
+                                    on press: change_identity("useIdentity", identity.identity_id)
+                                }
                             }
-                        }
-                        if identity.protection == "LegacyPlaintext" {
-                            ui.Button("Protect now", size: .small, role: .primary) {
-                                on press: change_identity("protectIdentity", identity.identity_id)
+                            if identity.protection == "LegacyPlaintext" {
+                                ui.Button("Protect now", size: .small, role: .primary) {
+                                    on press: change_identity(
+                                        "protectIdentity",
+                                        identity.identity_id,
+                                    )
+                                }
                             }
-                        }
-                        ui.Button(
-                            "Remove identity",
-                            icon: .trash,
-                            icon_only: true,
-                            role: .destructive,
-                            size: .small,
-                        ) {
-                            on press: change_identity("removeIdentity", identity.identity_id)
+                            ui.Button(
+                                "Remove identity",
+                                icon: .trash,
+                                icon_only: true,
+                                role: .destructive,
+                                size: .small,
+                            ) {
+                                on press: change_identity("removeIdentity", identity.identity_id)
+                            }
                         }
                     }
                 }
@@ -182,15 +193,18 @@ view users_pane(s: Settings) {
             secondary: true,
         )
     }
-    if let problem = users.problem {
-        ui.StatusLine(problem, status: .error)
-    }
-    if not users.serving {
-        ui.Text(
-            "This computer's account service is not running; accounts cannot be changed here.",
-            role: .caption,
-            secondary: true,
-        )
+    if not is_browser {
+        let users = device.users
+        if let problem = users.problem {
+            ui.StatusLine(problem, status: .error)
+        }
+        if not users.serving {
+            ui.Text(
+                "This computer's account service is not running; accounts cannot be changed here.",
+                role: .caption,
+                secondary: true,
+            )
+        }
     }
 }
 
@@ -279,11 +293,19 @@ action read_identities(s: Settings) (icon: .refresh, label: "Read your identitie
                 s.identities_problem = ""
             }
         } else if let why = answer.failure {
+            if s.identities != "" {
+                s.identities = ""
+            }
             if s.identities_problem != why {
                 s.identities_problem = why
             }
-        } else if s.identities_problem != "Your identities can't be changed in this session." {
-            s.identities_problem = "Your identities can't be changed in this session."
+        } else {
+            if s.identities != "" {
+                s.identities = ""
+            }
+            if s.identities_problem != "Your identities can't be changed in this session." {
+                s.identities_problem = "Your identities can't be changed in this session."
+            }
         }
     }
 }

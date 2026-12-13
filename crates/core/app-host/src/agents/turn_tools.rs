@@ -29,17 +29,20 @@ fn answering(agent: &str) -> String {
 
 /// Answer with a view on the reply.
 const ANSWER_WITH_VIEW: &str = "answer-with-view";
+/// Rewrite an existing view message in place with updated tilolang source.
+const REWRITE_VIEW: &str = "rewrite-view";
 /// Answer with the document the turn worked on, shown live in its conversation.
 const ANSWER_WITH_DOCUMENT: &str = "answer-with-document";
 
 /// The names the model calls the actions by, each with the provider and the action it is. A
 /// tool's name is identity, not description: it never moves with the action's label.
-const TOOLS: [(&str, &str, &str); 6] = [
+const TOOLS: [(&str, &str, &str); 7] = [
     (
         "answer_with_view",
         WORKSPACE_INVOCATIONS_PROVIDER,
         ANSWER_WITH_VIEW,
     ),
+    ("rewrite_view", WORKSPACE_INVOCATIONS_PROVIDER, REWRITE_VIEW),
     (
         "answer_with_document",
         WORKSPACE_INVOCATIONS_PROVIDER,
@@ -72,6 +75,13 @@ reads a field by its type: an option with `??` or `if let v = x {}`; a list or a
 or two what the view shows: those words are all that search, notifications and a reader that \
 cannot show a view have.";
 
+/// When to update an existing view message in place.
+const REWRITE: &str = "Update a view you previously posted in this conversation in place, instead \
+of posting a duplicate view card. `message` is the message id returned by `answer_with_view` \
+(either `tl:so.tilo.chat:<id>` or `<id>`). `source` is the updated tilolang view source (one \
+`view` declaration and its helper functions, no `use`, no types/actions). `title` optionally \
+updates the card title; omit it to keep the current title.";
+
 /// When the thing itself is the answer, and how it is named.
 const DOCUMENT: &str = "The thing itself that you worked on, shown live in your reply in its own \
 app: the document, the sheet, the board. The person sees it change while you or they work on it, \
@@ -85,6 +95,12 @@ Afterwards say in a sentence what it is.";
 pub(super) enum Call {
     /// What the view the model wrote is called, and its source.
     View { title: String, source: String },
+    /// Update an existing view message in place with validated source.
+    RewriteView {
+        message: String,
+        title: Option<String>,
+        source: String,
+    },
     /// The path the model worked on the thing with, and what its card is called.
     Document { path: String, title: Option<String> },
     /// One of what the workspace's agents learned, by its action: its arguments are bound where
@@ -115,6 +131,24 @@ fn descriptors(agent: &str) -> Vec<(&'static str, ActionDescriptor)> {
             vec![
                 ActionParam::required("title", ParamType::Text, "What the view is called"),
                 ActionParam::required("source", ParamType::Text, "The view, as text"),
+            ],
+        ),
+        on_turn(
+            REWRITE_VIEW,
+            "Rewrite a view",
+            REWRITE,
+            vec![
+                ActionParam::required(
+                    "message",
+                    ParamType::Text,
+                    "The message id of the view to update",
+                ),
+                ActionParam::optional(
+                    "title",
+                    ParamType::Text,
+                    "Optional updated title for the view",
+                ),
+                ActionParam::required("source", ParamType::Text, "The updated view, as text"),
             ],
         ),
         on_turn(
@@ -188,6 +222,12 @@ pub(super) fn call(name: &str, input: &Value) -> Option<Result<Call, String>> {
                 title: text("title").unwrap_or_default(),
                 source: text("source").unwrap_or_default(),
             }
+        } else if *action == REWRITE_VIEW {
+            Call::RewriteView {
+                message: text("message").unwrap_or_default(),
+                title: text("title"),
+                source: text("source").unwrap_or_default(),
+            }
         } else {
             Call::Document {
                 path: text("path").unwrap_or_default(),
@@ -215,12 +255,20 @@ mod tests {
             call("answer_with_view", &view),
             Some(Ok(Call::View { title, source })) if title == "Open" && source == "view v() {}"
         ));
+        let rewrite =
+            json!({"message": "tl:so.tilo.chat:m1", "source": "view v() { text(\"ok\") }"});
+        assert!(matches!(
+            call("rewrite_view", &rewrite),
+            Some(Ok(Call::RewriteView { message, title: None, source }))
+                if message == "tl:so.tilo.chat:m1" && source == "view v() { text(\"ok\") }"
+        ));
         assert!(matches!(
             call("answer_with_document", &json!({"path": "word-processor"})),
             Some(Ok(Call::Document { path, title: None })) if path == "word-processor"
         ));
         for (name, refused) in [
             ("answer_with_view", json!({"source": "view v() {}"})),
+            ("rewrite_view", json!({"source": "view v() {}"})),
             (
                 "answer_with_document",
                 json!({"path": "notes", "channel": "c"}),

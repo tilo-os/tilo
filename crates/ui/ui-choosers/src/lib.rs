@@ -18,13 +18,11 @@
     )
 )]
 
-pub mod file_open;
 pub mod find_controls;
 pub mod guided_page;
 pub mod permission_prompt;
 mod web;
 
-pub use {file_open::FileOpenEvent, file_open::FileOpenSurface};
 pub use {find_controls::FindControls, find_controls::FindControlsProps};
 pub use {guided_page::GuidedPage, guided_page::GuidedPageProps};
 pub use {

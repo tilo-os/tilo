@@ -26,7 +26,6 @@ pub const MAX_OS_VERSION_BYTES: usize = 80;
 pub const MAX_HASH_BYTES: usize = 128;
 pub const MAX_SUMMARY_BYTES: usize = 15 * 1024;
 pub const MAX_SECTION_JSON_BYTES: usize = 512 * 1024;
-pub const MAX_SECTION_ITEMS: usize = 1_000;
 pub const MAX_SEARCH_HITS: usize = 60;
 pub const MAX_QUERY_BYTES: usize = 200;
 pub const PARTIAL_UPLOAD_HASH: &str = "uploading";

@@ -48,14 +48,7 @@ fn session() -> Session {
 }
 
 /// The layout as the session publishes it on its API: what an agent reads.
-fn centre(session: &Session) -> tilo_session::hosted::NotificationCentre {
-    serde_json::from_value(
-        session
-            .read("session:notifications")
-            .expect("the session publishes its notifications"),
-    )
-    .expect("the notifications read as the centre")
-}
+use crate::common::helpers::notification_centre as centre;
 
 use crate::common::helpers::until_ok as until;
 

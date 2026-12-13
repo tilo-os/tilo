@@ -454,9 +454,10 @@ impl WebRender for Chip {
         if ctx.has_event("remove") && props.enabled {
             let _ = write!(
                 out,
-                "<span class=\"w-chip-rm\" role=\"button\" tabindex=\"0\" aria-label=\"Remove {}\" data-a=\"fire\" data-ev=\"remove\" data-k=\"{}\">×</span>",
+                "<span class=\"w-chip-rm\" role=\"button\" tabindex=\"0\" aria-label=\"Remove {}\" data-a=\"fire\" data-ev=\"remove\" data-k=\"{}\" data-stop-prop=\"true\">{}</span>",
                 escape(&props.label),
-                escape(ctx.key())
+                escape(ctx.key()),
+                ctx.icon_svg(tilo_ui_base::icons::Icon::X)
             );
         }
         let _ = write!(out, "</{tag}>");
@@ -575,12 +576,13 @@ impl WebRender for ProgressRing {
         let circ = 2.0 * std::f64::consts::PI * r;
         let dash = circ * frac;
         let color = match props.tone {
-            Some(Tone::Danger) => "var(--tilo-danger, #ef4444)",
-            Some(Tone::Warning) => "#f59e0b",
-            Some(Tone::Success) => "#22c55e",
-            _ if props.level && frac >= 0.85 => "var(--tilo-danger, #ef4444)",
-            _ if props.level && frac >= 0.6 => "#f59e0b",
-            _ => "var(--tilo-accent)",
+            Some(Tone::Danger) => "var(--tilo-danger)",
+            Some(Tone::Warning) => "var(--tilo-warning)",
+            Some(Tone::Success) => "var(--tilo-success)",
+            Some(Tone::Info) => "var(--tilo-info)",
+            _ if props.level && frac >= 0.85 => "var(--tilo-danger)",
+            _ if props.level && frac >= 0.6 => "var(--tilo-warning)",
+            _ => "var(--tilo-value-fill)",
         };
         out.push_str("<div class=\"w-ring\" role=\"progressbar\"");
         ctx.write_key_attr(out);
@@ -593,7 +595,7 @@ impl WebRender for ProgressRing {
         let _ = write!(
             out,
             "<svg width=\"{dim}\" height=\"{dim}\" viewBox=\"0 0 {dim} {dim}\">\
-             <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"var(--tilo-border)\" stroke-width=\"{stroke}\"/>\
+             <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"var(--tilo-value-track)\" stroke-width=\"{stroke}\"/>\
              <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" \
               stroke-dasharray=\"{dash:.2} {circ:.2}\" transform=\"rotate(-90 {cx} {cx})\"/></svg>"
         );

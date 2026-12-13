@@ -111,7 +111,6 @@ pub mod capture;
 pub mod carry_out;
 pub mod component;
 pub mod component_inputs;
-pub mod content_layout;
 pub mod damage;
 pub mod date;
 pub mod diag;
@@ -205,7 +204,6 @@ pub mod draw;
 pub mod draw_cull;
 #[cfg(feature = "model")]
 pub mod mentions;
-pub mod own_paint;
 pub mod reorder;
 pub mod richtext;
 /// Rich text as a component shows it: paragraphs with their marks, and how each reference in them reads
@@ -277,7 +275,6 @@ pub use {
     arriving::ArrivalWriter, arriving::Arriving,
 };
 pub use {collection_transition::RowMotion, collection_transition::RowMotions};
-pub use {content_layout::FocusedContentArea, content_layout::ResponsiveControlBar};
 pub use {doc::TextEdit, doc::put_text_diffed, doc::splice_text_diffed};
 pub use {
     i18n::ArgValue, i18n::EmbeddedCatalog, i18n::I18nError, i18n::I18nManager, i18n::PseudoLocale,

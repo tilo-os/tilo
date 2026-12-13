@@ -187,20 +187,33 @@ impl WebRender for DisclosureRow {
     fn render_web(props: DisclosureRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let open = props.expanded.unwrap_or(false);
         let dense = if props.dense { " dense" } else { "" };
-        let _ = write!(out, "<div class=\"w-disclosure{dense}\"");
+        let open_attr = if open { " open" } else { "" };
+        let _ = write!(out, "<details class=\"w-disclosure{dense}\"{open_attr}");
         ctx.write_key_attr(out);
         out.push('>');
-        let _ = write!(
-            out,
-            "<button type=\"button\" class=\"w-disclosure-head\" aria-expanded=\"{open}\""
-        );
+        out.push_str("<summary class=\"w-disclosure-header\"");
         if ctx.has_event("toggle") {
             ctx.write_event_attrs("toggle", out);
         }
         out.push('>');
-        if let Some(icon) = props.icon {
+        let _ = write!(
+            out,
+            "<span class=\"w-disclosure-chevron\" aria-hidden=\"true\">{}</span>",
+            ctx.icon_svg(tilo_ui_base::icons::Icon::ChevronRight)
+        );
+        if let Some(person) = props.who.as_ref() {
+            let _ = write!(
+                out,
+                "<span class=\"w-avatar small\" title=\"{}\">{}</span>",
+                escape(&person.name),
+                escape(&initials(&person.name))
+            );
+        } else if let Some(icon) = props.icon {
+            out.push_str("<span class=\"w-row-icon\">");
             out.push_str(&ctx.icon_svg(icon));
+            out.push_str("</span>");
         }
+        out.push_str("<span class=\"w-disclosure-main\">");
         let _ = write!(
             out,
             "<span class=\"w-disclosure-title\">{}</span>",
@@ -209,16 +222,25 @@ impl WebRender for DisclosureRow {
         if let Some(sec) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(
                 out,
-                "<span class=\"w-text secondary\">{}</span>",
+                "<span class=\"w-disclosure-sub\">{}</span>",
                 escape(sec)
             );
         }
-        let _ = write!(
-            out,
-            "<span class=\"w-chevron\">{}</span></button>",
-            if open { "▾" } else { "▸" }
-        );
-        if open {
+        out.push_str("</span>");
+        if let Some(side) = props.side.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<span class=\"w-row-meta\">{}</span>", escape(side));
+        }
+        if ctx.has_part("trailing") {
+            out.push_str(
+                "<span class=\"w-disclosure-trail\" data-stop-prop=\"true\" onclick=\"event.stopPropagation()\">",
+            );
+            ctx.render_part("trailing", out);
+            out.push_str("</span>");
+        }
+        out.push_str("</summary>");
+        // Always render body for uncontrolled disclosures (expanded: None) so native <details>
+        // expands cleanly without a roundtrip, and whenever open or without a toggle handler.
+        if props.expanded.is_none() || open || !ctx.has_event("toggle") {
             out.push_str("<div class=\"w-disclosure-body\">");
             if ctx.has_part("body") {
                 ctx.render_part("body", out);
@@ -227,7 +249,7 @@ impl WebRender for DisclosureRow {
             }
             out.push_str("</div>");
         }
-        out.push_str("</div>");
+        out.push_str("</details>");
     }
 }
 
@@ -324,7 +346,7 @@ impl WebRender for ListRow {
             let is_checked = checked.state.get();
             let _ = write!(
                 out,
-                "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\"{}>",
+                "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\"{}>",
                 escape(ctx.key()),
                 if is_checked { " checked" } else { "" }
             );
@@ -381,7 +403,7 @@ impl WebRender for ListRow {
             let _ = write!(out, "<div class=\"w-row-note\">{}</div>", escape(note));
         }
         if ctx.has_part("below") {
-            out.push_str("<div class=\"w-row-below\">");
+            out.push_str("<div class=\"w-row-below\" data-stop-prop=\"true\">");
             ctx.render_part("below", out);
             out.push_str("</div>");
         }
@@ -398,12 +420,16 @@ impl WebRender for ListRow {
             );
         }
         if ctx.has_part("trailing") {
-            out.push_str("<div class=\"w-row-trail\">");
+            out.push_str("<div class=\"w-row-trail\" data-stop-prop=\"true\">");
             ctx.render_part("trailing", out);
             out.push_str("</div>");
         }
         if props.disclosure {
-            out.push_str("<span class=\"w-row-chevron\" aria-hidden=\"true\">›</span>");
+            let _ = write!(
+                out,
+                "<span class=\"w-row-chevron\" aria-hidden=\"true\">{}</span>",
+                ctx.icon_svg(tilo_ui_base::icons::Icon::ChevronRight)
+            );
         }
         out.push_str("</div>");
     }
@@ -421,6 +447,13 @@ impl WebRender for ControlRow {
             ctx.write_event_attrs("choose", out);
         }
         out.push('>');
+        if let Some(l) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<span class=\"w-control-row-label\">{}</span>",
+                escape(l)
+            );
+        }
         if ctx.has_part("children") {
             ctx.render_part("children", out);
         } else {
@@ -866,7 +899,11 @@ impl WebRender for Banner {
                 "<button type=\"button\" class=\"w-btn plain icon-only\" aria-label=\"Dismiss\"",
             );
             ctx.write_event_attrs("dismiss", out);
-            out.push_str(">×</button>");
+            let _ = write!(
+                out,
+                ">{}</button>",
+                ctx.icon_svg(tilo_ui_base::icons::Icon::X)
+            );
         }
         out.push_str("</div>");
     }
@@ -1135,14 +1172,38 @@ impl WebRender for DeclaredPopoverButton {
     ) {
         let key = ctx.key().to_owned();
         let open = ctx.is_menu_open(&key);
-        out.push_str("<div class=\"w-menu-wrap\"");
+        let raw_role = ctx.raw_prop_text("role");
+        let role = match raw_role.as_deref() {
+            Some("primary") => "primary",
+            Some("destructive") => "destructive",
+            Some("plain" | "bar") => "plain",
+            Some("secondary") => "secondary",
+            _ if props.icon_only => "plain",
+            _ => "secondary",
+        };
+        let icon_only_cls = if props.icon_only && props.icon.is_some() {
+            " icon-only"
+        } else {
+            ""
+        };
+        let open_cls = if open { " open" } else { "" };
+        let _ = write!(out, "<div class=\"w-menu-wrap{open_cls}\"");
         ctx.write_key_attr(out);
         out.push('>');
         let _ = write!(
             out,
-            "<button type=\"button\" class=\"w-btn secondary\" data-a=\"menu_toggle\" data-k=\"{}\" aria-expanded=\"{open}\">",
+            "<button type=\"button\" class=\"w-btn {role}{icon_only_cls}\" data-a=\"menu_toggle\" data-k=\"{}\" aria-haspopup=\"dialog\" aria-expanded=\"{open}\"",
             escape(&key)
         );
+        if props.icon_only && !props.label.is_empty() {
+            let _ = write!(
+                out,
+                " aria-label=\"{}\" title=\"{}\"",
+                escape(&props.label),
+                escape(&props.label)
+            );
+        }
+        out.push('>');
         if let Some(icon) = props.icon {
             out.push_str(&ctx.icon_svg(icon));
         }
@@ -1151,7 +1212,21 @@ impl WebRender for DeclaredPopoverButton {
         }
         out.push_str("</button>");
         if open {
-            out.push_str("<div class=\"w-popover-body\">");
+            let side = match props.side {
+                Some(tilo_ui_controls::widget::PopoverSide::Above) => "above",
+                Some(tilo_ui_controls::widget::PopoverSide::Left) => "left",
+                Some(tilo_ui_controls::widget::PopoverSide::Right) => "right",
+                Some(tilo_ui_controls::widget::PopoverSide::Below) | None => "below",
+            };
+            let align = if props.trailing {
+                " data-align=\"trailing\""
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                "<div class=\"w-popover-body\" data-side=\"{side}\"{align}>"
+            );
             ctx.render_part("content", out);
             out.push_str("</div>");
         }
@@ -1527,15 +1602,15 @@ impl WebRender for CurveEditor {
         let _ = write!(
             out,
             "><svg class=\"w-curve-svg\" viewBox=\"0 0 {w:.1} {h:.1}\" height=\"{h:.0}\">\
-             <line x1=\"0\" y1=\"{h:.1}\" x2=\"{w:.1}\" y2=\"0\" stroke=\"var(--border)\" stroke-dasharray=\"4 4\" stroke-width=\"1\"/>"
+             <line x1=\"0\" y1=\"{h:.1}\" x2=\"{w:.1}\" y2=\"0\" stroke=\"var(--tilo-border)\" stroke-dasharray=\"4 4\" stroke-width=\"1\"/>"
         );
         for g in 1..4 {
             let gx = w * (g as f64 / 4.0);
             let gy = h * (g as f64 / 4.0);
             let _ = write!(
                 out,
-                "<line x1=\"{gx:.1}\" y1=\"0\" x2=\"{gx:.1}\" y2=\"{h:.1}\" stroke=\"var(--border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>\
-                 <line x1=\"0\" y1=\"{gy:.1}\" x2=\"{w:.1}\" y2=\"{gy:.1}\" stroke=\"var(--border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>"
+                "<line x1=\"{gx:.1}\" y1=\"0\" x2=\"{gx:.1}\" y2=\"{h:.1}\" stroke=\"var(--tilo-border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>\
+                 <line x1=\"0\" y1=\"{gy:.1}\" x2=\"{w:.1}\" y2=\"{gy:.1}\" stroke=\"var(--tilo-border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>"
             );
         }
         let pts: Vec<(f64, f64)> = if props.points.len() >= 4 {
@@ -1554,13 +1629,13 @@ impl WebRender for CurveEditor {
         }
         let _ = write!(
             out,
-            "<path d=\"{}\" fill=\"none\" stroke=\"var(--accent)\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+            "<path d=\"{}\" fill=\"none\" stroke=\"var(--tilo-accent)\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
             d.trim_end()
         );
         for (i, (px, py)) in pts.iter().enumerate() {
             let _ = write!(
                 out,
-                "<circle class=\"w-curve-pt\" cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"4.5\" fill=\"var(--surface)\" stroke=\"var(--accent)\" stroke-width=\"2\" data-idx=\"{i}\"/>"
+                "<circle class=\"w-curve-pt\" cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"4.5\" fill=\"var(--tilo-ground)\" stroke=\"var(--tilo-accent)\" stroke-width=\"2\" data-idx=\"{i}\"/>"
             );
         }
         out.push_str("</svg></div>");

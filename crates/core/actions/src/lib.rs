@@ -311,7 +311,6 @@ pub mod tagged_json {
 }
 
 pub mod action;
-pub mod agent_disclosure;
 pub mod api;
 pub mod appearance;
 #[cfg(feature = "asks")]
@@ -355,13 +354,11 @@ pub mod run;
 pub mod schema;
 mod scope;
 pub mod selection;
-pub mod selectors;
 pub mod send_to;
 pub mod shown;
 pub mod stamp;
 pub mod step;
 pub mod surface;
-pub mod task_step;
 pub mod terminal_text;
 pub mod text;
 pub mod tree;
@@ -369,10 +366,8 @@ pub mod verdicts;
 
 pub use action::{
     Action, ActionError, ActionId, ActionStep, Declined, Doc, EncodedAction, ExecutionLocus,
-    MAX_TEXT_BYTES, OperationKind, RECALL_SUMMARY_BYTES, asks_first, codes, press_confirms,
-    undo_takes_back,
+    MAX_TEXT_BYTES, OperationKind, asks_first, codes, press_confirms, undo_takes_back,
 };
-pub use agent_disclosure::hidden_from_agents;
 pub use api::{
     ActionAddress, ActionDescriptor, ActionEffect, ApiError, InputSpec, NOT_THE_ASKED_PERSON,
     ResourceViewDescriptor,

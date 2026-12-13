@@ -176,7 +176,8 @@ pub fn typed(event: &DocumentEvent) -> bool {
 }
 
 /// Whether the message `event` made is in a direct conversation of `person` and `agent` alone:
-/// one whose people are those two.
+/// either directly in a `Direct` (`/$in/people`) or in a `"New chat"` `Thread` nested inside that
+/// `Direct` (`/$in/$in/people`).
 #[must_use]
 pub fn alone_with(
     event: &DocumentEvent,
@@ -186,7 +187,11 @@ pub fn alone_with(
     let Some(people) = event
         .after
         .as_ref()
-        .and_then(|after| after.pointer("/$in/people"))
+        .and_then(|after| {
+            after
+                .pointer("/$in/people")
+                .or_else(|| after.pointer("/$in/$in/people"))
+        })
         .and_then(Value::as_array)
     else {
         return false;
@@ -437,6 +442,7 @@ impl Answers {
             saver,
             workspace,
             invocation,
+            explicit_retry,
         } = answer_of(caller, request)?;
         let stop = Arc::new(AtomicBool::new(false));
         self.going
@@ -478,7 +484,7 @@ impl Answers {
                     noter.note_steps_under(&invocation, run, leaves_out);
                 });
             }
-            let answering = engine.answer_reporting(
+            let answering = engine.answer_turn(
                 workspace,
                 agent,
                 place,
@@ -486,6 +492,7 @@ impl Answers {
                 saver,
                 (invocation, stop),
                 reports,
+                explicit_retry,
             );
             answering.then(move |started| {
                 going.lock_recover().remove(&invocation);
@@ -504,9 +511,11 @@ impl Answers {
                         }),
                         resources: Vec::new(),
                     }),
-                    // The turn failed: the shortcut's one retry asks the answer again
-                    // with the same cause, until its attempts run out.
-                    Some(Err(why)) => Err(Box::new(not_started(why, true))),
+                    // Permanent failures carry `retryable: false` so the trigger scheduler does
+                    // not re-queue them in a loop; transient failures remain retryable.
+                    Some(Err(failure)) => {
+                        Err(Box::new(not_started(failure.message, failure.retryable)))
+                    }
                     None => Err(Box::new(not_started(
                         "this device's agents stopped".to_owned(),
                         true,
@@ -537,6 +546,8 @@ struct Answer {
     workspace: String,
     /// The invocation it runs under.
     invocation: InvocationId,
+    /// Whether this invocation was triggered by an explicit user `host.retry`.
+    explicit_retry: bool,
 }
 
 /// The change the answer `request` answers, and where it was made: what a live activity says it
@@ -590,12 +601,19 @@ fn answer_of(caller: &Caller, request: &InvokeRequest) -> Result<Answer, String>
     if event.workspace != workspace {
         return Err("the change belongs to another workspace".into());
     }
+    let explicit_retry = request.context.as_ref().is_some_and(|context| {
+        context
+            .facets
+            .iter()
+            .any(|facet| facet.key == tilo_invocations::RETRY_FACET)
+    });
     Ok(Answer {
         place,
         event,
         saver,
         workspace,
         invocation: request.invocation,
+        explicit_retry,
     })
 }
 

@@ -15,6 +15,7 @@ d-dfa355zv = Den Assistenten fragen
     .doc = Schreibt `body` an den Assistenten des Arbeitsbereichs in der Direktunterhaltung mit ihm.
     .w-type-a-message-first = Schreib zuerst eine Nachricht
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
 
 d-dfa355zv-body = Text
 
@@ -256,9 +257,6 @@ d-5bgkdcjd = Schritt-Karte
     .w-edits = { $changes } Änderungen
     .w-undo = Rückgängig
     .w-failed = Fehlgeschlagen
-    .w-allow = Erlauben
-    .w-always = Immer
-    .w-deny = Ablehnen
     .w-output = Ausgabe
 
 d-inu65gie = Arbeitet
@@ -270,6 +268,7 @@ d-byxs7gw6 = Neuer Chat
     .doc = Startet einen neuen Chat mit dem Assistenten.
     .w-new-chat = Neuer Chat
     .w-your-assistant-isn-t-set-up = Dein Assistent ist nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
 
 d-byxs7gw6-title = Titel
 
@@ -278,12 +277,23 @@ d-es6ow2lg = Vorschlag
 d-hvjkch3s = Neuer Chat
 
 d-b7madbju = Im Chat fragen
+    .w-type-a-message-first = Schreib zuerst eine Nachricht
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
+    .w-that-chat-doesn-t-belong-to = Dieser Chat gehört nicht zu deiner Unterhaltung mit dem Assistenten
+
+d-wzhv32d6 = Im Chat fragen
 
 d-b7madbju-thread = Chat
 
 d-b7madbju-body = Nachricht
 
 d-7nrkvmei = Chat archivieren
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
+    .w-that-chat-doesn-t-belong-to = Dieser Chat gehört nicht zu deiner Unterhaltung mit dem Assistenten
+
+d-7m7odx6o = Chat archivieren
 
 d-7nrkvmei-thread = Chat
 

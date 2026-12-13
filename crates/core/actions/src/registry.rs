@@ -141,11 +141,6 @@ impl ActionRegistry {
     pub fn contains(&self, type_id: &str) -> bool {
         self.decoders.contains_key(type_id)
     }
-
-    /// Every registered action type id (the general-scope enumeration boundary).
-    pub fn type_ids(&self) -> Vec<&str> {
-        self.decoders.keys().map(String::as_str).collect()
-    }
 }
 
 /// A `T` from its JSON bytes, through a JSON value: one byte parser for

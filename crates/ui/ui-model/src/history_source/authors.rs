@@ -94,62 +94,6 @@ impl AuthorDirectory {
         self.by_actor.insert(actor_hex.to_lowercase(), author);
     }
 
-    /// The directory presence names the workspace's members through: every
-    /// device by what the workspace calls it, every agent as that agent for the
-    /// person it works for, and every person by the root key they write as. What
-    /// a folder file's version names — the person who signed it and the computer
-    /// that vouched for it — resolves through this, so a row reads "Ada" and
-    /// "Claude Code" on a page as it does on a computer.
-    #[must_use]
-    pub fn from_presence(presence: &tilo_ui_base::presence::PresenceCtx) -> Self {
-        use tilo_ui_base::permissions::MemberId;
-        let mut directory = Self::new();
-        // Everyone presence names: a person by the root key their writes
-        // carry — what a file version's actor names — and software by the
-        // agent it is, for the person it acts for.
-        for (id, name) in &presence.names {
-            let name = name.trim();
-            // A person the roster holds unnamed is named as the window names someone unnamed,
-            // never left to read as their key; software nobody named keeps its own name.
-            let shown = if name.is_empty() && id.is_person() {
-                tilo_ui_base::presence::unnamed_person_label()
-            } else {
-                name.to_owned()
-            };
-            if shown.is_empty() {
-                continue;
-            }
-            match id {
-                MemberId::Person(key) => {
-                    directory.register_member(id, author_for_identity(shown.clone(), key));
-                    directory.register_device(key, shown);
-                }
-                MemberId::Agent { .. } | MemberId::Bot(_) => {
-                    let (red, green, blue) = tilo_ui_base::presence::member_color(id);
-                    let person = presence
-                        .acting_for(id)
-                        .and_then(MemberId::person_id)
-                        .unwrap_or_default()
-                        .to_owned();
-                    directory.register_device(id.id(), shown.clone());
-                    directory.register_agent(
-                        id.id(),
-                        HistoryAgent {
-                            agent: id.clone(),
-                            label: shown.clone(),
-                            rgb: (red, green, blue),
-                            person,
-                        },
-                    );
-                }
-            }
-        }
-        if let Some(me) = presence.self_id().filter(|me| me.is_person()) {
-            directory.set_reader(me.clone());
-        }
-        directory
-    }
-
     /// Bind `member` to how they are named, so the changes they make and the
     /// changes made on their behalf both name them.
     pub fn register_member(&mut self, member: &tilo_actions::MemberId, author: HistoryAuthor) {

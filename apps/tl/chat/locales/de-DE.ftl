@@ -405,7 +405,6 @@ d-dcprca6g = Hier wird im Thread geschrieben
 d-h327uiql = Frage und Antwort
 
 d-hjw5xd6b = Gesagt
-    .w-a-view-to-add-to-your = Eine Ansicht, die du den eigenen hinzufügen kannst
 
 d-peb7lz2j-to = An
 
@@ -418,6 +417,10 @@ d-qaa5kdra-to = An
 d-qaa5kdra-title = Titel
 
 d-qaa5kdra-definition = Definition
+
+d-qaa5kdra-reply_to = Antwort auf
+
+d-qaa5kdra-turn = Durchlauf
 
 d-vhmhrq2t-to = An
 
@@ -977,9 +980,12 @@ d-lzqy37mf = Zugschritte
 
 d-wysicvmq = Zugschritt
     .w-failed = Fehlgeschlagen
+
+d-klarcdoz = Schritt-Freigabe
     .w-allow = Erlauben
     .w-always = Immer
     .w-deny = Verweigern
+    .w-waiting-for-approval-details = Warte auf Freigabedetails…
 
 d-nvzanb5n = Fremde Id
     .doc = Ihre Id dort, wenn eine Brücke sie trägt: der Kanal, die Kategorie oder die Unterhaltung dort.
@@ -1538,3 +1544,43 @@ d-v5ji6ddi = Neuer Chat
 d-v5ji6ddi-who = Person
 
 d-v5ji6ddi-name = Name
+
+d-b6g23jjx = In Ansichten speichern
+    .doc = Speichert die Ansicht der Nachricht über das Hinzufügen von Ansichten in den eigenen Ansichten und behält die ursprüngliche Autorschaft bei.
+    .did = hat eine Ansicht gespeichert
+    .w-the-message-carries-no-view = Die Nachricht trägt keine Ansicht
+
+d-b6g23jjx-existing = Vorhanden
+
+d-ouoyd47p = In Ansichten speichern
+
+d-max36ueu = Ansicht öffnen
+    .doc = Öffnet eine bestimmte gespeicherte Ansichtsressource in einem eigenen Fenster, optional neben dem aktuellen Fenster.
+    .w-save-the-view-first = Speichere die Ansicht zuerst
+
+d-max36ueu-resource = Ressource
+
+d-max36ueu-beside = Daneben
+
+d-4ylhss5d = Ansicht öffnen
+
+d-7sqdhzws = Ansicht öffnen
+    .doc = Speichert die Ansicht der Nachricht einmalig (und verwendet eine vorhandene gespeicherte Ansicht wieder) und öffnet diese bestimmte gespeicherte Ansicht.
+
+d-7sqdhzws-existing = Vorhanden
+
+d-7sqdhzws-beside = Daneben
+
+d-py7b72gl = Gesendete Ansicht
+    .w-edit-view = Ansicht bearbeiten
+    .w-view-title = Titel der Ansicht
+    .w-view-my-view = view meine_ansicht() {"{"} ... {"}"}
+    .w-save-changes = Änderungen speichern
+    .w-cancel = Abbrechen
+    .w-saved = Gespeichert
+    .w-save-to-views = In Ansichten speichern
+    .w-saved-to-views = In Ansichten gespeichert
+    .w-close-editor = Editor schließen
+    .w-edit = Bearbeiten
+    .w-open-beside = Daneben öffnen
+    .w-a-view-to-add-to-your = Eine Ansicht, die du den eigenen hinzufügen kannst

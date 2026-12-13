@@ -13,7 +13,11 @@ impl WebRender for NavShell {
     fn render_web(props: NavShellProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let has_sidebar = ctx.has_part("sidebar");
         let has_overview = ctx.has_part("overview") && !props.nothing_listed;
-        let has_inspector = ctx.has_part("inspector") && !props.nothing_listed;
+        let has_content = ctx.has_part("content");
+        let overview_only = has_overview && !has_content;
+        let has_inspector = ctx.has_part("inspector")
+            && !props.nothing_listed
+            && props.inspector_open != Some(false);
         let has_actions = ctx.has_part("actions");
         let has_sidebar_actions = ctx.has_part("sidebar_actions");
         let has_overview_actions = ctx.has_part("overview_actions");
@@ -30,6 +34,9 @@ impl WebRender for NavShell {
         if has_overview {
             cls.push_str(" has-overview");
         }
+        if overview_only {
+            cls.push_str(" overview-only");
+        }
         if has_inspector {
             cls.push_str(" has-inspector");
         }
@@ -45,6 +52,12 @@ impl WebRender for NavShell {
             out.push_str(" data-sidebar-collapsed=\"1\"");
         }
         out.push('>');
+
+        if has_sidebar {
+            out.push_str(
+                "<div class=\"w-drawer-backdrop\" data-drawer-close=\"true\" aria-hidden=\"true\"></div>",
+            );
+        }
 
         out.push_str("<div class=\"w-nav-columns\">");
 
@@ -81,6 +94,14 @@ impl WebRender for NavShell {
             {
                 out.push_str("<div class=\"w-nav-pane-head\">");
                 out.push_str("<div class=\"w-nav-pane-title-wrap\">");
+                if has_sidebar && overview_only {
+                    let _ = write!(
+                        out,
+                        "<button type=\"button\" class=\"w-btn plain icon-only w-sidebar-toggle\" \
+                         data-a=\"toggle_sidebar\" aria-label=\"Toggle sidebar\">{}</button>",
+                        ctx.icon_svg(tilo_ui_base::icons::Icon::PanelLeft)
+                    );
+                }
                 if let Some(ot) = props.overview_title.as_deref().filter(|s| !s.is_empty()) {
                     let _ = write!(
                         out,
@@ -107,7 +128,11 @@ impl WebRender for NavShell {
         }
 
         // 3. Main content column
-        out.push_str("<main class=\"w-nav-main\">");
+        if overview_only {
+            out.push_str("<main class=\"w-nav-main\" data-empty=\"1\">");
+        } else {
+            out.push_str("<main class=\"w-nav-main\">");
+        }
         let show_head = props.title.is_some()
             || props.can_go_back
             || props.page
@@ -152,16 +177,32 @@ impl WebRender for NavShell {
             }
             out.push_str("</div>");
             if has_actions {
-                let _ = write!(
-                    out,
-                    "<div class=\"w-nav-actions\">\
-                     <details class=\"w-overflow-menu\">\
-                     <summary class=\"w-btn plain icon-only\" aria-label=\"More actions\" title=\"More actions\">{}</summary>\
-                     <div class=\"w-menu-popup\" role=\"menu\">",
-                    ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
-                );
-                ctx.render_part("actions", out);
-                out.push_str("</div></details></div>");
+                let mut actions_html = String::new();
+                ctx.render_part("actions", &mut actions_html);
+                let items = split_action_items(&actions_html);
+                out.push_str("<div class=\"w-nav-actions\">");
+                if items.is_empty() {
+                    out.push_str(&actions_html);
+                } else {
+                    let inline_limit = if compact { 2 } else { 3 };
+                    for item in items.iter().take(inline_limit) {
+                        out.push_str(item);
+                    }
+                    if items.len() > inline_limit {
+                        let _ = write!(
+                            out,
+                            "<details class=\"w-overflow-menu\">\
+                             <summary class=\"w-btn plain icon-only\" aria-label=\"More actions\" title=\"More actions\">{}</summary>\
+                             <div class=\"w-menu-popup\" role=\"menu\">",
+                            ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+                        );
+                        for item in items.iter().skip(inline_limit) {
+                            out.push_str(item);
+                        }
+                        out.push_str("</div></details>");
+                    }
+                }
+                out.push_str("</div>");
             }
             out.push_str("</header>");
         }
@@ -177,7 +218,7 @@ impl WebRender for NavShell {
             out,
             "<div class=\"w-nav-content\" data-kind=\"{kind_attr}\">"
         );
-        if ctx.has_part("content") {
+        if has_content {
             ctx.render_part("content", out);
         } else {
             ctx.render_default_children(out);
@@ -200,6 +241,119 @@ impl WebRender for NavShell {
         }
         out.push_str("</div>");
     }
+}
+
+/// Split rendered header actions into top-level HTML elements so the first few can stand inline
+/// in `.w-nav-actions` and the rest overflow into `.w-overflow-menu`. If the actions were wrapped
+/// in a single layout container (`<div class="w-row"...>` or `<div class="w-box"...>`), unwrap it
+/// once so individual buttons are counted cleanly.
+fn split_action_items(html: &str) -> Vec<&str> {
+    let mut items = split_top_level_elements(html);
+    if items.len() == 1 {
+        let single = items[0].trim();
+        if (single.starts_with("<div class=\"w-row\"")
+            || single.starts_with("<div class=\"w-box\"")
+            || single.starts_with("<div class=\"w-col\""))
+            && single.ends_with("</div>")
+            && let Some(open_end) = single.find('>')
+        {
+            let inner = &single[open_end + 1..single.len() - 6];
+            let unwrapped = split_top_level_elements(inner);
+            if unwrapped.len() > 1 {
+                items = unwrapped;
+            }
+        }
+    }
+    items
+}
+
+fn split_top_level_elements(html: &str) -> Vec<&str> {
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        if bytes[i] != b'<' {
+            let start = i;
+            while i < len && bytes[i] != b'<' {
+                i += 1;
+            }
+            let chunk = html[start..i].trim();
+            if !chunk.is_empty() {
+                out.push(chunk);
+            }
+            continue;
+        }
+        let start = i;
+        let mut depth: usize = 0;
+        while i < len {
+            if bytes[i] == b'<' {
+                let is_close = i + 1 < len && bytes[i + 1] == b'/';
+                let name_start = if is_close { i + 2 } else { i + 1 };
+                let mut name_end = name_start;
+                while name_end < len
+                    && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'-')
+                {
+                    name_end += 1;
+                }
+                let tag = &html[name_start..name_end];
+                let mut j = name_end;
+                let mut in_quote: u8 = 0;
+                while j < len {
+                    let b = bytes[j];
+                    if in_quote != 0 {
+                        if b == in_quote {
+                            in_quote = 0;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        in_quote = b;
+                    } else if b == b'>' {
+                        break;
+                    }
+                    j += 1;
+                }
+                let self_closing = j > 0 && bytes[j.saturating_sub(1)] == b'/';
+                let is_void = matches!(
+                    tag,
+                    "input"
+                        | "img"
+                        | "br"
+                        | "hr"
+                        | "meta"
+                        | "link"
+                        | "source"
+                        | "path"
+                        | "circle"
+                        | "rect"
+                        | "line"
+                        | "polygon"
+                        | "polyline"
+                );
+                i = (j + 1).min(len);
+                if is_close {
+                    depth = depth.saturating_sub(1);
+                } else if !self_closing && !is_void {
+                    depth += 1;
+                }
+                if depth == 0 {
+                    break;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let elem = html[start..i].trim();
+        if !elem.is_empty() {
+            out.push(elem);
+        }
+    }
+    out
 }
 
 impl AndroidRender for NavShell {

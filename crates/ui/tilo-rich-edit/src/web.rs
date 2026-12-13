@@ -44,7 +44,7 @@ impl WebRender for BlockEditor {
         let ph = props.placeholder.as_deref().unwrap_or("Start writing…");
         let _ = write!(
             out,
-            "<textarea class=\"w-input w-block-editor\" rows=\"12\" data-a=\"edit\" data-k=\"{}\" placeholder=\"{}\">{}</textarea>",
+            "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-k=\"{}\" placeholder=\"{}\">{}</textarea>",
             escape(ctx.key()),
             escape(ph),
             escape(&text)
@@ -78,7 +78,10 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
         }
     };
 
-    for block in &doc.blocks {
+    let blocks = &doc.blocks;
+    let mut idx = 0;
+    while idx < blocks.len() {
+        let block = &blocks[idx];
         let kind = block.kind.as_str();
         if kind == "list_item" || kind == "bullet" || kind == "numbered" || kind == "task" {
             let ordered = kind == "numbered"
@@ -124,6 +127,7 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
             }
             render_rich_inline(&block.text, &block.marks, doc, out);
             out.push_str("</li>");
+            idx += 1;
             continue;
         }
         close_lists(&mut in_ul, &mut in_ol, out);
@@ -142,21 +146,77 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
                 let _ = write!(out, "<h{lvl}>");
                 render_rich_inline(&block.text, &block.marks, doc, out);
                 let _ = write!(out, "</h{lvl}>");
+                idx += 1;
             }
             "code" | "code_block" => {
-                out.push_str("<pre class=\"w-reading-code\"><code>");
-                out.push_str(&escape(&block.text));
-                out.push_str("</code></pre>");
+                let lang = match block
+                    .attrs
+                    .get("language")
+                    .or_else(|| block.attrs.get("lang"))
+                {
+                    Some(tilo_ui_graph::rich::Attr::Text(s)) if !s.trim().is_empty() => s.trim(),
+                    _ => "",
+                };
+                let escaped_code = escape(&block.text);
+                out.push_str("<div class=\"w-code-block\"><div class=\"w-code-head\">");
+                let _ = write!(
+                    out,
+                    "<span class=\"w-code-lang\">{}</span>",
+                    escape(if lang.is_empty() { "code" } else { lang })
+                );
+                let _ = write!(
+                    out,
+                    "<button type=\"button\" class=\"w-btn plain small w-code-copy\" data-copy-code=\"1\" data-copy-text=\"{escaped_code}\" aria-label=\"Copy code\">{}<span>Copy</span></button>",
+                    tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Copy)
+                );
+                out.push_str("</div><pre class=\"w-reading-code\"><code>");
+                out.push_str(&escaped_code);
+                out.push_str("</code></pre></div>");
+                idx += 1;
+            }
+            "table" => {
+                render_markdown_table_lines(&block.text.lines().collect::<Vec<_>>(), out);
+                idx += 1;
             }
             "quote" | "blockquote" => {
                 out.push_str("<blockquote>");
                 render_rich_inline(&block.text, &block.marks, doc, out);
                 out.push_str("</blockquote>");
+                idx += 1;
             }
             "divider" | "rule" => {
                 out.push_str("<hr class=\"w-rule\">");
+                idx += 1;
             }
             _ => {
+                // Check if consecutive pipe-delimited paragraph blocks form a markdown table
+                if is_pipe_table_line(&block.text)
+                    && idx + 1 < blocks.len()
+                    && is_table_separator_line(&blocks[idx + 1].text)
+                {
+                    let mut lines = vec![block.text.as_str(), blocks[idx + 1].text.as_str()];
+                    let mut end = idx + 2;
+                    while end < blocks.len()
+                        && matches!(blocks[end].kind.as_str(), "paragraph" | "text" | "")
+                        && is_pipe_table_line(&blocks[end].text)
+                    {
+                        lines.push(blocks[end].text.as_str());
+                        end += 1;
+                    }
+                    render_markdown_table_lines(&lines, out);
+                    idx = end;
+                    continue;
+                }
+                // Check if a multi-line paragraph itself holds a pipe-delimited markdown table
+                let raw_lines: Vec<&str> = block.text.lines().collect();
+                if raw_lines.len() >= 2
+                    && is_pipe_table_line(raw_lines[0])
+                    && is_table_separator_line(raw_lines[1])
+                {
+                    render_markdown_table_lines(&raw_lines, out);
+                    idx += 1;
+                    continue;
+                }
                 // Check if the entire paragraph is an embed/transclusion card
                 let full_embed = block.marks.iter().find(|m| {
                     (m.name == "embed" || m.name == "transclusion")
@@ -172,10 +232,70 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
                     render_rich_inline(&block.text, &block.marks, doc, out);
                     out.push_str("</p>");
                 }
+                idx += 1;
             }
         }
     }
     close_lists(&mut in_ul, &mut in_ol, out);
+}
+
+fn is_pipe_table_line(line: &str) -> bool {
+    let t = line.trim();
+    t.contains('|') && t.trim_matches('|').contains('|')
+}
+
+fn is_table_separator_line(line: &str) -> bool {
+    let t = line.trim();
+    if !t.contains('|') || !t.contains('-') {
+        return false;
+    }
+    t.trim_matches('|').split('|').all(|cell| {
+        let c = cell.trim();
+        !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':'))
+    })
+}
+
+fn split_table_cells(line: &str) -> Vec<&str> {
+    let t = line.trim();
+    let trimmed = t.strip_prefix('|').unwrap_or(t);
+    let trimmed = trimmed.strip_suffix('|').unwrap_or(trimmed);
+    trimmed.split('|').map(str::trim).collect()
+}
+
+fn render_markdown_table_lines(lines: &[&str], out: &mut String) {
+    let non_empty: Vec<&str> = lines
+        .iter()
+        .copied()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return;
+    }
+    let has_header_sep = non_empty.len() >= 2 && is_table_separator_line(non_empty[1]);
+    out.push_str("<div class=\"w-table-wrap\"><table class=\"w-table\">");
+    let body_start = if has_header_sep {
+        out.push_str("<thead><tr>");
+        for cell in split_table_cells(non_empty[0]) {
+            let _ = write!(out, "<th>{}</th>", escape(cell));
+        }
+        out.push_str("</tr></thead>");
+        2
+    } else {
+        0
+    };
+    out.push_str("<tbody>");
+    for row in &non_empty[body_start..] {
+        if is_table_separator_line(row) {
+            continue;
+        }
+        out.push_str("<tr>");
+        for cell in split_table_cells(row) {
+            let _ = write!(out, "<td>{}</td>", escape(cell));
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</tbody></table></div>");
 }
 
 fn render_embed_card(
@@ -200,7 +320,7 @@ fn render_embed_card(
     );
     let _ = write!(
         out,
-        "<div class=\"w-embed-head\"><span class=\"w-embed-title\">{}</span>",
+        "<div class=\"w-embed-head\"><span class=\"w-embed-title\">{}</span><div class=\"w-embed-actions\">",
         escape(if title.is_empty() {
             fallback_text
         } else {
@@ -214,7 +334,12 @@ fn render_embed_card(
             escape(d)
         );
     }
-    out.push_str("</div>");
+    let _ = write!(
+        out,
+        "<button type=\"button\" class=\"w-btn plain icon-only small w-embed-split\" data-split-open=\"{}\" data-stop-prop=\"true\" aria-label=\"Open beside\" title=\"Open beside\">{}</button></div></div>",
+        escape(reference),
+        tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::PanelRight)
+    );
     if let Some(preview) = embed.and_then(|e| e.preview.as_ref())
         && !preview.is_empty()
     {
@@ -346,7 +471,7 @@ impl WebRender for RichInput {
         let dis = if !props.enabled { " disabled" } else { "" };
         let _ = write!(
             out,
-            "<textarea class=\"w-input w-rich-input\" rows=\"2\" data-a=\"edit\" data-submit=\"1\" data-k=\"{}\" placeholder=\"{}\"{dis}>{}</textarea>",
+            "<textarea class=\"w-input w-rich-input\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-submit=\"1\" data-k=\"{}\" placeholder=\"{}\"{dis}>{}</textarea>",
             escape(ctx.key()),
             escape(ph),
             escape(&text)

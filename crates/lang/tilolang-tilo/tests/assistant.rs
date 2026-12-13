@@ -81,7 +81,29 @@ fn a_reading_that_arrives_later_offers_the_providers_it_names() {
     assert_shows(&mut open, "Sign in with ChatGPT");
     models_with_presets(&ada);
     open.poll_patches().expect("the reading reaches the window");
-    assert_shows(&mut open, "Use an API key");
+    assert_shows(&mut open, "Other provider or API key");
+    assert_shows(&mut open, "OpenAI");
+
+    let sent = Sent::new();
+    ada.host.runtime().set_foreign_invoker(sent.clone());
+    let openai_key = open
+        .tree()
+        .of_kind("ui.MenuItem")
+        .into_iter()
+        .find(|node| node.props.get("label") == Some(&Value::text("OpenAI")))
+        .unwrap_or_else(|| panic!("expected selectable OpenAI preset:\n{}", drawn(open.tree())))
+        .key
+        .clone();
+    open.fire(&openai_key, "choose")
+        .expect("OpenAI preset is selectable");
+    open.poll_patches().expect("choosing preset settles");
+    let added = sent.last_args("add-preset");
+    assert!(
+        added
+            .iter()
+            .any(|(key, value)| key == "preset" && *value == Value::text("openai")),
+        "choosing OpenAI adds the openai preset: {added:?}"
+    );
 }
 
 /// The workspace's record of its agents, holding the assistant or nobody.
@@ -112,6 +134,18 @@ fn assistant() -> Actor {
     ))
 }
 
+/// Packages loaded into the Assistant test workspace.
+fn assistant_packages() -> Vec<(&'static str, &'static str)> {
+    let mut packages = crate::fixtures::TASKS_SET.to_vec();
+    packages.insert(0, CHAT);
+    packages.push(ASSISTANT);
+    packages.push((
+        include_str!("../../../../apps/tl/views/app.tl"),
+        include_str!("../../../../apps/tl/views/app.ids"),
+    ));
+    packages
+}
+
 /// Ada's workspace with Chat and Assistant, whose policy admits her assistant as a member that
 /// writes and tells people, as its answers do. The host decides as Ada, and as her assistant
 /// acting for her while `answering` holds.
@@ -128,13 +162,7 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
         Grantee::person("ada"),
     ));
     let policy = Arc::new(policy);
-    let mut packages = crate::fixtures::TASKS_SET.to_vec();
-    packages.insert(0, CHAT);
-    packages.push(ASSISTANT);
-    packages.push((
-        include_str!("../../../../apps/tl/views/app.tl"),
-        include_str!("../../../../apps/tl/views/app.ids"),
-    ));
+    let packages = assistant_packages();
     let (ada, _) = Replica::following("ada", Workspace::new(), &packages, move || {
         let ada = MemberAccess::person(policy.clone(), "ada");
         Some(if answering.load(Ordering::Relaxed) {
@@ -145,7 +173,7 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
     });
     ada.host.set_clock(|| "2026-10-29T10:00:00Z".to_owned());
     let metas = tilolang_tilo::platform::platform_packages().expect("the platform reads");
-    for app in ["tilo.workspace", "tilo.models"] {
+    for app in ["tilo.workspace", "tilo.models", "tilo.invocations"] {
         let meta = metas
             .iter()
             .find(|meta| meta.app == app)
@@ -153,6 +181,7 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
             .clone();
         let _ = ada.host.runtime().load_foreign(meta);
     }
+    let _ = ada.host.runtime().load_foreign(tilolang::actions_meta());
     reading(
         &ada,
         "session:apps",
@@ -869,4 +898,784 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     assert_shows(&mut open, "Created task #42");
     assert_shows(&mut open, "2 workspace changes");
     assert_shows(&mut open, "Undo");
+}
+
+/// Helper to invoke a named action on `app` as Ada and return the raw `Result`.
+fn invoke_as_ada(
+    ada: &Replica,
+    app: &str,
+    action_name: &str,
+    args: Vec<Value>,
+) -> Result<InvokeOutcome, tilolang_runtime::RuntimeError> {
+    let action_id = ada
+        .host
+        .package(app)
+        .unwrap_or_else(|| panic!("{app} runs here"))
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == action_name)
+        .unwrap_or_else(|| panic!("{app}#{action_name}"))
+        .id
+        .clone();
+    ada.host.runtime().invoke_action(
+        &Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+        (action_id.as_str(), args),
+    )
+}
+
+/// `ask_in_thread` and `archive_chat` refuse any `chat.Thread` that does not belong to the
+/// invoker's direct conversation with their live authorized assistant.
+#[test]
+fn ask_in_thread_and_archive_chat_refuse_wrong_thread() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+
+    let chat_root = ada.root(CHAT_APP);
+    let channel = ada.call(
+        CHAT_APP,
+        "new_channel",
+        vec![Value::resource(&chat_root), Value::text("general")],
+    );
+    let msg = ada.call(
+        CHAT_APP,
+        "send",
+        vec![
+            channel.clone(),
+            Value::Rich(RichValue::from_text("Topic starter")),
+        ],
+    );
+    let foreign_thread = ada.call(
+        CHAT_APP,
+        "start_thread",
+        vec![channel, msg, Value::text("General thread")],
+    );
+    let foreign_ref = target(&foreign_thread);
+    let assistant_root = ada.root(ASSISTANT_APP);
+
+    let denied_ask = invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "ask_in_thread",
+        vec![
+            Value::resource(&assistant_root),
+            foreign_thread.clone(),
+            Value::Rich(RichValue::from_text("Sneak into general")),
+        ],
+    );
+    assert!(
+        format!("{denied_ask:?}").contains("doesn't belong to your assistant conversation"),
+        "wrong-thread ask_in_thread must be refused: {denied_ask:?}"
+    );
+    assert_eq!(
+        ada.read(&foreign_ref, "messages"),
+        Value::List(vec![]),
+        "no message may be written into the foreign thread"
+    );
+
+    let denied_archive = invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "archive_chat",
+        vec![Value::resource(&assistant_root), foreign_thread],
+    );
+    assert!(
+        format!("{denied_archive:?}").contains("doesn't belong to your assistant conversation"),
+        "wrong-thread archive_chat must be refused: {denied_archive:?}"
+    );
+    assert_eq!(
+        ada.read(&foreign_ref, "archived"),
+        Value::Bool(false),
+        "foreign thread must remain unarchived"
+    );
+}
+
+/// Revoking the assistant's live workspace membership causes `ask`, `ask_in_thread`, and
+/// `archive_chat` to refuse cleanly even for an existing assistant thread.
+#[test]
+fn ask_and_thread_actions_refuse_when_assistant_membership_is_revoked() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+
+    let assistant_root = ada.root(ASSISTANT_APP);
+    let own_thread = ada.call(
+        ASSISTANT_APP,
+        "new_chat",
+        vec![Value::resource(&assistant_root), Value::text("Planning")],
+    );
+    let own_ref = target(&own_thread);
+
+    // Revoke assistant membership from policy while roster reading still lists it.
+    let mut members = ada.host.runtime().member_policy();
+    members.retain(|member| member.who() != assistant());
+    ada.host.take_member_policy(members, None);
+
+    let denied_ask = invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "ask",
+        vec![
+            Value::resource(&assistant_root),
+            Value::Rich(RichValue::from_text("Still there?")),
+        ],
+    );
+    assert!(
+        format!("{denied_ask:?}").contains("Your assistant is unavailable"),
+        "ask must refuse when assistant membership is revoked: {denied_ask:?}"
+    );
+
+    let denied_thread = invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "ask_in_thread",
+        vec![
+            Value::resource(&assistant_root),
+            own_thread.clone(),
+            Value::Rich(RichValue::from_text("Still there in thread?")),
+        ],
+    );
+    assert!(
+        format!("{denied_thread:?}").contains("Your assistant is unavailable"),
+        "ask_in_thread must refuse when assistant membership is revoked: {denied_thread:?}"
+    );
+    assert_eq!(
+        ada.read(&own_ref, "messages"),
+        Value::List(vec![]),
+        "no message may be written after membership revocation"
+    );
+
+    let denied_archive = invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "archive_chat",
+        vec![Value::resource(&assistant_root), own_thread],
+    );
+    assert!(
+        format!("{denied_archive:?}").contains("Your assistant is unavailable"),
+        "archive_chat must refuse when assistant membership is revoked: {denied_archive:?}"
+    );
+    assert_eq!(
+        ada.read(&own_ref, "archived"),
+        Value::Bool(false),
+        "thread must remain unarchived after membership revocation"
+    );
+}
+
+/// Bridges `tilo.actions#call` for `so.tilo.lang.views/views#add` and
+/// `so.tilo.session/shell#open` so tests exercise the real Save / Edit / Open beside buttons in
+/// `apps/tl/chat/app.tl`, including permission denials, reuse without duplicates, and exact
+/// target navigation.
+struct ViewActionBridge {
+    host: tilolang_tilo::host::Host,
+    callees: tilolang_tilo::call::Callees,
+    deny_save: Arc<AtomicBool>,
+    save_calls: Arc<std::sync::atomic::AtomicUsize>,
+    opened: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>,
+}
+
+impl tilolang_runtime::delegate::Invoker for ViewActionBridge {
+    fn invoke(
+        &self,
+        invocation: &tilolang_runtime::delegate::Invocation,
+    ) -> tilolang_runtime::delegate::Invoked {
+        use tilolang_runtime::delegate::{Invocation, Invoked as DelegateInvoked};
+        use tilolang_tilo::task::Answered;
+        let Invocation::Action {
+            app, name, args, ..
+        } = invocation
+        else {
+            return DelegateInvoked::Refused("unexpected non-action invocation".to_owned());
+        };
+        if app.as_str() != tilolang::ACTIONS_APP || name != "call" {
+            return DelegateInvoked::Refused(format!("unexpected foreign action {app}#{name}"));
+        }
+        let address = args
+            .iter()
+            .find_map(|(k, v)| match (k.as_str(), v) {
+                ("address", Value::Text(text)) => Some(text.as_str()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let arguments = args
+            .iter()
+            .find_map(|(k, v)| match (k.as_str(), v) {
+                ("arguments", Value::Json(doc)) => Some(doc.as_ref()),
+                _ => None,
+            })
+            .cloned()
+            .unwrap_or(Json::Null);
+
+        match address {
+            "so.tilo.lang.views/views#add" => {
+                self.save_calls.fetch_add(1, Ordering::Relaxed);
+                if self.deny_save.load(Ordering::Relaxed) {
+                    return self.callees.answered(
+                        invocation,
+                        Answered::Done(json!({
+                            "value": {
+                                "id": "inv-save-denied",
+                                "status": "failed",
+                                "failure": "Not permitted to save views",
+                                "action": address,
+                                "started_ms": 1,
+                                "ended_ms": 2,
+                            },
+                            "resources": [],
+                        })),
+                    );
+                }
+                let msg_id = arguments
+                    .pointer("/m/id")
+                    .and_then(Json::as_str)
+                    .expect("views#add receives message id");
+                let chat_meta = self.host.package(CHAT_APP).expect("chat loaded").meta;
+                let msg_ty = crate::fixtures::type_id(&chat_meta, "Message");
+                let msg_ref = ResourceRef::parse_id(msg_id, msg_ty).expect("message ref");
+                let views_app = "so.tilo.lang.views";
+                let views_meta = self.host.package(views_app).expect("views loaded").meta;
+                let add_id = crate::fixtures::action_id(&views_meta, "add");
+                let views_root = self.host.root_of(views_app).expect("views root");
+                let outcome = self
+                    .host
+                    .runtime()
+                    .invoke_action(
+                        self.host.viewer(),
+                        (
+                            add_id.as_str(),
+                            vec![Value::resource(&views_root), Value::resource(&msg_ref)],
+                        ),
+                    )
+                    .expect("views#add runs");
+                let InvokeOutcome::Done(kept) = outcome else {
+                    panic!("views#add completed: {outcome:?}");
+                };
+                let saved_ref = target(&kept);
+                let published = format!("tl:{views_app}:{}", saved_ref.id_string());
+                self.callees.answered(
+                    invocation,
+                    Answered::Done(json!({
+                        "value": {
+                            "id": "inv-save-ok",
+                            "status": "ended",
+                            "action": address,
+                            "started_ms": 1,
+                            "ended_ms": 2,
+                            "output": { "resource": published },
+                            "records": [{
+                                "app": "Views",
+                                "app_id": views_app,
+                                "record": saved_ref.id_string(),
+                            }],
+                        },
+                        "resources": [],
+                    })),
+                )
+            }
+            "so.tilo.session/shell#open" => {
+                let resource = arguments
+                    .get("resource")
+                    .and_then(Json::as_str)
+                    .expect("shell#open receives resource")
+                    .to_owned();
+                let beside = arguments
+                    .get("beside")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned);
+                self.opened.lock().unwrap().push((resource, beside));
+                self.callees.answered(
+                    invocation,
+                    Answered::Done(json!({
+                        "value": {
+                            "id": "inv-open-ok",
+                            "status": "ended",
+                            "action": address,
+                            "started_ms": 1,
+                            "ended_ms": 2,
+                        },
+                        "resources": [],
+                    })),
+                )
+            }
+            other => DelegateInvoked::Refused(format!("unexpected actions.call address {other}")),
+        }
+    }
+}
+
+/// Finds a `ui.Button` by exact label across the window tree and any materialized virtual list rows.
+fn button_in(view: &mut ViewInstance, label: &str) -> String {
+    let all = drawn_all(view);
+    all.iter()
+        .flat_map(|tree| nodes(tree))
+        .find(|node| {
+            node.kind == "ui.Button" && node.props.get("label") == Some(&Value::text(label))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "missing ui.Button labelled {label:?} among shown: {:?}",
+                shown(view)
+            )
+        })
+        .key
+        .clone()
+}
+
+/// Exercises the real Save to Views / Edit / Open beside buttons on an agent-authored view:
+/// - Denials surface visibly with zero navigation and no saved copy.
+/// - Saving once then pressing Open beside and Edit reuses the saved view (no duplicate) and
+///   opens that specific saved view resource rather than the generic Views app.
+/// - Reopening that saved view performs a real bound task edit visible in a second session, and
+///   Undo reverts both sessions cleanly.
+/// - `chat#rewrite_view` updates the view in place and Undo restores the earlier version.
+#[test]
+fn generated_view_is_saved_reopened_rewritten_and_undone() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+
+    let mut open = window(&ada);
+    // Create a real workspace task that the generated view binds to.
+    let task_input = key_of(&open, "ui.TextInput");
+    open.fire_with(
+        &task_input,
+        "submit",
+        Some(&Value::text("Draft launch checklist")),
+    )
+    .unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Draft launch checklist");
+
+    select(&mut open, "Ask a question");
+    ada.call(
+        ASSISTANT_APP,
+        "ask",
+        vec![
+            Value::resource(&ada.root(ASSISTANT_APP)),
+            Value::Rich(RichValue::from_text("Show my launch task")),
+        ],
+    );
+    let direct = conversation(&ada);
+    let asked_msg = match ada.read(&direct, "messages") {
+        Value::List(items) => items.last().cloned().expect("user ask message"),
+        other => panic!("messages list: {other:?}"),
+    };
+
+    answering.store(true, Ordering::Relaxed);
+    let view_msg = ada.call_as(
+        &assistant(),
+        CHAT_APP,
+        "send_view",
+        vec![
+            Value::resource(&direct),
+            Value::text("Launch Tasks"),
+            Value::text(
+                r#"view launch_tasks() {
+                    for t in tasks.tasks.items {
+                        ui.Button(t.title) {
+                            on press: tasks.retitle(t, "Launch checklist approved")
+                        }
+                    }
+                }"#,
+            ),
+            Value::some(asked_msg),
+            Value::text("turn-view-1"),
+        ],
+    );
+    answering.store(false, Ordering::Relaxed);
+    let view_msg_ref = target(&view_msg);
+    assert_eq!(ada.read(&view_msg_ref, "turn"), Value::text("turn-view-1"));
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Draft launch checklist");
+    assert_shows(&mut open, "Save to Views");
+    assert_shows(&mut open, "Edit");
+    assert_shows(&mut open, "Open beside");
+
+    // Wire the foreign invoker bridge for `actions.call` (`views#add` and `shell#open`).
+    let deny_save = Arc::new(AtomicBool::new(true));
+    let save_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let opened: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let actions_meta = tilolang::actions_meta();
+    let invocations_meta =
+        tilolang_tilo::platform::platform_package("tilo.invocations").expect("invocations surface");
+    let callees = tilolang_tilo::call::Callees {
+        apps: std::collections::HashMap::from([
+            (actions_meta.app.clone(), actions_meta),
+            (invocations_meta.app.clone(), invocations_meta),
+        ]),
+        ..tilolang_tilo::call::Callees::default()
+    };
+    ada.host.runtime().set_foreign_invoker(ViewActionBridge {
+        host: ada.host.clone(),
+        callees,
+        deny_save: deny_save.clone(),
+        save_calls: save_calls.clone(),
+        opened: opened.clone(),
+    });
+
+    let views_app = "so.tilo.lang.views";
+    let views_root = ada.root(views_app);
+
+    // 1. Permission denial: pressing Save to Views, Open beside, and Edit surfaces the error
+    // visibly, saves nothing, and performs ZERO navigation.
+    let save_key = button_in(&mut open, "Save to Views");
+    open.fire(&save_key, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Not permitted to save views");
+    assert_eq!(ada.read(&views_root, "items"), Value::List(vec![]));
+    assert!(
+        opened.lock().unwrap().is_empty(),
+        "denied save must not navigate"
+    );
+
+    let beside_key = button_in(&mut open, "Open beside");
+    open.fire(&beside_key, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Not permitted to save views");
+    assert_eq!(ada.read(&views_root, "items"), Value::List(vec![]));
+    assert!(
+        opened.lock().unwrap().is_empty(),
+        "denied Open beside must not navigate"
+    );
+
+    let edit_key = button_in(&mut open, "Edit");
+    open.fire(&edit_key, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Not permitted to save views");
+    assert_eq!(ada.read(&views_root, "items"), Value::List(vec![]));
+    assert!(
+        opened.lock().unwrap().is_empty(),
+        "denied Edit must not navigate"
+    );
+
+    // 2. Allow save: Save to Views saves once; subsequent Open beside and Edit reuse the saved
+    // view (no duplicate) and open THAT specific saved view resource.
+    deny_save.store(false, Ordering::Relaxed);
+    save_calls.store(0, Ordering::Relaxed);
+
+    let save_key = button_in(&mut open, "Save to Views");
+    open.fire(&save_key, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(save_calls.load(Ordering::Relaxed), 1);
+    assert_shows(&mut open, "Saved");
+    assert!(
+        opened.lock().unwrap().is_empty(),
+        "Save to Views stays in place without navigating"
+    );
+    let saved_ref = match ada.read(&views_root, "items") {
+        Value::List(items) => {
+            assert_eq!(items.len(), 1, "exactly one saved view");
+            target(&items[0])
+        }
+        other => panic!("views.items list: {other:?}"),
+    };
+    assert_eq!(ada.read(&saved_ref, "author"), Value::Actor(assistant()));
+    let expected_addr = format!("tl:{views_app}:{}", saved_ref.id_string());
+
+    let beside_key = button_in(&mut open, "Open beside");
+    open.fire(&beside_key, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(
+        save_calls.load(Ordering::Relaxed),
+        1,
+        "Open beside after Save must reuse the saved view without duplicating"
+    );
+    assert_eq!(
+        match ada.read(&views_root, "items") {
+            Value::List(items) => items.len(),
+            other => panic!("views.items list: {other:?}"),
+        },
+        1
+    );
+    assert_eq!(
+        opened.lock().unwrap().as_slice(),
+        &[(expected_addr.clone(), Some("right".to_owned()))],
+        "Open beside targets the exact saved view resource beside right"
+    );
+
+    let edit_key = button_in(&mut open, "Edit");
+    open.fire(&edit_key, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(
+        save_calls.load(Ordering::Relaxed),
+        1,
+        "Edit after Save must reuse the saved view without duplicating"
+    );
+    assert_eq!(
+        opened.lock().unwrap().last(),
+        Some(&(expected_addr, None)),
+        "Edit on an agent-authored view opens the exact saved view resource"
+    );
+
+    // 3. Reopen the saved view, perform a real bound task edit, verify a second session sees it,
+    // and verify Undo reverts both sessions.
+    ada.commit();
+    let second = ada.fork("ada", &assistant_packages());
+    let mut second_tasks = second.view("so.tilo.tasks");
+    second_tasks.poll_patches().unwrap();
+    select(&mut second_tasks, "Tasks");
+    assert_shows(&mut second_tasks, "Draft launch checklist");
+
+    let mut reopened = ada.host.open_resource(&saved_ref, None).unwrap();
+    reopened.poll_patches().unwrap();
+    assert_shows(&mut reopened, "Draft launch checklist");
+
+    ada.host
+        .authority()
+        .trust(&tilolang_runtime::ModuleHash::written_by(&assistant()));
+    let task_btn = button_in(&mut reopened, "Draft launch checklist");
+    let outcome = reopened.fire(&task_btn, "press").unwrap();
+    assert!(matches!(outcome, InvokeOutcome::Done(_)), "{outcome:?}");
+    ada.commit();
+    reopened.poll_patches().unwrap();
+    assert_shows(&mut reopened, "Launch checklist approved");
+
+    ada.sync_with(&second);
+    second_tasks.poll_patches().unwrap();
+    assert_shows(&mut second_tasks, "Launch checklist approved");
+
+    assert!(ada.undo_last());
+    ada.commit();
+    reopened.poll_patches().unwrap();
+    assert_shows(&mut reopened, "Draft launch checklist");
+    ada.sync_with(&second);
+    second_tasks.poll_patches().unwrap();
+    assert_shows(&mut second_tasks, "Draft launch checklist");
+
+    // 4. Assistant rewrites the view in place and Undo restores the earlier version.
+    answering.store(true, Ordering::Relaxed);
+    ada.call_as(
+        &assistant(),
+        CHAT_APP,
+        "rewrite_view",
+        vec![
+            view_msg,
+            Value::text("Live Counter v2"),
+            Value::text(r#"view counter() { ui.Text("Count: 2") }"#),
+        ],
+    );
+    answering.store(false, Ordering::Relaxed);
+    ada.commit();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Count: 2");
+
+    assert!(ada.host.store().undo_last(Some(&assistant())).unwrap());
+    ada.commit();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Draft launch checklist");
+}
+
+/// Waiting approval controls in Assistant & Chat (shared `chat.step_approval`):
+/// - When the matching `tilo.invocations#Invocation` record has not arrived yet (delayed), shows
+///   a loading state and NEVER offers a blind Allow or Always button.
+/// - For a one-shot vault web call (`offers: [approve, decline]`, `plural: null`), shows the
+///   reason and destination (`GET https://...`) before approval, offers Allow/Deny, and does NOT
+///   offer Always.
+/// - For a persistent-grantable action (`offers: [approve, approve_and_grant, decline]`, non-empty
+///   verb + plural, non-destructive), offers Always (sending `"approve_and_grant"`).
+/// - When the waiting record disappears / is revoked, approval buttons disappear with no blind Allow.
+#[test]
+fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_blind_allow() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    select(&mut open, "Ask a question");
+
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(
+        &input,
+        &Value::Rich(RichValue::from_text("Check this month's balance")),
+    )
+    .unwrap();
+    open.poll_patches().unwrap();
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+
+    answer(&ada, &answering, "Waiting on your approval.", "turn-wait");
+    let runtime = ada.host.runtime();
+    runtime.set_invoked(
+        "turn-wait",
+        Some(&invoked(
+            "turn-wait",
+            "waiting",
+            "agents.agent:assistant#answer",
+            "",
+            &["step-vault", "step-task"],
+        )),
+    );
+    runtime.set_invoked(
+        "step-vault",
+        Some(&invoked(
+            "step-vault",
+            "waiting",
+            "so.tilo.vault#web-call",
+            "Read account balance",
+            &[],
+        )),
+    );
+    runtime.set_invoked(
+        "step-task",
+        Some(&invoked(
+            "step-task",
+            "waiting",
+            "so.tilo.tasks#new_task",
+            "Create task",
+            &[],
+        )),
+    );
+
+    // 1. Delayed / missing asked records: loading state shown, ZERO blind Allow or Always buttons.
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Waiting for approval details…");
+    let labels = |view: &mut ViewInstance| -> Vec<String> {
+        drawn_all(view)
+            .iter()
+            .flat_map(|tree| nodes(tree))
+            .filter(|n| n.kind == "ui.Button")
+            .filter_map(|n| match n.props.get("label") {
+                Some(Value::Text(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let initial_buttons = labels(&mut open);
+    assert!(
+        !initial_buttons
+            .iter()
+            .any(|b| b == "Allow" || b == "Always"),
+        "missing asked record must never offer blind Allow/Always: {initial_buttons:?}"
+    );
+
+    // 2. One-shot vault web call arrives via the workspace invocations listing: reason +
+    // destination shown, Allow + Deny offered, NO Always.
+    let listing_target = tilolang_runtime::foreign::listing_of("tilo.invocations#Invocation");
+    let vault_record = json!({
+        "id": "step-vault",
+        "by": {"name": "Ada Lovelace", "kind": "person"},
+        "status": "waiting",
+        "started_ms": 1,
+        "changes": 0,
+        "undone": 0,
+        "undoable": false,
+        "recorded": true,
+        "remembered": true,
+        "asked": {
+            "record": {"workspace": "workspace", "record": "step-vault"},
+            "workspace": "workspace",
+            "workspaceName": "Workspace",
+            "app": "so.tilo.vault",
+            "action": "web-call",
+            "name": "Allow once",
+            "askedAtMs": 1,
+            "by": {"agent": null, "app": null, "device": null, "program": null},
+            "offers": ["approve", "decline"],
+            "words": "To read this month's numbers.",
+            "facts": [{"label": "Calls", "value": "GET https://api.example.test/v1/balance"}],
+            "effects": [],
+            "destructive": false,
+            "choices": [],
+            "verb": "Call",
+            "plural": null,
+            "conversation": null,
+            "takes": [],
+            "many": false,
+            "kind": "",
+            "form": []
+        }
+    });
+    ada.host
+        .runtime()
+        .set_reading(
+            &listing_target,
+            &json!({ tilolang_runtime::foreign::LISTED: [vault_record.clone()] }).to_string(),
+        )
+        .unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "To read this month's numbers.");
+    assert_shows(&mut open, "GET https://api.example.test/v1/balance");
+    let vault_buttons = labels(&mut open);
+    assert!(
+        vault_buttons.iter().any(|b| b == "Allow once"),
+        "one-shot call should offer its approve button: {vault_buttons:?}"
+    );
+    assert!(
+        vault_buttons.iter().any(|b| b == "Deny"),
+        "one-shot call should offer Deny: {vault_buttons:?}"
+    );
+    assert!(
+        !vault_buttons.iter().any(|b| b == "Always"),
+        "one-shot vault web call must NEVER offer Always: {vault_buttons:?}"
+    );
+
+    // 3. Persistent-grantable step arrives alongside the vault call: offers Always in addition to
+    // Allow/Deny.
+    let task_record = json!({
+        "id": "step-task",
+        "by": {"name": "Ada Lovelace", "kind": "person"},
+        "status": "waiting",
+        "started_ms": 2,
+        "changes": 0,
+        "undone": 0,
+        "undoable": false,
+        "recorded": true,
+        "remembered": true,
+        "asked": {
+            "record": {"workspace": "workspace", "record": "step-task"},
+            "workspace": "workspace",
+            "workspaceName": "Workspace",
+            "app": "so.tilo.tasks",
+            "action": "new_task",
+            "name": "Create task",
+            "askedAtMs": 2,
+            "by": {"agent": null, "app": null, "device": null, "program": null},
+            "offers": ["approve", "approve_and_grant", "decline"],
+            "words": "To track the follow-up.",
+            "facts": [{"label": "Title", "value": "Review monthly numbers"}],
+            "effects": [],
+            "destructive": false,
+            "choices": [],
+            "verb": "Create",
+            "plural": "tasks",
+            "conversation": null,
+            "takes": [],
+            "many": false,
+            "kind": "",
+            "form": []
+        }
+    });
+    ada.host
+        .runtime()
+        .set_reading(
+            &listing_target,
+            &json!({ tilolang_runtime::foreign::LISTED: [vault_record, task_record] }).to_string(),
+        )
+        .unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "To track the follow-up.");
+    assert_shows(&mut open, "Review monthly numbers");
+    let both_buttons = labels(&mut open);
+    assert!(
+        both_buttons.iter().any(|b| b == "Always"),
+        "persistent-grantable step should offer Always: {both_buttons:?}"
+    );
+
+    // 4. Revoked / cleared asked records remove all approval buttons with no blind Allow.
+    ada.host
+        .runtime()
+        .set_reading(
+            &listing_target,
+            &json!({ tilolang_runtime::foreign::LISTED: [] }).to_string(),
+        )
+        .unwrap();
+    open.poll_patches().unwrap();
+    let cleared_buttons = labels(&mut open);
+    assert!(
+        !cleared_buttons
+            .iter()
+            .any(|b| b == "Allow" || b == "Allow once" || b == "Always"),
+        "cleared/revoked asked records must not fall back to blind Allow/Always: {cleared_buttons:?}"
+    );
 }

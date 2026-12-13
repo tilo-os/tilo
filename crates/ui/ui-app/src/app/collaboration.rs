@@ -220,40 +220,6 @@ impl App {
         true
     }
 
-    /// Publish the collaboration rail's current status through the real workspace
-    /// presence path. `None` is an explicit clear. Only workspace keys are
-    /// accepted, preventing an intention from being accidentally scoped to a
-    /// single widget and disappearing as the member navigates.
-    pub fn broadcast_status(
-        &mut self,
-        workspace: tilo_ui_base::presence::PresenceKey,
-        status: Option<&collab_types::presence::LiveStatus>,
-    ) -> bool {
-        if !matches!(
-            workspace,
-            tilo_ui_base::presence::PresenceKey::Workspace { .. }
-        ) {
-            return false;
-        }
-        let (text, automatic) = status.map_or_else(
-            || (String::new(), false),
-            |status| {
-                (
-                    status.text.clone(),
-                    matches!(
-                        status.origin,
-                        collab_types::presence::StatusOrigin::Inferred { .. }
-                    ),
-                )
-            },
-        );
-        self.broadcast_presence(
-            workspace,
-            ::collaboration::PresencePayload::Status { text, automatic },
-        );
-        true
-    }
-
     pub(super) fn broadcast_doc_delta(&self) {}
 
     /// What the focused widget publishes as presence (its caret or selection): what this app tells

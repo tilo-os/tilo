@@ -32,11 +32,6 @@ pub struct MemoryWorkspace {
     rules: RefCell<BTreeMap<String, tilo_actions::surface::ReaderRule>>,
     /// The documents it has not answered for yet ([`Self::withhold`]).
     withheld: RefCell<BTreeSet<String>>,
-    /// The apps whose documents come from the workspace's hosts ([`Self::await_hosts`]).
-    from_hosts: RefCell<BTreeSet<String>>,
-    /// The documents of those apps the hosts said they hold none of, by id
-    /// ([`Self::hosts_hold_none`]).
-    hold_none: RefCell<BTreeSet<String>>,
     /// What is woken once it answers for one ([`DocumentPort::when_answered`]).
     answer_wakes: RefCell<Vec<ReadyWake>>,
 }
@@ -129,21 +124,6 @@ impl MemoryWorkspace {
                 wake();
             }
         }
-    }
-
-    /// Take `app`'s documents from now on to come from the workspace's hosts, which send one
-    /// only once it is asked for: a read of one not held here is answered as on its way
-    /// ([`DocumentRead::Pending`]) until it is handed over ([`Self::hold`]) or the hosts said
-    /// they hold none of it ([`Self::hosts_hold_none`]). What a host keeps of the documents a
-    /// page or an attached view was sent, which never holds everything the workspace does.
-    pub fn await_hosts(&self, app: &str) {
-        self.from_hosts.borrow_mut().insert(app.to_owned());
-    }
-
-    /// The workspace's hosts said they hold none of document `id`: a read of it is answered as
-    /// absent from now on, so whoever may start it starts it.
-    pub fn hosts_hold_none(&self, id: &str) {
-        self.hold_none.borrow_mut().insert(id.to_owned());
     }
 
     /// `app`'s document `id` in `workspace` whole, saved, when it is held: what another device
@@ -247,10 +227,6 @@ impl DocumentPort for MemoryWorkspace {
                             DocumentRead::Pending
                         } else if let Some(doc) = documents.get(&key) {
                             whole(doc)
-                        } else if self.from_hosts.borrow().contains(app)
-                            && !self.hold_none.borrow().contains(&ask.id)
-                        {
-                            DocumentRead::Pending
                         } else {
                             DocumentRead::Absent
                         };

@@ -120,17 +120,15 @@ pub use {
     primitives::BarChip, primitives::BarChipFace, primitives::BarChipLayout,
     primitives::BarChipProps, primitives::BarControlFace, primitives::DeclaredModal,
     primitives::DeclaredPanel, primitives::DeclaredPopover, primitives::DeclaredPopoverButton,
-    primitives::DensityRegion, primitives::DisclosureGroup, primitives::DisclosureRow,
-    primitives::DisclosureRowProps, primitives::DisclosureState, primitives::Fact,
-    primitives::FactMark, primitives::FactProps, primitives::Facts, primitives::FactsFace,
-    primitives::FactsProps, primitives::FloatingPanel, primitives::FloatingPanelFace,
-    primitives::FloatingPanelLayout, primitives::FloatingPanelProps, primitives::IconButton,
-    primitives::KeyHint, primitives::KeyHintProps, primitives::KeyHints, primitives::KeyHintsFace,
-    primitives::KeyHintsProps, primitives::ModalProps, primitives::PopoverProps,
-    primitives::Surface, primitives::SurfaceLevel, primitives::TextLineAlign,
-    primitives::TextLineFace, primitives::TextStack, primitives::TextStackFace,
-    primitives::TextStackProps, primitives::control_fill, primitives::control_radius,
-    primitives::paint_control_row, primitives::paint_severity_rail, primitives::paint_surface,
+    primitives::DisclosureGroup, primitives::DisclosureRow, primitives::DisclosureRowProps,
+    primitives::DisclosureState, primitives::Fact, primitives::FactMark, primitives::FactProps,
+    primitives::Facts, primitives::FactsFace, primitives::FactsProps, primitives::FloatingPanel,
+    primitives::FloatingPanelFace, primitives::FloatingPanelLayout, primitives::FloatingPanelProps,
+    primitives::IconButton, primitives::KeyHint, primitives::KeyHintProps, primitives::KeyHints,
+    primitives::KeyHintsFace, primitives::KeyHintsProps, primitives::ModalProps,
+    primitives::PopoverProps, primitives::Surface, primitives::SurfaceLevel,
+    primitives::TextLineAlign, primitives::TextLineFace, primitives::TextStack,
+    primitives::TextStackFace, primitives::TextStackProps, primitives::paint_surface,
     primitives::paint_window_card,
 };
 pub mod context_menu_area;
@@ -172,8 +170,6 @@ pub use {
     strip_geometry::WIDTH_WIDE_PERMILLE, strip_geometry::WindowWidth, strip_geometry::max_group_px,
     strip_geometry::min_group_px, strip_geometry::permille_for_px,
 };
-pub mod edge_resize;
-pub use edge_resize::WindowEdge;
 pub mod edge_feedback;
 pub use {
     edge_feedback::DWELL as EDGE_DWELL, edge_feedback::Lit as EdgeLit,

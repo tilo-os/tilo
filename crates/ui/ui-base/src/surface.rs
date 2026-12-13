@@ -13,39 +13,6 @@ use crate::theme::Theme;
 use crate::tokens::{Colors, Shadow};
 use tilo_lock::MutexRecover as _;
 
-/// Shared silhouette for lightweight shell floats. The asymmetry is only one or two
-/// logical pixels along each edge: enough to feel soft and held, never enough to look
-/// like a novelty blob.
-pub fn soft_outline(rect: Rect) -> BezPath {
-    let mut path = BezPath::new();
-    path.move_to((rect.x0 + 21.0, rect.y0 + 1.5));
-    path.curve_to(
-        (rect.x0 + 8.0, rect.y0),
-        (rect.x0, rect.y0 + 9.0),
-        (rect.x0 + 1.5, rect.y0 + 23.0),
-    );
-    path.line_to((rect.x0 - 1.0, rect.y1 - 20.0));
-    path.curve_to(
-        (rect.x0, rect.y1 - 7.0),
-        (rect.x0 + 10.0, rect.y1 + 1.0),
-        (rect.x0 + 24.0, rect.y1 + 1.5),
-    );
-    path.line_to((rect.x1 - 18.0, rect.y1 + 2.0));
-    path.curve_to(
-        (rect.x1 - 6.0, rect.y1),
-        (rect.x1 + 1.0, rect.y1 - 9.0),
-        (rect.x1, rect.y1 - 22.0),
-    );
-    path.line_to((rect.x1 + 2.0, rect.y0 + 27.0));
-    path.curve_to(
-        (rect.x1 + 1.0, rect.y0 + 11.0),
-        (rect.x1 - 10.0, rect.y0 - 1.0),
-        (rect.x1 - 27.0, rect.y0),
-    );
-    path.close_path();
-    path
-}
-
 /// Shared quiet drag affordance for a detachable soft surface.
 pub fn floating_drag_grip(scene: &mut Scene, transform: Affine, rect: Rect, color: Color) {
     let grip = Rect::new(
@@ -853,37 +820,6 @@ pub fn floating_edge(scene: &mut Scene, transform: Affine, rect: Rect, radius: f
     floating_edge_unsnapped(scene, transform, snap(rect), radius, theme);
 }
 
-/// [`floating_edge`] over `ground`, the surface it covers: a floating bar or dock over a
-/// wallpaper reads as a surface above it, so its rule is measured where it is painted rather
-/// than taken from the theme's declared panel border.
-pub fn floating_edge_over(
-    scene: &mut Scene,
-    transform: Affine,
-    rect: Rect,
-    radius: f64,
-    theme: &Theme,
-    ground: Color,
-) {
-    let rect = snap(rect);
-    if paint_border(
-        scene,
-        transform,
-        &RoundedRect::from_rect(rect, radius),
-        theme,
-    ) || rect.width() <= 1.0
-        || rect.height() <= 1.0
-    {
-        return;
-    }
-    scene.stroke(
-        &Stroke::new(1.0),
-        transform,
-        edge_on_ground(theme.tokens.colors.surfaces.raised, ground),
-        None,
-        &edge_outline(rect, radius),
-    );
-}
-
 /// [`floating_edge`] exactly where the surface stands, without snapping it to the pixel
 /// grid (see [`panel_unsnapped`]).
 fn floating_edge_unsnapped(
@@ -1023,31 +959,6 @@ pub fn separator(
         return;
     };
     scene.fill(Fill::NonZero, transform, edge_on(surface), None, &rule);
-}
-
-/// A 1 px vertical separator between two columns or panes, derived against `surface` like
-/// [`separator`], inset `inset` from both ends and centred on `x`.
-pub fn vertical_separator(
-    scene: &mut Scene,
-    transform: Affine,
-    x: f64,
-    y0: f64,
-    y1: f64,
-    inset: f64,
-    surface: Color,
-) {
-    let (a, b) = (y0 + inset, y1 - inset);
-    if b <= a {
-        return;
-    }
-    let left = (x - 0.5).round();
-    scene.fill(
-        Fill::NonZero,
-        transform,
-        edge_on(surface),
-        None,
-        &Rect::new(left, a, left + 1.0, b),
-    );
 }
 
 /// The edge of a viewport that content can scroll in from.

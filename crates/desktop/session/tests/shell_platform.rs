@@ -33,30 +33,14 @@ use crate::common::{HEIGHT, PERSON, WIDTH, notebook as notes, until};
 const REST: u32 = 10;
 
 fn options() -> Options {
-    Options {
-        presentation: ui::headless::fixture_runner_inputs,
-        person: PERSON.to_owned(),
-        collab: false,
-        ..Options::default()
-    }
+    crate::common::helpers::shell_fixture_options(PERSON)
 }
 
 /// Run passes until the shell is at rest: its part has drawn, and over [`REST`] more passes it
 /// drew nothing and owes no frame.
 #[track_caller]
 fn until_at_rest(session: &mut Session) {
-    crate::common::wait_for(session, "the shell to come to rest", |session| {
-        let before = session.shell_work()?;
-        for _ in 0..REST {
-            session.settle_services();
-            session.step(Duration::from_millis(1)).unwrap();
-        }
-        let after = session.shell_work()?;
-        (after.drawn > 0
-            && (after.turns, after.drawn) == (before.turns, before.drawn)
-            && !session.compositor().owes_frame())
-        .then_some(())
-    });
+    crate::common::helpers::until_at_rest(session, REST);
 }
 
 /// Place `resource` as a strip of its own on the workspace in front, through the layout's

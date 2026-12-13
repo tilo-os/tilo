@@ -626,30 +626,6 @@ impl ShownVerdicts {
         }
     }
 
-    /// Whether these refuse exactly what `earlier` refused: one asked about since, and decided,
-    /// is refused by neither unless it is refused now.
-    #[must_use]
-    pub fn refuse_as(&self, earlier: &Self) -> bool {
-        let refused = |verdicts: &Self, action: &ShownAction| {
-            matches!(
-                verdicts.verdicts.get(action),
-                Some(Some(ActionVerdict::Refused(_)))
-            )
-        };
-        let around = |verdicts: &Self, action: &ShownAction| {
-            matches!(verdicts.around.get(action), Some(ActionVerdict::Refused(_)))
-        };
-        self.verdicts
-            .keys()
-            .chain(earlier.verdicts.keys())
-            .all(|action| refused(self, action) == refused(earlier, action))
-            && self
-                .around
-                .keys()
-                .chain(earlier.around.keys())
-                .all(|action| around(self, action) == around(earlier, action))
-    }
-
     /// Take the device's `decisions`: those of actions asked about, and what it said around them.
     pub fn decide(&mut self, decisions: &[ActionDecision]) {
         self.around.clear();

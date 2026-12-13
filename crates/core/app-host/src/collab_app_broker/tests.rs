@@ -106,6 +106,67 @@ fn launcher_handoff_bytes(app_id: &str, workspace: &str) -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+/// Static test [`crate::services::LauncherServices`] advertising a fixed application list.
+#[cfg(test)]
+pub(super) struct TestLauncher {
+    pub(super) apps: Vec<crate::services::LaunchableApplication>,
+    pub(super) allow_launch: bool,
+}
+
+#[cfg(test)]
+impl TestLauncher {
+    pub(super) fn app(
+        package_id: &str,
+        display_name: &str,
+    ) -> crate::services::LaunchableApplication {
+        crate::services::LaunchableApplication {
+            capabilities: Vec::new(),
+            package_id: package_id.into(),
+            display_name: display_name.into(),
+            unconfined: false,
+            offers: Vec::new(),
+            surface: None,
+        }
+    }
+
+    pub(super) fn with_apps(apps: Vec<crate::services::LaunchableApplication>) -> Self {
+        Self {
+            apps,
+            allow_launch: true,
+        }
+    }
+
+    pub(super) fn none() -> Self {
+        Self {
+            apps: Vec::new(),
+            allow_launch: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl crate::services::LauncherServices for TestLauncher {
+    fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
+        self.apps.clone()
+    }
+    fn launch(
+        &self,
+        _: &str,
+        _: &tilo_desktop_model::Workspace,
+        _: Option<&str>,
+        _: &crate::services::LaunchPlace,
+    ) -> Result<(), String> {
+        if self.allow_launch {
+            Ok(())
+        } else {
+            Err("this broker launches nothing".into())
+        }
+    }
+    fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
 /// Records launches as a host does, before it releases the launcher.
 #[cfg(test)]
 struct RecordedLaunches(Mutex<Vec<(u32, String, String)>>);

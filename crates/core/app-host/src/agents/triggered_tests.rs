@@ -199,3 +199,67 @@ fn assignments_and_questions_reach_their_own_resources() {
         assert!(super::answer_of(&elsewhere, &request).is_err());
     }
 }
+
+/// Messages in a direct conversation and in a `"New chat"` thread nested inside that direct
+/// conversation both count as private (`alone_with == true`), while channels and multi-person
+/// threads do not.
+#[test]
+fn new_chat_threads_nested_in_direct_conversation_are_private() {
+    let person = hex::encode([7u8; 32]);
+    let other = hex::encode([9u8; 32]);
+    let agent = tilo_member_types::MemberId::agent("scout", person.clone());
+    let agent_mark = serde_json::to_value(&agent).unwrap();
+    let person_mark =
+        serde_json::to_value(tilo_member_types::MemberId::person(person.clone())).unwrap();
+    let other_mark = serde_json::to_value(tilo_member_types::MemberId::person(other)).unwrap();
+
+    // Direct conversation message (`/$in/people`).
+    let mut direct_msg = posted(Acting::person(person.clone()));
+    direct_msg.after = Some(json!({
+        "body": "hi",
+        "$in": {"$id": "direct-1", "people": [person_mark, agent_mark]},
+    }));
+    assert!(
+        super::alone_with(&direct_msg, &agent, &person),
+        "direct conversation with person and agent alone is private"
+    );
+
+    // `"New chat"` thread nested inside direct conversation (`/$in/$in/people`).
+    let mut thread_msg = posted(Acting::person(person.clone()));
+    thread_msg.after = Some(json!({
+        "body": "follow up in new chat",
+        "$in": {
+            "$id": "thread-1",
+            "$in": {"$id": "direct-1", "people": [person_mark, agent_mark]},
+        },
+    }));
+    assert!(
+        super::alone_with(&thread_msg, &agent, &person),
+        "New chat thread nested inside direct conversation must be private"
+    );
+
+    // Thread with a third member is NOT private.
+    let mut group_thread = posted(Acting::person(person.clone()));
+    group_thread.after = Some(json!({
+        "body": "group chat",
+        "$in": {
+            "$id": "thread-2",
+            "$in": {"$id": "direct-2", "people": [person_mark, agent_mark, other_mark]},
+        },
+    }));
+    assert!(
+        !super::alone_with(&group_thread, &agent, &person),
+        "thread with another person is not private"
+    );
+
+    // Channel thread (no `people`) is NOT private.
+    let mut channel_thread = posted(Acting::person(person.clone()));
+    channel_thread.after = Some(json!({
+        "body": "channel message",
+        "$in": {"$id": "thread-3", "$in": {"$id": "general"}},
+    }));
+    assert!(
+        !super::alone_with(&channel_thread, &agent, &person),
+        "channel thread is not private"
+    );
+}

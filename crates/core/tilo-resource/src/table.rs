@@ -2032,42 +2032,6 @@ pub fn item_collections(record: &ResourceDesc, value: &dyn Any) -> Vec<ItemColle
     out
 }
 
-/// Every item the record `table` names holds, by the collection field holding
-/// it: the id and the label each item is offered under, in the order the
-/// collection keeps them. Nothing is left out: [`item_collections`] is the
-/// page a publication carries, which a record with thousands of items is not.
-#[must_use]
-pub fn resource_items(
-    table: &'static ModelTable,
-    record: &dyn Any,
-) -> Vec<(&'static str, Vec<(crate::Id, String)>)> {
-    let Some(desc) = table.record() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for (index, field) in desc.fields.iter().enumerate() {
-        let Some(items) = field.items else {
-            continue;
-        };
-        let Some(inner) = (desc.field)(record, index) else {
-            continue;
-        };
-        let Some(list) = (items.list)(inner) else {
-            continue;
-        };
-        let mut found = Vec::with_capacity(list.count());
-        for at in 0..list.count() {
-            let Some((id, item)) = list.item(at) else {
-                continue;
-            };
-            let label = crate::collection::label_of(items.item_table, &id, item);
-            found.push((id, label));
-        }
-        out.push((field.name, found));
-    }
-    out
-}
-
 /// The collection fields of published items a model of the table `table`
 /// holds, by name: where an item's id (`<kind>/<field>/<item>`) may stand,
 /// read from the table alone.

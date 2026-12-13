@@ -36,14 +36,7 @@ fn wait_for_issues(device: &Device, wanted: &[&str]) {
 
 /// Make a task titled `title` on `device`, through the `new_task` Tasks publishes.
 fn make_issue(device: &Device, title: &str) {
-    device.open(APP);
-    device.wait_for_window(APP);
-    let made = device.app_act(APP, "new_task", &json!({ "title": title }));
-    assert!(
-        made.get("err").is_none(),
-        "{} made no task: {made}",
-        device.label
-    );
+    crate::common::helpers::device_make_issue(device, APP, title);
 }
 
 /// What the site holds of the workspace: its records, and who its governance names in it, the

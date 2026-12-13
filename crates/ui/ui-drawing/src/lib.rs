@@ -22,14 +22,12 @@
     )
 )]
 
-pub mod canvas_navigation_hint;
 pub mod diff_grid;
 pub mod drawing;
 pub mod graph_canvas;
 pub mod hex_grid;
 mod web;
 
-pub use {canvas_navigation_hint::CanvasNavigation, canvas_navigation_hint::CanvasNavigationHint};
 pub use {diff_grid::DiffGrid, diff_grid::DiffGridProps, diff_grid::DiffSide};
 pub use {
     drawing::Drawing, drawing::DrawingProps, drawing::Ink, drawing::Meaning, drawing::Shape,
