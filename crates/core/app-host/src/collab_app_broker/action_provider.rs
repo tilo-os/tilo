@@ -34,6 +34,17 @@ use tilo_automation::SHORTCUTS_APP_ID;
 
 const SURFACE_REVISION: &str = "surfaces:";
 
+/// A starting app can publish its directory between two pages of the broker's
+/// surface listing. Restart that listing before sending its offset to a live
+/// directory that accepts only its own continuation tokens.
+fn continues_surface_listing(query: &CatalogueQuery) -> bool {
+    query.offset() > 0
+        && query
+            .revision
+            .as_deref()
+            .is_some_and(|revision| revision.starts_with(SURFACE_REVISION))
+}
+
 #[cfg(test)]
 #[path = "agent_app_list_tests.rs"]
 mod agent_app_list_tests;
@@ -2309,15 +2320,7 @@ impl AppBrokerState {
             })
             .and_then(|peer_id| self.directory_root_for(caller, peer_id))
         {
-            // A starting app can publish its directory between two pages of
-            // the broker's surface listing. Its offset belongs to that listing,
-            // never to the live directory. Restart before mixing their rows.
-            if query.offset() > 0
-                && query
-                    .revision
-                    .as_deref()
-                    .is_some_and(|revision| revision.starts_with(SURFACE_REVISION))
-            {
+            if continues_surface_listing(query) {
                 return Pending::ready(Ok(CataloguePage::stale(String::new())));
             }
             return self.query_directory(caller, &root, query);
