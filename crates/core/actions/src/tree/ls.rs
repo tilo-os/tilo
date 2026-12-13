@@ -1000,6 +1000,26 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 }
             }
         };
+        // A running app publishes an open action for its root search hit. Opening
+        // the app itself must also put its window on the person's layout, even
+        // when the process was started without one. A pinned window or an
+        // explicit resource still handles its own navigation.
+        if action == crate::remote::APPLICATION_OPEN_ACTION
+            && arguments.is_empty()
+            && matches!(parsed.segments.as_slice(), [app] if app.pin.is_none())
+            && descriptor
+                .contract
+                .tags
+                .iter()
+                .any(|tag| tag == crate::OPENS_HIT_TAG)
+        {
+            return Ok(Calling::Launch {
+                app_id: resolved.app_id,
+                provider: at,
+                action: action.to_owned(),
+                opens: true,
+            });
+        }
         self.keep_levels(&resolved.provider, &resolved.levels);
         // The call runs at the service the descriptor was read from: the path names the app,
         // and its services are all of it.

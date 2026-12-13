@@ -1466,7 +1466,7 @@ impl PackageCache {
         {
             return None;
         }
-        tilo_workspace_service::workspaces::release_of_held(&package)
+        tilo_workspace_service::workspaces::release_of_held(&catalog, &package)
     }
 
     /// Move `workspace` to the package of `installed`'s app this device holds, on the install

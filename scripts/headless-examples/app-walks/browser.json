@@ -169,6 +169,7 @@
         {
           "must": {
             "see": [
+              "Library",
               {
                 "prefix": "http://"
               }
@@ -177,15 +178,15 @@
           }
         },
         {
-          "act": [
-            "tl.so.tilo.browser",
-            "show-page"
-          ]
+          "click": "Page"
         },
         {
           "must": {
             "see": [
-              "Address and search"
+              "Bookmark",
+              {
+                "prefix": "http://"
+              }
             ],
             "within": 15
           }

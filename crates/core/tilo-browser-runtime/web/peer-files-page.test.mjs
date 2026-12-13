@@ -16,8 +16,7 @@ const web = dirname(fileURLToPath(import.meta.url));
 const repo = join(web, '../../../..');
 
 /** The runtime's module for the page, beside a page that opens profile stores. */
-function page() {
-  const out = mkdtempSync(join(tmpdir(), 'peer-files-page-'));
+function page(out) {
   const target = JSON.parse(execFileSync(process.env.CARGO ?? 'cargo',
     ['metadata', '--locked', '--format-version', '1', '--no-deps', '--offline'],
     {cwd: repo, stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024})).target_directory;
@@ -132,18 +131,23 @@ globalThis.pageReady = true;
 // The browser driver waits on the page's changes: marking the document tells it the page is in.
 document.documentElement.dataset.page = globalThis.pageReady ? 'ready' : 'failed';
 </script>`);
-  return out;
 }
 
 const text = value => JSON.stringify([...new TextEncoder().encode(value)]);
 
 test('the page keeps its peer store in IndexedDB across reloads, offline, and says when a commit failed', async t => {
-  const out = page();
-  const server = await serve(out, {also: [web]});
-  const browser = await launch();
+  const out = mkdtempSync(join(tmpdir(), 'peer-files-page-'));
+  let server, browser;
   t.after(async () => {
-    try { await browser.close(); } finally { await server.close(); rmSync(out, {recursive: true, force: true}); }
+    try {
+      await browser?.close();
+    } finally {
+      try { await server?.close(); } finally { rmSync(out, {recursive: true, force: true}); }
+    }
   });
+  page(out);
+  server = await serve(out, {also: [web]});
+  browser = await launch();
   const tab = await browser.tab();
   // What the page said is the reason a load failed: a module that did not load, or a trap.
   const load = async () => {

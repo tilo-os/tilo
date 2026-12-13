@@ -65,20 +65,24 @@ fn resolve_in(
     offered: &[Offered],
     catalog: Option<&package_store::Catalog>,
 ) -> Vec<AppRelease> {
-    let held = catalog.map(held_releases).unwrap_or_default();
+    let held = catalog
+        .map(|catalog| held_releases(catalog, defaults))
+        .unwrap_or_default();
     resolve(defaults, offered, &|app| held.get(app).cloned())
 }
 
-/// The release of every app this device's stores hold, by the id the stores list it under: one
+/// The release of each default app this device can run, by the id the stores list it under: one
 /// read of the user store's registry, rather than one per app a founding looks up.
 fn held_releases(
     catalog: &package_store::Catalog,
+    defaults: &[&str],
 ) -> std::collections::BTreeMap<String, AppRelease> {
     match catalog.list() {
         Ok(rows) => rows
             .into_iter()
+            .filter(|package| defaults.contains(&package.id.as_str()))
             .filter_map(|package| {
-                let release = release_of_held(&package)?;
+                let release = release_of_held(catalog, &package)?;
                 Some((package.id, release))
             })
             .collect(),
@@ -198,17 +202,28 @@ fn from_cache(app: &str, cached: &dyn Fn(&str) -> Option<AppRelease>) -> Option<
 
 /// The release of `app` this device's package store holds, as the workspace's `install` records
 /// one: what opening an app the device has but the workspace does not run yet installs. `None`
-/// when the store holds no signed package of it.
+/// when the store holds no compatible signed package of it.
 #[must_use]
 pub fn held_release(app: &str) -> Option<AppRelease> {
     let catalog = package_store::Catalog::from_env().ok()?;
-    from_cache(app, &|app| release_of_held(&catalog.find(app).ok()??))
+    from_cache(app, &|app| {
+        release_of_held(&catalog, &catalog.find(app).ok()??)
+    })
 }
 
 /// The release of one app this device's package cache holds: the version installed, its signed
 /// package root and publisher, and the compiled surface its signed payload ships.
+///
+/// A device may still hold an older app after a system update. The catalogue lists it
+/// even when it cannot run, so check it before adopting its surface for the workspace.
 #[must_use]
-pub fn release_of_held(package: &package_store::InstalledPackage) -> Option<AppRelease> {
+pub fn release_of_held(
+    catalog: &package_store::Catalog,
+    package: &package_store::InstalledPackage,
+) -> Option<AppRelease> {
+    if !catalog.unmet(package).is_empty() {
+        return None;
+    }
     if package.package_id_hex.is_empty() || package.publisher_key_hex.is_empty() {
         // A development fixture names no signed root: nothing a workspace can bind to.
         return None;
@@ -414,6 +429,73 @@ mod tests {
             "a package that publishes no surface names none"
         );
     }
+
+    #[test]
+    fn a_new_workspace_leaves_an_incompatible_cached_app_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = package_store::Layout::new(dir.path());
+        let manifest = dir.path().join("app.toml");
+        let app = "so.tilo.chat";
+        std::fs::write(
+            store.registry(),
+            format!(
+                r#"
+[[entry]]
+id = "{app}"
+version = "1.0.0"
+package_id_hex = "{}"
+publisher_key_hex = "{}"
+payload_root = "{}"
+manifest_path = "{}"
+"#,
+                "a".repeat(64),
+                "b".repeat(64),
+                dir.path().display(),
+                manifest.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &manifest,
+            format!(
+                r#"
+[package]
+id = "{app}"
+version = "1.0.0"
+kind = "app"
+[publisher]
+identity = "ed25519:{}"
+signature = ""
+[sandbox]
+namespaces = ["user"]
+seccomp = "tilo-default"
+landlock = "strict"
+[sandbox.net]
+mode = "off"
+[sandbox.services]
+collab = "required@70"
+"#,
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let found = |runtime: u32| {
+            let interfaces = package_store::interfaces::parse_interfaces(&format!(
+                "[interfaces]\nruntime = {runtime}\n[runtime]\nservices = [\"collab\"]\n"
+            ))
+            .unwrap();
+            let system = package_store::SystemStore {
+                data_dir: dir.path().join("system"),
+                payload_dir: dir.path().join("payloads"),
+                interfaces: Some(interfaces),
+            };
+            let catalog = package_store::Catalog::at(dir.path(), Some(system));
+            resolve_in(&[app], &[], Some(&catalog))
+        };
+        assert_eq!(found(70)[0].version, "1.0.0");
+        assert_eq!(found(73), vec![pending(app)]);
+    }
+
     #[test]
     fn with_no_catalogue_a_default_app_is_the_release_the_cache_holds() {
         let cached_release = AppRelease {
