@@ -173,7 +173,7 @@ pub struct Connection {
     own_wake: Option<Rc<Wake>>,
     /// The scope [`Self::own_wake`] is bound in, kept open while the connection's deliveries
     /// write it.
-    _scope: Option<tilo_wake::WakeScope>,
+    scope: Option<Rc<tilo_wake::WakeScope>>,
 }
 
 impl Connection {
@@ -196,7 +196,7 @@ impl Connection {
             route,
             local: false,
             own_wake: None,
-            _scope: None,
+            scope: None,
         })
     }
 
@@ -238,7 +238,7 @@ impl Connection {
             route,
             local: false,
             own_wake: Some(arrived),
-            _scope: Some(scope),
+            scope: Some(Rc::new(scope)),
         })
     }
 
@@ -253,7 +253,7 @@ impl Connection {
             route,
             local: true,
             own_wake: None,
-            _scope: None,
+            scope: None,
         }
     }
 
@@ -321,6 +321,7 @@ impl Connection {
             held: Rc::clone(&self.held),
             answers: Rc::clone(&self.answers),
             arrived: arrived.or_else(|| self.own_wake.clone()),
+            _scope: self.scope.clone(),
             next: Rc::clone(&self.next),
             unwoken: Cell::new(false),
             answer_wait: ANSWER_WAIT,
@@ -331,6 +332,9 @@ impl Connection {
 /// The store's commands, sent on the instance's connection; see the module docs.
 pub struct CallPort {
     manager: Rc<RefCell<CollaborationManager>>,
+    /// A signed-out import keeps just the port. Its manager still needs the binding
+    /// that wakes this port when the workspace answers.
+    _scope: Option<Rc<tilo_wake::WakeScope>>,
     held: Rc<RefCell<VecDeque<CollabEvent>>>,
     /// The answers a view gave up on, kept for the read that asks again.
     answers: Rc<StoreAnswers>,
@@ -669,6 +673,8 @@ mod cost_tests {
             Connection::join(|| Ok(collaboration::test_support::manager_on(fd, app, workspace)))
                 .expect("the handed connection joined its route");
         let port = connection.port(None);
+        // As in joined_port, the caller keeps the port alone for the transfer.
+        drop(connection);
         assert!(
             port.waits_on_a_wake(),
             "the handed connection's port looks again every millisecond instead of waiting on \

@@ -23,20 +23,24 @@ pub use test_server::{Server, server::WORKSPACE_NAME};
 /// The app the workspace runs, by the id every device and view names it: Notes.
 pub const NOTES: &str = "so.tilo.notes";
 
-/// What `phone` lists for `workspace`, once Notes is among it: the apps the workspace runs.
+/// Wait for the workspace's installation to reach the phone. The default catalogue
+/// already names Notes while the phone still has no source for it.
 pub fn notes_listed(
     phone: &tilo_runtime::in_process::Device,
     workspace: &str,
 ) -> Vec<tilo_runtime::in_process::App> {
-    support::until("the phone lists Notes, which the workspace runs", || {
+    support::until("the phone can run Notes from the workspace", || {
         let apps = phone
             .apps(workspace)
             .map_err(|error| format!("{error:#}"))?;
-        if apps.iter().any(|app| app.key == NOTES) {
-            Ok(apps)
-        } else {
-            Err(format!("the phone lists {apps:?}"))
+        let notes = apps
+            .iter()
+            .find(|app| app.key == NOTES)
+            .ok_or("Notes is missing")?;
+        if let Some(reason) = &notes.pending {
+            return Err(format!("Notes is pending: {reason}"));
         }
+        Ok(apps)
     })
 }
 
