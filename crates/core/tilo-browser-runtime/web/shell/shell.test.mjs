@@ -1042,6 +1042,11 @@ test('shell recovery-words request stays browser-local, surfaces non-secret fall
   assert.equal(opened, 1);
   assert.deepEqual(toasts, []);
 
+  for (const reason of ['cancelled', 'busy']) {
+    await runRecoveryWordsRequest(async () => ({shown: false, reason}), msg => toasts.push(msg));
+  }
+  assert.deepEqual(toasts, [], 'cancelling or repeating a request does not report a missing key');
+
   const missing = await runRecoveryWordsRequest(async () => ({shown: false, reason: 'no-local-root'}), msg => toasts.push(msg));
   assert.deepEqual(missing, {shown: false, reason: 'no-local-root'});
   assert.equal(toasts.length, 1);

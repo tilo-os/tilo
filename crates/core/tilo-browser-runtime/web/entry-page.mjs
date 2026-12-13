@@ -423,15 +423,21 @@ let recoveryWordsOpen = null;
  *   display words, returning `{shown: false, reason: 'no-local-root'}`.
  */
 export async function showPersonalRecoveryWords({peer = null} = {}) {
-  if (!peer) return {shown: false, reason: 'not-admitted'};
-  if (recoveryWordsOpen) return recoveryWordsOpen;
+  const user = peer?.userPublicKey;
+  if (typeof user !== 'string' || !user.trim()) return {shown: false, reason: 'not-admitted'};
+  if (recoveryWordsOpen) return {shown: false, reason: 'busy'};
   recoveryWordsOpen = (async () => {
+    // A view can request the surface. Only the person can approve it in the
+    // browser's own dialog. Do not unlock a root or read words on cancellation.
+    const messages = await localeMessagesSoon();
+    const question = localized(messages, 'recovery-words-reveal',
+      'Show your recovery words? Anyone who sees them can access your identity. Make sure your screen is private.');
+    if (globalThis.confirm?.(question) !== true) return {shown: false, reason: 'cancelled'};
     const identity = currentIdentity() ?? await browserIdentity({create: false}).catch(() => null);
-    if (!identity?.recoveryWords) return {shown: false, reason: 'no-local-root'};
-    if (peer.userPublicKey && identity.userPublicKey && identity.userPublicKey !== peer.userPublicKey) {
+    if (peer.userPublicKey !== user || identity?.userPublicKey !== user || !identity.recoveryWords) {
       return {shown: false, reason: 'no-local-root'};
     }
-    await showRecoveryWords(recoveryWords(identity));
+    await showRecoveryWords(recoveryWords(identity), {messages});
     await keepRecoveryWordsShown().catch(() => {});
     return {shown: true};
   })();

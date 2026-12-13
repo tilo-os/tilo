@@ -175,6 +175,7 @@ entry-failure-elsewhere = Or open one of these instead
 ## The 24 recovery words, shown once right after a person is first let in
 # recovery-words.mjs: the only way back into Tilo if the person loses every
 # device. The words themselves are not translated.
+recovery-words-reveal = Show your recovery words? Anyone who sees them can access your identity. Make sure your screen is private.
 recovery-words-heading = Your 24 recovery words
 recovery-words-body = These 24 words are the only way back into Tilo if you lose every device. Write them down in order and keep them safe. Anyone who has them can be you.
 recovery-words-copy = Copy

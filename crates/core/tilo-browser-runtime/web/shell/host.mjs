@@ -495,7 +495,7 @@ export async function runRecoveryWordsRequest(onShowRecoveryWords, showToast = (
   }
   try {
     const result = await onShowRecoveryWords();
-    if (result && result.shown === false) {
+    if (result?.shown === false && !['cancelled', 'busy'].includes(result.reason)) {
       showToast('This browser does not hold a local recovery key.');
     }
     return result ?? {shown: true};

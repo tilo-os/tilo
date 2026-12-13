@@ -1079,7 +1079,79 @@ function captureConsole(t) {
   return logged;
 }
 
+function confirmReveal(t, answer) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'confirm', previous);
+    else delete globalThis.confirm;
+  });
+  globalThis.confirm = answer;
+}
+
+test('recovery requires two matching keys even after confirmation', async t => {
+  confirmReveal(t, () => true);
+  for (const [peerKey, localKey] of [[undefined, USER], [USER, undefined], ['', '']]) {
+    const {shellMounts, recoveryMarks} = await fixture({
+      captureShell: true,
+      member: {userPublicKey: peerKey},
+      identity: {userPublicKey: localKey, recoveryWords: FAKE_RECOVERY_WORDS},
+      boot: async ({deps}, page) => { await deps.onAdmitted(page.peer); return page; },
+    });
+    const request = shellMounts[0].onShowRecoveryWords();
+    await tick();
+    assert.equal(document.querySelector('[data-card="recovery-words"]'), null);
+    assert.equal((await request).shown, false);
+    assert.deepEqual(recoveryMarks, []);
+  }
+});
+
+test('a change of admitted identity while confirming recovery cancels the reveal', async t => {
+  let admitted;
+  confirmReveal(t, () => {
+    admitted.userPublicKey = 'bb'.repeat(32);
+    return true;
+  });
+  const {shellMounts, recoveryMarks} = await fixture({
+    captureShell: true,
+    identity: {userPublicKey: USER, recoveryWords: FAKE_RECOVERY_WORDS},
+    boot: async ({deps}, page) => {
+      admitted = page.peer;
+      await deps.onAdmitted(admitted);
+      return page;
+    },
+  });
+  const request = shellMounts[0].onShowRecoveryWords();
+  await tick();
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null);
+  assert.equal((await request).shown, false);
+  assert.deepEqual(recoveryMarks, []);
+});
+
+test('declining a recovery request leaves the local root unopened and the words hidden', async t => {
+  let prompts = 0;
+  let opens = 0;
+  confirmReveal(t, question => {
+    prompts++;
+    assert.ok(!question.includes('word01'));
+    return false;
+  });
+  const {shellMounts, recoveryMarks} = await fixture({
+    captureShell: true,
+    identity: null,
+    browserIdentity: async () => { opens++; return null; },
+    boot: async ({deps}, page) => { await deps.onAdmitted(page.peer); return page; },
+  });
+  const request = shellMounts[0].onShowRecoveryWords();
+  assert.equal((await shellMounts[0].onShowRecoveryWords()).reason, 'busy');
+  assert.deepEqual(await request, {shown: false, reason: 'cancelled'});
+  assert.equal(prompts, 1);
+  assert.equal(opens, 0);
+  assert.deepEqual(recoveryMarks, []);
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null);
+});
+
 test('personal recovery words: fresh entry does not block arrival, reveals only on user action, and never leaks to logs, storage, or workspace records', async t => {
+  confirmReveal(t, () => true);
   const logged = captureConsole(t);
   const workspaceCalls = [];
   const {shellMounts, recoveryMarks, local, session, failure} = await fixture({
@@ -1125,6 +1197,7 @@ test('personal recovery words: fresh entry does not block arrival, reveals only 
 });
 
 test('personal recovery words: invitation entry offers recovery for local personal roots and refuses paired/guest tabs without fabricating words', async t => {
+  confirmReveal(t, () => true);
   const logged = captureConsole(t);
   // 1. Invited browser that owns its own personal root.
   const ownInvited = await fixture({
@@ -1165,6 +1238,7 @@ test('personal recovery words: invitation entry offers recovery for local person
 });
 
 test('personal recovery words: returning users can reopen words even after prior confirmation or passkey enrollment, without creating a new identity', async t => {
+  confirmReveal(t, () => true);
   const logged = captureConsole(t);
   const createFlags = [];
   const returning = await fixture({

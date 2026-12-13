@@ -168,6 +168,7 @@ entry-failure-elsewhere = Oder öffne stattdessen eines davon
 
 ## Die 24 Wiederherstellungswörter, einmal gezeigt, sobald eine Person
 ## hereingelassen wird; Aufbau und Regeln in en-US.ftl.
+recovery-words-reveal = Wiederherstellungswörter anzeigen? Wer sie sieht, kann deine Identität übernehmen. Achte darauf, dass niemand deinen Bildschirm sieht.
 recovery-words-heading = Deine 24 Wiederherstellungswörter
 recovery-words-body = Diese 24 Wörter sind der einzige Weg zurück in Tilo, wenn du alle Geräte verlierst. Schreib sie der Reihe nach auf und bewahre sie sicher auf. Wer sie hat, kann sich als du ausgeben.
 recovery-words-copy = Kopieren
