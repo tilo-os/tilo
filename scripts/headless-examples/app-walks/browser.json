@@ -177,15 +177,17 @@
           }
         },
         {
-          "act": [
-            "tl.so.tilo.browser",
-            "show-page"
+          "press_any": [
+            "Page"
           ]
         },
         {
           "must": {
             "see": [
-              "Address and search"
+              "Bookmark",
+              {
+                "prefix": "http://"
+              }
             ],
             "within": 15
           }
