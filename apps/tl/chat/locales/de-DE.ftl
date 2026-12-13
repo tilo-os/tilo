@@ -178,6 +178,7 @@ d-peb7lz2j = Senden
        *[other] schrieb { $count } Nachrichten
     }
     .w-type-a-message-first = Schreibe zuerst eine Nachricht
+    .w-this-agent-is-not-in-this = Dieser Agent ist nicht in diesem Arbeitsbereich
 
 d-qaa5kdra = Eine Ansicht senden
     .doc = Sendet eine Ansicht als Nachricht: ihren Titel als das, was die Nachricht sagt, ihre Definition, damit jeder, der sie liest, sie den eigenen Ansichten hinzufügen kann.

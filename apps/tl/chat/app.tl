@@ -934,11 +934,12 @@ action message_person(all: Conversations, who: Actor) -> Direct (
     d
 }
 
-/// Whether `who` may be written to here by `me`: an agent, `me`, or a person of the workspace.
-/// A host that knows no membership (none but a workspace's own policy names it) refuses no one
-/// by it: the app's own seeded conversations are people of no real workspace, and refusing
-/// every one of them would leave the workspace without the conversations it ships with.
+/// An agent needs a current membership grant, even when no members are listed.
+/// Previews without a membership reading can still use their sample people.
 fn in_workspace(who: Actor, me: Actor) -> Bool {
+    if who.kind() == .agent {
+        return workspace.members.people.contains(who)
+    }
     who.kind() != .person
         or who == me
         or workspace.members.people.is_empty()
@@ -1147,7 +1148,7 @@ fn empty_writing(draft: Option<Draft>, body: RichText) -> Bool {
 /// the same change, so the press is one step to undo. What is sent without a draft is the `body`
 /// given, as a program writing a message says it. A reply an agent's `turn` writes begins empty
 /// and takes the model's words as it writes them.
-action send(
+agents action send(
     to: TextChannel | Thread | Direct,
     body: RichText = RichText(""),
     reply_to: Option<Message> = .none,
@@ -1161,6 +1162,14 @@ action send(
     did_many: "wrote {count} messages",
 ) {
     require turn != "" or not empty_writing(draft, body) "Type a message first"
+    // An open conversation can outlive an agent's grant.
+    require match to {
+        d: Direct => d.people
+            .filter(p -> p.kind() == .agent)
+            .all(p -> in_workspace(p, invoker.principal())),
+        c: TextChannel => true,
+        t: Thread => true,
+    } "This agent is not in this workspace"
     let words = if let writing = draft { writing.body } else { body }
     // What the person chose for the message waits on their draft; what a program sends with it
     // comes as an argument.
