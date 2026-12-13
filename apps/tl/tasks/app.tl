@@ -923,11 +923,13 @@ action assign_many(chosen: List<Task>, who: Option<Actor>) uses time (
     }
 }
 
-/// Whether `who` may be given a task by `me`: an agent, `me`, or a person of the workspace. A
-/// task assigned to someone the workspace does not hold would be one nobody is doing. A host
-/// that knows no membership at all (none but a workspace's own policy names it) refuses no one
-/// by it, so a window staged for a shot or a test that names nobody still takes an assignee.
+/// An agent must still be a workspace member when the assignment runs. The
+/// picker can outlive a grant. For people, a host with no membership reading
+/// (such as a preview) keeps accepting the names it was given.
 fn in_workspace(who: Actor, me: Actor) -> Bool {
+    if who.kind() == .agent {
+        return workspace.members.people.contains(who)
+    }
     who.kind() != .person
         or who == me
         or workspace.members.people.is_empty()

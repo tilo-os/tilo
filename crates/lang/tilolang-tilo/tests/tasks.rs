@@ -1915,6 +1915,38 @@ fn fixture_dump(view: &ViewInstance) -> String {
     format!("{:#?}", view.tree())
 }
 
+#[test]
+fn an_assignment_checks_agent_membership_again_after_the_picker_opens() {
+    use tilolang_runtime::members::Member;
+
+    let (ada, root) = workspace();
+    let owner = Member::person("ada", tilo_actions::policy::Role::Owner);
+    let agent = Member::agent("assistant", "ada");
+    let picked = Value::some(Value::Actor(agent.who()));
+    crate::fixtures::stage_members(&ada.host, vec![owner.clone(), agent], None);
+    let first = call(&ada, "new_task", create(&root, "Review notes"));
+    let second = call(&ada, "new_task", create(&root, "Send notes"));
+    call(
+        &ada,
+        "assign",
+        vec![first.clone(), picked.clone(), Value::none()],
+    );
+    ada.commit();
+    assert_eq!(read(&ada, &first, "assignee"), picked);
+
+    crate::fixtures::stage_members(&ada.host, vec![owner], None);
+    let id = crate::fixtures::action_id(&ada.host.package(APP).unwrap().meta, "assign");
+    let result = ada.host.runtime().invoke_action(
+        &crate::fixtures::person("ada"),
+        (id.as_str(), vec![second.clone(), picked, Value::none()]),
+    );
+    assert!(
+        format!("{result:?}").contains("not in this workspace"),
+        "{result:?}"
+    );
+    assert_eq!(read(&ada, &second, "assignee"), Value::none());
+}
+
 /// The hand that gave a task and the moment it was given are the app's own bookkeeping, hidden
 /// from its places: history says who the task went to and never names the fields a person cannot
 /// see, and the change reads as one sentence rather than a chain of "and"s.

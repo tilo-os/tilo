@@ -397,7 +397,9 @@ d-qi2ysxan = Nach unten verschieben
 d-s4ewx4fo = Einer Notiz hinzufügen
     .doc = Schreibt `text` (Markdown) an das Ende der Notiz mit dem Titel `title`, unabhängig von der Groß- und Kleinschreibung: wie ein Agent oder Skript, das eine Notiz bei ihrem Namen kennt ('das zu Besprechungsnotizen hinzufügen'), in sie schreibt, ohne erst nachzusehen, welche Notiz das ist.
     .did = hat einer Notiz hinzugefügt
+    .w-choose-a-note-by-title = Wähle eine Notiz anhand ihres Titels aus
     .w-no-note-is-titled = Keine Notiz heißt { $title }
+    .w-several-notes-are-titled-choose-a = Mehrere Notizen heißen { $title }. Wähle eine bestimmte Notiz aus.
 
 d-s4ewx4fo-title = Titel
 

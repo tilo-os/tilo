@@ -609,7 +609,7 @@ fn shown_tags(ada: &Replica) -> Vec<(String, String)> {
         holding: &mut Option<String>,
         out: &mut Vec<(String, String)>,
     ) {
-        if node.kind == "ui.Chip" {
+        if node.kind == "ui.Chip" && node.props.get("icon") == Some(&Value::text("tag")) {
             if let Some(Value::Text(label)) = node.props.get("label") {
                 *holding = Some(label.clone());
             }
@@ -2896,6 +2896,19 @@ mod ported {
                 2,
                 "a refused write makes no note"
             );
+
+            let other = n.titled("MEETING NOTES");
+            let before = written(&meeting);
+            let result = n.rt.invoke_action(
+                &me(),
+                (id.as_str(), vec![Value::resource(&n.nb), Value::text(" Meeting notes "), Value::text("Private details")]),
+            );
+            assert!(format!("{result:?}").contains("Several notes"), "{result:?}");
+            assert_eq!(written(&meeting), before);
+            assert!(written(&other).is_empty());
+            n.call("add_text", vec![Value::resource(&other), Value::text("Private details")]);
+            assert_eq!(written(&other), "Private details");
+            assert_eq!(written(&meeting), before);
         }
 
         phase text_added_to_a_note_starts_a_paragraph_of_its_own;

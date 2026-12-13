@@ -321,10 +321,10 @@ action append_to_note(nb: Notebook, title: Text, text: Text) (
     label: "Add to a note",
     did: "added to a note",
 ) {
+    require title.trim() != "" "Choose a note by title"
     require titled(nb, title) != .none "No note is titled {title}"
-    if let n = titled(nb, title) {
-        n.body = n.body.appended(RichText.from_markdown(text))
-    }
+    require nb.notes.count(n -> n.title.trim().lower() == title.trim().lower()) == 1 "Several notes are titled {title}. Choose a specific note."
+    if let n = titled(nb, title) { add_text(n, text) }
 }
 
 /// The note titled `title`, the case of its letters and the spaces around it aside.
