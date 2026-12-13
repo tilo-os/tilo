@@ -927,7 +927,7 @@ export function mountTilolangApp({
     }
     hydrating = true;
     try {
-      const {byId, forget} = await collectWorkspaceDocuments({
+      const {byId, forget, commit} = await collectWorkspaceRecords({
         resolvedAppId,
         watchedApps,
         client,
@@ -945,7 +945,11 @@ export function mountTilolangApp({
           inviteState: lastInviteState,
         });
       }
-      if (disposed || (byId.size === 0 && forget.length === 0)) return;
+      if (disposed) return;
+      if (byId.size === 0 && forget.length === 0) {
+        commit();
+        return;
+      }
       const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
       const payload = forget.length > 0 ? {documents: docsPairs, forget} : docsPairs;
       const res = JSON.parse(
@@ -954,8 +958,11 @@ export function mountTilolangApp({
       if (disposed) return;
       if (!res.ok) {
         console.warn(`tilolang-web web_hydrate ${appDir} refused:`, res.message || res.error);
-      } else if (typeof res.body === 'string') {
-        applyWebBody(res.body);
+      } else {
+        commit();
+        if (typeof res.body === 'string') {
+          applyWebBody(res.body);
+        }
       }
     } catch (err) {
       console.warn(`tilolang-web hydrate ${appDir} failed:`, err);
@@ -2524,7 +2531,7 @@ function isAuthoritativeDenialOrAbsence(err) {
  * Personal roots (`so.tilo.settings`) and local drafts never present in `hydratedDocKeys` are
  * never added to `forget`, and transient transport failures never wipe already-hydrated docs.
  */
-export async function collectWorkspaceDocuments({
+export async function collectWorkspaceRecords({
   resolvedAppId,
   watchedApps,
   client,
@@ -2532,14 +2539,22 @@ export async function collectWorkspaceDocuments({
 }) {
   const byId = new Map();
   const forgetSet = new Set();
+  const nextKeysByApp = new Map();
+  const commit = () => {
+    for (const [appId, keys] of nextKeysByApp) {
+      hydratedDocKeys.set(appId, keys);
+    }
+  };
   if (resolvedAppId === 'so.tilo.settings') {
-    return {byId, forget: []};
+    return {byId, forget: [], nextHydratedDocKeys: nextKeysByApp, commit};
   }
   const reads = [...watchedApps].map(async id => {
     if (id === 'so.tilo.settings') return;
     const prevKeys = hydratedDocKeys.get(id) ?? new Set();
     const presentKeys = new Set();
+    const transientFailedKeys = new Set();
     let authoritative = false;
+    let wildcardTransientFailure = false;
     try {
       const docKeys = new Set();
       let storeListingOk = false;
@@ -2593,7 +2608,6 @@ export async function collectWorkspaceDocuments({
       if (!authoritative && docKeys.size === 0) {
         docKeys.add('');
       }
-      let docReadTransientFailure = false;
       await Promise.all([...docKeys].map(async targetRec => {
         try {
           const reading = await client.read(id, targetRec, {answer: 'document', throwOnError: true});
@@ -2608,21 +2622,29 @@ export async function collectWorkspaceDocuments({
           }
         } catch (err) {
           if (!isAuthoritativeDenialOrAbsence(err)) {
-            docReadTransientFailure = true;
+            if (targetRec) {
+              transientFailedKeys.add(targetRec);
+            } else {
+              wildcardTransientFailure = true;
+            }
           }
         }
       }));
-      if (authoritative && !docReadTransientFailure) {
+      if (authoritative && !wildcardTransientFailure) {
+        const nextKeys = new Set(presentKeys);
         for (const oldKey of prevKeys) {
-          if (!presentKeys.has(oldKey)) {
+          if (presentKeys.has(oldKey)) continue;
+          if (transientFailedKeys.has(oldKey)) {
+            nextKeys.add(oldKey);
+          } else {
             forgetSet.add(oldKey);
           }
         }
-        hydratedDocKeys.set(id, presentKeys);
+        nextKeysByApp.set(id, nextKeys);
       } else if (presentKeys.size > 0) {
         const merged = new Set(prevKeys);
         for (const k of presentKeys) merged.add(k);
-        hydratedDocKeys.set(id, merged);
+        nextKeysByApp.set(id, merged);
       }
     } catch (err) {
       if (!/not found|no record|no document/i.test(String(err?.message ?? err))) {
@@ -2631,5 +2653,5 @@ export async function collectWorkspaceDocuments({
     }
   });
   await Promise.all(reads);
-  return {byId, forget: [...forgetSet]};
+  return {byId, forget: [...forgetSet], nextHydratedDocKeys: nextKeysByApp, commit};
 }
