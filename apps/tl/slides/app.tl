@@ -1745,7 +1745,7 @@ view slide_page(s: Slide) {
                 stack(gap: .group, padding: .related) {
                     slide_picture(d, s, "Slide")
                     ui.Text("Speaker notes", role: .caption, secondary: true)
-                    ui.BlockEditor(bind: s.notes, placeholder: "What you say over this slide")
+                    ui.BlockEditor(bind: s.notes, placeholder: "Add speaker notes")
                 }
             }
         }
@@ -2234,7 +2234,7 @@ view inspector(d: Deck, s: Slide, chosen: State<Text>) {
             }
         }
         ui.Text("Speaker notes", role: .caption, secondary: true)
-        ui.BlockEditor(bind: s.notes, placeholder: "What you say over this slide")
+        ui.BlockEditor(bind: s.notes, placeholder: "Add speaker notes")
         ui.Text("Deck", role: .caption, secondary: true)
         ui.TextInput(bind: d.title, placeholder: "Presentation title")
         row(gap: .tight, wrap: true) {

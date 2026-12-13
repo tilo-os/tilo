@@ -821,7 +821,7 @@ fn an_empty_book_says_so_and_the_entry_makes_the_first_card() {
         .filter_map(|field| word(field, "placeholder"))
         .collect();
     assert!(
-        fields.iter().any(|field| field == "Where they work"),
+        fields.iter().any(|field| field == "Enter organization"),
         "{fields:?}"
     );
     let rich = all(&page, "ui.BlockEditor");

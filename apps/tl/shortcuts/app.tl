@@ -4069,7 +4069,7 @@ view triggers_section(w: Workbench, d: Draft) {
             ui.NumberInput(bind: w.form.offset_secs, label: "Seconds from that time", precision: 0)
         } else {
             ui.TextInput(bind: w.form.record_kind, placeholder: "mail.account")
-            ui.TextInput(bind: w.form.source_at, placeholder: "Which one, when it has a name")
+            ui.TextInput(bind: w.form.source_at, placeholder: "Source name (optional)")
             ui.NumberInput(
                 bind: w.form.every_secs,
                 label: "Look every this many seconds",
@@ -4222,10 +4222,10 @@ view step_fields(w: Workbench, d: Draft, s: Step) {
             ui.EnumField(bind: s.ask_type, label: "Answer type")
         }
     } else if s.head == .ai {
-        ui.TextInput(bind: s.prompt, placeholder: "What to do", lines: 2)
+        ui.TextInput(bind: s.prompt, placeholder: "Enter prompt", lines: 2)
         slot_row(w, d, s, "ai_input", "What it reads", values_before(d.program, s))
     } else if s.head == .task {
-        ui.TextInput(bind: s.instruction, placeholder: "What the task is to do", lines: 2)
+        ui.TextInput(bind: s.instruction, placeholder: "Describe the task", lines: 2)
     } else if s.head == .read {
         row(gap: .related, align: .center) {
             ui.TextInput(bind: s.read_app, placeholder: "App")

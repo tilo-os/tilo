@@ -708,12 +708,7 @@ view mixtape(m: Mixtape) {
                 }
             }
             row(gap: .tight, align: .center) {
-                ui.TextInput(
-                    bind: about,
-                    placeholder: "What this playlist is for",
-                    lines: 2,
-                    fill,
-                ) {
+                ui.TextInput(bind: about, placeholder: "Add playlist description", lines: 2, fill) {
                     on submit: describe_mixtape(m, about)
                 }
                 ui.Button("Save description", icon: .check) {

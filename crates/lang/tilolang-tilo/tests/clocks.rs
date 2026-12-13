@@ -527,7 +527,7 @@ mod cases {
                 .into_iter()
                 .find(|field| {
                     field.props.get("placeholder").and_then(Value::as_text)
-                        == Some("What is this alarm for?")
+                        == Some("Enter alarm name")
                 })
                 .unwrap_or_else(|| panic!("the form's field says what to type:\n{}", dump(view.tree())));
             let binding = field.binding.as_ref().expect("the field is bound");

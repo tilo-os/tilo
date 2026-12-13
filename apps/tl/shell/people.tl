@@ -1145,7 +1145,7 @@ view own_card(board: device.People, someone: device.Person) {
             }
         }
         if board.sharing != "off" {
-            ui.TextInput(bind: doing, placeholder: "What you're doing") {
+            ui.TextInput(bind: doing, placeholder: "Set status") {
                 on changed(text): device.draft(device.people, field: "doing", text: text)
                 on submit: device.set_doing(device.people, text: doing)
                 on blur: device.set_doing(device.people, text: doing)

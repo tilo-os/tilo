@@ -2073,10 +2073,10 @@ view contact_page_body(c: Contact) {
         }
         std.body() {
             field("Organization") {
-                ui.TextInput(bind: c.org, placeholder: "Where they work")
+                ui.TextInput(bind: c.org, placeholder: "Enter organization")
             }
             field("Job title") {
-                ui.TextInput(bind: c.role, placeholder: "What they do there")
+                ui.TextInput(bind: c.role, placeholder: "Enter job title")
             }
             field("Website") {
                 row(gap: .tight, align: .center) {

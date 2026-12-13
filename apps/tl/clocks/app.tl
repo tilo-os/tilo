@@ -724,7 +724,7 @@ view alarms_place(c: Clocks) {
             if let a = editing {
                 ui.Card(title: "Edit {a.label}") {
                     stack(gap: .related) {
-                        input(bind: edit_label, placeholder: "What is this alarm for?")
+                        input(bind: edit_label, placeholder: "Enter alarm name")
                         row(gap: .related) {
                             ui.NumberInput(
                                 bind: edit_hour,
@@ -771,7 +771,7 @@ view alarms_place(c: Clocks) {
             }
             ui.Card(title: "New alarm") {
                 stack(gap: .related) {
-                    input(bind: draft_label, placeholder: "What is this alarm for?")
+                    input(bind: draft_label, placeholder: "Enter alarm name")
                     row(gap: .related) {
                         ui.NumberInput(
                             bind: draft_hour,
@@ -885,7 +885,7 @@ view timers_place(c: Clocks) {
             }
             ui.Card(title: "Custom timer") {
                 stack(gap: .related) {
-                    input(bind: timer_label, placeholder: "What is this timer for?")
+                    input(bind: timer_label, placeholder: "Enter timer name")
                     row(gap: .related, wrap: true) {
                         ui.NumberInput(
                             bind: timer_hours,
