@@ -485,10 +485,37 @@ const SPLIT_STAGE_CSS = `
 `;
 
 /**
+ * Execute a user-initiated personal recovery words request strictly in browser chrome
+ * (never forwarded to workspace records or agent-visible readings).
+ */
+export async function runRecoveryWordsRequest(onShowRecoveryWords, showToast = () => {}) {
+  if (typeof onShowRecoveryWords !== 'function') {
+    showToast('This browser does not hold a local recovery key.');
+    return {shown: false, reason: 'unavailable'};
+  }
+  try {
+    const result = await onShowRecoveryWords();
+    if (result && result.shown === false) {
+      showToast('This browser does not hold a local recovery key.');
+    }
+    return result ?? {shown: true};
+  } catch {
+    showToast('Recovery words are unavailable in this browser.');
+    return {shown: false, reason: 'error'};
+  }
+}
+
+/**
  * Mount the real `apps/tl/shell` (`so.tilo.shell:web`) and the active workspace app
  * into `document.body`, using only `tilo-ui`'s own `PAGE_CSS` and `theme_css`.
  */
-export function mountWebShell({peer: initialPeer, route = null, entry = null, switchWorkspace = null}) {
+export function mountWebShell({
+  peer: initialPeer,
+  route = null,
+  entry = null,
+  switchWorkspace = null,
+  onShowRecoveryWords = null,
+}) {
   const doc = globalThis.document;
   if (!doc?.body) return null;
 
@@ -1388,9 +1415,17 @@ export function mountWebShell({peer: initialPeer, route = null, entry = null, sw
     splitHandle?.setTheme(dark);
   }
 
+  function openRecoveryWords() {
+    return runRecoveryWordsRequest(onShowRecoveryWords, showToast);
+  }
+
   function handleSessionAction(pressed) {
     const action = String(pressed?.action || '').replace(/_/g, '-');
     const arg = pressed?.argument ?? {};
+    if (action === 'show-recovery-words') {
+      void openRecoveryWords();
+      return true;
+    }
     if (action === 'open-split' || action === 'open-beside' || action === 'split-open') {
       return openSplitPane(arg);
     }
@@ -1440,6 +1475,10 @@ export function mountWebShell({peer: initialPeer, route = null, entry = null, sw
       const surface = String(arg.surface || 'launcher');
       if (surface === 'toggle-theme') {
         api.setTheme(!dark);
+        return true;
+      }
+      if (surface === 'recovery-words') {
+        void openRecoveryWords();
         return true;
       }
       setOverlay(surface);
@@ -1601,6 +1640,7 @@ export function mountWebShell({peer: initialPeer, route = null, entry = null, sw
     openSplitPane,
     closeSplitPane,
     switchWorkspace: performWorkspaceSwitch,
+    showRecoveryWords: openRecoveryWords,
     setThemeMode,
     setTheme(nextDark) {
       setThemeMode(nextDark ? 'dark' : 'light');

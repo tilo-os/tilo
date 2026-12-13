@@ -164,6 +164,19 @@ view users_pane(s: Settings) {
                 }
             }
         }
+        if is_browser {
+            ui.ListRow(
+                "Recovery words",
+                secondary: "Show your 24 recovery words on this browser so you can keep a copy offline.",
+                icon: .key,
+            ) {
+                trailing: {
+                    ui.Button("Show recovery words", icon: .key, size: .small) {
+                        on press: device.show_surface(device.overlays, surface: "recovery-words")
+                    }
+                }
+            }
+        }
     }
     ui.Section("You") {
         let me = device.people.me

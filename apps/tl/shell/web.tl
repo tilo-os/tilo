@@ -158,6 +158,9 @@ view web_profile_menu(a: Layout, icon_only: Bool) {
         ui.MenuItem("Profile & identity", icon: .user) {
             on choose: session.open_app(app: "so.tilo.settings")
         }
+        ui.MenuItem("Recovery words", icon: .key) {
+            on choose: device.show_surface(device.overlays, surface: "recovery-words")
+        }
         ui.MenuItem("Members & permissions", icon: .users) {
             on choose: session.workspace_settings()
         }

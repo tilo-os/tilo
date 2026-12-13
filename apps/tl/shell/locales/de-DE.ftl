@@ -2957,6 +2957,7 @@ d-alzhwkhg = Arbeitsbereich-Menü
 d-qvniqlpb = Konto-Menü
     .w-account = Konto
     .w-profile-identity = Profil & Identität
+    .w-recovery-words = Wiederherstellungswörter
     .w-members-permissions = Mitglieder & Berechtigungen
     .w-settings = Einstellungen
     .w-switch-appearance = Erscheinungsbild wechseln

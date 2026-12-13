@@ -408,23 +408,38 @@ function reportErrors() {
   };
 }
 
+let recoveryWordsOpen = null;
+
 /**
- * Right after this browser's person is first let in anywhere: their 24 words
- * are the only way back into Tilo if they lose every device, so they are
- * shown once, before anything else opens, until the person confirms they kept
- * them. The words are derived from the root here and never leave this
- * browser. A browser that keeps no person (a tab paired to someone's, a guest)
- * holds no root to write down, and shows none. A person whose root this
- * browser opened from an envelope a host kept (a passkey sign-in, or a
- * recovery key) is not new here: their words were written down on the browser
- * that made the identity, and this one is not shown them.
+ * Show this browser's 24 personal recovery words ONLY when explicitly requested by the person
+ * from the shell profile menu or Settings -> Users & identity.
+ *
+ * Security boundaries:
+ * - Never called automatically on arrival, invitation, returning entry, or denied admission.
+ * - Words are read strictly from this browser's personal root (`identity.mjs`) and rendered in a
+ *   browser-local dialog (`recovery-words.mjs`) outside WASM/agent views; never written to
+ *   workspace CRDT records, readings, storage, or console/error logs.
+ * - A paired or guest browser that holds no matching local personal root does not fabricate or
+ *   display words, returning `{shown: false, reason: 'no-local-root'}`.
  */
-async function showWordsOnce(identity) {
-  if (!identity?.recoveryWords) return;
-  if (identity.envelope?.wraps?.length) return;
-  if (await recoveryWordsShown().catch(() => false)) return;
-  await showRecoveryWords(recoveryWords(identity));
-  await keepRecoveryWordsShown().catch(() => {});
+export async function showPersonalRecoveryWords({peer = null} = {}) {
+  if (!peer) return {shown: false, reason: 'not-admitted'};
+  if (recoveryWordsOpen) return recoveryWordsOpen;
+  recoveryWordsOpen = (async () => {
+    const identity = currentIdentity() ?? await browserIdentity({create: false}).catch(() => null);
+    if (!identity?.recoveryWords) return {shown: false, reason: 'no-local-root'};
+    if (peer.userPublicKey && identity.userPublicKey && identity.userPublicKey !== peer.userPublicKey) {
+      return {shown: false, reason: 'no-local-root'};
+    }
+    await showRecoveryWords(recoveryWords(identity));
+    await keepRecoveryWordsShown().catch(() => {});
+    return {shown: true};
+  })();
+  try {
+    return await recoveryWordsOpen;
+  } finally {
+    recoveryWordsOpen = null;
+  }
 }
 
 // A page the browser kept while it opened a workspace is not resumed where it
@@ -568,7 +583,12 @@ export async function startEntryPage({mode}) {
       remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
       rememberPageWorkspace({workspace: own.id, name: own.name});
       if (page.peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
-        mountWebShell({peer: page.peer, route: page.route ?? null, entry: page.entry ?? null});
+        mountWebShell({
+          peer: page.peer,
+          route: page.route ?? null,
+          entry: page.entry ?? null,
+          onShowRecoveryWords: () => showPersonalRecoveryWords({peer: page.peer}),
+        });
       }
     })();
     return true;
@@ -608,7 +628,12 @@ export async function startEntryPage({mode}) {
         rememberPageWorkspace({workspace: own.id, name: own.name});
       }
       if (peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
-        mountWebShell({peer, route: page.route ?? null, entry: page.entry ?? null});
+        mountWebShell({
+          peer,
+          route: page.route ?? null,
+          entry: page.entry ?? null,
+          onShowRecoveryWords: () => showPersonalRecoveryWords({peer}),
+        });
       }
     });
     return true;
@@ -671,9 +696,9 @@ export async function startEntryPage({mode}) {
       if (ownFirst && peer?.workspace === ownFirst.id) workspaceName = ownFirst.name ?? workspaceName;
       letIn(peer);
       keepOwnOnMaking(peer, currentIdentity());
-      // Progressive onboarding: never block arrival with recovery words.
-      // The shell asks whether to keep the identity after a few actions, and
-      // offers recovery words in Settings or after further use.
+      // Immediate entry: never block arrival with recovery words or render them
+      // without user action. The person can open their 24 recovery words anytime
+      // from the shell profile menu or Settings -> Users & identity (`showPersonalRecoveryWords`).
     },
     // The web version is the page the server renders, and the entry hands the
     // browser to it once it is a device of the workspace. It tells the page
@@ -999,6 +1024,7 @@ export async function startEntryPage({mode}) {
         peer: admittedResult.peer,
         route: admittedResult.route,
         entry: admittedResult.entry,
+        onShowRecoveryWords: () => showPersonalRecoveryWords({peer: admittedResult.peer}),
       });
     }
   } catch (error) {

@@ -48,7 +48,7 @@ const ENTRY_PARTS = ['arrival-refusal', 'arrival-refusal-heading', 'arrival-refu
 // that answers which.
 async function fixture({boot, remembered = [], own = false, search = '', session = {}, local = {}, member = null, entry = null, scope = null,
   pair = async () => { throw new Error('this fixture pairs no device'); }, identity = {userPublicKey: USER}, kept = null, join = null, entryParts = false,
-  profile = null, whose = 'go', runtime: answers = {}} = {}) {
+  profile = null, whose = 'go', runtime: answers = {}, recoveryShown = true, browserIdentity = null, captureShell = false} = {}) {
   const values = new Map(Object.entries(local));
   let assigned = null;
   const stored = new Map(Object.entries(session));
@@ -64,11 +64,15 @@ async function fixture({boot, remembered = [], own = false, search = '', session
     assign: url => { calls.push('assign'); assigned = url; }};
   globalThis.history = {pushState: (_state, _title, url) => { calls.push('history'); assigned = url ?? assigned; },
     replaceState: (_state, _title, url) => { calls.push('replace'); assigned = url ?? assigned; }};
-  globalThis.document = {body: new Element('body'), documentElement: {dataset: {}, toggleAttribute() {}, removeAttribute() {}}, createElement: tag => new Element(tag),
+  globalThis.document = {body: new Element('body'), head: new Element('head'), documentElement: {dataset: {}, toggleAttribute() {}, removeAttribute() {}}, createElement: tag => new Element(tag),
     // A card is found by its kind, as the page looks for the one a new card replaces.
     querySelector: selector => document.body.children.find(card => selector === `[data-card="${card.dataset.card}"]`) ?? null,
     getElementById: id => id === 'status' ? status : id === 'surface' ? new Element('canvas')
       : id.startsWith('arrival-failure') || (entryParts && ENTRY_PARTS.includes(id)) ? (screen[id] ??= new Element(id)) : null};
+  if (captureShell) {
+    document.body.appendChild = node => { document.body.append(node); return node; };
+    document.head.appendChild = node => { document.head.append(node); return node; };
+  }
   const appendToBody = document.body.append.bind(document.body);
   document.body.append = (...nodes) => {
     appendToBody(...nodes);
@@ -130,7 +134,11 @@ async function fixture({boot, remembered = [], own = false, search = '', session
       return JSON.stringify({entered: JSON.parse(list).map(entry => entry.origin === origin && entry.workspace === workspace && !entry.name ? {...entry, name} : entry), unchoose: []});
     },
   });
-  globalThis.__entryPageFixture = {page, runtime, mounted: [], prepared, prefetched: [], identity, kept, recoveryShown: true, prepareGpu: () => prepared.push(document.documentElement.dataset.arrival),
+  const shellMounts = [];
+  const recoveryMarks = [];
+  globalThis.__entryPageFixture = {page, runtime, mounted: [], prepared, prefetched: [], identity, kept, recoveryShown,
+    browserIdentity, shellMounts, recoveryMarks,
+    prepareGpu: () => prepared.push(document.documentElement.dataset.arrival),
     joinViaHost: join ?? joinViaHost, pair,
     findProfile: async person => (profile ? {version: 1, user_public_key: person, ...profile} : null),
     boot: async options => {
@@ -151,7 +159,8 @@ async function fixture({boot, remembered = [], own = false, search = '', session
     .replace("import {boot, grammar} from './entry.mjs';", 'const boot = globalThis.__entryPageFixture.boot, grammar = () => globalThis.__entryPageFixture.page.link;')
     .replace("import {loadRuntime} from './host.mjs';", 'const loadRuntime = async () => globalThis.__entryPageFixture.runtime;')
     .replace(/import \{([^}]*)\bstartArrival, ([^}]*)\} from '.\/arrival.mjs';/, "import {$1$2} from './arrival.mjs';\nconst startArrival = () => {};")
-    .replace("import {browserIdentity, browserPerson, currentIdentity, fetchEnvelope, keepRecoveryWordsShown, keptIdentity, recoveryWords, recoveryWordsShown, signInWithPasskey} from './identity.mjs';", 'const currentIdentity = () => globalThis.__entryPageFixture.identity;\nconst browserPerson = async () => globalThis.__entryPageFixture.identity;\nconst keptIdentity = async () => globalThis.__entryPageFixture.kept;\nconst recoveryWords = identity => identity.recoveryWords;\nconst recoveryWordsShown = async () => globalThis.__entryPageFixture.recoveryShown;\nconst keepRecoveryWordsShown = async () => {};\nconst signInWithPasskey = (...args) => globalThis.__entryPageFixture.signIn(...args);\nconst fetchEnvelope = async () => null;')
+    .replace("import {browserIdentity, browserPerson, currentIdentity, fetchEnvelope, keepRecoveryWordsShown, keptIdentity, recoveryWords, recoveryWordsShown, signInWithPasskey} from './identity.mjs';", 'const browserIdentity = async opts => (globalThis.__entryPageFixture.browserIdentity ? globalThis.__entryPageFixture.browserIdentity(opts) : globalThis.__entryPageFixture.identity);\nconst currentIdentity = () => globalThis.__entryPageFixture.identity;\nconst browserPerson = async () => globalThis.__entryPageFixture.identity;\nconst keptIdentity = async () => globalThis.__entryPageFixture.kept;\nconst recoveryWords = identity => identity.recoveryWords;\nconst recoveryWordsShown = async () => globalThis.__entryPageFixture.recoveryShown;\nconst keepRecoveryWordsShown = async () => { globalThis.__entryPageFixture.recoveryShown = true; globalThis.__entryPageFixture.recoveryMarks.push(1); };\nconst signInWithPasskey = (...args) => globalThis.__entryPageFixture.signIn(...args);\nconst fetchEnvelope = async () => null;')
+    .replace("import {mountWebShell} from './shell/host.mjs';", 'const mountWebShell = opts => { globalThis.__entryPageFixture.shellMounts.push(opts); return null; };')
     .replace('hostDeviceOf, joinViaHost,', 'hostDeviceOf,')
     .replace('identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation,', 'identityProfile, inspectInvitation, invitedServer, openInvitation,')
     .replace('return await pairViaHost({origin,', 'return await pairViaHost({pair: (...args) => globalThis.__entryPageFixture.pair(...args), findProfile: (...args) => globalThis.__entryPageFixture.findProfile(...args), origin,')
@@ -176,7 +185,7 @@ async function fixture({boot, remembered = [], own = false, search = '', session
     return {...page.peer, workspace,
       enterOwnWorkspace: async () => { calls.push(['own']); return {workspace: own, name: 'Mine', origin: ORIGIN}; }};
   };
-  return {calls, shown, diagnostics, page, prepared, signed, mounted: globalThis.__entryPageFixture.mounted, prefetched: globalThis.__entryPageFixture.prefetched, listeners, session: stored, failure, at: () => assigned, screen, module};
+  return {calls, shown, diagnostics, page, prepared, signed, mounted: globalThis.__entryPageFixture.mounted, prefetched: globalThis.__entryPageFixture.prefetched, listeners, session: stored, local: values, failure, at: () => assigned, screen, module, shellMounts, recoveryMarks};
 }
 
 /** A workspace of the host other than its listed one (the Lounge), which a link names. */
@@ -1047,4 +1056,163 @@ test('a tab an agent signs in with only the home remembered loads the person’s
   assert.equal(made.filter(call => call === 'reload').length, 1, 'the sign-in loads one page');
   assert.equal(at(), 'https://web.example/#/@node.example/w/mine', 'and lands on the person’s own workspace');
   assert.equal(session.get('tilo-open-own-workspace'), undefined, 'nothing is left to open after it');
+});
+
+// ---- Personal recovery words (user-initiated, zero leakage) -----------------
+
+const FAKE_RECOVERY_WORDS = Array.from({length: 24}, (_, i) => `word${String(i + 1).padStart(2, '0')}`).join(' ');
+
+function collectText(node, out = []) {
+  if (!node) return out;
+  if (typeof node.textContent === 'string' && node.textContent) out.push(node.textContent);
+  for (const child of node.children ?? []) collectText(child, out);
+  return out;
+}
+
+function captureConsole(t) {
+  const logged = [];
+  const orig = {log: console.log, info: console.info, warn: console.warn, error: console.error};
+  for (const level of Object.keys(orig)) {
+    console[level] = (...args) => logged.push(args.map(a => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  }
+  t.after(() => Object.assign(console, orig));
+  return logged;
+}
+
+test('personal recovery words: fresh entry does not block arrival, reveals only on user action, and never leaks to logs, storage, or workspace records', async t => {
+  const logged = captureConsole(t);
+  const workspaceCalls = [];
+  const {shellMounts, recoveryMarks, local, session, failure} = await fixture({
+    captureShell: true,
+    recoveryShown: false,
+    identity: {userPublicKey: USER, recoveryWords: FAKE_RECOVERY_WORDS},
+    member: {
+      actions: {
+        invoke: async (...args) => { workspaceCalls.push(['invoke', ...args]); return {}; },
+        write: async (...args) => { workspaceCalls.push(['write', ...args]); return {}; },
+      },
+    },
+    boot: async ({deps}, page) => {
+      await deps.onAdmitted(page.peer);
+      return page;
+    },
+  });
+  assert.equal(failure, null);
+  assert.equal(shellMounts.length, 1, 'shell mounted immediately without blocking on recovery words');
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null, 'recovery words are not shown on arrival');
+  assert.equal(recoveryMarks.length, 0, 'recovery words are not marked shown before the person views them');
+  assert.ok(!collectText(document.body).join(' ').includes('word01'), 'no recovery word in DOM before user action');
+
+  // User explicitly initiates personal recovery from the shell/Settings menu.
+  const opened = shellMounts[0].onShowRecoveryWords();
+  await tick();
+  const card = document.querySelector('[data-card="recovery-words"]');
+  assert.ok(card, 'user-initiated recovery opens the browser-local recovery card');
+  const shownText = collectText(card).join(' ');
+  assert.ok(shownText.includes('word01') && shownText.includes('word24'), 'all 24 words render inside the browser modal');
+
+  // Confirming dismisses the card from DOM and marks recovery words as shown.
+  card.listeners.get('submit')({preventDefault() {}});
+  const result = await opened;
+  assert.deepEqual(result, {shown: true});
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null, 'card is removed after confirmation');
+  assert.equal(recoveryMarks.length, 1, 'keepRecoveryWordsShown called once confirmed');
+
+  // Verify zero leakage into workspace records, logs, or storage.
+  assert.deepEqual(workspaceCalls, [], 'no workspace action or CRDT write receives recovery words');
+  const serialized = [...logged, ...local.values(), ...session.values()].join('\n');
+  assert.ok(!serialized.includes('word01') && !serialized.includes('word24'), 'no recovery words in logs or web storage');
+});
+
+test('personal recovery words: invitation entry offers recovery for local personal roots and refuses paired/guest tabs without fabricating words', async t => {
+  const logged = captureConsole(t);
+  // 1. Invited browser that owns its own personal root.
+  const ownInvited = await fixture({
+    captureShell: true,
+    recoveryShown: false,
+    search: '?invite=fake-invite-token',
+    identity: {userPublicKey: USER, recoveryWords: FAKE_RECOVERY_WORDS},
+    boot: async ({deps}, page) => {
+      await deps.onAdmitted(page.peer);
+      return page;
+    },
+  });
+  assert.equal(ownInvited.failure, null);
+  assert.equal(ownInvited.shellMounts.length, 1);
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null, 'invitation arrival does not auto-show words');
+  const ownPromise = ownInvited.shellMounts[0].onShowRecoveryWords();
+  await tick();
+  const card = document.querySelector('[data-card="recovery-words"]');
+  assert.ok(card, 'invited user with local root can open recovery words');
+  card.listeners.get('submit')({preventDefault() {}});
+  assert.deepEqual(await ownPromise, {shown: true});
+
+  // 2. Paired/guest browser whose identity does not match the admitted peer (no local personal root).
+  const paired = await fixture({
+    captureShell: true,
+    recoveryShown: false,
+    identity: {userPublicKey: 'bb'.repeat(32), recoveryWords: FAKE_RECOVERY_WORDS},
+    boot: async ({deps}, page) => {
+      await deps.onAdmitted(page.peer);
+      return page;
+    },
+  });
+  assert.equal(paired.failure, null);
+  const pairedResult = await paired.shellMounts[0].onShowRecoveryWords();
+  assert.deepEqual(pairedResult, {shown: false, reason: 'no-local-root'});
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null, 'paired tab shows no other person’s recovery words');
+  assert.ok(!logged.join('\n').includes('word01'), 'no recovery words logged');
+});
+
+test('personal recovery words: returning users can reopen words even after prior confirmation or passkey enrollment, without creating a new identity', async t => {
+  const logged = captureConsole(t);
+  const createFlags = [];
+  const returning = await fixture({
+    captureShell: true,
+    recoveryShown: true,
+    identity: null,
+    browserIdentity: async opts => {
+      createFlags.push(opts);
+      return {userPublicKey: USER, recoveryWords: FAKE_RECOVERY_WORDS, envelope: {wraps: [{kind: 'passkey'}]}};
+    },
+    boot: async ({deps}, page) => {
+      await deps.onAdmitted(page.peer);
+      return page;
+    },
+  });
+  assert.equal(returning.failure, null);
+  assert.equal(returning.shellMounts.length, 1);
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null, 'returning user sees no automatic recovery modal');
+
+  const opened = returning.shellMounts[0].onShowRecoveryWords();
+  await tick();
+  const card = document.querySelector('[data-card="recovery-words"]');
+  assert.ok(card, 'returning user can still explicitly view recovery words');
+  assert.deepEqual(createFlags, [{create: false}], 'loads existing identity with create:false and never mints a new root');
+  card.listeners.get('submit')({preventDefault() {}});
+  assert.deepEqual(await opened, {shown: true});
+  assert.ok(!logged.join('\n').includes('word01'), 'no recovery words logged for returning user');
+});
+
+test('personal recovery words: denied admission never mounts the shell, never shows words, and never leaks them', async t => {
+  const logged = captureConsole(t);
+  const denied = await fixture({
+    captureShell: true,
+    entryParts: true,
+    recoveryShown: false,
+    identity: {userPublicKey: USER, recoveryWords: FAKE_RECOVERY_WORDS},
+    boot: async () => { throw new AdmissionError('no-access', 'You don’t have access to this workspace.'); },
+  });
+  assert.equal(denied.shellMounts.length, 0, 'shell never mounts when admission is denied');
+  assert.equal(document.querySelector('[data-card="recovery-words"]'), null, 'no recovery card shown on denied admission');
+  const blocked = await denied.module.showPersonalRecoveryWords({peer: null});
+  assert.deepEqual(blocked, {shown: false, reason: 'not-admitted'});
+  const leaked = [
+    ...collectText(document.body),
+    ...Object.values(denied.screen).map(el => el.textContent ?? ''),
+    ...logged,
+    ...denied.local.values(),
+    ...denied.session.values(),
+  ].join('\n');
+  assert.ok(!leaked.includes('word01') && !leaked.includes('word24'), 'no recovery words leak on denied admission');
 });

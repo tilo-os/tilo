@@ -983,3 +983,73 @@ test('an open assistant clears unavailable providers and accepts a later model r
     }
   }
 });
+
+test('a refusal on the first change read withdraws a cached note before the next wake', async t => {
+  const {collectWorkspaceRecords, isHydrationRelevantApp} = await import('./tilolang-view.mjs');
+  const app = 'so.tilo.notes';
+  const watchedApps = new Set([app]);
+  const hydratedDocKeys = new Map();
+  const refused = () => Object.assign(new Error('membership ended'), {code: 'refused'});
+  let removed = false;
+  const client = createWorkspaceClient({actions: {
+    async read(provider, key, {answer}) {
+      if (!removed) return {records: [answer === 'listing' ? {record: 'note'} : {document: 'aa11'}]};
+      if (provider === 'store:' + app) throw refused();
+      throw new Error('resource lookup timed out');
+    },
+    async changes() { throw refused(); },
+    landed() { return {woke: new Promise(() => {}), release() {}}; },
+  }});
+  t.after(() => client.dispose());
+  const refresh = () => collectWorkspaceRecords({resolvedAppId: app, watchedApps, client, hydratedDocKeys});
+  (await refresh()).commit();
+  assert.deepEqual([...hydratedDocKeys.get(app)], ['note']);
+  removed = true;
+  const events = [];
+  client.onChanges(changed => events.push(...changed));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(events.length, 1);
+  assert.ok(isHydrationRelevantApp(events[0].app, watchedApps));
+  const next = await refresh();
+  assert.deepEqual(next.forget, ['note']);
+  next.commit();
+  assert.equal(hydratedDocKeys.get(app).size, 0);
+});
+
+test('a malformed listing cannot withdraw cached notes', async () => {
+  const {collectWorkspaceRecords} = await import('./tilolang-view.mjs');
+  const app = 'so.tilo.notes';
+  const hydratedDocKeys = new Map([[app, new Set(['note'])]]);
+  const next = await collectWorkspaceRecords({
+    resolvedAppId: app, watchedApps: new Set([app]), hydratedDocKeys,
+    client: {async read() { return {records: null}; }},
+  });
+  assert.deepEqual(next.forget, []);
+  next.commit();
+  assert.deepEqual([...hydratedDocKeys.get(app)], ['note']);
+});
+
+test('shell recovery-words request stays browser-local, surfaces non-secret fallback toast when unavailable, and never leaks errors', async () => {
+  const {runRecoveryWordsRequest} = await import('./host.mjs');
+  const toasts = [];
+  let opened = 0;
+
+  const ok = await runRecoveryWordsRequest(async () => {
+    opened += 1;
+    return {shown: true};
+  }, msg => toasts.push(msg));
+  assert.deepEqual(ok, {shown: true});
+  assert.equal(opened, 1);
+  assert.deepEqual(toasts, []);
+
+  const missing = await runRecoveryWordsRequest(async () => ({shown: false, reason: 'no-local-root'}), msg => toasts.push(msg));
+  assert.deepEqual(missing, {shown: false, reason: 'no-local-root'});
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0], /does not hold a local recovery key/i);
+
+  const secret = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+  const failed = await runRecoveryWordsRequest(async () => { throw new Error(secret); }, msg => toasts.push(msg));
+  assert.deepEqual(failed, {shown: false, reason: 'error'});
+  assert.equal(toasts.length, 2);
+  assert.ok(!toasts[1].includes('abandon'), 'error toast never echoes secret words');
+});

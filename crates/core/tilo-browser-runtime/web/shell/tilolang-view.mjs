@@ -8,7 +8,7 @@
  * Agent, another person, or another device writes to the workspace.
  */
 
-import {normalizeActionName} from './client.mjs';
+import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
   'tasks',
@@ -2516,13 +2516,10 @@ function isAuthoritativeDenialOrAbsence(err) {
   const code = String(err?.code ?? '').toLowerCase();
   const msg = String(err?.message ?? err ?? '').toLowerCase();
   return (
-    code === 'refused'
-    || code === 'permission-denied'
-    || code === 'denied'
-    || code === 'forbidden'
+    isAuthoritativeAccessRefusal(err)
     || code === 'not-found'
     || code === 'absent'
-    || /permission|denied|forbidden|unauthori[sz]ed|revoked|not a member|not found|no record|no document|absent/.test(msg)
+    || /not found|no record|no document|absent/.test(msg)
   );
 }
 
@@ -2560,13 +2557,13 @@ export async function collectWorkspaceRecords({
     let wildcardTransientFailure = false;
     try {
       const docKeys = new Set();
-      let storeListingOk = false;
+      let useFallback = true;
       try {
         const storeListing = await client.read(`store:${id}`, '', {answer: 'listing', throwOnError: true});
-        if (storeListing && typeof storeListing === 'object') {
-          storeListingOk = true;
+        if (Array.isArray(storeListing?.records)) {
+          useFallback = false;
           authoritative = true;
-          const storeDocs = Array.isArray(storeListing.records) ? storeListing.records : [];
+          const storeDocs = storeListing.records;
           for (const entry of storeDocs) {
             const docId = String(entry?.record ?? '').trim();
             if (docId) docKeys.add(docId);
@@ -2574,15 +2571,18 @@ export async function collectWorkspaceRecords({
         }
       } catch (err) {
         if (isAuthoritativeDenialOrAbsence(err)) {
+          // A denied listing withdraws the cached documents. Only a missing
+          // listing needs the older resource lookup.
+          useFallback = !isAuthoritativeAccessRefusal(err);
           authoritative = true;
         }
       }
-      if (!storeListingOk && docKeys.size === 0) {
+      if (useFallback) {
         try {
           const listing = await client.read(id, '', {answer: 'listing', throwOnError: true});
-          if (listing && typeof listing === 'object') {
+          if (Array.isArray(listing?.records)) {
             authoritative = true;
-            const listed = Array.isArray(listing.records) ? listing.records : [];
+            const listed = listing.records;
             for (const entry of listed) {
               const r = String(entry?.record ?? entry?.id ?? '').trim();
               if (!r) continue;
