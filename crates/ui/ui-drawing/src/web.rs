@@ -21,8 +21,8 @@ fn ink_css(ink: Ink) -> &'static str {
         Ink::Warning => "var(--tilo-warning)",
         Ink::Danger => "var(--tilo-danger)",
         Ink::Info => "var(--tilo-info)",
-        Ink::Base => "var(--tilo-bg)",
-        Ink::Surface => "var(--tilo-surface)",
+        Ink::Base => "var(--tilo-bg, var(--tilo-ground))",
+        Ink::Surface => "var(--tilo-surface, var(--tilo-raised))",
         Ink::Sidebar => "var(--tilo-sidebar)",
     }
 }

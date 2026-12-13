@@ -830,26 +830,29 @@ view window(r: Root) {
 
     #[test]
     fn hydrate_and_forget_drops_revoked_documents_including_last_while_keeping_local_root() {
-        use automerge::transaction::Transactable as _;
+        use tilo_ui_base::automerge;
+        use tilo_ui_base::automerge::transaction::Transactable as _;
 
         let mut files = BTreeMap::new();
         files.insert(
             "apps/tl/private_notes/app.ids".to_owned(),
-            "app = pvt00001\nNote = n0000001\nNotebook = nb000001\nwindow = w0000001\n".to_owned(),
+            "app = pvt00001\nNote = n0000001\nNote.title = ftitle01\nNotebook = nb000001\nwindow = w0000001\n".to_owned(),
         );
         files.insert(
             "apps/tl/private_notes/app.tl".to_owned(),
             r#"
 app so.tilo.private_notes "PrivateNotes"
 type Note { title: Text = "" }
-type Notebook { label: Text = "Local Draft" }
+type Notebook {
+    label: Text = "Local Draft"
+    notes: Collection<Note>
+}
 root notebook: Notebook
 default view window for Notebook
 view window(n: Notebook) {
-    let notes = query(Note)
-    ui.Column {
+    stack {
         ui.Text(n.label)
-        for item in notes {
+        for item in n.notes {
             ui.Text(item.title)
         }
     }
@@ -870,13 +873,14 @@ view window(n: Notebook) {
         let make_note_doc = |id: &str, title: &str| -> String {
             let mut doc = automerge::Automerge::new();
             doc.transact::<_, _, automerge::AutomergeError>(|tx| {
-                let kind_obj = tx.put_object(
-                    automerge::ROOT,
-                    "tl.so.tilo.private_notes.Note",
-                    automerge::ObjType::Map,
-                )?;
-                let item = tx.put_object(&kind_obj, id, automerge::ObjType::Map)?;
-                tx.put(&item, "title", title)?;
+                tx.put(automerge::ROOT, "w", "*")?;
+                let rec =
+                    tx.put_object(automerge::ROOT, format!("r:{id}"), automerge::ObjType::Map)?;
+                tx.put(&rec, "k", "tl.so.tilo.private_notes.Note")?;
+                tx.put(&rec, "p", "root-nb000001")?;
+                let fields = tx.put_object(&rec, "f", automerge::ObjType::Map)?;
+                let text = tx.put_object(&fields, "ftitle01", automerge::ObjType::Text)?;
+                tx.splice_text(&text, 0, 0, title)?;
                 Ok(())
             })
             .unwrap();
@@ -887,7 +891,7 @@ view window(n: Notebook) {
         let hex_a = make_note_doc("n-1", "Secret Alpha");
         let hex_b = make_note_doc("n-2", "Secret Beta");
 
-        // 1. Hydrate both private documents: both appear alongside the local root.
+        // 1. Hydrate both private documents: both note rows render alongside the local root.
         let both: Json = serde_json::from_str(&crate::web_hydrate(
             handle,
             &serde_json::json!({
@@ -900,8 +904,8 @@ view window(n: Notebook) {
         assert_eq!(both["ok"], true, "{both}");
         let body = both["body"].as_str().unwrap_or("");
         assert!(body.contains("Local Draft"), "local root present: {body}");
-        assert!(body.contains("Secret Alpha"), "doc_a hydrated: {body}");
-        assert!(body.contains("Secret Beta"), "doc_b hydrated: {body}");
+        assert!(body.contains("root-nb000001/n-1"), "doc_a hydrated: {body}");
+        assert!(body.contains("root-nb000001/n-2"), "doc_b hydrated: {body}");
 
         // 2. Revoke doc_a (one of two): doc_a disappears, doc_b and local root stay.
         let one_left: Json = serde_json::from_str(&crate::web_hydrate(
@@ -916,8 +920,14 @@ view window(n: Notebook) {
         assert_eq!(one_left["ok"], true, "{one_left}");
         let body = one_left["body"].as_str().unwrap_or("");
         assert!(body.contains("Local Draft"), "local root preserved: {body}");
-        assert!(!body.contains("Secret Alpha"), "revoked doc_a forgotten: {body}");
-        assert!(body.contains("Secret Beta"), "remaining doc_b still shown: {body}");
+        assert!(
+            !body.contains("root-nb000001/n-1"),
+            "revoked doc_a forgotten: {body}"
+        );
+        assert!(
+            body.contains("root-nb000001/n-2"),
+            "remaining doc_b still shown: {body}"
+        );
 
         // 3. Revoke doc_b (the last readable document): doc_b disappears, local root stays.
         let none_left: Json = serde_json::from_str(&crate::web_hydrate(
@@ -931,9 +941,12 @@ view window(n: Notebook) {
         .unwrap();
         assert_eq!(none_left["ok"], true, "{none_left}");
         let body = none_left["body"].as_str().unwrap_or("");
-        assert!(body.contains("Local Draft"), "local root preserved when last doc revoked: {body}");
         assert!(
-            !body.contains("Secret Alpha") && !body.contains("Secret Beta"),
+            body.contains("Local Draft"),
+            "local root preserved when last doc revoked: {body}"
+        );
+        assert!(
+            !body.contains("root-nb000001/n-1") && !body.contains("root-nb000001/n-2"),
             "last revoked doc forgotten: {body}"
         );
         assert!(crate::web_close_app(handle));
