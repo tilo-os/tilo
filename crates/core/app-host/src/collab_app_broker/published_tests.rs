@@ -20,12 +20,14 @@ use super::*;
 /// everyone reads, a `clipboard` one the workspace's grants decide, and the
 /// watches it was asked for and those it let go of.
 #[derive(Default)]
-struct Provider {
+pub(in crate::collab_app_broker) struct Provider {
     watched: Mutex<Vec<ResourceWatch>>,
     unwatched: Mutex<Vec<ResourceWatch>>,
     /// Kept until unwatched, as the session keeps a watch's sink.
     sinks: Mutex<Vec<(ResourceWatch, mpsc::UnboundedSender<Event>)>>,
     next: AtomicU64,
+    /// Whom each snapshot was read for.
+    pub(in crate::collab_app_broker) read_for: Mutex<Vec<Caller>>,
 }
 
 /// What the session publishes of `resource`, for a test that reads it.
@@ -40,9 +42,10 @@ fn reading_of(resource: &str) -> Option<Vec<u8>> {
 impl PublishedResources for Provider {
     fn snapshot(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         resource: &str,
     ) -> oneshot::Receiver<Result<Reading, String>> {
+        self.read_for.lock().unwrap().push(caller.clone());
         let (reply, answered) = oneshot::channel();
         let _ = reply.send(Ok((7, reading_of(resource))));
         answered
@@ -88,8 +91,8 @@ impl PublishedResources for Provider {
 
 /// An app the launcher attested as `so.tilo.settings` in `the-workspace`,
 /// reading the services `provider` publishes.
-struct App {
-    client: runtime_collab::CollabClient,
+pub(in crate::collab_app_broker) struct App {
+    pub(in crate::collab_app_broker) client: runtime_collab::CollabClient,
     _state: Arc<AppBrokerState>,
 }
 
@@ -117,11 +120,22 @@ fn app_in(
         },
     );
     let directories = Rc::new(LocalActionDirectoryRegistry::new(bridge_rx));
+    connected(&state, directories, (id, workspace_id), None)
+}
+
+/// An app the launcher attested as `id` in `workspace_id` on `state`'s broker, acting as the
+/// workspace agent `agent` names under its person's certificate.
+pub(in crate::collab_app_broker) fn connected(
+    state: &Arc<AppBrokerState>,
+    directories: Rc<LocalActionDirectoryRegistry>,
+    (id, workspace_id): (&str, &str),
+    agent: Option<(&str, tilo_user_identity::DeviceCert)>,
+) -> App {
     let peer_id = state.next_peer_id();
     let (host, endpoint) = tokio::net::UnixStream::pair().unwrap();
-    let local = app_process::LocalAppConnection::attested(
-        id.into(),
-        workspace_id.into(),
+    let member = agent.as_ref().map(|(name, _)| (*name).to_owned());
+    let local = app_process::LocalAppConnection::attested_keeping(
+        (id.into(), workspace_id.into(), member.clone()),
         app_process::PeerProcess::from_socket(&host).unwrap(),
         crate::services::AuthenticatedApplicationLaunch {
             continuation_instance: None,
@@ -130,13 +144,14 @@ fn app_in(
             opened_for: None,
             opened_with: None,
         },
+        None,
     )
     .unwrap();
     drop(endpoint);
     let (connection, outgoing) = wire::WireConnection::new(Some(Rc::new(AppConnection {
         worker: None,
         app_worker: None,
-        identity: None,
+        identity: agent.map(|(_, cert)| ConnectionIdentity::certified(cert, member)),
         state: state.clone(),
         directories: directories.clone(),
         peer_id,
@@ -150,7 +165,7 @@ fn app_in(
     })));
     App {
         client: wire_client(connection, outgoing),
-        _state: state,
+        _state: Arc::clone(state),
     }
 }
 

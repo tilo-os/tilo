@@ -236,11 +236,11 @@ impl Fixture {
         launcher: Option<Arc<dyn crate::services::LauncherServices>>,
         providers: tilo_workspace_service::workspaces::providers::Providers,
     ) -> Self {
-        Self::built(launcher, providers, false, None)
+        Self::built(launcher, providers, false, None, None)
     }
     /// The fixture with `service` as the workspace's governance.
     fn with_governance(service: Arc<dyn crate::services::WorkspaceGovernanceServices>) -> Self {
-        Self::built(None, Providers::default(), false, Some(service))
+        Self::built(None, Providers::default(), false, Some(service), None)
     }
     /// The fixture, its signed device `foreign` to this host or one of its own.
     #[allow(
@@ -252,6 +252,7 @@ impl Fixture {
         providers: tilo_workspace_service::workspaces::providers::Providers,
         foreign: bool,
         governance: Option<Arc<dyn crate::services::WorkspaceGovernanceServices>>,
+        published: Option<Arc<dyn crate::services::PublishedResources>>,
     ) -> Self {
         let home = crate::test_support::ProvisionedHome::new();
         let owner = tilo_peer_state::owner::open_file(&home.root().join("native.json")).unwrap();
@@ -321,6 +322,7 @@ impl Fixture {
                 workspace_governance: governance,
                 workspace_memberships: Some(native.clone()),
                 providers: Some(providers),
+                published,
                 ..Default::default()
             },
         );
@@ -1428,6 +1430,73 @@ async fn a_services_record_an_agent_may_not_read_is_listed_to_it_nowhere() {
                 ["Tasks", "Tasks 2", "Notes"],
             );
             drop(f);
+        })
+        .await;
+}
+
+/// An app launched as the workspace agent `agent` on the person's device, or on one the workspace
+/// caps (`foreign`), reading what the device publishes: what it read, and whom it was read for.
+async fn launched_as(
+    agent: &str,
+    foreign: bool,
+) -> (
+    Result<runtime_collab::Snapshot, String>,
+    Vec<crate::services::Caller>,
+    String,
+) {
+    let provider = Arc::new(super::published::tests::Provider::default());
+    let f = Fixture::built(
+        None,
+        Providers::default(),
+        foreign,
+        None,
+        Some(provider.clone()),
+    );
+    let workspace = workspace_id().to_string();
+    let launched = Some((agent, f.native.certificate.clone()));
+    let app = super::published::tests::connected(
+        &f.state,
+        f.directories.clone(),
+        (tilo_app_id::apps::FILE_EXPLORER, &workspace),
+        launched,
+    );
+    let read = app.client.services().snapshot("sound").await;
+    let read_for = provider.read_for.lock().unwrap().clone();
+    let person = hex::encode(f.native.certificate.user_public_key);
+    (read.map_err(|error| error.to_string()), read_for, person)
+}
+
+/// An app launched as a workspace agent reads what the device publishes as that agent, admitted
+/// as its records are: on its person's own device, handed the session as its person's devices
+/// hand their agents one. An agent the workspace's record of its agents doesn't name, or one on a
+/// device the workspace caps, is refused, never read for as the device's person.
+#[tokio::test(flavor = "current_thread")]
+async fn an_app_launched_as_an_agent_reads_as_the_agent_its_records_admit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (read, read_for, person) = launched_as("scribe", false).await;
+            read.expect("the handed agent reads");
+            let opened: Vec<_> = read_for
+                .iter()
+                .filter_map(|at| at.opened_for.as_ref())
+                .collect();
+            let handed = opened
+                .iter()
+                .all(|at| at.is_session_delegated() && !at.is_foreign_device());
+            assert!(opened.len() == 1 && handed, "{read_for:?}");
+            let actor = BrokerActor::for_caller(opened[0]);
+            let agent = tilo_member_types::MemberId::agent("scribe", person.clone());
+            assert_eq!(
+                (actor.member_id(), actor.for_person.as_deref()),
+                (Some(&agent), Some(person.as_str()))
+            );
+            for (agent, foreign) in [("stranger", false), ("scribe", true)] {
+                let (read, read_for, _) = launched_as(agent, foreign).await;
+                assert!(
+                    read.is_err() && read_for.is_empty(),
+                    "{agent}: {read:?} {read_for:?}"
+                );
+            }
         })
         .await;
 }

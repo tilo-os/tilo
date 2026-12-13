@@ -2379,6 +2379,93 @@ async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names(
     }
 }
 
+/// A folder of the workspace's files, read for the device's own person alone: whom else it was
+/// read for is refused, as a person's files are to an agent the workspace grants nothing.
+struct PersonsFolder;
+
+impl PublishedResources for PersonsFolder {
+    fn snapshot(
+        &self,
+        caller: &Caller,
+        _: &str,
+    ) -> tokio::sync::oneshot::Receiver<Result<Reading, String>> {
+        let (reply, answered) = tokio::sync::oneshot::channel();
+        let _ = reply.send(match &caller.opened_for {
+            None => Ok((1, Some(br#"{"entries":[]}"#.to_vec()))),
+            Some(other) => Err(format!(
+                "{} reads none of the person's files",
+                other.acting().by
+            )),
+        });
+        answered
+    }
+    fn watch(
+        &self,
+        _: &Caller,
+        _: &str,
+        _: tokio::sync::mpsc::UnboundedSender<Event>,
+    ) -> Result<ResourceWatch, String> {
+        Err("not followed here".to_owned())
+    }
+    fn unwatch(&self, _: ResourceWatch) {}
+    fn invoke(
+        &self,
+        _: &Caller,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> tokio::sync::oneshot::Receiver<Receipt> {
+        let (reply, answered) = tokio::sync::oneshot::channel();
+        let _ = reply.send(Receipt::Accepted);
+        answered
+    }
+}
+
+/// An agent the session names on the shell's link reads a folder the device publishes as
+/// itself, never as the device's person: it is refused what only the person reads, which the
+/// person reads.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_named_on_the_shell_link_reads_no_folder_as_the_devices_person() {
+    use tilo_actions::remote::{RemoteActionMessage, ResourceReads as _};
+    let host = device_publishing(Arc::new(PersonsFolder)).await;
+    let (shell, own) = own_shell(&host).await;
+    let dispatch = Arc::new(shell.dispatch());
+    let workspace = host.workspace.clone();
+    let read = || tilo_actions::remote::ResourceReadRequest {
+        workspace: workspace.clone(),
+        app: APP.to_owned(),
+        record: "files/folder~".to_owned(),
+        joined: false,
+        wait_ms: None,
+        after: None,
+        answer: tilo_actions::remote::ReadAnswer::Reading,
+    };
+    let agent =
+        tilo_actions::remote::Caller::delegated_agent("scribe", own.user_public_key, [21; 32]);
+    let person =
+        tilo_actions::remote::Caller::authenticated(own.user_public_key, own.device_public_key);
+    let mut answers = Vec::new();
+    for caller in [agent, person] {
+        let RemoteActionMessage::ResourceReading { result, .. } = Arc::clone(&dispatch)
+            .answer_read(&caller.in_workspace(workspace.clone()), 0, read())
+            .await
+        else {
+            panic!("the read is answered as a reading");
+        };
+        answers.push(result);
+    }
+    assert!(
+        answers[0]
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("scribe")),
+        "{answers:?}"
+    );
+    assert!(
+        answers[1].is_ok(),
+        "the person reads their folder: {answers:?}"
+    );
+}
+
 /// A follow of a resource the device publishes that asks to wait longer than any provider holds
 /// a read is answered within that limit with the reading as it stands, so its caller asks again
 /// rather than a call held open past the limit everything else keeps.

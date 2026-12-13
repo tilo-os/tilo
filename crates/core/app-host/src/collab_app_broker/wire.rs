@@ -1803,12 +1803,29 @@ impl WireConnection {
             .clone()
             .ok_or_else(|| "this provider publishes no resources".to_owned())?;
         let launch = service.lease.local_media.as_ref().ok_or_else(unlaunched)?;
+        // An app launched as a workspace agent reads as that agent, admitted as its records are
+        // and by its own grants, whoever its view was opened for: never as the device's person
+        // whose window it runs in. An agent this device can't admit reads nothing.
+        let opened_for = match &launch.member {
+            Some(agent) => {
+                let workspace = launch.workspace_id.as_str();
+                let no_person =
+                    || "the agent this app was launched as has no person on this device".to_owned();
+                let identity = service.identity.as_ref().ok_or_else(no_person)?;
+                let route = CrdtRoute::app(launch.app_id.as_str(), workspace);
+                let mut admitted = record::admitted_in(&service.state, identity, &route)
+                    .map_err(|error| format!("{}: {error}", no_person()))?;
+                record::admit_launch_agent(&service.state, workspace, &mut admitted, agent)?;
+                Some(admitted.certified_caller(workspace, false))
+            }
+            None => launch.opened_for.clone(),
+        };
         Ok(Publishing {
             published,
             caller: crate::services::Caller {
                 app_id: launch.app_id.clone(),
                 workspace: launch.workspace_id.clone(),
-                opened_for: launch.opened_for.clone(),
+                opened_for,
             },
         })
     }

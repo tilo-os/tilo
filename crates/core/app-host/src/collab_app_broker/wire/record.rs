@@ -42,24 +42,8 @@ impl AppConnection {
                 return Err(BrokerError::failed(reason));
             }
         }
-        let certificate = (identity.certificate)(&route.cluster_id).map_err(|error| {
-            BrokerError::failed(format!(
-                "this device has no identity in the workspace: {error}"
-            ))
-        })?;
-        let mut verified_identity = admit_device_certificate(
-            &route,
-            certificate,
-            state.membership.as_ref(),
-            state
-                .trusted_devices
-                .as_ref()
-                .map(|devices| devices.as_slice()),
-            state.certificate_authority.get().map(Arc::as_ref),
-        )
-        .map_err(|error| {
-            BrokerError::failed(format!("collaboration identity rejected: {error}"))
-        })?;
+        let mut verified_identity =
+            admitted_in(&state, identity, &route).map_err(BrokerError::failed)?;
         phases.mark("verify");
         let resource_route = route.clone();
         // An attested launch holds its own route; another app's only to read a record whose
@@ -156,26 +140,8 @@ impl AppConnection {
                     "host worker cannot delegate an agent identity".into(),
                 ));
             }
-            // This names the exact workspace actor. Normalize as enrollment does, then validate
-            // its byte bound; truncation can silently select another admitted agent that shares
-            // the same display prefix. Bound allocation before Unicode case normalization; every
-            // normalized character consumes at least one byte.
-            let member = member.trim();
-            if member.chars().take(129).count() > 128 {
-                return Err(BrokerError::failed(
-                    "invalid canonical workspace agent identifier".into(),
-                ));
-            }
-            let member = member.to_lowercase();
-            tilo_peer_state::workspace_membership::valid_agent_id(&member)
+            admit_launch_agent(&state, &route.cluster_id, &mut verified_identity, member)
                 .map_err(BrokerError::failed)?;
-            let roster = state.services.agents.as_deref().ok_or_else(|| {
-                BrokerError::failed("this host reads no workspace's agents".into())
-            })?;
-            admit_listed_agent(roster, &route.cluster_id, &mut verified_identity, &member)
-                .map_err(|error| {
-                    BrokerError::failed(format!("the launch's agent was not admitted: {error}"))
-                })?;
         }
         phases.mark("admit");
         let ensured = channel_id.clone();
@@ -202,6 +168,54 @@ impl AppConnection {
         phases.report(&ensured);
         Ok(handle)
     }
+}
+
+/// Who `identity` is admitted as in `route`'s workspace: the certificate it acts under there,
+/// verified, and let in as the workspace decides.
+pub(super) fn admitted_in(
+    state: &AppBrokerState,
+    identity: &ConnectionIdentity,
+    route: &CrdtRoute,
+) -> Result<AdmittedJoinIdentity, String> {
+    let certificate = (identity.certificate)(&route.cluster_id)
+        .map_err(|error| format!("this device has no identity in the workspace: {error}"))?;
+    let trusted = state
+        .trusted_devices
+        .as_ref()
+        .map(|devices| devices.as_slice());
+    let authority = state.certificate_authority.get().map(Arc::as_ref);
+    admit_device_certificate(
+        route,
+        certificate,
+        state.membership.as_ref(),
+        trusted,
+        authority,
+    )
+    .map_err(|error| format!("collaboration identity rejected: {error}"))
+}
+
+/// `admitted`, acting from here on as the workspace agent `member` a launch named in
+/// `workspace`: refused unless the workspace's record of its agents admits it there.
+pub(super) fn admit_launch_agent(
+    state: &AppBrokerState,
+    workspace: &str,
+    admitted: &mut AdmittedJoinIdentity,
+    member: &str,
+) -> Result<(), String> {
+    // This names the exact workspace actor. Normalize as enrollment does, then validate its byte
+    // bound; truncation can silently select another admitted agent that shares the same display
+    // prefix. Bound allocation before Unicode case normalization; every normalized character
+    // consumes at least one byte.
+    let member = member.trim();
+    if member.chars().take(129).count() > 128 {
+        return Err("invalid canonical workspace agent identifier".into());
+    }
+    let member = member.to_lowercase();
+    tilo_peer_state::workspace_membership::valid_agent_id(&member)?;
+    let roster = state.services.agents.as_deref();
+    let roster = roster.ok_or_else(|| "this host reads no workspace's agents".to_owned())?;
+    admit_listed_agent(roster, workspace, admitted, &member)
+        .map_err(|error| format!("the launch's agent was not admitted: {error}"))
 }
 
 /// Whether `route` names a record every app of its workspace opens

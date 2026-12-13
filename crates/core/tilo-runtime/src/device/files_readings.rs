@@ -9,7 +9,7 @@
 //! it, so what a person sees is the workspace's folder and never a copy of it.
 //!
 //! Who reads it is decided by the workspace's own grants on the tree's records, as the listing
-//! the broker serves is decided ([`may_read`]): a caller the workspace does not let read its
+//! the broker serves is decided ([`readable`]): a caller the workspace does not let read its
 //! files is answered nothing, and a watching view is asked again when the tree changes, so a
 //! grant taken back is a folder that stops reading.
 
@@ -19,12 +19,13 @@ use std::sync::{Arc, Mutex};
 
 use fs_protocol::tree::{self, FILES_APP};
 use serde_json::{Map, Value};
-use tilo_action_policy::{Answer, Context};
+use tilo_action_policy::Answer;
 use tilo_action_types::ActionKind;
 use tilo_app_host::services::Caller;
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
+use tilo_broker_core::BrokerActor;
 use tilo_lock::MutexRecover as _;
-use tilo_member_types::Acting;
+use tilo_member_types::PersonId;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::files::access;
 use tilo_workspace_service::workspaces::ResourceWrite;
@@ -52,44 +53,48 @@ pub(crate) fn published(folders: &Arc<dyn Folders>) -> Arc<dyn PublishedResource
     })
 }
 
-/// Whether `caller` may read what Files keeps of `workspace` now: the workspace's decision on
-/// the tree's own records, as the broker's listing decides it. Who is asking is the caller the
-/// instance's view was opened for, when the dispatch admitted one (an agent reading the app's
-/// window, a page showing it); a person at their own window reads as the device's person.
-fn may_read(folders: &dyn Folders, caller: &Caller, workspace: &str) -> bool {
-    let Some(held) = folders.workspace(workspace) else {
-        return false;
-    };
-    let actor = match &caller.opened_for {
-        Some(opened) => tilo_broker_core::BrokerActor::for_caller(opened),
-        None => match tilo_member_types::PersonId::parse(&folders.person()) {
-            Ok(person) => tilo_broker_core::BrokerActor::person(person),
-            Err(_) => return false,
-        },
-    };
-    let records = collab_types::document_node(workspace, FILES_APP, &tree::document_id());
-    if actor.answer_in(&held, &records, ActionKind::Read, folders.now()) == Answer::Allow {
-        return true;
+/// Who reads `caller`'s view: the caller the instance's view was opened for, when the dispatch
+/// admitted one (an agent reading the app's window, a page showing it), decided by its own
+/// grants; the device's person only at their own window, when no one else is the caller.
+fn reader(folders: &dyn Folders, caller: &Caller) -> Option<BrokerActor> {
+    match &caller.opened_for {
+        Some(opened) => Some(BrokerActor::for_caller(opened)),
+        None => PersonId::parse(&folders.person())
+            .ok()
+            .map(BrokerActor::person),
     }
-    // A person let into one item of the tree alone reads that item: the listing shows only
-    // theirs, and says the folder is empty of the rest.
-    let person = reader_person(folders, caller);
-    let acting = Acting::person(person);
-    tree_of(folders, workspace).is_some_and(|tree| {
-        access::tree_shares(&held.policy, &tree)
-            .iter()
-            .any(|share| access::grantee_reaches(&share.grantee, &acting))
-    })
 }
 
-/// The person `caller` reads as, by their key: whose policy decides what the view reads. The
-/// device's own person when the window is theirs, and whoever the instance was opened for.
-fn reader_person(folders: &dyn Folders, caller: &Caller) -> String {
-    caller
-        .opened_for
-        .as_ref()
-        .and_then(|opened| opened.acting().person_id())
-        .map_or_else(|| folders.person(), str::to_owned)
+/// What `caller` reads of what Files keeps of `workspace` now, each item `(path, folder)`:
+/// `None` for everything, when the workspace lets them read the tree's own records and list it,
+/// as the broker's listing decides it, and otherwise the items shared with them, each decided on
+/// its own node. Empty when they read nothing.
+fn readable(
+    folders: &dyn Folders,
+    caller: &Caller,
+    workspace: &str,
+) -> Option<Vec<(String, bool)>> {
+    let (Some(held), Some(actor)) = (folders.workspace(workspace), reader(folders, caller)) else {
+        return Some(Vec::new());
+    };
+    let reads = |node: &tilo_action_policy::TreePath| {
+        actor.answer_in(&held, node, ActionKind::Read, folders.now()) == Answer::Allow
+    };
+    let records = collab_types::document_node(workspace, FILES_APP, &tree::document_id());
+    if reads(&records) && reads(&access::nodes(workspace)[1]) {
+        return None;
+    }
+    let tree = tree_of(folders, workspace).unwrap_or_default();
+    Some(
+        held.policy
+            .grants
+            .iter()
+            .filter_map(|grant| fs_protocol::file_action::node_of_scope(&grant.node))
+            .filter_map(|node| tree.iter().find(|(id, ..)| id == node))
+            .filter(|(id, ..)| reads(&fs_protocol::file_action::node_scope(workspace, id)))
+            .map(|(_, path, folder)| (path.clone(), *folder))
+            .collect(),
+    )
 }
 
 /// Every node of `workspace`'s tree as `(id, path, folder)`: the items a share can be given on,
@@ -105,38 +110,23 @@ fn tree_of(folders: &dyn Folders, workspace: &str) -> Option<Vec<(String, String
     })
 }
 
-/// `listing` without the entries `caller` may not read: a member whose role is over the whole
-/// workspace reads every entry, and one let into items alone reads theirs and the folders above
-/// them.
-fn only_their_items(
-    folders: &dyn Folders,
-    caller: &Caller,
-    workspace: &str,
-    mut listing: Value,
-) -> Value {
-    let Some(held) = folders.workspace(workspace) else {
-        return listing;
+/// `listing` with only the entries of `items` and those below a folder of them.
+fn only_their_items(items: &[(String, bool)], mut listing: Value) -> Value {
+    let theirs = |at: &str| {
+        items.iter().any(|(path, folder)| {
+            path == at
+                || (*folder
+                    && at
+                        .strip_prefix(path.as_str())
+                        .is_some_and(|rest| rest.starts_with('/')))
+        })
     };
-    let person = reader_person(folders, caller);
-    let context = Context::at_time(
-        std::time::SystemTime::UNIX_EPOCH
-            .checked_add(std::time::Duration::from_secs(folders.now()))
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
-    );
-    if access::decide(&held.policy, workspace, &person, &context).is_some() {
-        return listing;
-    }
-    let Some(tree) = tree_of(folders, workspace) else {
-        return listing;
-    };
-    let allowed =
-        |at: &str| access::reads_path(&held.policy, workspace, &person, at, &tree, &context);
     if let Some(entries) = listing.get_mut("entries").and_then(Value::as_array_mut) {
         entries.retain(|entry| {
             entry
                 .get("path")
                 .and_then(Value::as_str)
-                .is_some_and(allowed)
+                .is_some_and(theirs)
         });
     }
     listing
@@ -161,7 +151,8 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
     let (_, arguments) = asked(resource)
         .ok_or_else(|| format!("`{resource}` is no folder of a workspace's tree"))?;
     let workspace = caller.workspace.as_str();
-    if !may_read(folders, caller, workspace) {
+    let items = readable(folders, caller, workspace);
+    if items.as_ref().is_some_and(Vec::is_empty) {
         return Err("You can't read this workspace's files: it doesn't let you.".to_owned());
     }
     let id = WorkspaceId::parse(workspace).ok_or("that workspace has no id this device reads")?;
@@ -170,12 +161,10 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
         .ok_or("The workspace's folder is not served on this computer.")?;
     let listing = puts.read(id, tree::LIST, &arguments)?;
     // A trashed entry is checked by where it stood, as a folder's entry is by where it is.
-    Ok(only_their_items(
-        folders,
-        caller,
-        workspace,
-        as_shown(listing),
-    ))
+    Ok(match items {
+        Some(items) => only_their_items(&items, as_shown(listing)),
+        None => as_shown(listing),
+    })
 }
 
 /// `listing` as a view reads it: each entry's `changed` as a time, and a trashed entry's `path`
@@ -604,5 +593,240 @@ mod tests {
             reading(&nothing, &caller(&id), "files/folder~Trip").is_err(),
             "a person with no share reads no folder"
         );
+    }
+
+    /// A workspace whose viewer role and one share are the device person's, and nobody else's.
+    fn read_by_the_devices_person() -> (String, WorkspacePolicy, Folders) {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        policy.grants.push(Grant::new(
+            "role:viewer",
+            tilo_action_policy::Grantee::person(ME),
+            tilo_action_policy::TreePath::workspace(id.clone()),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        share(&mut policy, "record:notes");
+        let folders = trip(policy.clone());
+        (id, policy, folders)
+    }
+
+    fn trip(policy: WorkspacePolicy) -> Folders {
+        let entries = vec![
+            ("record:trip".into(), "Trip".into(), true),
+            ("record:notes".into(), "Trip/notes.md".into(), false),
+            ("record:other".into(), "Trip/other.md".into(), false),
+        ];
+        Folders::new(policy, entries)
+    }
+
+    fn opened_for(workspace: &str, opened: tilo_actions::remote::Caller) -> Caller {
+        Caller {
+            app_id: "so.tilo.file-explorer".to_owned(),
+            workspace: workspace.to_owned(),
+            opened_for: Some(opened.in_workspace(workspace)),
+        }
+    }
+
+    /// Whom a view was opened for reads by their own grants, never as the device's person.
+    #[test]
+    fn an_agent_or_visitor_with_no_grant_reads_no_folder_on_a_persons_device() {
+        let (id, _, folders) = read_by_the_devices_person();
+        let callers = [
+            (
+                "the device person's own agent",
+                tilo_actions::remote::Caller::local_agent("agent-a", ME),
+            ),
+            (
+                "another person's agent",
+                tilo_actions::remote::Caller::local_agent("agent-b", OWNER),
+            ),
+            ("a visitor", tilo_actions::remote::Caller::visitor([7; 32])),
+        ];
+        let read: Vec<_> = callers
+            .into_iter()
+            .filter_map(|(who, opened)| {
+                let read = reading(&folders, &opened_for(&id, opened), "files/folder~Trip");
+                read.ok().map(|listing| (who, entry_paths(&listing)))
+            })
+            .collect();
+        assert!(read.is_empty(), "read as the device's person: {read:?}");
+        // The device's person reads as themselves, at their own window as in a view opened for them.
+        for own in [
+            caller(&id),
+            Caller {
+                opened_for: None,
+                ..caller(&id)
+            },
+        ] {
+            let listing = reading(&folders, &own, "files/folder~Trip").unwrap();
+            assert_eq!(entry_paths(&listing), ["Trip/notes.md", "Trip/other.md"]);
+        }
+    }
+
+    /// An agent reads what its own grants let it: all of a folder by a read grant, the one item
+    /// shared with it alone, and nothing once its person stopped it.
+    #[test]
+    fn an_agent_reads_by_its_own_grants_and_a_stopped_one_reads_nothing() {
+        let (id, mut policy, _) = read_by_the_devices_person();
+        let agent = || tilo_actions::remote::Caller::local_agent("agent-a", ME);
+        let read = |policy: &WorkspacePolicy| {
+            reading(
+                &trip(policy.clone()),
+                &opened_for(&id, agent()),
+                "files/folder~Trip",
+            )
+            .map(|listing| entry_paths(&listing))
+        };
+        let mut shared = policy.clone();
+        shared.grants.push(Grant::new(
+            "share:agent",
+            tilo_action_policy::Grantee::agent("agent-a", ME),
+            fs_protocol::file_action::node_scope(&id, "record:other"),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(ME),
+        ));
+        assert_eq!(read(&shared).unwrap(), ["Trip/other.md"]);
+        policy.grants.push(Grant::new(
+            "agent:reads",
+            tilo_action_policy::Grantee::agent("agent-a", ME),
+            tilo_action_policy::TreePath::workspace(id.clone()),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(ME),
+        ));
+        assert_eq!(read(&policy).unwrap(), ["Trip/notes.md", "Trip/other.md"]);
+        let stop = tilo_action_policy::agent_answers::stop_grant(&id, "agent-a", ME);
+        policy.grants.push(stop);
+        let stopped = read(&policy);
+        assert!(stopped.is_err(), "a stopped agent read {stopped:?}");
+    }
+
+    /// A stopped agent reads no folder of the device's person, through the share path: an item
+    /// shared with the agent alone is not read once its person stopped it.
+    #[test]
+    fn a_stopped_agent_reads_no_folder_through_a_share() {
+        let (id, mut policy, _) = read_by_the_devices_person();
+        policy.grants.push(Grant::new(
+            "share:agent",
+            tilo_action_policy::Grantee::agent("agent-a", ME),
+            fs_protocol::file_action::node_scope(&id, "record:other"),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(ME),
+        ));
+        policy
+            .grants
+            .push(tilo_action_policy::agent_answers::stop_grant(
+                &id, "agent-a", ME,
+            ));
+        let read = reading(
+            &trip(policy),
+            &opened_for(
+                &id,
+                tilo_actions::remote::Caller::local_agent("agent-a", ME),
+            ),
+            "files/folder~Trip",
+        );
+        assert!(
+            read.is_err(),
+            "a stopped agent read an item shared with it: {read:?}"
+        );
+    }
+
+    /// A stopped agent reads no folder of the device's person, through the only-their-items
+    /// path: the person reads one item alone, and an agent a read over the workspace would let
+    /// in is stopped all the same.
+    #[test]
+    fn a_stopped_agent_reads_none_of_the_device_persons_items() {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        share(&mut policy, "record:notes");
+        policy.grants.push(Grant::new(
+            "agent:reads",
+            tilo_action_policy::Grantee::agent("agent-a", ME),
+            tilo_action_policy::TreePath::workspace(id.clone()),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(ME),
+        ));
+        policy
+            .grants
+            .push(tilo_action_policy::agent_answers::stop_grant(
+                &id, "agent-a", ME,
+            ));
+        let read = reading(
+            &trip(policy),
+            &opened_for(
+                &id,
+                tilo_actions::remote::Caller::local_agent("agent-a", ME),
+            ),
+            "files/folder~Trip",
+        );
+        assert!(
+            read.is_err(),
+            "a stopped agent read the person's items: {read:?}"
+        );
+    }
+
+    /// Another member's agent on the device reads what the workspace grants that member's agent,
+    /// never what the device's person reads: the person's viewer role sees every entry, the agent
+    /// only the item shared with it.
+    #[test]
+    fn another_members_agent_reads_its_own_access_not_the_device_persons() {
+        let (id, mut policy, _) = read_by_the_devices_person();
+        policy.grants.push(Grant::new(
+            "share:agent-b",
+            tilo_action_policy::Grantee::agent("agent-b", OWNER),
+            fs_protocol::file_action::node_scope(&id, "record:other"),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        let listing = reading(
+            &trip(policy),
+            &opened_for(
+                &id,
+                tilo_actions::remote::Caller::local_agent("agent-b", OWNER),
+            ),
+            "files/folder~Trip",
+        )
+        .expect("the item shared with the member's agent reads");
+        assert_eq!(entry_paths(&listing), ["Trip/other.md"]);
+    }
+
+    /// A reader the workspace lets read the tree's own records but not list it reads only the
+    /// items shared with them, never the whole folder.
+    #[test]
+    fn a_reader_with_records_but_no_list_reads_only_their_items() {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        policy.grants.push(Grant::new(
+            "records:read",
+            tilo_action_policy::Grantee::person(ME),
+            collab_types::document_node(
+                &id,
+                fs_protocol::tree::FILES_APP,
+                &fs_protocol::tree::document_id(),
+            ),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        share(&mut policy, "record:notes");
+        let [_, list, _] = tilo_workspace_service::files::access::nodes(&id);
+        policy.grants.push(Grant::new(
+            "listing:deny",
+            tilo_action_policy::Grantee::person(ME),
+            list,
+            KindSet::READ,
+            Answer::Deny,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        let listing = reading(&trip(policy), &caller(&id), "files/folder~Trip")
+            .expect("a reader of its own items reads the folder that holds them");
+        assert_eq!(entry_paths(&listing), ["Trip/notes.md"]);
     }
 }

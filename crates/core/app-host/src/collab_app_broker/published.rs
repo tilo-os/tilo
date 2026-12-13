@@ -72,4 +72,4 @@ impl Drop for ServedWatch {
 
 #[cfg(test)]
 #[path = "published_tests.rs"]
-mod tests;
+pub(super) mod tests;

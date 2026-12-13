@@ -1390,10 +1390,11 @@ async fn published_invoke_answer(
     if !tilo_actions::remote::names_app(app) || !published.takes_actions(record) {
         return Ok(None);
     }
+    let workspace = workspace.unwrap_or_default();
     let invoker = ServiceCaller {
         app_id: acting_app(named),
-        workspace: workspace.unwrap_or_default(),
-        opened_for: None,
+        opened_for: opened_for(named, &workspace),
+        workspace,
     };
     if !published_publishes(published, &invoker, record).await? {
         return Ok(None);
@@ -1631,13 +1632,23 @@ fn acting_app(named: Option<&Caller>) -> String {
     }
 }
 
-/// Who reads `read` of what the device's services publish: [`acting_app`].
+/// Who reads `read` of what the device's services publish: [`acting_app`], for [`opened_for`].
 fn published_reader(named: Option<&Caller>, read: &ResourceReadRequest) -> ServiceCaller {
     ServiceCaller {
         app_id: acting_app(named),
         workspace: read.workspace.clone(),
-        opened_for: None,
+        opened_for: opened_for(named, &read.workspace),
     }
+}
+
+/// Whom a call relayed on the shell's link is decided for in `workspace`, besides its app: the
+/// caller the shell names (`named`), an agent or the person on a device the workspace caps, as
+/// itself; `None` for the device's own person, whose reads are the device's.
+fn opened_for(named: Option<&Caller>, workspace: &str) -> Option<Caller> {
+    let own = |named: &&Caller| named.acting().is_person() && !named.is_foreign_device();
+    named
+        .filter(|named| !own(named))
+        .map(|named| named.clone().in_workspace(workspace))
 }
 
 /// Whether the device's services publish `record`, decided for `caller`: `None` when none here
