@@ -169,6 +169,7 @@
         {
           "must": {
             "see": [
+              "Library",
               {
                 "prefix": "http://"
               }
@@ -177,9 +178,7 @@
           }
         },
         {
-          "press_any": [
-            "Page"
-          ]
+          "click": "Page"
         },
         {
           "must": {
