@@ -257,6 +257,26 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   morphChildren(existing, next, activeEl, preserveInputValue);
 }
 
+// Use the same signed workspace action as desktop. A display name does not bind a recipient.
+export async function issueWorkspaceInvitation(client, argument = {}) {
+  const workspace = String(argument?.workspace || client.workspace || '').trim();
+  if (!workspace || workspace !== client.workspace) {
+    throw new Error('Open the workspace you want to invite someone to.');
+  }
+  const role = String(argument?.role || 'editor').trim().toLowerCase();
+  const name = String(argument?.invitee_name ?? '').trim();
+  const inviter = client.peer?.member?.label?.trim();
+  const issued = unwrapActionOutput(await client.invoke('tilo.workspace', 'invite', {
+    role,
+    ...(name ? {invitee_name: name} : {}),
+    ...(inviter ? {inviter_name: inviter} : {}),
+  }));
+  if (issued.workspace !== workspace || typeof issued.link !== 'string' || !issued.link.trim()) {
+    throw new Error('The workspace did not return an invitation link. Check pending invitations.');
+  }
+  return issued.link;
+}
+
 function unwrapActionOutput(out) {
   if (!out || typeof out !== 'object') return {};
   return out.output ?? out.value ?? out.result ?? out;
@@ -609,31 +629,12 @@ export function mountTilolangApp({
         }
       };
 
-      // Bridge `device.issue_invitation` to `peer.membership.createInvitation` with lowercase role matching daemon schema
       if (normAction === 'issue-invitation' && (targetApp === 'so.tilo.device' || targetApp === 'desktop' || resolvedAppId === 'so.tilo.settings')) {
+        lastInviteState = {link: '', ticket: ''};
+        setReading('session:invite', lastInviteState);
         try {
-          const role = String(p.argument?.role || 'editor').trim().toLowerCase() || 'editor';
-          const inviteeName = p.argument?.invitee_name ? String(p.argument.invitee_name).trim() : undefined;
-          let rawInvite = '';
-          if (typeof client.peer?.membership?.createInvitation === 'function') {
-            rawInvite = await client.peer.membership.createInvitation({role});
-          } else {
-            const out = await client.invoke('tilo.workspace', 'invite', {
-              role,
-              ...(inviteeName ? {invitee_name: inviteeName} : {}),
-            });
-            const unwrapped = unwrapActionOutput(out);
-            rawInvite = typeof unwrapped === 'string'
-              ? unwrapped
-              : String(unwrapped?.link ?? unwrapped?.invitation ?? unwrapped?.text ?? '');
-          }
+          const link = await issueWorkspaceInvitation(client, p.argument);
           if (disposed) return;
-          const wsId = String(p.argument?.workspace || client.workspace || '').trim();
-          let link = String(rawInvite || '').trim();
-          if (link && !/^https?:\/\//i.test(link) && wsId && globalThis.location?.origin) {
-            const pathBase = String(globalThis.location.pathname || '/');
-            link = `${globalThis.location.origin}${pathBase}#/w/${encodeURIComponent(wsId)}?invite=${encodeURIComponent(link)}`;
-          }
           lastInviteState = {link, ticket: ''};
           setReading('session:invite', lastInviteState);
           await answerPendingCall(p.call_id, {ok: true, output: {link}});

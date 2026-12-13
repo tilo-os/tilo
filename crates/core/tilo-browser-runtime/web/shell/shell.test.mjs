@@ -16,6 +16,7 @@ import {
   extractReadingRecord,
   formatFriendlyError,
   hydratePlatformReadings,
+  issueWorkspaceInvitation,
   mergePendingEdits,
   parseTargetApp,
   resolveSettingsPane,
@@ -91,6 +92,33 @@ test('createWorkspaceClient deduplicates concurrent in-flight reads and per-prov
   assert.deepEqual(r1, r2);
   assert.deepEqual(c1, c2);
   client.dispose();
+});
+
+test('Settings sends a named invitation once to the active workspace and uses its link', async t => {
+  const calls = [];
+  const target = {provider: 'tilo.workspace', address: {resource: 'workspace.permissions:ws', action: 'invite'}};
+  const link = 'https://example.test/#/w/ws?invite=fixture';
+  const client = createWorkspaceClient({
+    workspace: 'ws',
+    member: {label: 'Ada'},
+    membership: {createInvitation() { assert.fail('must not issue a second invitation'); }},
+    actions: {
+      async catalogue() { return {rows: [target]}; },
+      async once(address, args) {
+        calls.push({address, args});
+        if (calls.length > 1) return {state: 'failed', error: {message: 'Permission denied'}};
+        return {state: 'succeeded', output: {value: JSON.stringify({workspace: 'ws', link})}};
+      },
+    },
+  });
+  t.after(() => client.dispose());
+  const request = {workspace: 'ws', role: 'Viewer', invitee_name: ' Rosa '};
+  assert.equal(await issueWorkspaceInvitation(client, request), link);
+  assert.deepEqual(calls, [{address: target, args: {role: 'viewer', invitee_name: 'Rosa', inviter_name: 'Ada'}}]);
+  await assert.rejects(issueWorkspaceInvitation(client, {...request, workspace: 'other'}), /Open the workspace/);
+  assert.equal(calls.length, 1);
+  await assert.rejects(issueWorkspaceInvitation(client, request), /Permission denied/);
+  assert.equal(calls.length, 2);
 });
 
 test('createWorkspaceClient uploadFile aborts partial upload when append fails', async () => {
