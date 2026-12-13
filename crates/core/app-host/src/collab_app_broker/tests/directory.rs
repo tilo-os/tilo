@@ -355,6 +355,54 @@ tilo_test_env::scenario! {
     }
 }
 
+/// A surface offset issued before the app published its directory must
+/// restart the listing without ever being sent to the app as a continuation.
+#[tokio::test(flavor = "current_thread")]
+async fn an_app_publishing_its_directory_restarts_a_surface_listing() {
+    use tilo_actions::remote::{CataloguePage, CatalogueQuery};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = local_directory_fixture();
+            let (caller, _) = fixture_caller(&fixture);
+            let query = CatalogueQuery {
+                provider: Some(fixture.peer_id.to_string()),
+                max_results: 1,
+                ..CatalogueQuery::default()
+            };
+            let list = |q| fixture.state.action_query(&caller, q);
+            let live = fixture.drive(list(&query)).await.unwrap();
+            let root = fixture
+                .state
+                .action_directory_roots
+                .lock()
+                .unwrap()
+                .remove(&fixture.peer_id)
+                .unwrap();
+            fixture.state.refresh_action_directory_root_snapshot();
+            let surface = fixture.drive(list(&query)).await.unwrap();
+            let first =
+                CataloguePage::from_rows(surface.revision, vec![live.rows[0].clone(); 2], &query);
+            assert!(!first.next_cursor.is_empty());
+            fixture
+                .state
+                .action_directory_roots
+                .lock()
+                .unwrap()
+                .insert(fixture.peer_id, root);
+            fixture.state.refresh_action_directory_root_snapshot();
+            let next = CatalogueQuery {
+                cursor: first.next_cursor,
+                revision: Some(first.revision),
+                ..query.clone()
+            };
+            let answer = fixture.drive(list(&next)).await.unwrap();
+            assert!(answer.stale_cursor && answer.rows.is_empty());
+            let fresh = fixture.drive(list(&query)).await.unwrap();
+            assert_eq!(fresh.rows, live.rows);
+        })
+        .await;
+}
+
 /// The visibility contract is the permission that discloses a container
 /// row. One the broker cannot decode refuses the page: the row is never
 /// listed without its check, and nothing on that page is listed past it.

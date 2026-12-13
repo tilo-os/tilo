@@ -32,6 +32,8 @@ use crate::automation;
 use crate::services::LaunchPlace;
 use tilo_automation::SHORTCUTS_APP_ID;
 
+const SURFACE_REVISION: &str = "surfaces:";
+
 #[cfg(test)]
 #[path = "agent_app_list_tests.rs"]
 mod agent_app_list_tests;
@@ -2307,13 +2309,24 @@ impl AppBrokerState {
             })
             .and_then(|peer_id| self.directory_root_for(caller, peer_id))
         {
+            // A starting app can publish its directory between two pages of
+            // the broker's surface listing. Its offset belongs to that listing,
+            // never to the live directory. Restart before mixing their rows.
+            if query.offset() > 0
+                && query
+                    .revision
+                    .as_deref()
+                    .is_some_and(|revision| revision.starts_with(SURFACE_REVISION))
+            {
+                return Pending::ready(Ok(CataloguePage::stale(String::new())));
+            }
             return self.query_directory(caller, &root, query);
         }
         // The revision is read before the rows: a listing may be built beside the broker's thread
         // while what it lists changes, and rows newer than their revision are listed again, where
         // rows older than it would be taken as current.
         let revision = format!(
-            "{}.{}",
+            "{SURFACE_REVISION}{}.{}",
             self.published_surfaces_generation(),
             self.action_directory_root_page(None, 0).generation
         );
