@@ -268,6 +268,12 @@ pub struct Declared {
 /// lock, as the build compiled them (`build.rs`).
 const BUILT_IN: &[&[(&[u8], &str)]] = include!(concat!(env!("OUT_DIR"), "/built_in.rs"));
 
+/// Fallback compiled surfaces for catalogue apps compiled by `build.rs` so the workspace store can
+/// judge web-client writes without registering a `BuiltInRecords` provider that would shadow
+/// installed packages.
+const CATALOGUE_SURFACES: &[(&str, &[u8])] =
+    include!(concat!(env!("OUT_DIR"), "/catalogue_surfaces.rs"));
+
 /// The packages `app`'s record is read through when the app is built into this build, compiled
 /// once: what runs in this device's own process. `None` for any other app, a workspace's
 /// installed one included.
@@ -1004,7 +1010,16 @@ impl Records for crate::Service {
     }
 
     fn surface(&self, app: &str) -> Option<Vec<u8>> {
-        built_in(app).ok().flatten()?.surface(app)
+        built_in(app)
+            .ok()
+            .flatten()
+            .and_then(|packages| packages.surface(app))
+            .or_else(|| {
+                CATALOGUE_SURFACES
+                    .iter()
+                    .find(|(id, _)| *id == app)
+                    .map(|(_, bytes)| bytes.to_vec())
+            })
     }
 
     #[expect(
@@ -1019,6 +1034,11 @@ impl Records for crate::Service {
             .filter_map(|packages| {
                 Some((packages.app().to_owned(), packages.surface(packages.app())?))
             })
+            .chain(
+                CATALOGUE_SURFACES
+                    .iter()
+                    .map(|(app, bytes)| ((*app).to_owned(), bytes.to_vec())),
+            )
             .collect()
     }
 

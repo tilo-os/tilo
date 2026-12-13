@@ -1863,4 +1863,60 @@ action ran(b: Bridge, at: Text) {
         );
         server.shutdown().await;
     }
+
+    #[test]
+    fn catalogue_apps_export_fallback_surfaces_without_registering_built_in_record_providers() {
+        use tilo_workspace_service::tl_records::Records as _;
+
+        let registered = super::built_in_apps();
+        for expected in [
+            "so.tilo.chat",
+            "so.tilo.discord",
+            "so.tilo.clocks",
+            "so.tilo.lang.discussion",
+            "so.tilo.notes",
+            "so.tilo.contacts",
+            "so.tilo.tasks",
+        ] {
+            assert!(
+                registered.iter().any(|app| app == expected),
+                "built-in record app {expected} stays registered: {registered:?}"
+            );
+        }
+        for installed_package in [
+            "so.tilo.word-processor",
+            "so.tilo.sheets",
+            "so.tilo.file-explorer",
+            "so.tilo.settings",
+            "so.tilo.assistant",
+            "so.tilo.calendar",
+        ] {
+            assert!(
+                !registered.iter().any(|app| app == installed_package),
+                "installed catalogue package {installed_package} must not be shadowed by BuiltInRecords: {registered:?}"
+            );
+            assert!(
+                built_in(installed_package)
+                    .expect("built_in lookup succeeds")
+                    .is_none(),
+                "{installed_package} is not a BuiltInRecords package"
+            );
+        }
+        let service = crate::Service::default();
+        let surfaces = service.surfaces();
+        for fallback in [
+            "so.tilo.word-processor",
+            "so.tilo.assistant",
+            "so.tilo.settings",
+            "so.tilo.file-explorer",
+            "so.tilo.sheets",
+        ] {
+            assert!(
+                surfaces
+                    .iter()
+                    .any(|(app, bytes)| app == fallback && !bytes.is_empty()),
+                "fallback surface for {fallback} remains available for web clients"
+            );
+        }
+    }
 }
