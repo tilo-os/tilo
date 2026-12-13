@@ -764,17 +764,40 @@ pub fn web_show_view(handle: u32, view: &str) -> String {
     })
 }
 
-/// Hydrate live workspace CRDT documents (`[[docId, hexBytes], ...]`) and return `{ok, body}`.
+/// Hydrate live workspace CRDT documents (`[[docId, hexBytes], ...]` or
+/// `{"documents": [[docId, hexBytes], ...], "forget": [docId, ...]}`) and return `{ok, body}`.
 #[wasm_bindgen]
 pub fn web_hydrate(handle: u32, docs_json: &str) -> String {
     with_web_page(handle, |page| {
-        let entries: Vec<(String, String)> = serde_json::from_str(docs_json)
+        let parsed: Json = serde_json::from_str(docs_json)
             .map_err(|error| format!("bad hydrate docs: {error}"))?;
+        let (entries, forget): (Vec<(String, String)>, Vec<String>) = if parsed.is_array() {
+            (
+                serde_json::from_value(parsed)
+                    .map_err(|error| format!("bad hydrate docs: {error}"))?,
+                Vec::new(),
+            )
+        } else {
+            let docs_val = parsed
+                .get("documents")
+                .cloned()
+                .unwrap_or_else(|| Json::Array(Vec::new()));
+            let forget_val = parsed
+                .get("forget")
+                .cloned()
+                .unwrap_or_else(|| Json::Array(Vec::new()));
+            (
+                serde_json::from_value(docs_val)
+                    .map_err(|error| format!("bad hydrate documents: {error}"))?,
+                serde_json::from_value(forget_val)
+                    .map_err(|error| format!("bad hydrate forget list: {error}"))?,
+            )
+        };
         let mut docs = Vec::with_capacity(entries.len());
         for (id, hex) in entries {
             docs.push((id, decode_hex(&hex)?));
         }
-        let body = page.hydrate_documents(docs)?;
+        let body = page.hydrate_and_forget(docs, &forget)?;
         Ok(json!({ "body": body }))
     })
 }

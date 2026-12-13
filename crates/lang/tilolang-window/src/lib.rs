@@ -264,6 +264,20 @@ impl Window {
     /// # Errors
     /// A document does not decode as Automerge.
     pub fn hydrate_documents(&mut self, documents: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        self.hydrate_and_forget(documents, &[])
+    }
+
+    /// Load workspace CRDT documents `(doc_id, automerge_bytes)` and forget any previously
+    /// hydrated document ids withdrawn by an authoritative refresh (such as access revocation).
+    ///
+    /// # Errors
+    /// A document does not decode as Automerge.
+    pub fn hydrate_and_forget(
+        &mut self,
+        documents: Vec<(String, Vec<u8>)>,
+        forget: &[String],
+    ) -> Result<(), String> {
+        self.port.forget_documents(forget);
         self.port.take_documents(documents)?;
         self.instance.store_moved();
         self.instance.sync();
@@ -481,6 +495,18 @@ impl ProtocolWindow {
 
     /// Load whole workspace CRDT documents `(doc_id, automerge_bytes)` into this window's store.
     pub fn hydrate_documents(&mut self, documents: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        self.hydrate_and_forget(documents, &[])
+    }
+
+    /// Load whole workspace CRDT documents `(doc_id, automerge_bytes)` and forget any previously
+    /// hydrated document ids withdrawn by an authoritative refresh (preserving local drafts and
+    /// personal roots that were never in `forget`).
+    pub fn hydrate_and_forget(
+        &mut self,
+        documents: Vec<(String, Vec<u8>)>,
+        forget: &[String],
+    ) -> Result<(), String> {
+        self.port.forget_documents(forget);
         self.port.take_documents(documents)?;
         self.instance.store_moved();
         self.instance.sync();

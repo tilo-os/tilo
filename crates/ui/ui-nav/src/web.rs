@@ -184,11 +184,27 @@ impl WebRender for NavShell {
                 if items.is_empty() {
                     out.push_str(&actions_html);
                 } else {
-                    let inline_limit = if compact { 2 } else { 3 };
-                    for item in items.iter().take(inline_limit) {
+                    // Keep primary calls-to-action, segmented view switchers (`tablist`), and
+                    // compact icon-only utilities inline; fold secondary root verbs (such as
+                    // Export…, Copy link, or pane-irrelevant root actions) into the overflow menu.
+                    let max_inline = if compact { 1 } else { 3 };
+                    let mut inline_items: Vec<&str> = Vec::new();
+                    let mut overflow_items: Vec<&str> = Vec::new();
+                    for item in items {
+                        let is_inline_eligible = item.contains("class=\"w-btn primary")
+                            || item.contains("role=\"tablist\"")
+                            || item.contains("class=\"w-seg\"")
+                            || (!compact && item.contains("icon-only"));
+                        if is_inline_eligible && inline_items.len() < max_inline {
+                            inline_items.push(item);
+                        } else {
+                            overflow_items.push(item);
+                        }
+                    }
+                    for item in inline_items {
                         out.push_str(item);
                     }
-                    if items.len() > inline_limit {
+                    if !overflow_items.is_empty() {
                         let _ = write!(
                             out,
                             "<details class=\"w-overflow-menu\">\
@@ -196,7 +212,7 @@ impl WebRender for NavShell {
                              <div class=\"w-menu-popup\" role=\"menu\">",
                             ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
                         );
-                        for item in items.iter().skip(inline_limit) {
+                        for item in overflow_items {
                             out.push_str(item);
                         }
                         out.push_str("</div></details>");

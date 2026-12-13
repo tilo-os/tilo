@@ -379,7 +379,15 @@ impl WebUiPage {
     }
 
     pub fn hydrate_documents(&mut self, docs: Vec<(String, Vec<u8>)>) -> Result<String, String> {
-        self.protocol.hydrate_documents(docs)?;
+        self.hydrate_and_forget(docs, &[])
+    }
+
+    pub fn hydrate_and_forget(
+        &mut self,
+        docs: Vec<(String, Vec<u8>)>,
+        forget: &[String],
+    ) -> Result<String, String> {
+        self.protocol.hydrate_and_forget(docs, forget)?;
         self.exchange();
         Ok(self.render())
     }
@@ -816,6 +824,117 @@ view window(r: Root) {
         assert!(
             !body.contains("agent-granted") && !body.contains("Helper"),
             "removing the final agent must remove it from served web membership: {body}"
+        );
+        assert!(crate::web_close_app(handle));
+    }
+
+    #[test]
+    fn hydrate_and_forget_drops_revoked_documents_including_last_while_keeping_local_root() {
+        use automerge::transaction::Transactable as _;
+
+        let mut files = BTreeMap::new();
+        files.insert(
+            "apps/tl/private_notes/app.ids".to_owned(),
+            "app = pvt00001\nNote = n0000001\nNotebook = nb000001\nwindow = w0000001\n".to_owned(),
+        );
+        files.insert(
+            "apps/tl/private_notes/app.tl".to_owned(),
+            r#"
+app so.tilo.private_notes "PrivateNotes"
+type Note { title: Text = "" }
+type Notebook { label: Text = "Local Draft" }
+root notebook: Notebook
+default view window for Notebook
+view window(n: Notebook) {
+    let notes = query(Note)
+    ui.Column {
+        ui.Text(n.label)
+        for item in notes {
+            ui.Text(item.title)
+        }
+    }
+}
+"#
+            .to_owned(),
+        );
+        let files_json = serde_json::to_string(&files).unwrap();
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files_json,
+            "apps/tl/private_notes",
+            r#"{"viewerId":"ada","viewerName":"Ada"}"#,
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "open failed: {opened}");
+        let handle = opened["handle"].as_u64().unwrap() as u32;
+
+        let make_note_doc = |id: &str, title: &str| -> String {
+            let mut doc = automerge::Automerge::new();
+            doc.transact::<_, _, automerge::AutomergeError>(|tx| {
+                let kind_obj = tx.put_object(
+                    automerge::ROOT,
+                    "tl.so.tilo.private_notes.Note",
+                    automerge::ObjType::Map,
+                )?;
+                let item = tx.put_object(&kind_obj, id, automerge::ObjType::Map)?;
+                tx.put(&item, "title", title)?;
+                Ok(())
+            })
+            .unwrap();
+            doc.save().iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let doc_a = "reader-a/tl.so.tilo.private_notes.Note/n-1~0";
+        let doc_b = "reader-a/tl.so.tilo.private_notes.Note/n-2~0";
+        let hex_a = make_note_doc("n-1", "Secret Alpha");
+        let hex_b = make_note_doc("n-2", "Secret Beta");
+
+        // 1. Hydrate both private documents: both appear alongside the local root.
+        let both: Json = serde_json::from_str(&crate::web_hydrate(
+            handle,
+            &serde_json::json!({
+                "documents": [[doc_a, hex_a], [doc_b, hex_b]],
+                "forget": []
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(both["ok"], true, "{both}");
+        let body = both["body"].as_str().unwrap_or("");
+        assert!(body.contains("Local Draft"), "local root present: {body}");
+        assert!(body.contains("Secret Alpha"), "doc_a hydrated: {body}");
+        assert!(body.contains("Secret Beta"), "doc_b hydrated: {body}");
+
+        // 2. Revoke doc_a (one of two): doc_a disappears, doc_b and local root stay.
+        let one_left: Json = serde_json::from_str(&crate::web_hydrate(
+            handle,
+            &serde_json::json!({
+                "documents": [[doc_b, hex_b]],
+                "forget": [doc_a]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(one_left["ok"], true, "{one_left}");
+        let body = one_left["body"].as_str().unwrap_or("");
+        assert!(body.contains("Local Draft"), "local root preserved: {body}");
+        assert!(!body.contains("Secret Alpha"), "revoked doc_a forgotten: {body}");
+        assert!(body.contains("Secret Beta"), "remaining doc_b still shown: {body}");
+
+        // 3. Revoke doc_b (the last readable document): doc_b disappears, local root stays.
+        let none_left: Json = serde_json::from_str(&crate::web_hydrate(
+            handle,
+            &serde_json::json!({
+                "documents": [],
+                "forget": [doc_b]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(none_left["ok"], true, "{none_left}");
+        let body = none_left["body"].as_str().unwrap_or("");
+        assert!(body.contains("Local Draft"), "local root preserved when last doc revoked: {body}");
+        assert!(
+            !body.contains("Secret Alpha") && !body.contains("Secret Beta"),
+            "last revoked doc forgotten: {body}"
         );
         assert!(crate::web_close_app(handle));
     }

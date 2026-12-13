@@ -13,17 +13,17 @@ use crate::hex_grid::{HexGrid, HexGridProps};
 
 fn ink_css(ink: Ink) -> &'static str {
     match ink {
-        Ink::Accent => "var(--accent)",
-        Ink::Ink => "var(--ink)",
-        Ink::Muted => "var(--ink-muted)",
-        Ink::Track => "var(--border)",
-        Ink::Success => "var(--success)",
-        Ink::Warning => "var(--warning)",
-        Ink::Danger => "var(--danger)",
-        Ink::Info => "var(--info)",
-        Ink::Base => "var(--bg)",
-        Ink::Surface => "var(--surface)",
-        Ink::Sidebar => "var(--sidebar)",
+        Ink::Accent => "var(--tilo-accent)",
+        Ink::Ink => "var(--tilo-text)",
+        Ink::Muted => "var(--tilo-text-dim)",
+        Ink::Track => "var(--tilo-track, var(--tilo-border))",
+        Ink::Success => "var(--tilo-success)",
+        Ink::Warning => "var(--tilo-warning)",
+        Ink::Danger => "var(--tilo-danger)",
+        Ink::Info => "var(--tilo-info)",
+        Ink::Base => "var(--tilo-bg)",
+        Ink::Surface => "var(--tilo-surface)",
+        Ink::Sidebar => "var(--tilo-sidebar)",
     }
 }
 
@@ -81,6 +81,14 @@ impl WebRender for Drawing {
         let short = w.min(h);
         out.push_str("<div class=\"w-drawing\" role=\"img\"");
         ctx.write_key_attr(out);
+        if let Some(theme) = props.theme.as_deref() {
+            let lower = theme.to_ascii_lowercase();
+            if lower.contains("light") {
+                out.push_str(" data-theme=\"light\"");
+            } else if lower.contains("dark") {
+                out.push_str(" data-theme=\"dark\"");
+            }
+        }
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }

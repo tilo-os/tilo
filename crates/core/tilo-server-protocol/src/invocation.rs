@@ -1068,6 +1068,71 @@ pub fn stamped_context(
     Ok(Some(stamp.action_context()))
 }
 
+/// Check the call a page's reader signed for what they did on a page of `app` (its id, as the
+/// record a change it makes is in names it) in `workspace`, as the device serving the page does
+/// before the act runs, and return their certificate and the call the act is for: the
+/// signature, that it names this workspace and this app, that its arguments are the act `asked`
+/// (`{id, target, action}`, as the page sent it), its freshness at `now_ns`, and the
+/// certificate's chain, validity and revocation. Every holder of the change checks it again
+/// ([`stamped_context`]).
+///
+/// A press on a control that runs an app's action also signs the call the page said it runs
+/// (`call`, as [`tilo_actions::remote::press_call`] hashes it): the one call the device lets
+/// that press make as the member. An act that signs none is for no call of its own.
+///
+/// # Errors
+///
+/// The first check that fails, as [`InvocationError`].
+pub fn verify_page_call(
+    call: &tilo_actions::remote::SignedCall,
+    workspace: &str,
+    app: &str,
+    asked: (u32, Option<&str>, &crate::page::PageAction),
+    revocations: &RevocationList,
+    now_ns: u64,
+) -> Result<(DeviceCert, Option<String>), InvocationError> {
+    #[derive(serde::Deserialize)]
+    struct Act {
+        id: u32,
+        target: Option<String>,
+        action: crate::page::PageAction,
+        #[serde(default)]
+        call: Option<String>,
+    }
+    let signed = &call.signed;
+    check_signature(signed, None)?;
+    let statement = signed.statement();
+    if statement.workspace != workspace {
+        return Err(StatementMismatch::Workspace.into());
+    }
+    if statement.target.address.resource != app {
+        return Err(StatementMismatch::Target.into());
+    }
+    let (id, target, action) = asked;
+    let act = match &call.argument {
+        Some(tilo_actions::remote::InvokeArgument::Json(object)) => {
+            serde_json::from_value::<Act>(serde_json::Value::Object(object.clone()))
+                .ok()
+                .filter(|signed| {
+                    signed.id == id
+                        && signed.target.as_deref() == target
+                        && &signed.action == action
+                })
+        }
+        _ => None,
+    };
+    let Some(act) = act.filter(|_| call.argument_signed() == Some(true)) else {
+        return Err(StatementMismatch::Arguments.into());
+    };
+    if !statement.fresh_at(now_ns) {
+        return Err(InvocationError::Stale);
+    }
+    Ok((
+        signer_of(signed, workspace, revocations, (now_ns, None))?,
+        act.call,
+    ))
+}
+
 /// Check that a change written at `written_ns` lies within the press `signed` that it keeps,
 /// when `signed` is a press ([`SignedInvocation::pressed_in`]). The change must be written no
 /// later than [`PRESS_RUN_LIMIT_NS`] after the press was signed, and no earlier than the clocks'
@@ -2447,6 +2512,63 @@ mod tests {
                 replay.admit(other.signed.as_ref().unwrap(), NOW + 2),
                 Err(InvocationError::Replayed)
             );
+        }
+
+        phase a_page_call_checks_only_for_the_act_it_names;
+        {
+            use crate::page::PageAction;
+            let (root, _) = UserIdentity::generate("Alice", 1);
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key, None);
+            let act = serde_json::json!({"id": 7, "target": "notes.block-text:b1", "action": {"value": "Milk"}});
+            let mut asked = request();
+            asked.target = RemoteActionTarget {
+                provider: "so.tilo.notes".into(),
+                address: ActionAddress::new("so.tilo.notes", "act"),
+            };
+            asked.argument = InvokeArgument::Json(act.as_object().unwrap().clone());
+            let call = tilo_actions::remote::SignedCall::of(&signed(&asked, &cert, &key, NOW)).unwrap();
+            let none = RevocationList::new();
+            let milk = PageAction::Value("Milk".into());
+            let check = |call: &tilo_actions::remote::SignedCall, app: &str, act: (u32, Option<&str>, &PageAction)| {
+                verify_page_call(call, WORKSPACE, app, act, &none, NOW)
+            };
+            assert_eq!(check(&call, "so.tilo.notes", (7, Some("notes.block-text:b1"), &milk)), Ok((cert.clone(), None)));
+            // Another element, other text, or another app's page: not what was signed.
+            let mismatch = Err(InvocationError::Mismatch(StatementMismatch::Arguments));
+            assert_eq!(check(&call, "so.tilo.notes", (8, Some("notes.block-text:b1"), &milk)), mismatch);
+            let eggs = PageAction::Value("Eggs".into());
+            assert_eq!(check(&call, "so.tilo.notes", (7, Some("notes.block-text:b1"), &eggs)), mismatch);
+            assert_eq!(
+                check(&call, "mail", (7, Some("notes.block-text:b1"), &milk)),
+                Err(InvocationError::Mismatch(StatementMismatch::Target))
+            );
+            // The argument swapped under the signature.
+            let mut swapped = call;
+            swapped.argument = Some(InvokeArgument::Json(
+                serde_json::json!({"id": 7, "target": "notes.block-text:b1", "action": {"value": "Eggs"}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ));
+            assert_eq!(check(&swapped, "so.tilo.notes", (7, Some("notes.block-text:b1"), &eggs)), mismatch);
+            // A press signs the call the page said the control runs, which the check answers.
+            let pressed = serde_json::json!({"id": 9, "target": null, "action": "activate", "call": "c0ffee"});
+            asked.argument = InvokeArgument::Json(pressed.as_object().unwrap().clone());
+            let call = tilo_actions::remote::SignedCall::of(&signed(&asked, &cert, &key, NOW)).unwrap();
+            assert_eq!(
+                check(&call, "so.tilo.notes", (9, None, &PageAction::Activate)),
+                Ok((cert, Some("c0ffee".to_owned())))
+            );
+            // Another call put under the signature: not what was signed.
+            let mut moved = call;
+            moved.argument = Some(InvokeArgument::Json(
+                serde_json::json!({"id": 9, "target": null, "action": "activate", "call": "beef"})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ));
+            assert_eq!(check(&moved, "so.tilo.notes", (9, None, &PageAction::Activate)), mismatch);
         }
 
         phase a_press_call_lends_only_its_signers_act_in_its_app;

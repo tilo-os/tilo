@@ -1825,12 +1825,7 @@ impl PackageCache {
                 packages.insert(release.package.to_ascii_lowercase(), listed.clone());
             });
             self.writer.rows.failed(&release.app, error.clone());
-            tracing::warn!(
-                app = %release.app,
-                %error,
-                hint = "re-pack/re-install the app for this runtime or set TILO_SYSTEM_INTERFACES",
-                "what the version a workspace runs runs on is not here"
-            );
+            tracing::warn!(app = %release.app, %error, "what the version a workspace runs runs on is not here");
             return;
         }
         if self.install_package(release, bytes, lists, payload_from) {

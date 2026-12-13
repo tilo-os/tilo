@@ -121,6 +121,18 @@ impl LocalPort {
         Ok(())
     }
 
+    /// Forget previously hydrated documents withdrawn by an authoritative refresh (for example
+    /// after permission revocation), clearing both their Automerge bytes and query index rows.
+    pub fn forget_documents(&self, docs: &[String]) {
+        if docs.is_empty() {
+            return;
+        }
+        let mut store = self.store.borrow_mut();
+        for doc in docs {
+            store.forget_document(doc);
+        }
+    }
+
     /// The port answering for the app `app`: the records its record commands read and write are
     /// this one's.
     #[must_use]

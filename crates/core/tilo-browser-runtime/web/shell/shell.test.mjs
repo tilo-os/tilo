@@ -741,3 +741,89 @@ test('hydratePlatformReadings clears stale workspace/access grants and admin fla
 
   client.dispose();
 });
+
+test('collectWorkspaceDocuments forgets revoked docs including the last readable doc and refreshes on governance changes', async () => {
+  const {collectWorkspaceDocuments, isHydrationRelevantApp} = await import('./tilolang-view.mjs');
+  let storeEntries = [
+    {record: 'reader-a/tl.so.tilo.notes.Note/n-1~0', document: 'aa11'},
+    {record: 'reader-a/tl.so.tilo.notes.Note/n-2~0', document: 'bb22'},
+  ];
+  let failTransient = false;
+  const client = {
+    async read(app, record, opts) {
+      if (failTransient) throw new Error('network timeout');
+      if (app === 'store:so.tilo.notes' && opts?.answer === 'listing') {
+        return {records: storeEntries.map(e => ({record: e.record}))};
+      }
+      if (app === 'so.tilo.notes' && opts?.answer === 'document') {
+        const hit = storeEntries.find(e => e.record === record);
+        return {records: hit ? [{record: hit.record, document: hit.document}] : []};
+      }
+      return {records: []};
+    },
+  };
+  const hydratedDocKeys = new Map();
+  const watchedApps = new Set(['so.tilo.notes']);
+
+  // 1. Initial read loads both private docs.
+  const first = await collectWorkspaceDocuments({
+    resolvedAppId: 'so.tilo.notes',
+    watchedApps,
+    client,
+    hydratedDocKeys,
+  });
+  assert.deepEqual([...first.byId.keys()].sort(), [
+    'reader-a/tl.so.tilo.notes.Note/n-1~0',
+    'reader-a/tl.so.tilo.notes.Note/n-2~0',
+  ]);
+  assert.deepEqual(first.forget, []);
+
+  // 2. Transient network failure never forgets previously hydrated docs.
+  failTransient = true;
+  const transient = await collectWorkspaceDocuments({
+    resolvedAppId: 'so.tilo.notes',
+    watchedApps,
+    client,
+    hydratedDocKeys,
+  });
+  assert.deepEqual(transient.forget, []);
+  failTransient = false;
+
+  // 3. Authoritative refresh revokes one of two docs -> forgets only n-1.
+  storeEntries = [storeEntries[1]];
+  const partial = await collectWorkspaceDocuments({
+    resolvedAppId: 'so.tilo.notes',
+    watchedApps,
+    client,
+    hydratedDocKeys,
+  });
+  assert.deepEqual([...partial.byId.keys()], ['reader-a/tl.so.tilo.notes.Note/n-2~0']);
+  assert.deepEqual(partial.forget, ['reader-a/tl.so.tilo.notes.Note/n-1~0']);
+
+  // 4. Authoritative refresh revokes the last readable doc (empty listing) -> forgets n-2.
+  storeEntries = [];
+  const lastRevoked = await collectWorkspaceDocuments({
+    resolvedAppId: 'so.tilo.notes',
+    watchedApps,
+    client,
+    hydratedDocKeys,
+  });
+  assert.equal(lastRevoked.byId.size, 0);
+  assert.deepEqual(lastRevoked.forget, ['reader-a/tl.so.tilo.notes.Note/n-2~0']);
+
+  // 5. Personal root (`so.tilo.settings`) is never forgotten.
+  const settingsRes = await collectWorkspaceDocuments({
+    resolvedAppId: 'so.tilo.settings',
+    watchedApps: new Set(['so.tilo.settings']),
+    client,
+    hydratedDocKeys,
+  });
+  assert.deepEqual(settingsRes.forget, []);
+
+  // 6. Governance / policy / membership changes trigger hydration even for unrelated app names.
+  assert.equal(isHydrationRelevantApp('so.tilo.notes', watchedApps), true);
+  assert.equal(isHydrationRelevantApp('workspace/access', watchedApps), true);
+  assert.equal(isHydrationRelevantApp('tilo.workspace', watchedApps), true);
+  assert.equal(isHydrationRelevantApp('governance', watchedApps), true);
+  assert.equal(isHydrationRelevantApp('so.tilo.clocks', watchedApps), false);
+});

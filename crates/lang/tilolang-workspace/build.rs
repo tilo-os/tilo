@@ -25,7 +25,7 @@ const BUILT_IN: &[&[(&str, &[&str])]] = &[
     &[("snippets", &["app.tl"])],
     &[("files", &["app.tl", "access.tl"])],
     &[("contacts", &["app.tl", "identities.tl"])],
-    &[("chat", &["app.tl"]), ("assistant", &["app.tl"])],
+    &[("chat", &["app.tl"])],
     &[("discussion", &["app.tl"]), ("notes", &["app.tl"])],
     &[
         ("discussion", &["app.tl"]),
@@ -36,6 +36,14 @@ const BUILT_IN: &[&[(&str, &[&str])]] = &[
         ("notes", &["app.tl"]),
         ("contacts", &["app.tl", "identities.tl"]),
         ("tasks", &["app.tl"]),
+    ],
+    &[
+        ("discussion", &["app.tl"]),
+        ("notes", &["app.tl"]),
+        ("contacts", &["app.tl", "identities.tl"]),
+        ("tasks", &["app.tl"]),
+        ("chat", &["app.tl"]),
+        ("assistant", &["app.tl"]),
     ],
     &[
         ("contacts", &["app.tl", "identities.tl"]),

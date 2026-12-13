@@ -31,6 +31,9 @@ use tilo_workspace_service::app_serving::AppActionServer;
 use crate::personal_devices::{PersonalDevices, Refusal, Whose};
 use collab_types::WorkspaceId;
 
+mod pages;
+pub use pages::{OwnRecords, PagePresence, PageViews, Pages, PersonNotices, Present};
+
 /// The most sessions one device keeps for its person's keys at once.
 const MAX_SESSIONS: usize = 256;
 
@@ -64,6 +67,8 @@ pub trait Sessions: Send + Sync {
 /// [`AppActionServer`](tilo_workspace_service::app_serving::AppActionServer).
 pub struct KeySessions {
     runs: Arc<Runs>,
+    /// The workspaces' apps as web pages, each a view of the run of the key that opened it.
+    pages: Pages,
 }
 
 /// The runs of the keys this device answers, by workspace and key: what a key's calls and the
@@ -148,7 +153,10 @@ impl KeySessions {
     #[must_use]
     pub fn new() -> Arc<Self> {
         let runs = Arc::new(Runs::default());
-        Arc::new(Self { runs })
+        Arc::new(Self {
+            pages: Pages::over(Arc::clone(&runs)),
+            runs,
+        })
     }
 
     /// Answer the keys `devices` says are the person's through `sessions` from
@@ -162,6 +170,13 @@ impl KeySessions {
     pub fn end(&self) {
         *self.runs.serving.write_recover() = None;
         self.runs.open.lock_recover().clear();
+    }
+
+    /// The workspaces' apps as web pages, which show apps' views through what
+    /// [`Pages::show_through`] is handed.
+    #[must_use]
+    pub const fn pages_served(&self) -> &Pages {
+        &self.pages
     }
 }
 
@@ -333,6 +348,10 @@ impl Runs {
 }
 
 impl AppActionServer for KeySessions {
+    fn pages(&self) -> Option<&dyn tilo_workspace_service::app_serving::AppPages> {
+        Some(&self.pages)
+    }
+
     /// Only a key's certified session reaches a run: without the certificate
     /// there is no key to hold to its scope.
     fn serve(

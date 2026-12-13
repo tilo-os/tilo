@@ -895,6 +895,9 @@ export function mountTilolangApp({
     if (invokedWorkspace) scheduleHydrate(120);
   }
 
+  /** Previously hydrated workspace document keys per watched app, used to forget revoked docs. */
+  const hydratedDocKeys = new Map();
+
   function flushPendingEditPressed() {
     clearTimeout(editForwardTimer);
     editForwardTimer = null;
@@ -924,65 +927,12 @@ export function mountTilolangApp({
     }
     hydrating = true;
     try {
-      const byId = new Map();
-      // `so.tilo.settings` is `windows: .personal`: its own `Settings` root lives in the local
-      // window store (never in the shared workspace), and hydrating `use`d workspace docs (`chat`,
-      // `files`) via `take_documents` would wipe the local `Settings` root.
-      const reads = resolvedAppId === 'so.tilo.settings' ? [] : [...watchedApps].map(async id => {
-        if (id === 'so.tilo.settings') return;
-        try {
-          // 1. Discover every readable store document for `id` (both workspace-wide `*/...` and
-          //    reader-scoped `<hash>/...` such as Direct conversations), plus fallback logical listing.
-          const docKeys = new Set();
-          try {
-            const storeListing = await client.read(`store:${id}`, '', {answer: 'listing'});
-            const storeDocs = Array.isArray(storeListing?.records) ? storeListing.records : [];
-            for (const entry of storeDocs) {
-              const docId = String(entry?.record ?? '').trim();
-              if (docId) docKeys.add(docId);
-            }
-          } catch {}
-          if (docKeys.size === 0) {
-            const listing = await client.read(id, '', {answer: 'listing'});
-            const listed = Array.isArray(listing?.records) ? listing.records : [];
-            for (const entry of listed) {
-              const r = String(entry?.record ?? entry?.id ?? '').trim();
-              if (!r) continue;
-              const kind = String(entry?.kind ?? '').trim();
-              const slash = r.indexOf('/');
-              if (slash < 0) {
-                if (kind) docKeys.add(`*/${kind}#0`);
-                docKeys.add(`*/${r}#0`);
-                if (kind) docKeys.add(`*/${kind}/${r}~0`);
-              } else {
-                const parent = r.slice(0, slash);
-                if (parent) docKeys.add(`*/${parent}#0`);
-                docKeys.add(`*/${r}#0`);
-                if (kind) docKeys.add(`*/${kind}/${r}~0`);
-              }
-            }
-          }
-          if (docKeys.size === 0) docKeys.add('');
-          await Promise.all([...docKeys].map(async targetRec => {
-            try {
-              const reading = await client.read(id, targetRec, {answer: 'document'});
-              if (!reading || !Array.isArray(reading.records)) return;
-              for (const rec of reading.records) {
-                if (typeof rec?.document === 'string' && rec.document.length > 0) {
-                  const key = targetRec || String(rec.id ?? rec.record ?? `${id}:*`);
-                  if (!byId.has(key)) byId.set(key, {id: key, document: rec.document});
-                }
-              }
-            } catch {}
-          }));
-        } catch (err) {
-          // A `use`d dependency without a stored document is normal; anything else is worth seeing.
-          if (!/not found|no record|no document/i.test(String(err?.message ?? err))) {
-            console.warn(`tilolang-web read ${id} failed:`, err);
-          }
-        }
+      const {byId, forget} = await collectWorkspaceDocuments({
+        resolvedAppId,
+        watchedApps,
+        client,
+        hydratedDocKeys,
       });
-      await Promise.all(reads);
       if (disposed) return;
       if (typeof engine.mod.web_set_reading === 'function') {
         await hydratePlatformReadings({
@@ -995,10 +945,11 @@ export function mountTilolangApp({
           inviteState: lastInviteState,
         });
       }
-      if (disposed || byId.size === 0) return;
+      if (disposed || (byId.size === 0 && forget.length === 0)) return;
       const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
+      const payload = forget.length > 0 ? {documents: docsPairs, forget} : docsPairs;
       const res = JSON.parse(
-        engine.mod.web_hydrate(handle, JSON.stringify(docsPairs)),
+        engine.mod.web_hydrate(handle, JSON.stringify(payload)),
       );
       if (disposed) return;
       if (!res.ok) {
@@ -2073,17 +2024,17 @@ export function mountTilolangApp({
       // Hydrate immediately with live workspace CRDT documents (app + all `use`d deps)
       await hydrateFromWorkspace();
 
-      // Re-hydrate live whenever the Agent or another member writes to this app or any dependency
+      // Re-hydrate live whenever the Agent, another member, or workspace governance/access changes
       if (client && !unsubChanges) {
         unsubChanges = client.onChanges(changed => {
-          const hit = changed.some(c => c.app && watchedApps.has(c.app));
+          const hit = changed.some(c => isHydrationRelevantApp(c?.app, watchedApps));
           if (hit) scheduleHydrate(80);
         });
       }
       if (client && !unsubDurable && typeof client.onDurable === 'function') {
         unsubDurable = client.onDurable(ev => {
           const app = ev?.record?.app;
-          if (!app || watchedApps.has(app)) scheduleHydrate(80);
+          if (!app || isHydrationRelevantApp(app, watchedApps)) scheduleHydrate(80);
         });
       }
 
@@ -2528,4 +2479,157 @@ export function mergePendingEdits(pending, incoming) {
     merged.set(key, p);
   }
   return [...merged.values()];
+}
+
+/**
+ * Whether a live workspace change for `app` should trigger re-hydration of an open window:
+ * matches the app itself, its `use`d dependencies, and workspace governance/membership/access
+ * updates that can grant or revoke read access to private documents.
+ */
+export function isHydrationRelevantApp(app, watchedApps) {
+  if (!app) return false;
+  if (watchedApps && watchedApps.has(app)) return true;
+  const lower = String(app).toLowerCase();
+  return (
+    lower === 'workspace'
+    || lower === 'tilo.workspace'
+    || lower === 'governance'
+    || lower.startsWith('workspace/')
+    || lower.includes('governance')
+    || lower.includes('policy')
+    || lower.includes('member')
+    || lower.includes('grant')
+    || lower.includes('access')
+  );
+}
+
+function isAuthoritativeDenialOrAbsence(err) {
+  const code = String(err?.code ?? '').toLowerCase();
+  const msg = String(err?.message ?? err ?? '').toLowerCase();
+  return (
+    code === 'permission-denied'
+    || code === 'denied'
+    || code === 'forbidden'
+    || code === 'not-found'
+    || code === 'absent'
+    || /permission|denied|forbidden|unauthori[sz]ed|revoked|not a member|not found|no record|no document|absent/.test(msg)
+  );
+}
+
+/**
+ * Authoritatively read all readable workspace CRDT documents for `watchedApps` and compute which
+ * previously hydrated document keys must be forgotten via `Store::forget_document` after access
+ * withdrawal (including when a member loses their last readable document).
+ *
+ * Personal roots (`so.tilo.settings`) and local drafts never present in `hydratedDocKeys` are
+ * never added to `forget`, and transient transport failures never wipe already-hydrated docs.
+ */
+export async function collectWorkspaceDocuments({
+  resolvedAppId,
+  watchedApps,
+  client,
+  hydratedDocKeys = new Map(),
+}) {
+  const byId = new Map();
+  const forgetSet = new Set();
+  if (resolvedAppId === 'so.tilo.settings') {
+    return {byId, forget: []};
+  }
+  const reads = [...watchedApps].map(async id => {
+    if (id === 'so.tilo.settings') return;
+    const prevKeys = hydratedDocKeys.get(id) ?? new Set();
+    const presentKeys = new Set();
+    let authoritative = false;
+    try {
+      const docKeys = new Set();
+      let storeListingOk = false;
+      try {
+        const storeListing = await client.read(`store:${id}`, '', {answer: 'listing', throwOnError: true});
+        if (storeListing && typeof storeListing === 'object') {
+          storeListingOk = true;
+          authoritative = true;
+          const storeDocs = Array.isArray(storeListing.records) ? storeListing.records : [];
+          for (const entry of storeDocs) {
+            const docId = String(entry?.record ?? '').trim();
+            if (docId) docKeys.add(docId);
+          }
+        }
+      } catch (err) {
+        if (isAuthoritativeDenialOrAbsence(err)) {
+          authoritative = true;
+        }
+      }
+      if (!storeListingOk && docKeys.size === 0) {
+        try {
+          const listing = await client.read(id, '', {answer: 'listing', throwOnError: true});
+          if (listing && typeof listing === 'object') {
+            authoritative = true;
+            const listed = Array.isArray(listing.records) ? listing.records : [];
+            for (const entry of listed) {
+              const r = String(entry?.record ?? entry?.id ?? '').trim();
+              if (!r) continue;
+              const kind = String(entry?.kind ?? '').trim();
+              const slash = r.indexOf('/');
+              if (slash < 0) {
+                if (kind) docKeys.add(`*/${kind}#0`);
+                docKeys.add(`*/${r}#0`);
+                if (kind) docKeys.add(`*/${kind}/${r}~0`);
+              } else {
+                const parent = r.slice(0, slash);
+                if (parent) docKeys.add(`*/${parent}#0`);
+                docKeys.add(`*/${r}#0`);
+                if (kind) docKeys.add(`*/${kind}/${r}~0`);
+              }
+            }
+          }
+        } catch (err) {
+          if (isAuthoritativeDenialOrAbsence(err)) {
+            authoritative = true;
+          } else {
+            throw err;
+          }
+        }
+      }
+      if (!authoritative && docKeys.size === 0) {
+        docKeys.add('');
+      }
+      let docReadTransientFailure = false;
+      await Promise.all([...docKeys].map(async targetRec => {
+        try {
+          const reading = await client.read(id, targetRec, {answer: 'document', throwOnError: true});
+          if (!reading || !Array.isArray(reading.records)) return;
+          authoritative = true;
+          for (const rec of reading.records) {
+            if (typeof rec?.document === 'string' && rec.document.length > 0) {
+              const key = targetRec || String(rec.id ?? rec.record ?? `${id}:*`);
+              presentKeys.add(key);
+              if (!byId.has(key)) byId.set(key, {id: key, document: rec.document});
+            }
+          }
+        } catch (err) {
+          if (!isAuthoritativeDenialOrAbsence(err)) {
+            docReadTransientFailure = true;
+          }
+        }
+      }));
+      if (authoritative && !docReadTransientFailure) {
+        for (const oldKey of prevKeys) {
+          if (!presentKeys.has(oldKey)) {
+            forgetSet.add(oldKey);
+          }
+        }
+        hydratedDocKeys.set(id, presentKeys);
+      } else if (presentKeys.size > 0) {
+        const merged = new Set(prevKeys);
+        for (const k of presentKeys) merged.add(k);
+        hydratedDocKeys.set(id, merged);
+      }
+    } catch (err) {
+      if (!/not found|no record|no document/i.test(String(err?.message ?? err))) {
+        console.warn(`tilolang-web read ${id} failed:`, err);
+      }
+    }
+  });
+  await Promise.all(reads);
+  return {byId, forget: [...forgetSet]};
 }

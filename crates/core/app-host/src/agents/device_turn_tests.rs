@@ -477,6 +477,234 @@ async fn a_reply_that_breaks_off_keeps_what_came_and_says_why() {
     );
 }
 
+/// A real failed provider turn (permanent authentication refusal) records one Chat reply and marks
+/// the turn done so an automatic re-trigger does not duplicate it; an explicit retry after fixing
+/// the provider recovers and executes its tool call cleanly, and a subsequent user message in the
+/// same conversation triggers and completes with its own `reply_to` and `turn`.
+///
+/// Verified strictly through structured `Started` / `TurnFailure` results, recorded model calls,
+/// and Chat tool invocations (`send`, `edit`, `reply_to`, `turn`) with no fixed English fragment
+/// assertions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_provider_turn_recovers_on_explicit_retry_and_next_message() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (server, workspace, person) = scout_on_a_device(scratch.path()).await;
+    let provider = chat_provider();
+    let fail_provider = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let model: Model = {
+        let fail_provider = Arc::clone(&fail_provider);
+        let asked = Arc::clone(&asked);
+        Arc::new(move || {
+            if fail_provider.load(std::sync::atomic::Ordering::SeqCst) {
+                Some(Box::new(Breaking) as Box<dyn PlanTurns>)
+            } else {
+                Some(Box::new(Scripted {
+                    asked: Arc::clone(&asked),
+                }) as Box<dyn PlanTurns>)
+            }
+        })
+    };
+    let agents = ServerAgents::on_device(
+        server.workspaces().clone(),
+        provider.clone(),
+        Arc::new(FixedKeys),
+    )
+    .scripted(model);
+
+    let first_msg = message_written(&workspace, &person, "plan the launch");
+    let first_place = tilo_workspace_service::work::Where::of(&first_msg).unwrap();
+    let inv_fail = tilo_actions::InvocationId::new();
+    let failed = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        agents.triggered_turn(
+            &workspace,
+            SCOUT,
+            first_place.clone(),
+            first_msg.clone(),
+            person.clone(),
+            (inv_fail, Arc::default()),
+            tilo_workspace_service::work::TurnReports::default(),
+            false,
+        ),
+    )
+    .await
+    .expect("first turn ends")
+    .expect_err("permanent provider auth failure returns Err(TurnFailure)");
+    assert!(
+        !failed.retryable,
+        "provider authentication failure must be marked non-retryable: {failed:?}"
+    );
+    let sends_after_fail: Vec<_> = provider
+        .asked()
+        .into_iter()
+        .filter(|req| req.target.address.action == "send")
+        .collect();
+    assert_eq!(
+        sends_after_fail.len(),
+        1,
+        "failed provider turn writes strictly one Chat reply"
+    );
+    assert_eq!(
+        argument(&sends_after_fail[0], "turn"),
+        Value::String(inv_fail.to_string())
+    );
+    assert_eq!(
+        argument(&sends_after_fail[0], "reply_to")["id"],
+        Value::String("asked-1".to_owned())
+    );
+
+    // An automatic re-trigger for the same change must not duplicate the error reply.
+    let inv_dup = tilo_actions::InvocationId::new();
+    let retriggered = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        agents.triggered_turn(
+            &workspace,
+            SCOUT,
+            first_place.clone(),
+            first_msg.clone(),
+            person.clone(),
+            (inv_dup, Arc::default()),
+            tilo_workspace_service::work::TurnReports::default(),
+            false,
+        ),
+    )
+    .await
+    .expect("automatic re-trigger ends")
+    .expect("already-handled turn returns Ok(Elsewhere)");
+    assert!(
+        matches!(retriggered, tilo_workspace_service::work::Started::Elsewhere(_)),
+        "automatic re-trigger must be Elsewhere, got {retriggered:?}"
+    );
+    assert_eq!(
+        provider
+            .asked()
+            .iter()
+            .filter(|req| req.target.address.action == "send")
+            .count(),
+        1,
+        "automatic re-trigger must not send a duplicate reply"
+    );
+
+    // Fix the provider and perform an explicit user retry (`explicit_retry = true`).
+    fail_provider.store(false, std::sync::atomic::Ordering::SeqCst);
+    let inv_retry = tilo_actions::InvocationId::new();
+    let retried = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        agents.triggered_turn(
+            &workspace,
+            SCOUT,
+            first_place,
+            first_msg,
+            person.clone(),
+            (inv_retry, Arc::default()),
+            tilo_workspace_service::work::TurnReports::default(),
+            true,
+        ),
+    )
+    .await
+    .expect("explicit retry ends")
+    .expect("explicit retry succeeds once provider recovers");
+    assert!(
+        matches!(retried, tilo_workspace_service::work::Started::Taken(_)),
+        "explicit retry must bypass Done and claim the turn: {retried:?}"
+    );
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        2,
+        "explicit retry executes tool call then final answer"
+    );
+    let invoked_after_retry = provider.asked();
+    let sends_after_retry: Vec<_> = invoked_after_retry
+        .iter()
+        .filter(|req| req.target.address.action == "send")
+        .collect();
+    assert_eq!(
+        sends_after_retry.len(),
+        1,
+        "explicit retry reuses the existing Chat reply in place instead of posting a duplicate bubble"
+    );
+    let edits_after_retry: Vec<_> = invoked_after_retry
+        .iter()
+        .filter(|req| req.target.address.action == "edit")
+        .collect();
+    assert!(
+        edits_after_retry.len() >= 2,
+        "explicit retry updates the reused reply via Chat edit"
+    );
+    let final_retry_edit = edits_after_retry.last().unwrap();
+    assert_eq!(
+        final_retry_edit.target.address.resource, "tl:so.tilo.chat:reply-1",
+        "explicit retry edits the existing reply resource in place"
+    );
+    let failed_body_val = argument(edits_after_retry[0], "body");
+    let failed_body = failed_body_val.as_str().unwrap_or_default();
+    let recovered_body_val = argument(final_retry_edit, "body");
+    let recovered_body = recovered_body_val.as_str().unwrap_or_default();
+    assert!(
+        !recovered_body.is_empty() && recovered_body != failed_body,
+        "explicit retry replaces the failed reply body with the recovered answer"
+    );
+    assert_eq!(
+        argument(final_retry_edit, "turn"),
+        Value::String(inv_retry.to_string()),
+        "reused reply links its updated turn to the explicit retry invocation"
+    );
+    assert_eq!(
+        argument(sends_after_retry[0], "reply_to")["id"],
+        Value::String("asked-1".to_owned()),
+        "single visible reply remains linked to asked-1"
+    );
+
+    // A subsequent user message in the same conversation triggers cleanly on its own change.
+    let mut second_msg = message_written(&workspace, &person, "now summarize the launch");
+    second_msg.record = "asked-2".to_owned();
+    second_msg.change = "change-2".to_owned();
+    if let Some(item) = second_msg.item.as_mut() {
+        item.id = "asked-2".to_owned();
+    }
+    let second_place = tilo_workspace_service::work::Where::of(&second_msg).unwrap();
+    let inv_next = tilo_actions::InvocationId::new();
+    let next_started = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        agents.triggered_turn(
+            &workspace,
+            SCOUT,
+            second_place,
+            second_msg,
+            person.clone(),
+            (inv_next, Arc::default()),
+            tilo_workspace_service::work::TurnReports::default(),
+            false,
+        ),
+    )
+    .await
+    .expect("next message turn ends")
+    .expect("next message succeeds after earlier failure");
+    assert!(
+        matches!(next_started, tilo_workspace_service::work::Started::Taken(_)),
+        "next message claims a fresh turn: {next_started:?}"
+    );
+    let sends_after_next: Vec<_> = provider
+        .asked()
+        .into_iter()
+        .filter(|req| req.target.address.action == "send")
+        .collect();
+    assert_eq!(
+        sends_after_next.len(),
+        2,
+        "next message writes its own fresh reply"
+    );
+    assert_eq!(
+        argument(&sends_after_next[1], "turn"),
+        Value::String(inv_next.to_string())
+    );
+    assert_eq!(
+        argument(&sends_after_next[1], "reply_to")["id"],
+        Value::String("asked-2".to_owned())
+    );
+}
+
 /// What the trigger hands on when `person` wrote `text` to the agent in their direct
 /// conversation with it in `workspace`.
 fn message_written(
