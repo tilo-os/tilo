@@ -747,12 +747,9 @@ impl WebRender for Autocomplete {
         out.push_str("<div class=\"w-autocomplete\"");
         ctx.write_key_attr(out);
         out.push('>');
-        let _ = write!(
-            out,
-            "<input type=\"text\" class=\"w-input\" role=\"combobox\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
-            escape(ctx.key()),
-            escape(&val)
-        );
+        out.push_str("<input type=\"text\" class=\"w-input\" role=\"combobox\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{}\"", escape(&val));
         if let Some(ph) = props.placeholder.as_deref() {
             let _ = write!(
                 out,
@@ -847,9 +844,9 @@ impl WebRender for CodeEditor {
         } else {
             let _ = write!(
                 out,
-                "<textarea class=\"w-input mono w-code-textarea\" rows=\"{rows}\" spellcheck=\"false\" data-a=\"edit\" data-k=\"{}\"",
-                escape(ctx.key())
+                "<textarea class=\"w-input mono w-code-textarea\" rows=\"{rows}\" spellcheck=\"false\" data-a=\"edit\""
             );
+            ctx.write_key_attr(out);
             if let Some(ph) = props.placeholder.as_deref() {
                 let _ = write!(out, " placeholder=\"{}\"", escape(ph));
             }

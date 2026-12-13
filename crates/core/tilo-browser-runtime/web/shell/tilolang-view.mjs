@@ -145,7 +145,7 @@ export function formatFriendlyError(action, raw) {
  * Reuses live DOM nodes (preserving focus, caret, `<select>` popups, scroll, and CSS transitions)
  * instead of tearing down `surface.innerHTML` on every state change.
  */
-function morphChildren(parent, nextParent, activeEl, preserveInputValue) {
+export function morphChildren(parent, nextParent, activeEl, preserveInputValue) {
   const oldChildren = [...parent.childNodes];
   const nextChildren = [...nextParent.childNodes];
   const keyedOld = new Map();
@@ -194,24 +194,22 @@ function morphChildren(parent, nextParent, activeEl, preserveInputValue) {
   }
 }
 
-export function morphNode(existing, next, activeEl, preserveInputValue) {
+function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
     if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
     return;
   }
   if (existing.nodeType !== 1 || next.nodeType !== 1) return;
-  if (existing.tagName !== next.tagName) {
+  // A reused control key can now edit a different record. Keep the caret and
+  // local text only while the control still edits the same field.
+  if (existing.tagName !== next.tagName
+      || existing.dataset?.record !== next.dataset?.record
+      || existing.dataset?.field !== next.dataset?.field) {
     existing.replaceWith(next);
     return;
   }
 
-  // Never keep a focused input's in-progress value when the bound resource changed
-  // (e.g. switching between two notes or tasks that share the same `data-k` control key).
-  const bindingTargetChanged = (
-    (existing.getAttribute('data-bind-target') ?? '') !== (next.getAttribute('data-bind-target') ?? '')
-  );
-  const keepValue = preserveInputValue && !bindingTargetChanged;
-  const isFocusedInput = !bindingTargetChanged && activeEl === existing && (
+  const isFocusedInput = activeEl === existing && (
     existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
   );
   const nextNames = new Set(next.getAttributeNames());
@@ -223,8 +221,8 @@ export function morphNode(existing, next, activeEl, preserveInputValue) {
   for (const attr of nextNames) {
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
       const nextVal = next.getAttribute(attr) ?? '';
-      const clearedByApp = nextVal === '' && !keepValue;
-      if (bindingTargetChanged || (!isFocusedInput && (!keepValue || existing.value === '')) || clearedByApp) {
+      const clearedByApp = nextVal === '' && !preserveInputValue;
+      if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
         if (existing.value !== nextVal) existing.value = nextVal;
       }
       continue;
@@ -241,16 +239,16 @@ export function morphNode(existing, next, activeEl, preserveInputValue) {
   }
   if (existing.tagName === 'TEXTAREA') {
     const nextVal = next.textContent ?? '';
-    const clearedByApp = nextVal === '' && !keepValue;
-    if (bindingTargetChanged || (!isFocusedInput && (!keepValue || existing.value === '')) || clearedByApp) {
+    const clearedByApp = nextVal === '' && !preserveInputValue;
+    if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
       if (existing.value !== nextVal) existing.value = nextVal;
     }
     return;
   }
   if (existing.tagName === 'SELECT') {
-    morphChildren(existing, next, activeEl, keepValue);
+    morphChildren(existing, next, activeEl, preserveInputValue);
     const selOpt = next.querySelector('option[selected]');
-    if ((bindingTargetChanged || !isFocusedInput) && selOpt && existing.value !== selOpt.value) {
+    if (!isFocusedInput && selOpt && existing.value !== selOpt.value) {
       existing.value = selOpt.value;
     }
     return;
@@ -439,7 +437,6 @@ export function mountTilolangApp({
   let unsubDurable = null;
   let hydrating = false;
   let hydrateQueued = false;
-  let lastComposerText = '';
   let lastRenderedHtml = '';
   const attachedCallTiles = new WeakSet();
 
@@ -865,19 +862,7 @@ export function mountTilolangApp({
         continue;
       }
 
-      // Chat composer sends via local WASM draft; pass the typed body directly when draft isn't on the daemon
-      let invokeArg = p.argument ?? {};
-      if (
-        targetApp === 'so.tilo.chat'
-        && normAction === 'send'
-        && invokeArg.draft
-        && !invokeArg.body
-        && lastComposerText.trim()
-      ) {
-        const {draft: _dropDraft, ...rest} = invokeArg;
-        invokeArg = {...rest, body: lastComposerText};
-        lastComposerText = '';
-      }
+      const invokeArg = p.argument ?? {};
 
       try {
         const out = await client.invoke(
@@ -1055,21 +1040,7 @@ export function mountTilolangApp({
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
-      const prevRoot = surface.firstElementChild;
-      const nextRoot = tpl.content.firstElementChild;
-      const rootTargetChanged = Boolean(
-        prevRoot && nextRoot && (
-          (prevRoot.getAttribute?.('data-root-target') ?? '') !== (nextRoot.getAttribute?.('data-root-target') ?? '')
-          || (prevRoot.getAttribute?.('data-detail-target') ?? '') !== (nextRoot.getAttribute?.('data-detail-target') ?? '')
-        ),
-      );
-      if (rootTargetChanged) lastComposerText = '';
-      morphChildren(
-        surface,
-        tpl.content,
-        rootTargetChanged ? null : active,
-        rootTargetChanged ? false : preserveInputValue,
-      );
+      morphChildren(surface, tpl.content, active, preserveInputValue);
     }
     enableEditableBlocks();
     positionOpenMenus();
@@ -1743,9 +1714,6 @@ export function mountTilolangApp({
       autogrowTextarea(el);
     }
     if (!el?.dataset?.k) return;
-    if (el.tagName === 'TEXTAREA' && el.closest?.('.w-docked-foot')) {
-      lastComposerText = String(el.value ?? '');
-    }
     const formHost = el.closest?.('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
     if (formHost) {
       sendWebCmd({

@@ -65,14 +65,15 @@ impl WebRender for ColorPicker {
         }
         let _ = write!(
             out,
-            "<input type=\"color\" class=\"w-color-input\" value=\"{}\" data-a=\"edit\" data-k=\"{}\">",
+            "<input type=\"color\" class=\"w-color-input\" value=\"{}\" data-a=\"edit\"",
             escape(if current.starts_with('#') {
                 &current
             } else {
                 "#4c6ef5"
             }),
-            escape(ctx.key())
         );
+        ctx.write_key_attr(out);
+        out.push('>');
         out.push_str("</div>");
     }
 }
@@ -180,11 +181,9 @@ impl WebRender for NumberInput {
         let _ = write!(out, "<div class=\"w-number-wrap{compact}\"");
         ctx.write_key_attr(out);
         out.push('>');
-        let _ = write!(
-            out,
-            "<input type=\"number\" class=\"w-input numeric\" data-a=\"edit\" data-k=\"{}\" value=\"{val}\"",
-            escape(ctx.key())
-        );
+        out.push_str("<input type=\"number\" class=\"w-input numeric\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{val}\"");
         if let Some(min) = props.min {
             let _ = write!(out, " min=\"{min}\"");
         }
@@ -349,12 +348,9 @@ impl WebRender for TimeField {
         let val = ctx
             .binding_text()
             .unwrap_or_else(|| props.value.state.get());
-        let _ = write!(
-            out,
-            "<input type=\"time\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\">",
-            escape(ctx.key()),
-            escape(&val)
-        );
+        out.push_str("<input type=\"time\" class=\"w-input\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{}\">", escape(&val));
     }
 }
 

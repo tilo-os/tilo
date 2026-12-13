@@ -16,12 +16,9 @@ impl WebRender for FindControls {
         out.push_str("<div class=\"w-find-controls\" role=\"search\"");
         ctx.write_key_attr(out);
         out.push('>');
-        let _ = write!(
-            out,
-            "<input type=\"search\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\" placeholder=\"Find…\">",
-            escape(ctx.key()),
-            escape(&query)
-        );
+        out.push_str("<input type=\"search\" class=\"w-input\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{}\" placeholder=\"Find…\">", escape(&query));
         if let Some(total) = props.total.filter(|&n| n > 0) {
             let _ = write!(
                 out,

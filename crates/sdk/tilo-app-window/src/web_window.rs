@@ -359,18 +359,7 @@ impl WebWindow {
     #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
-        out.push_str("<div class=\"w-root\"");
-        if let Some(root_target) = self.target_for(Level::Root)
-            && !root_target.id.is_empty()
-        {
-            let _ = write!(out, " data-root-target=\"{}\"", escape(&root_target.id));
-        }
-        if let Some(detail_target) = self.target_for(Level::Detail)
-            && !detail_target.id.is_empty()
-        {
-            let _ = write!(out, " data-detail-target=\"{}\"", escape(&detail_target.id));
-        }
-        out.push('>');
+        out.push_str("<div class=\"w-root\">");
         let root_has_nav_shell = self.root.as_ref().is_some_and(contains_nav_shell);
         if let Some(root) = self.root.as_ref()
             && (self.detail.is_none() || root_has_nav_shell)
@@ -1447,6 +1436,24 @@ impl WebHost for WebNodeHost<'_> {
         write_node_event(self.node, self.desc, event_name, out);
     }
 
+    fn bound_field(&self) -> Option<(&str, &str)> {
+        self.node.binding.as_ref()?.field()
+    }
+
+    fn target_record(&self) -> Option<&str> {
+        self.window
+            .target_for(self.level)
+            .map(|target| target.id.as_str())
+    }
+
+    fn binding_name(&self) -> Option<&str> {
+        self.node
+            .binding
+            .as_ref()
+            .map(|binding| binding.name.as_str())
+            .filter(|name| !name.is_empty())
+    }
+
     fn has_binding(&self) -> bool {
         self.node.binding.is_some()
     }
@@ -1491,14 +1498,6 @@ impl WebHost for WebNodeHost<'_> {
 
     fn node_kind(&self) -> &str {
         &self.node.kind
-    }
-
-    fn binding_target(&self) -> Option<&str> {
-        self.node
-            .binding
-            .as_ref()
-            .and_then(|binding| binding.field.as_ref().map(|(id, _)| id.as_str()))
-            .or_else(|| self.window.target_for(self.level).map(|r| r.id.as_str()))
     }
 }
 
@@ -2091,18 +2090,94 @@ mod tests {
         };
         window.apply(open("first"));
         window.apply(title("First note"));
-        let first_html = window.render();
-        assert!(first_html.contains("First note"));
-        assert!(first_html.contains("data-bind-target=\"first\""));
-        assert!(first_html.contains("data-root-target=\"first\""));
+        assert!(window.render().contains("First note"));
         window.apply(open("second"));
         let waiting = window.render();
         assert!(waiting.contains("<input"));
-        assert!(waiting.contains("data-bind-target=\"second\""));
-        assert!(waiting.contains("data-root-target=\"second\""));
         assert!(!waiting.contains("First note"));
+        assert!(waiting.contains(r#"data-record="second""#));
+        assert!(waiting.contains(r#"data-field="title""#));
         window.apply(title("Second note"));
         assert!(window.render().contains("Second note"));
+    }
+
+    #[test]
+    fn switching_channels_or_threads_scopes_unbound_and_state_bound_composers() {
+        use tilo_render_protocol::patch::{Binding, ResourceRef};
+
+        let mut window = WebWindow::new((390, 844), Theme::light());
+        let open_composer = |id: &str, ty: &str, binding: Option<Binding>| {
+            let mut tree = Node::empty("ui.RichInput", "composer");
+            tree.binding = binding;
+            ToUi::Open {
+                level: Level::Detail,
+                target: ResourceRef {
+                    id: id.into(),
+                    ty: ty.into(),
+                },
+                tree,
+                front: None,
+                capture_protected: false,
+            }
+        };
+        let state_binding = |name: &str| {
+            Some(Binding {
+                field: None,
+                kind: None,
+                name: name.into(),
+            })
+        };
+
+        // Channel 1 with a view-state-bound composer (as in Chat's `state typed: RichText`).
+        window.apply(open_composer(
+            "chan-1",
+            "tl.so.tilo.chat.TextChannel",
+            state_binding("Typed"),
+        ));
+        window.apply(ToUi::Bound {
+            level: Level::Detail,
+            key: "composer".into(),
+            value: WireVal::Text("Channel one draft".into()),
+            acked: 0,
+        });
+        let first_html = window.render();
+        assert!(first_html.contains("Channel one draft"));
+        assert!(first_html.contains(r#"data-record="chan-1""#));
+        assert!(first_html.contains(r#"data-field="Typed""#));
+
+        // Switching to Channel 2 updates `data-record` and clears the buffered draft immediately.
+        window.apply(open_composer(
+            "chan-2",
+            "tl.so.tilo.chat.TextChannel",
+            state_binding("Typed"),
+        ));
+        let second_html = window.render();
+        assert!(second_html.contains("<textarea"));
+        assert!(!second_html.contains("Channel one draft"));
+        assert!(second_html.contains(r#"data-record="chan-2""#));
+
+        // Switching to a Thread with a completely unbound composer still scopes `data-record`.
+        window.apply(open_composer("thread-1", "tl.so.tilo.chat.Thread", None));
+        let thread_html = window.render();
+        assert!(thread_html.contains("<textarea"));
+        assert!(thread_html.contains(r#"data-record="thread-1""#));
+        assert!(!thread_html.contains(r#"data-field="#));
+
+        // Switching between distinct state bindings on the same resource updates `data-field`.
+        window.apply(open_composer(
+            "assistant-root",
+            "tl.so.tilo.assistant.Assistant",
+            state_binding("Main draft"),
+        ));
+        assert!(window.render().contains(r#"data-field="Main draft""#));
+        window.apply(open_composer(
+            "assistant-root",
+            "tl.so.tilo.assistant.Assistant",
+            state_binding("Thread draft"),
+        ));
+        let switched_state_html = window.render();
+        assert!(switched_state_html.contains(r#"data-record="assistant-root""#));
+        assert!(switched_state_html.contains(r#"data-field="Thread draft""#));
     }
 
     #[test]

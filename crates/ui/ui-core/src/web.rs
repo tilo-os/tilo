@@ -618,9 +618,9 @@ impl WebRender for Slider {
         }
         let _ = write!(
             out,
-            "<input type=\"range\" class=\"w-slider-input\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{val}\" data-a=\"edit\" data-k=\"{}\"",
-            escape(ctx.key())
+            "<input type=\"range\" class=\"w-slider-input\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{val}\" data-a=\"edit\""
         );
+        ctx.write_key_attr(out);
         if !props.enabled {
             out.push_str(" disabled");
         }
@@ -752,8 +752,12 @@ impl WebRender for EditableLabel {
         let title_cls = if props.title { " title" } else { "" };
         let _ = write!(
             out,
-            "<input type=\"text\" class=\"w-input w-editable-label{title_cls}\" data-a=\"edit\" data-k=\"{}\" value=\"{}\" placeholder=\"{}\">",
-            escape(ctx.key()),
+            "<input type=\"text\" class=\"w-input w-editable-label{title_cls}\" data-a=\"edit\""
+        );
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            " value=\"{}\" placeholder=\"{}\">",
             escape(&val),
             escape(ph)
         );
@@ -767,12 +771,9 @@ impl WebRender for DateField {
             .or(props.at)
             .unwrap_or_else(|| props.value.state.get());
         let date_part = val.split('T').next().unwrap_or(&val);
-        let _ = write!(
-            out,
-            "<input type=\"date\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
-            escape(ctx.key()),
-            escape(date_part)
-        );
+        out.push_str("<input type=\"date\" class=\"w-input\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{}\"", escape(date_part));
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
@@ -786,12 +787,9 @@ impl WebRender for DatePicker {
             .binding_text()
             .unwrap_or_else(|| props.value.state.get());
         let date_part = val.split('T').next().unwrap_or(&val);
-        let _ = write!(
-            out,
-            "<input type=\"date\" class=\"w-input w-date-picker\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
-            escape(ctx.key()),
-            escape(date_part)
-        );
+        out.push_str("<input type=\"date\" class=\"w-input w-date-picker\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{}\"", escape(date_part));
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
@@ -804,12 +802,9 @@ impl WebRender for TimePicker {
         let val = ctx
             .binding_text()
             .unwrap_or_else(|| props.value.state.get());
-        let _ = write!(
-            out,
-            "<input type=\"time\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
-            escape(ctx.key()),
-            escape(&val)
-        );
+        out.push_str("<input type=\"time\" class=\"w-input\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " value=\"{}\"", escape(&val));
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }

@@ -58,6 +58,22 @@ pub trait WebHost {
     /// Stable node key (`data-k`).
     fn key(&self) -> &str;
 
+    /// The record and field this control edits, when it has a resource binding.
+    fn bound_field(&self) -> Option<(&str, &str)> {
+        None
+    }
+
+    /// The owning view level's active resource id (from `ToUi::Open`), used so
+    /// unbound and view-state controls do not carry focus or drafts across resource switches.
+    fn target_record(&self) -> Option<&str> {
+        None
+    }
+
+    /// The declared state/field label when a control binds view state rather than a resource field.
+    fn binding_name(&self) -> Option<&str> {
+        None
+    }
+
     /// Render all children of the named part (`"body"`, `"sidebar"`, `"actions"`, ...),
     /// or the default part (`""`) into `out`.
     fn render_part(&mut self, part: &str, out: &mut String);
@@ -121,11 +137,6 @@ pub trait WebHost {
     fn node_kind(&self) -> &str {
         ""
     }
-
-    /// Resource id targeted by the control's binding (or its owning level), when bound.
-    fn binding_target(&self) -> Option<&str> {
-        None
-    }
 }
 
 /// Context passed to every component's [`WebRender::render_web`] implementation.
@@ -145,18 +156,30 @@ impl<'a> WebRenderCtx<'a> {
         self.host.key()
     }
 
-    /// Write ` data-k="<escaped key>"` (and ` data-bind-target="<resource id>"` for bound
-    /// controls so DOM morphing never preserves a focused value across resource switches).
+    /// Write ` data-k="<escaped key>"` into `out`.
     pub fn write_key_attr(&self, out: &mut String) {
         let k = self.host.key();
         if !k.is_empty() {
             let _ = write!(out, " data-k=\"{}\"", escape(k));
         }
-        if self.host.has_binding()
-            && let Some(target) = self.host.binding_target()
-            && !target.is_empty()
-        {
-            let _ = write!(out, " data-bind-target=\"{}\"", escape(target));
+        if let Some((record, field)) = self.host.bound_field() {
+            let _ = write!(
+                out,
+                r#" data-record="{}" data-field="{}""#,
+                escape(record),
+                escape(field)
+            );
+        } else {
+            if let Some(record) = self.host.target_record()
+                && !record.is_empty()
+            {
+                let _ = write!(out, r#" data-record="{}""#, escape(record));
+            }
+            if let Some(name) = self.host.binding_name()
+                && !name.is_empty()
+            {
+                let _ = write!(out, r#" data-field="{}""#, escape(name));
+            }
         }
     }
 

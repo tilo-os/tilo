@@ -42,10 +42,13 @@ impl WebRender for BlockEditor {
             .or_else(|| props.value.as_ref().map(rich_plain_text))
             .unwrap_or_else(|| props.markdown.state.get());
         let ph = props.placeholder.as_deref().unwrap_or("Start writing…");
+        out.push_str(
+            "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\"",
+        );
+        ctx.write_key_attr(out);
         let _ = write!(
             out,
-            "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-k=\"{}\" placeholder=\"{}\">{}</textarea>",
-            escape(ctx.key()),
+            " placeholder=\"{}\">{}</textarea>",
             escape(ph),
             escape(&text)
         );
@@ -469,10 +472,13 @@ impl WebRender for RichInput {
         let text = ctx.binding_text().unwrap_or_default();
         let ph = props.placeholder.as_deref().unwrap_or("Write a message…");
         let dis = if !props.enabled { " disabled" } else { "" };
+        out.push_str(
+            "<textarea class=\"w-input w-rich-input\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-submit=\"1\"",
+        );
+        ctx.write_key_attr(out);
         let _ = write!(
             out,
-            "<textarea class=\"w-input w-rich-input\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-submit=\"1\" data-k=\"{}\" placeholder=\"{}\"{dis}>{}</textarea>",
-            escape(ctx.key()),
+            " placeholder=\"{}\"{dis}>{}</textarea>",
             escape(ph),
             escape(&text)
         );
@@ -492,8 +498,12 @@ impl WebRender for DeclaredLine {
         let mono = if props.mono { " mono" } else { "" };
         let _ = write!(
             out,
-            "<input type=\"text\" class=\"w-input{mono}\" data-a=\"edit\" data-k=\"{}\" value=\"{}\" placeholder=\"{}\">",
-            escape(ctx.key()),
+            "<input type=\"text\" class=\"w-input{mono}\" data-a=\"edit\""
+        );
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            " value=\"{}\" placeholder=\"{}\">",
             escape(&text),
             escape(ph)
         );
