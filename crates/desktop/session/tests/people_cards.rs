@@ -137,7 +137,7 @@ fn who_is_here_up(session: &Session) -> bool {
     session.shell_says("People here now") || session.shell_says("Nobody else is here")
 }
 
-use crate::common::helpers::a11y_node;
+use crate::common::helpers::{a11y_node, editable_field};
 
 /// Wait until the shell shows the control `name`.
 fn shows(session: &mut Session, name: &str) {
@@ -180,34 +180,18 @@ fn open_own_card(session: &mut Session) {
     shows(session, "Add a device");
 }
 
-/// The person's identity as this device keeps it, with no name given: the state a card asks for a
-/// name in.
-fn make_the_identity_unnamed(home: &tilo_test_env::TestHome) {
-    // The account's own store below the identity directory: each account of a computer keeps one.
-    let dir =
-        tilo_identity::store::account_identity_dir(&home.config().join("tilo").join("identity"));
-    let identity = tilo_identity::store::resolve_active_identity(&dir).expect("an active identity");
-    let id = identity
-        .file_stem()
-        .and_then(std::ffi::OsStr::to_str)
-        .expect("an identity id")
-        .to_owned();
-    tilo_identity::store::update_identity_profile(
-        &dir,
-        &id,
-        tilo_identity::store::UNNAMED_DISPLAY_NAME,
-        [7, 7, 7],
-    )
-    .expect("the stand-in name");
-}
-
-/// A session on this device with an identity whose name nobody has given yet.
-fn unnamed_session() -> (tilo_test_env::TestHome, Session) {
-    let mut home = tilo_test_env::TestHome::new().expect("a home");
-    let state = crate::common::device_in(&mut home);
-    make_the_identity_unnamed(&home);
-    // What the session's own start does on a device: the person's identity, read from it and kept
-    // current from it.
+/// Profile changes go to the device daemon. Give this card its own unnamed account and
+/// route the session's profile writes to the daemon that owns that account.
+fn unnamed_session() -> (crate::common::Device, Session) {
+    let mut device = crate::common::device_daemon(
+        crate::common::device_home(),
+        Some(tilo_identity::store::UNNAMED_DISPLAY_NAME),
+    );
+    device.home.env().set(
+        tilo_machine::DAEMON_NATIVE_VAR,
+        device.daemon.native_socket(),
+    );
+    let state = device.home.state().to_path_buf();
     tilo_session::identity::install();
     let mut session = crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
@@ -219,7 +203,7 @@ fn unnamed_session() -> (tilo_test_env::TestHome, Session) {
         },
     );
     laid_out(&mut session);
-    (home, session)
+    (device, session)
 }
 
 /// Wait until what the person says they are doing is `doing`.
@@ -318,7 +302,7 @@ fn an_agents_card_says_what_it_is_at_and_offers_what_can_be_asked_of_it() {
     // Who is here, where the agent has its row, and a press on the row opens its card: pressed
     // through the window the shell exports, as a screen reader activates the row it reads.
     open_who_is_here(&mut session);
-    let (place, row) = a11y_node(&session, "Agent Fieldwork");
+    let (place, row) = a11y_node(&session, "Fieldwork");
     assert!(
         session.a11y_perform(place, row, &tilo_ui_base::a11y::Action::Activate),
         "the shell took the press its window offers"
@@ -421,7 +405,8 @@ fn the_own_card_offers_what_the_host_offers_and_wears_the_colour_chosen() {
     );
 
     // The control hints' switch is the person's record, which every device reads.
-    press(&mut session, "Show control hints");
+    let (place, toggle) = a11y_node(&session, "Show control hints");
+    assert!(session.a11y_perform(place, toggle, &tilo_ui_base::a11y::Action::ToggleCheck));
     wait_for(&mut session, "the hints to be off", |session| {
         (people(session)["control_hints"] == json!(false)).then_some(())
     });
@@ -463,7 +448,7 @@ fn a_typed_status_is_kept_when_the_card_closes() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
     open_own_card(&mut session);
-    press(&mut session, "What you're doing");
+    press(&mut session, "Set status");
     type_text(&mut session, "Reviewing the signup");
     // Nothing is kept while it is typed.
     assert_eq!(people(&session)["me"]["doing"], json!(""));
@@ -472,7 +457,7 @@ fn a_typed_status_is_kept_when_the_card_closes() {
     // A card reopening holds what was kept, and what is said again is kept again rather than
     // compared with what it first held.
     open_own_card(&mut session);
-    press(&mut session, "What you're doing");
+    press(&mut session, "Set status");
     for _ in 0..64 {
         key(&mut session, KEY_BACKSPACE);
     }
@@ -486,7 +471,7 @@ fn a_pause_after_typing_keeps_what_was_typed() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
     open_own_card(&mut session);
-    press(&mut session, "What you're doing");
+    press(&mut session, "Set status");
     type_text(&mut session, "Reviewing the signup");
     assert_eq!(
         people(&session)["me"]["doing"],
@@ -501,7 +486,7 @@ fn a_pause_after_typing_keeps_what_was_typed() {
 #[test]
 fn enter_keeps_what_is_typed_and_the_card_stays() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let (_home, mut session) = unnamed_session();
+    let (_device, mut session) = unnamed_session();
     open_own_card(&mut session);
     press(&mut session, "Add your name");
     type_text(&mut session, "Ada");
@@ -515,7 +500,7 @@ fn enter_keeps_what_is_typed_and_the_card_stays() {
 #[test]
 fn a_name_is_kept_when_the_card_closes_and_a_blank_or_unchanged_one_changes_nothing() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let (_home, mut session) = unnamed_session();
+    let (_device, mut session) = unnamed_session();
     open_own_card(&mut session);
     // No name given yet: the field asks for one and holds nothing to type over.
     shows(&mut session, "Add your name");
@@ -530,18 +515,22 @@ fn a_name_is_kept_when_the_card_closes_and_a_blank_or_unchanged_one_changes_noth
 
     // Opening the card again, the field holds the name they gave.
     open_own_card(&mut session);
-    shows(&mut session, "Your name");
+    let (place, field) = editable_field(&session, "Ada").expect("the card holds the saved name");
 
     // A name left as it is, and a blank answer: neither is a name to keep, so neither loses the
     // one they have.
-    press(&mut session, "Your name");
+    assert!(session.a11y_perform(place, field, &tilo_ui_base::a11y::Action::Focus));
     press(&mut session, "Close");
     wait_for(&mut session, "the name to stay", |session| {
         (name_of(session) == "Ada").then_some(())
     });
     open_own_card(&mut session);
-    press(&mut session, "Your name");
-    type_text(&mut session, "   ");
+    let (place, field) = editable_field(&session, "Ada").expect("the unchanged name");
+    assert!(session.a11y_perform(
+        place,
+        field,
+        &tilo_ui_base::a11y::Action::SetValue("   ".to_owned()),
+    ));
     press(&mut session, "Close");
     wait_for(
         &mut session,
@@ -570,7 +559,7 @@ fn the_own_card_shares_what_you_are_doing_and_who_sees_where_you_are() {
     wait_for(&mut session, "the sharing they chose", |session| {
         says(session, "sharing", "manual").then_some(())
     });
-    shows(&mut session, "What you're doing");
+    shows(&mut session, "Set status");
 
     // Nothing at all: the field goes with it, since there is nothing left to share.
     press(&mut session, "Not at all");
@@ -580,11 +569,11 @@ fn the_own_card_shares_what_you_are_doing_and_who_sees_where_you_are() {
     crate::common::until(
         &mut session,
         "the field to go with the sharing",
-        |session| session.shell_control("What you're doing").is_none(),
+        |session| session.shell_control("Set status").is_none(),
     );
     never_shows(
         &session,
-        "What you're doing",
+        "Set status",
         "a person who shares nothing of what they do has no field to say it in",
     );
 

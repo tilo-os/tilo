@@ -11,6 +11,24 @@ use tilo_session::Session;
 
 use crate::common::people::Device;
 
+/// The window place and node of the field holding `value` , as assistive technology reads it: an
+/// editable text field (the shell's own places are drawn by the shell, so its window is the one
+/// that carries them).
+pub fn editable_field(session: &Session, value: &str) -> Option<(usize, ui::accesskit::NodeId)> {
+    for (place, _, tree) in session.a11y_windows() {
+        for (id, node) in tree.nodes {
+            if matches!(
+                node.role(),
+                ui::accesskit::Role::TextInput | ui::accesskit::Role::MultilineTextInput
+            ) && node.value() == Some(value)
+            {
+                return Some((place, id));
+            }
+        }
+    }
+    None
+}
+
 /// Run frames until `done` holds, naming the caller's source location on timeout.
 #[track_caller]
 pub fn until_ok(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
@@ -308,7 +326,13 @@ pub fn device_named(device: &Device, name: &str) -> Vec<Value> {
 pub fn device_wait_drawn(device: &Device, name: &str) -> Value {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        if let Some(target) = device_named(device, name).into_iter().find(target_drawn) {
+        // A window title such as “Appearance — Settings” may precede the sidebar row.
+        // Prefer the exact control while still allowing callers to wait for a prefix.
+        if let Some(target) = device_named(device, name)
+            .into_iter()
+            .filter(target_drawn)
+            .min_by_key(|target| target["name"].as_str() != Some(name))
+        {
             return target;
         }
         assert!(

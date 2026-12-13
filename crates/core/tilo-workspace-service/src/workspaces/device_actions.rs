@@ -1716,6 +1716,15 @@ impl ActionProvider for Answers {
                 None => Pending::ready(Err(not_served())),
             };
         }
+        if caller.is_engine_turn_here()
+            && let Some(workspace) = caller.workspace().and_then(WorkspaceId::parse)
+            && let Some(governance) = self.work.governance()
+        {
+            let served = governance.in_workspace(workspace);
+            if served.observe(caller, id).is_some() {
+                return served.cancel(caller, id);
+            }
+        }
         match self.work.logged(caller, id) {
             Some(state) if state.is_terminal() => {
                 Pending::ready(Err(ActionCallError::NotCancellable {
@@ -2117,6 +2126,17 @@ impl Answers {
                 && caller.turn().is_some()
                 && answers.turn_takes(&request.target)
             {
+                // A local engine turn can be followed and approved from the person's shell.
+                // Keep its signed request in the workspace log through approval and replay.
+                if caller.is_engine_turn_here() {
+                    let Some(workspace) = caller.workspace().and_then(WorkspaceId::parse) else {
+                        return Pending::ready(Err(ActionCallError::NotPermitted));
+                    };
+                    let Some(governance) = self.work.governance() else {
+                        return Pending::ready(Err(not_served()));
+                    };
+                    return governance.in_workspace(workspace).invoke(caller, request);
+                }
                 return self.work.answer_on_turn(answers, caller, request);
             }
             if caller.launched_app().is_some()

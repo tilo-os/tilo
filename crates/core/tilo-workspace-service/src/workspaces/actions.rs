@@ -2174,6 +2174,17 @@ impl Workspaces {
                 caller,
                 certificate,
             };
+            // The engine's own turn has no device certificate. Keep the provider's
+            // turn-specific policy checks on both admission and approved replay.
+            #[cfg(not(target_arch = "wasm32"))]
+            // A restored approval retains the roster turn but has no live connection.
+            if (caller.is_engine_turn_here() || request.approval().is_some())
+                && caller.acting().is_agent()
+                && caller.turn().is_some()
+                && answers.turn_takes(&request.target)
+            {
+                return answers.answer_turn(call, request).await;
+            }
             return answers.answer(call, request).await;
         }
         if request.target.provider == HOST_ACTIONS_PROVIDER {

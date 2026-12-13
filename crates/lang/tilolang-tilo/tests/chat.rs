@@ -139,6 +139,15 @@ fn post(r: &Replica, view: &ViewInstance, text: &str) {
         .clone();
     view.edit(&input, &rich(text)).unwrap();
     let send = button(view.tree(), "Send").expect("a send button");
+    assert_eq!(
+        view.tree()
+            .of_kind("ui.Button")
+            .into_iter()
+            .filter(|node| text_prop(node, "label").as_deref() == Some("Send"))
+            .count(),
+        1,
+        "only the composer offers Send with this draft"
+    );
     let outcome = view.press(&send).unwrap();
     assert!(
         matches!(outcome, InvokeOutcome::Done(_)),
@@ -1552,16 +1561,12 @@ fn a_channel_lists_its_threads_and_opening_one_opens_it() {
     );
     ada.commit();
 
-    // The channel lists the threads its messages started, each a row of the shared list under
-    // the section that counts them.
     let mut view = open(&ada, &target(&design));
     view.poll_patches().unwrap();
-    let rows: Vec<&UiNode> = view
-        .tree()
-        .of_kind("ui.Section")
-        .into_iter()
-        .flat_map(|section| section.of_kind("ui.ListRow"))
-        .collect();
+    let threads = button(view.tree(), "Threads (2)").expect("the channel counts both threads");
+    view.press(&threads).unwrap();
+    view.poll_patches().unwrap();
+    let rows = view.tree().of_kind("ui.ListRow");
     let titles: Vec<String> = rows
         .iter()
         .filter_map(|row| text_prop(row, "title"))
@@ -1579,14 +1584,15 @@ fn a_channel_lists_its_threads_and_opening_one_opens_it() {
         "the row names its thread: {:?}",
         row.props.get("item")
     );
-    let opened = view
-        .event_action(&row.key, "activate")
-        .expect("the row opens its thread");
+    let key = row.key.clone();
+    view.fire(&key, "activate").unwrap();
+    view.poll_patches().unwrap();
+    assert!(button(view.tree(), "Open full page").is_some());
+    let shown = texts(view.tree());
+    assert!(shown.iter().any(|text| text == "Account step"), "{shown:?}");
     assert!(
-        matches!(opened.args.first(), Some(Value::Ref(reference))
-            if reference.target.id_string() == target(&account).id_string()),
-        "the row opens the thread it lists: {:?}",
-        opened.args
+        !shown.iter().any(|text| text == "Release date"),
+        "{shown:?}"
     );
 }
 
@@ -2576,6 +2582,59 @@ fn admitted(workspace: &str, agent: &str, person: &str) -> tilo_action_policy::G
         tilo_action_policy::Answer::Allow,
         tilo_action_policy::Grantee::person(person),
     )
+}
+
+#[test]
+fn a_revoked_agent_cannot_receive_another_direct_message() {
+    use tilo_action_policy::{MemberAccess, WorkspacePolicy};
+    let policy = std::rc::Rc::new(std::cell::RefCell::new(WorkspacePolicy::new(
+        "workspace",
+        "ada",
+    )));
+    policy
+        .borrow_mut()
+        .grants
+        .push(admitted("workspace", "helper", "ada"));
+    let (ada, _) = Replica::following("ada", Workspace::new(), &[CHAT], {
+        let policy = policy.clone();
+        move || Some(MemberAccess::person(policy.borrow().clone(), "ada"))
+    });
+    let all = Value::resource(&ada.host.root_of(APP).unwrap());
+    ada.commit();
+    let recipient = Value::Actor(Actor::from(tilolang_tilo::runtime::ids::MemberId::agent(
+        "helper", "ada",
+    )));
+    let direct = call(&ada, "message_person", vec![all.clone(), recipient.clone()]);
+    call(
+        &ada,
+        "send",
+        vec![direct.clone(), rich("First"), Value::none()],
+    );
+    ada.commit();
+    let messages = || ada.read(&target(&direct), "messages");
+    let before = messages();
+    assert!(matches!(&before, Value::List(items) if items.len() == 1));
+
+    policy.borrow_mut().grants.clear();
+    ada.host.follow_members();
+    for (action, args) in [
+        ("write_to", vec![all, recipient, rich("Via the picker")]),
+        (
+            "send",
+            vec![direct.clone(), rich("Via the open chat"), Value::none()],
+        ),
+    ] {
+        let id = crate::fixtures::action_id(&ada.host.package(APP).unwrap().meta, action);
+        let result = ada
+            .host
+            .runtime()
+            .invoke_action(&crate::fixtures::person("ada"), (id.as_str(), args));
+        assert!(
+            format!("{result:?}").contains("not in this workspace"),
+            "{action}: {result:?}"
+        );
+        assert_eq!(messages(), before);
+    }
 }
 
 #[test]

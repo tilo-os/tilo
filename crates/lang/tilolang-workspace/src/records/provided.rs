@@ -884,9 +884,9 @@ mod tests {
 
         let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
             .in_workspace(workspace.clone());
-        // The person's own agent: an agent reads where its person does, so one named for a
-        // person outside the workspace reads nothing it is written in.
-        let agent = tilo_actions::MemberId::agent("scout", hex::encode(owner.user_public_key));
+        let person = hex::encode(owner.user_public_key);
+        grant_the_agent(&workspaces, &workspace, &person).await;
+        let agent = tilo_actions::MemberId::agent("scout", person);
         let request = write_to(&records(&workspaces), &caller, &agent, "The plan is ready").await;
         let output = run(&workspaces, &caller, request)
             .await
@@ -895,6 +895,21 @@ mod tests {
             !output.resources.is_empty(),
             "the conversation it wrote in is named: {output:?}"
         );
+
+        // The recipient was valid when the caller prepared this request.
+        let records = records(&workspaces);
+        let pending = write_to(&records, &caller, &agent, "After revocation").await;
+        revoke_grants(
+            &workspaces,
+            &workspace,
+            &[tilo_action_policy::GrantId::new("scout-delegated")],
+        )
+        .await;
+        let refusal = run(&workspaces, &caller, pending)
+            .await
+            .expect_err("the provider rechecks agent membership at delivery");
+        assert!(refusal.contains("not in this workspace"), "{refusal}");
+        assert!(!seen(&records, &caller).contains("After revocation"));
         server.shutdown().await;
     }
 
@@ -1084,6 +1099,7 @@ mod tests {
         let program = Caller::launched(CHAT)
             .acting_for(claim.holder())
             .in_workspace(workspace.clone());
+        grant_the_agent(&workspaces, &workspace, &ada_person).await;
         let agent = tilo_actions::MemberId::agent("scout", ada_person.clone());
         let request = write_to(&records, &program, &agent, "The safe's code is 4711").await;
         let output = run(&workspaces, &program, request)
@@ -1428,8 +1444,9 @@ action ran(b: Bridge, at: Text) {
 
         let ada = Caller::authenticated(owner.user_public_key, owner.device_public_key)
             .in_workspace(workspace.clone());
-        // Ada's own agent: an agent reads where its person does, and Ada is the workspace's.
-        let agent = tilo_actions::MemberId::agent("scout", hex::encode(owner.user_public_key));
+        let ada_person = hex::encode(owner.user_public_key);
+        grant_the_agent(&workspaces, &workspace, &ada_person).await;
+        let agent = tilo_actions::MemberId::agent("scout", ada_person.clone());
         let request = write_to(&records, &ada, &agent, "The safe's code is 4711").await;
         run(&workspaces, &ada, request)
             .await
@@ -1454,7 +1471,6 @@ action ran(b: Bridge, at: Text) {
             !searched(&cy_person).contains("4711"),
             "search finds nothing of it for a member outside the conversation"
         );
-        let ada_person = hex::encode(owner.user_public_key);
         assert!(
             searched(&ada_person).contains("4711"),
             "search finds it for the conversation's own person"

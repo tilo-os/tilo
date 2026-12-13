@@ -500,10 +500,13 @@ impl OfferAt {
     }
 }
 
-/// Whether `action` is one a menu offers on what it takes: neither a scenario's, nor one only
-/// the platform applies, nor an export.
+/// Only actions intended for people belong in generated menus and window bars.
+/// An explicit control can still supply the arguments for an agent action.
 fn offered(action: &ActionMeta) -> bool {
-    !action.scenario && !action.platform_applies() && action.export.is_none()
+    !action.scenario
+        && !action.platform_applies()
+        && action.role.as_deref() != Some("agents")
+        && action.export.is_none()
 }
 
 /// Whether `action` of the package `meta` could make something of a resource, whatever its

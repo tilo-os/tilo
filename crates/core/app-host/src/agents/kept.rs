@@ -20,8 +20,8 @@ use tilo_person_services::PersonServices;
 
 use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::{
-    ActionCallError, CONNECTIONS_PROVIDER, Caller, CatalogueProvider, CatalogueQuery,
-    InvokeRequest, RemoteActionTarget,
+    ActionCallError, ActionProvider, CONNECTIONS_PROVIDER, Caller, CatalogueProvider,
+    CatalogueQuery, InvokeRequest, RemoteActionTarget,
 };
 use tilo_workspace_records::connections::CONNECTION_SAID_ACTIONS;
 
@@ -107,8 +107,14 @@ impl TurnProvider for TurnKept {
 
     /// What a connected service answers or says of itself was written by that service.
     fn carries_untrusted(&self, target: &RemoteActionTarget) -> bool {
-        target.provider == CONNECTIONS_PROVIDER
-            && CONNECTION_SAID_ACTIONS.contains(&target.address.action.as_str())
+        use tilo_workspace_records::vault;
+        (target.provider == CONNECTIONS_PROVIDER
+            && CONNECTION_SAID_ACTIONS.contains(&target.address.action.as_str()))
+            || *target == vault::target(vault::WEB_CALL)
+    }
+
+    fn pending_dispatch(&self) -> Option<Arc<dyn ActionProvider + Send + Sync>> {
+        Some(self.agents.workspaces.device_actions())
     }
 
     fn invoke(self: Arc<Self>, caller: Caller, request: InvokeRequest) -> Ending {

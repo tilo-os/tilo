@@ -1,14 +1,13 @@
 //! A person's assistant on their computer calls a service with a key it never sees.
 //!
 //! The person keeps the key in their vault; the assistant's turn holds only the reference and
-//! makes the call; the host asks the person and sends nothing; they allow it; the assistant
-//! makes the same call again and is answered what the service answered, the key struck out of
+//! makes the call; the host asks the person and sends nothing until they allow it. The same
+//! invocation then completes with the service’s answer, the key struck out of
 //! what the service repeated. The key is in no message, no tool result and nowhere on the
 //! computer's disk in the clear.
 //!
 //! The daemon serves its workspace's vault and its `web-call`, and asks its person first: the
-//! question is put in the conversation, which Chat holds. A test that reaches the conversation
-//! before the app runs stops at the app's open.
+//! conversation shows the question through the workspace invocation.
 
 #![allow(clippy::too_many_lines, reason = "one call's whole chain in order")]
 
@@ -20,15 +19,22 @@ use tilo_actions::remote::ActionProvider as _;
 use tilo_actions::remote::ReceiptStatus;
 use tilo_workspace_records::vault as workspace_vault;
 
-use crate::language::chat::{opens, said};
+use tilo_action_services::workspace_invocations::InvocationStatus;
+use tilo_person_services::model_answers::scripted::Reply;
+
+use crate::language::chat::{chat_holds, chat_holds_soon};
 use crate::language::host;
+use crate::language::hosted_agent_terminal::invocations;
+use crate::language::hosted_turns::{
+    CHAT_PACKAGE, asked, invoke, make_scout, scripted, start_chat, tool_answers,
+};
 
 /// A made-up key: no service ever issued it, and it opens nothing.
 const KEY: &str = "made-up-key-for-tests-0123456789abcdef";
 /// What stands in an answer where the key stood.
 const WITHHELD: &str = "[withheld]";
-/// What the agent is told when its person is asked first.
-const ASKED: &str = "Your person is asked in the conversation";
+/// The call the assistant makes, also used to locate the exact question the person answers.
+const CALL: &str = "0f0e0d0c-0000-4000-8000-000000000057";
 
 /// A service that keeps a number behind the made-up key. It is a careless one: it repeats what
 /// it was shown in what it answers.
@@ -58,9 +64,9 @@ impl Service {
                 let shown = text
                     .lines()
                     .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("authorization:")
-                            .map(|value| value.trim().to_owned())
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("authorization")
+                            .then(|| value.trim().to_owned())
                     })
                     .unwrap_or_default();
                 kept.lock().unwrap().push(shown.clone());
@@ -146,11 +152,14 @@ async fn vault(host: &host::Host, action: &str, args: &Value) -> Result<Value, S
 /// struck out. The key is nowhere on the computer's disk in the clear.
 #[test]
 fn the_assistant_calls_a_service_with_a_key_it_never_sees() {
-    host::run(|host| async move {
+    host::run_with(&[CHAT_PACKAGE], |host| async move {
+        let host = host.as_ref();
+        start_chat(host, host.workspace()).await;
+        make_scout(host).await;
         let service = Service::start();
         // The protected path: the person's own device hands the key to their vault here.
         let kept = vault(
-            host.as_ref(),
+            host,
             workspace_vault::ADD,
             &json!({"kind": "key", "belongsTo": [service.url.clone()], "secret": KEY}),
         )
@@ -158,53 +167,84 @@ fn the_assistant_calls_a_service_with_a_key_it_never_sees() {
         .unwrap_or_else(|refused| panic!("the vault keeps the key: {refused}"));
         let reference = kept["reference"].as_str().expect("a reference").to_owned();
 
-        // The turn holds the reference and makes the call. Nobody watches, so the computer asks
-        // the person and sends nothing.
-        let agent = host.agent();
-        let (told, failed) = said(
-            &agent
-                .tool(
+        // A hosted turn holds only the reference. The scripted model exercises the same
+        // catalogue, invocation and approval path as an assistant answering a direct message.
+        let model = scripted(
+            host,
+            [
+                Reply::tool_call(
+                    "call-1",
                     "tilo_do",
-                    &json!({"path": "vault/vault#web-call", "args": balance(&service, &reference)}),
-                )
-                .await,
+                    json!({
+                        "path": "tilo.vault/vault#web-call",
+                        "args": balance(&service, &reference),
+                        "invocation_id": CALL,
+                    }),
+                ),
+                Reply::text("I asked for permission to check the balance."),
+            ],
         );
-        assert!(
-            !failed && told.contains(ASKED),
-            "the agent is told its person is asked: {told}"
-        );
-        assert!(service.seen().is_empty(), "nothing is sent unasked");
-
-        // The question is in the conversation, which the workspace's Chat holds.
-        opens(host.as_ref())
-            .await
-            .unwrap_or_else(|status| panic!("the person's desktop opens Chat: {status}"));
-        assert!(
-            crate::language::chat::chat_holds(host.as_ref(), "To read this month's numbers.")
-                .await
-                .unwrap_or_else(|error| panic!("{error}")),
-            "the question says why, in the agent's words"
-        );
-        // The reference is what the conversation holds; the key never is.
-        assert!(
-            !crate::language::chat::chat_holds(host.as_ref(), KEY)
-                .await
-                .unwrap_or_else(|error| panic!("{error}")),
-            "no message holds the key"
-        );
-
-        // The person allows it: the assistant's next call is sent once, and the answer is its
-        // tool result, with the key struck out of what the service repeated. The person's own
-        // call of the allowed item stands for the assistant's retry until the conversation's
-        // answer action runs (the app's open above).
-        let allowed = vault(
-            host.as_ref(),
-            workspace_vault::WEB_CALL,
-            &balance(&service, &reference),
+        let scout = tilo_member_types::MemberId::agent("scout", host.person());
+        invoke(
+            host,
+            "write_to",
+            json!({"who": scout, "body": "Check the balance."}),
         )
         .await
-        .unwrap_or_else(|refused| panic!("the call the person allowed: {refused}"));
-        let answer = allowed.to_string();
+        .expect("the person asks Scout");
+        asked(&model, 2).await;
+        let results = tool_answers(&model.asked()[1].request);
+        assert_eq!(results.len(), 1);
+        assert!(!results[0].0.contains(KEY));
+        let waiting = invocations(host)
+            .await
+            .into_iter()
+            .find(|step| step.id.as_deref() == Some(CALL))
+            .unwrap_or_else(|| panic!("Scout's invocation was not recorded: {results:?}"));
+        assert_eq!(waiting.status, InvocationStatus::Waiting, "{results:?}");
+        assert_eq!(waiting.by.id.as_deref(), Some("scout"));
+        assert!(service.seen().is_empty(), "nothing is sent unasked");
+        let question = waiting.asked.expect("the person can review the request");
+        assert_eq!(question.facts.words, "To read this month's numbers.");
+        assert!(question.facts.plural.is_none(), "one call only");
+        assert!(!serde_json::to_string(&question).unwrap().contains(KEY));
+        assert!(chat_holds_soon(host, "I asked for permission to check the balance.").await);
+        assert!(!chat_holds(host, KEY).await.unwrap());
+
+        // Approval resumes this invocation. Issuing another request as the person would
+        // bypass the very agent path under test.
+        let daemon = host.daemon();
+        let workspaces = daemon.workspaces();
+        let original = workspaces
+            .asked_store()
+            .unwrap()
+            .waiting_in(host.workspace())
+            .into_iter()
+            .find(|call| call.invocation.0.to_string() == CALL)
+            .expect("the host keeps Scout's call");
+        let dispatch = workspaces.device_actions();
+        host::answer_ask(host, &format!("{}/{CALL}", host.workspace()), "approve").await;
+        // The person's queue drops answered questions. Only the original caller follows
+        // the private result, using the same dispatch the turn used.
+        let answer = tilo_test_env::within("the approved web call", async {
+            loop {
+                let state = dispatch
+                    .observe(&original.caller, &original.invocation)
+                    .expect("Scout can follow the same invocation");
+                if state.is_terminal() {
+                    let ReceiptStatus::Completed { output } = state.receipt().status else {
+                        panic!("the approved call failed: {:?}", state.update);
+                    };
+                    return output
+                        .value
+                        .expect("the approved call has an answer")
+                        .to_string();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(!chat_holds(host, KEY).await.unwrap());
         assert!(
             answer.contains("1234") && answer.contains(&format!("Bearer {WITHHELD}")),
             "the service's answer, with the key struck: {answer}"
@@ -213,18 +253,15 @@ fn the_assistant_calls_a_service_with_a_key_it_never_sees() {
         assert_eq!(service.seen(), [format!("Bearer {KEY}")], "sent once");
 
         // What the item remembers of it: when, where and for whom.
-        let remembers = vault(
-            host.as_ref(),
-            workspace_vault::USES,
-            &json!({"item": reference}),
-        )
-        .await
-        .unwrap_or_else(|refused| panic!("{refused}"));
+        let remembers = vault(host, workspace_vault::USES, &json!({"item": reference}))
+            .await
+            .unwrap_or_else(|refused| panic!("{refused}"));
         assert_eq!(
             remembers["uses"].as_array().unwrap().len(),
             1,
             "{remembers}"
         );
+        assert_eq!(remembers["uses"][0]["by"], "Scout");
         assert_eq!(remembers["uses"][0]["what"], "GET /v1/balance");
         assert!(
             !remembers.to_string().contains(KEY),

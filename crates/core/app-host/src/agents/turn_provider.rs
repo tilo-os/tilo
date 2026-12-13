@@ -19,8 +19,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use tilo_actions::remote::{
-    ActionCallError, Caller, CataloguePage, CatalogueProvider, CatalogueQuery, CatalogueRow,
-    InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget,
+    ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueProvider, CatalogueQuery,
+    CatalogueRow, InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus,
+    RemoteActionTarget,
 };
 use tilo_actions::{InvocationId, InvocationUpdate};
 use tilo_lock::MutexRecover as _;
@@ -57,8 +58,24 @@ pub(super) trait TurnProvider: Send + Sync {
         false
     }
 
+    /// The dispatch that still owns a call while it waits for the person.
+    fn pending_dispatch(&self) -> Option<Arc<dyn ActionProvider + Send + Sync>> {
+        None
+    }
+
     /// Carry `request` out as `caller`, however long that takes.
     fn invoke(self: Arc<Self>, caller: Caller, request: InvokeRequest) -> Ending;
+}
+
+/// An accepted call stays with the dispatch that admitted it. Its first receipt
+/// cannot answer subsequent observations after the person resolves it.
+#[derive(Clone)]
+pub(super) enum Call {
+    Done(Box<InvocationState>),
+    Pending {
+        dispatch: Arc<dyn ActionProvider + Send + Sync>,
+        untrusted: bool,
+    },
 }
 
 /// How the calls a turn's providers took ended, newest last: what the turn's tools observe.
@@ -66,7 +83,7 @@ pub(super) trait TurnProvider: Send + Sync {
 pub(super) struct Ended {
     /// Where the calls are carried out: a tool may call from outside any task.
     runtime: tokio::runtime::Handle,
-    calls: Arc<Mutex<VecDeque<(InvocationId, InvocationState)>>>,
+    calls: Arc<Mutex<VecDeque<(InvocationId, Call)>>>,
 }
 
 impl Ended {
@@ -113,11 +130,22 @@ impl Ended {
         self.runtime.spawn(async move {
             let invocation = request.invocation;
             let untrusted = provider.carries_untrusted(&request.target);
-            let receipt = match provider.invoke(caller, request).await {
+            let receipt = match Arc::clone(&provider).invoke(caller, request).await {
                 Ok(update) => {
                     let state = InvocationState::new(invocation, update).with_untrusted(untrusted);
-                    kept.keep(invocation, state.clone());
-                    state.receipt()
+                    let receipt = state.receipt();
+                    let call = if !state.is_terminal()
+                        && let Some(dispatch) = provider.pending_dispatch()
+                    {
+                        Call::Pending {
+                            dispatch,
+                            untrusted,
+                        }
+                    } else {
+                        Call::Done(Box::new(state))
+                    };
+                    kept.keep(invocation, call);
+                    receipt
                 }
                 Err(error) => InvocationReceipt {
                     invocation,
@@ -129,7 +157,7 @@ impl Ended {
         answer
     }
 
-    fn keep(&self, invocation: InvocationId, state: InvocationState) {
+    fn keep(&self, invocation: InvocationId, state: Call) {
         let mut calls = self.calls.lock_recover();
         if calls.len() == KEPT {
             calls.pop_front();
@@ -138,7 +166,7 @@ impl Ended {
     }
 
     /// How the call `id` names ended, when a provider of this turn took it.
-    pub(super) fn of(&self, id: &InvocationId) -> Option<InvocationState> {
+    pub(super) fn of(&self, id: &InvocationId) -> Option<Call> {
         self.calls
             .lock_recover()
             .iter()

@@ -69,7 +69,7 @@ fn a_window_that_switched_page_lists_and_presses_the_page_it_drew() {
     // The person picks Alarms: the alarm page's own field stands where the timers page's
     // controls did.
     press(&device, "Alarms");
-    let field = wait_drawn(&device, "What is this alarm for?");
+    let field = wait_drawn(&device, "Enter alarm name");
     assert!(
         named(&device, "Tea")
             .into_iter()
@@ -128,7 +128,14 @@ const SETTINGS: &str = "so.tilo.settings";
 fn the_settings_sidebar_offers_every_pane() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
-    install(&device, SETTINGS);
+    // The device image ships Settings and lists its signer. A user-installed package
+    // cannot ask to change every setting, even when it has the same app id.
+    let system = device.directory().join("system/tilo-apps");
+    let built = crate::common::dev_apps::install_named(&system, &[SETTINGS]);
+    assert_eq!(built, [SETTINGS]);
+    crate::common::dev_apps::list_as_the_systems_publisher(&system);
+    device.env(package_store::layout::SYSTEM_DIR_ENV, system);
+    crate::common::dev_apps::install_runtimes(&device.store().join("runtimes"));
     device.start();
     device.open(SETTINGS);
     device.wait_for_window(SETTINGS);

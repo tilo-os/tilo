@@ -315,6 +315,13 @@ impl WorkspaceActionProvider {
         self
     }
 
+    fn pending_device(&self, id: &InvocationId) -> Option<Arc<dyn ActionProvider + Send + Sync>> {
+        match self.ended.as_ref()?.of(id)? {
+            turn_provider::Call::Pending { dispatch, .. } => Some(dispatch),
+            turn_provider::Call::Done(_) => None,
+        }
+    }
+
     /// This service, answering `provider` as well for the turn it serves: named in what the
     /// turn's tools list, and called like the workspace's own actions.
     #[must_use]
@@ -422,12 +429,21 @@ impl ActionProvider for WorkspaceActionProvider {
     }
 
     fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
-        // What a provider of the turn's own took is no invocation of the workspace's: how it
-        // ended is kept here.
-        self.ended
-            .as_ref()
-            .and_then(|ended| ended.of(id))
-            .or_else(|| self.actions.observe(caller, id))
+        match self.ended.as_ref().and_then(|ended| ended.of(id)) {
+            Some(turn_provider::Call::Pending {
+                dispatch,
+                untrusted,
+            }) => dispatch.observe(caller, id).map(|mut state| {
+                state.untrusted |= untrusted;
+                state
+            }),
+            Some(turn_provider::Call::Done(state)) => Some(*state),
+            None => self.actions.observe(caller, id),
+        }
+    }
+
+    fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
+        self.pending_device(id)?.next_change(caller, id)
     }
 
     fn observed(&self, _caller: &Caller, id: &InvocationId, state: Option<&InvocationState>) {
@@ -438,6 +454,9 @@ impl ActionProvider for WorkspaceActionProvider {
     }
 
     fn cancel(&self, caller: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+        if let Some(device) = self.pending_device(id) {
+            return device.cancel(caller, id);
+        }
         self.serve(caller, RemoteActionMessage::Cancel { invocation: *id })
             .map(|answer| match answer {
                 RemoteActionMessage::CancelResponse { result, .. } => result,
@@ -1014,7 +1033,7 @@ impl ServerAgents {
                 invocation,
                 message,
             }),
-            ReceiptStatus::Accepted => Err(ActionCallError::Unanswered),
+            ReceiptStatus::Accepted => Ok(InvocationUpdate::Accepted { invocation }),
         }
     }
 
