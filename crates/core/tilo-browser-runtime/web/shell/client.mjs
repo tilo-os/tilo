@@ -383,22 +383,22 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
   async function read(app, record = '', opts = {}) {
     const api = actions();
     if (!api?.read) return null;
-    const dedupeKey = `${app}\u0000${record}\u0000${opts.answer ?? ''}`;
-    if (!opts.noDedupe && inFlightReads.has(dedupeKey)) {
-      return inFlightReads.get(dedupeKey);
-    }
-    const p = (async () => {
-      try {
-        return await api.read(app, record, opts);
-      } catch (err) {
-        if (opts.throwOnError) throw err;
-        return null;
-      } finally {
-        inFlightReads.delete(dedupeKey);
+    const {answer = 'reading', after = null, waitMs = 0, joined = false} = opts;
+    const key = JSON.stringify([app, record, answer, after, waitMs, joined]);
+    // Share only the transport request. Each caller chooses how to handle a refusal.
+    let pending = opts.noDedupe ? undefined : inFlightReads.get(key);
+    try {
+      if (!pending) {
+        pending = Promise.resolve(api.read(app, record, opts));
+        if (!opts.noDedupe) inFlightReads.set(key, pending);
       }
-    })();
-    if (!opts.noDedupe) inFlightReads.set(dedupeKey, p);
-    return p;
+      return await pending;
+    } catch (err) {
+      if (opts.throwOnError) throw err;
+      return null;
+    } finally {
+      if (!opts.noDedupe && inFlightReads.get(key) === pending) inFlightReads.delete(key);
+    }
   }
 
   /** List all readable resources in the workspace (or one app). */

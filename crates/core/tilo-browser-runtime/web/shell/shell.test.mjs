@@ -849,3 +849,33 @@ test('collectWorkspaceRecords forgets revoked docs including the last readable d
   assert.equal(isHydrationRelevantApp('governance', watchedApps), true);
   assert.equal(isHydrationRelevantApp('so.tilo.clocks', watchedApps), false);
 });
+
+test('concurrent membership reads share one refusal but respect each caller’s error handling', async t => {
+  let calls = 0;
+  const client = createWorkspaceClient({actions: {
+    async read() {
+      calls++;
+      throw new Error('permission denied');
+    },
+  }});
+  t.after(() => client.dispose());
+  for (const strictFirst of [true, false]) {
+    const read = throwOnError => client.read('tilo.workspace', 'workspace/members', {throwOnError});
+    const results = await Promise.allSettled([read(strictFirst), read(!strictFirst)]);
+    const [strict, soft] = strictFirst ? results : results.reverse();
+    assert.equal(strict.status, 'rejected');
+    assert.match(strict.reason.message, /permission denied/);
+    assert.deepEqual(soft, {status: 'fulfilled', value: null});
+  }
+  assert.equal(calls, 2);
+});
+
+test('a waiting read and a joined read never replace the current reading', async t => {
+  const client = createWorkspaceClient({actions: {
+    async read(app, record, options) { return options; },
+  }});
+  t.after(() => client.dispose());
+  const options = [{after: 'a', waitMs: 200}, {after: 'b', waitMs: 200}, {joined: true}, {}];
+  const results = await Promise.all(options.map(opts => client.read('so.tilo.notes', 'n', opts)));
+  assert.deepEqual(results, options);
+});
