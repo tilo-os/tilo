@@ -60,6 +60,8 @@
         {"click_any": [{"prefix": "Use this key"}]},
         {"must": {"see": ["Your assistant is almost ready", "Set up the assistant"], "within": 20}},
         {"click_any": [{"prefix": "Set up the assistant"}]},
+        {"must": {"see": ["No open tasks", "Ask a question"], "within": 40}},
+        {"click_any": [{"prefix": "Ask a question"}]},
         {
           "must": {
             "see": ["What can I do for you?", "Ask your assistant"],

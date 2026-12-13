@@ -245,6 +245,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         sidebar_title: std.say("Assistant"),
     ) {
         actions: {
+            if place == "/chat" {
+                let held = conversation_with(invoker.principal(), who)
+                chat.model_switcher(if let d = held { d.messages } else { [] })
+            }
             ui.SearchButton()
         }
         sidebar: {
@@ -869,11 +873,7 @@ view conversation(a: Assistant, ag: workspace.Agent, who: Actor) {
                         }
                     }
                 }
-                row(gap: .related, align: .center) {
-                    working(said, turn, who)
-                    spacer()
-                    chat.model_switcher(said)
-                }
+                working(said, turn, who)
                 std.composer(
                     typed,
                     "Ask your assistant",
