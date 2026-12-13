@@ -1418,7 +1418,13 @@ view item_page(
             after Duration(30): set(showing, .none).then(set(shown, .none))
         }
         row(gap: .related, align: .center) {
-            ui.TextInput(bind: draft_title, title: true, placeholder: "What it is called", fill) {
+            ui.TextInput(
+                bind: draft_title,
+                title: true,
+                autofocus: item.title.is_empty(),
+                placeholder: "Enter title",
+                fill,
+            ) {
                 on submit(t: Text): rename(item, t)
             }
             if show_favorite {
@@ -1441,7 +1447,7 @@ view item_page(
             // where it stands, as every other field of the page is written.
             if item.kind != .note {
                 field(identity_label(item.kind)) {
-                    ui.TextInput(bind: draft_username, placeholder: "Who it signs in as", fill) {
+                    ui.TextInput(bind: draft_username, placeholder: "Enter username", fill) {
                         on submit(t: Text): set_username(item, t)
                     }
                 }

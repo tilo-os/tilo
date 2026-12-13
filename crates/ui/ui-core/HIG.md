@@ -305,6 +305,9 @@ If an app hand-rolls text editing, it will get these wrong — use the shared co
   phrase that stands in for a fact ("touched", "kept things moving", "handed
   off a capture", "took a change") is replaced by the fact the code knows, or
   the text goes.
+- Use short, direct field prompts such as “Enter title” or “Enter username”.
+  Where a label already names the field, omit the placeholder or show a
+  useful example. Keep instructions that matter after typing outside the field.
 - No marketing slop in placeholders or badges ("Search privacy-respecting
   videos" → "Search"; no "no ads" pill).
 - No internal / implementation labels in user-facing chrome (e.g. "CRDT-synced",

@@ -521,9 +521,7 @@ fn a_role_of_the_workspaces_own_is_created_given_and_removed() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("A name for a role of your own"))
-        })
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter role name")))
         .expect("the new role's name")
         .key
         .clone();
@@ -658,7 +656,7 @@ fn agents_are_added_managed_and_limited_from_the_page() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| node.props.get("placeholder") == Some(&Value::text("A name for a new agent")))
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter new agent name")))
         .expect("the new agent's name")
         .key
         .clone();
@@ -699,9 +697,7 @@ fn agents_are_added_managed_and_limited_from_the_page() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("The agent, as the list names it"))
-        })
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter agent name")))
         .expect("the agent field")
         .key
         .clone();
@@ -712,7 +708,7 @@ fn agents_are_added_managed_and_limited_from_the_page() {
         .of_kind("ui.TextInput")
         .into_iter()
         .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("Dollars a day; empty for none"))
+            node.props.get("placeholder") == Some(&Value::text("Daily limit in USD (optional)"))
         })
         .expect("the dollars field")
         .key
@@ -945,7 +941,9 @@ fn a_role_is_renamed_a_rule_may_be_no_access_and_an_agent_gets_its_model() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| node.props.get("placeholder") == Some(&Value::text("The model it plans with")))
+        .find(|node| {
+            node.props.get("placeholder") == Some(&Value::text("Planning model (optional)"))
+        })
         .expect("the model field")
         .key
         .clone();
@@ -955,9 +953,7 @@ fn a_role_is_renamed_a_rule_may_be_no_access_and_an_agent_gets_its_model() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("The agent, as the list names it"))
-        })
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter agent name")))
         .expect("the agent field")
         .key
         .clone();

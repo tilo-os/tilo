@@ -484,12 +484,7 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
             if trouble != "" {
                 ui.EmptyState(trouble, icon: .triangle_alert, error: true, inline: true)
             }
-            ui.TextInput(
-                bind: job,
-                lines: 3,
-                placeholder: "What the sub-agent should do",
-                autofocus: true,
-            ) {
+            ui.TextInput(bind: job, lines: 3, placeholder: "Describe the task", autofocus: true) {
                 on submit: {
                     if job.trim() == "" {
                         set(trouble, "Say what the job is first")
@@ -756,7 +751,7 @@ view supervision_pane(
                         ui.TextInput(
                             bind: draft_instruction,
                             lines: 5,
-                            placeholder: "How your assistant should work in this workspace",
+                            placeholder: "Enter workspace instructions",
                             autofocus: true,
                         )
                         row(gap: .tight, align: .center) {

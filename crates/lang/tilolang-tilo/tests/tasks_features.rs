@@ -1108,9 +1108,11 @@ fn the_line_beside_a_project_pages_title_wraps() {
         )
         .unwrap();
         view.poll_patches().unwrap();
-        let page = view.tree().of_kind("ui.TextInput").iter().any(|input| {
-            input.props.get("placeholder") == Some(&Value::text("What the work goes towards"))
-        });
+        let page = view
+            .tree()
+            .of_kind("ui.TextInput")
+            .iter()
+            .any(|input| input.props.get("placeholder") == Some(&Value::text("Enter name")));
         if page {
             found = Some(index);
             break;

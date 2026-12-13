@@ -592,5 +592,5 @@ fn page_beside_list(view: &ViewInstance) -> bool {
     view.tree()
         .of_kind("ui.TextInput")
         .iter()
-        .any(|input| input.props.get("placeholder") == Some(&Value::text("What to do")))
+        .any(|input| input.props.get("placeholder") == Some(&Value::text("Enter task title")))
 }

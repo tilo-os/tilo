@@ -2194,7 +2194,7 @@ template view task_body(t: Task) {
                 ui.Checkbox(bind: t.done) {
                     on check: check(t)
                 }
-                ui.TextInput(bind: t.title, placeholder: "What to do", title: true, fill: 1.0)
+                ui.TextInput(bind: t.title, placeholder: "Enter task title", title: true, fill: 1.0)
             }
             // What came before it in another tracker, and where it is read there: the number it
             // has here stands in the facts beside these, so a narrow page keeps its line whole.
@@ -2257,7 +2257,7 @@ template view task_body(t: Task) {
             }
             stack(lead: 1) {
                 std.origin(t)
-                ui.BlockEditor(bind: t.notes, placeholder: "Anything worth remembering about it.")
+                ui.BlockEditor(bind: t.notes, placeholder: "Add notes")
             }
         }
         std.body() {
@@ -2386,12 +2386,7 @@ view project_page(p: Project) {
             stack(gap: .related) {
                 // The page's title is the input the window's own bar names it by, alone on its
                 // line: what the window puts beside a title stands there.
-                ui.TextInput(
-                    bind: p.name,
-                    placeholder: "What the work goes towards",
-                    title: true,
-                    fill: 1.0,
-                )
+                ui.TextInput(bind: p.name, placeholder: "Enter name", title: true, fill: 1.0)
                 // Whether it is a project or an area is the field's own chip, and what the one
                 // the project is says of the work it holds.
                 facts(p)
@@ -2403,7 +2398,7 @@ view project_page(p: Project) {
                     },
                     secondary: true,
                 )
-                ui.BlockEditor(bind: p.notes, placeholder: "What it is for.")
+                ui.BlockEditor(bind: p.notes, placeholder: "Add description")
             }
             section("People") {
                 for person in p.people {
@@ -2425,7 +2420,7 @@ view project_page(p: Project) {
                     ui.TextInput(bind: whom, placeholder: "Add someone", fill: 1.0) {
                         on submit: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
                     }
-                    ui.TextInput(bind: doing, placeholder: "What they do", fill: 1.0) {
+                    ui.TextInput(bind: doing, placeholder: "Enter role", fill: 1.0) {
                         on submit: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
                     }
                     ui.Button("Add", icon: .plus) {

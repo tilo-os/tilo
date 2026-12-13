@@ -1980,33 +1980,23 @@ view skills(all: Conversations) {
 /// its result, each written in place.
 view skill(s: Skill) {
     std.document(s) {
-        ui.TextInput(bind: s.name, title: true, placeholder: "What it is called")
+        ui.TextInput(bind: s.name, title: true, placeholder: "Enter skill name")
         stack(gap: .group) {
             stack(gap: .tight) {
                 text("When it applies", role: .label)
-                ui.TextInput(
-                    bind: s.work,
-                    placeholder: "The kind of work this is for, in a sentence or two",
-                )
+                ui.TextInput(bind: s.work, placeholder: "Describe when to use this skill")
             }
             stack(gap: .tight) {
                 text("How it is done here", role: .label)
-                ui.TextInput(
-                    bind: s.how,
-                    lines: 6,
-                    placeholder: "What to do, step by step where that helps",
-                )
+                ui.TextInput(bind: s.how, lines: 6, placeholder: "Enter instructions")
             }
             stack(gap: .tight) {
                 text("The form of the result", role: .label)
-                ui.TextInput(bind: s.form, placeholder: "Empty when it has no fixed form")
+                ui.TextInput(bind: s.form, placeholder: "Output format (optional)")
             }
             stack(gap: .tight) {
                 text("The model", role: .label)
-                ui.TextInput(
-                    bind: s.model,
-                    placeholder: "provider/model, empty for the person's choice",
-                )
+                ui.TextInput(bind: s.model, placeholder: "provider/model (optional)")
             }
             if not s.examples.is_empty() {
                 stack(gap: .tight) {
@@ -2240,7 +2230,7 @@ view start_sub_agent(all: Conversations) {
                 ui.TextInput(
                     bind: job,
                     lines: 3,
-                    placeholder: "What the sub-agent should do",
+                    placeholder: "Describe the task",
                     autofocus: true,
                 ) {
                     // The request stands in the conversation with the assistant, so the window

@@ -70,11 +70,7 @@ view workspace_pane() {
                         secondary: true,
                     )
                     row(gap: .related, align: .center, wrap: true) {
-                        ui.TextInput(
-                            bind: invite_name,
-                            placeholder: "What the invitation calls them",
-                            fill,
-                        )
+                        ui.TextInput(bind: invite_name, placeholder: "Enter recipient name", fill)
                         ui.Dropdown(
                             bind: invite_role,
                             options: [
@@ -274,7 +270,7 @@ view workspace_pane() {
             }
             if gov.can_administer {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.TextInput(bind: new_role, placeholder: "A name for a role of your own", fill)
+                    ui.TextInput(bind: new_role, placeholder: "Enter role name", fill)
                     ui.Button("Create the role", icon: .plus, size: .small) {
                         on press: workspace.access.define_role(role: "", name: new_role)
                     }
@@ -339,18 +335,14 @@ view workspace_pane() {
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(bind: new_agent, placeholder: "A name for a new agent", fill)
+                ui.TextInput(bind: new_agent, placeholder: "Enter new agent name", fill)
                 ui.Button("Add an agent", icon: .plus, role: .primary, size: .small) {
                     on press: workspace.create_agent(workspace.agents, name: new_agent)
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(
-                    bind: limit_agent,
-                    placeholder: "The agent, as the list names it",
-                    fill,
-                )
-                ui.TextInput(bind: limit_dollars, placeholder: "Dollars a day; empty for none")
+                ui.TextInput(bind: limit_agent, placeholder: "Enter agent name", fill)
+                ui.TextInput(bind: limit_dollars, placeholder: "Daily limit in USD (optional)")
                 ui.Button("Set its limit", size: .small) {
                     on press: workspace.set_agent_spend_limit(
                         workspace.agents,
@@ -364,12 +356,8 @@ view workspace_pane() {
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(
-                    bind: limit_agent,
-                    placeholder: "The agent, as the list names it",
-                    fill,
-                )
-                ui.TextInput(bind: agent_model, placeholder: "The model it plans with")
+                ui.TextInput(bind: limit_agent, placeholder: "Enter agent name", fill)
+                ui.TextInput(bind: agent_model, placeholder: "Planning model (optional)")
                 ui.Button("Set its model", size: .small) {
                     on press: workspace.set_agent_model(
                         workspace.agents,

@@ -319,7 +319,7 @@ fn said_in(ada: &Replica) -> Vec<String> {
 /// Types `job` into the start view's entry and enters it, as the person does.
 fn start_sub_agent(open: &mut ViewInstance, job: &str) {
     let entry = crate::tasks::key_of(open, "ui.TextInput", &|node| {
-        node.props.get("placeholder") == Some(&Value::text("What the sub-agent should do"))
+        node.props.get("placeholder") == Some(&Value::text("Describe the task"))
     });
     open.edit(&entry, &Value::text(job))
         .expect("the job is typed");
