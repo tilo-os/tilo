@@ -17,9 +17,31 @@ const READ_BOUND: Duration = Duration::from_secs(5);
 /// answer's work, and every read after it is a window's.
 const START_BOUND: Duration = Duration::from_secs(20);
 
-/// The agent opens Sheets, makes a sheet, lists the workspace and its apps, and writes in the
-/// workbook: what it made is read back from the workspace by a key of the person's, as another
-/// device sees it.
+/// A running app can be on any page of the workspace listing.
+async fn assert_running(agent: &host::Agent, app: &str) {
+    let mut args = json!({});
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        let reply = agent.tool_structured("tilo_ls", &args).await;
+        assert_eq!(reply["isError"], false, "{reply}");
+        let page = &reply["structuredContent"];
+        let rows = page["rows"]
+            .as_array()
+            .expect("the workspace lists its apps");
+        if let Some(row) = rows.iter().find(|row| row["name"] == app) {
+            assert_eq!(row["state"], "running", "{row}");
+            return;
+        }
+        let next = page["next_cursor"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{app} missing from the workspace"));
+        assert!(seen.insert(next.to_owned()), "repeated app cursor {next}");
+        args["cursor"] = json!(next);
+    }
+}
+
+/// The agent opens Sheets, makes a sheet, lists the workspace and writes a paragraph in
+/// Writer. Another device of the person's reads the paragraph over its own connection.
 #[test]
 fn an_agents_computer_lists_the_workspace_and_writes_what_another_device_sees() {
     host::run_with(&["sheets", "word-processor"], |host| async move {
@@ -29,34 +51,42 @@ fn an_agents_computer_lists_the_workspace_and_writes_what_another_device_sees() 
         assert!(!failed, "the agent opens Sheets: {opened}");
         let (made, failed) = act(&agent, "sheets#new_sheet", json!({"name": "Budget"})).await;
         assert!(!failed, "the agent makes a sheet: {made}");
-        let (apps, failed) = ls(&agent, None).await;
-        assert!(!failed, "{apps}");
-        assert!(
-            apps.lines()
-                .any(|line| line.starts_with("sheets ") && line.ends_with("running")),
-            "the workspace lists the sheets the person's page opened: {apps}"
-        );
+        assert_running(&agent, "sheets").await;
         let (wrote, failed) = act(
             &agent,
             "word-processor#append_paragraph",
             json!({"text": "Hello"}),
         )
         .await;
-        assert!(!failed, "the agent writes in the workbook: {wrote}");
+        assert!(!failed, "the agent writes in Writer: {wrote}");
 
         // Another device of the person's reads what the agent wrote.
         let workspace = host.workspace().to_owned();
         let laptop = host.member("Ada's laptop", &workspace).await;
-        let listed = laptop
-            .call(
-                tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER,
-                tilo_actions::remote::workspace_governance_address(&workspace, "invitation.list"),
-                &json!({}),
-            )
-            .await;
+        let writer = "so.tilo.word-processor";
+        let page = host::listed(&host, writer)
+            .await
+            .expect("Writer lists its actions");
+        let read = page
+            .rows
+            .iter()
+            .filter_map(|row| row.action.as_ref())
+            .find(|action| action.address.action == "read_content")
+            .expect("Writer offers to read the document");
+        let answer = laptop
+            .call(writer, read.address.clone(), &json!({}))
+            .await
+            .unwrap();
+        let tilo_actions::InvocationUpdate::Succeeded { output, .. } = answer else {
+            panic!("the laptop could not read Writer: {answer:?}");
+        };
         assert!(
-            matches!(listed, Ok(tilo_actions::InvocationUpdate::Succeeded { .. })),
-            "the person's other device reaches the workspace: {listed:?}"
+            output
+                .value
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|body| body.contains("Hello")),
+            "the laptop reads the agent's paragraph: {output:?}"
         );
         let (workbook, failed) = said(
             &agent
@@ -65,7 +95,7 @@ fn an_agents_computer_lists_the_workspace_and_writes_what_another_device_sees() 
         );
         assert!(
             !failed && workbook.contains("Hello"),
-            "the workbook reads what the agent wrote: {workbook}"
+            "Writer reads what the agent wrote: {workbook}"
         );
     });
 }
@@ -80,13 +110,7 @@ fn an_app_an_agent_opens_reaches_the_persons_layout() {
         assert!(!failed, "the agent opens Sheets: {opened}");
         let (wrote, failed) = act(&agent, "sheets#new_sheet", json!({})).await;
         assert!(!failed, "the agent makes a sheet: {wrote}");
-        let (apps, failed) = ls(&agent, None).await;
-        assert!(!failed, "{apps}");
-        assert!(
-            apps.lines()
-                .any(|line| line.starts_with("sheets ") && line.ends_with("running")),
-            "the window the agent opened is on the person's layout: {apps}"
-        );
+        assert_running(&agent, "sheets").await;
     });
 }
 
@@ -115,12 +139,15 @@ fn an_agents_open_of_a_running_app_shows_its_window_on_the_persons_layout() {
         let agent = host.agent();
         let (started, failed) = act(&agent, "sheets#start", json!({})).await;
         assert!(!failed, "the agent starts Sheets: {started}");
+        assert_running(&agent, "sheets").await;
         let (opened, failed) = act(&agent, "sheets#open", json!({})).await;
         assert!(!failed, "the agent opens the running Sheets: {opened}");
         assert!(
             opened.starts_with("ok: sheets is running"),
             "Sheets ran already: {opened}"
         );
+        #[cfg(unix)]
+        assert_sheets_window(&host).await;
     });
 }
 
@@ -192,29 +219,7 @@ fn an_agent_reads_a_window_calls_the_action_it_names_and_reads_the_change() {
     host::run_with(&["counter"], |host| async move {
         // The person installs Counter in the workspace, which gives it its own records: its
         // count is kept there.
-        let workspace = host.workspace().to_owned();
-        let laptop = host.member("Ada's laptop", &workspace).await;
-        let installed = laptop
-            .call(
-                tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER,
-                tilo_actions::remote::workspace_governance_address(&workspace, "install-app"),
-                &json!({
-                    "app": "so.tilo.lang.counter",
-                    "version": "0.1.0",
-                    "surface": "00".repeat(32),
-                    "package": "00".repeat(32),
-                    "publisher": "00".repeat(32),
-                    "dev": true,
-                }),
-            )
-            .await;
-        assert!(
-            matches!(
-                installed,
-                Ok(tilo_actions::InvocationUpdate::Succeeded { .. })
-            ),
-            "Counter is installed in the workspace: {installed:?}"
-        );
+        host.install_app("so.tilo.lang.counter").await;
         let agent = host.agent();
         let (opened, failed) = act(&agent, "counter#open", json!({})).await;
         assert!(!failed, "the agent opens Counter: {opened}");
@@ -291,39 +296,45 @@ async fn view_of(agent: &host::Agent, path: &str) -> String {
 #[cfg(unix)]
 #[test]
 fn a_view_an_agent_opens_stands_on_the_layout_the_persons_shell_reads() {
-    use tilo_actions::remote::{ReadAnswer, RemoteActionMessage, ResourceReadRequest};
-    use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT};
     host::run_with(&["sheets"], |host| async move {
         let agent = host.agent();
         let (opened, failed) = act(&agent, "sheets#open", json!({})).await;
         assert!(!failed, "the agent opens Sheets: {opened}");
 
-        // The person's computer: the shell the daemon admits, reading the layout as a session
-        // does.
-        let link = host.daemon().shell_link().unwrap();
-        link.set_nonblocking(true).unwrap();
-        let (shell, _) = runtime_collab::ShellClient::open(
-            tokio::net::UnixStream::from_std(link).unwrap(),
-            tilo_action_calls::serve,
-        );
-        let deadline = Instant::now() + READ_BOUND;
-        let (apps, opened_by) = loop {
-            let message = RemoteActionMessage::ResourceRead {
-                correlation: 0,
-                on_behalf_of: None,
-                read: ResourceReadRequest {
-                    workspace: host.workspace().to_owned(),
-                    app: DESKTOP_APP.to_owned(),
-                    record: DESKTOP_DOCUMENT.to_owned(),
-                    joined: false,
-                    after: None,
-                    wait_ms: None,
-                    answer: ReadAnswer::Document,
-                },
-            };
-            let read = shell.act(None, message).await.unwrap();
-            let frame = read;
-            let layout =
+        assert_sheets_window(&host).await;
+    });
+}
+
+#[cfg(unix)]
+async fn assert_sheets_window(host: &host::Host) {
+    use tilo_actions::remote::{ReadAnswer, RemoteActionMessage, ResourceReadRequest};
+    use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT};
+    // The person's computer: the shell the daemon admits, reading the layout as a session
+    // does.
+    let link = host.daemon().shell_link().unwrap();
+    link.set_nonblocking(true).unwrap();
+    let (shell, _) = runtime_collab::ShellClient::open(
+        tokio::net::UnixStream::from_std(link).unwrap(),
+        tilo_action_calls::serve,
+    );
+    let deadline = Instant::now() + READ_BOUND;
+    let (apps, opened_by) = loop {
+        let message = RemoteActionMessage::ResourceRead {
+            correlation: 0,
+            on_behalf_of: None,
+            read: ResourceReadRequest {
+                workspace: host.workspace().to_owned(),
+                app: DESKTOP_APP.to_owned(),
+                record: DESKTOP_DOCUMENT.to_owned(),
+                joined: false,
+                after: None,
+                wait_ms: None,
+                answer: ReadAnswer::Document,
+            },
+        };
+        let read = shell.act(None, message).await.unwrap();
+        let frame = read;
+        let layout =
                 match frame {
                     RemoteActionMessage::ResourceReading {
                         result: Ok(readings),
@@ -338,31 +349,28 @@ fn a_view_an_agent_opens_stands_on_the_layout_the_persons_shell_reads() {
                         }),
                     _ => None,
                 };
-            let apps: Vec<String> = layout
-                .iter()
-                .flat_map(|layout| layout.tree.tabs())
-                .filter_map(|tab| match &tab.tile {
-                    tilo_desktop_model::TileContent::LocalApp { app_id, .. } => {
-                        Some(app_id.clone())
-                    }
-                    _ => None,
-                })
-                .collect();
-            if !apps.is_empty() || Instant::now() > deadline {
-                break (apps, layout.map(|layout| layout.opened_by.len()));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
-        assert!(
-            apps.len() == 1 && apps[0].ends_with("sheets"),
-            "the layout holds the one window the agent showed: {apps:?}"
-        );
-        assert_eq!(
-            opened_by,
-            Some(1),
-            "the window names the agent session that opened it"
-        );
-    });
+        let apps: Vec<String> = layout
+            .iter()
+            .flat_map(|layout| layout.tree.tabs())
+            .filter_map(|tab| match &tab.tile {
+                tilo_desktop_model::TileContent::LocalApp { app_id, .. } => Some(app_id.clone()),
+                _ => None,
+            })
+            .collect();
+        if !apps.is_empty() || Instant::now() > deadline {
+            break (apps, layout.map(|layout| layout.opened_by.len()));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        apps.len() == 1 && apps[0].ends_with("sheets"),
+        "the layout holds the one window the agent showed: {apps:?}"
+    );
+    assert_eq!(
+        opened_by,
+        Some(1),
+        "the window names the agent session that opened it"
+    );
 }
 
 /// The app a device installed is the person's after the computer starts its daemon again: their
