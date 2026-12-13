@@ -2840,6 +2840,22 @@ fn drawn_window(harness: &mut ui::headless::Driver) -> &mut AppWindow {
         .expect("the window")
 }
 
+/// The window, handed to `read` without marking the tree dirty: taking the root to change is what
+/// says a change came, and a read is not one, so what the driver owes after it is the window's
+/// own answer.
+fn read_window<R>(harness: &mut ui::headless::Driver, read: impl FnOnce(&mut AppWindow) -> R) -> R {
+    let mut answer = None;
+    harness.change_root(|root| {
+        let window = root
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<AppWindow>())
+            .expect("the window");
+        answer = Some(read(window));
+        false
+    });
+    answer.expect("the window")
+}
+
 /// The app says it ran every press the window sent it, as an app does once it handled them
 /// ([`ToUi::Took`]), and the window draws a frame on that answer.
 fn answer_presses(app: &mut local::End, harness: &mut ui::headless::Driver) {
@@ -10466,4 +10482,86 @@ fn a_private_page_refuses_agents_remote_owners_and_anonymous_calls_before_the_en
     );
     assert_eq!(answer["ok"], true);
     assert_eq!(answer["data"]["fields"][0]["value"], "private-text");
+}
+
+/// A list that declared ten thousand rows and was given four hundred, scrolled past the rows the
+/// app sent: it asks for the rows it shows, once, and then waits. The ask owes the one frame that
+/// hands it to the app, and the wait itself owes no frame — nothing on screen changes until the
+/// answer arrives, and the answer is what wakes the window. A list that drew every vsync it
+/// waited would spin the display for as long as the app took to render a page.
+#[test]
+fn a_list_waiting_for_rows_asks_for_no_frame_until_the_answer_arrives() {
+    let (mut app, mut window) = window();
+    let mut list = list_node("list");
+    list.props.insert("fill".to_owned(), Value::Float(1.0));
+    let mut page = UiNode::empty("page", "page");
+    page.children = vec![list];
+    let mut scroll = UiNode::empty("scroll", "scroll");
+    scroll.children = vec![page];
+    let rows = |start: u32, end: u32| ToUi::Rows {
+        level: Level::Root,
+        list: "list".to_owned(),
+        len: 10_000,
+        start,
+        keys: (start..end).map(|at| format!("row-{at}")).collect(),
+        rows: Vec::new(),
+    };
+    send(
+        &mut app,
+        &[
+            ToUi::Open {
+                level: Level::Root,
+                target: doc(),
+                tree: scroll,
+                front: None,
+                capture_protected: false,
+            },
+            // The app knows of ten thousand rows and has rendered the first four hundred.
+            rows(0, 400),
+        ],
+    );
+    window.receive();
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = true;
+    let mut harness =
+        ui::headless::Driver::new_with_theme(ui::State::new(), Box::new(window), (800, 600), theme);
+    harness.relayout();
+    // The page's scroller moves past the four hundred rows the app sent.
+    let scroller = ui::widget::find_mut::<ui::widget::Scrollable>(harness.root_widget_mut())
+        .expect("the page's scroller");
+    scroller.set_offset_y(scroller.max_offset_y());
+    // The frame mounts the rows there and asks the app for them.
+    let _ = harness.poll_frame();
+    read_window(&mut harness, AppWindow::flush);
+    let asked = sent(&mut app);
+    let Some(ToApp::Rows { start, end, .. }) = asked
+        .iter()
+        .find(|message| matches!(message, ToApp::Rows { .. }))
+    else {
+        panic!("the list asks for the rows it shows: {asked:?}");
+    };
+    assert!(
+        *start >= 400,
+        "the ask reaches past the four hundred rows the app sent: {start}..{end}"
+    );
+    let (start, end) = (*start, *end);
+    // The ask that went out is the last the list holds, and the wait for its answer asks for no
+    // frame: the direction of the ask is what changed, and nothing on screen did.
+    assert!(
+        !read_window(&mut harness, |window| window.owes()),
+        "the list owes the app no ask past the one it sent"
+    );
+    assert!(
+        !harness.frame_owed(),
+        "the ask owes the frame it already drew, not one for every vsync it waits"
+    );
+    let _ = harness.poll_frame();
+    assert!(!harness.frame_owed(), "the wait for rows asks for no frame");
+    // The answer wakes the window: the rows it brings are what the next frame shows.
+    send(&mut app, &[rows(start, end)]);
+    read_window(&mut harness, AppWindow::receive);
+    assert!(
+        harness.frame_owed(),
+        "the rows that arrived ask for the frame that shows them"
+    );
 }

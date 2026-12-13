@@ -72,8 +72,8 @@ pub struct RemoteRows {
     /// The words of the heading over its rows (`ui.Card`, `ui.Section`, the window's title), where
     /// one heads them: a row's day fact that says the same day is the heading's.
     under: Option<String>,
-    /// The app was asked for rows and has not answered: the list keeps taking frames until it does,
-    /// so what it shows is never a frame behind what it asked for.
+    /// The app was asked for rows and has not answered. Nothing the list shows changes while it
+    /// renders them, so the wait asks for no frame: the answer's rows are what wake the window.
     awaiting: bool,
     /// This store's identity, minted when it was made ([`Asked::store`]).
     store: u64,
@@ -728,8 +728,10 @@ impl RowSource for RemoteRows {
         std::mem::take(&mut self.changes)
     }
 
+    /// Whether the list has what it must show now or hand over: a row that arrived, or the ask it
+    /// still owes the app. A list waiting on the app's answer has neither, so it rests.
     fn has_changes(&self) -> bool {
-        !self.changes.is_empty() || self.wanted.is_some() || self.awaiting
+        !self.changes.is_empty() || self.wanted.is_some()
     }
 }
 
