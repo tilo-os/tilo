@@ -973,3 +973,96 @@ fn asking_the_assistant_answers_with_the_step_it_took() {
         );
     });
 }
+
+/// Losing the provider after a write must leave one task and a visible failure. The
+/// next message in that conversation gets a new answer without repeating the write.
+#[test]
+fn a_provider_failure_after_a_task_write_allows_the_next_message_without_replaying() {
+    use tilo_person_services::model_answers::protocol::ModelError;
+
+    host::run_with(&[CHAT_PACKAGE, "tasks"], |host| async move {
+        let host = host.as_ref();
+        start_chat(host, host.workspace()).await;
+        start_app(host, host.workspace(), "so.tilo.tasks").await;
+        make_scout(host).await;
+        let model = scripted(
+            host,
+            [
+                Reply::tool_call(
+                    "write-once",
+                    "tilo_do",
+                    json!({"path":"so.tilo.tasks#new_task", "args":{"title":"Review the launch"}}),
+                ),
+                Reply::failing(ModelError::invalid("The model rejected the follow-up.")),
+                Reply::text("The launch review is on your list."),
+            ],
+        );
+        let scout = tilo_member_types::MemberId::agent(SCOUT_ID, host.person());
+        invoke(
+            host,
+            "write_to",
+            json!({"who": scout, "body":"Add a launch review."}),
+        )
+        .await
+        .expect("the first message reaches Scout");
+        asked(&model, 2).await;
+        let answers = tool_answers(&model.asked()[1].request);
+        assert!(matches!(answers.as_slice(), [(_, false)]), "{answers:?}");
+
+        let root = read_root(host, host.workspace(), host.person()).await;
+        let (conversation, _) = direct_in(&root, SCOUT_ID)
+            .or_else(|| direct_in(&root, SCOUT))
+            .expect("the direct conversation with Scout");
+        for (count, expected) in [
+            (2, "The model rejected the follow-up."),
+            (4, "The launch review is on your list."),
+        ] {
+            if count == 4 {
+                invoke(
+                    host,
+                    "write_to",
+                    json!({"who": scout, "body":"Did you add it?"}),
+                )
+                .await
+                .expect("a new message after the failure");
+            }
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let read =
+                    read_item(host, host.workspace(), host.person(), conversation.clone()).await;
+                let rows = read["fields"]["messages"]["items"]
+                    .as_array()
+                    .expect("Chat messages");
+                let labels: Vec<_> = rows
+                    .iter()
+                    .filter_map(|row| row["label"].as_str())
+                    .collect();
+                if labels.iter().any(|label| label.contains(expected)) {
+                    assert_eq!(rows.len(), count, "one reply per message: {labels:?}");
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "missing {expected} in {labels:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        assert_eq!(
+            model.asked().len(),
+            3,
+            "the failed request was not replayed"
+        );
+        let steps = crate::language::hosted_agent_terminal::invocations(host).await;
+        let writes: Vec<_> = steps
+            .iter()
+            .filter(|step| {
+                step.action
+                    .as_deref()
+                    .is_some_and(|action| action.ends_with("#new_task"))
+            })
+            .collect();
+        assert_eq!(writes.len(), 1, "one Tasks invocation");
+        assert_eq!(writes[0].made.len(), 1, "one task created");
+    });
+}
