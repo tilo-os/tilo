@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use tilo_actions::ActionDescriptor;
 use tilo_actions::api::ActionAddress;
 use tilo_actions::contract::ActionContract;
-use tilo_actions::params::{ARGUMENTS_JSON_PREFIX, ActionParam, ParamType};
+use tilo_actions::params::{ActionParam, ParamType};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Admitted, Caller, CataloguePage, CatalogueQuery,
     InvocationReceipt, InvocationState, InvokeRequest, Outcome, Pending, pending,
@@ -543,48 +543,40 @@ struct Answer {
 /// works on and opens. None for a request that is no answer.
 #[must_use]
 pub fn answered(request: &InvokeRequest) -> Option<(Where, DocumentEvent)> {
-    let argument = request.argument.to_slot();
-    let arguments = argument
-        .as_deref()
-        .and_then(|text| text.strip_prefix(ARGUMENTS_JSON_PREFIX))?;
-    let arguments = tilo_failure::ignored!(
-        "an answer whose arguments do not read as JSON names no turn a live activity shows",
-        serde_json::from_str::<Map<String, Value>>(arguments).ok()
-    )?;
-    let place = tilo_failure::ignored!(
-        "an answer whose change does not read names no turn a live activity shows",
-        serde_json::from_value(arguments.get(CAUSE)?.clone()).ok()
-    )?;
-    let event = tilo_failure::ignored!(
-        "an answer whose event does not read names no turn a live activity shows",
-        serde_json::from_value(arguments.get(EVENT_INPUT)?.clone()).ok()
-    )?;
-    Some((place, event))
+    tilo_failure::ignored!(
+        "a request without a triggering change names no live activity",
+        triggering_change(request).ok()
+    )
+}
+
+/// A shortcut records the calling app in its cause. The resource that changed may
+/// belong to another app (Assistant writes Chat messages). Read the destination
+/// from the event for both the live activity and the agent's actual turn.
+fn triggering_change(request: &InvokeRequest) -> Result<(Where, DocumentEvent), &'static str> {
+    let args = request.argument.object_or_empty();
+    let event: DocumentEvent = serde_json::from_value(
+        args.get(EVENT_INPUT)
+            .ok_or("an answer takes the change that triggered it")?
+            .clone(),
+    )
+    .map_err(|_| "the change does not read as one")?;
+    let cause: Where = serde_json::from_value(
+        args.get(CAUSE)
+            .ok_or("an answer takes the change that started the turn")?
+            .clone(),
+    )
+    .map_err(|_| "the change that started the turn does not read as one")?;
+    // The shortcut binds the cause's resource to the changed record.
+    if (&cause.kind, &cause.item, &cause.change) != (&event.kind, &event.record, &event.change) {
+        return Err("the answer names a different change");
+    }
+    let place = Where::of(&event).ok_or("no agent answers this kind of change")?;
+    Ok((place, event))
 }
 
 /// Read `request`'s argument as the [`Answer`] it names, started for `caller`.
 fn answer_of(caller: &Caller, request: &InvokeRequest) -> Result<Answer, String> {
-    let argument = request.argument.to_slot();
-    let arguments = argument
-        .as_deref()
-        .and_then(|text| text.strip_prefix(ARGUMENTS_JSON_PREFIX))
-        .and_then(|json| serde_json::from_str::<Map<String, Value>>(json).ok())
-        .ok_or("an answer takes the change that triggered it")?;
-    let place: Where = arguments
-        .get(CAUSE)
-        .cloned()
-        .ok_or("an answer takes the change that started the turn")
-        .and_then(|cause| {
-            serde_json::from_value(cause)
-                .map_err(|_| "the change that started the turn does not read as one")
-        })?;
-    let event: DocumentEvent = arguments
-        .get(EVENT_INPUT)
-        .cloned()
-        .ok_or("an answer takes the change that triggered it")
-        .and_then(|event| {
-            serde_json::from_value(event).map_err(|_| "the change does not read as one")
-        })?;
+    let (place, event) = triggering_change(request)?;
     let actor = tilo_broker_core::BrokerActor::for_caller(caller);
     let saver = actor
         .direct_person()
@@ -595,6 +587,9 @@ fn answer_of(caller: &Caller, request: &InvokeRequest) -> Result<Answer, String>
         .workspace()
         .ok_or("the answer was asked in no workspace of this device")?
         .to_owned();
+    if event.workspace != workspace {
+        return Err("the change belongs to another workspace".into());
+    }
     Ok(Answer {
         place,
         event,
