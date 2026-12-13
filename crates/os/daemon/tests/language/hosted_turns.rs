@@ -91,7 +91,11 @@ fn action(host: &Host, workspace: &str, person: &str, name: &str) -> ActionAddre
 
 /// The person runs Chat's action `name` with `arguments`, through the daemon's dispatch, followed
 /// to its end: what it answered.
-async fn invoke(host: &Host, name: &str, arguments: Value) -> Result<Value, ActionCallError> {
+pub(super) async fn invoke(
+    host: &Host,
+    name: &str,
+    arguments: Value,
+) -> Result<Value, ActionCallError> {
     let address = action(host, host.workspace(), host.person(), name);
     let output = host::output(
         host,
