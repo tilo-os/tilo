@@ -3,13 +3,6 @@
 //! the service takes closes the form as it always did. Choosing another form closes the one that
 //! was open: no password typed into it stays behind, and a sign-in it started is cancelled.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

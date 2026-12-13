@@ -486,12 +486,7 @@ fn shows(app: &mut TestApp, text: &str) -> bool {
 
 /// Every accessible node of the window.
 fn accessible(app: &mut TestApp) -> Vec<ui::a11y::AccessNode> {
-    let snapshot = app.harness().inspection();
-    (snapshot.root.nodes().into_iter())
-        .filter_map(|node| node.semantics.as_ref())
-        .flat_map(ui::a11y::AccessNode::nodes)
-        .cloned()
-        .collect()
+    crate::change_marks::accessible(app)
 }
 
 /// Click the sidebar's item whose name begins with `label`, as a person does: a list's heading
@@ -1270,13 +1265,7 @@ fn the_task_list_holds_many_tasks_through_a_scroll_an_edit_an_undo_and_a_restart
         &new_task,
         &serde_json::json!({ "title": "Made after the window opened again" }),
     );
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "an action of the window opened again runs: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "an action of the window opened again runs");
     second.settle();
     assert!(
         super::task_in_workspace(&second, "Made after the window opened again", false),

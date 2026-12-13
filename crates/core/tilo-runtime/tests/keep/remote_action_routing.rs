@@ -37,22 +37,14 @@ async fn asking(
 }
 
 fn invoke(invocation: InvocationId) -> InvokeRequest {
-    InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
+    crate::keep::common::invoke_with_id(
         invocation,
-        target: RemoteActionTarget {
+        RemoteActionTarget {
             provider: "app".into(),
             address: ActionAddress::new("note:1", "archive"),
         },
-        argument: tilo_actions::remote::InvokeArgument::None,
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+        tilo_actions::remote::InvokeArgument::None,
+    )
 }
 
 #[tokio::test]

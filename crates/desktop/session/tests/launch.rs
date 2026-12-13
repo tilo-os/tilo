@@ -107,10 +107,7 @@ fn host_lists(home: &tilo_test_env::TestHome) -> Lists {
     })
 }
 
-/// Run frames until `done` holds.
-fn until(session: &mut Session, what: &str, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, what, |session| done(session).then_some(()));
-}
+use crate::common::helpers::until_ref as until;
 
 /// The first resource `accepts`, searching each resource before its children.
 fn find(
@@ -126,14 +123,7 @@ fn find(
     })
 }
 
-fn invoke(session: &mut Session, resource: &str, action: &str, arguments: serde_json::Value) {
-    let serde_json::Value::Object(arguments) = arguments else {
-        panic!("arguments are an object");
-    };
-    session
-        .invoke(resource, action, &arguments)
-        .unwrap_or_else(|error| panic!("{resource} {action}: {error:?}"));
-}
+use crate::common::helpers::invoke;
 
 /// Open search on `query` and choose the row `title` through the actions search publishes, as a
 /// person typing and pressing it does.
@@ -459,16 +449,7 @@ fn an_app_whose_window_came_and_then_ended_stopped_and_did_not_fail_to_open() {
     );
 }
 
-/// A window of `app` the compositor mapped, its bar saying the app's own id: the window of an app
-/// run without its list, whose tab is named for the app.
-fn window(id: u64, app: &str) -> Window {
-    Window {
-        id,
-        app_id: Some(app.into()),
-        title: Some(app.into()),
-        ..Window::default()
-    }
-}
+use crate::common::helpers::window_entry as window;
 
 /// A window of `app` whose bar says `title` , the place it shows.
 fn titled_window(id: u64, app: &str, title: &str) -> Window {
@@ -1805,20 +1786,7 @@ fn stand_in(session: &Session, workspace: &str) {
         .expect("the session takes the switch");
 }
 
-/// The window groups of the workspace in front, each with its tabs' titles in order: the tabs a
-/// person sees.
-fn groups(session: &Session) -> Vec<Vec<String>> {
-    session.handle().read(|tree| {
-        tree.active_workspace().map_or_else(Vec::new, |workspace| {
-            workspace
-                .strips
-                .iter()
-                .flat_map(|strip| strip.window_groups.iter())
-                .map(|group| group.tabs.iter().map(|tab| tab.title.clone()).collect())
-                .collect()
-        })
-    })
-}
+use crate::common::helpers::groups;
 
 /// The apps whose windows the workspace `workspace` holds on this session, by app id, wherever the
 /// shell stands: the tabs it keeps, each named by the app its window belongs to.

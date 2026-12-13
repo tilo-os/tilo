@@ -2,9 +2,8 @@
 //! governance names as holding it, each with its device key. Choosing how many copies it wants
 //! is its owner's; reading who keeps it is every member's.
 use governance_actions::{ask, asking, outcome};
-use tilo_actions::InvocationId;
 use tilo_actions::remote::{
-    ActionCallError, InvokeArgument, InvokeRequest, RemoteActionMessage, RemoteActionTarget,
+    ActionCallError, InvokeArgument, RemoteActionMessage, RemoteActionTarget,
     WORKSPACE_GOVERNANCE_PROVIDER,
 };
 
@@ -13,19 +12,10 @@ use super::*;
 /// The read of who keeps `workspace`: the verb `copies.set` writes beside, at the address the
 /// tree publishes it at (`workspace/servers#keeps`).
 fn keeps(workspace: &str) -> RemoteActionMessage {
-    RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(workspace, "copies.read"),
-        argument: InvokeArgument::Json(serde_json::Map::new()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    })
+    RemoteActionMessage::Invoke(crate::keep::common::invoke_request(
+        RemoteActionTarget::workspace_governance(workspace, "copies.read"),
+        InvokeArgument::Json(serde_json::Map::new()),
+    ))
 }
 
 /// A member who is no owner of the workspace reads which devices keep it, and the device

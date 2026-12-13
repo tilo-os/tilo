@@ -76,13 +76,7 @@ fn button(window: &Window, label: &str) -> (String, String) {
 /// Press the window's button `label`, as a person does.
 fn press(host: &mut TilolangProcess, window: &mut Window, label: &str) {
     let (key, event) = button(window, label);
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key,
-        event,
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(key, event);
     settle(host, window);
 }
 
@@ -95,11 +89,7 @@ fn an_item_a_view_draws_through_show_is_published_while_drawn_and_let_go_when_it
     settle(&mut host, &mut window);
     eprintln!(
         "DEBUG drawn shown_resources {:?}",
-        host.instances()
-            .next()
-            .unwrap()
-            .instance()
-            .shown_resources()
+        super::sole_hosted(&host).instance().shown_resources()
     );
     assert_eq!(
         items_under(&sent, &app).len(),
@@ -143,7 +133,7 @@ fn a_record_a_drawn_control_acts_on_is_published_with_its_action() {
                 published(&sent)
             )
         });
-    let hosted = host.instances().next().expect("the instance runs");
+    let hosted = super::sole_hosted(&host);
     let offered: Vec<&ui::tilo_actions::ActionAddress> = hosted
         .published()
         .iter()

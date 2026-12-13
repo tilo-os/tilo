@@ -52,13 +52,7 @@ impl Platform for Browsing {
     }
 }
 
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// What `replica`'s store answers of the page `page`: how many pages it lists and counts, and
 /// whether it reads this one.

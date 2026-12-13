@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 use tilo_compositor::{IdleConfig, InputEvent};
 use tilo_power_mgmt::inhibit::INHIBIT_IDLE;
 use tilo_power_mgmt::{PowerAction, PowerNotification, PowerPolicy, PowerSignal};
-use tilo_session::unlock::{PasswordVerifier, Verdict};
 use tilo_session::{AppSocket, Options, Service, Session};
 use tilo_session_power::{BATTERY, PowerLink, SLEEP, SessionPower};
 use zbus::connection::Builder;
@@ -300,17 +299,7 @@ fn quiet() -> PowerPolicy {
 }
 
 /// Unlocks with "sesame".
-struct Sesame;
-
-impl PasswordVerifier for Sesame {
-    fn verify(&self, _user: &str, password: &str) -> Verdict {
-        if password == "sesame" {
-            Verdict::Unlocks
-        } else {
-            Verdict::Wrong
-        }
-    }
-}
+use crate::common::helpers::Sesame;
 
 /// A session answering its power through `machine` .
 fn session(machine: &Machine, service: Box<dyn Service>) -> Session {
@@ -355,15 +344,7 @@ fn press(session: &mut Session, keycode: u32) {
     }
 }
 
-/// Step the session until `done` holds, in real time: what the session draws is given as long as
-/// it gets on a busy machine.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
-    let at = std::panic::Location::caller();
-    crate::common::wait_for(session, format!("the condition at {at}"), |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ok as until;
 
 /// Step the session for `time` , letting what it waits on arrive.
 fn step_for(session: &mut Session, time: Duration) {

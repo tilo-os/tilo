@@ -118,16 +118,89 @@ fn quoted(names: &[&str]) -> String {
 
 #[cfg(all(test, feature = "native", feature = "model"))]
 mod tests {
-    use super::super::prepared_launch_tests::prepare;
     use super::super::{DefinitionDispatch, dispatch_definition, parse_args_extended};
     use super::*;
-    use crate::application_test_support::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static PREPARE_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    struct JournalRoot(crate::widget::Text);
+
+    impl crate::widget::Widget for JournalRoot {
+        crate::testing::delegate_widget_methods!(
+            0: sync,
+            build_layout,
+            apply_layout,
+            draw,
+            handle_event,
+            get_rect
+        );
+        fn name(&self) -> &str {
+            "journal"
+        }
+    }
+
+    crate::testing::test_app_widget!(JournalRoot, "Journal");
+
+    struct JournalMount;
+
+    impl crate::mount::Mounted for JournalMount {
+        fn app_id(&self) -> &'static str {
+            "so.tilo.journal-scenario-test"
+        }
+
+        fn title(&self) -> &'static str {
+            "Journal"
+        }
+
+        fn icon(&self) -> Option<&'static str> {
+            None
+        }
+
+        fn kind(&self) -> &'static str {
+            "journal-scenario-test"
+        }
+
+        fn label(&self) -> &'static str {
+            "Journal"
+        }
+
+        fn scenarios(&self) -> &'static [&'static str] {
+            &["sample"]
+        }
+
+        fn build_root(&self, _cx: &crate::mount::MountCx<'_>) -> Box<dyn crate::widget::AppWidget> {
+            Box::new(JournalRoot(crate::widget::Text::new("journal")))
+        }
+
+        fn prepare(&self, _args: &LaunchArgs) -> Result<crate::mount::PreparedMount, LaunchError> {
+            PREPARE_CALLS.fetch_add(1, Ordering::Relaxed);
+            let plan = crate::mount::WindowPlan::new(
+                crate::application::MountIdentity {
+                    app_id: self.app_id().to_owned(),
+                    device_id: "test-device".to_owned(),
+                    author: tilo_actions::MemberId::person("test-author"),
+                    workspace: None,
+                    instance: 1,
+                },
+                crate::storage::AppFiles::for_app(self.app_id()),
+                None,
+                crate::mount::RunMode::Capture,
+                Vec::new(),
+                Vec::new(),
+                &[],
+                None,
+                None,
+            );
+            Ok(plan.build(&JOURNAL_MOUNT, crate::headless::fixture_runner_inputs()))
+        }
+    }
+
+    static JOURNAL_MOUNT: JournalMount = JournalMount;
 
     fn journal_app() -> LaunchSpec {
-        LaunchSpec::from_definition(runner_probe_definition())
-            .component_host(prepare)
+        LaunchSpec::mounted(&JOURNAL_MOUNT)
             .allowed_live_options(&["--fixture-root"])
-            .scenarios(&["sample"])
             .reads_host(&[HostSource::Journal])
     }
 
@@ -168,7 +241,7 @@ mod tests {
             &serde_json::json!({ "capture": { "path": shot_path } }),
         )
         .expect("the arguments parse");
-        let before = calls();
+        let before = PREPARE_CALLS.load(Ordering::Relaxed);
         let refusal = check(&live, &spec).expect_err("a live capture is refused");
         let message = refusal.to_string();
         assert!(message.contains(spec.app_id), "names the app: {message}");
@@ -180,7 +253,11 @@ mod tests {
             message.contains("\"sample\""),
             "lists the scenarios: {message}"
         );
-        assert_eq!(calls(), before, "nothing of the app was built");
+        assert_eq!(
+            PREPARE_CALLS.load(Ordering::Relaxed),
+            before,
+            "nothing of the app was built"
+        );
 
         let uncaptured =
             args(&spec, temp.path(), &serde_json::json!({})).expect("the arguments parse");

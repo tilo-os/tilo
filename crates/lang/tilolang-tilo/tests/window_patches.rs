@@ -85,42 +85,11 @@ action drop_first(d: Desk) {
 }
 "#;
 
-struct Loaded(String);
-
-impl Platform for Loaded {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(SOURCE, &self.0).unwrap();
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-30T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
-}
-
 fn ids() -> String {
-    tilolang::compile_package_with(
-        SOURCE,
-        &tilolang::IdsLock::new(),
-        &[],
-        &mut tilolang::SeededEntropy(7),
-    )
-    .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-    .ids
-    .to_text()
+    crate::common::compiled_ids(SOURCE, 7)
 }
 
-fn ada() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// The app's window and the app, connected to each other.
 fn opened() -> (Instance, End) {
@@ -136,7 +105,16 @@ fn opened() -> (Instance, End) {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Loaded(ids())),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader({
+                let ids = ids();
+                move |host| {
+                    host.load_builtin(SOURCE, &ids).unwrap();
+                    0
+                }
+            })
+            .with_now("2026-11-30T12:00:00Z"),
+        ),
         Rc::new(tilolang_tilo::names::Installed),
         Box::new(app_end),
     );

@@ -21,7 +21,7 @@
 
 use serde_json::json;
 use tilo_actions::ActionAddress;
-use tilo_actions::remote::{CatalogueRow, RemoteActionTarget};
+use tilo_actions::remote::RemoteActionTarget;
 
 use crate::common::people::{
     Device, Site, seed_the_apps, two_devices_of_one_person_running, waited,
@@ -41,17 +41,7 @@ fn shown_resource(device: &Device, app: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The root record of `app`, as the session publishes it.
-fn root_of(device: &Device, app: &str) -> String {
-    let wanted = format!("tl:{app}:root-");
-    tilo_test_env::wait_for(format!("{}'s list of {app}'s roots", device.label), || {
-        device
-            .actions()
-            .into_iter()
-            .map(|row: CatalogueRow| row.resource.id)
-            .find(|id| id.starts_with(&wanted))
-    })
-}
+use crate::common::helpers::root_of_device as root_of;
 
 /// Open `resource` on `device`, as a person opening it from search or Files does.
 fn open_here(device: &Device, resource: &str) {
@@ -81,18 +71,7 @@ fn tab_showing(device: &Device, app: &str, resource: &str) -> Option<String> {
         .map(|row| row["tab"].to_string())
 }
 
-/// The named controls on `device`'s shell whose name ends with `suffix`.
-fn targets_ending(device: &Device, suffix: &str) -> Vec<String> {
-    let listed = device.ask(&json!({"op": "list_targets"}));
-    listed["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|target| target["name"].as_str())
-        .filter(|name| name.ends_with(suffix))
-        .map(str::to_owned)
-        .collect()
-}
+use crate::common::helpers::targets_ending;
 
 /// A window is resized and then carried onto the phone's screen by its own published actions,
 /// and a window the desktop does not hold is refused by name.

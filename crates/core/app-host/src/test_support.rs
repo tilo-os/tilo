@@ -399,3 +399,110 @@ pub fn decide_record_reads(workspaces: &tilo_workspace_service::workspaces::Work
         Arc::clone(broker.state()),
     );
 }
+
+/// Configurable test [`crate::certificate_authority::CertificateAuthority`] consolidating
+/// single-purpose test mocks (accept-all, reject-all, fixed device/own-device/app cert, clock).
+#[derive(Clone)]
+pub struct TestAuthority {
+    authorize: TestAuthorize,
+    device: Option<[u8; 32]>,
+    own_device: Option<tilo_user_identity::DeviceCert>,
+    app_cert: Option<tilo_user_identity::DeviceCert>,
+    time: Option<crate::policy_clock::PolicyTime>,
+}
+
+#[derive(Clone)]
+enum TestAuthorize {
+    AcceptAll,
+    RejectAll(&'static str),
+    ExactCert(Box<tilo_user_identity::DeviceCert>, &'static str),
+}
+
+impl TestAuthority {
+    #[must_use]
+    pub fn accept_all() -> Self {
+        Self {
+            authorize: TestAuthorize::AcceptAll,
+            device: None,
+            own_device: None,
+            app_cert: None,
+            time: None,
+        }
+    }
+
+    #[must_use]
+    pub fn reject_all(reason: &'static str) -> Self {
+        Self {
+            authorize: TestAuthorize::RejectAll(reason),
+            ..Self::accept_all()
+        }
+    }
+
+    #[must_use]
+    pub fn for_device_cert(cert: tilo_user_identity::DeviceCert) -> Self {
+        Self {
+            authorize: TestAuthorize::ExactCert(
+                Box::new(cert.clone()),
+                "not this device's certificate",
+            ),
+            app_cert: Some(cert),
+            ..Self::accept_all()
+        }
+    }
+
+    #[must_use]
+    pub fn with_device(mut self, device: [u8; 32]) -> Self {
+        self.device = Some(device);
+        self
+    }
+
+    #[must_use]
+    pub fn with_local_device(mut self, cert: tilo_user_identity::DeviceCert) -> Self {
+        self.own_device = Some(cert);
+        self
+    }
+
+    #[must_use]
+    pub fn with_time(mut self, time: crate::policy_clock::PolicyTime) -> Self {
+        self.time = Some(time);
+        self
+    }
+}
+
+impl crate::certificate_authority::CertificateAuthority for TestAuthority {
+    fn policy_time(&self) -> Result<Option<crate::policy_clock::PolicyTime>, String> {
+        Ok(self.time.clone())
+    }
+
+    fn authorize(
+        &self,
+        _: uuid::Uuid,
+        certificate: &tilo_user_identity::DeviceCert,
+    ) -> Result<(), String> {
+        match &self.authorize {
+            TestAuthorize::AcceptAll => Ok(()),
+            TestAuthorize::RejectAll(reason) => Err((*reason).into()),
+            TestAuthorize::ExactCert(expected, reason) => {
+                if certificate == expected.as_ref() {
+                    Ok(())
+                } else {
+                    Err((*reason).into())
+                }
+            }
+        }
+    }
+
+    fn device(&self) -> Option<[u8; 32]> {
+        self.device
+    }
+
+    fn own_device(&self) -> Option<tilo_user_identity::DeviceCert> {
+        self.own_device.clone()
+    }
+
+    fn app_certificate(&self, _: &str) -> Result<tilo_user_identity::DeviceCert, String> {
+        self.app_cert
+            .clone()
+            .ok_or_else(|| "no test app certificate".into())
+    }
+}

@@ -575,9 +575,8 @@ impl HeldInput {
         false
     }
 
-    #[cfg(feature = "native")]
     /// The window stands in for an app on its way ([`Self::stands_in`]).
-    #[cfg(feature = "host")]
+    #[cfg(all(test, feature = "native", feature = "host"))]
     pub(crate) fn stand_in(&mut self) {
         self.stands_in = true;
     }
@@ -1017,7 +1016,6 @@ impl super::App {
         let history = false;
         history
             || self.palette_open()
-            || self.close_admission.dialog.is_some()
             || self.window_box.is_open()
             || self.window_search_open()
             || self.report_pointing.is_some()
@@ -1144,7 +1142,6 @@ impl super::App {
         self.actions
             .local_invocations
             .retain(|_, local| local.press.is_none());
-        self.actions.bound_invocations.clear();
         self.actions.directed_invocations.clear();
         #[cfg(feature = "native")]
         {
@@ -1536,10 +1533,9 @@ impl super::App {
         gave
     }
 
-    #[cfg(feature = "native")]
     /// This window stands in for an app still on its way to it: what is typed in it waits for that
     /// app ([`Self::hand_on_held_input`]).
-    #[cfg(feature = "host")]
+    #[cfg(all(test, feature = "native", feature = "host"))]
     pub(crate) fn stand_in_for_arriving_app(&mut self) {
         self.input.held.stand_in();
     }

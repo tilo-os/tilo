@@ -10,7 +10,6 @@ impl App {
     /// went out (or was already the host's copy) after the route's history
     /// was applied.
     pub(super) fn publish_action_surface_on_route(&mut self) -> bool {
-        let _background = crate::local_document_action::suspend();
         #[cfg(test)]
         {
             self.actions.action_surface_publication_attempts = self
@@ -18,13 +17,7 @@ impl App {
                 .action_surface_publication_attempts
                 .saturating_add(1);
         }
-        // A surface's actions are the shell's, which placed its window:
-        // its records stay in its process, so it has no document route for
-        // them to wait on.
-        if !self.collaboration.manager.is_connected()
-            || !(self.collaboration.manager.hosts_surface()
-                || self.published_action_history_ready_after_refresh())
-        {
+        if !self.collaboration.manager.is_connected() {
             return false;
         }
         if self.collaboration.manager.take_action_surface_failed() {

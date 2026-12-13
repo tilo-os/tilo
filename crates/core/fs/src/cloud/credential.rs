@@ -238,8 +238,11 @@ impl PipeCredential {
             let line = Zeroizing::new(line);
             match serde_json::from_str::<ToMount>(&line) {
                 Ok(ToMount::Credential(wire)) => self.update(wire.into()),
-                Ok(ToMount::Start(_)) | Err(_) => {}
+                Ok(ToMount::Start(_)) => {}
                 Ok(control) => on_control(control),
+                Err(error) => {
+                    tracing::warn!(%error, "ignoring malformed cloud mount control message");
+                }
             }
         }
         self.close();

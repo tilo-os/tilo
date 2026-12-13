@@ -308,13 +308,7 @@ impl super::App {
 
     #[cfg(feature = "model")]
     fn refresh_workspace_authority(&mut self) -> bool {
-        let owner =
-            if let Some(binding) = crate::bound_dispatch::callback_binding(&*self.root_widget) {
-                Some(binding.permissions.borrow().clone())
-            } else {
-                None
-            };
-        let current = HostedAuthorityObservation { owner };
+        let current = HostedAuthorityObservation { owner: None };
         let changed = self.actions.hosted.authority.as_ref() != Some(&current);
         self.actions.hosted.authority = Some(current);
         changed
@@ -446,16 +440,6 @@ impl super::App {
         // dialog): forget their nodes before dispatch, which may open a
         // confirmation that captures where focus returns.
         self.forget_replaced_widgets();
-        // An entry opening now seals what components queued before it, before anything below
-        // would run or discard it.
-        #[cfg(feature = "model")]
-        if self
-            .history
-            .as_ref()
-            .is_some_and(|history| history.entry_pending())
-        {
-            self.capture_history_entry();
-        }
         // What a control queued runs in the frame that follows the input which queued it, as a
         // window runs it once its input stops: an entry that seals queued work (History taking
         // the input) has taken it before this, input framework chrome took runs nothing at all,

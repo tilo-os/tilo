@@ -34,60 +34,9 @@ fn install(device: &Device) {
     crate::common::dev_apps::install_runtimes(&device.store().join("runtimes"));
 }
 
-/// Whether `target` is drawn anywhere: a control a window holds out of sight stands nowhere, and
-/// a press aimed at it lands on nothing.
-fn drawn(target: &Value) -> bool {
-    target["rect"].as_array().is_some_and(|rect| {
-        rect.len() == 4
-            && rect[2].as_f64().is_some_and(|width| width > 0.0)
-            && rect[3].as_f64().is_some_and(|height| height > 0.0)
-    })
-}
+use crate::common::helpers::device_wait_drawn as wait_drawn;
 
-/// The controls `device` shows whose name is `name` or starts with it, drawn or not.
-fn named(device: &Device, name: &str) -> Vec<Value> {
-    let answer = device.ask(&json!({"op": "list_targets", "prefixes": [name]}));
-    answer["targets"]
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| panic!("{} lists its controls: {answer}", device.label))
-}
-
-/// Wait until `device` draws a control whose name is `name` or starts with it.
-#[track_caller]
-fn wait_drawn(device: &Device, name: &str) -> Value {
-    let deadline = tilo_test_env::hang_deadline();
-    loop {
-        if let Some(target) = named(device, name).into_iter().find(drawn) {
-            return target;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{} never drew {name:?}\n{}",
-            device.label,
-            device.diagnostic()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
-
-/// Click where `target` is drawn, as the person at `device` does.
-#[track_caller]
-fn click(device: &Device, target: &Value) {
-    let rect = &target["rect"];
-    let at = |index: usize| rect[index].as_f64().expect("a rect of numbers");
-    let answer = device.ask(&json!({
-        "op": "click_at",
-        "x": at(0) + at(2) / 2.0,
-        "y": at(1) + at(3) / 2.0,
-    }));
-    assert!(
-        answer.get("err").is_none(),
-        "{} clicks {}: {answer}",
-        device.label,
-        target["name"]
-    );
-}
+use crate::common::helpers::device_click_target as click;
 
 /// Whether the `status` of a task anywhere in `value` says done, as a read of the app's records
 /// writes it: the case's name, as the runtime projects a record's enum.

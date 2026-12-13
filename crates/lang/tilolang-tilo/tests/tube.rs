@@ -939,38 +939,7 @@ fn asked(sink: &MemorySink) -> Vec<(String, serde_json::Value)> {
     sink.delivered()
 }
 
-/// A window of the client, for the one path only the instance owns: a resource opened from
-/// search.
-struct TubeWindow;
-
-impl Platform for TubeWindow {
-    fn load(&self, host: &Host) -> u64 {
-        load_platform(host);
-        host.load_builtin(PLAYBACK_SOURCE, PLAYBACK_IDS).unwrap();
-        host.load_builtin(SOURCE, IDS).unwrap();
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-22T12:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
-}
-
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// A playlist a search found is known by its name and cover alone. Opening it asks the service
 /// what it holds, so its page fills with its videos instead of the empty state until someone
@@ -990,7 +959,15 @@ fn a_playlist_opened_from_a_search_asks_for_its_videos() {
             root: RootView::default(),
             sink: Some(Box::new(sink.clone())),
         },
-        Rc::new(TubeWindow),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                load_platform(host);
+                host.load_builtin(PLAYBACK_SOURCE, PLAYBACK_IDS).unwrap();
+                host.load_builtin(SOURCE, IDS).unwrap();
+                0
+            })
+            .with_now("2026-11-22T12:00:00Z"),
+        ),
         Rc::new(Alone),
         Box::new(app_end),
     );

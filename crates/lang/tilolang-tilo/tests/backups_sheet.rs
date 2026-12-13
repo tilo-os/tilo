@@ -1,13 +1,6 @@
 //! Backups' setup sheet, as the walk reads it: the apps the device lists are offered to choose
 //! from, and Next stands on the step that asks where the backup is kept.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use tilolang_runtime::{Actor, ViewInstance};

@@ -183,17 +183,7 @@ fn press_in_the_note(device: &Device) {
     );
 }
 
-/// Press the key `key` on `device`, as the person at its keyboard does.
-#[track_caller]
-fn press_key(device: &Device, key: &str) {
-    let answer = device.ask(&json!({"op": "key", "key": key}));
-    assert!(
-        answer.get("err").is_none(),
-        "{} presses {key}: {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::press_key;
 
 /// Take back the last change `device`'s open app made, through the undo its window bar and its
 /// shortcut reach.
@@ -280,17 +270,7 @@ fn wait_for_typing_by(device: &Device, member: &str) -> Vec<Step> {
     }
 }
 
-/// A picture of `device`'s screen, kept at `path`.
-#[track_caller]
-fn snapshot(device: &Device, path: &Path) {
-    let answer = device.ask(&json!({"op": "snapshot", "path": path.display().to_string()}));
-    assert!(
-        answer.get("err").is_none(),
-        "{} takes a picture: {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::device_snapshot as snapshot;
 
 /// The pixels of the picture at `path`.
 #[track_caller]

@@ -16,8 +16,7 @@ use tilo_action_services::server_account::{NextStepKind, Reason, Refusal};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, ActionCallError, ActionProvider, Caller,
     CataloguePage, CatalogueQuery, Confirmation, InvocationReceipt, InvocationState,
-    InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionMessage, RemoteActionTarget,
-    workspace_provider,
+    InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionMessage, workspace_provider,
 };
 use tilo_actions::{ActionAddress, InvocationId};
 use tilo_peer_state::actions::testing::duplex;
@@ -37,7 +36,8 @@ use automerge::{AutoCommit, ROOT};
 use collab_types::CommitNamed as _;
 
 use crate::keep::common::{
-    Linked, TestDevice, TestServer, TestUser, spawn_server, spawn_server_serving_apps,
+    Linked, TestDevice, TestServer, TestUser, invoke_action, invoke_json, invoke_with_id,
+    spawn_server, spawn_server_serving_apps,
 };
 use tilo_app_host::agents::windows::{PageWindow, Release, Releasing, TurnFill};
 use tilo_runtime::device::keep::hosted_browser::{APP, FILL_PAGE_SECRET, LET_LEAVE};
@@ -139,22 +139,7 @@ impl InProcessEnvironments {
         let serde_json::Value::Object(argument) = serde_json::to_value(&input).unwrap() else {
             panic!("the input is an object");
         };
-        let request = InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: PROVIDER.to_owned(),
-                address: ActionAddress::new(RESOURCE, CERTIFY),
-            },
-            argument: InvokeArgument::Json(argument),
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
+        let request = invoke_json(PROVIDER, RESOURCE, CERTIFY, argument);
         // The certify call is taken at once; the person's root answers it in its own time.
         drop(ActionProvider::invoke(
             &*self
@@ -244,19 +229,7 @@ fn the_page() -> PageWindow {
 fn page(asker: &TestDevice, invocation: InvocationId, action: &str) -> InvokeRequest {
     as_asked(
         asker,
-        InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation,
-            target: the_page().target(action),
-            argument: InvokeArgument::None,
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        },
+        invoke_with_id(invocation, the_page().target(action), InvokeArgument::None),
     )
 }
 
@@ -267,22 +240,9 @@ fn page_with(
     action: &str,
     confirmation: Option<Confirmation>,
 ) -> InvokeRequest {
-    as_asked(
-        asker,
-        InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation,
-            target: the_page().target(action),
-            argument: InvokeArgument::None,
-            context: None,
-            confirmation,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        },
-    )
+    let mut request = invoke_with_id(invocation, the_page().target(action), InvokeArgument::None);
+    request.confirmation = confirmation;
+    as_asked(asker, request)
 }
 
 /// The submit the agent asks for, as a person's approving device is shown it:
@@ -403,28 +363,15 @@ async fn answer(
         tilo_actions::remote::asked::Offer::Decline => "decline",
         tilo_actions::remote::asked::Offer::ApproveAndGrant => "approve_and_grant",
     };
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
-            address: ActionAddress::new(
-                &question.record.record,
-                tilo_actions::remote::asked::RESOLVE,
-            ),
-        },
-        argument: InvokeArgument::Json(serde_json::Map::from_iter([(
+    let request = invoke_json(
+        tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+        &question.record.record,
+        tilo_actions::remote::asked::RESOLVE,
+        serde_json::Map::from_iter([(
             "resolution".to_owned(),
             serde_json::Value::String(resolution.to_owned()),
-        )])),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        )]),
+    );
     let receipt = ActionProvider::invoke(remote, caller, request)
         .await
         .expect("the host answers")
@@ -1150,25 +1097,12 @@ async fn an_open_of_browser_is_refused_in_words_where_the_host_runs_no_browser()
     let linked = member_link(&server.server, &agent).await;
     let remote = asking(&linked, WS_NAME).await;
     let caller = linked.caller(user.user_pk);
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: workspace_provider(WS_NAME),
-            address: ActionAddress::new(
-                format!("{APPLICATION_RESOURCE_PREFIX}{APP}"),
-                APPLICATION_OPEN_ACTION,
-            ),
-        },
-        argument: InvokeArgument::None,
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let request = invoke_action(
+        workspace_provider(WS_NAME),
+        format!("{APPLICATION_RESOURCE_PREFIX}{APP}"),
+        APPLICATION_OPEN_ACTION,
+        InvokeArgument::None,
+    );
     let refused = ActionProvider::invoke(&remote, &caller, request)
         .await
         .expect("the host answers")
@@ -2602,22 +2536,7 @@ async fn an_environment_answers_a_page_action_and_never_calls_one() {
         &caller,
         as_asked(
             &environment_device,
-            InvokeRequest {
-                asks: false,
-                on_behalf_of: None,
-                invocation: InvocationId::new(),
-                target: RemoteActionTarget {
-                    provider: NOTES.into(),
-                    address: ActionAddress::new("notes", "delete"),
-                },
-                argument: InvokeArgument::None,
-                context: None,
-                confirmation: None,
-                revision: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            },
+            invoke_action(NOTES, "notes", "delete", InvokeArgument::None),
         ),
     )
     .await
@@ -3038,19 +2957,11 @@ fn asks_about_itself(
 ) -> InvokeRequest {
     as_asked(
         asker,
-        InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
+        invoke_with_id(
             invocation,
-            target: tilo_action_services::environment_device::target(action),
+            tilo_action_services::environment_device::target(action),
             argument,
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        },
+        ),
     )
 }
 
@@ -3424,22 +3335,12 @@ async fn entering(
         ("workspace".to_owned(), WS_NAME.into()),
         ("expires_in_seconds".to_owned(), 600.into()),
     ]);
-    let mut request = InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: HOST_ACTIONS_PROVIDER.to_owned(),
-            address: ActionAddress::new(HOST_WORKSPACES_RESOURCE.to_owned(), ENTER_WORKSPACE),
-        },
-        argument: InvokeArgument::Json(arguments),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let mut request = invoke_json(
+        HOST_ACTIONS_PROVIDER,
+        HOST_WORKSPACES_RESOURCE,
+        ENTER_WORKSPACE,
+        arguments,
+    );
     request.signed = Some(Box::new(
         tilo_server_protocol::invocation::sign_invocation_now(
             "",

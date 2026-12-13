@@ -9,6 +9,37 @@ use tilo_ui_base::collection_transition::ListModelChange;
 use tilo_ui_controls::testing::Dispatch;
 use tilo_ui_controls::widget::context_menu::MenuItem;
 
+fn probe_list(
+    keys: Vec<u64>,
+    row_height: f32,
+    viewport_height: f32,
+) -> VirtualList<VecListModel<u64, u64>> {
+    let model = VecListModel::new(keys, |key| *key).unwrap();
+    VirtualList::new(model, row_height, move |_, _, key| {
+        Box::new(ProbeRow::new(
+            key.to_string(),
+            row_height,
+            false,
+            Rc::new(Cell::new(0)),
+        ))
+    })
+    .with_viewport_height(viewport_height)
+}
+
+fn semantic_action<M: ListModel + 'static>(
+    list: &mut VirtualList<M>,
+    target: &str,
+    action: tilo_ui_base::a11y::Action,
+) -> bool {
+    Widget::perform_semantic_action(
+        list,
+        target,
+        &action,
+        &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
+        &automerge::ROOT,
+    )
+}
+
 tilo_test_env::scenario! {
     fn a_lists_model_and_delegates_keep_stable_keys;
 
@@ -17,18 +48,9 @@ tilo_test_env::scenario! {
         {
             let activated = Rc::new(RefCell::new(Vec::new()));
             let captured = Rc::clone(&activated);
-            let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 24.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    24.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(100.0)
-            .with_semantic_key(u64::to_string)
-            .on_activate(move |key| captured.borrow_mut().push(key));
+            let mut list = probe_list(vec![10, 20], 24.0, 100.0)
+                .with_semantic_key(u64::to_string)
+                .on_activate(move |key| captured.borrow_mut().push(key));
             let _ = lay_out(&mut list, 300.0);
 
             let semantics = Widget::accessibility(&list).expect("list semantics");
@@ -36,21 +58,9 @@ tilo_test_env::scenario! {
                 semantics.children[1].action_target.as_deref(),
                 Some("key:20")
             );
-            assert!(Widget::perform_semantic_action(
-                &mut list,
-                "key:20",
-                &tilo_ui_base::a11y::Action::Focus,
-                &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-                &automerge::ROOT,
-            ));
+            assert!(semantic_action(&mut list, "key:20", tilo_ui_base::a11y::Action::Focus));
             assert_eq!(list.focused_key(), Some(&20));
-            assert!(Widget::perform_semantic_action(
-                &mut list,
-                "key:20",
-                &tilo_ui_base::a11y::Action::Activate,
-                &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-                &automerge::ROOT,
-            ));
+            assert!(semantic_action(&mut list, "key:20", tilo_ui_base::a11y::Action::Activate));
             assert!(list.selection().is_selected(&20));
             assert_eq!(&*activated.borrow(), &[20]);
         }
@@ -59,27 +69,12 @@ tilo_test_env::scenario! {
             let opened = Rc::new(RefCell::new(Vec::new()));
             let chosen = Rc::new(RefCell::new(Vec::new()));
             let (opens, chooses) = (Rc::clone(&opened), Rc::clone(&chosen));
-            let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 24.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    24.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(100.0)
-            .with_semantic_key(u64::to_string)
-            .on_select(move |key, _| chooses.borrow_mut().push(key))
-            .on_activate(move |key| opens.borrow_mut().push(key));
+            let mut list = probe_list(vec![10, 20], 24.0, 100.0)
+                .with_semantic_key(u64::to_string)
+                .on_select(move |key, _| chooses.borrow_mut().push(key))
+                .on_activate(move |key| opens.borrow_mut().push(key));
             let _ = lay_out(&mut list, 300.0);
-            assert!(Widget::perform_semantic_action(
-                &mut list,
-                "key:20",
-                &tilo_ui_base::a11y::Action::Activate,
-                &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-                &automerge::ROOT,
-            ));
+            assert!(semantic_action(&mut list, "key:20", tilo_ui_base::a11y::Action::Activate));
             assert!(list.selection().is_selected(&20));
             assert_eq!(&*opened.borrow(), &[20], "the row opens once");
             assert!(
@@ -89,16 +84,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            let model = VecListModel::new(vec![1_u64, 2, 3], |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 24.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    24.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(48.0);
+            let mut list = probe_list(vec![1, 2, 3], 24.0, 48.0);
             list.set_scroll_offset(10.0);
             let _ = lay_out(&mut list, 300.0);
 
@@ -125,16 +111,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            let model = VecListModel::new(vec![1_u64, 2, 3], |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 24.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    24.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(100.0);
+            let mut list = probe_list(vec![1, 2, 3], 24.0, 100.0);
             assert!(list.set_row_height(0, 300.0));
             list.focused_key = Some(ListKey::new(1u32));
 
@@ -147,16 +124,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            let model = VecListModel::new(vec![1_u64, 2, 3], |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 24.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    24.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(100.0);
+            let mut list = probe_list(vec![1, 2, 3], 24.0, 100.0);
             list.focused_key = Some(ListKey::new(1u32));
 
             assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false, None, None));
@@ -169,52 +137,35 @@ tilo_test_env::scenario! {
 
     phase a_rows_own_activate_answers_assistive_technology_before_its_list_selects;
     {
-        // A list that opens nothing itself: each row's view says what activating it opens (a
-        // library row opening its document). Assistive technology activating the row runs that,
-        // rather than only selecting the row.
+        // A list that opens nothing itself, one that chooses, and one that answers its own
+        // activation: in all three, the row's own activate answers first.
         let opened = Rc::new(Cell::new(0));
-        let count = Rc::clone(&opened);
-        let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
-        let opened_row = Rc::clone(&count);
-        let mut list = VirtualList::new(model, 24.0, move |_, _, key| {
-            let opened = Rc::clone(&opened_row);
-            Box::new(
-                crate::widget::ListRow::new(key.to_string(), "Row twenty")
-                    .on_open(move || opened.set(opened.get() + 1)),
-            )
-        })
-        .with_viewport_height(100.0)
-        .with_semantic_key(u64::to_string);
+        let make_list = || {
+            let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
+            let opened_row = Rc::clone(&opened);
+            VirtualList::new(model, 24.0, move |_, _, key| {
+                let opened = Rc::clone(&opened_row);
+                Box::new(
+                    crate::widget::ListRow::new(key.to_string(), "Row twenty")
+                        .on_open(move || opened.set(opened.get() + 1)),
+                )
+            })
+            .with_viewport_height(100.0)
+            .with_semantic_key(u64::to_string)
+        };
+
+        let mut list = make_list();
         let _ = lay_out(&mut list, 300.0);
-        assert!(Widget::perform_semantic_action(
-            &mut list,
-            "key:20",
-            &tilo_ui_base::a11y::Action::Activate,
-            &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-            &automerge::ROOT,
-        ));
+        assert!(semantic_action(&mut list, "key:20", tilo_ui_base::a11y::Action::Activate));
         assert_eq!(
             opened.get(),
             1,
             "the row's own activate ran, not only its selection"
         );
 
-        // The same rows in a list that chooses: each row is published as the list's own press for
-        // it, and activating it by that name still runs what the row opens.
         let chosen = Rc::new(RefCell::new(Vec::new()));
         let chooses = Rc::clone(&chosen);
-        let opened_row = Rc::clone(&count);
-        let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
-        let mut list = VirtualList::new(model, 24.0, move |_, _, key| {
-            let opened = Rc::clone(&opened_row);
-            Box::new(
-                crate::widget::ListRow::new(key.to_string(), "Row twenty")
-                    .on_open(move || opened.set(opened.get() + 1)),
-            )
-        })
-        .with_viewport_height(100.0)
-        .with_semantic_key(u64::to_string)
-        .on_select(move |key, _| chooses.borrow_mut().push(key));
+        let mut list = make_list().on_select(move |key, _| chooses.borrow_mut().push(key));
         let _ = lay_out(&mut list, 300.0);
         fn targets(node: &tilo_ui_base::a11y::AccessNode, out: &mut Vec<String>) {
             out.extend(node.action_target.clone());
@@ -228,44 +179,18 @@ tilo_test_env::scenario! {
             named.iter().any(|target| target == "key:20"),
             "the row is the list's press for it: {named:?}"
         );
-        assert!(Widget::perform_semantic_action(
-            &mut list,
-            "key:20",
-            &tilo_ui_base::a11y::Action::Activate,
-            &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-            &automerge::ROOT,
-        ));
+        assert!(semantic_action(&mut list, "key:20", tilo_ui_base::a11y::Action::Activate));
         assert_eq!(
             opened.get(),
             2,
             "a choosing list's row still opens what it stands for"
         );
 
-        // The same rows in a list that answers an activation of its own — the shape a view's
-        // list always has: the row's own activate still answers first, rather than being left
-        // to the list's press, which may only select.
         let answered = Rc::new(Cell::new(0));
         let by_the_list = Rc::clone(&answered);
-        let opened_row = Rc::clone(&count);
-        let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
-        let mut list = VirtualList::new(model, 24.0, move |_, _, key| {
-            let opened = Rc::clone(&opened_row);
-            Box::new(
-                crate::widget::ListRow::new(key.to_string(), "Row twenty")
-                    .on_open(move || opened.set(opened.get() + 1)),
-            )
-        })
-        .with_viewport_height(100.0)
-        .with_semantic_key(u64::to_string)
-        .on_activate(move |_| by_the_list.set(by_the_list.get() + 1));
+        let mut list = make_list().on_activate(move |_| by_the_list.set(by_the_list.get() + 1));
         let _ = lay_out(&mut list, 300.0);
-        assert!(Widget::perform_semantic_action(
-            &mut list,
-            "key:20",
-            &tilo_ui_base::a11y::Action::Activate,
-            &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-            &automerge::ROOT,
-        ));
+        assert!(semantic_action(&mut list, "key:20", tilo_ui_base::a11y::Action::Activate));
         assert_eq!(
             opened.get(),
             3,
@@ -323,16 +248,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            let model = VecListModel::new((0_u64..100).collect(), |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 20.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    20.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(100.0);
+            let mut list = probe_list((0..100).collect(), 20.0, 100.0);
             let (taffy, node) = lay_out(&mut list, 200.0);
 
             dispatch(&mut list, &cursor(50.0), &taffy, node);
@@ -351,16 +267,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            let model = VecListModel::new((0_u64..100).collect(), |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 20.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    20.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(100.0);
+            let mut list = probe_list((0..100).collect(), 20.0, 100.0);
             let (taffy, node) = lay_out(&mut list, 200.0);
             list.reduce_motion = true;
 
@@ -392,19 +299,10 @@ tilo_test_env::scenario! {
     {
         let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
         let api = Rc::clone(&opened);
-        let model = VecListModel::new((0_u64..3).collect(), |key| *key).unwrap();
-        let mut list = VirtualList::new(model, 20.0, |_, _, key| {
-            Box::new(ProbeRow::new(
-                key.to_string(),
-                20.0,
-                false,
-                Rc::new(Cell::new(0)),
-            ))
-        })
-        .with_viewport_height(60.0)
-        .with_semantic_key(ToString::to_string)
-        .open_on_press()
-        .on_activate(move |key| api.borrow_mut().push(key));
+        let mut list = probe_list((0..3).collect(), 20.0, 60.0)
+            .with_semantic_key(ToString::to_string)
+            .open_on_press()
+            .on_activate(move |key| api.borrow_mut().push(key));
         let (taffy, node) = lay_out(&mut list, 200.0);
 
         dispatch(&mut list, &cursor(10.0), &taffy, node);
@@ -421,22 +319,7 @@ tilo_test_env::scenario! {
     phase list_reorder_previews_and_commits_valid_drops_only;
     {
         {
-            let mut list = VirtualList::from_items(
-                vec![0_u64, 1, 2],
-                20.0,
-                |key| *key,
-                |key, _, _| {
-                    Box::new(ProbeRow::new(
-                        key.to_string(),
-                        20.0,
-                        false,
-                        Rc::new(Cell::new(0)),
-                    ))
-                },
-            )
-            .unwrap()
-            .with_viewport_height(60.0)
-            .reorderable();
+            let mut list = probe_list(vec![0, 1, 2], 20.0, 60.0).reorderable();
             let (taffy, node) = lay_out(&mut list, 200.0);
 
             dispatch(&mut list, &cursor(10.0), &taffy, node);
@@ -455,17 +338,8 @@ tilo_test_env::scenario! {
         }
 
         {
-            let model = VecListModel::new(vec![0_u64, 1], |key| *key).unwrap();
-            let mut list = VirtualList::new(model, 20.0, |_, _, key| {
-                Box::new(ProbeRow::new(
-                    key.to_string(),
-                    20.0,
-                    false,
-                    Rc::new(Cell::new(0)),
-                ))
-            })
-            .with_viewport_height(40.0)
-            .with_reorder(|_, _, _| false, |_, _| true);
+            let mut list = probe_list(vec![0, 1], 20.0, 40.0)
+                .with_reorder(|_, _, _| false, |_, _| true);
             let (taffy, node) = lay_out(&mut list, 200.0);
 
             dispatch(&mut list, &cursor(10.0), &taffy, node);
@@ -1486,22 +1360,7 @@ fn a_list_read_to_its_end_tells_once_until_the_person_reads_away_and_back() {
 // moves it in the list — the rail of a slide deck reorders under a held finger.
 #[test]
 fn a_finger_held_on_a_row_lifts_it_and_moves_it_in_the_list() {
-    let mut list = VirtualList::from_items(
-        vec![0_u64, 1, 2],
-        20.0,
-        |key| *key,
-        |key, _, _| {
-            Box::new(ProbeRow::new(
-                key.to_string(),
-                20.0,
-                false,
-                Rc::new(Cell::new(0)),
-            ))
-        },
-    )
-    .unwrap()
-    .with_viewport_height(60.0)
-    .reorderable();
+    let mut list = probe_list(vec![0, 1, 2], 20.0, 60.0).reorderable();
     let (taffy, node) = lay_out(&mut list, 200.0);
     let at = list.row_rect(&0).expect("the first row is placed").center();
     assert_eq!(
@@ -1540,16 +1399,7 @@ fn a_finger_held_on_a_row_lifts_it_and_moves_it_in_the_list() {
 #[test]
 fn rows_the_person_moves_glide_and_a_sync_lands_at_once() {
     use tilo_ui_base::tokens::MotionSource;
-    let model = VecListModel::new(vec![1_u64, 2, 3], |key| *key).unwrap();
-    let mut list = VirtualList::new(model, 20.0, |_, _, key| {
-        Box::new(ProbeRow::new(
-            key.to_string(),
-            20.0,
-            false,
-            Rc::new(Cell::new(0)),
-        ))
-    })
-    .with_viewport_height(100.0);
+    let mut list = probe_list(vec![1, 2, 3], 20.0, 100.0);
     let _ = lay_out(&mut list, 300.0);
     let motion = Theme::dark().motion();
 
@@ -1761,12 +1611,10 @@ fn a_row_below_the_fold_is_named_and_pressed() {
     assert_eq!(far.action_target.as_deref(), Some("key:90"));
     assert!(far.bounds.is_some(), "the row stands below the list's edge");
 
-    assert!(Widget::perform_semantic_action(
+    assert!(semantic_action(
         &mut list,
         "key:90",
-        &tilo_ui_base::a11y::Action::Activate,
-        &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
-        &automerge::ROOT,
+        tilo_ui_base::a11y::Action::Activate
     ));
     assert_eq!(&*activated.borrow(), &[90], "the row pressed by name runs");
     let _ = lay_out(&mut list, 300.0);

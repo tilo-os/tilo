@@ -35,8 +35,6 @@ pub use {
 };
 mod stack;
 pub use stack::Stack;
-mod document_view;
-pub use document_view::ModelView;
 mod divider;
 pub use {divider::Divider, divider::DividerAxis, divider::RuleEdge, divider::paint_rule};
 pub mod flap;
@@ -222,8 +220,6 @@ pub use {
     toolbar::Toolbar, toolbar::ToolbarButtonProps, toolbar::ToolbarItemProps, toolbar::ToolbarPart,
     toolbar::ToolbarProps, toolbar::ToolbarSeparatorProps, toolbar::ToolbarSpacerProps,
 };
-pub mod undo_button;
-pub use undo_button::UndoButton;
 pub mod avatar;
 pub use {avatar::Avatar, avatar::AvatarProps};
 pub mod readout;
@@ -307,10 +303,7 @@ pub use {arrival_failure::WindowFailure, arrival_failure::arrival_failure};
 pub mod arriving_rows;
 pub mod arriving_view;
 pub use {arriving_rows::ArrivingRows, arriving_rows::RowFade};
-pub use {
-    arriving_view::ArrivingView, arriving_view::ArrivingViewOf, arriving_view::AwaitsContent,
-    arriving_view::ReservedShape, arriving_view::Showing,
-};
+pub use {arriving_view::AwaitsContent, arriving_view::ReservedShape, arriving_view::Showing};
 pub mod stepper;
 pub use {stepper::Stepper, stepper::StepperFace, stepper::StepperProps};
 pub mod property_list;

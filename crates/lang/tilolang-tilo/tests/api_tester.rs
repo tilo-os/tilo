@@ -278,44 +278,6 @@ mod cases {
             }
         }
 
-        fn call(&self, action: &str, args: Vec<Value>) -> InvokeOutcome {
-            let id = self.app.action(action);
-            self.rt
-                .invoke_action(&me(), (id.as_str(), args))
-                .unwrap_or_else(|error| panic!("{action}: {error:?}"))
-        }
-
-        fn done(&self, action: &str, args: Vec<Value>) -> Value {
-            match self.call(action, args) {
-                InvokeOutcome::Done(value) => value,
-                other => panic!("{action}: {other:?}"),
-            }
-        }
-
-        /// The one resource a field holds, or none when it holds none.
-        fn of(&self, r: &ResourceRef, field: &str) -> Option<ResourceRef> {
-            match self.rt.read(r, field).unwrap() {
-                Value::Ref(r) => Some(std::rc::Rc::unwrap_or_clone(r.target)),
-                Value::Opt(Some(tag)) => match *tag {
-                    Value::Ref(r) => Some(std::rc::Rc::unwrap_or_clone(r.target)),
-                    _ => None,
-                },
-                Value::Opt(None) => None,
-                other => panic!("{field} reads {other:?}"),
-            }
-        }
-
-        /// One field of a record a field of `r` holds, as it reads.
-        fn nested(&self, r: &ResourceRef, field: &str, name: &str) -> serde_json::Value {
-            let held = self.rt.read(r, field).unwrap();
-            let whole = self.rt.project(&held);
-            whole
-                .get("fields")
-                .and_then(|fields| fields.get(name))
-                .cloned()
-                .unwrap_or(serde_json::Value::Null)
-        }
-
         /// The request the builder holds.
         fn draft(&self) -> ResourceRef {
             self.of(&self.root, "builder").expect("a builder")
@@ -382,20 +344,13 @@ mod cases {
         }
     }
 
-    /// Every node of a component, by its kind.
-    fn of_kind<'a>(tree: &'a UiNode, kind: &str) -> Vec<&'a UiNode> {
-        fn walk<'a>(node: &'a UiNode, kind: &str, found: &mut Vec<&'a UiNode>) {
-            if node.kind == kind {
-                found.push(node);
-            }
-            for child in &node.children {
-                walk(child, kind, found);
-            }
+    impl crate::common::AppBench for Tester {
+        fn app(&self) -> &App {
+            &self.app
         }
-        let mut found = Vec::new();
-        walk(tree, kind, &mut found);
-        found
     }
+
+    use crate::common::of_kind;
 
     fn prop(node: &UiNode, name: &str) -> String {
         node.props

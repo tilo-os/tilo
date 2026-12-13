@@ -60,7 +60,7 @@ fn pressed_named(event: &WindowEvent) -> Option<NamedKey> {
 impl crate::app::App {
     /// Whether History holds the keyboard.
     pub(crate) fn history_captures_input(&self) -> bool {
-        !self.app_live_input()
+        false
     }
 
     /// Move focus to the nearest control in `direction`, or to the first one when nothing holds focus.

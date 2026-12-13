@@ -82,11 +82,8 @@ mod support;
 // The toolkit's own tests that drive it through the app runner above it.
 #[path = "a11y_child_route.rs"]
 mod a11y_child_route;
-#[path = "action_contract.rs"]
-mod action_contract;
 #[path = "widgets/activity_timeline_edges.rs"]
 mod activity_timeline_edges;
-mod application_contract;
 // Widget unit tests that drive the app runner: they reach the toolkit through
 // its public API and its `test-support` feature.
 #[path = "widgets/activation_reach_tests.rs"]
@@ -124,8 +121,6 @@ mod collaboration_app;
 mod component_data;
 #[path = "component_media.rs"]
 mod component_media;
-#[path = "component_text_input.rs"]
-mod component_text_input;
 #[path = "composition_page.rs"]
 mod composition_page;
 #[path = "widgets/context_menu_area_tests.rs"]
@@ -151,8 +146,6 @@ mod diagnostics_outlive_a_closed_log_pipe;
 mod disclosure_band_tests;
 #[path = "widgets/docked_tests.rs"]
 mod docked_tests;
-#[path = "document_content_route.rs"]
-mod document_content_route;
 #[path = "widgets/drag_run_tests.rs"]
 mod drag_run_tests;
 #[path = "widgets/drop_zone_tests.rs"]
@@ -175,19 +168,10 @@ mod fullscreen_way_out;
 mod ghost_cursor_render_test;
 #[path = "widgets/graph_canvas_tests.rs"]
 mod graph_canvas_tests;
-#[path = "history_mode_host.rs"]
-mod history_mode_host;
-#[path = "history_mode_integration.rs"]
-mod history_mode_integration;
-#[path = "history_mode_isolation.rs"]
-mod history_mode_isolation;
-#[path = "history_mode_readiness.rs"]
-mod history_mode_readiness;
 #[path = "widgets/image_bounds.rs"]
 mod image_bounds;
 #[path = "immersive_widget_geometry.rs"]
 mod immersive_widget_geometry;
-mod instance_undo;
 #[path = "widgets/list_row_actions_tests.rs"]
 mod list_row_actions_tests;
 #[path = "local_identity_is_a_person.rs"]
@@ -214,8 +198,6 @@ mod process_entry_points;
 mod profiling_tests;
 #[path = "remote_cursor_presence.rs"]
 mod remote_cursor_presence;
-#[path = "resource_reservation.rs"]
-mod resource_reservation;
 #[path = "screenshot_test.rs"]
 mod screenshot_test;
 #[path = "scroll_body_press.rs"]
@@ -230,8 +212,6 @@ mod tab_strip_test;
 mod text_scaled_once;
 #[path = "widgets/text_tests.rs"]
 mod text_tests;
-#[path = "widgets/tile_host_tests.rs"]
-mod tile_host_tests;
 #[path = "widgets/toolbar_framed_tests.rs"]
 mod toolbar_framed_tests;
 #[path = "touch_gestures_test.rs"]

@@ -126,8 +126,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .with_keyboard_probe();
     let state = ui::State::new();
-    let mut app = ui::App::from_scoped_parts(wake_scope, state, Box::new(widget))
-        .without_native_document_chrome();
+    let mut app = ui::App::from_scoped_parts(wake_scope, state, Box::new(widget));
     // With none chosen, what the kiosk was started with stays.
     if let Some(comforts) = &comforts {
         app.set_text_scale(comforts.text_scale);

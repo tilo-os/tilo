@@ -56,6 +56,22 @@ use person_mail::{kept_mail, mail_accounts};
 #[cfg(feature = "agents")]
 pub(crate) mod turn_calendars;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscoveredMailServers {
+    pub address: String,
+    pub incoming_host: String,
+    pub incoming_port: u16,
+    pub outgoing_host: String,
+    pub outgoing_port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub found: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_sign_in: Option<String>,
+}
+
 impl crate::PersonServices {
     /// Where this host keeps what may interrupt `person`. Theirs in every
     /// workspace, and nothing a workspace keeps.
@@ -67,7 +83,7 @@ impl crate::PersonServices {
     pub async fn discover_mail_servers(
         &self,
         address: &str,
-    ) -> Result<tilo_actions::remote::mail::DiscoveredMailServers, String> {
+    ) -> Result<DiscoveredMailServers, String> {
         let of = address.trim().to_owned();
         if of.is_empty() || !of.contains('@') {
             return Err("That is not a mail address".to_owned());
@@ -83,7 +99,7 @@ impl crate::PersonServices {
                 tilo_account_probe::mail_servers::Found::Service => "domain DNS SRV",
                 tilo_account_probe::mail_servers::Found::Names => "verified TLS mail host",
             };
-            Ok(tilo_actions::remote::mail::DiscoveredMailServers {
+            Ok(DiscoveredMailServers {
                 address: of,
                 incoming_host: f.incoming.name,
                 incoming_port: f.incoming.port,

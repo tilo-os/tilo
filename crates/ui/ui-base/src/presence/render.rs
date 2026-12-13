@@ -1987,6 +1987,30 @@ mod tests {
     use crate::offscreen::OffscreenRenderer;
     use crate::permissions::MemberId;
 
+    fn render_remote_scene(ctx: &PresenceCtx, viewport: Rect, bg: Color) -> Vec<u8> {
+        let theme = Theme::default();
+        let mut tr = TextRenderer::new();
+        let mut scene = Scene::new();
+        draw_remote_presence(
+            viewport,
+            &mut crate::draw::DrawCtx::new(
+                &mut scene,
+                Affine::IDENTITY,
+                &mut tr,
+                &theme,
+                ctx.draw_env(),
+            ),
+        );
+        OffscreenRenderer::new(viewport.width() as u32, viewport.height() as u32).render(&scene, bg)
+    }
+
+    fn remote_diff_vs_bare(ctx: &PresenceCtx, viewport: Rect, bg: Color) -> usize {
+        let painted = render_remote_scene(ctx, viewport, bg);
+        let bare = OffscreenRenderer::new(viewport.width() as u32, viewport.height() as u32)
+            .render(&Scene::new(), bg);
+        OffscreenRenderer::pixels_differing_beyond_aa(&painted, &bare)
+    }
+
     #[test]
     fn action_labels_preserve_the_notice_above_the_actual_control() {
         let presence = PresenceCtx::empty();
@@ -2478,23 +2502,8 @@ mod tests {
             // "bob" (orange) at x=180 — well past a 100-wide viewport's right
             // edge — at mid height.
             ctx.upsert_remote_cursor(MemberId::person("bob"), [180.0, 50.0], None);
-            let theme = Theme::default();
-            let mut tr = TextRenderer::new();
-            let mut scene = Scene::new();
             let viewport = Rect::new(0.0, 0.0, 100.0, 100.0);
-            draw_remote_presence(
-                viewport,
-                &mut crate::draw::DrawCtx::new(
-                    &mut scene,
-                    Affine::IDENTITY,
-                    &mut tr,
-                    &theme,
-                    ctx.draw_env(),
-                ),
-            );
-
-            let mut r = OffscreenRenderer::new(100, 100);
-            let rgba = r.render(&scene, Color::BLACK);
+            let rgba = render_remote_scene(&ctx, viewport, Color::BLACK);
             // Right edge, mid-height: expect orange mist.
             let (rr, rg, rb, ra) = OffscreenRenderer::sample(&rgba, 100, 97, 50);
             assert!(ra > 0, "right edge should carry the mist");
@@ -2513,15 +2522,10 @@ mod tests {
         // The edge band, too, is only for a pointer measured in this window's
         // own coordinates — a desktop pointer is the compositor's to place.
         {
-            let theme = Theme::default();
-            let mut tr = crate::text_render::TextRenderer::new();
             let viewport = Rect::new(0.0, 0.0, 320.0, 240.0);
-
             let mut ctx = PresenceCtx::empty();
             ctx.set_own_identity([MemberId::person("me")]);
             ctx.set_display_name(MemberId::person("peer@7"), "Bob");
-            // The frame a workspace sends: a pointer keyed by the workspace, the
-            // same key the compositor overlay and broker use.
             let _ = ctx.apply_remote_presence(
                 MemberId::person("peer@7"),
                 crate::presence::PresenceKey::Workspace {
@@ -2538,30 +2542,11 @@ mod tests {
                 !ctx.remote_cursors[0].painted_by_window(),
                 "fixture error: a workspace-keyed pointer is the compositor's to paint",
             );
-
-            let mut scene = Scene::new();
-            draw_remote_presence(
-                viewport,
-                &mut crate::draw::DrawCtx::new(
-                    &mut scene,
-                    Affine::IDENTITY,
-                    &mut tr,
-                    &theme,
-                    ctx.draw_env(),
-                ),
-            );
-            let mut r = OffscreenRenderer::new(320, 240);
-            let painted = r.render(&scene, Color::WHITE);
-            let mut b = OffscreenRenderer::new(320, 240);
-            let bare = b.render(&Scene::new(), Color::WHITE);
             assert_eq!(
-                OffscreenRenderer::pixels_differing_beyond_aa(&painted, &bare),
+                remote_diff_vs_bare(&ctx, viewport, Color::WHITE),
                 0,
                 "a window painted something for a pointer it cannot place",
             );
-
-            // A click there goes to whatever's under it — hit-test must use the
-            // same rule or pixels and clicks disagree.
             assert_eq!(
                 ctx.hit_test_offscreen_mist(viewport, Point::new(318.0, 120.0)),
                 None,
@@ -2569,19 +2554,12 @@ mod tests {
             );
         }
         // phase: an_offscreen_peer_in_this_window_still_gets_a_band
-        // The half that must keep working, or the rule above is satisfied by
-        // never drawing anything: a pointer this window does own still gets a
-        // band once it leaves the visible part of it.
+        // A pointer this window owns still gets a band once it leaves the visible part of it.
         {
-            let theme = Theme::default();
-            let mut tr = crate::text_render::TextRenderer::new();
             let viewport = Rect::new(0.0, 0.0, 320.0, 240.0);
-
             let mut ctx = PresenceCtx::empty();
             ctx.set_own_identity([MemberId::person("me")]);
             ctx.set_display_name(MemberId::person("peer@7"), "Bob");
-            // A widget scope is a position in this window's content, so this
-            // window is the only layer that can place it.
             let _ = ctx.apply_remote_presence(
                 MemberId::person("peer@7"),
                 crate::presence::PresenceKey::Widget {
@@ -2593,24 +2571,8 @@ mod tests {
                 ctx.remote_cursors[0].painted_by_window(),
                 "fixture error: a widget-scoped pointer is this window's",
             );
-
-            let mut scene = Scene::new();
-            draw_remote_presence(
-                viewport,
-                &mut crate::draw::DrawCtx::new(
-                    &mut scene,
-                    Affine::IDENTITY,
-                    &mut tr,
-                    &theme,
-                    ctx.draw_env(),
-                ),
-            );
-            let mut r = OffscreenRenderer::new(320, 240);
-            let painted = r.render(&scene, Color::WHITE);
-            let mut b = OffscreenRenderer::new(320, 240);
-            let bare = b.render(&Scene::new(), Color::WHITE);
             assert!(
-                OffscreenRenderer::pixels_differing_beyond_aa(&painted, &bare) > 200,
+                remote_diff_vs_bare(&ctx, viewport, Color::WHITE) > 200,
                 "a peer off the right edge of this window was not pointed at",
             );
             assert_eq!(

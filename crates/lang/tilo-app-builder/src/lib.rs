@@ -37,6 +37,14 @@ pub mod targets;
 pub mod tilo;
 pub mod tilolang_package;
 
+pub(crate) fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
 const TL_STARTER_APP: &str = include_str!("../templates/tl/starter/app.tl");
 /// The tilolang package that carries its own Rust crate (`tilolang new --rust`).
 const TL_RUST_APP: &str = include_str!("../templates/tl/rust/app.tl");

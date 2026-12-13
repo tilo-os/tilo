@@ -1972,7 +1972,10 @@ impl GroupPeer {
             }
             // A Welcome for a key package this device no longer holds: stay
             // waiting; the next request is admitted anew.
-            Err(_) => Ok(PeerEvent::Desynchronised),
+            Err(error) => {
+                tracing::warn!(%error, "welcome could not be applied; device desynchronised");
+                Ok(PeerEvent::Desynchronised)
+            }
         }
     }
 

@@ -1,13 +1,6 @@
 //! The speakers page's set-up flow as actions: beginning a set, picking the outputs, and forming
 //! the set across the person's devices, as the page, a script and an agent ask for them.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use serde_json::json;
 use tilolang_runtime::Value;
 

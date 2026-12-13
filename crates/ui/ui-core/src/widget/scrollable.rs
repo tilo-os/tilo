@@ -2678,48 +2678,19 @@ pub use component::ScrollProps;
 pub mod test_support {
     #![allow(
         dead_code,
-        unused_imports,
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_methods,
         clippy::expect_used,
-        clippy::float_cmp,
-        clippy::implicit_hasher,
-        clippy::indexing_slicing,
-        clippy::must_use_candidate,
-        clippy::needless_pass_by_value,
-        clippy::panic,
-        clippy::unused_self,
         clippy::unwrap_used,
         clippy::wildcard_imports,
-        reason = "test-support helpers are compiled for every test build whether or not a test uses this one"
+        reason = "shared test-support helpers"
     )]
     use super::*;
-    use std::cell::*;
-    use std::collections::*;
-    use std::path::*;
-    use std::rc::*;
-    use std::sync::atomic::*;
-    use std::sync::*;
-    use std::time::*;
-    use taffy::{AvailableSpace, Size};
-    use tilo_ui::widget::*;
-    use tilo_ui::*;
-    use tilo_ui_base::a11y::*;
-    use tilo_ui_base::component::Event;
-    use tilo_ui_base::component::*;
-    use tilo_ui_base::icons::*;
-    use tilo_ui_base::interaction::*;
-    use tilo_ui_base::paint::*;
-    use tilo_ui_base::presence::*;
-    use tilo_ui_base::tokens::*;
-    use tilo_ui_base::widget::*;
-    use tilo_ui_base::*;
-    use tilo_ui_controls::testing::Dispatch;
-    use tilo_ui_controls::widget::*;
-    use vello::kurbo::*;
-    use vello::*;
-    use winit::event::*;
-    use winit::keyboard::*;
+    use std::collections::HashMap;
+    use taffy::{NodeId, Style, TaffyTree};
+    use tilo_ui_base::theme::Theme;
+    use tilo_ui_base::widget::{Element, TaffyTreeExt, Widget};
+    use tilo_ui_controls::widget::{Column, Text};
+    use vello::kurbo::{Point, Rect};
+    use winit::event::{ElementState, MouseButton, WindowEvent};
     pub fn vertical(content_h: f32) -> Scrollable {
         let mut s = Scrollable::new_vertical();
         s.rect = Rect::new(0.0, 0.0, 200.0, 300.0);
@@ -2732,30 +2703,7 @@ pub mod test_support {
     }
     /// Solve `root` the way the host does: measure, adjust, repeat.
     pub fn host_solve(root: &mut dyn Widget, width: f32, height: f32) {
-        use std::collections::HashMap;
-        let theme = Theme::dark();
-        let mut tree = TaffyTree::<()>::new();
-        let mut nodes: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-        let node = root.build_layout(&mut tree, &theme, &mut nodes);
-        let mut bindings = tilo_ui_base::widget::bound_nodes::BoundNodeMap::new();
-        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-        // SAFETY: exact live, exclusively owned widget tree and matching maps.
-        unsafe {
-            bindings.rebuild(root, &tree, node, &nodes);
-            tilo_ui_base::widget::compute_widget_layout(
-                &mut tree,
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(width),
-                    height: taffy::AvailableSpace::Definite(height),
-                },
-                &nodes,
-                &bindings,
-                &mut text,
-            )
-            .unwrap();
-        }
-        root.apply_layout(&tree, node, Point::ZERO);
+        crate::test_support::host_solve(root, width, height);
     }
     pub fn tall_child() -> Element {
         let mut col = Column::new().with_intrinsic_height();

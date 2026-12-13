@@ -47,15 +47,7 @@ const TURN: &str = "chat.workspace.turns:";
 /// surface it draws through.
 const WINDOW: u64 = 11;
 
-/// A window of `app` the compositor mapped, as a toolkit window announces itself.
-fn window(id: u64, app: &str) -> Window {
-    Window {
-        id,
-        app_id: Some(app.into()),
-        title: Some(app.into()),
-        ..Window::default()
-    }
-}
+use crate::common::helpers::window_entry as window;
 
 /// Every placed strip's canvas box, by the resource its place shows: `(x, y, w, h)` in canvas
 /// pixels, as the shell holds it.

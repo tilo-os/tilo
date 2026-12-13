@@ -159,7 +159,10 @@ impl ContentShelf for ProfileShelf {
         let max_len = u32::try_from(len).unwrap_or(u32::MAX);
         match self.on(scope, |scoped| scoped.read(hash, offset, max_len)) {
             Ok(ReadOutcome::Ready { bytes, .. }) => return Some(bytes),
-            Ok(ReadOutcome::Pending | ReadOutcome::Unavailable) | Err(_) => {}
+            Ok(ReadOutcome::Pending | ReadOutcome::Unavailable) => {}
+            Err(error) => {
+                tracing::warn!(%hash, %error, "content store range read failed");
+            }
         }
         if scope.app == FILES_APP {
             let bytes = self.files.read(&scope.workspace, hash)?;

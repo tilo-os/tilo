@@ -24,11 +24,10 @@ use automerge::{AutoCommit, ROOT, ReadDoc as _, transaction::Transactable as _};
 use tilo_action_policy::{Answer, Grant, Grantee, roles, roles::governance};
 use tilo_action_types::KindSet;
 use tilo_actions::remote::{
-    CatalogueQuery, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage,
-    RemoteActionTarget, WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITATIONS,
-    workspace_governance_child, workspace_governance_resource,
+    CatalogueQuery, InvokeArgument, ReceiptStatus, RemoteActionMessage, RemoteActionTarget,
+    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITATIONS, workspace_governance_child,
+    workspace_governance_resource,
 };
-use tilo_actions::{ActionAddress, InvocationId};
 use tilo_runtime::device::keep::server::{KeptServer, Server};
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::{AgentScope, DeviceCapabilities};
@@ -116,22 +115,9 @@ fn invocation(
     let serde_json::Value::Object(argument) = argument else {
         panic!("arguments are an object");
     };
-    RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: provider.into(),
-            address: ActionAddress::new(resource, action),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    })
+    RemoteActionMessage::Invoke(crate::keep::common::invoke_json(
+        provider, resource, action, argument,
+    ))
 }
 
 /// Whether `answer` is a receipt of an action that ran.
@@ -190,19 +176,10 @@ async fn action_answer(linked: &Linked, message: RemoteActionMessage) -> RemoteA
 fn invite_action(workspace: &str) -> RemoteActionMessage {
     let mut argument = serde_json::Map::new();
     argument.insert("role".into(), "viewer".into());
-    RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(workspace, "invite"),
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    })
+    RemoteActionMessage::Invoke(crate::keep::common::invoke_request(
+        RemoteActionTarget::workspace_governance(workspace, "invite"),
+        InvokeArgument::Json(argument),
+    ))
 }
 
 /// The governance resources `linked`'s catalogue lists.

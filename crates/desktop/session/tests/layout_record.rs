@@ -170,20 +170,7 @@ fn open_window_called(session: &mut Session, app: &str, title: &str) -> u64 {
     tab
 }
 
-/// An empty strip called `name` in the workspace in front.
-fn add_strip(session: &Session, name: &str) -> u64 {
-    let handle = session.handle();
-    let mut tree = handle.read(Clone::clone);
-    let made = tilo_desktop_model::commands::apply_to_active_workspace(
-        &mut tree,
-        &tilo_desktop_model::commands::DesktopCommand::CreateStrip { name: name.into() },
-        &mut || Ok(handle.mint_id()),
-    )
-    .expect("a strip is made")
-    .expect("the strip has an id");
-    handle.replace_tree(tree);
-    made.0
-}
+use crate::common::helpers::add_strip;
 
 /// The row `strip` (a column of places) stands in, in the layout.
 fn row_of(session: &Session, strip: u64) -> u64 {
@@ -444,20 +431,7 @@ fn strip_reading_of(session: &Session, place: u64) -> layout::StripReading {
     strip_at(session, strip).expect("the strip is in the record")
 }
 
-/// Where the window `tab` floats, as the shell's record keeps it; `None` when it stands in its
-/// strip.
-fn float_of(session: &Session, tab: u64) -> Option<tilo_desktop_model::FloatPlace> {
-    session.handle().read(|tree| {
-        tree.workspaces.iter().find_map(|workspace| {
-            let group = workspace
-                .strips
-                .iter()
-                .flat_map(|strip| &strip.window_groups)
-                .find(|group| group.tabs.iter().any(|shown| shown.id == tab))?;
-            workspace.layout.float_of(group.id)
-        })
-    })
-}
+use crate::common::helpers::float_of;
 
 // (6) A window let go outside its strip floats above the shell, where every member of the workspace
 // sees it: one step of the person's record, taken back by undo, and snapping it back with no target

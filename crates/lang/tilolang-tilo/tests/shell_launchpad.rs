@@ -2,23 +2,13 @@
 //! resolved against the search's current query and never against a query it answered before it.
 //! A row that stood selected for an earlier query is not what a query typed since opens.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use serde_json::json;
 use tilolang_runtime::Actor;
 use tilolang_tilo::host::Host;
 
 use crate::fixtures::invoker::Sent;
 
-/// The person at the shell.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The shell as a session runs it: its package loaded over the platform packages it uses, and
 /// what the session publishes of the device read where its views read it.

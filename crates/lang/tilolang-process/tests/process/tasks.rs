@@ -39,28 +39,21 @@ fn choices_of(node: &patch::Node) -> Vec<(String, String)> {
 /// The palette runs "New task", which asks for nothing: a task needs no title to be made, so no
 /// form stands for it and the press makes one there and then. Returns the task the press made.
 fn a_task_added_from_the_palette(host: &mut TilolangProcess, window: &mut Window) -> Value {
-    let new_task = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let new_task = super::sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "New task")
         .expect("the tasks publish the action that makes one")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address: new_task,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(new_task);
     settle(host, window);
     assert!(
         window.form.is_none(),
         "every argument it takes has a default, so nothing is asked: {:?}",
         window.form.as_ref().map(|form| form.title.clone())
     );
-    let task = tasks_of(host.instances().next().expect("the instance runs"))
+    let task = tasks_of(super::sole_hosted(&host))
         .first()
         .cloned()
         .expect("the press made a task");
@@ -69,10 +62,7 @@ fn a_task_added_from_the_palette(host: &mut TilolangProcess, window: &mut Window
     };
     // The person has not said what it does yet, and the task is still named: a name every surface
     // that names it shows, so it is not blank in a window, a menu or a screen reader.
-    let named = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let named = super::sole_hosted(&host)
         .instance()
         .host()
         .expect("the runtime")
@@ -89,21 +79,14 @@ fn a_task_added_from_the_palette(host: &mut TilolangProcess, window: &mut Window
 /// "Remind me…" asks when, the moments a person names offered to pick from, and one way into the
 /// rest: the entry they type a moment into with the calendar at its end.
 fn a_reminder_asks_when(host: &mut TilolangProcess, window: &mut Window) {
-    let remind = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let remind = super::sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "Remind me…")
         .expect("the task offers its reminder")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address: remind,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(remind);
     settle(host, window);
     assert_eq!(
         window.form.as_ref().map(|form| form.title.as_str()),
@@ -244,7 +227,7 @@ fn the_moment_picked_answers_the_reminder(
         window.form.as_ref().map(|form| form.error.clone())
     );
     assert_eq!(
-        &reminder_of(host.instances().next().expect("the instance runs"), task),
+        &reminder_of(super::sole_hosted(&host), task),
         moment,
         "the task is reminded at the moment picked"
     );
@@ -279,7 +262,7 @@ tilo_test_env::scenario! {
         let (mut host, mut window, sent, inbox, _route) = running_app("ada", &app, bundle);
         settle(&mut host, &mut window);
         add_to_inbox(&mut host, &mut window, "Book the ferry");
-        let task = tasks_of(host.instances().next().expect("the instance runs"))
+        let task = tasks_of(super::sole_hosted(&host))
             .first()
             .cloned()
             .expect("the entry made a task");
@@ -292,7 +275,7 @@ tilo_test_env::scenario! {
             Some("Today"),
             "the window stands on Today"
         );
-        let hosted = host.instances().next().expect("the instance runs");
+        let hosted = super::sole_hosted(&host);
         let published = tilolang_tilo::instance::wire::resource(&made.target).id;
         let path = published
             .strip_prefix(&format!("tl:{app}:"))
@@ -435,13 +418,7 @@ fn choose_place(host: &mut TilolangProcess, window: &mut Window, label: &str) {
         .next()
         .expect("a place is chosen")
         .clone();
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key: place.key,
-        event: pick,
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(place.key, pick);
     settle(host, window);
 }
 
@@ -529,7 +506,7 @@ fn a_task_typed_into_todays_entry_is_due_the_persons_today() {
                 gesture: None,
             }]);
             settle(&mut host, &mut window);
-            let held = host.instances().next().expect("the instance runs");
+            let held = super::sole_hosted(&host);
             let tasks = tasks_of(held);
             let [task] = tasks.as_slice() else {
                 panic!("the entry made one task: {tasks:?}");
@@ -925,13 +902,7 @@ fn today_reads_tasks_from_the_workspace_and_clears_it_at_its_api() {
         .next()
         .expect("the button fires")
         .clone();
-    shell.today.send(&[ToApp::Fire {
-        level: Level::Root,
-        key: button.key,
-        event,
-        value: None,
-        gesture: None,
-    }]);
+    shell.today.fire(button.key, event);
     shell.settle();
     assert!(
         shell.titles_in_tasks().is_empty(),

@@ -144,7 +144,6 @@ impl AppBrokerState {
             | CollabEvent::ResourceUnavailable { .. }
             | CollabEvent::Invocation { .. }
             | CollabEvent::InvocationCancellation { .. }
-            | CollabEvent::LocalDocumentActionReported { .. }
             | CollabEvent::ResourceCommandResult { .. }
             | CollabEvent::DocumentContent { .. }
             | CollabEvent::DocumentContentState { .. }

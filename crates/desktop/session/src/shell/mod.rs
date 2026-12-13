@@ -38,6 +38,8 @@ pub(crate) mod shortcut_guide;
 pub mod part;
 #[cfg(target_os = "linux")]
 pub mod part_view;
+#[cfg(target_os = "linux")]
+mod surface_host;
 
 /// The shell package and the packages it uses, compiled, the shell last: what the shell's
 /// instance runs. The installed `so.tilo.shell` when the person's app store holds one, the

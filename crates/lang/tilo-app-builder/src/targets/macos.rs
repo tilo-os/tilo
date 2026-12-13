@@ -201,23 +201,16 @@ fn plist(entries: &[(&str, PlistValue)]) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n",
     );
     for (key, value) in entries {
-        let _ = writeln!(out, "\t<key>{}</key>", xml_escape(key));
+        let _ = writeln!(out, "\t<key>{}</key>", crate::xml_escape(key));
         match value {
             PlistValue::String(text) => {
-                let _ = writeln!(out, "\t<string>{}</string>", xml_escape(text));
+                let _ = writeln!(out, "\t<string>{}</string>", crate::xml_escape(text));
             }
             PlistValue::True => out.push_str("\t<true/>\n"),
         }
     }
     out.push_str("</dict>\n</plist>\n");
     out
-}
-
-fn xml_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 /// Ad-hoc sign `app` so notifications and the Keychain behave as they do in

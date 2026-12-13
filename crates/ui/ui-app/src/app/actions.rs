@@ -155,27 +155,6 @@ impl App {
         key
     }
 
-    /// `resource` as the surface publishes it: a control a component shows (`controls`, by the
-    /// layout node it stands in) keeps the verbs that component's person may run there now, so a
-    /// grant revoked takes the component's controls off the surface with its resources. `None`
-    /// when it keeps none.
-    #[cfg(feature = "model")]
-    fn permitted_control(
-        &self,
-        controls: &std::collections::HashMap<String, u64>,
-        resource: tilo_actions::ResourceSpec,
-    ) -> Option<tilo_actions::ResourceSpec> {
-        let Some(binding) = controls.get(resource.id.as_str()).and_then(|node| {
-            self.bindings
-                .binding_ref(taffy::NodeId::from(*node))
-                .map(|binding| crate::bound_dispatch::callback_binding_of(&**binding))
-        }) else {
-            return Some(resource);
-        };
-        let permissions = binding.permissions.borrow();
-        permissions.permitted_resource(&binding.app_id, resource)
-    }
-
     fn collect_declared_resources(&self) -> Vec<tilo_actions::ResourceSpec> {
         // Tilo's model is the action layer: without it a window publishes no resources.
         #[cfg(feature = "model")]
@@ -256,8 +235,7 @@ impl App {
     #[cfg(feature = "model")]
     fn local_resources_cached(&self) -> Vec<tilo_actions::ResourceSpec> {
         let (key, permission_generation) = self.ensure_local_resource_cache();
-        let mut resources = self
-            .actions
+        self.actions
             .local_resource_cache
             .borrow()
             .as_ref()
@@ -265,21 +243,7 @@ impl App {
                 cache.key == key && cache.permission_generation == permission_generation
             })
             .and_then(|cache| cache.resources.clone())
-            .unwrap_or_default();
-        #[cfg(feature = "model")]
-        if let Ok(snapshots) = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        ) {
-            resources.extend(
-                snapshots
-                    .into_iter()
-                    .flat_map(|snapshot| snapshot.into_resources()),
-            );
-        }
-        resources
+            .unwrap_or_default()
     }
 
     /// The resource this window shows: the first it publishes. What
@@ -328,7 +292,7 @@ impl App {
     fn published_resources_cached(&self) -> Vec<tilo_actions::ResourceSpec> {
         let _entry = self.enter_wake_scope();
         let key = self.ensure_resource_cache();
-        let mut resources = self
+        let resources = self
             .actions
             .resource_cache
             .borrow()
@@ -336,19 +300,6 @@ impl App {
             .filter(|cache| cache.key == key)
             .and_then(|cache| cache.complete.clone())
             .unwrap_or_default();
-        #[cfg(feature = "model")]
-        if let Ok(snapshots) = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        ) {
-            resources.extend(
-                snapshots
-                    .into_iter()
-                    .flat_map(|snapshot| snapshot.into_resources()),
-            );
-        }
         #[cfg(feature = "model")]
         crate::history_source::sentence::learn_labels(&resources);
         resources
@@ -373,11 +324,8 @@ impl App {
         address: &tilo_actions::ActionAddress,
     ) -> Vec<ActionUiRoute> {
         self.refresh_semantic_tree();
-        let bindings = self
-            .with_native_presentation(|root, _, _, _, _| {
-                tilo_ui_base::widget::controls::control_action_bindings(root)
-            })
-            .unwrap_or_default();
+        let bindings =
+            tilo_ui_base::widget::controls::control_action_bindings(self.root_widget.as_ref());
         crate::action_locus::action_ui_routes(&self.accessibility.semantic_tree, &bindings, address)
     }
 
@@ -405,14 +353,7 @@ impl App {
     ) -> Vec<ControlBindingCoverage> {
         // Shared chrome invokes APIs served by this host, rather than by
         // the app's resource provider. Audit those exact declarations too.
-        #[cfg(feature = "model")]
-        let history = self.history.as_ref().map(|history| history.api_resource());
-        #[cfg(not(feature = "model"))]
-        let history = None;
-        let host_resources: Vec<_> =
-            std::iter::once(crate::widget::search_request::search_resource())
-                .chain(history)
-                .collect();
+        let host_resources = [crate::widget::search_request::search_resource()];
         let mut seen = std::collections::HashSet::new();
         bindings
             .into_iter()
@@ -469,139 +410,25 @@ impl App {
     }
     #[cfg(feature = "model")]
     fn publication_app_id(&self) -> String {
-        if crate::bound_dispatch::has_matching_broker_component(
-            self.root_widget.as_ref(),
-            self.bound_broker_route(),
-        ) && let Some(observation) = self.bound_broker_route()
-        {
+        if let Some(observation) = self.bound_broker_route() {
             return observation.route().app_id.clone();
         }
         ::collaboration::local_app_id()
     }
-    #[cfg(feature = "model")]
-    fn require_bound_broker_route(
-        &mut self,
-        binding: &crate::bound_dispatch::CallbackBinding,
-    ) -> Result<(), tilo_actions::ApiError> {
-        // A surface's components are published to the shell that placed
-        // it, and what that shell asks comes back over the same socket:
-        // there is no document route for the binding to name.
-        if self.collaboration.manager.hosts_surface() {
-            return Ok(());
-        }
-        if binding.matches_broker_route(self.bound_broker_route()) {
-            return Ok(());
-        }
-        // Publication must not wait on the transport ack when the Hello already
-        // named this component's broker route: Ctrl+K / collect_resources already
-        // expose the surface, and owner-commit tests (and reconnecting workers)
-        // publish before the acknowledgement frame is observed again.
-        if self
-            .collaboration
-            .manager
-            .requested_primary_route()
-            .is_some_and(|route| binding.matches_route(route))
-        {
-            return Ok(());
-        }
-        Err(tilo_actions::ApiError::Unavailable {
-            code: "bound_broker_route_unavailable".into(),
-            reason:
-                "This component has no matching admitted app, workspace and record action route"
-                    .into(),
-        })
-    }
 
-    /// Transport-only projection. Each component is validated with its own
-    /// registry before its domain resource is assigned an opaque publication alias.
+    /// Transport-only projection of this window's published resources.
     #[cfg(feature = "model")]
     pub(super) fn publication_resources(&mut self) -> Vec<tilo_actions::ResourceSpec> {
-        fn remove_reserved(
-            mut resource: tilo_actions::ResourceSpec,
-        ) -> Option<tilo_actions::ResourceSpec> {
-            if resource
-                .id
-                .as_str()
-                .starts_with(crate::bound_dispatch::PUBLICATION_PREFIX)
-            {
-                return None;
-            }
-            resource.children = resource
-                .children
-                .into_iter()
-                .filter_map(remove_reserved)
-                .collect();
-            Some(resource)
-        }
         self.refresh_local_undo_discovery();
         let key = self.ensure_resource_cache();
-        let (complete, controls) = self
+        let mut resources = self
             .actions
             .resource_cache
             .borrow()
             .as_ref()
             .filter(|cache| cache.key == key)
-            .map(|cache| (cache.complete.clone(), cache.controls.clone()))
+            .and_then(|cache| cache.complete.clone())
             .unwrap_or_default();
-        let mut resources = complete
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(remove_reserved)
-            .filter_map(|resource| self.permitted_control(&controls, resource))
-            .collect::<Vec<_>>();
-        let components = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        )
-        .unwrap_or_default();
-        for component in components {
-            if self.require_bound_broker_route(&component.binding).is_err() {
-                continue;
-            }
-            let violations = crate::bound_dispatch::bound_contract_violations(
-                self.root_widget.as_mut(),
-                &component.binding,
-                component.resources(),
-            );
-            if !matches!(&violations, Ok(Some(found)) if found.is_empty()) {
-                // Never silent: a contract violation withdraws the whole
-                // component's published surface (agents and Ctrl+K lose it),
-                // so name the actions that broke it and why.
-                let violations = match violations {
-                    Ok(Some(found)) => found
-                        .iter()
-                        .map(|violation| format!("{}: {}", violation.address, violation.reason))
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                    Ok(None) => "the component is no longer mounted".to_owned(),
-                    Err(error) => format!("{error:?}"),
-                };
-                if self
-                    .actions
-                    .refusals_logged
-                    .first(&("component", &violations))
-                {
-                    tracing::error!(
-                        resources = component.resources().len(),
-                        %violations,
-                        "refusing to publish a component surface that fails action contract validation"
-                    );
-                }
-                continue;
-            }
-            let binding = component.binding.clone();
-            for resource in component
-                .into_resources()
-                .into_iter()
-                .filter_map(crate::bound_dispatch::published_here)
-            {
-                if let Ok(resource) = self.actions.bound_publication.project(&binding, resource) {
-                    resources.push(resource);
-                }
-            }
-        }
         // The app's window offers the system Edit actions itself, unless what it shows already
         // publishes them (an app window whose instance runs it elsewhere puts them on the surface
         // it sends): one `tilo.host:edit` per window, whichever side offers it.
@@ -629,10 +456,6 @@ impl App {
     fn publish_action_surface(&mut self) {
         let _phase = tilo_actions::profiling::Phase::start("ui.publish_action_surface");
         self.actions.action_surface_owed = false;
-        if self.collaboration.manager.is_connected() {
-            let _routes = tilo_actions::profiling::Phase::start("ui.publish.routes");
-            self.refresh_document_routes();
-        }
         if self.collaboration.manager.take_action_surface_failed() {
             // The broker did not install the last surface: nothing counts as
             // published until it acknowledges one.
@@ -840,18 +663,6 @@ impl App {
                 });
             return;
         }
-        // A surface's actions belong to the shell that placed it, not to a
-        // document: there is no history to ownership them, and no route to
-        // observation.
-        if !self.collaboration.manager.hosts_surface() && !self.published_action_history_ready() {
-            // An already accepted delivery lost its original owner-history
-            // ownership. Run no handler; disconnect retains admitted uncertainty.
-            self.action_publication_failure = Some(
-                "Original document history is unavailable; action outcome unknown. Reconnect and reconcile before retrying.".into(),
-            );
-            self.collaboration.manager.stop_after_publication_failure();
-            return;
-        }
         let address = tilo_actions::ActionAddress::new(resource, action);
         // The workspace admitted it, the person's yes included where the call waited for it.
         // Required host workers separately recheck the original caller at
@@ -865,7 +676,6 @@ impl App {
             }
         }
         if self.actions.directed_invocations.contains_key(&invocation)
-            || self.actions.bound_invocations.contains_key(&invocation)
             || self.actions.local_invocations.contains_key(&invocation)
         {
             self.collaboration
@@ -953,7 +763,7 @@ impl App {
             Err(error) => tilo_actions::InvocationUpdate::Failed {
                 invocation,
                 error: tilo_actions::ActionFailure {
-                    code: crate::bound_dispatch::api_error_code(&error).to_string(),
+                    code: api_error_code(&error).to_string(),
                     message: error.to_string(),
                     details: error.failure_details(),
                     retryable: false,
@@ -1002,29 +812,11 @@ impl App {
             .and_then(|cache| cache.complete.clone())
             .unwrap_or_default();
         if tilo_actions::api::resolve(&resources, address).is_none() {
-            resources.extend(crate::bound_dispatch::resolve_unbound_resource(
+            resources.extend(resolve_unbound_resource(
                 self.root_widget.as_ref(),
                 &self.state.doc,
                 &address.resource,
             ));
-        }
-        if tilo_actions::api::resolve(&resources, address).is_none()
-            && let Ok(Some(target)) = self.actions.bound_publication.target(address)
-            && let Ok(snapshots) = crate::bound_dispatch::discover_bound_resources(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                Some(&target.address.address),
-            )
-        {
-            return snapshots
-                .iter()
-                .filter(|snapshot| snapshot.binding.same_component(&target.binding))
-                .find_map(|snapshot| {
-                    tilo_actions::api::resolve(snapshot.resources(), &target.address.address)
-                })
-                .map_or(tilo_actions::ActionKind::Read, |spec| {
-                    spec.need_for(None, argument).kind
-                });
         }
         tilo_actions::api::resolve(&resources, address)
             .map_or(tilo_actions::ActionKind::Read, |spec| {
@@ -1038,7 +830,21 @@ impl App {
         address: &tilo_actions::ActionAddress,
         argument: Option<&str>,
     ) -> Result<ResolvedResourceInvocation<'a>, tilo_actions::ApiError> {
-        crate::bound_dispatch::resolve_resource_invocation(resources, address, argument, None)
+        let typed = argument
+            .and_then(|text| text.strip_prefix(tilo_actions::ARGUMENTS_JSON_PREFIX))
+            .map(|json| {
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+                    .map_err(|error| tilo_actions::ApiError::InvalidArguments(error.to_string()))
+            })
+            .transpose()?;
+        let resource = find_action_resource(resources, &address.resource)
+            .ok_or_else(|| tilo_actions::ApiError::Unknown(address.clone()))?;
+        let spec = resource
+            .actions
+            .iter()
+            .find(|action| action.id == address.action)
+            .ok_or_else(|| tilo_actions::ApiError::Unknown(address.clone()))?;
+        Ok((typed, resource, spec))
     }
 
     /// The canonical route the app's primary document currently syncs on.
@@ -1057,34 +863,11 @@ impl App {
         typed_arguments: Option<&serde_json::Map<String, serde_json::Value>>,
         argument: Option<&str>,
     ) -> Result<tilo_actions::EncodedAction, tilo_actions::ApiError> {
-        crate::bound_dispatch::encode_resource_action(resources, address, typed_arguments, argument)
-    }
-
-    /// Route keyboard history through the bound resource's declared action
-    /// so compensation receives fresh admission under current permissions.
-    #[cfg(feature = "model")]
-    pub(super) fn invoke_bound_history(
-        &mut self,
-        binding: &crate::bound_dispatch::CallbackBinding,
-        request: tilo_ui_base::widget::undo_access::UndoRequest,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        self.require_bound_broker_route(binding)?;
-        let snapshots = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        )
-        .map_err(tilo_actions::ApiError::Failed)?;
-        let (resource, action) =
-            crate::bound_dispatch::history_action_resource(&snapshots, binding, request)?;
-        let alias = self
-            .actions
-            .bound_publication
-            .alias(binding, resource.id.as_str())
-            .map_err(crate::bound_dispatch::BoundActionError::into_api)?;
-        let address = tilo_actions::ActionAddress::new(alias, action);
-        self.invoke_via_broker(&address, Some(&serde_json::Map::new()), None, false)
+        if let Some(arguments) = typed_arguments {
+            tilo_actions::api::encode_json(resources, address, arguments)
+        } else {
+            tilo_actions::api::encode(resources, address, argument)
+        }
     }
 
     /// Admit a locally initiated operation at the session broker before the
@@ -1291,13 +1074,13 @@ impl App {
             route.clone(),
             &mut self.state.doc,
             |doc| {
-                crate::bound_dispatch::execute_resource_operation(
+                execute_resource_operation(
                     self.root_widget.as_mut(),
                     doc,
                     &self.state.root,
                     &self.actions.action_registry,
                     self.actions.action_transport.as_mut(),
-                    crate::bound_dispatch::ResourceOperation {
+                    ResourceOperation {
                         target_route: route.clone(),
                         address,
                         resource,
@@ -1325,304 +1108,6 @@ impl App {
             self.needs_sync = true;
             self.layout.layout_dirty = true;
             self.invalidate_widget_resource_cache();
-        }
-        Ok(started)
-    }
-
-    #[cfg(feature = "model")]
-    fn invoke_bound_target(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-        invocation: &ResourceInvocation<'_>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        self.invoke_bound_target_with_broker(target, invocation, None)
-    }
-
-    #[cfg(feature = "model")]
-    fn bound_invocation_needs_broker(
-        kind: tilo_actions::OperationKind,
-        spec: &tilo_actions::ActionSpec,
-        invocation: Option<tilo_actions::InvocationId>,
-        has_delivery: bool,
-        connected: bool,
-    ) -> bool {
-        ((kind == tilo_actions::OperationKind::Effect
-            || (kind == tilo_actions::OperationKind::Document
-                && spec.contract.execution != tilo_actions::ExecutionMode::Immediate))
-            && invocation.is_none()
-            && (has_delivery || connected))
-            || (kind == tilo_actions::OperationKind::Document
-                && spec.locus == tilo_actions::ExecutionLocus::ServerPreferred)
-    }
-
-    /// A record another workspace holds (a person's profile record in a window of another
-    /// workspace) is admitted where it is held: the broker decides it there, never this window,
-    /// which only shows what that workspace said of it.
-    #[cfg(feature = "model")]
-    fn is_decided_by_the_records_workspace(
-        resource: &tilo_actions::ResourceSpec,
-        invocation: Option<tilo_actions::InvocationId>,
-        has_delivery: bool,
-        connected: bool,
-    ) -> bool {
-        resource.workspace.is_some() && invocation.is_none() && (has_delivery || connected)
-    }
-
-    /// Ask the workspace's broker for the bound call `target` names with these `arguments`,
-    /// under the component's alias. The component's published surface is checked as it is
-    /// published, where the live host withdraws one whose actions break their contract; the
-    /// one resource the API resolved is not checked again, since an item's views may share the
-    /// record's opener and a check of that one resource refuses what the component publishes as
-    /// one surface.
-    #[cfg(feature = "model")]
-    fn route_bound_invocation_to_broker(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-        arguments: Option<&serde_json::Map<String, serde_json::Value>>,
-        argument: Option<&str>,
-        broker_delivery: Option<&mut dyn FnMut(CollabRequest)>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        self.require_bound_broker_route(&target.binding)?;
-        let alias = self
-            .actions
-            .bound_publication
-            .alias(&target.binding, &target.address.address.resource)
-            .map_err(crate::bound_dispatch::BoundActionError::into_api)?;
-        let address =
-            tilo_actions::ActionAddress::new(alias, target.address.address.action.clone());
-        if let Some(send) = broker_delivery {
-            let broker_requests = &mut self.actions.broker_requests;
-            return Self::dispatch_broker_request(
-                &mut self.actions.next_broker_request_id,
-                true,
-                &address,
-                arguments,
-                argument,
-                |request_id, request| {
-                    broker_requests.insert(BrokerReply::Receipt(request.invocation), request_id);
-                    send(CollabRequest::RemoteAction {
-                        message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
-                        press: tilo_ui_base::press::current(),
-                    });
-                },
-            );
-        }
-        self.invoke_via_broker(&address, arguments, argument, false)
-    }
-
-    /// Invoke the action `address` names, at the component instance `address.instance_id`
-    /// names, with `arguments`: the app's own call, run where that component's owner says,
-    /// never another instance that publishes the same address.
-    ///
-    /// # Errors
-    /// Refuses an address no mounted component publishes at that instance, a denied or
-    /// unavailable action, and a failure the action reports.
-    #[cfg(feature = "model")]
-    pub(super) fn invoke_bound_action_at(
-        &mut self,
-        address: &crate::bound_dispatch::BoundActionAddress,
-        arguments: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        let translated = self
-            .actions
-            .bound_publication
-            .target(&address.address)
-            .map_err(crate::bound_dispatch::BoundActionError::into_api)?;
-        if translated
-            .as_ref()
-            .is_some_and(|target| target.address.instance_id != address.instance_id)
-        {
-            return Err(tilo_actions::ApiError::Unknown(address.address.clone()));
-        }
-        let address = translated
-            .as_ref()
-            .map_or(address, |target| &target.address);
-        let mut snapshots = crate::bound_dispatch::discover_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            Some(&address.address),
-        )
-        .map_err(|error| crate::bound_dispatch::BoundActionError::Dispatch(error).into_api())?;
-        if let Some(target) = translated.as_ref() {
-            snapshots.retain(|snapshot| snapshot.binding.same_component(&target.binding));
-        }
-        let target = crate::bound_dispatch::select_bound_target(
-            &snapshots,
-            &address.address,
-            Some(address.instance_id),
-        )
-        .map_err(crate::bound_dispatch::BoundActionError::into_api)?
-        .ok_or_else(|| {
-            crate::bound_dispatch::unoffered(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                &address.address,
-                address.instance_id,
-            )
-        })?;
-        let invocation = tilo_actions::InvocationId::new();
-        let actor = tilo_actions::Actor::Member(self.local_author.clone());
-        // Run where the component's owner says, as a host's own call: the app's local path,
-        // never rerouted through the broker on the action's account.
-        let started = crate::bound_dispatch::invoke_resource_action(
-            self.root_widget.as_mut(),
-            &mut self.state.doc,
-            &target,
-            self.actions.action_transport.as_mut(),
-            None,
-            crate::bound_dispatch::ResourceActionRequest {
-                argument: None,
-                arguments: Some(arguments),
-                actor: &actor,
-                approval: None,
-                broker_admitted: false,
-                pressed: false,
-                invocation,
-                source_invocation: None,
-                ambient: None,
-                press: None,
-                route: None,
-            },
-        );
-        let started = match started {
-            Err(crate::bound_dispatch::BoundActionError::Hosted(hosted)) => {
-                self.invoke_hosted(hosted)
-            }
-            Err(error) => Err(error.into_api()),
-            Ok(started) => Ok(started),
-        }?;
-        if matches!(
-            started,
-            tilo_ui_base::widget::ResourceOperationStart::Accepted
-        ) {
-            self.actions.bound_invocations.insert(invocation, target);
-        }
-        Ok(started)
-    }
-
-    /// The bound `target` names the action; `request.address` is not consulted.
-    #[cfg(feature = "model")]
-    fn invoke_bound_target_with_broker(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-        request: &ResourceInvocation<'_>,
-        broker_delivery: Option<&mut dyn FnMut(CollabRequest)>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        let ResourceInvocation {
-            actor,
-            argument,
-            approval,
-            broker_admitted,
-            invocation,
-            ambient_context: ambient,
-            pressed,
-            press,
-            ..
-        } = *request;
-        let _entry = target
-            .binding
-            .enter()
-            .map_err(|error| crate::bound_dispatch::BoundActionError::Dispatch(error).into_api())?;
-        if broker_admitted {
-            self.require_bound_broker_route(&target.binding)?;
-        }
-        // The API resolves the action once and asks here, before anything
-        // runs, whether it goes through the broker instead. Resolving it a
-        // second time for that question built the whole published tree twice
-        // per keystroke into a bound field.
-        let has_delivery = broker_delivery.is_some();
-        let connected = self.collaboration.manager.is_connected();
-        let resolved = std::cell::Cell::new(None);
-        let route = |resource: &tilo_actions::ResourceSpec, spec: &tilo_actions::ActionSpec| {
-            resolved.set(Some(spec.kind));
-            !broker_admitted
-                && (Self::bound_invocation_needs_broker(
-                    spec.kind,
-                    spec,
-                    invocation,
-                    has_delivery,
-                    connected,
-                ) || Self::is_decided_by_the_records_workspace(
-                    resource,
-                    invocation,
-                    has_delivery,
-                    connected,
-                ))
-        };
-        let id = invocation.unwrap_or_default();
-        let mut api = BrokerApi {
-            manager: &mut self.collaboration.manager,
-            broker_requests: &mut self.actions.broker_requests,
-            next_broker_request_id: &mut self.actions.next_broker_request_id,
-            pending_application_launches: &mut self.actions.pending_application_launches,
-        };
-        let started = crate::bound_dispatch::invoke_resource_action(
-            self.root_widget.as_mut(),
-            &mut self.state.doc,
-            target,
-            self.actions.action_transport.as_mut(),
-            Some(&mut api),
-            crate::bound_dispatch::ResourceActionRequest {
-                argument,
-                arguments: None,
-                actor,
-                approval,
-                broker_admitted,
-                pressed,
-                press,
-                invocation: id,
-                source_invocation: broker_admitted.then_some(invocation).flatten(),
-                ambient,
-                route: Some(&route),
-            },
-        );
-        let started = match started {
-            Err(crate::bound_dispatch::BoundActionError::Rerouted { arguments }) => {
-                return self.route_resolved_invocation_to_broker(
-                    target,
-                    request,
-                    broker_delivery,
-                    arguments,
-                );
-            }
-            // The broker delivers only what this app publishes, never
-            // another provider's action.
-            Err(crate::bound_dispatch::BoundActionError::Hosted(hosted)) if broker_admitted => {
-                return Err(tilo_actions::ApiError::Unknown(hosted.address));
-            }
-            Err(crate::bound_dispatch::BoundActionError::Hosted(hosted)) => {
-                return self.invoke_hosted(hosted);
-            }
-            started => started,
-        };
-        let started = started.map_err(crate::bound_dispatch::BoundActionError::into_api);
-        // Refused before the API resolved the action: nothing ran, as when
-        // an unknown or unconfirmed action is refused before delivery.
-        let Some(kind) = resolved.get() else {
-            return started;
-        };
-        // A post-delivery fault retains canonical writes and must still refresh
-        // the host projection. Generation is advanced by the checked frame.
-        self.needs_sync = true;
-        self.layout.layout_dirty = true;
-        self.invalidate_widget_resource_cache();
-        let started = started?;
-        if matches!(
-            started,
-            tilo_ui_base::widget::ResourceOperationStart::Accepted
-        ) {
-            self.actions.bound_invocations.insert(id, target.clone());
-            if invocation.is_none() {
-                self.actions.local_invocations.insert(
-                    id,
-                    crate::app::runtime::LocalInvocation {
-                        address: target.address.address.clone(),
-                        kind,
-                        press,
-                    },
-                );
-                self.note_started_window_invocation(id, &target.address.address);
-            }
         }
         Ok(started)
     }
@@ -1671,59 +1156,14 @@ impl App {
         address: &tilo_actions::ActionAddress,
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        let capture = self.begin_local_input_capture();
-        let result = self.invoke_local_resource_action_captured(actor, address, arguments);
-        drop(capture);
-        self.drain_local_input_capture();
-        result
-    }
-
-    #[cfg(feature = "model")]
-    fn invoke_local_resource_action_captured(
-        &mut self,
-        actor: &tilo_actions::Actor,
-        address: &tilo_actions::ActionAddress,
-        arguments: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
         let _entry = self.enter_wake_scope();
         let argument = format!(
             "{}{}",
             tilo_actions::ARGUMENTS_JSON_PREFIX,
             serde_json::Value::Object(arguments.clone())
         );
-        // The window's own Retry for unsaved changes is the host's, not the
-        // app's: the same API its header button, the palette and assistive
-        // technology reach.
-        if address.resource == local_input_capture::UNSAVED_RESOURCE {
-            return self
-                .invoke_history_address_local(address, Some(&argument))
-                .unwrap_or_else(|| Err(tilo_actions::ApiError::Unknown(address.clone())));
-        }
         self.invoke_resource_action(
             ResourceInvocation::new(address, actor).argument(Some(&argument)),
-        )
-    }
-
-    /// Route through the broker an invocation the API resolved as one that
-    /// runs there ([`crate::bound_dispatch::BoundActionError::Rerouted`]):
-    /// the broker is asked under the component's alias with the arguments the
-    /// API bound, exactly as before it decided the route. Nothing ran locally,
-    /// and nothing is resolved twice: the component's published tree need not
-    /// list what its own resolution found (an item its view builds only when
-    /// asked for).
-    #[cfg(feature = "model")]
-    fn route_resolved_invocation_to_broker(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-        request: &ResourceInvocation<'_>,
-        broker_delivery: Option<&mut dyn FnMut(CollabRequest)>,
-        arguments: Option<serde_json::Map<String, serde_json::Value>>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        self.route_bound_invocation_to_broker(
-            target,
-            arguments.as_ref(),
-            request.argument,
-            broker_delivery,
         )
     }
 
@@ -1734,28 +1174,7 @@ impl App {
     ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
         #[cfg(feature = "native")]
         let _ = crate::widget::take_presses();
-        let started = (|| {
-            use crate::bound_dispatch::local_target::{LocalResourceTarget, select_local_target};
-            let address = request.address;
-            if let Some(target) = self
-                .actions
-                .bound_publication
-                .target(address)
-                .map_err(crate::bound_dispatch::BoundActionError::into_api)?
-            {
-                self.require_bound_broker_route(&target.binding)?;
-                return self.invoke_bound_target_with_broker(&target, &request, None);
-            }
-            match select_local_target(self.root_widget.as_ref(), &self.state.doc, address) {
-                Ok(LocalResourceTarget::Component(target)) => {
-                    self.invoke_bound_target_with_broker(&target, &request, None)
-                }
-                Ok(LocalResourceTarget::Outer) | Err(tilo_actions::ApiError::Unknown(_)) => {
-                    self.invoke_unbound_resource_action(&request)
-                }
-                Err(error) => Err(error),
-            }
-        })()?;
+        let started = self.invoke_unbound_resource_action(&request)?;
         // A control chosen the way a person chooses it (a menu row) asked
         // to be pressed where it is drawn: pressed for this invoker, before
         // the caller learns it finished.
@@ -1859,7 +1278,7 @@ impl App {
             // A presence's tree is rebuilt for it now, never read from the
             // cache of this window's own view.
             let mut resources = Vec::new();
-            crate::bound_dispatch::collect_presence_resources(
+            collect_presence_resources(
                 self.root_widget.as_ref(),
                 &self.state.doc,
                 &presence,
@@ -1879,7 +1298,7 @@ impl App {
                 .unwrap_or_default()
         };
         if tilo_actions::api::resolve(&resources, address).is_none() {
-            let fallback = crate::bound_dispatch::resolve_unbound_resource(
+            let fallback = resolve_unbound_resource(
                 self.root_widget.as_ref(),
                 &self.state.doc,
                 &address.resource,
@@ -1901,7 +1320,7 @@ impl App {
         // What the workspace delivers it admitted, the person's yes included where it waited for
         // one; the person's own call of an action that asks first goes there to be asked.
         if !broker_admitted {
-            crate::bound_dispatch::press_asks(
+            press_asks(
                 resolved,
                 typed_arguments.as_ref(),
                 argument,
@@ -1915,14 +1334,9 @@ impl App {
         )?;
         let kind = resolved.kind;
         if resolved.contract.runs_on_invokers_device()
-            && !crate::bound_dispatch::runs_own_device(
-                actor,
-                &self.local_author,
-                broker_admitted,
-                ambient_context,
-            )
+            && !runs_own_device(actor, &self.local_author, broker_admitted, ambient_context)
         {
-            return Err(crate::bound_dispatch::own_device_refusal());
+            return Err(own_device_refusal());
         }
         crate::invocation_scope::check_shown_here(actor, &self.local_author, resource, resolved)?;
         // Every locally initiated external effect or asynchronous document job
@@ -1957,112 +1371,40 @@ impl App {
                 resolved,
             );
         }
-        let _capture = if !broker_admitted && invocation.is_none() {
-            let arguments = typed_arguments
-                .clone()
-                .or_else(|| argument.is_none().then(serde_json::Map::new));
-            arguments.map(|arguments| {
-                crate::local_document_action::with_invocation(
-                    crate::local_document_action::PublishedInvocation {
-                        resource: address.resource.clone(),
-                        action: address.action.clone(),
-                        arguments,
-                    },
-                )
-            })
-        } else {
-            None
-        };
         let encoded =
             Self::encode_resource_action(&resources, address, typed_arguments.as_ref(), argument)?;
-        let mut context =
-            resolved.history_context(resource.id.as_str(), &resource.kind, &resource.label);
-        if let Some(ambient) = ambient_context {
-            context = context.enriched_by(ambient);
-        }
-        let context =
-            context.with_source_invocation(broker_admitted.then_some(invocation).flatten());
-        let capture_local = !broker_admitted
-            && invocation.is_none()
-            && kind.reports_a_change(resolved.contract.need().kind)
-            && crate::local_document_action::input_is_active()
-            && context.source_invocation.is_none()
-            && !matches!(context.change, tilo_actions::ChangeKind::External);
-        let before = if capture_local {
-            self.state.doc.get_heads()
-        } else {
-            Vec::new()
-        };
-        let observation = if capture_local {
-            crate::local_document_action::reserve(
-                &encoded,
-                Some(&context),
-                &self.state.doc,
-                &before,
-            )
-            .map_err(|error| tilo_actions::ApiError::Failed(error.to_string()))?
-        } else {
-            None
-        };
-        let captured_encoded = observation.as_ref().map(|_| encoded.clone());
-        // This checked entry also owns built-in history and semantic handlers.
-        // Nested typed dispatch belongs to this span, not a second admission.
-        let suspension = observation
-            .as_ref()
-            .map(|_| crate::local_document_action::suspend());
-        let result = (|| {
-            // A launcher action has already passed the ordinary declaration,
-            // argument-binding, confirmation, and broker-admission API above.
-            // This branch runs only when the broker directs that admitted action
-            // back to its source app, preserving the normal receipt lifecycle.
-            if encoded.type_id == collab_types::app_actions::OPEN_APP_OPERATION {
-                let Some(invocation) = invocation else {
-                    return Err(tilo_actions::ApiError::Failed(
-                        "application launch was not admitted by the broker".into(),
-                    ));
-                };
-                return crate::session_api::start_application_launch(
-                    Some(&mut self.broker_api()),
-                    None,
-                    &encoded.payload,
-                    invocation,
-                    broker_admitted,
-                );
-            }
-            let operation_invocation = invocation.unwrap_or_default();
-            #[cfg(feature = "native")]
-            if encoded.type_id == crate::host_chrome::zoom::ZOOM_OPERATION {
-                self.execute_zoom_operation(&encoded)
-                    .map_err(tilo_actions::ApiError::Failed)?;
-                return Ok(tilo_ui_base::widget::ResourceOperationStart::Completed(
-                    tilo_actions::ActionOutput::default(),
+        // A launcher action has already passed the ordinary declaration,
+        // argument-binding, confirmation, and broker-admission API above.
+        // This branch runs only when the broker directs that admitted action
+        // back to its source app, preserving the normal receipt lifecycle.
+        if encoded.type_id == collab_types::app_actions::OPEN_APP_OPERATION {
+            let Some(invocation) = invocation else {
+                return Err(tilo_actions::ApiError::Failed(
+                    "application launch was not admitted by the broker".into(),
                 ));
-            }
-            if encoded.type_id == crate::a11y_tree::SEMANTIC_OPERATION_TYPE {
-                let semantic_result = self.invoke_semantic_operation_encoded(&encoded);
-                let handled = match semantic_result {
-                    Ok(handled) => handled,
-                    Err(message) => {
-                        if kind == tilo_actions::OperationKind::Effect && invocation.is_none() {
-                            self.collaboration
-                                .manager
-                                .send(CollabRequest::ResourceLocalEffect {
-                                    address: address.clone(),
-                                    update: tilo_actions::InvocationUpdate::Failed {
-                                        invocation: operation_invocation,
-                                        error: tilo_actions::ActionFailure {
-                                            code: "semantic_action_failed".into(),
-                                            message: message.clone(),
-                                            details: None,
-                                            retryable: false,
-                                        },
-                                    },
-                                });
-                        }
-                        return Err(tilo_actions::ApiError::Failed(message));
-                    }
-                };
-                if !handled {
+            };
+            return crate::session_api::start_application_launch(
+                Some(&mut self.broker_api()),
+                None,
+                &encoded.payload,
+                invocation,
+                broker_admitted,
+            );
+        }
+        let operation_invocation = invocation.unwrap_or_default();
+        #[cfg(feature = "native")]
+        if encoded.type_id == crate::host_chrome::zoom::ZOOM_OPERATION {
+            self.execute_zoom_operation(&encoded)
+                .map_err(tilo_actions::ApiError::Failed)?;
+            return Ok(tilo_ui_base::widget::ResourceOperationStart::Completed(
+                tilo_actions::ActionOutput::default(),
+            ));
+        }
+        if encoded.type_id == crate::a11y_tree::SEMANTIC_OPERATION_TYPE {
+            let semantic_result = self.invoke_semantic_operation_encoded(&encoded);
+            let handled = match semantic_result {
+                Ok(handled) => handled,
+                Err(message) => {
                     if kind == tilo_actions::OperationKind::Effect && invocation.is_none() {
                         self.collaboration
                             .manager
@@ -2071,154 +1413,165 @@ impl App {
                                 update: tilo_actions::InvocationUpdate::Failed {
                                     invocation: operation_invocation,
                                     error: tilo_actions::ActionFailure {
-                                        code: "unknown_action".into(),
-                                        message:
-                                            "the semantic target no longer accepts this action"
-                                                .into(),
+                                        code: "semantic_action_failed".into(),
+                                        message: message.clone(),
                                         details: None,
                                         retryable: false,
                                     },
                                 },
                             });
                     }
-                    return Err(tilo_actions::ApiError::Unknown(address.clone()));
+                    return Err(tilo_actions::ApiError::Failed(message));
                 }
-                // Focus/selection/navigation belong to private view state. A view
-                // command must not finalize an unrelated in-progress document edit.
-                if kind != tilo_actions::OperationKind::View {
-                    self.commit_action();
-                }
-                self.needs_sync = true;
-                self.layout.layout_dirty = true;
+            };
+            if !handled {
                 if kind == tilo_actions::OperationKind::Effect && invocation.is_none() {
                     self.collaboration
                         .manager
                         .send(CollabRequest::ResourceLocalEffect {
                             address: address.clone(),
-                            update: tilo_actions::InvocationUpdate::Succeeded {
+                            update: tilo_actions::InvocationUpdate::Failed {
                                 invocation: operation_invocation,
-                                output: tilo_actions::ActionOutput::default(),
+                                error: tilo_actions::ActionFailure {
+                                    code: "unknown_action".into(),
+                                    message: "the semantic target no longer accepts this action"
+                                        .into(),
+                                    details: None,
+                                    retryable: false,
+                                },
                             },
                         });
                 }
-                return Ok(tilo_ui_base::widget::ResourceOperationStart::Completed(
-                    tilo_actions::ActionOutput::default(),
-                ));
+                return Err(tilo_actions::ApiError::Unknown(address.clone()));
             }
-            let operation_result = {
-                let route = self.primary_document_route();
-                let mut api = BrokerApi {
-                    manager: &mut self.collaboration.manager,
-                    broker_requests: &mut self.actions.broker_requests,
-                    next_broker_request_id: &mut self.actions.next_broker_request_id,
-                    pending_application_launches: &mut self.actions.pending_application_launches,
-                };
-                crate::invocation_scope::with_mounted_document(
-                    route.clone(),
-                    &mut self.state.doc,
-                    |doc| {
-                        crate::bound_dispatch::execute_resource_operation(
-                            self.root_widget.as_mut(),
-                            doc,
-                            &self.state.root,
-                            &self.actions.action_registry,
-                            self.actions.action_transport.as_mut(),
-                            crate::bound_dispatch::ResourceOperation {
-                                target_route: route.clone(),
-                                address,
-                                resource,
-                                spec: resolved,
-                                encoded,
-                                actor,
-                                local_author: &self.local_author,
-                                broker_admitted,
-                                invocation: operation_invocation,
-                                source_invocation: broker_admitted.then_some(operation_invocation),
-                                ambient: ambient_context,
-                                api: Some(&mut api),
-                                press,
-                            },
-                        )
-                    },
-                )
-            };
-            let started = match operation_result {
-                Ok(started) => started,
-                Err(message) => {
-                    if kind == tilo_actions::OperationKind::Effect && invocation.is_none() {
-                        let update = tilo_actions::InvocationUpdate::Failed {
-                            invocation: operation_invocation,
-                            error: tilo_actions::ActionFailure {
-                                code: "action_failed".into(),
-                                message: message.to_string(),
-                                details: None,
-                                retryable: false,
-                            },
-                        };
-                        self.collaboration
-                            .manager
-                            .send(CollabRequest::ResourceLocalEffect {
-                                address: address.clone(),
-                                update,
-                            });
-                    }
-                    return Err(message);
-                }
-            };
-            if invocation.is_none()
-                && matches!(
-                    started,
-                    tilo_ui_base::widget::ResourceOperationStart::Accepted
-                )
-            {
-                self.actions.local_invocations.insert(
-                    operation_invocation,
-                    crate::app::runtime::LocalInvocation {
-                        address: address.clone(),
-                        kind,
-                        // A caller beside the window made it: no person's press names it.
-                        press: None,
-                    },
-                );
-                self.note_started_window_invocation(operation_invocation, address);
+            // Focus/selection/navigation belong to private view state. A view
+            // command must not finalize an unrelated in-progress document edit.
+            if kind != tilo_actions::OperationKind::View {
+                self.commit_action();
             }
-            if matches!(
-                started,
-                tilo_ui_base::widget::ResourceOperationStart::Accepted
-            ) || kind == tilo_actions::OperationKind::View
-            {
-                // Queued work and completed navigation apply their private
-                // presentation state in `sync`, even when the invocation
-                // changed no document and no input event follows it.
-                self.needs_sync = true;
-            }
-            if let tilo_ui_base::widget::ResourceOperationStart::Completed(output) = &started
-                && kind == tilo_actions::OperationKind::Effect
-                && invocation.is_none()
-            {
+            self.needs_sync = true;
+            self.layout.layout_dirty = true;
+            if kind == tilo_actions::OperationKind::Effect && invocation.is_none() {
                 self.collaboration
                     .manager
                     .send(CollabRequest::ResourceLocalEffect {
                         address: address.clone(),
                         update: tilo_actions::InvocationUpdate::Succeeded {
                             invocation: operation_invocation,
-                            output: output.clone(),
+                            output: tilo_actions::ActionOutput::default(),
                         },
                     });
             }
-            // Effect/view operations are allowed to switch presentation-only
-            // resources without touching Automerge.
-            self.invalidate_widget_resource_cache();
-            self.layout.layout_dirty = true;
-            Ok(started)
-        })();
-        drop(suspension);
-        if let (Some(observation), Some(encoded)) = (observation, captured_encoded) {
-            observation
-                .finish(&mut self.state.doc, &before, encoded, Some(context))
-                .map_err(|error| tilo_actions::ApiError::Failed(error.to_string()))?;
+            return Ok(tilo_ui_base::widget::ResourceOperationStart::Completed(
+                tilo_actions::ActionOutput::default(),
+            ));
         }
-        result
+        let operation_result = {
+            let route = self.primary_document_route();
+            let mut api = BrokerApi {
+                manager: &mut self.collaboration.manager,
+                broker_requests: &mut self.actions.broker_requests,
+                next_broker_request_id: &mut self.actions.next_broker_request_id,
+                pending_application_launches: &mut self.actions.pending_application_launches,
+            };
+            crate::invocation_scope::with_mounted_document(
+                route.clone(),
+                &mut self.state.doc,
+                |doc| {
+                    execute_resource_operation(
+                        self.root_widget.as_mut(),
+                        doc,
+                        &self.state.root,
+                        &self.actions.action_registry,
+                        self.actions.action_transport.as_mut(),
+                        ResourceOperation {
+                            target_route: route.clone(),
+                            address,
+                            resource,
+                            spec: resolved,
+                            encoded,
+                            actor,
+                            local_author: &self.local_author,
+                            broker_admitted,
+                            invocation: operation_invocation,
+                            source_invocation: broker_admitted.then_some(operation_invocation),
+                            ambient: ambient_context,
+                            api: Some(&mut api),
+                            press,
+                        },
+                    )
+                },
+            )
+        };
+        let started = match operation_result {
+            Ok(started) => started,
+            Err(message) => {
+                if kind == tilo_actions::OperationKind::Effect && invocation.is_none() {
+                    let update = tilo_actions::InvocationUpdate::Failed {
+                        invocation: operation_invocation,
+                        error: tilo_actions::ActionFailure {
+                            code: "action_failed".into(),
+                            message: message.to_string(),
+                            details: None,
+                            retryable: false,
+                        },
+                    };
+                    self.collaboration
+                        .manager
+                        .send(CollabRequest::ResourceLocalEffect {
+                            address: address.clone(),
+                            update,
+                        });
+                }
+                return Err(message);
+            }
+        };
+        if invocation.is_none()
+            && matches!(
+                started,
+                tilo_ui_base::widget::ResourceOperationStart::Accepted
+            )
+        {
+            self.actions.local_invocations.insert(
+                operation_invocation,
+                crate::app::runtime::LocalInvocation {
+                    address: address.clone(),
+                    kind,
+                    // A caller beside the window made it: no person's press names it.
+                    press: None,
+                },
+            );
+            self.note_started_window_invocation(operation_invocation, address);
+        }
+        if matches!(
+            started,
+            tilo_ui_base::widget::ResourceOperationStart::Accepted
+        ) || kind == tilo_actions::OperationKind::View
+        {
+            // Queued work and completed navigation apply their private
+            // presentation state in `sync`, even when the invocation
+            // changed no document and no input event follows it.
+            self.needs_sync = true;
+        }
+        if let tilo_ui_base::widget::ResourceOperationStart::Completed(output) = &started
+            && kind == tilo_actions::OperationKind::Effect
+            && invocation.is_none()
+        {
+            self.collaboration
+                .manager
+                .send(CollabRequest::ResourceLocalEffect {
+                    address: address.clone(),
+                    update: tilo_actions::InvocationUpdate::Succeeded {
+                        invocation: operation_invocation,
+                        output: output.clone(),
+                    },
+                });
+        }
+        // Effect/view operations are allowed to switch presentation-only
+        // resources without touching Automerge.
+        self.invalidate_widget_resource_cache();
+        self.layout.layout_dirty = true;
+        Ok(started)
     }
 
     #[cfg(feature = "model")]
@@ -2266,16 +1619,6 @@ impl App {
         changed
     }
 
-    /// Review pre-entry controls retained by the native managed History surface.
-    #[cfg(feature = "model")]
-    pub fn pending_history_controls(
-        &self,
-    ) -> Vec<crate::history_mode::pending_controls::PendingControlReview> {
-        self.history
-            .as_ref()
-            .map_or_else(Vec::new, |history| history.pending_control_reviews())
-    }
-
     /// Drives the production local idle body without creating a window or input.
     #[cfg(feature = "model")]
     #[cfg(any(test, feature = "test-support"))]
@@ -2291,90 +1634,16 @@ impl App {
         let _phase = tilo_actions::profiling::Phase::start("ui.dispatch_controls");
         // What an earlier pass refused and has not said yet is said first.
         self.say_refusals();
-        self.service_close_admission();
-        if self
-            .history
-            .as_ref()
-            .is_some_and(|history| history.captures_input())
-        {
-            self.discard_history_local_intents();
-            return 0;
-        }
-        // Embedded History refresh discards only its own hidden live queue.
         // Defer sibling work until this input frame ends without consuming it.
         if self.framework_input.get() {
             return 0;
         }
-        // A committed refresh temporarily closes the original native history
-        // check. Keep control/causal intents with their existing producers until
-        // the owner applies that capture and its worker rechecks the route.
-        // Nothing has crossed the action API yet; accepted deliveries retain
-        // the separate fail-closed guard in invoke_published_action.
-        if self.collaboration.manager.has_native_committed_primary()
-            && !self.published_action_history_ready()
-        {
-            return 0;
-        }
-        #[cfg(test)]
-        crate::history_mode::embedded::discard_active_output(self.root_widget.as_mut());
         let registered = self.control_domain.drain_partitioned();
         self.dispatch_drained_controls(registered)
     }
 
-    /// Invoke, as the person here, another provider's action a control of
-    /// this window is bound to ([`crate::bound_dispatch::BoundActionError::Hosted`]):
-    /// the provider admits and runs it as any caller's, through the broker.
-    #[cfg(feature = "model")]
-    fn invoke_hosted(
-        &mut self,
-        hosted: crate::bound_dispatch::HostedInvocation,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        if !self.collaboration.manager.is_connected() {
-            return Err(tilo_actions::ApiError::Unavailable {
-                code: "authoritative_host_unavailable".into(),
-                reason: format!(
-                    "`{}` runs this, and the workspace action broker is offline",
-                    hosted.provider
-                ),
-            });
-        }
-        let request_id = self.take_broker_request_id()?;
-        let request = tilo_actions::remote::InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: tilo_actions::InvocationId::new(),
-            target: tilo_actions::remote::RemoteActionTarget {
-                provider: hosted.provider,
-                address: hosted.address,
-            },
-            argument: hosted.argument,
-            context: None,
-            // Sent again with the person's yes, the call carries it, as the device's ask sends it.
-            confirmation: hosted
-                .approval
-                .map(tilo_actions::remote::Confirmation::Asked),
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
-        self.note_started_window_invocation(request.invocation, &request.target.address);
-        self.actions
-            .broker_requests
-            .insert(BrokerReply::Receipt(request.invocation), request_id);
-        self.actions.hosted_requests.insert(request_id);
-        self.collaboration
-            .manager
-            .send(CollabRequest::RemoteAction {
-                message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
-                press: tilo_ui_base::press::current(),
-            });
-        Ok(tilo_ui_base::widget::ResourceOperationStart::Accepted)
-    }
-
-    /// The provider answered the hosted invocation `request_id`
-    /// ([`Self::invoke_hosted`]): what it refused is said over the window,
-    /// as a refusal here is. Whether it was one.
+    /// The provider answered a hosted invocation `request_id`: what it refused
+    /// is said over the window, as a refusal here is. Whether it was one.
     #[cfg(feature = "model")]
     pub(super) fn settle_hosted(
         &mut self,
@@ -2483,31 +1752,14 @@ impl App {
             if self.action_publication_failure.is_some() {
                 break;
             }
-            let polled = if let Some(target) = self.actions.bound_invocations.get(&invocation) {
-                crate::bound_dispatch::poll_resource_operation(
-                    self.root_widget.as_mut(),
-                    &self.state.doc,
-                    target,
-                    invocation,
-                    pending.cancellation_requested,
-                )
-            } else {
-                Ok(tilo_ui_base::widget::poll_resource_operation(
-                    &mut *self.root_widget,
-                    invocation,
-                    pending.cancellation_requested,
-                    &self.state.doc,
-                    &self.state.root,
-                ))
-            };
-            let mut update = match polled {
-                Ok(Some(update)) => update,
-                Ok(None) => continue,
-                Err(_) => {
-                    self.actions.bound_invocations.remove(&invocation);
-                    self.actions.directed_invocations.remove(&invocation);
-                    continue;
-                }
+            let Some(mut update) = tilo_ui_base::widget::poll_resource_operation(
+                &mut *self.root_widget,
+                invocation,
+                pending.cancellation_requested,
+                &self.state.doc,
+                &self.state.root,
+            ) else {
+                continue;
             };
             if update.invocation() != invocation
                 || matches!(update, tilo_actions::InvocationUpdate::Accepted { .. })
@@ -2530,7 +1782,6 @@ impl App {
                     if !continuation.outstanding.is_empty() {
                         // It answers once the host admitted its edits.
                         continuation.deferred = Some((pending.wire_id, update));
-                        self.actions.bound_invocations.remove(&invocation);
                         self.actions.directed_invocations.remove(&invocation);
                         changed = true;
                         continue;
@@ -2538,17 +1789,7 @@ impl App {
                     update = continuation.settle(update);
                 }
             }
-            if update.is_terminal()
-                && self.queue_documents_before_terminal()
-                    == crate::app::document_routes::Handoff::Stopped
-            {
-                // Keep admitted lifecycle state; do not poll the completed
-                // operation again or fabricate a no-effect refusal.
-                changed = true;
-                break;
-            }
             if update.is_terminal() {
-                self.actions.bound_invocations.remove(&invocation);
                 self.actions.directed_invocations.remove(&invocation);
                 self.actions.acting_for.remove(&invocation);
                 // As a direct answer, it waits for what it caused to land.
@@ -2578,45 +1819,17 @@ impl App {
             .map(|(invocation, local)| (*invocation, local.address.clone(), local.kind))
             .collect::<Vec<_>>();
         for (invocation, address, kind) in local_invocations {
-            let polled = if let Some(target) = self.actions.bound_invocations.get(&invocation) {
-                crate::bound_dispatch::poll_resource_operation(
-                    self.root_widget.as_mut(),
-                    &self.state.doc,
-                    target,
-                    invocation,
-                    false,
-                )
-            } else {
-                Ok(tilo_ui_base::widget::poll_resource_operation(
-                    &mut *self.root_widget,
-                    invocation,
-                    false,
-                    &self.state.doc,
-                    &self.state.root,
-                ))
-            };
-            let update = match polled {
-                Ok(Some(update)) => update,
-                Ok(None) => continue,
-                Err(_) => {
-                    self.actions.bound_invocations.remove(&invocation);
-                    self.actions.local_invocations.remove(&invocation);
-                    if self.close_admission.save_local == Some(invocation) {
-                        self.close_admission.save_result =
-                            Some(Err("save target is no longer available".into()));
-                    }
-                    continue;
-                }
+            let Some(update) = tilo_ui_base::widget::poll_resource_operation(
+                &mut *self.root_widget,
+                invocation,
+                false,
+                &self.state.doc,
+                &self.state.root,
+            ) else {
+                continue;
             };
             let invalid_identity = update.invocation() != invocation;
-            if !invalid_identity && self.close_admission.save_local == Some(invocation) {
-                self.observe_close_save(&update);
-            } else if invalid_identity && self.close_admission.save_local == Some(invocation) {
-                self.close_admission.save_result =
-                    Some(Err("save returned an invalid invocation identity".into()));
-            }
             if update.is_terminal() || invalid_identity {
-                self.actions.bound_invocations.remove(&invocation);
                 self.actions.local_invocations.remove(&invocation);
             }
             // A caller that invoked from beside the window — the display-less driver runs a
@@ -2663,7 +1876,7 @@ impl App {
     pub fn open_action_palette(&mut self) {
         let _entry = self.enter_wake_scope();
         let (key, permission_generation) = self.ensure_local_resource_cache();
-        let mut resources = self
+        let resources = self
             .actions
             .local_resource_cache
             .borrow()
@@ -2673,7 +1886,6 @@ impl App {
             })
             .and_then(|cache| cache.resources.clone())
             .unwrap_or_default();
-        resources.extend(self.history_local_resources());
         let cached_open_resources = {
             self.actions
                 .open_resource_search_cache
@@ -2693,14 +1905,7 @@ impl App {
             });
             provider
         });
-        let bound = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        )
-        .unwrap_or_default();
-        let mut providers = crate::bound_dispatch::search_providers(self.root_widget.as_ref());
+        let mut providers = collect_search_providers(self.root_widget.as_ref());
         providers.push(Box::new(open_resources));
         let mut palette = match self.palette_source {
             PaletteSource::Owned { renderer, field } => {
@@ -2711,7 +1916,6 @@ impl App {
             ),
         };
         palette.load_open_resources(&resources);
-        palette.load_bound_resources(bound);
         palette.set_providers(providers);
         palette.open();
         self.actions.palette_window = self.tree().invoking_window_rect();
@@ -2763,21 +1967,7 @@ impl App {
             self.floating.search_requests.push(request.clone());
             return true;
         }
-        if !self.actions.search_in_host || self.presents_search() {
-            return false;
-        }
-        let Some(bound) = self
-            .root_widget
-            .as_any()
-            .and_then(|any| any.downcast_ref::<crate::widget::BoundAppWidget>())
-        else {
-            return false;
-        };
-        bound
-            .component
-            .callback_binding()
-            .request_search(request.clone());
-        true
+        false
     }
 
     /// `/` pressed with nothing focused that types it: open search of this
@@ -2911,7 +2101,7 @@ impl App {
     #[cfg(feature = "model")]
     fn refuse_at(&mut self, error: &tilo_actions::ApiError, anchor: Option<vello::kurbo::Rect>) {
         self.actions.refused.push(error.to_string());
-        self.refuse_press_at(crate::bound_dispatch::refusal_reason(error), anchor);
+        self.refuse_press_at(refusal_reason(error), anchor);
     }
 
     /// A press no control answered is refused at the control it landed on, in the words the
@@ -3010,22 +2200,6 @@ impl App {
         self.actions.action_palette = None;
     }
 
-    /// Run `f` on the root of the app component this window shows, inside
-    /// that component's own frame: for a test, or a host, reaching into the
-    /// mounted app between frames. `None` without a mounted component.
-    #[cfg(feature = "model")]
-    pub fn with_component_root<U>(&mut self, f: impl FnOnce(&mut dyn Widget) -> U) -> Option<U> {
-        // Whatever `f` does to it is no change the tracking sees.
-        self.mark_semantic_tree_stale();
-        let bound = self
-            .root_widget
-            .as_any_mut()?
-            .downcast_mut::<crate::widget::BoundAppWidget>()?;
-        let binding = bound.component.callback_binding();
-        let _entry = binding.enter().ok()?;
-        Some(f(bound.component.root.as_deref_mut()?))
-    }
-
     #[cfg(feature = "model")]
     pub fn action_palette(&self) -> Option<&crate::action_palette::ActionPalette> {
         self.actions.action_palette.as_deref()
@@ -3048,7 +2222,6 @@ impl App {
             .filter(|cache| cache.key == key && cache.permission_generation == generation)
             .and_then(|cache| cache.resources.clone())
             .unwrap_or_default();
-        resources.extend(self.history_local_resources());
         let lazy_resource_ids = self
             .actions
             .action_palette
@@ -3056,47 +2229,14 @@ impl App {
             .map(crate::action_palette::ActionPalette::referenced_action_resource_ids)
             .unwrap_or_default();
         for id in lazy_resource_ids {
-            if let Some(resource) = crate::bound_dispatch::resolve_unbound_resource(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                &id,
-            ) {
-                resources.push(resource);
-            }
-        }
-        let mut bound = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        )
-        .unwrap_or_default();
-        let targets = self
-            .actions
-            .action_palette
-            .as_deref()
-            .map(crate::action_palette::ActionPalette::referenced_bound_targets)
-            .unwrap_or_default();
-        for target in targets {
-            if let Some(snapshot) = bound
-                .iter_mut()
-                .find(|snapshot| snapshot.binding.same_component(&target.binding))
-                && tilo_actions::api::resolve(snapshot.resources(), &target.address.address)
-                    .is_none()
-                && let Ok(Some(resource)) = crate::bound_dispatch::resolve_component_resource(
-                    self.root_widget.as_mut(),
-                    &self.state.doc,
-                    &target.binding,
-                    &target.address.address.resource,
-                    &target.address.address.action,
-                )
+            if let Some(resource) =
+                resolve_unbound_resource(self.root_widget.as_ref(), &self.state.doc, &id)
             {
-                snapshot.extend([resource]);
+                resources.push(resource);
             }
         }
         if let Some(palette) = self.actions.action_palette.as_deref_mut() {
             palette.refresh_open_resources(&resources);
-            palette.load_bound_resources(bound);
         }
     }
 
@@ -3157,24 +2297,6 @@ impl App {
         // redraw's structural-change condition for the next layout solve.
         self.layout.request_rebuild();
         let root = self.state.root.clone();
-        let exact_capture = self
-            .actions
-            .action_palette
-            .as_deref()
-            .and_then(crate::action_palette::ActionPalette::history_exact_capture_request);
-        if let Some((target, invocation, original_arguments)) = exact_capture {
-            let observation = crate::bound_dispatch::control_observation_with_arguments(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                &target,
-                &invocation,
-                &original_arguments,
-            )
-            .map_err(|error| error.to_string());
-            if let Some(palette) = self.actions.action_palette.as_deref_mut() {
-                palette.retain_history_exact_observation(observation);
-            }
-        }
         // An operation row may have fired. Document mutations go through the
         // deterministic executor; effects/views route to the owning widget.
         let pending = self
@@ -3189,13 +2311,7 @@ impl App {
             let result = self.run_palette_operation(&pending);
             if let Err(error) = result {
                 tracing::warn!(%error, "resource operation failed");
-                if pending.history_target.is_some() {
-                    if let Some(palette) = self.actions.action_palette.as_deref_mut() {
-                        palette.retain_history_refusal(pending, error.to_string());
-                    }
-                } else {
-                    self.refuse_visibly(&error);
-                }
+                self.refuse_visibly(&error);
             } else {
                 self.layout.layout_dirty = true;
             }
@@ -3206,26 +2322,17 @@ impl App {
             .actions
             .action_palette
             .as_deref_mut()
-            .and_then(super::action_palette::ActionPalette::take_scoped_navigation);
-        if let Some((action_id, binding)) = navigation {
-            if let Some(binding) = binding {
-                let _ = crate::bound_dispatch::activate_bound_search(
-                    self.root_widget.as_mut(),
-                    &mut self.state.doc,
-                    &binding,
-                    &action_id,
-                );
-            } else {
-                let nav_before = self.state.doc.get_heads();
-                crate::search::capability::activate_search_result(
-                    self.root_widget.as_mut(),
-                    &action_id,
-                    &mut tilo_ui_base::widget::Edits::lend(&mut self.state.doc),
-                    &root,
-                );
-                if self.state.doc.get_heads() != nav_before {
-                    self.state.record_committed_action(nav_before, None, None);
-                }
+            .and_then(super::action_palette::ActionPalette::take_navigation);
+        if let Some(action_id) = navigation {
+            let nav_before = self.state.doc.get_heads();
+            crate::search::capability::activate_search_result(
+                self.root_widget.as_mut(),
+                &action_id,
+                &mut tilo_ui_base::widget::Edits::lend(&mut self.state.doc),
+                &root,
+            );
+            if self.state.doc.get_heads() != nav_before {
+                self.state.record_committed_action(nav_before, None, None);
             }
             self.needs_sync = true;
             self.layout.layout_dirty = true;
@@ -3377,26 +2484,6 @@ impl App {
     }
 
     #[cfg(feature = "model")]
-    pub(crate) fn component_awaits(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-    ) -> bool {
-        let address = &target.address.address;
-        crate::bound_dispatch::component_awaits_resource(
-            self.root_widget.as_mut(),
-            &self.state.doc,
-            &target.binding,
-            &address.resource,
-            &address.action,
-        )
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn bound_publication(&self) -> &crate::bound_dispatch::BoundPublication {
-        &self.actions.bound_publication
-    }
-
-    #[cfg(feature = "model")]
     pub(crate) fn broker_connected(&self) -> bool {
         self.collaboration.manager.is_connected()
     }
@@ -3417,8 +2504,7 @@ impl App {
     }
 
     /// Whether the person's press of what `intent` calls, as the window declares it, waits for
-    /// their yes ([`crate::bound_dispatch::press_asks`]): what the device asks where the window
-    /// does not offer the action itself.
+    /// their yes: what the device asks where the window does not offer the action itself.
     #[cfg(feature = "model")]
     pub(crate) fn declared_press_asks(&self, intent: &tilo_actions::ControlInvocation) -> bool {
         let key = self.ensure_declared_resource_cache();
@@ -3447,29 +2533,11 @@ impl App {
     }
 
     #[cfg(feature = "model")]
-    pub(crate) fn invoke_bound_control(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-        request: &ResourceInvocation<'_>,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        self.invoke_bound_target_with_broker(target, request, None)
-    }
-
-    #[cfg(feature = "model")]
     pub(crate) fn invoke_outer_control(
         &mut self,
         request: &ResourceInvocation<'_>,
     ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
         self.invoke_unbound_resource_action(request)
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn history_address(
-        &mut self,
-        address: &tilo_actions::ActionAddress,
-        argument: Option<&str>,
-    ) -> Option<Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError>> {
-        self.invoke_history_address_local(address, argument)
     }
 
     #[cfg(feature = "model")]
@@ -3481,30 +2549,15 @@ impl App {
     }
 
     #[cfg(feature = "model")]
-    pub(crate) fn is_host_action_resource(&self, resource: &str) -> bool {
-        resource == local_input_capture::UNSAVED_RESOURCE
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn embedded_history_acted(&mut self) {
-        self.needs_sync = true;
-        self.layout.layout_dirty = true;
-    }
-
-    #[cfg(feature = "model")]
     pub(crate) fn take_search_invocation(
         &mut self,
         intent: &tilo_actions::ControlInvocation,
-        owner: Option<&crate::bound_dispatch::CallbackBinding>,
     ) -> bool {
         let Some(request) = crate::widget::search_request::SearchRequest::from_invocation(intent)
         else {
             return false;
         };
-        match owner {
-            Some(binding) if !self.presents_search() => binding.request_search(request),
-            _ => self.open_search(request),
-        }
+        self.open_search(request);
         true
     }
 
@@ -3516,6 +2569,648 @@ impl App {
         let anchor = self.tree().acting_control_rect();
         self.refuse_at(error, anchor);
     }
+}
+
+#[cfg(feature = "model")]
+fn api_error_code(error: &tilo_actions::ApiError) -> &str {
+    if let tilo_actions::ApiError::Unavailable { code, .. } = error
+        && matches!(
+            code.as_str(),
+            "cross_resource_reentry"
+                | "ambiguous_action_target"
+                | "bound_broker_route_unavailable"
+                | "undeclared_document_mutation"
+        )
+    {
+        return code;
+    }
+    error.code()
+}
+
+#[cfg(feature = "model")]
+fn refusal_reason(error: &tilo_actions::ApiError) -> String {
+    use tilo_actions::ApiError;
+    let reason = match error {
+        ApiError::Unknown(_) | ApiError::UnregisteredType(_) => {
+            "It isn't available to you here.".to_owned()
+        }
+        ApiError::ConfirmationRequired => "It needs your go-ahead first.".to_owned(),
+        ApiError::Unavailable { code, reason } => {
+            internal_refusal(code).map_or_else(|| reason.clone(), str::to_owned)
+        }
+        ApiError::Refused { reason, .. } | ApiError::Failed(reason) => reason.clone(),
+        ApiError::MissingArgument(_)
+        | ApiError::UnexpectedArgument(_)
+        | ApiError::InvalidArguments(_)
+        | ApiError::ArgumentOutOfRange { .. } => "It couldn't run. Try again.".to_owned(),
+    };
+    let mut reason = reason.trim().to_owned();
+    if let Some(first) = reason.chars().next()
+        && first.is_lowercase()
+    {
+        reason = first.to_uppercase().chain(reason.chars().skip(1)).collect();
+    }
+    if !reason.ends_with(['.', '!', '?']) {
+        reason.push('.');
+    }
+    reason
+}
+
+#[cfg(feature = "model")]
+fn internal_refusal(code: &str) -> Option<&'static str> {
+    const UNREACHABLE: &str = "It can't be reached right now. Try again.";
+    const CHANGED: &str = "It changed before it could run. Try again.";
+    const COULD_NOT_RUN: &str = "It couldn't run. Try again.";
+    Some(match code {
+        "authoritative_host_unavailable"
+        | "broker_unavailable"
+        | "bound_broker_route_required"
+        | "bound_broker_route_unavailable"
+        | "provider_unavailable"
+        | "remote_actions_unavailable"
+        | "application_launch_broker_disconnected" => UNREACHABLE,
+        "stale_pending_palette_action"
+        | "stale_pending_control"
+        | "stale_deferred_intent"
+        | "stale_revision"
+        | "published_invocation_revision_changed"
+        | "published_invocation_contract_changed"
+        | "action_document_replaced"
+        | "closed_lifetime"
+        | "resource_unavailable" => CHANGED,
+        "cross_resource_reentry"
+        | "ambiguous_action_target"
+        | "ambiguous_action_identity"
+        | "undeclared_document_mutation"
+        | "unsupported_continuation_identity"
+        | "unsupported_deferred_intent"
+        | "published_invocation_unauthorized"
+        | "publication_identity_collision"
+        | "private_view"
+        | "native_history_unobserved"
+        | "native_history_unconfirmed"
+        | "history_action_unavailable"
+        | "history_action_ambiguous"
+        | "broker_request_identity_exhausted"
+        | "application_launch_queue_full"
+        | "application_launch_invalid_receipt"
+        | "action_invocation_identity_conflict"
+        | "unknown_action"
+        | "unknown_invocation"
+        | "invocation_conflict"
+        | "invalid_arguments" => COULD_NOT_RUN,
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "model")]
+fn press_asks(
+    spec: &tilo_actions::ActionSpec,
+    typed: Option<&serde_json::Map<String, serde_json::Value>>,
+    argument: Option<&str>,
+    approval: Option<&tilo_actions::remote::asked::Approval>,
+    pressed: bool,
+) -> Result<(), tilo_actions::ApiError> {
+    let confirmation = match typed {
+        Some(arguments) => spec.confirmation_for_json(arguments),
+        None => spec.confirmation_for_argument(argument),
+    };
+    let contract_asks = !matches!(confirmation, tilo_actions::ConfirmationPolicy::None)
+        && !tilo_ui_controls::widget::shift_skips_confirmation(spec.contract.can_be_undone());
+    let press_asks = pressed
+        && spec
+            .confirms_for(typed, argument)
+            .on_press(tilo_ui_controls::widget::shift_held());
+    if approval.is_none() && (contract_asks || press_asks) {
+        Err(tilo_actions::ApiError::ConfirmationRequired)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(feature = "model")]
+fn own_device_refusal() -> tilo_actions::ApiError {
+    tilo_actions::ApiError::Unavailable {
+        code: "own_device".into(),
+        reason: "This action acts on the device of whoever invokes it: here, the host presence's"
+            .into(),
+    }
+}
+
+#[cfg(feature = "model")]
+fn runs_own_device(
+    actor: &tilo_actions::Actor,
+    local_author: &tilo_actions::MemberId,
+    broker_admitted: bool,
+    ambient: Option<&tilo_actions::ActionContext>,
+) -> bool {
+    actor.member_id() == Some(local_author)
+        || (broker_admitted
+            && ambient
+                .and_then(|context| context.invoker.as_ref())
+                .is_some_and(|invoker| {
+                    invoker.acting.by == *actor
+                        && invoker.acting.is_agent()
+                        && Some(invoker.acting.acted_for_person()) == Some(local_author.person_id())
+                }))
+}
+
+#[cfg(feature = "model")]
+fn find_action_resource<'a>(
+    resources: &'a [tilo_actions::ResourceSpec],
+    id: &str,
+) -> Option<&'a tilo_actions::ResourceSpec> {
+    resources.iter().find_map(|resource| {
+        if resource.id.as_str() == id {
+            Some(resource)
+        } else {
+            find_action_resource(&resource.children, id)
+        }
+    })
+}
+
+#[cfg(feature = "model")]
+fn for_each_unbound_widget(widget: &dyn Widget, visit: &mut dyn FnMut(&dyn Widget)) {
+    if tilo_ui_base::widget::component_walk::has_separate_document_owner(widget) {
+        return;
+    }
+    visit(widget);
+    widget.for_each_child(&mut |child| for_each_unbound_widget(child, visit));
+}
+
+#[cfg(feature = "model")]
+pub(super) fn collect_widget_resources(
+    widget: &dyn Widget,
+    doc: &automerge::AutoCommit,
+    resources: &mut Vec<tilo_actions::ResourceSpec>,
+) {
+    let presence = crate::invocation_scope::current_presence();
+    let mut taken = tilo_ui_controls::widget::resources::TakenResources::default();
+    for_each_unbound_widget(widget, &mut |widget| {
+        let found: Vec<_> =
+            tilo_ui_controls::widget::resources::resources_for(widget, presence.as_ref(), doc)
+                .into_iter()
+                .filter(|resource| !taken.holds(resource.id.as_str()))
+                .collect();
+        for resource in &found {
+            taken.take(resource.id.as_str());
+        }
+        resources.extend(found);
+    });
+}
+
+#[cfg(feature = "model")]
+fn collect_presence_resources(
+    widget: &dyn Widget,
+    doc: &automerge::AutoCommit,
+    presence: &tilo_actions::PresenceId,
+    resources: &mut Vec<tilo_actions::ResourceSpec>,
+) {
+    let mut taken = tilo_ui_controls::widget::resources::TakenResources::default();
+    for_each_unbound_widget(widget, &mut |widget| {
+        let found: Vec<_> =
+            tilo_ui_controls::widget::resources::resources_for(widget, Some(presence), doc)
+                .into_iter()
+                .filter(|resource| !taken.holds(resource.id.as_str()))
+                .collect();
+        for resource in &found {
+            taken.take(resource.id.as_str());
+        }
+        resources.extend(found);
+    });
+}
+
+#[cfg(feature = "model")]
+fn resolve_unbound_resource(
+    widget: &dyn Widget,
+    doc: &automerge::AutoCommit,
+    id: &str,
+) -> Option<tilo_actions::ResourceSpec> {
+    let presence = crate::invocation_scope::current_presence();
+    let mut found = None;
+    for_each_unbound_widget(widget, &mut |widget| {
+        if found.is_none() {
+            found = tilo_ui_controls::widget::resources::resource_for(
+                widget,
+                presence.as_ref(),
+                doc,
+                id,
+            );
+        }
+    });
+    found
+}
+
+#[cfg(feature = "model")]
+fn unbound_resource_pending(widget: &dyn Widget, id: &str) -> bool {
+    if tilo_ui_base::widget::component_walk::has_separate_document_owner(widget) {
+        return false;
+    }
+    let mut pending = tilo_ui_controls::widget::resources::resource_pending(widget, id);
+    widget.for_each_child(&mut |child| {
+        pending = pending || unbound_resource_pending(child, id);
+    });
+    pending
+}
+
+#[cfg(feature = "model")]
+fn collect_search_providers(root: &dyn Widget) -> Vec<Box<dyn crate::search::SearchProvider>> {
+    let mut found = Vec::new();
+    for_each_unbound_widget(root, &mut |widget| {
+        found.extend(crate::search::capability::search_providers(widget));
+    });
+    found
+}
+
+#[cfg(feature = "model")]
+fn collect_search_provider_descriptors(
+    root: &dyn Widget,
+) -> Vec<crate::search::capability::SearchProviderDescriptor> {
+    let mut found = Vec::new();
+    for_each_unbound_widget(root, &mut |widget| {
+        found.extend(crate::search::capability::search_provider_descriptors(
+            widget,
+        ));
+    });
+    found
+}
+
+#[cfg(feature = "model")]
+struct ResourceOperation<'a> {
+    target_route: Option<::collaboration::RouteSpec>,
+    address: &'a tilo_actions::ActionAddress,
+    resource: &'a tilo_actions::ResourceSpec,
+    spec: &'a tilo_actions::ActionSpec,
+    encoded: tilo_actions::EncodedAction,
+    actor: &'a tilo_actions::Actor,
+    local_author: &'a tilo_actions::MemberId,
+    broker_admitted: bool,
+    invocation: tilo_actions::InvocationId,
+    source_invocation: Option<tilo_actions::InvocationId>,
+    ambient: Option<&'a tilo_actions::ActionContext>,
+    api: Option<&'a mut dyn crate::session_api::SessionApi>,
+    press: Option<u32>,
+}
+
+#[cfg(feature = "model")]
+fn operation_failure(reason: String) -> tilo_actions::ApiError {
+    if reason == tilo_actions::api::NOT_READY_REASON {
+        return tilo_actions::ApiError::Unavailable {
+            code: tilo_actions::api::NOT_READY.to_owned(),
+            reason,
+        };
+    }
+    tilo_actions::ApiError::Failed(reason)
+}
+
+#[cfg(feature = "model")]
+fn operation_refusal(refusal: tilo_resource::Refusal) -> tilo_actions::ApiError {
+    match refusal.code() {
+        Some(code) if code != tilo_actions::api::NOT_READY => {
+            tilo_actions::ApiError::refused(tilo_actions::ActionError::from(refusal))
+        }
+        _ => operation_failure(refusal.into_reason()),
+    }
+}
+
+#[cfg(feature = "model")]
+fn minted_items(
+    doc: &automerge::AutoCommit,
+    kind: &str,
+    minted: &[String],
+    envelope: &tilo_actions::ActionEnvelope,
+) -> Vec<(String, String)> {
+    let mut stored = std::collections::HashMap::new();
+    let ids: Vec<String> = if minted.is_empty() {
+        let mut found = Vec::new();
+        for keys in tilo_resource::minted_keys(envelope) {
+            let Some((id, obj)) = keys
+                .into_iter()
+                .find_map(|id| tilo_resource::minted_entry(&id).map(|obj| (id, obj)))
+            else {
+                break;
+            };
+            stored.insert(id.clone(), obj);
+            found.push(id);
+        }
+        found
+    } else {
+        for id in minted {
+            if let Some(obj) = tilo_resource::minted_entry(id) {
+                stored.insert(id.clone(), obj);
+            }
+        }
+        minted.to_vec()
+    };
+    if stored.is_empty() {
+        return Vec::new();
+    }
+    let mut own: std::collections::HashMap<&automerge::ObjId, Option<String>> =
+        std::collections::HashMap::new();
+    let own_key = |obj: &automerge::ObjId| -> Option<String> {
+        let parent = automerge::ReadDoc::parents(&*doc, obj).ok()?.next()?;
+        match parent.prop {
+            automerge::Prop::Map(key)
+                if parent.obj == automerge::ROOT && key != tilo_resource::collection::VALUE =>
+            {
+                Some(key)
+            }
+            _ => None,
+        }
+    };
+    let made = |id: &str| -> bool {
+        stored.get(id).is_some_and(|obj| {
+            automerge::ReadDoc::get(&*doc, obj, id)
+                .ok()
+                .flatten()
+                .is_some()
+        })
+    };
+    let mut top = Vec::new();
+    for id in &ids {
+        let Some(obj) = stored.get(id.as_str()) else {
+            continue;
+        };
+        let key = own.entry(obj).or_insert_with(|| own_key(obj)).clone();
+        if let Some(key) = key
+            && made(id)
+        {
+            top.push((id.clone(), format!("{kind}/{key}/{id}")));
+        }
+    }
+    if !top.is_empty() {
+        return top;
+    }
+    let depth = |path: &str| path.split('/').count();
+    let mut paths: std::collections::HashMap<&automerge::ObjId, Option<String>> =
+        std::collections::HashMap::new();
+    ids.into_iter()
+        .filter_map(|id| {
+            let obj = stored.get(id.as_str())?;
+            if !made(&id) {
+                return None;
+            }
+            let path = paths
+                .entry(obj)
+                .or_insert_with(|| {
+                    tilo_resource::collection::path_to(&*doc, obj).map(|path| path.join("/"))
+                })
+                .clone()?;
+            (depth(&path) == 3).then(|| {
+                let address = format!("{kind}/{path}/{id}");
+                (id, address)
+            })
+        })
+        .collect()
+}
+
+#[cfg(feature = "model")]
+fn with_made(
+    value: Option<serde_json::Value>,
+    minted: &[String],
+    items: &[(String, String)],
+) -> Option<serde_json::Value> {
+    if minted.is_empty() && items.is_empty() {
+        return value;
+    }
+    let made: Vec<serde_json::Value> = items
+        .iter()
+        .map(|(id, address)| serde_json::json!({"id": id, "address": address}))
+        .collect();
+    let mut fields = match value {
+        Some(serde_json::Value::Object(fields)) => fields,
+        None | Some(serde_json::Value::Null) => serde_json::Map::new(),
+        Some(other) => return Some(other),
+    };
+    if !minted.is_empty() {
+        fields
+            .entry("minted")
+            .or_insert_with(|| serde_json::json!(minted));
+    }
+    if !made.is_empty() {
+        fields.insert("made".into(), serde_json::Value::Array(made));
+    }
+    Some(serde_json::Value::Object(fields))
+}
+
+#[cfg(feature = "model")]
+fn execute_resource_operation(
+    widget: &mut dyn Widget,
+    doc: &mut automerge::AutoCommit,
+    path: &automerge::ObjId,
+    registry: &tilo_actions::ActionRegistry,
+    transport: &mut dyn tilo_actions::ActionTransport,
+    operation: ResourceOperation<'_>,
+) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
+    let ResourceOperation {
+        target_route,
+        address,
+        resource,
+        spec,
+        encoded,
+        actor,
+        local_author,
+        broker_admitted,
+        invocation,
+        source_invocation,
+        ambient,
+        api,
+        press: op_press,
+    } = operation;
+    debug_assert!(
+        !broker_admitted || source_invocation.is_some(),
+        "admitted operation {address:?} must retain its source invocation"
+    );
+    if spec.contract.runs_on_invokers_device()
+        && !runs_own_device(actor, local_author, broker_admitted, ambient)
+    {
+        return Err(own_device_refusal());
+    }
+    crate::invocation_scope::check_shown_here(actor, local_author, resource, spec)?;
+    let mut context = spec.history_context(resource.id.as_str(), &resource.kind, &resource.label);
+    if let Some(ambient) = ambient {
+        context = context.enriched_by(ambient);
+    }
+    if context.app.is_none()
+        && let Some(route) = target_route.as_ref()
+    {
+        context = context.with_app(&route.app_id, &route.app_id);
+    }
+    if context.invoker.is_none() {
+        context =
+            context.with_invoker(tilo_actions::ActionInvoker::admitted(&actor.clone().into()));
+    }
+    let mut context = context.with_source_invocation(source_invocation);
+    if !spec.carries_actions()
+        && let Some(described) = tilo_actions::Described::of_published(
+            &encoded,
+            tilo_actions::ActionKey::new("", &resource.kind, &spec.id),
+        )
+    {
+        context = context.with_described(described);
+    }
+
+    let asked_of_session = encoded.type_id == collab_types::app_actions::OPEN_APP_OPERATION;
+    let started = if spec.kind == tilo_actions::OperationKind::Document {
+        let action = registry
+            .decode(&encoded)
+            .map_err(tilo_actions::ApiError::decoding)?;
+        if spec.deferred_invocation_type().is_some() && action.locus() != spec.locus {
+            return Err(tilo_actions::ApiError::Failed(
+                "Deferred action locus differs from its declaration".into(),
+            ));
+        }
+        let declared = matches!(spec.contract.result, tilo_actions::ResultSpec::Json { .. });
+        let indexed = declared
+            && doc.diff_cursor().is_empty()
+            && automerge::transaction::Transactable::pending_ops(doc) == 0;
+        if indexed {
+            doc.update_diff_cursor();
+        }
+        let start = doc.get_heads();
+        let writer =
+            crate::history_source::authors::device_actor(&actor.actor_bytes(), doc.get_actor());
+        let dispatched =
+            if broker_admitted && action.locus() == tilo_actions::ExecutionLocus::ServerPreferred {
+                tilo_actions::apply_local_with_context(
+                    doc,
+                    action.as_ref(),
+                    encoded,
+                    Some(writer.as_slice()),
+                    context,
+                )
+                .map(tilo_actions::Dispatched::AppliedLocal)
+                .map_err(|e| tilo_actions::ApiError::Failed(e.to_string()))
+            } else {
+                tilo_actions::dispatch_by_with_context(
+                    doc,
+                    action.as_ref(),
+                    encoded,
+                    transport,
+                    Some(writer.as_slice()),
+                    context,
+                )
+                .map_err(|e| tilo_actions::ApiError::Failed(e.to_string()))
+            };
+        if indexed && dispatched.is_err() {
+            doc.reset_diff_cursor();
+        }
+        let applied = match dispatched? {
+            tilo_actions::Dispatched::AppliedLocal(envelope) => Some(envelope),
+            tilo_actions::Dispatched::SubmittedToHost(_) => None,
+        };
+        let before = applied.as_ref().map(|_| start);
+        let value = declared
+            .then(|| {
+                before.as_ref().and_then(|before| {
+                    let after = doc.get_heads();
+                    let changes = doc.diff(before, &after);
+                    tilo_ui_controls::widget::resources::document_action_result(
+                        &*widget, doc, address, &changes,
+                    )
+                })
+            })
+            .and_then(|value| match value {
+                None if declared => Some(serde_json::Value::Null),
+                value => value,
+            });
+        if indexed {
+            doc.reset_diff_cursor();
+        }
+        let minted = tilo_resource::take_minted();
+        let made = match (applied.as_ref(), before.as_ref()) {
+            (Some(envelope), Some(_)) => minted_items(doc, &resource.kind, &minted, envelope),
+            _ => Vec::new(),
+        };
+        let value = with_made(value, &minted, &made);
+        let resources = made.into_iter().map(|(_, address)| address).collect();
+        let output = tilo_actions::ActionOutput { value, resources };
+        if !matches!(
+            spec.contract.execution,
+            tilo_actions::ExecutionMode::Immediate
+        ) && let Some(envelope) = applied.as_ref()
+            && let Some(effects) = tilo_ui_base::widget::capability::capability_mut::<
+                dyn tilo_ui_base::widget::document_effects::DocumentEffects,
+            >(widget)
+        {
+            let operation = tilo_ui_base::widget::ResourceOperation::local(
+                source_invocation.unwrap_or(invocation),
+                tilo_actions::OperationKind::Document,
+                &envelope.action.type_id,
+                &envelope.action.payload,
+            );
+            let before = envelope.base_change_hashes();
+            let applied = tilo_ui_base::widget::document_effects::AppliedDocument {
+                invocation,
+                before: &before,
+                document: doc,
+                output: output.clone(),
+            };
+            effects
+                .start_document_effects(&operation, &applied)
+                .map_err(tilo_actions::ApiError::Failed)?
+                .unwrap_or(tilo_ui_base::widget::ResourceOperationStart::Completed(
+                    output,
+                ))
+        } else {
+            tilo_ui_base::widget::ResourceOperationStart::Completed(output)
+        }
+    } else if encoded.type_id == collab_types::app_actions::OPEN_APP_OPERATION {
+        crate::session_api::start_application_launch(
+            api,
+            target_route.as_ref(),
+            &encoded.payload,
+            source_invocation.unwrap_or(invocation),
+            broker_admitted,
+        )?
+    } else {
+        let target = target_route
+            .map(|route| tilo_ui::operation_target::OperationTarget::new(route, address.clone()));
+        let op = tilo_ui_base::widget::ResourceOperation::local(
+            invocation,
+            spec.kind,
+            &encoded.type_id,
+            &encoded.payload,
+        )
+        .with_target(
+            target
+                .as_ref()
+                .map(|target| target as &(dyn std::any::Any + Send + Sync)),
+        )
+        .with_resource(resource.id.as_str())
+        .with_press(op_press);
+        tilo_actions::with_invoking_context(ambient.cloned(), || {
+            tilo_ui_base::widget::start_operation_refused(
+                &mut *widget,
+                &op,
+                &mut tilo_ui_base::widget::Edits::lend(doc),
+                path,
+            )
+        })
+        .map_err(operation_refusal)?
+        .ok_or_else(|| tilo_actions::ApiError::Unknown(address.clone()))?
+    };
+    match &started {
+        tilo_ui_base::widget::ResourceOperationStart::Accepted
+            if !asked_of_session
+                && matches!(
+                    spec.contract.execution,
+                    tilo_actions::ExecutionMode::Immediate
+                ) =>
+        {
+            return Err(tilo_actions::ApiError::Failed(
+                "an immediate operation cannot remain pending".into(),
+            ));
+        }
+        tilo_ui_base::widget::ResourceOperationStart::Completed(output) => {
+            spec.contract
+                .result
+                .validate(output)
+                .map_err(tilo_actions::ApiError::Failed)?;
+        }
+        tilo_ui_base::widget::ResourceOperationStart::Accepted => {}
+    }
+    Ok(started)
 }
 
 /// The revision of the permissions every window shares: an outside authority's change moves it. A

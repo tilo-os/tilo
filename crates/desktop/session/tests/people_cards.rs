@@ -137,25 +137,7 @@ fn who_is_here_up(session: &Session) -> bool {
     session.shell_says("People here now") || session.shell_says("Nobody else is here")
 }
 
-/// The node `label` names, as the reader an assistive client is reads it, and the place of the
-/// window the shell exports it in.
-fn a11y_node(session: &Session, label: &str) -> (usize, ui::accesskit::NodeId) {
-    let windows = session.a11y_windows();
-    for (place, _, tree) in &windows {
-        if let Some((node, _)) = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.label() == Some(label))
-        {
-            return (*place, *node);
-        }
-    }
-    let said: Vec<&str> = windows
-        .iter()
-        .flat_map(|(_, _, tree)| tree.nodes.iter().filter_map(|(_, node)| node.label()))
-        .collect();
-    panic!("no node named {label:?}; the shell says {said:?}")
-}
+use crate::common::helpers::a11y_node;
 
 /// Wait until the shell shows the control `name`.
 fn shows(session: &mut Session, name: &str) {

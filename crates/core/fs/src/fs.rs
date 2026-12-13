@@ -57,6 +57,8 @@ use fs_protocol::projection::{
 };
 use fs_protocol::{AvailabilityPolicy, Residency, TransferPhase};
 
+mod local_ops;
+
 const TTL: Duration = Duration::from_secs(10);
 /// Entries whose attributes one `readdirplus` pass reads while holding the namespace: a reply
 /// page is at most a few hundred entries, so a pass covers the page without holding the lock
@@ -563,7 +565,6 @@ mod attributes;
 mod fuse;
 pub mod layout;
 mod listing;
-pub mod native_ops;
 mod read;
 mod recovery;
 mod unavailable;

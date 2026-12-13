@@ -159,15 +159,20 @@ if (( dev )); then
          # sealing stage's label says; a publication is refused such an image.
          --build-arg "TILO_RUST_LTO=off")
 fi
-bash tools/ci/publish/oci-build.sh "$context" "$context/Containerfile" "$out" "${args[@]}"
+if (( dev )); then
+  # Fast gzip level 1 for development server images (4-6x faster export) and
+  # extract base.json directly from the built container before discarding it,
+  # avoiding a redundant multi-GB oci-archive pull+decompress.
+  TILO_OCI_COMPRESSION_LEVEL=1 \
+    TILO_OCI_EXTRACT="/usr/share/tilo-vm/base.json:$out/base.json" \
+    bash tools/ci/publish/oci-build.sh "$context" "$context/Containerfile" "$out" "${args[@]}"
+else
+  bash tools/ci/publish/oci-build.sh "$context" "$context/Containerfile" "$out" "${args[@]}"
+fi
 printf '%s\n' "$rpms_source" > "$out/rpms-source"
 printf '%s\n' "$generation" > "$out/generation"
 if (( dev )); then
-  # What the image's layer check reads, beside it, for whoever builds a layer for it.
-  b tag "$(b pull -q "oci-archive:$out/image.oci.tar")" localhost/tilo-host-dev:built
-  container=$(b from -q localhost/tilo-host-dev:built)
-  cp "$(b mount "$container")/usr/share/tilo-vm/base.json" "$out/base.json"
-  b rm "$container" >/dev/null
+  [[ -s $out/base.json ]] || die "missing $out/base.json after build"
   printf 'development server %s on %s\n' "$(cat "$out/digest")" "$base_digest"
   cat "$out/base.json"
 fi

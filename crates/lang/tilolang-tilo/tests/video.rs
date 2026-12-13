@@ -22,9 +22,7 @@ mod cases {
     /// The session Video and Music play through, so its `use` resolves and opening a video plays.
     const PLAYBACK: &str = include_str!("../../../../apps/tl/playback/app.tl");
 
-    fn ada() -> Actor {
-        Actor::from(MemberId::person("ada"))
-    }
+    use crate::common::ada;
 
     /// The ids the session and the video app compile to, once for the process: the app is built
     /// against the session it names, as an install builds it.
@@ -257,37 +255,7 @@ mod cases {
         }
     }
 
-    struct VideoPlatform;
-
-    impl Platform for VideoPlatform {
-        fn load(&self, host: &Host) -> u64 {
-            let (session, app) = ids();
-            host.load_builtin(PLAYBACK, session)
-                .expect("the session loads");
-            host.load_builtin(SOURCE, app).expect("the video app loads");
-            0
-        }
-
-        fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-            id.to_owned()
-        }
-
-        fn now(&self) -> String {
-            "2026-12-01T12:00:00Z".to_owned()
-        }
-
-        fn waker(&self) -> Waker {
-            Arc::new(|| {})
-        }
-    }
-
-    struct Alone;
-
-    impl tilolang_tilo::runtime::NameHost for Alone {
-        fn name(&self, who: &Actor) -> Option<String> {
-            Some(who.id().to_owned())
-        }
-    }
+    use crate::common::Alone;
 
     /// Ada's window of Video, over a store of its own, and the far end the window is sent to.
     fn window() -> (Instance, End) {
@@ -303,7 +271,16 @@ mod cases {
                 sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
                 link_home: None,
             },
-            Rc::new(VideoPlatform),
+            Rc::new(
+                crate::common::StaticPlatform::with_loader(|host| {
+                    let (session, app) = ids();
+                    host.load_builtin(PLAYBACK, session)
+                        .expect("the session loads");
+                    host.load_builtin(SOURCE, app).expect("the video app loads");
+                    0
+                })
+                .with_now("2026-12-01T12:00:00Z"),
+            ),
             Rc::new(Alone),
             Box::new(app_end),
         );

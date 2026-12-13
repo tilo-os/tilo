@@ -57,10 +57,7 @@ fn centre(session: &Session) -> tilo_session::hosted::NotificationCentre {
     .expect("the notifications read as the centre")
 }
 
-#[track_caller]
-fn until(session: &mut Session, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, "the shell's answer", done);
-}
+use crate::common::helpers::until_ok as until;
 
 /// A press on the shell's control named `name` once it stands still: what a person does.
 fn press(session: &mut Session, name: &str) {

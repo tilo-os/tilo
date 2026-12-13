@@ -292,20 +292,13 @@ fn a_moderator_lets_ben_into_a_channel_and_takes_him_out_again() {
     let ben = member("ben", mo.doc.fork(), &policy);
     assert!(!reads(&ben, &channel), "Ben does not read the channel");
 
-    // The channel's menu opens its members.
-    let mut page = mo.host.open_resource(&channel, None).unwrap();
-    page.poll_patches().unwrap();
-    assert!(
-        page.tree()
-            .of_kind("ui.MenuItem")
-            .iter()
-            .any(|item| item.props.get("label") == Some(&Value::text("Members"))),
-        "the channel's menu offers its members"
-    );
-    let mut panel = mo
-        .host
-        .open_resource(&channel, Some(&mo.view_id(APP, "channel_members")))
-        .unwrap();
+    // Open the panel through the channel, so a detached management view cannot pass.
+    let mut panel = mo.host.open_resource(&channel, None).unwrap();
+    panel.poll_patches().unwrap();
+    let members = panel.tree().of_kind("ui.Button").into_iter()
+        .find(|button| matches!(button.props.get("label"), Some(Value::Text(t)) if t.starts_with("Members (")))
+        .expect("the channel offers its members").key.clone();
+    panel.press(&members).unwrap();
     assert!(
         !lists(&mut panel, "Members", "ben"),
         "{:?}",

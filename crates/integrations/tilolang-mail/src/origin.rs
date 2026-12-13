@@ -26,7 +26,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value as Json;
 use tilolang_tilo::host::Host;
-use tilolang_tilo::origin::{Origin, OriginCx, OriginType, Polled, origin_types};
+use tilolang_tilo::origin::{
+    Origin, OriginCx, OriginType, Polled, origin_types, read_text, try_items, try_read,
+    try_read_bool, try_read_text,
+};
 use tilolang_tilo::runtime::RuntimeError;
 use tilolang_tilo::runtime::origin::{OriginChange, OriginWrite, Unwritten};
 use tilolang_tilo::runtime::store::{ANY_FIELD, FieldKey, Store as _};
@@ -509,80 +512,8 @@ fn read(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> Option<Va
     try_read(host, at, ty, name).ok().flatten()
 }
 
-/// What the field `name` of `at` holds, when the type declares it.
-///
-/// # Errors
-///
-/// The store could not answer for it: a read that failed is never read as a field that holds
-/// nothing (`NotFound` while the store's index has not caught up with the resource).
-fn try_read(
-    host: &Host,
-    at: &ResourceRef,
-    ty: &OriginType,
-    name: &str,
-) -> Result<Option<Value>, String> {
-    let Some(field) = ty.field(name) else {
-        return Ok(None);
-    };
-    host.runtime()
-        .read(at, field)
-        .map(Some)
-        .map_err(|error| error.to_string())
-}
-
-fn read_text(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> String {
-    try_read_text(host, at, ty, name).unwrap_or_default()
-}
-
-/// [`read_text`], saying when the store could not answer.
-fn try_read_text(
-    host: &Host,
-    at: &ResourceRef,
-    ty: &OriginType,
-    name: &str,
-) -> Result<String, String> {
-    Ok(match try_read(host, at, ty, name)? {
-        Some(Value::Text(t)) => t,
-        _ => String::new(),
-    })
-}
-
 fn read_bool(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> bool {
     try_read_bool(host, at, ty, name).unwrap_or_default()
-}
-
-/// [`read_bool`], saying when the store could not answer.
-fn try_read_bool(
-    host: &Host,
-    at: &ResourceRef,
-    ty: &OriginType,
-    name: &str,
-) -> Result<bool, String> {
-    Ok(match try_read(host, at, ty, name)? {
-        Some(Value::Bool(b)) => b,
-        Some(Value::Int(i)) => i != 0,
-        _ => false,
-    })
-}
-
-/// The items the collection `field` of `at` holds, saying when the store could not answer.
-fn try_items(host: &Host, at: &ResourceRef, field: &str) -> Result<Vec<ResourceRef>, String> {
-    Ok(
-        match host
-            .runtime()
-            .read(at, field)
-            .map_err(|error| error.to_string())?
-        {
-            Value::List(items) => items
-                .into_iter()
-                .filter_map(|v| match v {
-                    Value::Ref(r) => Some((*r.target).clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-    )
 }
 
 fn snippet_of(body: &str) -> String {

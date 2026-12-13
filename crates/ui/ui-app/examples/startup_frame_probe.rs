@@ -107,8 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         State::new(),
         Box::new(Text::new("Startup frame probe")),
     )
-    .with_window_app_id("io.tilo.startup-frame-probe")
-    .without_native_document_chrome();
+    .with_window_app_id("io.tilo.startup-frame-probe");
     tilo_startup_metrics::mark("probe-app-ready");
     app.run();
     tilo_startup_metrics::dump();

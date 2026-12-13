@@ -193,13 +193,7 @@ fn a_press_in_the_window_runs_the_rust_action() {
     assert_eq!(words(&ada, &at), "", "a press is one undo step");
 }
 
-struct NoPlanner;
-
-impl Planner for NoPlanner {
-    fn plan(&self, _: &PlanRequest<'_>) -> Result<DynAction, String> {
-        Err("this test reads what is published".to_owned())
-    }
-}
+use crate::common::NoPlanner;
 
 /// The surface publishes each Rust action as it publishes a tilolang one: its parameters, its
 /// role, and an undoable contract, which an agent calls by its id.

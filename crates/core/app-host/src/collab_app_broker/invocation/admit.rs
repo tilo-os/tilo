@@ -5,7 +5,7 @@
 use super::*;
 
 impl AppBrokerState {
-    /// Shared semantic admission; a local mutation report is never delivered.
+    /// Shared semantic admission for a freshly offered live action.
     #[expect(
         clippy::too_many_lines,
         reason = "a freshly offered live action and its durable identity are consumed into one admission while all checks remain atomic"
@@ -16,33 +16,7 @@ impl AppBrokerState {
         offered: (PublishedSurface, ActionDescriptor),
         inputs: InvocationInputs<'_>,
         provenance: AdmissionProvenance<'_>,
-        local_report: Option<&runtime_collab::LocalDocumentActionReport>,
     ) -> Result<StagedJob, super::asks::Refusal> {
-        if local_report.is_some()
-            && (!offered
-                .1
-                .kind
-                .reports_a_change(offered.1.contract.need().kind)
-                || (offered.1.kind != tilo_actions::OperationKind::Document
-                    && local_report.is_some_and(|report| !report.mutation_hashes.is_empty()))
-                || !matches!(
-                    provenance.origin.as_ref(),
-                    Some(InvocationCaller::Local { .. })
-                ))
-        {
-            return Err(
-                "local action report requires authenticated document or read-only admission".into(),
-            );
-        }
-        if let Some(report) = local_report
-            && (report.bound_invocation()? != report.invocation
-                || inputs.requested != Some(tilo_actions::InvocationId(report.invocation)))
-        {
-            return Err("local report invocation does not bind capture".into());
-        }
-        let typed_local_arguments = local_report
-            .map(|report| crate::local_document_action::typed_arguments(report, &offered.1.params))
-            .transpose()?;
         let InvocationInputs {
             original_request,
             requested,
@@ -207,10 +181,9 @@ impl AppBrokerState {
         }
         // A stream the app has dropped takes nothing: refuse before the
         // journal admits what could never be delivered.
-        let sender = self.invocation_stream(peer_id);
-        if local_report.is_none() && sender.is_none() {
-            return Err("the application has no invocation stream".into());
-        }
+        let sender = self
+            .invocation_stream(peer_id)
+            .ok_or("the application has no invocation stream")?;
         if offered.0.route.cluster_id.is_empty() {
             return Err("the application is not attached to a workspace".into());
         }
@@ -336,18 +309,14 @@ impl AppBrokerState {
                     argument,
                     revision,
                     original_request,
-                    local_report,
-                    typed_local_arguments: typed_local_arguments.as_ref(),
                     receipt_context: &receipt_context,
                 },
             )),
             _ => None,
         };
         // Only what this connection's own admission decides has a record to
-        // answer from here; a peer's or a run's ownership carries its own, and
-        // a report is admitted through its own receipts.
-        if local_report.is_none()
-            && let (Some(journal), Some(intent)) = (journal.as_ref(), intent.as_ref())
+        // answer from here; a peer's or a run's ownership carries its own.
+        if let (Some(journal), Some(intent)) = (journal.as_ref(), intent.as_ref())
             && let Some(record) = self.retained_invocation(
                 journal,
                 &offered.0.route.cluster_id,
@@ -398,48 +367,35 @@ impl AppBrokerState {
                 owner: owner.clone(),
             };
             let intent = intent.ok_or("invocation intent unavailable")?;
-            if local_report.is_some() {
-                self.local_report_receipts
-                    .lock()
-                    .map_err(|_| "local receipt cache unavailable")?
-                    .admit(key.clone(), &intent, id, peer_id)?;
-                Some(key)
+            let admission = if owner.verified_actor().is_some() {
+                let facts = tilo_invocation_journal::evidence_facts(&key, &intent)?;
+                Some(
+                    tilo_invocation_journal::action_evidence::mint(facts, &intent).map_err(
+                        |why| {
+                            format!(
+                                "action_evidence_unavailable: host signing identity unavailable: {why}"
+                            )
+                        },
+                    )?,
+                )
             } else {
-                let admission = if owner.verified_actor().is_some() {
-                    let facts = tilo_invocation_journal::evidence_facts(&key, &intent)?;
-                    Some(
-                        tilo_invocation_journal::action_evidence::mint(facts, &intent).map_err(|why| {
-                            format!("action_evidence_unavailable: host signing identity unavailable: {why}")
-                        })?,
-                    )
-                } else {
-                    // Actor-only legacy/system work is never upgraded into a certified person.
-                    None
-                };
-                let (fresh, durable) =
-                    journal.admit_with_evidence(key.clone(), intent, id, admission)?;
-                if !fresh {
-                    // A duplicate racing this admission: answer what the
-                    // journal now retains instead of admitting it twice.
-                    let record = journal.lookup(&key)?.ok_or("admitted invocation missing")?;
-                    return Ok(self.retained_answer(&record));
-                }
-                admitted = durable;
-                Some(key)
+                // Actor-only legacy/system work is never upgraded into a certified person.
+                None
+            };
+            let (fresh, durable) =
+                journal.admit_with_evidence(key.clone(), intent, id, admission)?;
+            if !fresh {
+                // A duplicate racing this admission: answer what the
+                // journal now retains instead of admitting it twice.
+                let record = journal.lookup(&key)?.ok_or("admitted invocation missing")?;
+                return Ok(self.retained_answer(&record));
             }
+            admitted = durable;
+            Some(key)
         } else {
             None
         };
         drop(journal_guard);
-        if local_report.is_some() {
-            // The app reports speculative local execution (possibly a read/no-op).
-            // Retain only admission, never execution, offload, or success evidence.
-            return Ok(StagedJob {
-                admitted,
-                start: Admitted::Reported(InvocationJob { id, completion: rx }),
-            });
-        }
-        let sender = sender.ok_or("application invocation stream unavailable")?;
         let untrusted = offered.1.contract.carries_untrusted_content();
         // Admitted: an offloadable action may now run on a better-placed
         // device, which the turn asks the route about. The device that runs it

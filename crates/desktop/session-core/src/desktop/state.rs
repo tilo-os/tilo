@@ -516,13 +516,6 @@ impl DesktopHandle {
         self.shared.borrow_mut().wake.set(wake);
     }
 
-    /// Have `publish` save and share the tree as soon as a pass changed it: right after the
-    /// commands of a pass applied, before the windows they opened are built and drawn, and once
-    /// more at the end of the pass.
-    pub fn set_publish(&self, publish: Rc<dyn Fn(&DesktopHandle)>) {
-        self.shared.borrow_mut().publish = Some(publish);
-    }
-
     /// The apps whose windows keep what they show to themselves: a password manager's, an app that
     /// asked for the same while it shows a secret. The host names them — it is the one that knows
     /// what a window may not be shown to — and from then on nothing makes a picture of their
@@ -844,22 +837,6 @@ impl DesktopHandle {
         });
         self.replace_tree(tree);
         self.note_arrivals(opened, tilo_process_services::time::now());
-    }
-
-    /// Show `view`, the person's view of `workspace`'s layout as they left it: the strip
-    /// and group in front, the tab in front of each group, and how wide each group is
-    /// ([`tilo_desktop_model::person_view`]). Whether the shell changed.
-    pub fn show_view(
-        &self,
-        view: &tilo_desktop_model::person_view::PersonView,
-        workspace: tilo_desktop_model::WorkspaceId,
-    ) -> bool {
-        let mut tree = self.read(Clone::clone);
-        if !view.applied(&mut tree, workspace) {
-            return false;
-        }
-        self.replace_tree(tree);
-        true
     }
 
     /// Ask the [`TileSource`] for `tab` 's content again on a coming update pass, as when the tab

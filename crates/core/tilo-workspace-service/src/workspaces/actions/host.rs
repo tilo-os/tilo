@@ -24,9 +24,9 @@ use tilo_server_protocol::workspaces::BRANCH_OWN_WORKSPACE;
 use tilo_server_protocol::workspaces::{
     ActionInvitation, AdminRefusal, CREATE_OWN_WORKSPACE, CREATE_WORKSPACE, CreatedWorkspace,
     DELETE_WORKSPACE, ENTER_WORKSPACE, EnteredWorkspace, HOST_ACTIONS_PROVIDER, HOST_FRAMES,
-    HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_REVOCATIONS, LIST_WORKSPACES, ROOT_HERE,
-    UNHOST_WORKSPACE, WEB_SERVE, WorkspaceHosted, WorkspaceLabels, WorkspaceListing,
-    administered_answer, administered_request, check_labels, labelled, root_here_statement,
+    HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_WORKSPACES, ROOT_HERE, UNHOST_WORKSPACE,
+    WEB_SERVE, WorkspaceHosted, WorkspaceLabels, WorkspaceListing, administered_answer,
+    administered_request, check_labels, labelled, root_here_statement,
 };
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::Role;
@@ -98,7 +98,7 @@ pub(crate) fn described(address: &tilo_actions::ActionAddress) -> Option<ActionD
 
 /// The host's operations in catalogue order, each with the
 /// [`ServiceOperation`] it is.
-pub(super) const ACCOUNT_VERBS: [(Verb, ServiceOperation); 21] = [
+pub(super) const ACCOUNT_VERBS: [(Verb, ServiceOperation); 20] = [
     (
         Verb {
             id: CREATE_WORKSPACE,
@@ -148,16 +148,6 @@ pub(super) const ACCOUNT_VERBS: [(Verb, ServiceOperation); 21] = [
             params: Vec::new,
         },
         ServiceOperation::ListWorkspaces,
-    ),
-    (
-        Verb {
-            id: LIST_REVOCATIONS,
-            label: "List revoked devices",
-            check: LIST_REVOCATIONS,
-            kind: ActionKind::Read,
-            params: Vec::new,
-        },
-        ServiceOperation::ListRevocations,
     ),
     (
         Verb {
@@ -1018,11 +1008,6 @@ impl Workspaces {
                 self.authorize(device, None, WorkspaceOp::Host(operation), now)
                     .map_err(|error| ActionCallError::refused(error.to_string()))?;
                 Box::pin(self.branch_own_invoke(device, &args, now)).await
-            }
-            ServiceOperation::ListRevocations => {
-                self.authorize(device, None, WorkspaceOp::Host(operation), now)
-                    .map_err(|error| ActionCallError::refused(error.to_string()))?;
-                answer(&self.revocations().iter().cloned().collect::<Vec<_>>())
             }
             ServiceOperation::EnterWorkspace => {
                 self.enter_invoke(device, &args, request_id, now).await

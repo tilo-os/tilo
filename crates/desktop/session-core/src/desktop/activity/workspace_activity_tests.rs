@@ -2,6 +2,7 @@
 mod workspace_activity {
     use super::*;
     use crate::desktop::activity::ActivitySnapshot;
+    use crate::desktop::activity::testing::ResourceStore;
     #[allow(
         unused_imports,
         reason = "the store-backed history refresh is a method of this trait"
@@ -13,7 +14,6 @@ mod workspace_activity {
     };
     use tilo_desktop_model::projection::WORKSPACE_ID_KEY;
     use tilo_desktop_model::{Layout, StripId, Tab, TileContent, WindowGroup, WindowWidth};
-    use ui::resource::ResourceStore;
 
     fn causal_workspace() -> ActivitySnapshot {
         let mut desktop = Layout {

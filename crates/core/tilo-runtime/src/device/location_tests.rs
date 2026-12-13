@@ -6,9 +6,8 @@ use std::time::Duration;
 use serde_json::json;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, InvocationReceipt, InvokeArgument, InvokeRequest,
-    Pending, ReceiptStatus, RemoteActionTarget,
+    Pending, ReceiptStatus,
 };
-use tilo_actions::{ActionAddress, InvocationId};
 
 use super::{LOCATE, Locate, Location, PROVIDER, Position, resource};
 
@@ -38,22 +37,12 @@ fn location(declared: &'static [&'static str], switched_off: bool) -> Location {
 }
 
 fn request() -> InvokeRequest {
-    InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: PROVIDER.to_owned(),
-            address: ActionAddress::new(resource(&DEVICE), LOCATE),
-        },
-        argument: InvokeArgument::None,
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::device::test_support::invoke_action(
+        PROVIDER,
+        resource(&DEVICE),
+        LOCATE,
+        InvokeArgument::None,
+    )
 }
 
 fn answered<T>(pending: Pending<T>) -> T {

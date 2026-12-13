@@ -15,13 +15,7 @@ use crate::fixtures::{CHAT, Replica};
 
 const APP: &str = "so.tilo.chat";
 
-struct Refusing;
-
-impl Planner for Refusing {
-    fn plan(&self, _: &PlanRequest<'_>) -> Result<tilolang_tilo::action::DynAction, String> {
-        Err("nothing runs while this test publishes".into())
-    }
-}
+use crate::common::NoPlanner as Refusing;
 
 /// The seeded Chat workspace: the team's channels and their messages, as its first scenario makes
 /// them, and the root document's id.

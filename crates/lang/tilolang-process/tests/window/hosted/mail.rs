@@ -461,6 +461,20 @@ impl Session {
     }
 
     /// Hold a sent message for `secs` seconds: the person's setting.
+    fn call0(&mut self, name: &str, on: &ResourceRef) -> ui::tilo_actions::ActionOutput {
+        self.call(name, on, &json!({}))
+    }
+
+    fn made0(&mut self, name: &str, on: &ResourceRef) -> ResourceRef {
+        self.made(name, on, &json!({}))
+    }
+
+    fn wait_sent(&mut self, servers: &Servers, count: usize) {
+        self.until("the server to take the sent mail", |_| {
+            servers.smtp.sent().len() == count
+        });
+    }
+
     fn hold_for(&mut self, secs: i64) {
         let root = self.mail_root();
         self.call("set_hold", &root, &json!({ "seconds": secs }));
@@ -469,8 +483,8 @@ impl Session {
     /// A reply to the conversation `subject`, sent: the draft it made.
     fn sent_reply(&mut self, subject: &str) -> ResourceRef {
         let plan = self.thread(subject);
-        let draft = self.made("reply", &plan, &json!({}));
-        self.call("send", &draft, &json!({}));
+        let draft = self.made0("reply", &plan);
+        self.call0("send", &draft);
         draft
     }
 
@@ -482,6 +496,12 @@ impl Session {
             .into_iter()
             .find(|(doc, _)| *doc == draft.doc)
             .map(|(_, state)| (state.state, state.reason))
+    }
+
+    fn open_view(&self, resource: &ResourceRef) -> tilolang_tilo::runtime::ViewInstance {
+        self.instance_host()
+            .open_resource(resource, None)
+            .expect("the view opens")
     }
 
     /// Every text the window of `resource` says, as `open(r)` opens it: the words its marks carry
@@ -629,6 +649,13 @@ fn accessible_names(widget: &dyn ui::widget::Widget, out: &mut Vec<String>) {
 /// conversations, filed in the inbox, with the messages the sync read. A sync makes a
 /// conversation before it fetches its messages and files it, so the conversations in
 /// the account are not the sync's end.
+fn synced_session() -> (Servers, MailConnector, Session) {
+    let servers = servers();
+    let (connector, mut session) = window_of(account(&servers));
+    synced(&mut session);
+    (servers, connector, session)
+}
+
 fn synced(session: &mut Session) {
     session.until("the inbox to sync", |session| {
         let threads = session.threads();
@@ -751,9 +778,7 @@ fn window_at(
 
 #[test]
 fn an_account_syncs_into_mailboxes_and_conversations() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     assert_eq!(session.text(&account, "address"), ME);
     assert_eq!(session.text(&account, "name"), "Sam Rivera");
@@ -808,7 +833,7 @@ fn a_mailbox_longer_than_a_page_reads_the_page_before_it_when_asked() {
     let servers = empty_servers();
     sixty_messages(&servers);
     let (_connector, mut session, inbox) = window_on_a_long_inbox(&servers);
-    session.call("older_messages", &inbox, &json!({}));
+    session.call0("older_messages", &inbox);
     session.until("the page before it", |session| {
         session.threads().len() == 60
     });
@@ -917,9 +942,7 @@ fn window_on_a_long_inbox(servers: &Servers) -> (MailConnector, Session, Resourc
 // numbered again is read once more rather than kept stale or doubled.
 #[test]
 fn mail_deleted_elsewhere_leaves_and_a_renumbered_folder_is_read_again() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let dinner = servers
         .imap
         .messages("INBOX")
@@ -1019,7 +1042,7 @@ fn an_empty_place_says_which_one_it_is() {
         ),
         &[],
     );
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     session.until("the junk to come in", |session| {
         session.threads().len() == 1
     });
@@ -1092,12 +1115,10 @@ fn an_editors_check_now_is_offered_and_runs_admitted() {
 
 #[test]
 fn reading_and_archiving_reach_the_server_and_come_back() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
 
-    session.call("mark_read", &plan, &json!({}));
+    session.call0("mark_read", &plan);
     assert!(!session.flag(&plan, "unread"), "it reads as read at once");
     session.until("the server to hold it read", |_| {
         servers
@@ -1109,7 +1130,7 @@ fn reading_and_archiving_reach_the_server_and_come_back() {
             == 3
     });
 
-    session.call("archive", &plan, &json!({}));
+    session.call0("archive", &plan);
     assert!(
         !matches!(session.value_of(&plan, "boxes"), RtValue::List(ref b) if b.contains(&RtValue::text("inbox"))),
         "it leaves the inbox at once"
@@ -1120,7 +1141,7 @@ fn reading_and_archiving_reach_the_server_and_come_back() {
     });
 
     // Taken back to the inbox, the server moves it back.
-    session.call("to_inbox", &plan, &json!({}));
+    session.call0("to_inbox", &plan);
     session.until("the server to hold it in the inbox again", |_| {
         servers.imap.messages("INBOX").len() == 3
     });
@@ -1129,9 +1150,7 @@ fn reading_and_archiving_reach_the_server_and_come_back() {
 
 #[test]
 fn opening_a_conversation_reads_it_here_and_on_the_server() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     assert!(session.flag(&plan, "unread"));
     session.open_conversation(&plan);
@@ -1168,15 +1187,10 @@ fn an_undo_as_the_year_ends_comes_to_rest_at_once() {
     // 2026-12-31 23:58:30 UTC: the conversation's dates read without a year for 90 seconds more.
     let year_end = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_761_510);
     tilo_process_services::time::testing::with_wall(year_end, || {
-        let servers = servers();
-        let (_connector, mut session) = window_of(account(&servers));
-        synced(&mut session);
+        let (_servers, _connector, mut session) = synced_session();
         let plan = session.thread("Launch plan");
         session.open_conversation(&plan);
-        let view = session
-            .instance_host()
-            .open_resource(&plan, None)
-            .expect("the conversation opens");
+        let view = session.open_view(&plan);
         let button = labelled(view.tree(), "Mark as unread")
             .first()
             .expect("the conversation offers Mark as unread")
@@ -1206,9 +1220,7 @@ fn an_undo_as_the_year_ends_comes_to_rest_at_once() {
 
 #[test]
 fn what_the_server_sets_back_acts_at_once() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     let waiting = |session: &Session| {
         session
@@ -1232,10 +1244,7 @@ fn what_the_server_sets_back_acts_at_once() {
 
     // Mark as unread, then Mark as read, at the conversation's header: each acts at once.
     for (label, unread) in [("Mark as unread", true), ("Mark as read", false)] {
-        let view = session
-            .instance_host()
-            .open_resource(&plan, None)
-            .expect("the conversation opens");
+        let view = session.open_view(&plan);
         let button = labelled(view.tree(), label)
             .first()
             .unwrap_or_else(|| panic!("the conversation offers {label}"))
@@ -1294,18 +1303,13 @@ fn what_the_server_sets_back_acts_at_once() {
 // asks nothing of its own, and nothing leaves the server's trash before the yes.
 #[test]
 fn a_deletion_for_good_confirms_once_on_the_systems_confirm() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
-    session.call("delete", &plan, &json!({}));
+    session.call0("delete", &plan);
     session.until("the server to put it in the trash", |_| {
         servers.imap.messages("[Gmail]/Trash").len() == 2
     });
-    let mut view = session
-        .instance_host()
-        .open_resource(&plan, None)
-        .expect("the conversation opens");
+    let mut view = session.open_view(&plan);
     let offer = find_kind(view.tree(), "ui.Banner", "action", "Delete permanently")
         .expect("the trashed conversation offers to delete it for good")
         .key
@@ -1341,9 +1345,7 @@ fn a_deletion_for_good_confirms_once_on_the_systems_confirm() {
 /// which goes out with its calendar part once the person sends it.
 #[test]
 fn a_calendar_invitation_is_a_draft_that_goes_out_with_its_calendar_part() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Tilo//Calendar//EN\r\nMETHOD:REQUEST\r\n\
                BEGIN:VEVENT\r\nUID:launch@calendar.example\r\nDTSTAMP:20261112T090000Z\r\n\
@@ -1374,10 +1376,8 @@ fn a_calendar_invitation_is_a_draft_that_goes_out_with_its_calendar_part() {
     );
     assert!(servers.smtp.sent().is_empty());
 
-    session.call("send", &draft, &json!({}));
-    session.until("the server to take the invitation", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.call0("send", &draft);
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(
         sent.contains("Subject: Invitation: Launch review"),
@@ -1392,9 +1392,7 @@ fn a_calendar_invitation_is_a_draft_that_goes_out_with_its_calendar_part() {
 /// a message handed over again is the one already kept.
 #[test]
 fn a_message_delivered_from_outside_is_kept_once_in_its_conversation() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let root = session.mail_root();
     let first = json!({
         "from": "Ada Lovelace <ada@analytical.example>", "to": ME,
@@ -1481,12 +1479,12 @@ fn a_message_delivered_from_outside_is_kept_once_in_its_conversation() {
     );
 
     // What came in answers as any message does.
-    let reply = session.made("reply_to", notes, &json!({}));
+    let reply = session.made0("reply_to", notes);
     assert_eq!(session.text(&reply, "to"), "ada@analytical.example");
     assert_eq!(session.text(&reply, "subject"), "Re: Engine notes");
     // It came to no account the workspace has, so the answer goes from the one it reads now.
     assert_eq!(session.text(&reply, "from"), ME);
-    let reply = session.made("reply", thread, &json!({}));
+    let reply = session.made0("reply", thread);
     assert_eq!(session.text(&reply, "from"), ME);
     assert!(
         session.view_of(&reply).iter().any(|text| text == ME),
@@ -1575,7 +1573,7 @@ fn a_reply_goes_out_as_far_as_the_workspace_lets_mail_send() {
         synced(&mut session);
         session.hold_for(0);
         let plan = session.thread("Launch plan");
-        let draft = session.made("reply", &plan, &json!({}));
+        let draft = session.made0("reply", &plan);
         assert_eq!(
             session.text(&draft, "to"),
             "ada@analytical.example",
@@ -1587,11 +1585,9 @@ fn a_reply_goes_out_as_far_as_the_workspace_lets_mail_send() {
             "plan-2@analytical.example",
             "{case}"
         );
-        session.call("send", &draft, &json!({}));
+        session.call0("send", &draft);
         if goes {
-            session.until("the server to take the reply", |_| {
-                servers.smtp.sent().len() == 1
-            });
+            session.wait_sent(&servers, 1);
         }
         session.until("the queued effect to settle", |session| {
             session.instance_host().store().pending_effects().is_empty()
@@ -1625,15 +1621,11 @@ fn a_reply_goes_out_as_far_as_the_workspace_lets_mail_send() {
 /// allowing it sends the answer the bar made, as the Send of a draft does.
 #[test]
 fn an_answer_typed_under_a_conversation_goes_out_once_allowed() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let plan = session.thread("Launch plan");
     session.call("answer", &plan, &json!({ "body": "Thursday works." }));
-    session.until("the server to take the answer", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.wait_sent(&servers, 1);
     session.until("the effects to settle", |session| {
         session.instance_host().store().pending_effects().is_empty()
     });
@@ -1685,9 +1677,7 @@ fn control_ending(session: &mut Session, suffix: &str) -> Option<tilo_app_window
 /// and the bar empties for the next reply.
 #[test]
 fn a_reply_pressed_on_the_reply_bar_asks_once_and_the_bar_clears() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let plan = session.thread("Launch plan");
     session.open_conversation(&plan);
@@ -1747,9 +1737,7 @@ fn a_reply_pressed_on_the_reply_bar_asks_once_and_the_bar_clears() {
         "the send the answer makes runs on that one yes: {:?}",
         session.asked()
     );
-    session.until("the server to take the answer", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(sent.contains("Thursday suits me."), "{sent}");
     assert!(sent.contains("Subject: Re: Launch plan"), "{sent}");
@@ -1870,7 +1858,7 @@ fn a_troubled_account_says_so_in_its_window_and_clears_when_the_server_answers()
     // The server answers, and the person asks for their mail again: it comes in, and the
     // window says nothing more of it.
     *config.lock().unwrap() = reachable;
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     synced(&mut session);
     session.until("the row to say nothing more", |_| {
         readings::platform()
@@ -1894,9 +1882,7 @@ const BO: &str = "bo-laptop";
 // says none can when no device that is here now has it.
 #[test]
 fn a_window_says_which_device_checked_the_account_and_when_none_can() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     let platform = readings::platform();
     // The connector has stopped asking: this device's row is up to date and checking nothing, so
@@ -1981,9 +1967,7 @@ fn a_window_says_which_device_checked_the_account_and_when_none_can() {
 /// again; sent once more with no hold it goes at once, and then it can no longer be taken back.
 #[test]
 fn a_held_message_waits_is_taken_back_and_once_gone_stays_gone() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(600);
     let draft = session.sent_reply("Launch plan");
     session.settle();
@@ -2027,7 +2011,7 @@ fn a_held_message_waits_is_taken_back_and_once_gone_stays_gone() {
     );
 
     // Its author takes it back: it never leaves, and it is a draft again.
-    session.call("undo_send", &draft, &json!({}));
+    session.call0("undo_send", &draft);
     assert!(!session.flag(&draft, "sent"), "it is a draft again");
     assert!(
         session.flag(&draft, "recalled"),
@@ -2042,10 +2026,8 @@ fn a_held_message_waits_is_taken_back_and_once_gone_stays_gone() {
 
     // Sent again with no hold, it goes at once, and what went is not taken back.
     session.hold_for(0);
-    session.call("send", &draft, &json!({}));
-    session.until("the server to take the message", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.call0("send", &draft);
+    session.wait_sent(&servers, 1);
     session.until("the effects to settle", |session| {
         session.instance_host().store().pending_effects().is_empty()
     });
@@ -2195,9 +2177,7 @@ fn second_account() -> Servers {
 // open; a conversation opened from it brings the reading pane.
 #[test]
 fn the_list_has_the_window_until_a_conversation_is_opened() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let texts = session.shown();
     assert!(
         !texts.iter().any(|text| text == "No message selected"),
@@ -2282,10 +2262,7 @@ fn all_inboxes_lists_every_accounts_inbox_in_one_list() {
             && titles.iter().any(|title| title == "holiday@team.example")
     });
     let root = session.mail_root();
-    let view = session
-        .instance_host()
-        .open_resource(&root, None)
-        .expect("the mail window opens");
+    let view = session.open_view(&root);
     assert_eq!(
         count_in(view.tree(), "ui.NavShell"),
         Some(3),
@@ -2343,7 +2320,7 @@ fn snoozing_takes_a_conversation_out_of_the_inbox_until_its_moment() {
     );
     assert_eq!(
         with_wall(local(6, 30, (10, 31, 0)), || {
-            session.call("unsnooze", &plan, &json!({}));
+            session.call0("unsnooze", &plan);
             session.inbox_count(&account)
         }),
         Some(before),
@@ -2355,9 +2332,7 @@ fn snoozing_takes_a_conversation_out_of_the_inbox_until_its_moment() {
 // label is a place of its own that narrows the list to the conversations that carry it.
 #[test]
 fn a_label_is_given_taken_away_and_lists_its_own_conversations() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     session.call("label", &plan, &json!({ "name": "Work", "on": true }));
     let labels = session.value_of(&plan, "labels");
@@ -2394,15 +2369,13 @@ fn a_label_is_given_taken_away_and_lists_its_own_conversations() {
 // and is found under Muted until it is brought back, as Gmail mutes a busy thread.
 #[test]
 fn muting_keeps_a_conversation_out_of_the_inbox_until_it_is_brought_back() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     let before = session
         .inbox_count(&account)
         .expect("the inbox counts its mail");
     let plan = session.thread("Launch plan");
-    session.call("mute", &plan, &json!({}));
+    session.call0("mute", &plan);
     assert!(session.flag(&plan, "muted"));
     assert_eq!(
         session.inbox_count(&account),
@@ -2425,7 +2398,7 @@ fn muting_keeps_a_conversation_out_of_the_inbox_until_it_is_brought_back() {
         "Muted lists the muted conversation"
     );
     // Bringing it back unmutes it: it is in the inbox again.
-    session.call("to_inbox", &plan, &json!({}));
+    session.call0("to_inbox", &plan);
     assert!(!session.flag(&plan, "muted"));
     assert_eq!(
         session.inbox_count(&account),
@@ -2436,11 +2409,9 @@ fn muting_keeps_a_conversation_out_of_the_inbox_until_it_is_brought_back() {
 
 #[test]
 fn marking_all_read_reads_every_conversation_and_reaches_the_server() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
-    session.call("mark_all_read", &account, &json!({}));
+    session.call0("mark_all_read", &account);
     for t in session.refs(&account, "threads") {
         assert!(!session.flag(&t, "unread"), "every conversation is read");
     }
@@ -2466,7 +2437,7 @@ fn a_message_sent_later_waits_for_its_moment_and_is_cancelled_before_it() {
     let (draft, wait) = with_wall(local(6, 30, (10, 0, 0)), || {
         session.hold_for(0);
         let plan = session.thread("Launch plan");
-        let draft = session.made("reply", &plan, &json!({}));
+        let draft = session.made0("reply", &plan);
         session.call(
             "send_later",
             &draft,
@@ -2505,7 +2476,7 @@ fn a_message_sent_later_waits_for_its_moment_and_is_cancelled_before_it() {
     );
     // Cancelled before it goes: it is a draft again, and it never leaves.
     with_wall(local(6, 30, (10, 1, 0)), || {
-        session.call("cancel_later", &draft, &json!({}));
+        session.call0("cancel_later", &draft);
     });
     assert!(!session.flag(&draft, "sent"), "it is a draft again");
     assert!(session.flag(&draft, "recalled"));
@@ -2521,9 +2492,7 @@ fn a_message_sent_later_waits_for_its_moment_and_is_cancelled_before_it() {
 // message's sender and recipients, and what came with it — not as a run of bare bodies.
 #[test]
 fn a_conversation_shows_its_subject_senders_recipients_and_attachments() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     let shown = session.conversation(&plan);
     assert!(
@@ -2561,7 +2530,7 @@ fn a_conversation_shows_its_subject_senders_recipients_and_attachments() {
 fn an_attachment_saves_as_its_file_and_goes_along_with_what_is_sent() {
     let servers = servers();
     let content = tilo_content::ContentStore::memory();
-    let (tools, stub) = Tools::serving();
+    let (tools, stub) = pdf_tools();
     Session::opening_files_through(&tools);
     let (_connector, mut session) = window_keeping(account(&servers), &content);
     synced(&mut session);
@@ -2615,7 +2584,7 @@ fn an_attachment_saves_as_its_file_and_goes_along_with_what_is_sent() {
     );
 
     // Sent on, it carries the file.
-    let forward = session.made("forward_message", &message, &json!({}));
+    let forward = session.made0("forward_message", &message);
     assert!(
         matches!(
             session.value_of(&forward, "attachments"),
@@ -2625,7 +2594,7 @@ fn an_attachment_saves_as_its_file_and_goes_along_with_what_is_sent() {
     );
 
     // A reply takes the file as an attachment, as the person picks it, and the server gets it.
-    let reply = session.made("reply_to", &message, &json!({}));
+    let reply = session.made0("reply_to", &message);
     session.call(
         "attach",
         &reply,
@@ -2636,10 +2605,8 @@ fn an_attachment_saves_as_its_file_and_goes_along_with_what_is_sent() {
             "hash": hash,
         }}}),
     );
-    session.call("send", &reply, &json!({}));
-    session.until("the server to take the reply", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.call0("send", &reply);
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(sent.contains("Lease 2026.pdf"), "{sent}");
     assert!(sent.contains("JVBERi0xLjQKJSBsZWFzZSAyMDI2Cg=="), "{sent}");
@@ -2649,9 +2616,7 @@ fn an_attachment_saves_as_its_file_and_goes_along_with_what_is_sent() {
 // message goes.
 #[test]
 fn a_reply_with_nothing_said_sends_nothing() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     let drafts = session.refs(&session.mail_root(), "drafts").len();
     let answered = session.try_call("answer", &plan, &json!({ "body": "" }));
@@ -2676,9 +2641,7 @@ fn a_reply_with_nothing_said_sends_nothing() {
 // what a reply quotes, as every mail client does.
 #[test]
 fn a_new_message_and_an_answer_carry_the_accounts_signature() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     assert_eq!(
         session.text(&account, "signature"),
@@ -2696,7 +2659,7 @@ fn a_new_message_and_an_answer_carry_the_accounts_signature() {
     );
 
     // A new message starts with it.
-    let draft = session.made("new_message", &account, &json!({}));
+    let draft = session.made0("new_message", &account);
     assert_eq!(
         session.text(&draft, "body"),
         "Sam\nhttps://rivera.example",
@@ -2706,7 +2669,7 @@ fn a_new_message_and_an_answer_carry_the_accounts_signature() {
     // An answer puts it over the quotation it answers.
     session.hold_for(0);
     let plan = session.thread("Launch plan");
-    let reply = session.made("reply", &plan, &json!({}));
+    let reply = session.made0("reply", &plan);
     let body = session.text(&reply, "body");
     assert!(
         body.starts_with("Sam\nhttps://rivera.example\n\nOn "),
@@ -2715,9 +2678,7 @@ fn a_new_message_and_an_answer_carry_the_accounts_signature() {
 
     // A message typed in the conversation goes with it, over the quotation too.
     session.call("answer", &plan, &json!({ "body": "Thursday suits me." }));
-    session.until("the server to take the answer", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     let said = sent
         .find("Thursday suits me.")
@@ -2748,15 +2709,11 @@ fn a_new_message_and_an_answer_carry_the_accounts_signature() {
 // answers — the answer daily mail is, without going through a separate draft window.
 #[test]
 fn a_reply_typed_in_the_conversation_goes_out_once_quoting_the_message_it_answers() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let plan = session.thread("Launch plan");
     session.call("answer", &plan, &json!({ "body": "Thursday suits me." }));
-    session.until("the server to take the answer", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(sent.contains("Thursday suits me."), "{sent}");
     assert!(
@@ -2800,7 +2757,7 @@ fn a_reply_with_no_account_to_send_it_says_so_and_does_not_send() {
     let [thread] = kept.as_slice() else {
         panic!("one conversation: {kept:?}");
     };
-    let draft = session.made("reply", thread, &json!({}));
+    let draft = session.made0("reply", thread);
     assert_eq!(session.text(&draft, "subject"), "Re: Quarterly invoices");
     assert_eq!(session.text(&draft, "to"), "grace@navy.example");
     assert_eq!(session.text(&draft, "from"), "");
@@ -2814,10 +2771,7 @@ fn a_reply_with_no_account_to_send_it_says_so_and_does_not_send() {
     }
     // Where a composer's Send stands, the way to add an account: pressing it opens the Settings
     // page that adds one, and the draft stays as it is.
-    let window = session
-        .instance_host()
-        .open_resource(&draft, None)
-        .expect("its window opens");
+    let window = session.open_view(&draft);
     let links = labelled(window.tree(), "Add an account to send");
     let link = links
         .first()
@@ -2884,7 +2838,7 @@ fn a_message_written_with_no_account_is_kept_and_sends_once_one_is_added() {
     };
 
     // The answer is written with no account, and stays in Drafts.
-    let draft = session.made("reply", thread, &json!({}));
+    let draft = session.made0("reply", thread);
     assert_eq!(session.text(&draft, "from"), "");
     assert_eq!(session.text(&draft, "to"), "ada@analytical.example");
     assert!(
@@ -2918,7 +2872,7 @@ fn a_message_written_with_no_account_is_kept_and_sends_once_one_is_added() {
 
     // The same draft goes, once.
     session.hold_for(0);
-    session.call("send", &draft, &json!({}));
+    session.call0("send", &draft);
     session.until("the message to be sent", |session| {
         session
             .delivery_of(&draft)
@@ -3070,14 +3024,12 @@ fn new_message_opens_the_composer_after_a_draft_arrived_in_the_list() {
 // an answer — and an answer opens with the conversation it answers.
 #[test]
 fn drafts_lists_every_message_being_written_and_an_answer_shows_its_conversation() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
-    let fresh = session.made("new_message", &account, &json!({}));
+    let fresh = session.made0("new_message", &account);
     let plan = session.thread("Launch plan");
-    let reply = session.made("reply", &plan, &json!({}));
-    let _forwarded = session.made("forward", &plan, &json!({}));
+    let reply = session.made0("reply", &plan);
+    let _forwarded = session.made0("forward", &plan);
     assert_eq!(
         session.text(&reply, "conversation"),
         session.text(&plan, "key"),
@@ -3091,10 +3043,7 @@ fn drafts_lists_every_message_being_written_and_an_answer_shows_its_conversation
 
     // The Drafts place lists all three kinds.
     let root = session.mail_root();
-    let mut view = session
-        .instance_host()
-        .open_resource(&root, None)
-        .expect("the mail window opens");
+    let mut view = session.open_view(&root);
     let drafts = find_kind(view.tree(), "ui.NavItem", "label", "Drafts")
         .expect("the sidebar offers Drafts")
         .key
@@ -3124,10 +3073,7 @@ fn drafts_lists_every_message_being_written_and_an_answer_shows_its_conversation
 /// person does.
 fn drafts_count(session: &Session) -> Option<i64> {
     let root = session.mail_root();
-    let mut view = session
-        .instance_host()
-        .open_resource(&root, None)
-        .expect("the mail window opens");
+    let mut view = session.open_view(&root);
     let drafts = find_kind(view.tree(), "ui.NavItem", "label", "Drafts")
         .expect("the sidebar offers Drafts")
         .key
@@ -3158,8 +3104,8 @@ fn each_member_reads_only_their_own_drafts_in_the_drafts_place() {
     // Each writes a message: with no account they still wait in Drafts.
     let ada_root = ada.mail_root();
     let bo_root = bo.mail_root();
-    let ada_draft = ada.made("new_draft", &ada_root, &json!({}));
-    let bo_draft = bo.made("new_draft", &bo_root, &json!({}));
+    let ada_draft = ada.made0("new_draft", &ada_root);
+    let bo_draft = bo.made0("new_draft", &bo_root);
     // One draft each stands in the workspace, and each member's place lists the one they wrote.
     assert_eq!(
         drafts_count(&ada),
@@ -3204,7 +3150,7 @@ fn each_member_reads_only_their_own_drafts_in_the_drafts_place() {
     watching.fire(&drafts, "select").expect("Drafts opens");
     watching.poll_patches().expect("the place shows");
     assert_eq!(count_in(watching.tree(), "ui.NavShell"), Some(1));
-    let _second = ada.made("new_draft", &ada_root, &json!({}));
+    let _second = ada.made0("new_draft", &ada_root);
     bo.settle();
     watching
         .poll_patches()
@@ -3267,7 +3213,7 @@ fn a_drafts_changes_are_its_authors_alone_until_it_is_sent() {
     bo.settle();
 
     let root = ada.mail_root();
-    let draft = ada.made("new_draft", &root, &json!({}));
+    let draft = ada.made0("new_draft", &root);
     bo.settle();
     let kind = format!("tl.{APP}.Draft");
     let held = |kind: &str, id: &str| {
@@ -3376,16 +3322,11 @@ fn bar_buttons(tree: &UiNode) -> Vec<&UiNode> {
 /// of it, here and on the server, and one undo brings them back together.
 #[test]
 fn chosen_conversations_are_archived_with_one_command() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let root = session.mail_root();
     let plan = session.thread("Launch plan");
     let dinner = session.thread("Dinner on Friday?");
-    let mut window = session
-        .instance_host()
-        .open_resource(&root, None)
-        .expect("the mail window opens");
+    let mut window = session.open_view(&root);
     let list = window
         .tree()
         .of_kind("ui.VirtualList")
@@ -3443,16 +3384,14 @@ fn chosen_conversations_are_archived_with_one_command() {
 /// goes with its last message: what Delete permanently does, which the trash cannot take back.
 #[test]
 fn a_trashed_message_is_deleted_for_good_on_the_server() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
-    session.call("delete", &plan, &json!({}));
+    session.call0("delete", &plan);
     session.until("the server to put it in the trash", |_| {
         servers.imap.messages("INBOX").len() == 1
             && servers.imap.messages("[Gmail]/Trash").len() == 2
     });
-    session.call("purge", &plan, &json!({}));
+    session.call0("purge", &plan);
     // The deletion is asked of the server, and the server's trash is emptied of it: the record
     // leaves the workspace only once the server confirmed the expunge.
     session.until("the server to delete it for good", |_| {
@@ -3476,16 +3415,14 @@ fn a_trashed_message_is_deleted_for_good_on_the_server() {
 /// stands under.
 #[test]
 fn a_removed_items_control_carries_what_pressing_it_does() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
-    session.call("delete", &plan, &json!({}));
+    session.call0("delete", &plan);
     session.until("the server to put it in the trash", |_| {
         servers.imap.messages("INBOX").len() == 1
             && servers.imap.messages("[Gmail]/Trash").len() == 2
     });
-    session.call("purge", &plan, &json!({}));
+    session.call0("purge", &plan);
     session.until("the window to take the deletion in", |session| {
         !session
             .threads()
@@ -3524,7 +3461,7 @@ fn a_message_goes_out_from_its_identity_as_formatted_mail() {
     session.hold_for(0);
     // The account says what it sends as, as the settings keep it.
     let account = session.accounts()[0].clone();
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     session.until("the account to say what it sends as", |session| {
         session
             .text(&account, "identities")
@@ -3534,7 +3471,7 @@ fn a_message_goes_out_from_its_identity_as_formatted_mail() {
     // An answer to a conversation the person read: its words, its quotation, and the identity it
     // goes from, which the person chose.
     let plan = session.thread("Launch plan");
-    let draft = session.made("reply", &plan, &json!({}));
+    let draft = session.made0("reply", &plan);
     session.call(
         "send_as",
         &draft,
@@ -3544,8 +3481,8 @@ fn a_message_goes_out_from_its_identity_as_formatted_mail() {
         session.text(&draft, "from_address"),
         "Ada at work <ada@work.example>"
     );
-    session.call("send", &draft, &json!({}));
-    session.until("the server to take it", |_| servers.smtp.sent().len() == 1);
+    session.call0("send", &draft);
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     // The mail builder writes the name it was given in quotes: what it holds is what counts.
     let from = sent.lines().next().unwrap_or_default();
@@ -3585,13 +3522,11 @@ fn in_box(session: &Session, thread: &ResourceRef, key: &str) -> bool {
 // under Trash, and reaches the server — and moving it files it in the mailbox the person chose.
 #[test]
 fn deleting_a_conversation_trashes_it_and_moving_it_files_it_elsewhere() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     let dinner = session.thread("Dinner on Friday?");
 
-    session.call("delete", &dinner, &json!({}));
+    session.call0("delete", &dinner);
     assert!(in_box(&session, &dinner, "trash"), "it is in the trash");
     assert!(!in_box(&session, &dinner, "inbox"), "and left the inbox");
     assert_eq!(
@@ -3641,12 +3576,10 @@ fn deleting_a_conversation_trashes_it_and_moving_it_files_it_elsewhere() {
 // in the composer when the person asks to see it, and goes when they throw it away.
 #[test]
 fn forward_reply_all_open_and_discard_work_on_the_composers_draft() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
 
-    let forwarded = session.made("forward", &plan, &json!({}));
+    let forwarded = session.made0("forward", &plan);
     assert_eq!(session.text(&forwarded, "subject"), "Fwd: Launch plan");
     assert_eq!(
         session.text(&forwarded, "to"),
@@ -3675,7 +3608,7 @@ fn forward_reply_all_open_and_discard_work_on_the_composers_draft() {
         );
     }
 
-    let answered = session.made("reply_all", &plan, &json!({}));
+    let answered = session.made0("reply_all", &plan);
     assert_eq!(session.text(&answered, "to"), "ada@analytical.example");
     assert_eq!(
         session.text(&answered, "cc"),
@@ -3712,8 +3645,8 @@ fn forward_reply_all_open_and_discard_work_on_the_composers_draft() {
 fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() {
     let mut session = Session::new(APP, "ada");
     let root = session.mail_root();
-    let _other = session.made("new_draft", &root, &json!({}));
-    let discarded = session.made("new_draft", &root, &json!({}));
+    let _other = session.made0("new_draft", &root);
+    let discarded = session.made0("new_draft", &root);
 
     // The person takes the draft up in the mailbox and writes a subject in its composer.
     session.open_showing(&discarded);
@@ -3787,7 +3720,7 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
 fn a_screen_readers_press_of_discard_runs_at_once() {
     let mut session = Session::new(APP, "ada");
     let root = session.mail_root();
-    let discarded = session.made("new_draft", &root, &json!({}));
+    let discarded = session.made0("new_draft", &root);
     session.open_showing(&discarded);
     let (x, y) = session.named("Subject");
     session.window.click_at(x, y);
@@ -3830,9 +3763,7 @@ fn a_screen_readers_press_of_discard_runs_at_once() {
 // of another's.
 #[test]
 fn opening_a_mailbox_shows_the_conversations_filed_in_it() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     let dinner = session.thread("Dinner on Friday?");
 
@@ -3853,7 +3784,7 @@ fn opening_a_mailbox_shows_the_conversations_filed_in_it() {
 
     // The archive holds only the conversation moved into it.
     let archive = session.refs(&account, "mailboxes")[1].clone();
-    session.call("archive", &dinner, &json!({}));
+    session.call0("archive", &dinner);
     session.open_showing(&archive);
     let rows = session.page_rows();
     assert_eq!(
@@ -3871,14 +3802,12 @@ fn opening_a_mailbox_shows_the_conversations_filed_in_it() {
 // nothing else of the mailbox moves.
 #[test]
 fn a_conversation_marked_as_junk_goes_to_the_junk_mailbox() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let account = session.accounts().remove(0);
     let dinner = session.thread("Dinner on Friday?");
     let junk = session.refs(&account, "mailboxes")[4].clone();
 
-    session.call("junk", &dinner, &json!({}));
+    session.call0("junk", &dinner);
     session.open_showing(&junk);
     let rows = session.page_rows();
     assert_eq!(rows.len(), 1, "the junk shows the one marked: {rows:#?}");
@@ -3923,9 +3852,7 @@ fn labelled_prop<'a>(node: &'a UiNode, kind: &str, label: &str, name: &str) -> O
 // found by asking the account's server, and comes in as the account's own mail once found.
 #[test]
 fn the_servers_search_finds_mail_the_window_does_not_hold() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     // A message the window never fetched: it came to the archive after the last sync.
     servers.imap.append(
         "[Gmail]/All Mail",
@@ -4012,7 +3939,7 @@ fn mail_that_comes_to_an_inbox_the_window_holds_is_announced_once() {
         ),
         &[],
     );
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     let lunch = session.wait_for("the conversation to come in", |session| {
         session
             .threads()
@@ -4059,7 +3986,7 @@ fn mail_that_comes_to_an_inbox_the_window_holds_is_announced_once() {
         ),
         &[],
     );
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     let supper = session.wait_for("the mail that comes next to come in", |session| {
         session
             .threads()
@@ -4075,7 +4002,7 @@ fn mail_that_comes_to_an_inbox_the_window_holds_is_announced_once() {
         "the next arrival was announced and cleared too"
     );
     // What the window holds is no news again.
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     for _ in 0..10 {
         session.settle();
     }
@@ -4123,7 +4050,7 @@ fn mail_that_arrives_before_the_members_are_read_is_announced_once_they_are() {
         ),
         &[],
     );
-    session.call("check_now", &account, &json!({}));
+    session.call0("check_now", &account);
     let lunch = session.wait_for("the conversation to come in", |session| {
         session
             .threads()
@@ -4250,17 +4177,12 @@ END:VEVENT\nEND:VCALENDAR\n";
 // mailbox and off the server, behind a confirmation, and leaves the rest of the mail.
 #[test]
 fn a_trashed_conversation_is_deleted_permanently_here_and_on_the_server() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let dinner = session.thread("Dinner on Friday?");
-    session.call("delete", &dinner, &json!({}));
+    session.call0("delete", &dinner);
     // The conversation's window offers the deletion behind a confirmation, and opening it
     // deletes nothing.
-    let view = session
-        .instance_host()
-        .open_resource(&dinner, None)
-        .expect("the conversation opens");
+    let view = session.open_view(&dinner);
     let mut shown = Vec::new();
     texts_in(view.tree(), &mut shown);
     let banner = find_kind(view.tree(), "ui.Banner", "title", "It is in the trash")
@@ -4280,7 +4202,7 @@ fn a_trashed_conversation_is_deleted_permanently_here_and_on_the_server() {
         mailbox_total(session, &account, "trash") == Some(1)
     });
 
-    session.call("purge", &dinner, &json!({}));
+    session.call0("purge", &dinner);
     session.until("the conversation to leave the workspace", |session| {
         session
             .threads()
@@ -4297,17 +4219,14 @@ fn a_trashed_conversation_is_deleted_permanently_here_and_on_the_server() {
     // Emptying the trash offers the same behind a confirmation, and takes every conversation
     // in it.
     let plan = session.thread("Launch plan");
-    session.call("delete", &plan, &json!({}));
+    session.call0("delete", &plan);
     session.until("the server to hold the conversation in the trash", |_| {
         servers.imap.messages("[Gmail]/Trash").len() == 2
     });
     session.until("Mail to read the trash again", |session| {
         mailbox_total(session, &account, "trash") == Some(2)
     });
-    let mut view = session
-        .instance_host()
-        .open_resource(&account, None)
-        .expect("the account's window opens");
+    let mut view = session.open_view(&account);
     let trash = find_kind(view.tree(), "ui.NavItem", "label", "Trash")
         .expect("the window offers the trash")
         .key
@@ -4321,7 +4240,7 @@ fn a_trashed_conversation_is_deleted_permanently_here_and_on_the_server() {
         Some(&RtValue::Text("Empty trash".to_owned())),
         "the offer empties it"
     );
-    session.call("empty_trash", &account, &json!({}));
+    session.call0("empty_trash", &account);
     session.until("the trash to be empty", |session| {
         session.threads().is_empty()
     });
@@ -4359,10 +4278,7 @@ fn an_account_with_no_password_says_so_and_leads_to_settings() {
         );
     }
     // The notice offers to ask the server again.
-    let window = session
-        .instance_host()
-        .open_resource(&account, None)
-        .expect("the account's window opens");
+    let window = session.open_view(&account);
     let banner = find_kind(
         window.tree(),
         "ui.Banner",
@@ -4388,19 +4304,14 @@ fn an_account_with_no_password_says_so_and_leads_to_settings() {
 // with the press that takes it back or tries a refused one again.
 #[test]
 fn the_mail_waiting_to_go_shows_and_takes_a_message_back() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(3600);
     let draft = session.sent_reply("Launch plan");
     assert_eq!(session.delivery_of(&draft).unwrap().0, "held");
 
     // The window offers the outbox, counting the message that waits.
     let root = session.mail_root();
-    let mut view = session
-        .instance_host()
-        .open_resource(&root, None)
-        .expect("the mail window opens");
+    let mut view = session.open_view(&root);
     assert_eq!(
         labelled_prop(view.tree(), "ui.NavItem", "Outbox", "count"),
         Some(&RtValue::Int(1)),
@@ -4425,7 +4336,7 @@ fn the_mail_waiting_to_go_shows_and_takes_a_message_back() {
     );
 
     // What the row offers takes it back: it never goes, and it is a draft again.
-    session.call("undo_send", &draft, &json!({}));
+    session.call0("undo_send", &draft);
     assert!(!session.flag(&draft, "sent"), "it is a draft again");
     assert!(session.flag(&draft, "recalled"));
     for _ in 0..20 {
@@ -4489,10 +4400,7 @@ fn search_finds_mail_by_sender_subject_and_date() {
     // what each one's last message came in. The account's window narrows its list in place, as a
     // query typed in search and scoped to the window does.
     let account = session.accounts().remove(0);
-    let mut window = session
-        .instance_host()
-        .open_resource(&account, None)
-        .expect("the account's window opens");
+    let mut window = session.open_view(&account);
     let list = window
         .tree()
         .of_kind("ui.VirtualList")
@@ -4548,9 +4456,7 @@ fn search_finds_mail_by_sender_subject_and_date() {
 // and sends it, answering what it answers.
 #[test]
 fn an_agent_drafts_a_message_the_person_sends() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let root = session.mail_root();
     let resource = tilolang_tilo::naming::resource_id(APP, &root.id_string());
     let (agent, ambient) = super::agent_session();
@@ -4594,8 +4500,8 @@ fn an_agent_drafts_a_message_the_person_sends() {
 
     // The person sends it, and it goes out answering the message it names.
     session.hold_for(0);
-    session.call("send", &draft, &json!({}));
-    session.until("the server to take it", |_| servers.smtp.sent().len() == 1);
+    session.call0("send", &draft);
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(sent.contains("bo@chen.example"), "{sent}");
     assert!(sent.contains("Subject: Re: Dinner on Friday?"), "{sent}");
@@ -4610,9 +4516,7 @@ fn an_agent_drafts_a_message_the_person_sends() {
 // nothing read: neither here nor on the server.
 #[test]
 fn a_message_previews_without_being_read() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     assert!(session.flag(&plan, "unread"));
     // The list offers the newest message as a preview while the row is under the pointer.
@@ -4631,16 +4535,7 @@ fn a_message_previews_without_being_read() {
     });
     session.window.click_at(preview_x, preview_y);
     session.settle();
-    let tree = {
-        let window = session.hosted();
-        window
-            .view()
-            .expect("the window is connected")
-            .detail_tree()
-            .expect("the preview opens beside the list")
-    };
-    let mut texts = Vec::new();
-    super::texts(&tree, &mut texts);
+    let texts = session.detail_texts();
     assert!(
         texts.iter().any(|text| text == "Ada Lovelace"),
         "the preview says who wrote the newest message: {texts:?}"
@@ -4674,85 +4569,32 @@ fn a_message_previews_without_being_read() {
     );
 }
 
-/// The session's tools, as a test serves them: it answers every request as accepted and keeps
-/// what it was asked, so a test reads the opens an action asked for.
-struct Tools {
-    asked: std::sync::Arc<std::sync::Mutex<Vec<runtime_interface::tools::ToolIntent>>>,
-}
-
-impl Tools {
-    /// The session's end of a tools connection, and the stub answering the other end.
-    fn serving() -> (std::sync::Arc<runtime_interface::tools::Service>, Self) {
-        let stub = Self {
-            asked: std::sync::Arc::default(),
-        };
-        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("the tools connection");
-        stub.serve(ours);
-        let service =
-            runtime_interface::tools::Service::connect(theirs, "the window's workspace".to_owned());
-        (std::sync::Arc::new(service), stub)
-    }
-
-    fn serve(&self, stream: std::os::unix::net::UnixStream) {
-        let asked = std::sync::Arc::clone(&self.asked);
-        std::thread::spawn(move || {
-            use std::io::{BufRead as _, BufReader, Write as _};
-            let Ok(mut writing) = stream.try_clone() else {
-                return;
-            };
-            for line in BufReader::new(stream).lines() {
-                let Ok(line) = line else { return };
-                let Ok(request) =
-                    serde_json::from_str::<runtime_interface::tools::ToolRequest>(&line)
-                else {
-                    return;
-                };
-                let intent = request.intent;
-                asked
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(intent.clone());
-                let reply = match &intent {
-                    // The app that opens a file's kind: the one PDF Viewer, whatever the kind.
-                    runtime_interface::tools::ToolIntent::DocumentApps { .. } => {
-                        runtime_interface::tools::ToolReply {
-                            accepted: true,
-                            message: "listed".to_owned(),
-                            documents: vec![runtime_interface::tools::DocumentApp {
-                                id: "so.tilo.pdf".to_owned(),
-                                name: "PDF Viewer".to_owned(),
-                                is_default: true,
-                                icon: None,
-                                source: Some(runtime_interface::tools::AppKind::Tilo),
-                                artwork: None,
-                            }],
-                            ..runtime_interface::tools::ToolReply::default()
-                        }
-                    }
-                    _ => runtime_interface::tools::ToolReply {
-                        accepted: true,
-                        message: "opened".to_owned(),
-                        ..runtime_interface::tools::ToolReply::default()
-                    },
-                };
-                let Ok(mut encoded) = serde_json::to_vec(&reply) else {
-                    return;
-                };
-                encoded.push(b'\n');
-                if writing.write_all(&encoded).is_err() {
-                    return;
-                }
+fn pdf_tools() -> (
+    std::sync::Arc<runtime_interface::tools::Service>,
+    super::ToolsStub,
+) {
+    super::ToolsStub::serving_with(|intent| match intent {
+        runtime_interface::tools::ToolIntent::DocumentApps { .. } => {
+            runtime_interface::tools::ToolReply {
+                accepted: true,
+                message: "listed".to_owned(),
+                documents: vec![runtime_interface::tools::DocumentApp {
+                    id: "so.tilo.pdf".to_owned(),
+                    name: "PDF Viewer".to_owned(),
+                    is_default: true,
+                    icon: None,
+                    source: Some(runtime_interface::tools::AppKind::Tilo),
+                    artwork: None,
+                }],
+                ..runtime_interface::tools::ToolReply::default()
             }
-        });
-    }
-
-    /// What it was asked, oldest first.
-    fn asked(&self) -> Vec<runtime_interface::tools::ToolIntent> {
-        self.asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
+        }
+        _ => runtime_interface::tools::ToolReply {
+            accepted: true,
+            message: "opened".to_owned(),
+            ..runtime_interface::tools::ToolReply::default()
+        },
+    })
 }
 
 // USER REQUIREMENT: a message's links are its own: a person reads every link it holds once, in
@@ -4775,7 +4617,7 @@ fn a_messages_links_are_listed_and_open_through_the_shell() {
         ),
         &["\\Seen"],
     );
-    let (tools, stub) = Tools::serving();
+    let (tools, stub) = pdf_tools();
     Session::opening_files_through(&tools);
     let (_connector, mut session) = window_of(account(&servers));
     session.until("the message to arrive", |session| {
@@ -4788,7 +4630,7 @@ fn a_messages_links_are_listed_and_open_through_the_shell() {
 
     // What the message links to: each address once, in the order it says them, and only those a
     // mail client opens.
-    let answered = session.call("links", &message, &json!({}));
+    let answered = session.call0("links", &message);
     assert_eq!(
         answered.value,
         Some(json!([
@@ -4894,10 +4736,7 @@ fn a_trusted_sender_is_listed_and_can_be_asked_again() {
     );
 
     // The window lists the trusted senders, each with that press.
-    let mut view = session
-        .instance_host()
-        .open_resource(&root, None)
-        .expect("the mail window opens");
+    let mut view = session.open_view(&root);
     let place = find_kind(view.tree(), "ui.NavItem", "label", "Trusted senders")
         .expect("the sidebar offers the trusted senders")
         .key
@@ -4938,9 +4777,7 @@ fn a_trusted_sender_is_listed_and_can_be_asked_again() {
 // reading is also where they act.
 #[test]
 fn a_conversation_offers_its_actions_at_its_window() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     let texts = session.conversation(&plan);
     for offered in [
@@ -4995,9 +4832,7 @@ fn a_conversation_offers_its_actions_at_its_window() {
 // the words that say why.
 #[test]
 fn a_message_too_long_to_send_is_refused() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let root = session.mail_root();
     let draft = session.made(
         "draft_message",
@@ -5021,9 +4856,7 @@ fn a_message_too_long_to_send_is_refused() {
 // numbered lists and quotes, and sends on Ctrl+Enter without leaving the words.
 #[test]
 fn the_composer_offers_more_headers_and_formatting_and_sends_on_the_chord() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let root = session.mail_root();
     let draft = session.made(
@@ -5031,10 +4864,7 @@ fn the_composer_offers_more_headers_and_formatting_and_sends_on_the_chord() {
         &root,
         &json!({ "to": "bo@chen.example", "subject": "Friday", "body": "See you then." }),
     );
-    let mut view = session
-        .instance_host()
-        .open_resource(&draft, None)
-        .expect("the draft opens");
+    let mut view = session.open_view(&draft);
     let mut shown = Vec::new();
     texts_in(view.tree(), &mut shown);
     for offered in [
@@ -5100,7 +4930,7 @@ fn the_composer_offers_more_headers_and_formatting_and_sends_on_the_chord() {
     session.settle();
     // A send the window asked the person about is allowed for them, as a call's is.
     session.allow_asked();
-    session.until("the message to go", |_| servers.smtp.sent().len() == 1);
+    session.wait_sent(&servers, 1);
     let delivered = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     assert!(delivered.contains("bo@chen.example"), "{delivered}");
     assert!(delivered.contains("See you then."), "{delivered}");
@@ -5110,15 +4940,10 @@ fn the_composer_offers_more_headers_and_formatting_and_sends_on_the_chord() {
 // the everyday presses on hover, the whole set in its menu, and a swipe that files it.
 #[test]
 fn a_conversations_row_offers_its_own_actions() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let plan = session.thread("Launch plan");
     let account = session.accounts().remove(0);
-    let mut view = session
-        .instance_host()
-        .open_resource(&account, None)
-        .expect("the account's window opens");
+    let mut view = session.open_view(&account);
     // The rows are the list's, built as it shows them rather than with its tree.
     let lists: Vec<String> = view
         .tree()
@@ -5189,10 +5014,7 @@ fn conversations_of_one_moment_list_in_one_order() {
                 }),
             );
         }
-        let mut view = session
-            .instance_host()
-            .open_resource(&root, None)
-            .expect("the mail window opens");
+        let mut view = session.open_view(&root);
         let place = find_kind(view.tree(), "ui.NavItem", "label", "Recovered mail")
             .expect("the window offers the recovered mail")
             .key
@@ -5242,9 +5064,7 @@ fn conversations_of_one_moment_list_in_one_order() {
 // not the app's.
 #[test]
 fn an_agents_drafting_reaches_the_workspace_mail() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     let root = session.mail_root();
     let resource = tilolang_tilo::naming::resource_id(APP, &root.id_string());
     let (agent, ambient) = super::agent_session();
@@ -5293,9 +5113,7 @@ fn an_agents_drafting_reaches_the_workspace_mail() {
 // to whom the draft names and to nobody else.
 #[test]
 fn an_address_in_the_subject_or_the_body_is_no_recipient() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let root = session.mail_root();
     let draft = session.made(
@@ -5307,8 +5125,8 @@ fn an_address_in_the_subject_or_the_body_is_no_recipient() {
             "body": "To: eve@elsewhere.test\r\n\r\nFriday at one works.",
         }),
     );
-    session.call("send", &draft, &json!({}));
-    session.until("the server to take it", |_| servers.smtp.sent().len() == 1);
+    session.call0("send", &draft);
+    session.wait_sent(&servers, 1);
     let sent = String::from_utf8_lossy(&servers.smtp.sent()[0]).into_owned();
     let headers = sent
         .split_once("\r\n\r\n")
@@ -5348,9 +5166,7 @@ fn a_message_that_went_with_no_copy_in_sent_says_so() {
     });
     session.hold_for(0);
     let draft = session.sent_reply("Launch plan");
-    session.until("the server to take the reply", |_| {
-        servers.smtp.sent().len() == 1
-    });
+    session.wait_sent(&servers, 1);
     let (state, reason) = session.wait_for("the reply to settle", |session| {
         session
             .delivery_of(&draft)
@@ -5413,12 +5229,10 @@ fn into_composer_field(session: &mut Session, order: usize) {
 // goes from, and says when the name typed cannot be a recipient.
 #[test]
 fn the_recipient_field_says_the_address_the_account_and_what_conflicts() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     // What the field offers: the person's address, and the account the message goes from.
     let root = session.mail_root();
-    let draft = session.made("new_draft", &root, &json!({}));
+    let draft = session.made0("new_draft", &root);
     session.open_showing(&draft);
     session.settle();
 
@@ -5435,7 +5249,7 @@ fn the_recipient_field_says_the_address_the_account_and_what_conflicts() {
     );
 
     // The person's own address cannot be a recipient.
-    let own = session.made("new_draft", &root, &json!({}));
+    let own = session.made0("new_draft", &root);
     session.open_showing(&own);
     into_composer_field(&mut session, 0);
     session.window.type_text("sam@rivera.example");
@@ -5449,7 +5263,7 @@ fn the_recipient_field_says_the_address_the_account_and_what_conflicts() {
     );
 
     // Nor can one the message already writes to in another field.
-    let twice = session.made("new_draft", &root, &json!({}));
+    let twice = session.made0("new_draft", &root);
     session.open_showing(&twice);
     into_composer_field(&mut session, 0);
     session.window.type_text("ada@analytical.example");
@@ -5470,9 +5284,7 @@ fn the_recipient_field_says_the_address_the_account_and_what_conflicts() {
 // alternative is written beside them, as a person writing plain words asks.
 #[test]
 fn a_message_written_as_plain_text_goes_with_its_words_alone() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (servers, _connector, mut session) = synced_session();
     session.hold_for(0);
     let root = session.mail_root();
     let draft = session.made(
@@ -5482,8 +5294,8 @@ fn a_message_written_as_plain_text_goes_with_its_words_alone() {
     );
     session.call("plain_text", &draft, &json!({ "on": true }));
     assert!(session.flag(&draft, "plain"), "it is written as plain text");
-    session.call("send", &draft, &json!({}));
-    session.until("the message to go", |_| servers.smtp.sent().len() == 1);
+    session.call0("send", &draft);
+    session.wait_sent(&servers, 1);
     let delivered = String::from_utf8_lossy(&servers.smtp.sent()[0]).to_ascii_lowercase();
     assert!(
         delivered.contains("just the words."),
@@ -5500,9 +5312,7 @@ fn a_message_written_as_plain_text_goes_with_its_words_alone() {
 // whether it carries a file.
 #[test]
 fn an_agents_search_narrows_messages_by_sender_subject_date_and_file() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, mut session) = synced_session();
     let root = session.mail_root();
     let resource = tilolang_tilo::naming::resource_id(APP, &root.id_string());
     let (agent, ambient) = super::agent_session();
@@ -5567,14 +5377,9 @@ fn an_agents_search_narrows_messages_by_sender_subject_date_and_file() {
 // toolkit for those letters, and every other list keeps the type-ahead a letter starts.
 #[test]
 fn the_conversation_list_steps_on_j_and_k() {
-    let servers = servers();
-    let (_connector, mut session) = window_of(account(&servers));
-    synced(&mut session);
+    let (_servers, _connector, session) = synced_session();
     let account = session.accounts().remove(0);
-    let mut view = session
-        .instance_host()
-        .open_resource(&account, None)
-        .expect("the account's window opens");
+    let mut view = session.open_view(&account);
     view.poll_patches().expect("the window shows its list");
     let list = view
         .tree()
@@ -5616,11 +5421,8 @@ fn an_accounts_window_says_what_its_mail_waits_to_send_and_the_way_to_its_settin
         &root,
         &json!({ "to": "hiring@rivera.example", "subject": "Welcome", "body": "See you.", "from": key }),
     );
-    session.call("send", &draft, &json!({}));
-    let mut view = session
-        .instance_host()
-        .open_resource(&work, None)
-        .expect("the account's window opens");
+    session.call0("send", &draft);
+    let mut view = session.open_view(&work);
     let outbox = find_kind(view.tree(), "ui.NavItem", "label", "Outbox")
         .expect("the account offers its outbox");
     assert_eq!(

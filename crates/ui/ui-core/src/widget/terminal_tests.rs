@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use taffy::{NodeId, TaffyTree};
 use vello::Scene;
-use vello::kurbo::{Affine, Point};
+use vello::kurbo::Affine;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 
@@ -168,43 +168,12 @@ impl Session for Fake {
 }
 
 fn placed(widget: &mut Terminal) -> (TaffyTree<()>, NodeId) {
-    let mut tree = TaffyTree::<()>::new();
-    let mut node_map = std::collections::HashMap::new();
-    let node = widget.build_layout(&mut tree, &Theme::dark(), &mut node_map);
-    let column = tree
-        .new_with_children(
-            taffy::Style {
-                flex_direction: taffy::FlexDirection::Column,
-                size: taffy::Size::from_lengths(400.0, 300.0),
-                ..Default::default()
-            },
-            &[node],
-        )
-        .unwrap();
-    tilo_ui_base::widget::solve_test_layout(
-        &mut tree,
-        column,
-        Some((
-            taffy::AvailableSpace::Definite(400.0),
-            taffy::AvailableSpace::Definite(300.0),
-        )),
-    )
-    .unwrap();
-    widget.apply_layout(&tree, node, Point::ZERO);
-    (tree, node)
+    crate::test_support::lay_out_in_column(widget, 400.0, 300.0, &Theme::dark())
 }
 
 /// Draw the grid once, so its cell geometry is measured as a frame measures it.
 fn paint(widget: &mut Terminal) -> Scene {
-    let mut scene = Scene::new();
-    widget.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut scene,
-        Affine::IDENTITY,
-        &mut TextRenderer::new(),
-        &Theme::dark(),
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
-    scene
+    crate::test_support::draw_widget(widget, &Theme::dark())
 }
 
 fn send(widget: &mut Terminal, tree: &TaffyTree<()>, node: NodeId, event: &WindowEvent) -> bool {

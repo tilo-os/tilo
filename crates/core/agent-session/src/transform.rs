@@ -125,9 +125,7 @@ fn failure(code: &str, message: impl Into<String>, retryable: bool) -> Failure {
     })
 }
 
-// ---------------------------------------------------------------------------
 // What is published
-// ---------------------------------------------------------------------------
 
 const INPUT_DOC: &str =
     "The text to transform. Give this or `resource`, not both; at most 128 KiB.";
@@ -415,9 +413,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
 // One call
-// ---------------------------------------------------------------------------
 
 /// What a call asks for, once its arguments are bound and checked.
 #[derive(Clone, Debug, PartialEq)]
@@ -971,9 +967,7 @@ pub fn bind_wire(
     bind(action, &arguments, content)
 }
 
-// ---------------------------------------------------------------------------
 // Asking the model
-// ---------------------------------------------------------------------------
 
 /// Where an answer comes from. The engine asks the workspace's model; tests
 /// stand in for it.

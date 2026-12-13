@@ -489,11 +489,6 @@ inputs = ["apps/imager/packaging/", "tools/ci/linux-imager/", "tools/ci/imager-r
 suites = ["apps/imager/packaging/test_build_desktop_catalog.py", "apps/imager/packaging/test_desktop_catalog_release.py", "apps/imager/packaging/test_product_display_name.py", "apps/imager/packaging/test_target_policy.py"]
 
 [[group]]
-name = "native-qualification-storage"
-inputs = ["tools/ci/native-stores.sh", "tools/ci/native-store-virtio.py", "tools/ci/disposable-native-vm.py", "tools/ci/test_native_store_virtio.py"]
-suites = ["tools/ci/test_native_store_virtio.py"]
-
-[[group]]
 name = "dist"
 inputs = ["dist/", "os/registry-runtime-publisher.hex", "tools/ci/publish/cli-release.sh", "tools/ci/publish/lib.sh", "tools/ci/publish/build-lib.sh"]
 suites = [
@@ -769,8 +764,6 @@ inputs = [
   "crates/ui/tilo-i18n/locales/",
   "crates/ui/themes/bauhaus/theme.json",
   "tools/test-assets.py",
-  # The close admission's words come from the platform layer's quit request, compiled in by path.
-  "vendor/winit/src/platform_impl/quit_request.rs",
   # The startup probe compiles the toolkit's startup cache fixture by path.
   "crates/ui/ui-core/examples/startup_cache_fixture.rs",
   # The catalogue test reads the gallery app's sources: every component the toolkit and the
@@ -780,9 +773,7 @@ inputs = [
 readers = [
   "crates/ui/ui-app/examples/startup_frame_probe.rs",
   "crates/ui/ui-app/tests/component_coverage.rs",
-  "crates/ui/ui-app/src/app/close_admission.rs",
   "crates/ui/ui-app/tests/finish_render.rs",
-  "crates/ui/ui-app/tests/history_mode_host.rs",
   "crates/ui/ui-app/tests/painter_aot.rs",
   "crates/ui/ui-app/tests/typography_visual_regression.rs",
 ]

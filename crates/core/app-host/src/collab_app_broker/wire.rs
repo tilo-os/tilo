@@ -1455,11 +1455,10 @@ impl JoinedChannel {
                     peer_id: self.peer_id,
                     app_id,
                     cluster_id: route.cluster_id.clone(),
-                    document_id: route.document_id.clone(),
+                    document_id: route.document_id,
                 },
             );
         }
-        self.retain_native_checkout(&route);
         self.state.refresh_action_directory_root_snapshot();
         Ok(())
     }
@@ -1478,13 +1477,10 @@ pub(super) trait DirectorySource {
         max_bytes: u32,
     ) -> Asked<runtime_collab::ActionDirectoryPage>;
 
-    /// The action `resource`/`action` at `revision` (empty: now); with
-    /// `local_document`, only from the snapshot a local document action was
-    /// captured from.
+    /// The action `resource`/`action` at `revision` (empty: now).
     fn resolve(
         &self,
         target: (&str, &str, &str),
-        local_document: bool,
         max_bytes: u32,
     ) -> Asked<runtime_collab::ActionDirectoryResolution>;
 }
@@ -1540,7 +1536,6 @@ impl DirectorySource for WireDirectory {
     fn resolve(
         &self,
         (revision, resource, action): (&str, &str, &str),
-        local_document: bool,
         max_bytes: u32,
     ) -> Asked<runtime_collab::ActionDirectoryResolution> {
         let asked = self.ask(Ask::Resolve {
@@ -1548,7 +1543,7 @@ impl DirectorySource for WireDirectory {
             revision: revision.to_owned(),
             resource: resource.to_owned(),
             action: action.to_owned(),
-            local_document,
+            local_document: false,
         });
         Box::pin(async move {
             let Answered::Resolution(resolution) = asked.await? else {
@@ -1894,14 +1889,11 @@ impl WireConnection {
                     .map(|session| session.live_activity_call(call));
                 Box::pin(async move { answer?.await.map_err(Refusal::refusal) })
             }
-            Operation::Admit { record, report } => {
-                let answer = self.channel(&record).map(|session| {
-                    super::local_document_action::admit(Rc::clone(&session.channel), report)
-                });
-                Box::pin(
-                    async move { answer?.await.map(Reply::Admitted).map_err(Refusal::refusal) },
-                )
-            }
+            Operation::Admit { .. } => Box::pin(async {
+                Err(Refusal::refusal(
+                    "local document action admission is not supported".to_owned(),
+                ))
+            }),
             Operation::Snapshot { services, resource } => {
                 let asking = self
                     .holds_published(services)

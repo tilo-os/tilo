@@ -3,13 +3,6 @@
 //! devices trust, and one that browsers outside the workspace warn about; a domain name replaces
 //! that with the name browsers reach it by.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use crate::fixtures::texts;
 use serde_json::{Value as Json, json};
 use tilolang_runtime::{ResourceRef, ViewInstance};

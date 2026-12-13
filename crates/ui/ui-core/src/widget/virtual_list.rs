@@ -3432,47 +3432,23 @@ impl VirtualRows {
 pub mod test_support {
     #![allow(
         dead_code,
-        unused_imports,
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_methods,
         clippy::expect_used,
-        clippy::float_cmp,
-        clippy::implicit_hasher,
-        clippy::indexing_slicing,
-        clippy::must_use_candidate,
-        clippy::needless_pass_by_value,
         clippy::panic,
-        clippy::unused_self,
         clippy::unwrap_used,
         clippy::wildcard_imports,
-        reason = "test-support helpers are compiled for every test build whether or not a test uses this one"
+        reason = "shared test-support helpers"
     )]
     use super::*;
-    use std::cell::*;
-    use std::collections::*;
-    use std::path::*;
-    use std::rc::*;
-    use std::sync::atomic::*;
-    use std::sync::*;
-    use std::time::*;
-    use taffy::{AvailableSpace, Size};
-    use tilo_ui::widget::*;
-    use tilo_ui::*;
-    use tilo_ui_base::a11y::*;
-    use tilo_ui_base::component::Event;
-    use tilo_ui_base::component::*;
-    use tilo_ui_base::icons::*;
-    use tilo_ui_base::interaction::*;
-    use tilo_ui_base::paint::*;
-    use tilo_ui_base::presence::*;
-    use tilo_ui_base::tokens::*;
-    use tilo_ui_base::widget::*;
-    use tilo_ui_base::*;
+    use automerge::AutoCommit;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use taffy::{NodeId, Style, TaffyTree};
+    use tilo_ui_base::theme::Theme;
+    use tilo_ui_base::widget::{Element, TaffyTreeExt, Widget};
     use tilo_ui_controls::testing::Dispatch;
-    use vello::kurbo::*;
-    use vello::*;
-    use winit::event::*;
-    use winit::keyboard::*;
+    use vello::kurbo::Rect;
+    use winit::event::{ElementState, MouseButton, WindowEvent};
 
     /// A row that opens in its place, over `inner`: what a tree's row draws for an item.
     pub fn row_open(
@@ -3487,20 +3463,8 @@ pub mod test_support {
     ) -> (TaffyTree<()>, NodeId) {
         let doc = AutoCommit::new();
         list.sync(&doc, &automerge::ROOT);
-        let mut taffy = TaffyTree::new();
-        let mut node_map = HashMap::new();
-        let node = list.build_layout(&mut taffy, &Theme::dark(), &mut node_map);
-        tilo_ui_base::widget::solve_test_layout(
-            &mut taffy,
-            node,
-            Some((
-                AvailableSpace::Definite(width),
-                AvailableSpace::Definite(px(list.viewport.viewport())),
-            )),
-        )
-        .unwrap();
-        list.apply_layout(&taffy, node, Point::ZERO);
-        (taffy, node)
+        let height = px(list.viewport.viewport());
+        crate::test_support::lay_out_in(list, width, height)
     }
     pub fn cursor(y: f64) -> WindowEvent {
         tilo_ui_base::synthetic_input::cursor_moved(20.0, y)

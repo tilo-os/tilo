@@ -230,7 +230,6 @@ pub mod autocorrect {
 /// above the toolkit that starts a native service, as a declared video starts its media engine,
 /// asks this: the toolkit's features are the toolkit's own.
 pub const NATIVE: bool = cfg!(feature = "native");
-pub use widget::ModelView;
 pub use {
     widget::Card, widget::CardGrid, widget::Section, widget::card_column_width,
     widget::card_columns,
@@ -260,6 +259,9 @@ pub mod retained_widgets;
 /// Components as a test builds them: a node with its props, parts and views, without a document.
 #[cfg(any(test, feature = "test-support"))]
 pub mod component_testing;
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod test_support;
 
 /// The settings model and store an app's settings tests declare their schema and write through.
 #[cfg(feature = "test-support")]

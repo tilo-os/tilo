@@ -1959,8 +1959,7 @@ pub(crate) fn grant_app(
     (node, kinds): (tilo_action_policy::TreePath, tilo_action_types::KindSet),
 ) {
     use tilo_actions::remote::{
-        ActionProvider as _, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
-        WORKSPACE_APP_GRANT,
+        ActionProvider as _, InvokeArgument, ReceiptStatus, RemoteActionTarget, WORKSPACE_APP_GRANT,
     };
     let (tree, caller) = daemon
         .connection_tree_in(Some(workspace))
@@ -1972,24 +1971,15 @@ pub(crate) fn grant_app(
     } else {
         "read"
     };
-    let request = InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(workspace, WORKSPACE_APP_GRANT),
-        argument: InvokeArgument::Json(serde_json::Map::from_iter([
+    let request = crate::device::test_support::invoke_request(
+        RemoteActionTarget::workspace_governance(workspace, WORKSPACE_APP_GRANT),
+        InvokeArgument::Json(serde_json::Map::from_iter([
             ("app".to_owned(), Value::String(app.to_owned())),
             ("node".to_owned(), Value::String(node.to_string())),
             ("kinds".to_owned(), Value::String(kinds.to_owned())),
             ("allowed".to_owned(), Value::Bool(true)),
         ])),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    );
     let receipt = tree
         .invoke(&caller, request)
         .wait_timeout(tilo_test_env::hang_bound())

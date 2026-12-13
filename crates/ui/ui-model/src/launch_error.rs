@@ -187,7 +187,6 @@ pub struct LaunchRecovery {
 }
 
 struct RecoveryParts {
-    records: Option<crate::resource::ResourceStore>,
     reports: Vec<crate::application::ComponentCloseReport>,
 }
 
@@ -204,29 +203,14 @@ unsafe impl Send for LaunchRecovery {}
 unsafe impl Sync for LaunchRecovery {}
 
 impl LaunchRecovery {
-    /// Recovery owners for the current thread.
-    #[must_use]
-    pub fn new(
-        records: Option<crate::resource::ResourceStore>,
-        reports: Vec<crate::application::ComponentCloseReport>,
-    ) -> Self {
-        Self {
-            owner: std::thread::current().id(),
-            report_count: reports.len(),
-            parts: std::mem::ManuallyDrop::new(Box::new(RecoveryParts { records, reports })),
-        }
-    }
-
-    /// Only the store still holding the failed launch's record.
-    #[must_use]
-    pub fn records(records: crate::resource::ResourceStore) -> Self {
-        Self::new(Some(records), Vec::new())
-    }
-
     /// Only the close reports of torn-down components.
     #[must_use]
     pub fn reports(reports: Vec<crate::application::ComponentCloseReport>) -> Self {
-        Self::new(None, reports)
+        Self {
+            owner: std::thread::current().id(),
+            report_count: reports.len(),
+            parts: std::mem::ManuallyDrop::new(Box::new(RecoveryParts { reports })),
+        }
     }
 
     fn here(&self) -> bool {
@@ -239,16 +223,6 @@ impl LaunchRecovery {
         self.report_count
     }
 
-    /// The record store, on the launching thread.
-    #[must_use]
-    pub fn resource_store(&self) -> Option<&crate::resource::ResourceStore> {
-        if self.here() {
-            self.parts.records.as_ref()
-        } else {
-            None
-        }
-    }
-
     /// The close reports, on the launching thread (empty elsewhere).
     #[must_use]
     pub fn close_reports(&self) -> &[crate::application::ComponentCloseReport] {
@@ -259,16 +233,10 @@ impl LaunchRecovery {
         }
     }
 
-    /// Take the owners out, on the launching thread.
-    pub fn into_parts(
+    /// The close reports, taken out on the launching thread.
+    pub fn into_close_reports(
         mut self,
-    ) -> Result<
-        (
-            Option<crate::resource::ResourceStore>,
-            Vec<crate::application::ComponentCloseReport>,
-        ),
-        Self,
-    > {
+    ) -> Result<Vec<crate::application::ComponentCloseReport>, Self> {
         if !self.here() {
             return Err(self);
         }
@@ -276,17 +244,7 @@ impl LaunchRecovery {
         // `parts` is taken exactly once and never dropped again.
         let parts = unsafe { std::mem::ManuallyDrop::take(&mut self.parts) };
         std::mem::forget(self);
-        Ok((parts.records, parts.reports))
-    }
-
-    /// The record store, taken out on the launching thread.
-    pub fn into_resource_store(self) -> Result<Option<crate::resource::ResourceStore>, Self> {
-        self.into_parts().map(|(records, _)| records)
-    }
-
-    /// The close reports, taken out on the launching thread.
-    pub fn into_close_reports(self) -> Result<Vec<crate::application::ComponentCloseReport>, Self> {
-        self.into_parts().map(|(_, reports)| reports)
+        Ok(parts.reports)
     }
 }
 

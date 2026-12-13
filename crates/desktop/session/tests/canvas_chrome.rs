@@ -81,18 +81,7 @@ fn place_showing(session: &Session, needle: &str) -> Option<(String, i64, i64, i
         .find(|(record, ..)| record.contains(needle))
 }
 
-/// The published root of the seeded app `app` (`so.tilo.tasks`): what an agent opens.
-fn root_of(session: &Session, app: &str) -> String {
-    let prefix = format!("tl:{app}:root-");
-    session
-        .resources()
-        .into_iter()
-        .find(|spec| spec.id.as_str().starts_with(&prefix))
-        .map_or_else(
-            || panic!("{app}'s root is published"),
-            |spec| spec.id.as_str().to_owned(),
-        )
-}
+use crate::common::helpers::root_of_session as root_of;
 
 /// Open `resource` beside the place showing `beside`, through the layout's own `open`, as an
 /// agent's step does.

@@ -1077,7 +1077,7 @@ view bar_rename(w: device.Window) {
 /// app names it): committed with Enter, as the app's own Ctrl+L asks.
 view bar_location(w: device.Window) {
     state typed: Text = w.bar_location
-    ui.TextInput(bind: typed, autofocus: true, placeholder: "Where the window goes") {
+    ui.TextInput(bind: typed, autofocus: true, placeholder: "Enter location") {
         on submit: session.bar_commit(tab: w.key, text: typed)
         on cancel: session.close_bar_field(tab: w.key)
     }

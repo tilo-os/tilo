@@ -8,7 +8,7 @@ use tilo_desktop_model::TabId;
 use tilo_process_services::time::{Duration, Instant};
 use ui::winit::event::{ElementState, MouseButton, WindowEvent};
 
-use super::{DesktopHandle, navigation, route_of};
+use super::{DesktopHandle, navigation};
 
 /// How long the person's hands rest before a window is brought into view for them: a strip that
 /// moved between two keystrokes would move the field they type in from under their eyes.
@@ -26,26 +26,6 @@ pub struct Revealing {
 }
 
 impl DesktopHandle {
-    /// Bring the window showing `tab` into view on the next pass, without moving the keyboard: the
-    /// strip scrolls to it, the focused window stays focused. While the person types, scrolls or
-    /// drags it waits until they pause ([`INPUT_QUIET`]). Only a window in the shown strip moves
-    /// into view; one on another strip stays where it is. False when no window shows `tab`.
-    pub fn reveal_tab(&self, tab: TabId) -> bool {
-        let mut shared = self.shared.borrow_mut();
-        if route_of(&shared.tree, tab).is_none() {
-            return false;
-        }
-        shared.revealing.asked = Some(tab);
-        shared.wake.wake();
-        true
-    }
-
-    /// The window waiting to come into view until the person pauses, if any.
-    #[must_use]
-    pub fn reveal_waiting(&self) -> Option<TabId> {
-        self.shared.borrow().revealing.asked
-    }
-
     /// The window of `app_id` in the active workspace: the focused one when it is that app's, else
     /// its first. `None` when the workspace shows none.
     #[must_use]

@@ -724,7 +724,7 @@ view alarms_place(c: Clocks) {
             if let a = editing {
                 ui.Card(title: "Edit {a.label}") {
                     stack(gap: .related) {
-                        input(bind: edit_label, placeholder: "What is this alarm for?")
+                        input(bind: edit_label, placeholder: "Enter alarm name")
                         row(gap: .related) {
                             ui.NumberInput(
                                 bind: edit_hour,
@@ -752,7 +752,7 @@ view alarms_place(c: Clocks) {
                             }
                         }
                         row(gap: .related) {
-                            ui.Button("Save changes", icon: .check, role: .primary) {
+                            ui.Button("Save changes", role: .primary) {
                                 on press: edit_alarm(
                                         a,
                                         if edit_label.is_empty() { a.label } else { edit_label },
@@ -771,7 +771,7 @@ view alarms_place(c: Clocks) {
             }
             ui.Card(title: "New alarm") {
                 stack(gap: .related) {
-                    input(bind: draft_label, placeholder: "What is this alarm for?")
+                    input(bind: draft_label, placeholder: "Enter alarm name")
                     row(gap: .related) {
                         ui.NumberInput(
                             bind: draft_hour,
@@ -798,7 +798,7 @@ view alarms_place(c: Clocks) {
                             }
                         }
                     }
-                    ui.Button("Add alarm", icon: .plus, role: .primary) {
+                    ui.Button("Add alarm", role: .primary) {
                         on press: add_alarm(
                                 c,
                                 if draft_label.is_empty() { "Alarm" } else { draft_label },
@@ -842,7 +842,7 @@ view timers_place(c: Clocks) {
                                 on press: add_minute(t)
                             }
                             if t.ends_at != .none {
-                                ui.Button("Pause", icon: .pause, role: .primary) {
+                                ui.Button("Pause", role: .primary) {
                                     on press: pause_timer(t)
                                 }
                             } else if done(t) {
@@ -885,7 +885,7 @@ view timers_place(c: Clocks) {
             }
             ui.Card(title: "Custom timer") {
                 stack(gap: .related) {
-                    input(bind: timer_label, placeholder: "What is this timer for?")
+                    input(bind: timer_label, placeholder: "Enter timer name")
                     row(gap: .related, wrap: true) {
                         ui.NumberInput(
                             bind: timer_hours,

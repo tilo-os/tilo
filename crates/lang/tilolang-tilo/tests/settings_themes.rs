@@ -1,13 +1,6 @@
 //! Settings' Themes page: the person's own themes, the editor that changes their roles, and the
 //! words that lead a search here.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use tilolang_runtime::delegate::Invocation;
@@ -19,10 +12,7 @@ use crate::settings_panes::{invoke, open_window, settings};
 
 const APP: &str = "so.tilo.settings";
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// One of the person's themes, as the appearance resource keeps it: every role an edit of the
 /// editor can carry.

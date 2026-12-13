@@ -3,13 +3,6 @@
 //! menu never shows a command that does nothing.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::{UiNode, Value};
 
 use crate::shell_staged::{SHELL, StagedWindow, ada};

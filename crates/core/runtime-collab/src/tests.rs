@@ -124,17 +124,3 @@ fn try_connect_without_env_returns_service_fd_missing() {
         Ok(_) => panic!("expected ServiceFdMissing"),
     }
 }
-
-#[test]
-fn a_marked_rejection_is_a_rejection() {
-    let marked = format!("{LOCAL_DOCUMENT_REJECTED}{LOCAL_DOCUMENT_CONNECTION_REPORTS_NOTHING}");
-    assert_eq!(
-        local_document_rejection(&marked),
-        Some(LOCAL_DOCUMENT_CONNECTION_REPORTS_NOTHING),
-    );
-    assert_eq!(
-        local_document_rejection("admission journal outcome unknown"),
-        None,
-        "an unmarked failure stays uncertain"
-    );
-}

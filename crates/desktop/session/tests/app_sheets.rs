@@ -172,11 +172,7 @@ fn row(session: &Session, title: &str) -> Option<ResourceSpec> {
         .find(|row| row.kind == SEARCH_ROW_KIND && row.label == title)
 }
 
-/// Run the session until `done` holds, or fail saying what never happened.
-#[track_caller]
-fn until(session: &mut Session, what: &str, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, what, |session| done(session).then_some(()));
-}
+use crate::common::helpers::until_ref as until;
 
 /// The uninstall question the person is asked next: its handle and the copies it says go.
 #[track_caller]

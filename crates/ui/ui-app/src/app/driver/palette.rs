@@ -163,19 +163,12 @@ impl Driver {
     /// stands over the app, whose controls then show nothing.
     fn action_bindings(&self) -> Option<Vec<tilo_ui_base::widget::ControlBindingMetadata>> {
         let app = &*self.app;
-        let covered = app.palette_presented()
-            || app.close_admission.dialog.is_some()
-            || app
-                .history
-                .as_ref()
-                .is_some_and(|history| !history.live_visible());
-        if covered {
+        if app.palette_presented() {
             return None;
         }
-        app.with_native_presentation(|root, _, _, _, _| {
-            tilo_ui_base::widget::controls::control_action_bindings(root)
-        })
-        .ok()
+        Some(tilo_ui_base::widget::controls::control_action_bindings(
+            app.root_widget.as_ref(),
+        ))
     }
 
     #[cfg(feature = "model")]
@@ -236,25 +229,6 @@ impl Driver {
         };
         self.run_frame();
         taken
-    }
-
-    /// How many items the app leaves out past each collection's published page, counted without
-    /// building them ([`crate::bound_dispatch::past_page_len`]).
-    #[must_use]
-    pub fn past_page_len(&self) -> usize {
-        crate::bound_dispatch::past_page_len(self.app.root_widget.as_ref(), &self.app.state.doc)
-    }
-
-    /// The items the app leaves out past each collection's published page from `offset` on, at
-    /// most `take` of them, built alone ([`crate::bound_dispatch::past_page_range`]).
-    #[must_use]
-    pub fn past_page_range(&self, offset: usize, take: usize) -> Vec<tilo_actions::ResourceSpec> {
-        crate::bound_dispatch::past_page_range(
-            self.app.root_widget.as_ref(),
-            &self.app.state.doc,
-            offset,
-            take,
-        )
     }
 
     /// Deliver a trusted shell operation to the app, as its window's host does, then run the frame

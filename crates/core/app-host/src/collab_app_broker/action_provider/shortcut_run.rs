@@ -117,6 +117,7 @@ impl AppBrokerState {
     /// # Errors
     ///
     /// Why the shortcut cannot run for `caller`.
+    #[cfg(test)]
     pub(crate) fn start_interactive_shortcut_run(
         self: &Arc<Self>,
         caller: &Caller,
@@ -136,6 +137,7 @@ impl AppBrokerState {
     ///
     /// Why the shortcut cannot run for `caller`, or why the run it says to go
     /// on from cannot be continued.
+    #[cfg(test)]
     pub(crate) fn start_interactive_shortcut_run_continuing(
         self: &Arc<Self>,
         caller: &Caller,
@@ -177,6 +179,7 @@ impl AppBrokerState {
 
     /// Run `continuation` names, which has to be one of this broker's own
     /// runs of `shortcut_id`.
+    #[cfg(test)]
     fn earlier_run(
         &self,
         continuation: &tilo_automation::Continuation,

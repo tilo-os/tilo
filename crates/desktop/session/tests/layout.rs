@@ -24,7 +24,6 @@ use tilo_desktop_model::{
     GroupId, Layout, Strip, StripId, Tab, TabId, TileContent, WindowGroup, WindowWidth, Workspace,
     WorkspaceId,
 };
-use tilo_desktop_policy::Window;
 use tilo_session::apps::Apps;
 use tilo_session::banners::Banners as _;
 use tilo_session::{AppActions, Options, Session};
@@ -371,10 +370,7 @@ fn apps_at(home: &tilo_test_env::TestHome, launcher: Option<PathBuf>) -> Rc<Apps
     Rc::new(Apps::with_launcher(environment, None, launcher))
 }
 
-/// Run frames until `done` holds.
-pub(crate) fn until(session: &mut Session, what: &str, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, what, |session| done(session).then_some(()));
-}
+pub(crate) use crate::common::helpers::until_ref as until;
 
 /// Every tab of the layout, with the group it sits in: what a second window or a second tab of a
 /// restored one would change.
@@ -410,15 +406,7 @@ fn note_of(session: &Session, id: u64) -> Option<String> {
     }
 }
 
-/// A window of `app` the compositor mapped.
-fn window(id: u64, app: &str) -> Window {
-    Window {
-        id,
-        app_id: Some(app.into()),
-        title: Some(app.into()),
-        ..Window::default()
-    }
-}
+use crate::common::helpers::window_entry as window;
 
 /// Install [`PROBE`] in `home` 's own app store, and write the launcher the session starts it
 /// through: it records the pid of every start and runs, as the app would, until the test is over.

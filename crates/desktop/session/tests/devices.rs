@@ -39,12 +39,7 @@ type Arguments = serde_json::Map<String, serde_json::Value>;
 const WIDTH: i32 = 1280;
 const HEIGHT: i32 = 800;
 
-/// The 32 bytes that name `device` in the record of the person's devices.
-fn owner_id(device: &str) -> [u8; 32] {
-    let mut raw = [0; 32];
-    raw[..device.len()].copy_from_slice(device.as_bytes());
-    raw
-}
+use crate::common::helpers::owner_id;
 
 /// The key `device` is named by in the record of the person's devices.
 fn key_of(device: &str) -> String {
@@ -57,17 +52,7 @@ fn laptop() -> DeviceId {
 }
 
 /// A password the session can check, so it locks when the person's other devices do.
-struct Sesame;
-
-impl tilo_session::unlock::PasswordVerifier for Sesame {
-    fn verify(&self, _user: &str, password: &str) -> tilo_session::unlock::Verdict {
-        if password == "sesame" {
-            tilo_session::unlock::Verdict::Unlocks
-        } else {
-            tilo_session::unlock::Verdict::Wrong
-        }
-    }
-}
+use crate::common::helpers::Sesame;
 
 /// An action host that keeps what it was asked to run.
 #[derive(Default)]

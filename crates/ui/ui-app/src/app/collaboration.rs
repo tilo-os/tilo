@@ -34,146 +34,15 @@ impl App {
     }
 
     /// What a pump of a window without a workspace still owes: the manager's batch closes and
-    /// the input the window captured locally is taken up, as after a drain that found nothing.
+    /// any line presence is drained.
     fn finish_undelivered_events(&mut self) -> (bool, bool) {
         self.collaboration.manager.finish_event_batch();
-        self.drain_local_input_capture();
         // A window with no workspace of its own may still hold the connection its launcher
         // handed it, and hear the other members' words there.
         let heard = self.drain_line_presence();
         (heard, false)
     }
 
-    /// Prepare and mount an application on its already admitted collaboration manager.
-    /// Host preparation runs inside the existing native read ownership. The original
-    /// record binding is checked before the component factory runs, and the same
-    /// manager and wake scope transfer into the mounted application exactly once.
-    /// Construct the host and its record owners inside `prepare_host`, where
-    /// they retain this construction's native read bridge. Only an existing
-    /// record target is accepted; absence cannot become a default new document.
-    ///
-    /// # Errors
-    /// Returns preparation, current-read, binding, factory or mount failures.
-    /// Binding failures preserve the original record store for recovery.
-    pub fn from_prepared_component_with_collaboration(
-        collaboration: CollaborationManager,
-        prepare_host: impl FnOnce() -> Result<
-            crate::application::PreparedComponentInputs,
-            crate::launch_error::LaunchError,
-        >,
-        instantiate: impl FnOnce(
-            crate::application::ProcessContext,
-            crate::application::LaunchTarget,
-            crate::application::RestoreInput,
-        ) -> Result<
-            crate::application::AppComponent,
-            crate::launch_error::LaunchError,
-        >,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        Self::mount_on_collaboration(collaboration, prepare_host, instantiate, false)
-    }
-
-    /// [`Self::from_prepared_component_with_collaboration`] for a window as
-    /// the live native launch prepares it (`ApplicationOwner::prepare_default`):
-    /// a workspace record the workspace does not hold yet is new, and the component
-    /// makes it, its seed included. For tests that launch an app the way the
-    /// session does, without a process of its own.
-    ///
-    /// # Errors
-    /// As [`Self::from_prepared_component_with_collaboration`].
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn from_launched_component_with_collaboration(
-        collaboration: CollaborationManager,
-        prepare_host: impl FnOnce() -> Result<
-            crate::application::PreparedComponentInputs,
-            crate::launch_error::LaunchError,
-        >,
-        instantiate: impl FnOnce(
-            crate::application::ProcessContext,
-            crate::application::LaunchTarget,
-            crate::application::RestoreInput,
-        ) -> Result<
-            crate::application::AppComponent,
-            crate::launch_error::LaunchError,
-        >,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        Self::mount_on_collaboration(collaboration, prepare_host, instantiate, true)
-    }
-
-    /// Mount a component on its admitted collaboration manager; a target
-    /// other than an existing record only when `launched` (see
-    /// [`Self::from_launched_component_with_collaboration`]).
-    fn mount_on_collaboration(
-        collaboration: CollaborationManager,
-        prepare_host: impl FnOnce() -> Result<
-            crate::application::PreparedComponentInputs,
-            crate::launch_error::LaunchError,
-        >,
-        instantiate: impl FnOnce(
-            crate::application::ProcessContext,
-            crate::application::LaunchTarget,
-            crate::application::RestoreInput,
-        ) -> Result<
-            crate::application::AppComponent,
-            crate::launch_error::LaunchError,
-        >,
-        launched: bool,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        use crate::launch::{LaunchError, LaunchRecovery};
-        use ::collaboration::native_initial;
-        use ::collaboration::native_initial::NativeConstruction;
-        let scope = tilo_process_services::wake::WakeScope::new();
-        let _entry = scope.enter();
-        let construction = NativeConstruction::enter_component(collaboration, scope)
-            .map_err(LaunchError::Operation)?;
-        let prepared = prepare_host()?;
-        let binding = prepared.context.callback_binding();
-        if !launched
-            && !matches!(
-                prepared.target,
-                crate::application::LaunchTarget::Record { .. }
-            )
-        {
-            return Err(LaunchError::ComponentSetup {
-                source: Box::new(LaunchError::Operation(
-                    "cold component construction requires an existing record".into(),
-                )),
-                record: Box::new(binding.checkout),
-                recovery: LaunchRecovery::records(binding.records),
-            });
-        }
-        if let Err(error) = construction.bind_component(&binding) {
-            return Err(LaunchError::ComponentSetup {
-                source: Box::new(LaunchError::Operation(error)),
-                record: Box::new(binding.checkout),
-                recovery: LaunchRecovery::records(binding.records),
-            });
-        }
-        let component = instantiate(prepared.context, prepared.target, prepared.restore)?;
-        let mut app = native_initial::transfer_to_app(|| {
-            Self::from_component_using(component, prepared.runner_inputs, |inputs, binding| {
-                let mut inputs = AppConstructionInputs::component(inputs, binding);
-                // The transfer guard above retains the original worker. This
-                // callback runs after App assembly takes the original wake scope.
-                inputs.collab_manager =
-                    native_initial::take_manager().unwrap_or_else(CollaborationManager::disabled);
-                inputs
-            })
-        })
-        .map_err(LaunchError::Operation)??;
-        if let Err(error) = native_initial::check_current() {
-            app.close_components();
-            return Err(LaunchError::ComponentSetup {
-                source: Box::new(LaunchError::Operation(error)),
-                record: Box::new(binding.checkout),
-                recovery: LaunchRecovery::new(
-                    Some(binding.records),
-                    app.take_component_close_reports(),
-                ),
-            });
-        }
-        Ok(*app)
-    }
     pub fn set_presence_broadcast_sink<F>(&mut self, sink: F)
     where
         F: Fn(&PresenceKey, &PresencePayload) + Send + Sync + 'static,
@@ -385,61 +254,7 @@ impl App {
         true
     }
 
-    /// Record what a document hand-off means for the user-visible sync
-    /// status. Returns whether the transport accepted the change, which is
-    /// the only condition under which a sender may advance its frontier.
-    fn note_document_send(
-        &mut self,
-        result: &Result<(), ::collaboration::CollabSendError>,
-    ) -> bool {
-        if let Some(status) = document_routes::outbound_failure(result)
-            && self.document_routes.outbound != status
-        {
-            self.document_routes.outbound = status;
-            self.layout.layout_dirty = true;
-        }
-        result.is_ok()
-    }
-
-    /// Live-edit path (the late-join handshake still ships a full snapshot).
-    /// The frontier moves only once the transport has accepted the delta; a
-    /// busy transport leaves it for the next wakeup and an over-limit delta
-    /// is reported through [`Self::document_sync_status`].
-    pub(super) fn broadcast_doc_delta(&mut self) {
-        let _phase = tilo_actions::profiling::Phase::start("ui.broadcast_doc_delta");
-        self.restore_failed_document_publications();
-        // A surface's record is the shell's own: it syncs with no one, so
-        // there is no document route to broadcast it on.
-        if self.collaboration.manager.hosts_surface() {
-            return;
-        }
-        if self.collaboration.manager.is_connected() {
-            match self.pending_primary_document() {
-                Ok(Some((mutation, heads, commit))) => {
-                    tracing::debug!(
-                        target: "tilo.state",
-                        event = "document_send",
-                        kind = match mutation {
-                            collab_types::DocumentMutation::Snapshot(_) => "snapshot",
-                            collab_types::DocumentMutation::Incremental(_) => "incremental",
-                        },
-                        bytes = mutation.data().len(),
-                        heads = heads.len(),
-                        "queueing document mutation"
-                    );
-                    let request = document_routes::part_request(mutation, commit);
-                    let result = self.collaboration.manager.try_send(request);
-                    if self.note_document_send(&result) {
-                        self.advance_primary_document(heads);
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "collab: primary document is unavailable");
-                }
-            }
-        }
-    }
+    pub(super) fn broadcast_doc_delta(&self) {}
 
     /// What the focused widget publishes as presence (its caret or selection): what this app tells
     /// its peers of where the person is.
@@ -597,7 +412,6 @@ impl App {
             self.apply_collab_event(event);
         }
         self.collaboration.manager.finish_event_batch();
-        self.drain_local_input_capture();
     }
 
     /// Shared by the per-frame tick and the headless test path. Returns
@@ -695,18 +509,11 @@ impl App {
         let directory = model_refresh
             .then(|| self.begin_model_directory_refresh())
             .flatten();
-        // One route reconcile serves both the inbound drain and the owned
-        // publication queue.
-        self.pump_document_routes();
         self.send_collab_requests();
         any |= self.apply_heard_elsewhere();
-        self.pump_document_content();
         let (drained, action_surface_may_have_changed) = (self.collaboration.delivery.events)(self);
         any |= drained;
         any |= self.observe_collaboration_state();
-        // A read the manager delivered before the window found its route is applied now that the
-        // pump has observed the route's place.
-        self.apply_documents_before_observation();
         if any {
             self.invalidate_widget_resource_cache();
         }
@@ -740,14 +547,6 @@ impl App {
             } else {
                 self.publish_action_surface_after_refresh();
             }
-        }
-        // Before-action diagnostics use the existing launcher-owned startup
-        // checkpoint, never a published resource or a document mutation.
-        let diagnostics = &tilo_process_services::process::environment().diagnostics;
-        // Ordinary launched workers have no synthetic native scenario. Their
-        // explicit timing flag must still export the before-action checkpoint.
-        if diagnostics.presentation_timing || diagnostics.presentation_profile {
-            tilo_startup_metrics::checkpoint_native_admission(self.native_admission_snapshot());
         }
         (any, directory)
     }
@@ -784,18 +583,8 @@ impl App {
     /// publishes the current state once instead of waiting for the next
     /// unrelated change. Returns whether anything changed.
     fn observe_collaboration_state(&mut self) -> bool {
-        // What holds a join up, and a join refused or lost, change what the
-        // window's status line says, not the window's model.
-        let status = self
-            .document_sync_status()
-            .map(std::borrow::Cow::into_owned);
-        let restated = status != self.collaboration.shown_sync_status;
-        if restated {
-            self.collaboration.shown_sync_status = status;
-            self.layout.layout_dirty = true;
-        }
         let Some(state) = self.collaboration.manager.take_state_change() else {
-            return restated;
+            return false;
         };
         tracing::debug!(
             target: "tilo.state",
@@ -812,7 +601,6 @@ impl App {
             }
             self.publish_continuation_metadata();
             self.publish_search_index();
-            self.broadcast_doc_delta();
             self.publish_action_surface();
         } else if std::mem::replace(&mut self.collaboration.was_ready, ready) {
             // The workspace the window answered through is gone: presses and calls it owed
@@ -837,9 +625,6 @@ impl App {
         let mut action_surface_may_have_changed = false;
         for event in events {
             action_surface_may_have_changed |= Self::collab_event_may_change_action_surface(&event);
-            // Always deliver the event. Skipping an unchanged present must
-            // not skip widget handling (keys, catalogues, Nearby replies).
-            self.forward_session_notification(&event);
             any |= Self::collab_event_updates_app_presentation(&event);
             self.apply_collab_presence_event(event);
             if self.forget_replaced_widgets() {
@@ -847,97 +632,19 @@ impl App {
             }
         }
         self.collaboration.manager.finish_event_batch();
-        self.drain_local_input_capture();
         (any, action_surface_may_have_changed)
-    }
-
-    /// The content links `route`'s record has its content on in this process: the
-    /// record's own, and each window's showing it
-    /// ([`ContentLink::on_route`](::collaboration::document_content::ContentLink::on_route)).
-    fn links_on_route(
-        route: &::collaboration::RouteSpec,
-    ) -> Vec<std::sync::Arc<::collaboration::document_content::ContentLink>> {
-        ::collaboration::document_content::ContentLink::on_route(route)
-    }
-
-    /// Send what the window's record content store queued on the record's
-    /// route: content it lacks, and content it stored for the record's
-    /// other readers. See [`::collaboration::document_content`].
-    fn pump_document_content(&mut self) {
-        use ::collaboration::document_content::ContentLink;
-        if !self.collaboration.manager.is_connected() {
-            return;
-        }
-        let Some(route) = self
-            .collaboration
-            .manager
-            .primary_route()
-            .map(|observation| observation.route().clone())
-        else {
-            return;
-        };
-        // The window's own content link, the one its record content travels on:
-        // what another window of this app in this process asked for is not
-        // this window's to send.
-        let own = {
-            let _entry = self.enter_wake_scope();
-            ContentLink::of_window()
-        };
-        let links = std::iter::once((None, own)).chain(
-            ContentLink::routed(&route.app_id)
-                .into_iter()
-                .map(|(route, link)| (Some(route), link)),
-        );
-        for (route, link) in links {
-            {
-                let _entry = self.enter_wake_scope();
-                link.attach(tilo_ui_base::WakeHandle::new());
-            }
-            self.send_link_requests(route.as_ref(), &link);
-        }
-    }
-
-    /// Send what `link` queued: on the window's own route, or on `route`
-    /// for a record that is not the window's.
-    fn send_link_requests(
-        &mut self,
-        route: Option<&::collaboration::RouteSpec>,
-        link: &::collaboration::document_content::ContentLink,
-    ) {
-        let mut send = |request: CollabRequest| match route {
-            Some(route) => self
-                .collaboration
-                .manager
-                .try_send_to_route(route.clone(), request),
-            None => self.collaboration.manager.try_send(request),
-        };
-        let requests = link.take_requests();
-        for hash in requests.wants {
-            if let Err(error) = send(CollabRequest::WantContent { hash: hash.clone() }) {
-                tracing::debug!(%error, "collab: record content request deferred");
-                link.retry_want(hash);
-            }
-        }
-        for (hash, bytes) in requests.offers {
-            match send(CollabRequest::OfferContent {
-                hash: hash.clone(),
-                bytes: bytes.clone(),
-            }) {
-                Ok(()) | Err(::collaboration::CollabSendError::TooLarge { .. }) => {}
-                Err(_) => link.retry_offer(hash, bytes),
-            }
-        }
     }
 
     fn collab_event_updates_app_presentation(_event: &CollabEvent) -> bool {
         true
     }
     fn apply_collab_presence_event(&mut self, event: CollabEvent) {
-        let _background = crate::local_document_action::suspend();
         match event {
-            CollabEvent::LocalDocumentActionReported { request_id, result } => {
-                self.observe_local_input_capture(request_id, result);
-            }
+            CollabEvent::ResourcesArrived { .. }
+            | CollabEvent::ResourceUnavailable { .. }
+            | CollabEvent::Document { .. }
+            | CollabEvent::DocumentContent { .. }
+            | CollabEvent::DocumentContentState { .. } => {}
             CollabEvent::Context { apps, .. } => {
                 // What each app installed here is called: the same feed names the people in it.
                 crate::history_source::set_installed_apps(apps);
@@ -948,25 +655,10 @@ impl App {
                 self.collaboration.members_request = None;
                 self.request_workspace_members();
             }
-            CollabEvent::ResourcesArrived { records } => self.resources_arrived(&records),
-            CollabEvent::ResourceUnavailable { route } => self.resource_unavailable(&route),
             CollabEvent::FollowChanged { peer_id } => match peer_id.clone() {
                 Some(peer) => self.follow(peer),
                 None => self.unfollow(),
             },
-            CollabEvent::DocumentContent { route, hash, bytes } => {
-                // The record's content reaches every content link carrying it, the
-                // windows' own included: a window's store reads the content link it
-                // keeps, never the record's.
-                for link in Self::links_on_route(&route) {
-                    link.arrive(hash.clone(), bytes.clone());
-                }
-            }
-            CollabEvent::DocumentContentState { route, hash, state } => {
-                for link in Self::links_on_route(&route) {
-                    link.stands(hash.clone(), state);
-                }
-            }
             CollabEvent::RemoteCursorMoved { member, x, y } => {
                 self.presence_ctx.upsert_remote_cursor(member, [x, y], None);
             }
@@ -979,9 +671,6 @@ impl App {
             }
             CollabEvent::RemoteName { member, name } => {
                 self.presence_ctx.set_display_name(member, name);
-            }
-            CollabEvent::Document { route, mutation } => {
-                self.apply_document_collab_event(&route, mutation);
             }
             CollabEvent::Handoff { request } => self.apply_handoff(request),
             CollabEvent::Invocation {
@@ -1032,21 +721,6 @@ impl App {
                 self.apply_workspace_members(request_id, result);
             }
         }
-    }
-
-    fn apply_document_collab_event(
-        &mut self,
-        route: &::collaboration::RouteSpec,
-        mutation: collab_types::DocumentMutation,
-    ) {
-        tracing::debug!(
-            target: "tilo.state",
-            event = "document_receive",
-            bytes = mutation.data().len(),
-            app = %route.app_id,
-            "applying document mutation"
-        );
-        self.apply_routed_document(route, mutation);
     }
 
     /// Route an answer from the session action host to the local request
@@ -1116,10 +790,7 @@ impl App {
         {
             self.keep_window_answer(*invocation, update);
         }
-        if self.settle_follow_up(request_id, &result)
-            || self.settle_hosted(request_id, &result)
-            || self.close_broker_result(request_id, &result)
-        {
+        if self.settle_follow_up(request_id, &result) || self.settle_hosted(request_id, &result) {
             return;
         }
         let Some(invocation) = self
@@ -1294,7 +965,6 @@ impl App {
     pub fn apply_collab_event(&mut self, event: CollabEvent) {
         let _entry = self.enter_wake_scope();
         let action_surface_may_have_changed = Self::collab_event_may_change_action_surface(&event);
-        self.forward_session_notification(&event);
         self.apply_collab_presence_event(event);
         self.invalidate_widget_resource_cache();
         if action_surface_may_have_changed {
@@ -1306,10 +976,6 @@ impl App {
         &self.local_author
     }
 }
-
-#[cfg(test)]
-#[path = "cold_construction_tests.rs"]
-mod cold_construction_tests;
 
 #[cfg(test)]
 #[path = "person_colour_tests.rs"]

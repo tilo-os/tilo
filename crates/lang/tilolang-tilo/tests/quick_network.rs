@@ -9,13 +9,6 @@
 //! ran rather than to the words it drew.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::UiNode;
 use tilolang_runtime::delegate::Invocation;
 

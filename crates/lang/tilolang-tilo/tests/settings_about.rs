@@ -2,20 +2,10 @@
 //! record, and what a person does with one there — send it, or remove it from this computer.
 //! Opened and pressed here, and what it sends is what the device publishes, never a copy of it.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::{Actor, UiNode, Value, ViewInstance};
 use tilolang_tilo::host::Host;
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 use crate::fixtures::invoker::{Answered as _, Sent};
 use crate::fixtures::reading_at as reading;

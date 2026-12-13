@@ -115,17 +115,7 @@ view reminder(r: Reminder) {
 /// The package's ids, so every replica of the workspace resolves the same ids.
 fn ids() -> &'static str {
     static IDS: OnceLock<String> = OnceLock::new();
-    IDS.get_or_init(|| {
-        tilolang::compile_package_with(
-            SOURCE,
-            &tilolang::IdsLock::new(),
-            &[],
-            &mut tilolang::SeededEntropy(7),
-        )
-        .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-        .ids
-        .to_text()
-    })
+    IDS.get_or_init(|| crate::common::compiled_ids(SOURCE, 7))
 }
 
 fn packages() -> Vec<(&'static str, &'static str)> {
@@ -453,14 +443,7 @@ impl Platform for Trig {
     }
 }
 
-/// The names a window without a roster shows.
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// A window of the app over a store of its own: no broker, so nothing of it is sent anywhere.
 /// A store whose device's turn to run an action that runs once is always `turn`.

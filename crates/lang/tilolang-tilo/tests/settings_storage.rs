@@ -1,13 +1,6 @@
 //! Settings' Storage pane: what the device holds of each workspace it mounts, read from the
 //! `storage` resource, and the actions that keep a workspace here or free the files it fetched.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use tilolang_runtime::delegate::Invocation;
@@ -19,23 +12,12 @@ const APP: &str = "so.tilo.settings";
 use crate::fixtures::invoker::{Answered as _, Sent};
 use crate::fixtures::settings_pane as pane;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The app as it ships, with the platform's packages it reads through and the fleet's native ones
 /// (the migration engine its account rows ask).
 fn settings() -> (Host, tilolang::Compiled) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-    let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-    let ids = tilolang::IdsLock::parse(
-        &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-    )
-    .expect("its ids parse");
-    let metas =
-        crate::fixtures::settings_packages().expect("the platform's and the fleet's packages read");
-    let compiled =
-        tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
+    let compiled = crate::common::compile_settings_package();
     let host = Host::new(me(), || None).expect("a host");
     host.load_compiled(&compiled).expect("the package loads");
     tilolang_tilo::platform::load(host.runtime(), &compiled.meta.uses);

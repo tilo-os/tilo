@@ -99,7 +99,6 @@ impl wire::DirectorySource for HeldHostDirectory {
     fn resolve(
         &self,
         _target: (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
         let entered = self.entered.clone();
@@ -135,7 +134,6 @@ impl wire::DirectorySource for DurableDirectory {
     fn resolve(
         &self,
         (revision, _, _): (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
         let mut state = self.state.borrow_mut();

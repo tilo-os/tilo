@@ -84,57 +84,6 @@ tilo_test_env::scenario! {
          left broadcast_doc_delta with nothing to send"
             );
         }
-
-        {
-            use automerge::transaction::Transactable;
-            use automerge::{ObjType, ROOT, ReadDoc};
-            let mut base = automerge::AutoCommit::new();
-            let m = base.put_object(&ROOT, "m", ObjType::Map).unwrap();
-            base.put(&m, "x", 1).unwrap();
-            let base_bytes = base.save();
-
-            let app_state = State::load(&base_bytes).unwrap();
-            let root = Box::new(crate::widget::Text::new("t"));
-            let mut app = App::new(app_state, root);
-            let route = ::collaboration::RouteSpec::app("snapshot-fixture", uuid::Uuid::new_v4());
-            app.actions.bound_broker_route_for_test = Some(::collaboration::AcceptedRoute {
-                route: route.clone(),
-                epoch: uuid::Uuid::new_v4(),
-            });
-            {
-                let doc = &mut app.state_mut_for_test().doc;
-                let Ok(Some((automerge::Value::Object(ObjType::Map), m))) = doc.get(&ROOT, "m") else {
-                    panic!("m exists")
-                };
-                doc.put(&m, "a", 10).unwrap();
-            }
-
-            let mut peer = automerge::AutoCommit::load(&base_bytes).unwrap();
-            let Ok(Some((automerge::Value::Object(ObjType::Map), pm))) = peer.get(&ROOT, "m") else {
-                panic!("m exists")
-            };
-            peer.put(&pm, "b", 20).unwrap();
-            let incoming = peer.save();
-
-            let envelope = CollabEvent::Document {
-                route: route.clone(),
-                mutation: collab_types::DocumentMutation::Snapshot(incoming),
-            };
-            app.state.commit_action(None, None);
-            app.apply_document_event(&envelope);
-
-            // A replace would drop "a".
-            let doc = &mut app.state_mut_for_test().doc;
-            let Ok(Some((automerge::Value::Object(ObjType::Map), m))) = doc.get(&ROOT, "m") else {
-                panic!("m exists")
-            };
-            assert!(
-                doc.get(&m, "a").unwrap().is_some(),
-                "local edit survives merge"
-            );
-            assert!(doc.get(&m, "b").unwrap().is_some(), "remote edit merged in");
-            assert!(doc.get(&m, "x").unwrap().is_some(), "base value present");
-        }
     }
 
     phase presence_publishes_on_workspace_scope_through_the_sink;

@@ -134,18 +134,16 @@ fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
 /// The shell presses the control `name` of `role` in the window's content, as it presses the one a
 /// walk names: over the window's own host connection.
 fn press_from_the_shell(session: &mut Session, name: &str, role: ui::accesskit::Role) {
-    let message: ui::floating_surface::FloatingSurfaceHostMessage =
-        serde_json::from_value(serde_json::json!({
-            "type": "press_target",
-            "name": name,
-            "role": format!("{role:?}"),
-            "action": "activate",
-        }))
-        .expect("a press the shell sends");
-    match &mut session.window {
-        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
-        Window::Live(app) => app.test_deliver_host_message(message),
-    }
+    session.deliver_host_message(
+        ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+            name: name.to_owned(),
+            role: format!("{role:?}"),
+            identity: None,
+            action: ui::window_targets::TargetAction::Activate,
+            after_input: None,
+            press: None,
+        },
+    );
     session.settle();
 }
 

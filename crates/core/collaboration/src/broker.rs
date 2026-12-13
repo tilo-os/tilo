@@ -333,16 +333,6 @@ pub(super) fn flush_settings() {
     let _ = enqueue_sdk_command(&sender, SdkCommand::FlushSettings, &BridgeState::new());
 }
 
-/// Have the connected transport's worker send the app's live activity
-/// ([`super::channel_live_activity`]). Without a connected transport it waits
-/// for the primary route, whose join sends it.
-pub(super) fn flush_live_activity() {
-    let Some(sender) = PUBLISHED_COMMAND_BRIDGE.sender() else {
-        return;
-    };
-    let _ = enqueue_sdk_command(&sender, SdkCommand::FlushLiveActivity, &BridgeState::new());
-}
-
 /// Owned mpsc pair + shovel-thread handle for SDK mode. Both directions are
 /// bounded. Durable overflow waits in the owner's spill rather than losing
 /// an action or invocation transition or disabling the bridge; a document
@@ -389,16 +379,10 @@ pub(super) struct BrokerTransport {
     _thread: Option<thread::JoinHandle<()>>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 pub struct NativeHistoryInvocationFixture {
     pub manager: CollaborationManager,
-    pub refresh: Box<dyn Fn(Vec<u8>, tokio::sync::oneshot::Receiver<()>)>,
     pub invoke: Box<dyn Fn(u64, Uuid)>,
-    pub received: Box<dyn Fn() -> usize>,
-    pub execution: Box<dyn Fn(Result<bool, String>)>,
-    pub terminals: Box<dyn Fn() -> usize>,
-    pub updates: Box<dyn Fn() -> Vec<(u64, tilo_actions::InvocationUpdate)>>,
     pub thread: thread::JoinHandle<()>,
 }
 
@@ -924,8 +908,6 @@ enum SdkCommand {
     Published(PublishedCommand),
     /// Send the app's unsent settings writes over the primary route.
     FlushSettings,
-    /// Send the app's live activity over the primary route.
-    FlushLiveActivity,
     /// Subscribe each joined route's invocation stream again, after the
     /// owner called off the close that asked for no more.
     ResumeInvocations,
@@ -1656,11 +1638,6 @@ impl SdkConnectSource {
     }
 }
 
-/// The member kind of a headless service that holds no document of its
-/// own ([`CollaborationManager::for_service`]). It stays on this side: the
-/// broker admits the service as the person whose launch it is.
-const SERVICE_MEMBER: &str = "service";
-
 struct SdkJoinIdentity {
     /// What this side holds the connection as: a `person`'s app, the
     /// workspace agent its launch named, or a headless service. The host
@@ -1904,103 +1881,7 @@ impl JoiningProbe {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(unix)]
-pub struct NativeRefreshProbe {
-    replace_history: Box<dyn Fn(Vec<u8>)>,
-    committed_read_count: Box<dyn Fn() -> usize>,
-}
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(unix)]
-impl NativeRefreshProbe {
-    pub fn committed_read_count(&self) -> usize {
-        (self.committed_read_count)()
-    }
-    pub fn replace_history(&self, history: Vec<u8>) {
-        (self.replace_history)(history);
-    }
-}
-
 impl CollaborationManager {
-    /// Connect a headless service of `app_id` in `cluster_id` that holds no
-    /// document of its own: it publishes actions and answers them. It never
-    /// asks the broker for a committed document, which a workspace holds only for
-    /// apps that declare resource kinds; asking would fail the connection.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`runtime_portal::NotAvailable`] when the launcher did not
-    /// hand down a collab service connection.
-    pub fn for_service(
-        app_id: impl Into<String>,
-        cluster_id: Uuid,
-    ) -> Result<Self, runtime_portal::NotAvailable> {
-        Self::for_route_from(
-            SdkConnectSource::Env,
-            app_id.into(),
-            cluster_id,
-            None,
-            None,
-            None,
-            SERVICE_MEMBER,
-        )
-    }
-
-    /// Explicit typed endpoint for in-process and headless transport
-    /// harnesses. Takes ownership of `fd`. It uses an ephemeral signer; a
-    /// production broker rejects the uncertified join, so this cannot bypass
-    /// workspace admission.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`runtime_portal::NotAvailable`] when `fd` does not bootstrap
-    /// a working collab service connection.
-    pub fn for_route_fd(
-        fd: RawFd,
-        app_id: impl Into<String>,
-        cluster_id: Uuid,
-        record: Option<String>,
-        handle: Option<String>,
-    ) -> Result<Self, runtime_portal::NotAvailable> {
-        Self::for_route_from(
-            SdkConnectSource::Fd(fd),
-            app_id.into(),
-            cluster_id,
-            record,
-            handle,
-            None,
-            "person",
-        )
-    }
-
-    pub fn switch_native_resource(
-        &mut self,
-        checkout: &collab_types::document::DocumentCheckout,
-    ) -> Result<(), String> {
-        let primary = self
-            .primary_route
-            .accepted
-            .as_ref()
-            .ok_or("native primary route unavailable")?
-            .route
-            .clone();
-        let record = checkout.id.route_record();
-        if primary.document == record {
-            return Ok(());
-        }
-        if !self.send(CollabRequest::Hello {
-            app_id: primary.app_id,
-            cluster_id: primary.cluster_id,
-            record,
-            resource_type: Some(checkout.kind.as_str().to_owned()),
-            handle: crate::local_identity::own_name(),
-        }) {
-            return Err("native route queue unavailable".into());
-        }
-        self.await_primary_route()
-            .map_err(|error| error.to_string())
-    }
-
     /// The window's manager for a native launch, joined: connected to its
     /// route, or disabled where no service was configured. Waits on the
     /// calling thread for the broker's answer, however long it takes. A live
@@ -2223,6 +2104,7 @@ impl CollaborationManager {
         Ok(Ok(self))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn for_route_from(
         source: SdkConnectSource,
         app_id: String,
@@ -2347,20 +2229,6 @@ impl CollaborationManager {
         await_primary_route_on(transport.as_mut(), &mut self.primary_route)
     }
 
-    /// The manager of a window that now shows `checkout` in place of the record it was built on,
-    /// where its route is not that record ([`Self::has_native_committed_primary`]): one for the
-    /// new record, on the connection the launcher handed the process. A process the launcher
-    /// handed none (one that is its own launcher hands its window a connection it made,
-    /// [`crate::NativeConnection::Handed`]) has nothing to start another on, and keeps this one
-    /// rather than end the connection its records go over.
-    #[must_use]
-    pub fn for_reopened(self, checkout: &collab_types::document::DocumentCheckout) -> Self {
-        if runtime_portal::service_fd("collab").is_none() {
-            return self;
-        }
-        Self::for_resource(checkout)
-    }
-
     pub(super) fn new_scoped(record: Option<String>, resource_type: Option<String>) -> Self {
         // Without an inherited service there is nothing to reach; say so
         // without starting a worker.
@@ -2419,129 +2287,6 @@ impl CollaborationManager {
         });
         manager.confirm_primary_route_in_background();
         manager
-    }
-
-    /// Real socket-backed SDK transport for App lifecycle integration tests.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn connected_for_lifecycle_test() -> Self {
-        tests::connected_manager()
-    }
-
-    /// The routes an accepted invocation waits to be current on before it
-    /// runs, as the owner last set them.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn invocation_document_routes_for_test(&self) -> Vec<String> {
-        let Backend::Transport(transport) = &self.backend else {
-            panic!("a broker transport");
-        };
-        transport
-            .as_any()
-            .and_then(|any| any.downcast_ref::<BrokerTransport>())
-            .expect("a broker transport")
-            .state
-            .document_reads
-            .document_owner_routes("")
-    }
-
-    /// Retire the actual socket-backed capture generation, as a rejoin does.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn retire_document_capture_for_test(&self, route: &RouteSpec) {
-        let Backend::Transport(transport) = &self.backend else {
-            panic!("a broker transport");
-        };
-        let transport = transport
-            .as_any()
-            .and_then(|any| any.downcast_ref::<BrokerTransport>())
-            .expect("a broker transport");
-        drop(
-            transport
-                .state
-                .document_reads
-                .close_for_test(&route.channel_id()),
-        );
-    }
-
-    /// Block until the broker worker has finished every command submitted so
-    /// far, so the next [`Self::poll`] then sees everything those commands
-    /// produced. Panics at the hang bound.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn wait_for_commands_for_test(&self) {
-        let Backend::Transport(transport) = &self.backend else {
-            panic!("a broker transport");
-        };
-        let state = &transport
-            .as_any()
-            .and_then(|any| any.downcast_ref::<BrokerTransport>())
-            .expect("a broker transport")
-            .state;
-        let deadline = tilo_test_env::hang_deadline();
-        while state.command_bytes.0.load(Ordering::Acquire) != 0
-            || state.document_command_bytes.0.load(Ordering::Acquire) != 0
-        {
-            assert!(
-                crate::time::now() < deadline,
-                "broker worker still had commands in flight after {:?}",
-                tilo_test_env::hang_bound()
-            );
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    /// Real socket-backed SDK transport plus a probe returning every write
-    /// of record changes the store took, in order: the changes each carried.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn capturing_for_test() -> (Self, Box<dyn Fn() -> Vec<Vec<Vec<u8>>>>) {
-        tests::capturing_manager()
-    }
-
-    /// Like [`Self::connected_for_lifecycle_test`], but still connecting:
-    /// returns the manager with the wake scope it reports to and a channel
-    /// that receives each of its wakes.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(unix)]
-    #[allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a fixture for the toolkit's tests"
-    )]
-    pub fn connecting_for_lifecycle_test() -> (Self, crate::wake::WakeScope, mpsc::Receiver<()>) {
-        tests::connecting_manager()
     }
 
     /// Test-only: build a manager talking to an SDK broker on the given
@@ -3112,9 +2857,6 @@ async fn drive_shovel(
     let mut primary_result = Err("primary collaboration route was not announced".to_string());
     // The app's settings over the primary route, when the shell keeps them.
     let mut settings_link: Option<SettingsLink> = None;
-    // The app's live activity over the primary route, when the shell
-    // presents live activities.
-    let mut live_activity_link: Option<LiveActivityLink> = None;
     // The action directory the owner published while no primary route was
     // joined, sent as soon as one is.
     let mut unrouted_directory: Option<mpsc::SyncSender<ActionDirectoryRequest>> = None;
@@ -3492,22 +3234,6 @@ async fn drive_shovel(
                         link.flush();
                     }
                     tilo_startup_metrics::startup_mark("collab-settings-linked");
-                    live_activity_link = link_live_activity(&route.channel, &inbound_tx);
-                    // What the app is doing is the shell's to show, not the
-                    // route's to wait for: its write goes now, and the route
-                    // is ready without the store's answer.
-                    if let Some(show) = live_activity_link
-                        .as_ref()
-                        .and_then(|link| link.show_unsent(true))
-                    {
-                        chains.carry(
-                            Lane::Activity,
-                            std::future::ready(()),
-                            &inbound_tx.state,
-                            show,
-                        );
-                    }
-                    tilo_startup_metrics::startup_mark("collab-activity-linked");
                     if let Some(requests) = unrouted_directory.take() {
                         chains.carry(
                             Lane::Directory,
@@ -3803,19 +3529,6 @@ async fn drive_shovel(
                     link.flush();
                 }
             }
-            SdkCommand::FlushLiveActivity => {
-                if let Some(show) = live_activity_link
-                    .as_ref()
-                    .and_then(|link| link.show_unsent(false))
-                {
-                    chains.carry(
-                        Lane::Activity,
-                        queue.documents_before(),
-                        &inbound_tx.state,
-                        show,
-                    );
-                }
-            }
             SdkCommand::ResumeInvocations => {
                 for route in routes.values() {
                     route.take_invocations_again(&inbound_tx);
@@ -3858,7 +3571,6 @@ fn for_own_route(command: &SdkCommand) -> bool {
             | SdkCommand::BrowserServiceSession { .. }
             | SdkCommand::DisplayControl { .. }
             | SdkCommand::FlushSettings
-            | SdkCommand::FlushLiveActivity
     )
 }
 
@@ -4176,7 +3888,6 @@ async fn spawn_content_stream(
     let Ok(stream) = channel.subscribe_blobs().await else {
         return;
     };
-    super::document_content::ContentLink::of(&route).serve();
     let inbound_tx = inbound_tx.clone();
     tokio::task::spawn_local(async move {
         while let Ok(event) = stream.read().await {
@@ -4658,63 +4369,6 @@ async fn spawn_invocation_stream(
     }
 }
 
-/// The primary route's live-activity capability and the task following the
-/// controls pressed on it.
-struct LiveActivityLink {
-    handle: runtime_collab::LiveActivityHandle,
-    follower: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for LiveActivityLink {
-    fn drop(&mut self) {
-        self.follower.abort();
-    }
-}
-
-impl LiveActivityLink {
-    /// The show of the app's activity, if it changed since it was last sent or `resend` asks
-    /// for it again after a join: taken now, sent on the lane that runs it.
-    fn show_unsent(&self, resend: bool) -> Option<impl std::future::Future<Output = ()> + 'static> {
-        let unsent = super::channel_live_activity::take_unsent(resend)?;
-        let handle = self.handle.clone();
-        Some(async move {
-            if let Err(error) = handle.show(unsent.activity.as_ref()).await {
-                tracing::warn!(%error, "live activity: the shell did not take it");
-            }
-        })
-    }
-}
-
-/// Open the primary route's live activity and follow the controls pressed
-/// on it, waking the owner on each.
-fn link_live_activity(
-    channel: &runtime_collab::RecordHandle,
-    inbound_tx: &InboundBridge,
-) -> Option<LiveActivityLink> {
-    let handle = channel.live_activity();
-    let follower = {
-        let handle = handle.clone();
-        let wake = inbound_tx.state.owner_wake.clone();
-        tokio::task::spawn_local(async move {
-            let mut after = 0;
-            loop {
-                match handle.controls(after).await {
-                    Ok((serial, controls)) => {
-                        after = serial;
-                        super::channel_live_activity::received(controls);
-                        wake.wake();
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "live activity: following its controls stopped");
-                        break;
-                    }
-                }
-            }
-        })
-    };
-    Some(LiveActivityLink { handle, follower })
-}
-
 /// The primary route's settings capability, the task following it, and the
 /// task sending the app's writes.
 struct SettingsLink {
@@ -5168,29 +4822,23 @@ fn directory_answerer(
                     local_document,
                     ..
                 } => {
-                    let (reply, response) = tokio::sync::oneshot::channel();
-                    let request = if local_document {
-                        ActionDirectoryRequest::ResolveLocalDocumentAction {
-                            revision,
-                            resource,
-                            action,
-                            reply,
-                        }
+                    let resolution = if local_document {
+                        runtime_collab::ActionDirectoryResolution::StaleRevision
                     } else {
-                        ActionDirectoryRequest::Resolve {
+                        let (reply, response) = tokio::sync::oneshot::channel();
+                        let request = ActionDirectoryRequest::Resolve {
                             revision,
                             resource,
                             action,
                             reply,
-                        }
-                    };
-                    let resolution =
+                        };
                         if submit_directory_request(&requests, &owner, request).is_err() {
                             directory_unavailable()
                         } else {
                             // As for a query: the asker's deadline, not one of ours.
                             response.await.unwrap_or_else(|_| directory_unavailable())
-                        };
+                        }
+                    };
                     serde_json::to_string(&resolution)
                         .map(Answer::Resolution)
                         .map_err(|error| error.to_string())
@@ -5229,8 +4877,6 @@ enum Lane {
     Directory,
     /// Reads, watches and actions of the session's published resources.
     Published,
-    /// The app's live activity: a newer one never lands before an older one.
-    Activity,
     /// The app's private service requests to its session.
     ServiceSession,
     /// Display requests through the app's settings.
@@ -5588,31 +5234,6 @@ async fn dispatch_sdk_request(
                 },
             );
         }
-        CollabRequest::ReportLocalDocumentAction { request_id, report } => {
-            // Only the already authenticated route owns this call. In particular,
-            // do not query the directory to rebase a stale captured revision.
-            // The host resolves the report against this app's own directory,
-            // answered on the app's next turn: awaited here, every report
-            // and document change behind it would wait a turn each.
-            answer_beside(
-                async move {
-                    tokio::time::timeout(
-                        Duration::from_secs(4),
-                        channel.admit_local_document_action(&report),
-                    )
-                    .await
-                    .map_err(|_| {
-                        runtime_collab::LocalDocumentActionError::Uncertain(
-                            "local document report timed out; admission may be unknown".to_owned(),
-                        )
-                    })
-                    .and_then(std::convert::identity)
-                },
-                inbound_tx,
-                move |result| CollabEvent::LocalDocumentActionReported { request_id, result },
-            )
-            .await;
-        }
     }
     true
 }
@@ -5664,30 +5285,6 @@ pub mod test_support {
     #[must_use]
     pub fn manager_on(fd: RawFd, app: &str, workspace: Uuid) -> CollaborationManager {
         CollaborationManager::from_sdk_fd_for_test(fd, app, workspace)
-    }
-
-    /// A manager on the broker at `fd`, joined as a native window to the
-    /// route of `record` of `app` in `workspace`.
-    ///
-    /// # Panics
-    /// When the route cannot be joined.
-    #[must_use]
-    pub fn manager_on_resource_route(
-        fd: RawFd,
-        app: String,
-        workspace: Uuid,
-        record: Option<String>,
-    ) -> CollaborationManager {
-        CollaborationManager::for_route_from(
-            SdkConnectSource::Fd(fd),
-            app,
-            workspace,
-            record,
-            None,
-            None,
-            "person",
-        )
-        .expect("the record route joins")
     }
 
     /// A manager joined to the Browser's route in `cluster`: whether the route was admitted and

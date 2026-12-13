@@ -13,10 +13,7 @@ use crate::fixtures::invoker::Answered as _;
 use crate::fixtures::{drawn, set_reading};
 use crate::settings_panes::{invoke, open_window, settings};
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The picture of a PNG pixel: what the person chose, as the reading carries it.
 const PICTURE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";

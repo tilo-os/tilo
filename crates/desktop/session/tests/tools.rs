@@ -27,7 +27,6 @@ use runtime_interface::tools::{
 use tilo_app_host::services::{LaunchPlace, LauncherServices as _};
 use tilo_app_launch::SessionEnvironment;
 use tilo_desktop_model::Workspace;
-use tilo_desktop_policy::Window;
 use tilo_notifications_service::Notifications;
 use tilo_session::apps::Apps;
 use tilo_session::drives::{Drives, Media, Medium};
@@ -154,10 +153,7 @@ fn session(
     (session, opened)
 }
 
-/// Run frames until `done` holds.
-fn until(session: &mut Session, what: &str, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, what, done);
-}
+use crate::common::until;
 
 /// The workspace in front, as the session holds it.
 fn front(session: &Session) -> Workspace {
@@ -173,20 +169,7 @@ fn front(session: &Session) -> Workspace {
         .expect("the workspace in front stands on the shell")
 }
 
-/// The window groups of the workspace in front, each with its tabs' titles in order: the tabs a
-/// person sees.
-fn groups(session: &Session) -> Vec<Vec<String>> {
-    session.handle().read(|tree| {
-        tree.active_workspace().map_or_else(Vec::new, |workspace| {
-            workspace
-                .strips
-                .iter()
-                .flat_map(|strip| strip.window_groups.iter())
-                .map(|group| group.tabs.iter().map(|tab| tab.title.clone()).collect())
-                .collect()
-        })
-    })
-}
+use crate::common::helpers::groups;
 
 /// What the launcher was started with, one entry per start: its arguments,
 /// the tool context it was handed, and the process that runs it.
@@ -273,15 +256,7 @@ fn ask_while_stepping(
     asking.join().expect("the asking thread")
 }
 
-/// A window of `app` the compositor mapped.
-fn window(id: u64, app: &str) -> Window {
-    Window {
-        id,
-        app_id: Some(app.into()),
-        title: Some(app.into()),
-        ..Window::default()
-    }
-}
+use crate::common::helpers::window_entry as window;
 
 /// The pid the tools service reads a request's app from: this test's own process, recorded as the
 /// launch of `app` in `workspace` , as the session records an app it started.

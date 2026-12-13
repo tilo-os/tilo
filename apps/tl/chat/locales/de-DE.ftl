@@ -203,15 +203,15 @@ d-ou6h2s2u = Fähigkeiten
     .w-skills-say-how-work-is-done = Fähigkeiten sagen, wie Arbeit in diesem Arbeitsbereich getan wird, und seine Agenten lesen sie.
 
 d-2dkm5gja = Fähigkeit
-    .w-what-it-is-called = Wie sie heißt
+    .w-enter-skill-name = Namen der Fähigkeit eingeben
     .w-when-it-applies = Wann sie gilt
-    .w-the-kind-of-work-this-is = Die Art Arbeit, für die sie gilt, in einem oder zwei Sätzen
+    .w-describe-when-to-use-this-skill = Einsatzbereich beschreiben
     .w-how-it-is-done-here = So wird sie hier getan
-    .w-what-to-do-step-by-step = Was zu tun ist, Schritt für Schritt, wo das hilft
+    .w-enter-instructions = Anweisungen eingeben
     .w-the-form-of-the-result = Die Form des Ergebnisses
-    .w-empty-when-it-has-no-fixed = Leer, wenn es keine feste Form hat
+    .w-output-format-optional = Ausgabeformat (optional)
     .w-the-model = Das Modell
-    .w-provider-model-empty-for-the-person = provider/model, leer für die Wahl der Person
+    .w-provider-model-optional = Anbieter/Modell (optional)
     .w-examples = Beispiele
 
 d-gnhwq4qd = Beispielzeile
@@ -317,13 +317,11 @@ d-ymtess4x = Kanal
     .w-start-a-thread-from-any-message = Starte einen Thread aus einer Nachricht, um Nebendiskussionen übersichtlich zu halten.
     .w-nothing-pinned-yet = Noch nichts angeheftet
     .w-pin-a-message-from-its-menu = Hefte eine Nachricht über ihr Menü an, um sie für alle hier festzuhalten.
-    .w-members-2 = Mitglieder ({ $len })
-    .w-agent = Agent
-    .w-message-2 = Nachricht schreiben
 
 d-27cntb22 = Mitglieder des Kanals
     .w-members = Mitglieder
     .w-agent = Agent
+    .w-message = Nachricht
     .w-remove = Entfernen
     .w-not-in-the-channel = Nicht im Kanal
     .w-add = Hinzufügen
@@ -1197,7 +1195,7 @@ d-i6unit73 = Unteragent anfragen~present
 d-m6qu4xya = Unteragenten starten
     .w-start-a-sub-agent = Unteragenten starten
     .w-starts-it-in-your-conversation-and = { $name } startet ihn in deiner Unterhaltung und meldet sich dort, sodass du ihm folgst, wo er arbeitet.
-    .w-what-the-sub-agent-should-do = Was der Unteragent tun soll
+    .w-describe-the-task = Aufgabe beschreiben
     .w-start = Starten
 
 d-eb6soq5v = Unteragent

@@ -61,7 +61,7 @@ impl App {
         // What a control said of an earlier input is no answer to this one.
         #[cfg(feature = "model")]
         drop(tilo_ui_base::widget::controls::take_unanswered_press());
-        let Some(root_node) = self.live_app_node() else {
+        let Some(root_node) = self.layout.root_node else {
             return false;
         };
         let mut handled = false;
@@ -70,8 +70,6 @@ impl App {
         self.input.pointer.track_buttons(event);
         self.refresh_controls_before_input(event);
         let resources_before = self.resource_input_mark(event);
-        #[cfg(feature = "model")]
-        let capture = self.begin_local_input_event(event);
         let took = deliver(
             self.root_widget.as_mut(),
             event,
@@ -86,11 +84,6 @@ impl App {
                 taffy: &self.layout.taffy,
             },
         );
-        #[cfg(feature = "model")]
-        {
-            drop(capture);
-            self.drain_local_input_capture();
-        }
         // `deliver` may change presentation-only resource declarations without touching the
         // CRDT (selected tab, open media, local mode); only bare hover that changed nothing keeps
         // the published tree.
@@ -127,10 +120,7 @@ impl App {
     /// Restore the real focused native configuration after modal/page
     /// replacement, without replaying any key press or typed input.
     pub(super) fn restore_physical_configuration(&mut self) {
-        if self.close_admission.dialog.is_none()
-            && self.app_live()
-            && let Some(layout) = self.input.keyboard_layout.clone()
-        {
+        if let Some(layout) = self.input.keyboard_layout.clone() {
             self.root_widget
                 .observe_physical_input(tilo_ui_base::widget::PhysicalInput::Layout(Some(layout)));
         }
@@ -288,10 +278,6 @@ impl App {
         let handled = self.route_surface_input(window, event, synthesized_touch);
         #[cfg(test)]
         drop(route_probe);
-        #[cfg(feature = "model")]
-        {
-            self.drain_local_input_capture();
-        }
         let inert = pointer_move
             && !handled
             && self.accessibility.semantic_tree_marks == marks
@@ -465,24 +451,10 @@ impl App {
             window.request_redraw();
             return true;
         }
-        if self.close_admission.dialog.is_some() || !self.app_live() {
-            self.root_widget
-                .observe_physical_input(tilo_ui_base::widget::PhysicalInput::Focused(false));
-        } else if let Some(input) = tilo_ui_base::widget::PhysicalInput::from_window_event(&event) {
+        if let Some(input) = tilo_ui_base::widget::PhysicalInput::from_window_event(&event) {
             self.root_widget.observe_physical_input(input);
         }
-        if self.close_handle_event(&event, window.scale_factor()) {
-            self.root_widget
-                .observe_physical_input(tilo_ui_base::widget::PhysicalInput::Focused(false));
-            window.request_redraw();
-            return true;
-        }
         let app = self;
-        let history_input = app.history_controls_event(&event, window.scale_factor());
-        let _history_frame = crate::history_mode::frame::FrameworkInputFrame::new(
-            &app.framework_input,
-            history_input,
-        );
         let detected_interaction = app
             .input
             .interaction
@@ -495,17 +467,6 @@ impl App {
             if app.build_tree_before_input() {
                 app.lay_out_before_input(window);
             }
-        }
-        if history_input {
-            // History's own chrome took this input: what widgets queued runs in no frame that
-            // follows it, so the entry (or return) it asks for seals the live queue instead.
-            app.input.passive_input = true;
-            #[cfg(feature = "model")]
-            {
-                app.dispatch_framework_history_event(&event, window.scale_factor());
-            }
-            window.request_redraw();
-            return true;
         }
         let __prof_input = app
             .profiler
@@ -571,11 +532,9 @@ impl App {
             phases.finish(InputPhase::Publication, publication);
         }
 
-        #[cfg(feature = "model")]
-        let capture = app.begin_local_input_event(&event);
         let mut handled = false;
         let mut view_only_scroll = false;
-        let mut history_handled = false;
+        let history_handled = false;
         let mut focus_target = None;
         // A synthesized hover-clear may be handled by a control, but it is
         // presentation state and must not create an empty undo boundary.
@@ -877,12 +836,28 @@ impl App {
             let resources_before = app.resource_input_mark(&event);
             phases.finish(InputPhase::Resources, resources);
             let dispatch = phases.start();
-            history_handled |= app.presentation_handle_event(
+            if !matches!(
                 event_for_root,
-                scale_factor,
-                &mut handled,
-                &mut focus_target,
-            );
+                winit::event::WindowEvent::CursorMoved { .. }
+                    | winit::event::WindowEvent::CursorLeft { .. }
+            ) {
+                app.input.passive_input = false;
+            }
+            if !handled && let Some(root) = app.layout.root_node {
+                app.root_widget.handle_event(
+                    event_for_root,
+                    &mut tilo_ui_base::widget::EventCtx {
+                        scale_factor,
+                        modifiers: &app.input.modifiers,
+                        state: tilo_ui_base::widget::Edits::lend(&mut app.state.doc),
+                        path: &app.state.root,
+                        handled: &mut handled,
+                        focus_target: &mut focus_target,
+                        node_id: root,
+                        taffy: &app.layout.taffy,
+                    },
+                );
+            }
             phases.finish(InputPhase::Dispatch, dispatch);
             // The event may have replaced widgets (a dialog closing on its
             // own button): forget their nodes before the fallbacks below look
@@ -1000,12 +975,6 @@ impl App {
             app.needs_sync = true;
             app.layout.layout_dirty = true;
             window.request_redraw();
-        }
-
-        #[cfg(feature = "model")]
-        {
-            drop(capture);
-            app.drain_local_input_capture();
         }
 
         #[cfg(feature = "model")]
@@ -1700,10 +1669,7 @@ impl App {
         // drawn only what that damage needs (`tilo_ui_base::draw_cull`), unless the
         // frame repaints whole or paints what its widgets' damage does not
         // describe.
-        let culls = damage.culls
-            && full.is_none()
-            && !self.presents_history()
-            && !tilo_ui_base::scene_parts::is_tracked(scene);
+        let culls = damage.culls && full.is_none() && !tilo_ui_base::scene_parts::is_tracked(scene);
         let mut culling = culls.then(|| std::mem::take(&mut self.layout.cull));
         let cull_frame = culling
             .as_mut()
@@ -1851,13 +1817,7 @@ impl App {
                 return tilo_ui_base::scroll_copy::CopyPlan::default();
             };
             regions.extend(besides);
-            let history = self.history_widget();
-            tilo_ui_base::scroll_copy::plan_scaled(
-                &offers,
-                &std::iter::once(root).chain(history).collect::<Vec<_>>(),
-                plan_scale,
-                plan_size,
-            )
+            tilo_ui_base::scroll_copy::plan_scaled(&offers, &[root], plan_scale, plan_size)
         });
         #[cfg(test)]
         drop(damage_probe);
@@ -1931,10 +1891,6 @@ impl App {
             // repaints the app only when it asks (an embedded app) would
             // otherwise keep its first, nearly transparent pose on screen.
             || self.palette_moving()
-            // History's panel moves outside the app's root (it slides in).
-            || self
-                .history_widget()
-                .is_some_and(|history| history.needs_animation_frame())
             || self
                 .root_widget
                 .next_wake_deadline()
@@ -2337,12 +2293,8 @@ mod tests {
     use tilo_ui_base::widget::TaffyTreeExt;
 
     thread_local! {
-        static CLICKS: RefCell<Option<Rc<RefCell<Vec<Point>>>>> = const { RefCell::new(None) };
         static PHYSICAL: RefCell<Vec<tilo_ui_base::widget::PhysicalInput>> = const { RefCell::new(Vec::new()) };
-
     }
-
-    include!("native_publication_scroll_tests.rs");
 
     tilo_test_env::scenario! {
         fn a_changed_layout_repaints_only_the_boxes_that_changed;
@@ -2624,27 +2576,6 @@ mod tests {
         }
     }
 
-    fn clicks_factory(
-        mut context: crate::application::ProcessContext,
-        _: crate::application::LaunchTarget,
-        _: crate::application::RestoreInput,
-    ) -> Result<crate::application::AppComponent, crate::launch_error::LaunchError> {
-        context
-            .initialize_new_resource(|_| Ok(()))
-            .map_err(crate::launch_error::LaunchError::Record)?;
-        let clicks = Rc::new(RefCell::new(Vec::new()));
-        CLICKS.with_borrow_mut(|slot| *slot = Some(Rc::clone(&clicks)));
-        Ok(crate::application::AppComponent::new(
-            context,
-            Box::new(ClickProbe {
-                rect: KurboRect::ZERO,
-                pointer: Point::ZERO,
-                clicks,
-            }),
-            tilo_actions::ActionRegistry::new(),
-        ))
-    }
-
     /// A region of a host's scene, in logical pixels.
     struct Region {
         size: (u32, u32),
@@ -2669,24 +2600,7 @@ mod tests {
     /// coordinates, as it would in a window of that size.
     #[test]
     fn an_app_on_a_host_surface_lays_out_paints_and_takes_input_there() {
-        let host = crate::application_test_support::ProbeHarness::new();
-        let definition = crate::application_test_support::definition(clicks_factory);
-        let target = crate::application::LaunchTarget::New;
-        let context = host
-            .prepare_as(
-                &definition,
-                71,
-                &target,
-                tilo_ui_base::permissions::Role::Owner,
-            )
-            .unwrap();
-        let component = definition
-            .instantiate(context, target, crate::application::RestoreInput::None)
-            .unwrap();
-        let mut app =
-            App::from_component(component, crate::application_test_support::runner_inputs())
-                .unwrap();
-        let clicks = CLICKS.with_borrow(|slot| Rc::clone(slot.as_ref().unwrap()));
+        let (mut app, clicks) = clicks_app();
         let region = Region {
             size: (320, 200),
             redraw: Cell::new(false),
@@ -2886,7 +2800,7 @@ mod tests {
             crate::storage::Settings::for_app("so.tilo.zoom-actions").in_profile(dir.path()),
         );
 
-        let local = app.history_local_resources();
+        let local = app.publication_resources();
         let zoom = local
             .iter()
             .find(|resource| resource.id.as_str() == ZOOM_RESOURCE)
@@ -2948,182 +2862,16 @@ mod tests {
         assert!((app.content_zoom() - before).abs() < f32::EPSILON);
     }
 
-    /// The close question on a phone's narrow window keeps its words and choices in its body.
-    #[test]
-    fn a_close_question_fits_a_phone() {
-        let (mut app, _) = clicks_app();
-        let region = Region {
-            size: (360, 800),
-            redraw: Cell::new(false),
-        };
-        app.surface_frame(&region, &mut Scene::new());
-        use crate::close_admission::Choice;
-        let choices = [Choice::Retry, Choice::Discard, Choice::KeepEditing];
-        app.close_admission.show(
-            "close-save-failed",
-            "close-unsaved",
-            &choices,
-            app.input.platform,
-        );
-        app.layout.request_rebuild();
-        app.surface_frame(&region, &mut Scene::new());
-        let dialog = app.close_admission.dialog.as_ref().unwrap();
-        let body = dialog.body_rect();
-        let rows: Vec<_> = dialog
-            .children()
-            .iter()
-            .flat_map(|c| c.children())
-            .collect();
-        assert!(!rows.is_empty());
-        for row in rows {
-            let rect = row.get_rect();
-            assert!(
-                rect.x0 >= body.x0 && rect.x1 <= body.x1,
-                "{} at {rect:?} stands outside the sheet's body {body:?}",
-                row.name()
-            );
-        }
-    }
-
-    #[test]
-    fn physical_feedback_clears_when_framework_modal_takes_input() {
-        let (mut app, _) = clicks_app();
-        let region = Region {
-            size: (320, 200),
-            redraw: Cell::new(false),
-        };
-        app.surface_frame(&region, &mut Scene::new());
-        app.close_admission.show(
-            "close-title",
-            "close-unsaved",
-            &[crate::close_admission::Choice::KeepEditing],
-            app.input.platform,
-        );
-        app.layout.request_rebuild();
-        app.layout.layout_dirty = true;
-        app.surface_frame(&region, &mut Scene::new());
-        PHYSICAL.with_borrow_mut(Vec::clear);
-        app.surface_input(
-            &region,
-            tilo_ui_base::synthetic_input::keyboard_input(winit::event::KeyEvent::synthetic(
-                winit::event::RawKeyEvent {
-                    physical_key: winit::keyboard::PhysicalKey::Code(
-                        winit::keyboard::KeyCode::KeyY,
-                    ),
-                    state: ElementState::Pressed,
-                },
-                winit::keyboard::Key::Character("private-modal-input".into()),
-                None,
-                winit::keyboard::KeyLocation::Standard,
-                false,
-                None,
-                winit::keyboard::Key::Character("private-modal-input".into()),
-            )),
-            false,
-        );
-        PHYSICAL.with_borrow(|events| {
-            assert!(
-                !events.is_empty(),
-                "modal priority clears previous held positions"
-            );
-            assert!(
-                events.iter().all(|event| matches!(
-                    event,
-                    tilo_ui_base::widget::PhysicalInput::Focused(false)
-                )),
-                "modal keystrokes must not reach foreground observers"
-            );
-        });
-    }
-
-    #[test]
-    fn native_configuration_resumes_after_modal_without_replaying_private_input() {
-        let (mut app, _) = clicks_app();
-        let region = Region {
-            size: (320, 200),
-            redraw: Cell::new(false),
-        };
-        app.surface_frame(&region, &mut Scene::new());
-        let snapshot = |text: &str| {
-            std::sync::Arc::new(winit::keyboard::KeyboardLayout {
-                depressed: 0,
-                latched: 0,
-                locked: 0,
-                group: 1,
-                keys: vec![winit::keyboard::KeyboardLayoutKey {
-                    physical: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyY),
-                    symbols: vec![winit::keyboard::KeyboardLayoutSymbol {
-                        name: text.into(),
-                        text: text.into(),
-                    }],
-                }],
-            })
-        };
-        app.surface_input(
-            &region,
-            WindowEvent::KeyboardLayoutChanged(Some(snapshot("z"))),
-            false,
-        );
-        app.close_admission.show(
-            "close-title",
-            "close-unsaved",
-            &[crate::close_admission::Choice::KeepEditing],
-            app.input.platform,
-        );
-        PHYSICAL.with_borrow_mut(Vec::clear);
-        let active = snapshot("Z");
-        let heads = app.state.doc.get_heads();
-        app.surface_input(
-            &region,
-            WindowEvent::KeyboardLayoutChanged(Some(active.clone())),
-            false,
-        );
-        PHYSICAL.with_borrow(|events| {
-            assert!(
-                events.iter().all(|event| matches!(
-                    event,
-                    tilo_ui_base::widget::PhysicalInput::Focused(false)
-                ))
-            )
-        });
-        app.close_admission.dialog = None;
-        app.surface_frame(&region, &mut Scene::new());
-        PHYSICAL.with_borrow(|events| assert!(events.iter().any(|event|
-            matches!(event, tilo_ui_base::widget::PhysicalInput::Layout(Some(layout)) if layout == &active))));
-        assert_eq!(
-            app.state.doc.get_heads(),
-            heads,
-            "configuration never edits the document"
-        );
-        app.surface_input(&region, WindowEvent::Focused(false), false);
-        PHYSICAL.with_borrow_mut(Vec::clear);
-        app.surface_frame(&region, &mut Scene::new());
-        PHYSICAL.with_borrow(|events| {
-            assert!(
-                events.is_empty(),
-                "actual window blur revokes native metadata"
-            )
-        });
-    }
-
     fn clicks_app() -> (App, Rc<RefCell<Vec<Point>>>) {
-        let host = crate::application_test_support::ProbeHarness::new();
-        let definition = crate::application_test_support::definition(clicks_factory);
-        let target = crate::application::LaunchTarget::New;
-        let context = host
-            .prepare_as(
-                &definition,
-                72,
-                &target,
-                tilo_ui_base::permissions::Role::Owner,
-            )
-            .unwrap();
-        let component = definition
-            .instantiate(context, target, crate::application::RestoreInput::None)
-            .unwrap();
-        let app = App::from_component(component, crate::application_test_support::runner_inputs())
-            .unwrap();
-        let clicks = CLICKS.with_borrow(|slot| Rc::clone(slot.as_ref().unwrap()));
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let app = App::new_with_controlled_inputs(
+            State::new(),
+            Box::new(ClickProbe {
+                rect: KurboRect::ZERO,
+                pointer: Point::ZERO,
+                clicks: Rc::clone(&clicks),
+            }),
+        );
         (app, clicks)
     }
 

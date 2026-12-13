@@ -2,13 +2,6 @@
 //! device keeps it, the sound theme and each event's switch are there, and an output can be
 //! made to say which one it is.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::delegate::Invocation;
 use tilolang_runtime::{Actor, ResourceRef, UiNode, Value, ViewInstance};
 use tilolang_tilo::host::Host;
@@ -18,9 +11,7 @@ const APP: &str = "so.tilo.settings";
 use crate::fixtures::invoker::{Answered as _, Sent};
 use crate::fixtures::texts;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn settings() -> Host {
     crate::fixtures::settings_host().0

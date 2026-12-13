@@ -2574,11 +2574,7 @@ impl crate::seats::Shells for NestedShells {
 fn the_persons_services_start_when_this_device_founds_them() {
     use io::{BufRead as _, Write as _};
     use std::os::unix::fs::DirBuilderExt as _;
-    use tilo_actions::remote::{
-        InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionFrame, RemoteActionMessage,
-        RemoteActionTarget,
-    };
-    use tilo_actions::{ActionAddress, InvocationId};
+    use tilo_actions::remote::{ReceiptStatus, RemoteActionFrame, RemoteActionMessage};
 
     let dir = tempfile::tempdir().unwrap();
     let private = |path: &std::path::Path| {
@@ -2618,22 +2614,12 @@ fn the_persons_services_start_when_this_device_founds_them() {
 
     // One call to the device's actions, over the frame wire every client reaches it with.
     let call = |action: &str| -> ReceiptStatus {
-        let request = RemoteActionMessage::Invoke(InvokeRequest {
-            asks: false,
-            invocation: InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: tilo_device_identity::login::PROVIDER.to_owned(),
-                address: ActionAddress::new(tilo_device_identity::login::RESOURCE, action),
-            },
-            argument: InvokeArgument::Json(serde_json::Map::new()),
-            context: None,
-            confirmation: None,
-            revision: None,
-            on_behalf_of: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        });
+        let request = RemoteActionMessage::Invoke(crate::device::test_support::invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            tilo_device_identity::login::RESOURCE,
+            action,
+            serde_json::Map::new(),
+        ));
         let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
@@ -3774,10 +3760,7 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
 /// the person's tree answers it, as the connection that reached it a moment later would be.
 #[test]
 fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
-    use tilo_actions::remote::{
-        ActionProvider as _, Caller, InvokeArgument, InvokeRequest, ReceiptStatus,
-        RemoteActionTarget,
-    };
+    use tilo_actions::remote::{ActionProvider as _, Caller, ReceiptStatus};
 
     let Some(_root) = crate::device::services::tests::isolated_root(
         "daemon::tests::a_device_action_that_needs_the_person_is_answered_by_their_part",
@@ -3807,25 +3790,12 @@ fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
     // As the daemon hands the part over once it starts.
     answers.serving(&session);
     // `devices#identities` is the person's to ask: the device's own actions answer it not.
-    let request = InvokeRequest {
-        on_behalf_of: None,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: tilo_device_identity::login::PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(
-                tilo_device_identity::login::RESOURCE,
-                tilo_device_identity::login::IDENTITIES,
-            ),
-        },
-        argument: InvokeArgument::Json(serde_json::Map::new()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-        asks: false,
-    };
+    let request = crate::device::test_support::invoke_json(
+        tilo_device_identity::login::PROVIDER,
+        tilo_device_identity::login::RESOURCE,
+        tilo_device_identity::login::IDENTITIES,
+        serde_json::Map::new(),
+    );
     let answered = answers
         .invoke(&Caller::local_system(), request)
         .wait_timeout(tilo_test_env::hang_bound())
@@ -4748,8 +4718,8 @@ fn a_sign_in_as_someone_else_answers_the_calls_in_flight_and_hands_nothing_on() 
     use std::sync::{Arc, Mutex, atomic::Ordering};
     use tilo_actions::remote::TestProvider;
     use tilo_actions::remote::{
-        ActionCallError, Caller, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionFrame,
-        RemoteActionMessage, RemoteActionTarget, pending,
+        ActionCallError, Caller, InvokeArgument, ReceiptStatus, RemoteActionFrame,
+        RemoteActionMessage, pending,
     };
     use tilo_api::daemon::admission::Admission;
     // The person's own account, which their daemon runs as.
@@ -4830,22 +4800,13 @@ fn a_sign_in_as_someone_else_answers_the_calls_in_flight_and_hands_nothing_on() 
     }
 
     let call = |path: &str| {
-        let request = InvokeRequest {
-            asks: false,
-            invocation: tilo_actions::InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: "test".to_owned(),
-                address: tilo_actions::ActionAddress::new("workspaces", path),
-            },
-            argument: InvokeArgument::default(),
-            context: None,
-            confirmation: None,
-            revision: None,
-            on_behalf_of: None,
-            wait_ms: Some(30_000),
-            appearance: None,
-            signed: None,
-        };
+        let mut request = crate::device::test_support::invoke_action(
+            "test",
+            "workspaces",
+            path,
+            InvokeArgument::default(),
+        );
+        request.wait_ms = Some(30_000);
         let mut line = RemoteActionFrame::new(RemoteActionMessage::Invoke(request.clone()))
             .encode()
             .unwrap();

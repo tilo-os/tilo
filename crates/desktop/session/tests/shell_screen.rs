@@ -298,21 +298,7 @@ fn place_here(session: &mut Session, resource: &str) -> u64 {
     )
 }
 
-/// An empty strip called `name` in the row in front: what the person makes by dragging one out. Its
-/// id, which is its row's.
-fn add_strip(session: &Session, name: &str) -> u64 {
-    let handle = session.handle();
-    let mut tree = handle.read(Clone::clone);
-    let made = tilo_desktop_model::commands::apply_to_active_workspace(
-        &mut tree,
-        &tilo_desktop_model::commands::DesktopCommand::CreateStrip { name: name.into() },
-        &mut || Ok(handle.mint_id()),
-    )
-    .expect("a strip is made")
-    .expect("the strip has an id");
-    handle.replace_tree(tree);
-    made.0
-}
+use crate::common::helpers::add_strip;
 
 /// The strip the place `place` stands in, by the record's ids.
 fn place_strip(session: &Session, place: u64) -> Option<u64> {

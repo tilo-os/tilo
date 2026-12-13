@@ -305,6 +305,17 @@ mod cases {
             window
         }
 
+        fn extensions_view(&self) -> ViewInstance {
+            self.run(
+                "open_library",
+                &[
+                    ("b", Value::resource(&self.root)),
+                    ("section", Value::text("extensions")),
+                ],
+            );
+            self.view("library", vec![Value::resource(&self.root)])
+        }
+
         fn page_view(&self) -> ViewInstance {
             self.view("page_view", vec![Value::resource(&self.opened)])
         }
@@ -1796,7 +1807,7 @@ mod cases {
                     ("message", Value::text("")),
                 ],
             );
-            let view = b.page_view();
+            let view = b.extensions_view();
             assert_eq!(row_secondary(&view, "Reader"), "On (1.2.3)");
 
             b.page(
@@ -1824,7 +1835,7 @@ mod cases {
 
             // Turning it off names the extension and says which way, and the record shows it off
             // without waiting for the engine to answer.
-            let view = b.page_view();
+            let view = b.extensions_view();
             view.fire(&button_key(&view, "Turn the extension off"), "press")
                 .unwrap();
             assert_eq!(
@@ -1843,9 +1854,9 @@ mod cases {
                 Some("abcdefghijklmnopabcdefghijklmnop")
             );
             assert_eq!(turn_off["enabled"].as_bool(), Some(false));
-            assert_eq!(row_secondary(&b.page_view(), "Reader"), "Off (1.2.3)");
+            assert_eq!(row_secondary(&b.extensions_view(), "Reader"), "Off (1.2.3)");
 
-            let view = b.page_view();
+            let view = b.extensions_view();
             press_destructive(&view, "Remove");
             assert_eq!(
                 b.page.ops().into_iter().skip(4).collect::<Vec<_>>(),
@@ -1889,7 +1900,7 @@ mod cases {
         {
             let b = Browser::new();
             b.chooses("reader.crx", &"e".repeat(64));
-            let view = b.page_view();
+            let view = b.extensions_view();
             view.fire(&button_key(&view, "Install from a file"), "press")
                 .unwrap();
             assert_eq!(
@@ -1905,7 +1916,7 @@ mod cases {
 
             // A chooser the person dismisses installs nothing.
             let empty = Browser::new();
-            let view = empty.page_view();
+            let view = empty.extensions_view();
             view.fire(&button_key(&view, "Install from a file"), "press")
                 .unwrap();
             assert_eq!(
@@ -2021,7 +2032,7 @@ mod cases {
                 ],
             );
             assert_eq!(
-                row_secondary(&b.page_view(), "Reader"),
+                row_secondary(&b.extensions_view(), "Reader"),
                 "On (1.4.0)",
                 "the record shows the version that was installed"
             );
@@ -2063,7 +2074,7 @@ mod cases {
                 "remember_extensions",
                 &[("installed", on(false)), ("message", Value::text(""))],
             );
-            let view = b.page_view();
+            let view = b.extensions_view();
             assert_eq!(row_secondary(&view, "Reader"), "Off (1.2.3)");
             view.fire(&button_key(&view, "Turn the extension on"), "press")
                 .unwrap();
@@ -2079,7 +2090,7 @@ mod cases {
             assert_eq!(b.page.asked_ops()[0]["extension"].as_str(), Some(ITEM));
             assert_eq!(b.page.asked_ops()[0]["enabled"].as_bool(), Some(true));
             assert_eq!(
-                row_secondary(&b.page_view(), "Reader"),
+                row_secondary(&b.extensions_view(), "Reader"),
                 "On (1.2.3)",
                 "the record shows it on with no restart"
             );
@@ -2087,7 +2098,7 @@ mod cases {
                 "remember_extensions",
                 &[("installed", on(true)), ("message", Value::text(""))],
             );
-            assert_eq!(row_secondary(&b.page_view(), "Reader"), "On (1.2.3)");
+            assert_eq!(row_secondary(&b.extensions_view(), "Reader"), "On (1.2.3)");
         }
 
         phase a_login_is_found_saved_filled_and_forgotten_through_the_page;

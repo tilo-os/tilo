@@ -136,44 +136,16 @@ fn draw_frame_content_owning(
             tilo_ui_base::scene_parts::PartKey::new("ui.history", ()),
         );
     }
-    // Untracked, History's paint is compared with the last presented
-    // frame's: an unchanged toolbar under the live app is no layer.
-    #[cfg_attr(not(feature = "model"), allow(unused_mut))]
-    let mut history_changed = false;
-    #[cfg(feature = "model")]
-    if let Some(history) = &mut app.history {
-        if tracked {
-            history.draw_child(
-                scene,
-                transform,
-                &mut app.text_renderer,
-                &app.theme,
-                &app.presence_ctx.draw_env(),
-            );
-        } else {
-            history_changed = history.draw_compared(
-                scene,
-                transform,
-                &mut app.text_renderer,
-                (&app.theme, &app.presence_ctx),
-            );
-        }
-    }
     if tracked {
         tilo_ui_base::scene_parts::end(scene, window_bounds.clone());
     }
-    let app_live = app.app_visible();
-    // History mode that hides the live app is a layer over all of it; one
-    // that shows it and paints nothing of its own (or paints in a part)
-    // leaves the widgets' damage the whole change.
-    let history_shown = history_changed || (app.presents_history() && !app_live);
     // The carets and tags this frame draws are the ones its widgets note now: kept from an
     // earlier frame, a write's caret long gone still stood on its row, and the agent's next
     // step there was taken for wearing its tag already and drew none.
     app.presence_ctx.clear_caret_tags();
     app.presence_ctx.clear_presence_marks();
     app.presence_ctx.clear_presence_paint();
-    if app_live {
+    {
         // What stands over the widgets and takes the keys (an open menu, a
         // dialog, the send box) holds the keyboard: the field under it keeps
         // its place in the text, and only the field the keys go to paints a
@@ -221,7 +193,7 @@ fn draw_frame_content_owning(
     // window, so this replaces the viewport rather than keeping it.
     app.presence_ctx.push_viewport(window_rect);
     // The first of the layers below that painted anything.
-    let mut top_layer = history_shown.then_some("history mode");
+    let mut top_layer: Option<&'static str> = None;
     let mut painted = |scene: &Scene, layer: &'static str, before: &mut usize| {
         let now = scene.encoding().draw_tags.len();
         if now != *before && !tracked {
@@ -240,7 +212,7 @@ fn draw_frame_content_owning(
     // open menus, popovers and modals composite above everything drawn so
     // far, so a modal's scrim covers the History bar and every region. The
     // window stays the presence viewport: a modal covers all of it.
-    if app.app_visible() {
+    {
         app.root_widget
             .draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
                 scene,
@@ -260,27 +232,6 @@ fn draw_frame_content_owning(
             ));
     }
     painted(scene, "an overlay of the app's widgets", &mut drawn);
-    #[cfg(feature = "model")]
-    if let Some(history) = &mut app.history {
-        history.draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
-            scene,
-            transform,
-            &mut app.text_renderer,
-            &app.theme,
-            app.presence_ctx.draw_env(),
-        ));
-    }
-    painted(scene, "a history overlay", &mut drawn);
-    if let Some(dialog) = app.close_admission.dialog.as_mut() {
-        dialog.draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
-            scene,
-            transform,
-            &mut app.text_renderer,
-            &app.theme,
-            app.presence_ctx.draw_env(),
-        ));
-    }
-    painted(scene, "the close dialog", &mut drawn);
     // Pointing at what a report is about covers the whole window, over every
     // layer: it is what the pointer and the keys reach until it is done.
     #[cfg(feature = "model")]
@@ -506,22 +457,20 @@ fn draw_presence_layer(
         Vec::new()
     } else {
         app.refresh_semantic_tree();
-        app.with_native_presentation(|root, _, _, _, _| {
-            tilo_ui_base::widget::controls::control_action_bindings(root)
-        })
-        .unwrap_or_default()
+        tilo_ui_base::widget::controls::control_action_bindings(app.root_widget.as_ref())
     };
     // An agent that said where its caret or selection is in text is there.
-    let text_loci = app
-        .with_native_presentation(|root, _, _, _, _| {
-            tilo_ui_base::presence::capability::agent_text_loci(
-                root,
-                &app.theme,
-                &app.presence_ctx,
-                &app.presence_ctx.visible_interactions(now),
-            )
-        })
-        .unwrap_or_default();
+    let text_loci = tilo_ui_base::presence::capability::agent_text_loci(
+        app.root_widget.as_ref(),
+        &app.theme,
+        &app.presence_ctx,
+        &app.presence_ctx.visible_interactions(now),
+    );
+    let resources_for_labels = if app.presence_ctx.visible_interactions(now).is_empty() {
+        Vec::new()
+    } else {
+        app.collect_resources()
+    };
     layer.record(|scene| {
         part_drawn(scene, PartKey::new("ui.remote-presence", ()), |scene| {
             tilo_ui_base::presence::draw_remote_presence(
@@ -552,12 +501,8 @@ fn draw_presence_layer(
                 (
                     app.window.app_id.as_deref().unwrap_or("native-primary"),
                     &|id| {
-                        crate::bound_dispatch::find_resource(
-                            app.root_widget.as_ref(),
-                            &app.state.doc,
-                            id,
-                        )
-                        .map(|resource| resource.label)
+                        tilo_actions::api::find_resource(&resources_for_labels, id)
+                            .map(|resource| resource.label.clone())
                     },
                 ),
                 now,
@@ -654,14 +599,6 @@ fn submit_presence_damage(
 /// frame, so dirty state and accessibility publication stay tied to pixels.
 fn complete_native_frame_content(app: &mut App, publish_accessibility: impl FnOnce(&mut App)) {
     app.root_widget.mark_drawn();
-    #[cfg(feature = "model")]
-    if let Some(history) = &mut app.history {
-        // History's own chrome is drawn from this window's frame as the app is:
-        // a control it keeps dirty after being drawn would ask for every frame
-        // to come.
-        history.mark_drawn();
-        history.paint_presented();
-    }
     // The tree as this frame drew it: a rebuild or a theme made again after
     // now repaints whole on its own account.
     app.note_frame_drawn();
@@ -680,10 +617,6 @@ fn complete_native_frame_content(app: &mut App, publish_accessibility: impl FnOn
     // socket, for the same reason and at the same point.
     #[cfg(all(feature = "native", feature = "model", feature = "local-daemons"))]
     app.tell_surface_the_drawn_frame();
-    #[cfg(feature = "model")]
-    {
-        app.finish_history_return_frame();
-    }
 }
 
 /// Split out of `AppHandler::handle_redraw_requested` (`clippy::too_many_lines`).
@@ -766,23 +699,6 @@ fn lay_out_window(
         f64::from(scale_factor),
     ));
     app.layout.content_origin = content_origin;
-    if app.close_admission.dialog.is_some() {
-        app.layout_close_dialog(logical);
-        app.layout.layouts = app.layout.layouts.wrapping_add(1);
-        app.layout.last_pass = runtime::LayoutPass {
-            measured: true,
-            ..runtime::LayoutPass::default()
-        };
-        return Some((true, 0, 0));
-    }
-    #[cfg(feature = "model")]
-    {
-        #[cfg(test)]
-        let history_probe = crate::frame_probe::span("layout.history");
-        app.refresh_framework_history(logical.0);
-        #[cfg(test)]
-        drop(history_probe);
-    }
     let viewport_changed = app.layout.last_layout_logical != Some(logical);
     // Another display scale is another pixel grid to round the edges onto: the
     // tree is solved again, though nothing that composes from its size changed.
@@ -808,9 +724,8 @@ fn lay_out_window(
     // widgets as it was, so their damage is the whole change. Typing into a
     // fixed-size field relayouts on every key; repainting the whole window
     // for it made per-key work scale with the display instead of the field.
-    let geometry_before =
-        (!structure_rebuilt && !app.layout.structure_dirty && !app.presents_history())
-            .then(|| crate::pointer_replay::widget_geometry(app.root_widget.as_ref()));
+    let geometry_before = (!structure_rebuilt && !app.layout.structure_dirty)
+        .then(|| crate::pointer_replay::widget_geometry(app.root_widget.as_ref()));
     let mut t_compute_us = 0u128;
     let mut t_apply_us = 0u128;
     let mut current_root = root_node;
@@ -1039,15 +954,22 @@ fn lay_out_window(
             && app.layout.placed_all
                 == Some(runtime::PlacedAll {
                     focus: app.focused_node,
-                })
-            && !app.presents_history();
+                });
         if again {
             let tree = tilo_ui_base::widget::layout::TreeId::of(&app.layout.taffy);
             tilo_ui_base::widget::layout::placing_again_in(tree, || {
-                app.apply_history_presentation(current_root);
+                app.root_widget.apply_layout(
+                    &app.layout.taffy,
+                    current_root,
+                    app.layout.content_origin,
+                );
             });
         } else {
-            app.apply_history_presentation(current_root);
+            app.root_widget.apply_layout(
+                &app.layout.taffy,
+                current_root,
+                app.layout.content_origin,
+            );
             app.layout.placed_all = Some(runtime::PlacedAll {
                 focus: app.focused_node,
             });
@@ -1126,22 +1048,12 @@ fn lay_out_window(
         // a change any widget described.
         app.layout.frame_rebuilds_described = false;
     }
-    #[cfg(feature = "model")]
-    if app.settle_history_presentation() {
-        app.layout.frame_rebuilds_described = false;
-        let root = app.layout.root_node?;
-        return run_layout_pass(app, root, width, height, scale_factor, true, native_host);
-    }
     // NativeView measurement is independent of platform attachment. Mount only
     // the successfully settled tree; mount publishes its retained geometry.
     if (structure_rebuilt || recomposed || remounted)
-        && app.app_live()
         && let Some(host) = native_host
     {
         tilo_ui_base::widget::mount_native_views(app.root_widget.as_mut(), host);
-    }
-    if !app.app_live() {
-        tilo_ui_base::widget::unmount_native_views(app.root_widget.as_mut());
     }
     app.layout.last_layout_logical = Some(logical);
     app.layout.last_layout_scale = Some(scale_factor);
@@ -1186,11 +1098,7 @@ fn lay_out_window(
         // control this pass replaced. A control the person is still in that survived the pass
         // kept the keyboard above, and a default the window already showed is no new place to
         // put it.
-        let arrived = if seated.is_none()
-            && app.input.keyboard_held
-            && !app.presents_history()
-            && !app.embeds_history()
-        {
+        let arrived = if seated.is_none() && app.input.keyboard_held {
             app.tree()
                 .default_focus_controls(&app.focusable_order)
                 .into_iter()
@@ -1285,7 +1193,8 @@ impl App {
         }
         if let Some(root) = self.layout.root_node {
             let _grid = tilo_ui_base::widget::layout::enter_device_scale(self.layout.placed_scale);
-            self.apply_history_presentation(root);
+            self.root_widget
+                .apply_layout(&self.layout.taffy, root, self.layout.content_origin);
         }
         self.layout.placed_partly = false;
     }
@@ -1321,12 +1230,6 @@ mod rebuild_focus_tests;
 #[cfg(test)]
 #[path = "screen_reader_tests.rs"]
 mod screen_reader_tests;
-
-/// The modal's open flag is a state change (no structural rebuild), so node
-/// ids stay stable and `refresh_focus_order` re-evaluates the trap.
-#[cfg(test)]
-#[path = "focus_trap_tests.rs"]
-mod focus_trap_tests;
 
 #[cfg(test)]
 #[allow(
@@ -1440,10 +1343,6 @@ mod damage_lifecycle_tests;
 #[path = "wake_integration_tests.rs"]
 mod wake_integration_tests;
 
-#[cfg(test)]
-#[path = "bound_component_tests.rs"]
-mod bound_component_tests;
-
 #[cfg(all(feature = "native", any(test, feature = "test-support")))]
 #[allow(
     clippy::unwrap_used,
@@ -1460,10 +1359,6 @@ pub(crate) fn draw_prepared_component_test_frame(app: &mut App) {
     // As the window does once it handed the frame to its render thread.
     app.publish_owed_action_surface();
 }
-
-#[cfg(test)]
-#[path = "prepared_runner_tests.rs"]
-mod prepared_runner_tests;
 
 #[cfg(test)]
 #[path = "secret_capture_tests.rs"]

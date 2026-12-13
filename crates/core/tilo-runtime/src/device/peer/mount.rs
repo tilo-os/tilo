@@ -3,15 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(not(target_os = "linux"))]
-use std::time::Duration;
 
 use tilo_fs::fs::QuickFS;
 use tilo_fs::hydration::{FileKeys, Hydrator};
 use tilo_fs::tree_sync::TreeSync;
-
-#[cfg(not(target_os = "linux"))]
-const FOLDER_PASS: Duration = Duration::from_secs(1);
 
 /// How the tree is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -36,10 +31,7 @@ enum View {
     #[cfg(target_os = "linux")]
     Mount(Option<fuser::BackgroundSession>),
     #[cfg(not(target_os = "linux"))]
-    Folder(
-        #[allow(dead_code, reason = "held: dropping it stops the sync")]
-        tilo_fs::sync_folder::Watch,
-    ),
+    Unsupported,
 }
 
 impl Drop for Showing {
@@ -67,7 +59,7 @@ impl Drop for Showing {
                 }
             }
             #[cfg(not(target_os = "linux"))]
-            View::Folder(_) => {}
+            View::Unsupported => {}
         }
     }
 }
@@ -222,27 +214,17 @@ pub(crate) fn show(
     }
 }
 
-/// Show the filesystem `make` makes at `at` as a synced folder: macOS's until its file provider
-/// writes, Windows's until its cloud files provider does, and Android's, where an app mounts
-/// nothing.
+/// Workspace folder mounting is only available through FUSE on Linux.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn show(
-    make: impl Fn() -> std::io::Result<QuickFS>,
-    at: &Path,
-    state: &Path,
+    _make: impl Fn() -> std::io::Result<QuickFS>,
+    _at: &Path,
+    _state: &Path,
 ) -> std::io::Result<Showing> {
-    std::fs::create_dir_all(at)?;
-    let commit = Box::new(|| Ok(()));
-    let fs = make()?;
-    let activity = fs.activity();
-    let watch = tilo_fs::sync_folder::SyncFolder::open(Arc::new(fs), at, state, commit)?
-        .watch(FOLDER_PASS)?;
-    Ok(Showing {
-        at: at.to_path_buf(),
-        shown: Shown::Folder,
-        activity,
-        view: View::Folder(watch),
-    })
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "workspace folder mounting is not supported on this platform",
+    ))
 }
 
 /// The folder underneath a mount while the workspace is shown there: fusermount mounts only over

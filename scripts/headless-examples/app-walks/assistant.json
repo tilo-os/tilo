@@ -60,6 +60,8 @@
         {"click_any": [{"prefix": "Use this key"}]},
         {"must": {"see": ["Your assistant is almost ready", "Set up the assistant"], "within": 20}},
         {"click_any": [{"prefix": "Set up the assistant"}]},
+        {"must": {"see": ["No open tasks", "Give Assistant a task", "Ask a question"], "within": 40}},
+        {"click_any": [{"prefix": "Ask a question"}]},
         {
           "must": {
             "see": ["What can I do for you?", "Ask your assistant"],
@@ -89,7 +91,7 @@
         {"click_any": [{"prefix": "Ask your assistant"}]},
         {"type": "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", \"args\": {\"title\": \"Buy milk\"}}"},
         {"key": "Enter"},
-        {"must": {"see": [{"prefix": "[OpenAI fake-model] Done: "}], "within": 90}}
+        {"must": {"see": ["[OpenAI fake-model] Done: ok", "Assistant changed Buy milk"], "within": 90}}
       ],
       "dark": true,
       "budget_ms": 120000

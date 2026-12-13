@@ -27,21 +27,11 @@ use tilo_actions::remote::{
 };
 use tilo_fs::Access;
 use tilo_server_protocol::workspaces::Role;
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 use tilo_workspace_service::files::{FOLDERS_APP, FolderList};
 
+use super::test_support::{enrol, login_to_as, start_kept_server};
 use super::workspaces::ServiceWorkspaces;
-
-/// A device `root` certified, and its key.
-fn enrol(
-    root: &SigningKey,
-    label: &str,
-    capabilities: DeviceCapabilities,
-) -> (SigningKey, DeviceCert) {
-    let key = SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
-    let cert = tilo_peer_state::fixture::labelled(root, &key, label, capabilities);
-    (key, cert)
-}
 
 /// A fresh idempotency key for a governance request.
 fn fresh_id() -> [u8; 32] {
@@ -55,6 +45,36 @@ struct Site {
     server: crate::device::keep::server::KeptServer,
     cert: DeviceCert,
     workspace: String,
+}
+
+impl Site {
+    /// Start a loopback server for `ada` under `dir`, create `"Studio"`, and enter `ada_device`.
+    async fn start(
+        dir: &Path,
+        ada: &SigningKey,
+        (ada_key, ada_cert): (&SigningKey, &DeviceCert),
+    ) -> (Self, tilo_workspace_service::workspaces::Workspaces) {
+        let (server_key, server_cert) = enrol(ada, "home-server", DeviceCapabilities::member());
+        let server =
+            start_kept_server(dir.join("server"), ada, server_key, server_cert.clone()).await;
+        let hosted = server
+            .workspaces()
+            .expect("the server has workspaces")
+            .clone();
+        let workspace = hosted.create("Studio").await.unwrap().workspace;
+        hosted
+            .enter(&workspace, (ada_cert, ada_key))
+            .await
+            .expect("Ada's laptop lists itself in the workspace");
+        (
+            Self {
+                server,
+                cert: server_cert,
+                workspace,
+            },
+            hosted,
+        )
+    }
 }
 
 /// A computer of a member as its daemon runs it: its workspace service, holding the workspace,
@@ -84,20 +104,7 @@ async fn daemon(
     site: &Site,
     enters: bool,
 ) -> Laptop {
-    let login = tilo_device_identity::login::Device {
-        site: "https://tilo.test/".into(),
-        host_origin: "https://eu1.tilo.test".into(),
-        workspace: site.workspace.clone(),
-        workspace_name: Some("Studio".into()),
-        agent: "tilo".into(),
-        cert: cert.clone(),
-        server_cert: site.cert.clone(),
-        server_address: Some(tilo_server_protocol::web::ServerAddress {
-            endpoint_addr: site.server.node_addr(),
-            relay_url: None,
-            web: None,
-        }),
-    };
+    let login = login_to_as(&site.server, &site.workspace, "tilo", (cert, &site.cert));
     let own = ServiceWorkspaces::open_for_test(
         &dir.join("own"),
         key,
@@ -352,18 +359,13 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
     let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: ada.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &ada,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -654,18 +656,13 @@ async fn a_member_removed_while_their_link_is_down_finds_no_workspace_when_it_re
     let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: ada.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &ada,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .unwrap();
+    .await;
     let hosted = server
         .workspaces()
         .expect("the server has workspaces")
@@ -786,35 +783,10 @@ fn released_under(dir: &Path) -> bool {
 #[tokio::test(flavor = "current_thread")]
 async fn a_file_only_a_mount_keeps_reaches_the_workspaces_server() {
     let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
     let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: ada.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let workspace = hosted.create("Studio").await.unwrap().workspace;
-    hosted
-        .enter(&workspace, (&ada_cert, &ada_key))
-        .await
-        .expect("Ada's laptop lists itself in the workspace");
-    let site = Site {
-        server,
-        cert: server_cert.clone(),
-        workspace: workspace.clone(),
-    };
+    let (site, _hosted) = Site::start(state.path(), &ada, (&ada_key, &ada_cert)).await;
+    let workspace = site.workspace.clone();
     let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
     let mount = mount(&laptop, &state.path().join("ada-mount"), &workspace).await;
 
@@ -875,35 +847,10 @@ async fn shown_folder(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_folder_waits_for_the_files_service_until_a_mount_links_or_says_goodbye() {
     let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
     let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: ada.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let workspace = hosted.create("Studio").await.unwrap().workspace;
-    hosted
-        .enter(&workspace, (&ada_cert, &ada_key))
-        .await
-        .expect("Ada's laptop lists itself in the workspace");
-    let site = Site {
-        server,
-        cert: server_cert.clone(),
-        workspace: workspace.clone(),
-    };
+    let (site, _hosted) = Site::start(state.path(), &ada, (&ada_key, &ada_cert)).await;
+    let workspace = site.workspace.clone();
     let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
     let first = mount(&laptop, &state.path().join("first"), &workspace).await;
     let (person, device) = (laptop.person, laptop.device);
@@ -965,35 +912,10 @@ async fn a_folder_waits_for_the_files_service_until_a_mount_links_or_says_goodby
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_linked_mount_is_told_the_workspace_the_session_shows() {
     let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
     let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: ada.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let workspace = hosted.create("Studio").await.unwrap().workspace;
-    hosted
-        .enter(&workspace, (&ada_cert, &ada_key))
-        .await
-        .expect("Ada's laptop lists itself in the workspace");
-    let site = Site {
-        server,
-        cert: server_cert.clone(),
-        workspace: workspace.clone(),
-    };
+    let (site, _hosted) = Site::start(state.path(), &ada, (&ada_key, &ada_cert)).await;
+    let workspace = site.workspace.clone();
     let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
     // The device's records, where its session keeps what it shows: what the daemon reads to name
     // the workspace a mount serves.
@@ -1052,35 +974,10 @@ async fn a_linked_mount_is_told_the_workspace_the_session_shows() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_a_mount_writes_is_in_the_workspace_folder_reading() {
     let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
-    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
     let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: ada.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
-    let hosted = server
-        .workspaces()
-        .expect("the server has workspaces")
-        .clone();
-    let workspace = hosted.create("Studio").await.unwrap().workspace;
-    hosted
-        .enter(&workspace, (&ada_cert, &ada_key))
-        .await
-        .expect("Ada's laptop lists itself in the workspace");
-    let site = Site {
-        server,
-        cert: server_cert.clone(),
-        workspace: workspace.clone(),
-    };
+    let (site, _hosted) = Site::start(state.path(), &ada, (&ada_key, &ada_cert)).await;
+    let workspace = site.workspace.clone();
     let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
     let mount = mount(&laptop, &state.path().join("ada-mount"), &workspace).await;
     // Ada's role reaches the mount: the workspace's folder is hers to write.

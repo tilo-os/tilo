@@ -297,15 +297,6 @@ impl OriginalInvocationData {
         self.route.app_id == app && self.route.cluster_id == workspace
     }
 
-    pub(super) fn permits_launch_in(&self, workspace: &str) -> bool {
-        self.route.cluster_id == workspace
-            && self.contract.kind >= tilo_actions::ActionKind::Undoable
-            && self
-                .execution
-                .as_ref()
-                .is_none_or(tilo_actions::remote::ExecutionLease::is_live)
-    }
-
     pub(super) fn capture(
         request: InvocationRequest,
         route: CrdtRoute,

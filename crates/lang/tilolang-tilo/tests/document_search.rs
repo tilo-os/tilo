@@ -30,74 +30,21 @@ const WORKSPACE: &str = "workspace";
 const ROUTE: &str = "= The route\n\nThe figure shows the way.\n";
 const NOTES: &str = "The harbour is quiet.\nAnother line.\n";
 
-struct Typst;
-
-impl Platform for Typst {
-    fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(TYPST.0, TYPST.1).unwrap();
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-23T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        Arc::new(|| {})
-    }
-}
-
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// Ada's Typst window, and the window's end of what it sends.
 fn window() -> (Instance, End) {
-    let (app_end, window_end) = pair();
-    let mut instance = Instance::new(
-        Config {
-            app: APP.to_owned(),
-            me: "ada".into(),
-            mode: Mode::Live,
-            device: None,
-            store: tilolang_tilo::resources::ResourceStore::in_memory(),
-            root: RootView::default(),
-            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
-            link_home: None,
-        },
-        Rc::new(Typst),
-        Rc::new(Alone),
-        Box::new(app_end),
-    );
-    instance.sync();
-    (instance, window_end)
+    crate::common::open_live_window(
+        APP,
+        crate::common::StaticPlatform::with_loader(|host| {
+            host.load_builtin(TYPST.0, TYPST.1).unwrap();
+            0
+        }),
+    )
 }
 
-/// What the typst action `action` answered, run by Ada.
 fn call(host: &Host, action: &str, args: Vec<Value>) -> Value {
-    let id = host
-        .package(APP)
-        .expect("the typst package")
-        .meta
-        .actions
-        .iter()
-        .find(|held| held.name == action)
-        .unwrap_or_else(|| panic!("the action `{action}`"))
-        .id
-        .clone();
-    let ada = Actor::from(MemberId::person("ada"));
-    match host.runtime().invoke_action(&ada, (id.as_str(), args)) {
-        Ok(InvokeOutcome::Done(value)) => value,
-        other => panic!("`{action}` answered {other:?}"),
-    }
+    crate::common::host_call(host, APP, action, args)
 }
 
 /// The document Ada makes from `name` and `source`.

@@ -639,7 +639,7 @@ view snippet_page(snippet: Snippet) {
                     on press: set_tags(snippet)
                 }
             }
-            ui.TextInput(bind: snippet.description, placeholder: "What it is for")
+            ui.TextInput(bind: snippet.description, placeholder: "Add description")
             row {
                 ui.Button(
                     if has_variables { "Fill in and copy" } else { "Copy" },

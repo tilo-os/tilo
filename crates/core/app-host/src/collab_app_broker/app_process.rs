@@ -223,11 +223,6 @@ impl LocalAppConnection {
     pub(super) fn current(&self) -> bool {
         self.connected.load(Ordering::Acquire) && self.process.alive()
     }
-    /// Whether the process another part of the system names by `pid` and `start` is the one
-    /// this connection pinned, still running: never a pid alone, which another process may take.
-    pub(super) fn matches_process(&self, pid: u32, start: u64) -> bool {
-        self.current() && self.process.task.is(pid, start)
-    }
     pub(super) fn stop(&self) {
         self.connected.store(false, Ordering::Release);
     }

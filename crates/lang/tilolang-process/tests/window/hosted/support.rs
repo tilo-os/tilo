@@ -716,17 +716,7 @@ impl Session {
         let bundle = package(package_of(&spec.app));
         let spec = bus.launched(&route, spec, &bundle);
         let broker = Broker::on(&bus, route.clone(), &spec.person).over_slow_store(Rc::clone(slow));
-        let presence = Some(broker.presence_line());
-        let (sent, inbox) = (broker.sent(), broker.inbox());
-        let manager = CollaborationManager::with_peer_transport(broker);
-        let mut session = Self::launch(
-            manager,
-            &route,
-            spec,
-            (inbox, sent),
-            presence,
-            Window::in_harness,
-        );
+        let mut session = Self::launch_session(broker, &route, spec, None, Window::in_harness);
         session.settle();
         session
     }
@@ -763,11 +753,7 @@ impl Session {
         }
         let bus = Rc::new(tilolang_process::testing::Bus::default());
         let broker = Broker::on(&bus, route.clone(), &spec.person);
-        let presence = Some(broker.presence_line());
-        let (sent, inbox) = (broker.sent(), broker.inbox());
-        let manager = CollaborationManager::with_peer_transport(broker);
-        let wire = (inbox, sent);
-        let mut session = Self::launch(manager, &route, spec, wire, presence, window);
+        let mut session = Self::launch_session(broker, &route, spec, None, window);
         for app in [TASKS, NOTES] {
             session.serve(&bus, &RouteSpec::app(app, route.cluster_id));
         }
@@ -999,14 +985,7 @@ impl Session {
         route: &RouteSpec,
         spec: Spec,
     ) -> Self {
-        let bundle = package(package_of(&spec.app));
-        let spec = bus.launched(route, spec, &bundle);
-        let broker = Broker::on(bus, route.clone(), &spec.person);
-        let presence = Some(broker.presence_line());
-        let (sent, inbox) = (broker.sent(), broker.inbox());
-        let manager = CollaborationManager::with_peer_transport(broker);
-        let wire = (inbox, sent);
-        Self::launch(manager, route, spec, wire, presence, Window::in_harness)
+        Self::opened_on_bus_window(bus, route, spec, None, Window::in_harness)
     }
 
     /// A person at a harness window of the instance `spec` names, of the app of `route`, on a
@@ -1027,16 +1006,35 @@ impl Session {
         spec: Spec,
         window: impl FnOnce(HostedWindow) -> Window,
     ) -> Self {
+        let mut session = Self::opened_on_bus_window(bus, route, spec, None, window);
+        session.settle();
+        session
+    }
+
+    fn opened_on_bus_window(
+        bus: &Rc<tilolang_process::testing::Bus>,
+        route: &RouteSpec,
+        spec: Spec,
+        store: Option<tilolang_tilo::resources::ResourceStore>,
+        window: impl FnOnce(HostedWindow) -> Window,
+    ) -> Self {
         let bundle = package(package_of(&spec.app));
         let spec = bus.launched(route, spec, &bundle);
         let broker = Broker::on(bus, route.clone(), &spec.person);
+        Self::launch_session(broker, route, spec, store, window)
+    }
+
+    fn launch_session(
+        broker: Broker,
+        route: &RouteSpec,
+        spec: Spec,
+        store: Option<tilolang_tilo::resources::ResourceStore>,
+        window: impl FnOnce(HostedWindow) -> Window,
+    ) -> Self {
         let presence = Some(broker.presence_line());
         let (sent, inbox) = (broker.sent(), broker.inbox());
         let manager = CollaborationManager::with_peer_transport(broker);
-        let wire = (inbox, sent);
-        let mut session = Self::launch(manager, route, spec, wire, presence, window);
-        session.settle();
-        session
+        Self::launch_over(manager, route, spec, (inbox, sent), store, presence, window)
     }
 
     /// A person at the window `window` makes of the app `app`, its resources in the store kept
@@ -1063,22 +1061,8 @@ impl Session {
         let route = RouteSpec::app(app, uuid::Uuid::new_v4());
         let spec = Spec::new(app, route.cluster_id.to_string(), tab, person).in_language("en-US");
         let bus = Rc::new(tilolang_process::testing::Bus::default());
-        let bundle = package(package_of(&spec.app));
-        let spec = bus.launched(&route, spec, &bundle);
-        let broker = Broker::on(&bus, route.clone(), &spec.person);
-        let presence = Some(broker.presence_line());
-        let (sent, inbox) = (broker.sent(), broker.inbox());
-        let manager = CollaborationManager::with_peer_transport(broker);
-        let wire = (inbox, sent);
-        let mut session = Self::launch_over(
-            manager,
-            &route,
-            spec,
-            wire,
-            Some(stored_store(dir)),
-            presence,
-            window,
-        );
+        let mut session =
+            Self::opened_on_bus_window(&bus, &route, spec, Some(stored_store(dir)), window);
         session.settle();
         session
     }
@@ -1228,36 +1212,20 @@ impl Session {
     /// (`StoreStats`, `ReadStats`), and what it holds is the state it left —
     /// `Driver::frame_schedule` says whether the window came to rest.
     fn settle(&mut self) {
-        loop {
-            // The press of the call the dispatch handed back is the host's while it runs it; the
-            // windows are other processes, which never see it.
-            let press = self.handed_press.take();
-            tilo_actions::remote::press_points::handling(press, || {
-                settle::settle(&mut self.host, &self.woken, || {
-                    tilo_actions::remote::press_points::handling(None, || {
-                        let mut owes = self.window.frame();
-                        for served in &mut self.served {
-                            owes |= served.window.frame();
-                        }
-                        owes
-                    })
-                });
-            });
-            if !self.dispatch() {
-                return;
-            }
-        }
+        self.settle_inner(true);
     }
 
-    /// The host's frames until it owes nothing, the window not drawn: what its instance answers
-    /// before the window's next frame.
     fn settle_host(&mut self) {
+        self.settle_inner(false);
+    }
+
+    fn settle_inner(&mut self, draw_window: bool) {
         loop {
             let press = self.handed_press.take();
             tilo_actions::remote::press_points::handling(press, || {
                 settle::settle(&mut self.host, &self.woken, || {
                     tilo_actions::remote::press_points::handling(None, || {
-                        let mut owes = false;
+                        let mut owes = draw_window && self.window.frame();
                         for served in &mut self.served {
                             owes |= served.window.frame();
                         }
@@ -3093,5 +3061,192 @@ impl Session {
             })
             .doing
             .unwrap_or_else(|| panic!("the control called {name:?} says nothing of what it does"))
+    }
+
+    pub(crate) fn invoke_doing_ok(&mut self, identity: &str, arguments: &serde_json::Value) {
+        let answered = self.invoke_doing(identity, arguments);
+        assert_succeeded(&answered, identity);
+    }
+
+    pub(crate) fn invoke_as_ok(
+        &mut self,
+        actor: &ui::tilo_actions::Actor,
+        identity: &str,
+        arguments: &serde_json::Value,
+    ) {
+        let answered = self.invoke_as(actor, identity, arguments);
+        assert_succeeded(&answered, identity);
+    }
+
+    /// Deliver a host message to the window (harness or live).
+    pub(crate) fn deliver_host_message(
+        &mut self,
+        message: ui::floating_surface::FloatingSurfaceHostMessage,
+    ) {
+        match &mut self.window {
+            Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
+            Window::Live(app) => app.test_deliver_host_message(message),
+        }
+    }
+
+    /// Press a button from the shell over the host connection.
+    pub(crate) fn press_from_the_shell(&mut self, name: &str) {
+        self.press_from_the_shell_role(name, ui::accesskit::Role::Button);
+    }
+
+    /// Press a control of `role` from the shell over the host connection.
+    pub(crate) fn press_from_the_shell_role(&mut self, name: &str, role: ui::accesskit::Role) {
+        self.deliver_host_message(
+            ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+                name: name.to_owned(),
+                role: format!("{role:?}"),
+                identity: None,
+                action: ui::window_targets::TargetAction::Activate,
+                after_input: None,
+                press: Some(1),
+            },
+        );
+    }
+
+    /// Every trimmed accessibility label currently shown in the window.
+    pub(crate) fn a11y_labels(&mut self) -> Vec<String> {
+        self.window
+            .a11y()
+            .into_iter()
+            .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+            .collect()
+    }
+
+    /// Whether any accessibility label in the window trims to `text`.
+    pub(crate) fn says(&mut self, text: &str) -> bool {
+        self.window
+            .a11y()
+            .into_iter()
+            .any(|(_, node)| node.label().is_some_and(|label| label.trim() == text))
+    }
+
+    /// Texts shown in the detail tree beside the list, panicking if no detail is open.
+    pub(crate) fn detail_texts(&mut self) -> Vec<String> {
+        let tree = self
+            .hosted()
+            .view()
+            .expect("the window is connected")
+            .detail_tree()
+            .expect("a detail view is open");
+        let mut out = Vec::new();
+        texts(&tree, &mut out);
+        out
+    }
+
+    /// Undo `steps` steps on the package record for `app` and settle.
+    pub(crate) fn undo_steps(&mut self, app: &str, steps: i64) {
+        let record = tilolang_tilo::naming::package_resource_id(app);
+        self.invoke(
+            None,
+            None,
+            &record,
+            "undo",
+            &json_map(serde_json::json!({ "steps": steps })),
+        )
+        .expect("undo runs");
+        self.settle();
+    }
+}
+
+fn json_map(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => map,
+        other => panic!("expected JSON object for arguments, got {other:?}"),
+    }
+}
+
+fn assert_succeeded(update: &ui::tilo_actions::InvocationUpdate, context: &str) {
+    assert!(
+        matches!(update, ui::tilo_actions::InvocationUpdate::Succeeded { .. }),
+        "{context}: {update:?}"
+    );
+}
+
+/// One window's end of a followed platform resource: each reading once.
+struct FollowedReading(std::sync::Arc<std::sync::Mutex<Option<String>>>);
+
+impl tilolang_tilo::platform_apps::Reading for FollowedReading {
+    fn latest(&self) -> Option<tilolang_tilo::platform_apps::Seen> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .map(tilolang_tilo::platform_apps::Seen::Reading)
+    }
+}
+
+/// Shared stub for the session's tools service over a Unix socket pair.
+struct ToolsStub {
+    asked: std::sync::Arc<std::sync::Mutex<Vec<runtime_interface::tools::ToolIntent>>>,
+}
+
+impl ToolsStub {
+    fn serving_with(
+        mut respond: impl FnMut(
+            &runtime_interface::tools::ToolIntent,
+        ) -> runtime_interface::tools::ToolReply
+        + Send
+        + 'static,
+    ) -> (std::sync::Arc<runtime_interface::tools::Service>, Self) {
+        let asked: std::sync::Arc<std::sync::Mutex<Vec<runtime_interface::tools::ToolIntent>>> =
+            std::sync::Arc::default();
+        let kept = std::sync::Arc::clone(&asked);
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("the tools connection");
+        std::thread::spawn(move || {
+            use std::io::{BufRead as _, BufReader, Write as _};
+            let Ok(mut writing) = ours.try_clone() else {
+                return;
+            };
+            for line in BufReader::new(ours).lines() {
+                let Ok(line) = line else { return };
+                let Ok(request) =
+                    serde_json::from_str::<runtime_interface::tools::ToolRequest>(&line)
+                else {
+                    return;
+                };
+                let intent = request.intent;
+                kept.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(intent.clone());
+                let reply = respond(&intent);
+                let Ok(mut encoded) = serde_json::to_vec(&reply) else {
+                    return;
+                };
+                encoded.push(b'\n');
+                if writing.write_all(&encoded).is_err() {
+                    return;
+                }
+            }
+        });
+        let service =
+            runtime_interface::tools::Service::connect(theirs, "the window's workspace".to_owned());
+        (std::sync::Arc::new(service), Self { asked })
+    }
+
+    fn serving_answers(
+        answers: Vec<runtime_interface::tools::ToolReply>,
+    ) -> (std::sync::Arc<runtime_interface::tools::Service>, Self) {
+        let mut queue: Vec<_> = answers.into_iter().rev().collect();
+        Self::serving_with(move |_| {
+            queue
+                .pop()
+                .unwrap_or_else(|| runtime_interface::tools::ToolReply {
+                    accepted: false,
+                    message: "the test service has no more answers".to_owned(),
+                    ..runtime_interface::tools::ToolReply::default()
+                })
+        })
+    }
+
+    fn asked(&self) -> Vec<runtime_interface::tools::ToolIntent> {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }

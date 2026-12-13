@@ -264,19 +264,6 @@ static MUTED: std::sync::LazyLock<Arc<std::sync::atomic::AtomicUsize>> =
 /// How many times a desktop the test made was suspended.
 static SUSPENDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// The desktop's broker: it runs on [`DESKTOP`] and serves its own resources.
-struct Here;
-
-impl crate::certificate_authority::CertificateAuthority for Here {
-    fn authorize(&self, _: uuid::Uuid, _: &tilo_user_identity::DeviceCert) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn device(&self) -> Option<[u8; 32]> {
-        Some(DESKTOP)
-    }
-}
-
 /// The network between the two: what the laptop sends reaches the desktop's broker as the
 /// person on the laptop through the app, and is followed to its end there.
 struct Link {
@@ -398,7 +385,14 @@ fn devices_serving(
             ..Default::default()
         },
     );
-    assert!(desktop.certificate_authority.set(Arc::new(Here)).is_ok());
+    assert!(
+        desktop
+            .certificate_authority
+            .set(Arc::new(
+                crate::test_support::TestAuthority::accept_all().with_device(DESKTOP)
+            ))
+            .is_ok()
+    );
     // What another device asks is kept by the invocation's owner, as each device keeps it.
     let kept: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
     *desktop.journal.lock().unwrap() = Ok(Some(

@@ -25,13 +25,7 @@ const PICTURE: &[u8] = &[
     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// Whether the shell on `device` says `words` anywhere, as a screen reader reads it.
-fn says(device: &Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as says;
 
 /// Wait until the shell on `device` says `words`: a window, a card or a banner that draws in a
 /// frame of its own.

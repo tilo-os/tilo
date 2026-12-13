@@ -10,11 +10,9 @@ use std::time::{Duration, Instant};
 use automerge::ReadDoc as _;
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
-use tilo_actions::remote::{
-    Caller, InvocationReceipt, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
-};
+use tilo_actions::remote::{Caller, InvocationReceipt, ReceiptStatus};
 use tilo_desktop_model::WorkspaceId;
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, UserIdentity};
+use tilo_user_identity::{DeviceCapabilities, DeviceCert, UserIdentity};
 
 use crate::device::ticket_tests::{Studio, enrol, login_to, studio};
 use crate::device::workspaces::ServiceWorkspaces;
@@ -132,21 +130,15 @@ async fn act(
         .invoke(
             &Caller::authenticated(cert.user_public_key, cert.device_public_key)
                 .in_workspace(workspace.to_owned()),
-            InvokeRequest {
-                asks: false,
-                invocation: tilo_actions::InvocationId::new(),
-                target: RemoteActionTarget {
-                    provider: record.app.to_owned(),
-                    address: tilo_actions::ActionAddress::new(record.kind, action),
-                },
-                argument: InvokeArgument::Json(argument),
-                context: None,
-                confirmation: None,
-                revision: None,
-                on_behalf_of: None,
-                wait_ms: Some(20_000),
-                appearance: None,
-                signed: None,
+            {
+                let mut req = crate::device::test_support::invoke_json(
+                    record.app,
+                    record.kind,
+                    action,
+                    argument,
+                );
+                req.wait_ms = Some(20_000);
+                req
             },
         )
         .expect("the device's dispatch takes a built-in record's action");
@@ -279,18 +271,13 @@ async fn a_member_device_makes_its_workspaces_built_in_records_offline_and_membe
     // The laptop is closed while offline; the host comes back, the laptop is opened again and
     // reaches it, and carries what it made there. Another member's device then reads all three.
     laptop.shutdown().await;
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+    let server = crate::device::test_support::start_kept_server(
         state.path().join("server"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_signing_key: server_key,
-            device_cert: server_cert.clone(),
-            revocations: RevocationList::new(),
-        },
+        &root,
+        server_key,
+        server_cert.clone(),
     )
-    .await
-    .expect("the host starts again");
+    .await;
     let hosted = server
         .workspaces()
         .expect("the host holds workspaces")

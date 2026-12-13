@@ -7,10 +7,8 @@ use ::collaboration::test_support::Captures;
 use ::collaboration::test_support::FakeBroker;
 use ::collaboration::test_support::eventually;
 use ::collaboration::test_support::manager_on;
-use ::collaboration::test_support::manager_on_resource_route;
 use ::collaboration::test_support::ordinary_manager;
 use ::collaboration::test_support::stand_up_fake_broker;
-use ::collaboration::test_support::wake_channel;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -250,80 +248,6 @@ fn manager_publishes_the_first_frame_without_input() {
     }
 }
 
-#[test]
-fn native_admission_ack_wakes_parked_owner_without_an_action() {
-    held_directory_observation(false);
-}
-
-#[test]
-fn native_admission_failure_wakes_owner_without_claiming_retry() {
-    held_directory_observation(true);
-}
-
-fn held_directory_observation(refused: bool) {
-    let ack = Arc::new(tokio::sync::Notify::new());
-    let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(Captures {
-            directory_ack: Some(ack.clone()),
-            refuse_action_directories: usize::from(refused),
-            ..Captures::default()
-        })),
-        ..FakeBroker::default()
-    };
-    let (scope, wakes) = wake_channel();
-    let _entry = scope.enter();
-    let (fd, captures, worker) = stand_up_fake_broker(broker);
-    let manager = manager_on(fd, &::collaboration::local_app_id(), Uuid::new_v4());
-    let mut app = tilo_ui_app::App::with_collaboration_manager(
-        tilo_ui_app::State::new(),
-        Box::new(tilo_ui_app::widget::Button::new("complete", "Complete").on_open(|| {})),
-        manager,
-    );
-    tilo_ui_app::app::testing::draw_prepared_component_test_frame(&mut app);
-    eventually("directory RPC reaches actual host", || {
-        !captures.lock().unwrap().directory_attempts.is_empty()
-    });
-    app.pump_collab_presence();
-    let before = app.native_admission_snapshot();
-    while wakes.try_recv().is_ok() {}
-    ack.notify_one();
-    let deadline = tilo_test_env::hang_deadline();
-    let observed = loop {
-        if wakes
-            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-            .is_err()
-        {
-            break false;
-        }
-        app.pump_collab_presence();
-        let snapshot = app.native_admission_snapshot();
-        if snapshot.directory.transport_directory_rpc_successes == Some(u64::from(!refused))
-            && snapshot.directory.transport_directory_rpc_failures == Some(u64::from(refused))
-        {
-            break true;
-        }
-    };
-    drop(app);
-    worker.join().unwrap();
-    assert_eq!(
-        before.directory.transport_directory_rpc_successes,
-        Some(0),
-        "enqueue is not RPC success"
-    );
-    assert_eq!(before.directory.transport_directory_rpc_failures, Some(0));
-    assert!(before.directory.directory_enqueued);
-    assert!(before.connection.manager_connected);
-    assert!(
-        observed,
-        "actual RPC result must wake the profiled owner before any app action"
-    );
-    assert_eq!(
-        captures.lock().unwrap().directory_attempts.len(),
-        1,
-        "observation introduces no retries"
-    );
-}
-
 /// An ordinary application's first frame publishes its actions and its pull directory on the
 /// route it joined. This socket fixture certifies transport readiness, not broker authority.
 #[test]
@@ -366,103 +290,4 @@ fn an_ordinary_applications_first_frame_publishes_its_actions_and_directory() {
         "ordinary route must become ready: {admission:?}"
     );
     assert!(healthy, "the application's worker stays connected");
-}
-
-/// A native window that shows another record in its component's place
-/// moves its live broker connection to that record's route: one inherited
-/// transport, a second route joined with the record's kind, and the
-/// window's primary route then the new record's.
-#[test]
-#[cfg(unix)]
-fn a_native_window_showing_another_record_joins_its_route_on_the_live_broker() {
-    use crate::support::application::{
-        DEVICE, runner_inputs, runner_permissions, runner_probe_definition,
-    };
-    use tilo_ui_app::application::{LaunchTarget, RestoreInput};
-    let cluster = Uuid::new_v4();
-    let captures = Captures::default();
-    let broker = FakeBroker {
-        captures: Arc::new(std::sync::Mutex::new(captures)),
-        ..FakeBroker::default()
-    };
-    let (fd, captures, _thread) = stand_up_fake_broker(broker);
-    let definition = runner_probe_definition();
-    let shown = tilo_ui_app::resource::DocumentId::minted();
-    let manager = manager_on_resource_route(
-        fd,
-        definition.app_id().to_owned(),
-        cluster,
-        Some(shown.as_str().to_owned()),
-    );
-    assert!(manager.has_native_committed_primary());
-
-    let documents = std::rc::Rc::new(tilo_ui_app::resource::MemoryWorkspace::default());
-    let mut owners = tilo_ui_app::resource::ResourceOwners::writing(documents.clone());
-    let records = owners
-        .open(definition.app_id(), &cluster.to_string())
-        .unwrap();
-    let views = std::rc::Rc::new(
-        tilo_ui_app::application_view::InstanceViewStore::new(
-            Some(documents),
-            definition.app_id(),
-            DEVICE,
-            &cluster.to_string(),
-        )
-        .unwrap(),
-    );
-    let context = tilo_ui_app::application::ProcessContext::prepare_new_resource(
-        definition,
-        tilo_ui_app::application::ProcessContextInputs {
-            records,
-            views,
-            device_id: DEVICE.into(),
-            instance_id: 41,
-            permissions: runner_permissions(),
-            author: collab_types::MemberId::person("probe-author"),
-            action_context: tilo_actions::ActionContext::default(),
-        },
-        shown,
-    )
-    .unwrap();
-    let reopener = context.reopener();
-    let component = definition
-        .instantiate(context, LaunchTarget::New, RestoreInput::None)
-        .unwrap();
-    let mut app =
-        tilo_ui_app::App::from_component_with_collaboration(component, runner_inputs(), manager)
-            .unwrap();
-    assert_eq!(captures.lock().unwrap().joined.len(), 1, "the launch route");
-
-    let wanted = tilo_ui_app::resource::DocumentId::minted();
-    let (next, target) = reopener.prepare(definition, wanted.clone()).unwrap();
-    let replacement = definition
-        .instantiate(next, target, RestoreInput::None)
-        .unwrap();
-    let outcome = reopener.replace(replacement, vec![]);
-    assert!(app.swap_requested_component());
-    assert_eq!(outcome.get(), Some(Ok(())));
-    assert_eq!(
-        captures.lock().unwrap().joined.len(),
-        2,
-        "the record's route shares the one inherited transport"
-    );
-    assert_eq!(
-        captures
-            .lock()
-            .unwrap()
-            .joined_resource_types
-            .last()
-            .map(String::as_str),
-        Some(definition.resource_type.as_str()),
-        "the record route names its kind for the owner"
-    );
-    assert_eq!(
-        app.collaboration_manager()
-            .primary_route()
-            .and_then(|observation| observation.route().document.clone())
-            .as_deref(),
-        Some(wanted.as_str()),
-        "the window's primary route is the record it shows now"
-    );
-    app.close_components();
 }

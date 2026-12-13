@@ -3,13 +3,6 @@
 //! walks drawn as cards under them. The scenarios stage the walk; nothing here starts a session.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilo_ui_base::a11y::{AccessNode, Role};
 
 use crate::shell_staged::StagedWindow;

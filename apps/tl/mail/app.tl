@@ -2765,7 +2765,7 @@ view thread_item(t: Thread) {
         ui.Button("Archive", icon: .archive, icon_only: true) {
             on press: archive(t)
         }
-        ui.Button("Delete", icon: .trash, icon_only: true, role: .destructive) {
+        ui.Button("Delete", icon: .trash, icon_only: true) {
             on press: delete(t)
         }
         if let m = t.messages.last() {
@@ -3708,7 +3708,7 @@ view compose_form(d: Draft) {
     }
     if notes_open or d.notes != "" {
         field("Private notes") {
-            ui.TextInput(bind: d.notes, placeholder: "What to check before sending", lines: 3)
+            ui.TextInput(bind: d.notes, placeholder: "Add review notes", lines: 3)
         }
     }
     // While it waits for the undo window, the message as it will leave stands under what is

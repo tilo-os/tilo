@@ -1145,12 +1145,6 @@ impl ListedWorkspace {
 /// device holds a certificate from the host: the host verifies the certificate and admits the
 /// device, and the device then joins the workspace's link.
 pub const ENTER_ENTRY: &str = "workspace.entry";
-/// The revocations of the host's person the host enforces, as the person's
-/// devices announced them: a JSON array of root-signed
-/// `tilo_user_identity::RevocationEntry`. What a service that signs the
-/// person in checks a device against, from the same list the host's own
-/// handshakes read.
-pub const LIST_REVOCATIONS: &str = "identity.revocations";
 
 /// Hold a workspace another host holds, as that holder asks: arguments
 /// `workspace`, `workspace_id`, `holder_hint` (the handing holder's

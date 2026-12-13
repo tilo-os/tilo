@@ -100,21 +100,7 @@ fn open(session: &mut Session, app: &str) -> u64 {
     tab_of(session, app).expect("the app's window is on the shell")
 }
 
-/// The tab of `app` 's window, while the shell holds one.
-fn tab_of(session: &Session, app: &str) -> Option<u64> {
-    session.handle().read(|tree| {
-        tree.workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.strips)
-            .flat_map(|strip| &strip.window_groups)
-            .flat_map(|group| &group.tabs)
-            .find(|tab| {
-                tilo_desktop_model::apps::canonical_app_id(&tab.tile)
-                    .is_some_and(|shown| shown == app)
-            })
-            .map(|tab| tab.id)
-    })
-}
+use crate::common::helpers::tab_of_app as tab_of;
 
 /// Where the window `tab` is drawn on the display.
 fn rect(session: &Session, tab: u64) -> ui::kurbo::Rect {
@@ -150,20 +136,7 @@ fn held(session: &Session, tab: u64) -> StripReading {
         .unwrap_or_else(|| panic!("the shell keeps the strip of the window {tab}"))
 }
 
-/// The place the window `tab` floats at, as the shell's record keeps it; `None` when it stands in
-/// its strip.
-fn float_of(session: &Session, tab: u64) -> Option<tilo_desktop_model::FloatPlace> {
-    session.handle().read(|tree| {
-        tree.workspaces.iter().find_map(|workspace| {
-            let group = workspace
-                .strips
-                .iter()
-                .flat_map(|strip| &strip.window_groups)
-                .find(|group| group.tabs.iter().any(|shown| shown.id == tab))?;
-            workspace.layout.float_of(group.id)
-        })
-    })
-}
+use crate::common::helpers::float_of;
 
 /// The windows of the strip holding `tab` , in the order it lays them out.
 fn order(session: &Session, tab: u64) -> Vec<u64> {

@@ -10,8 +10,7 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::{HeaderMap, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde_json::{Value, json};
-use tilo_actions::InvocationId;
-use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, person_imessage};
+use tilo_actions::remote::{Caller, InvokeArgument, person_imessage};
 use tilo_app_host::agents::telling::Outside as _;
 use tilo_person_services::person_telling::{About, Insists, Kind, Mark, Teller as ToldBy, Told};
 use tilo_server_protocol::WorkspaceId;
@@ -799,19 +798,10 @@ async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
         caller: &caller,
         certificate: Some(&cert),
     };
-    let req = InvokeRequest {
-        invocation: InvocationId::new(),
-        target: person_imessage::target(person_imessage::BEGIN_LINK),
-        argument: InvokeArgument::None,
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-        asks: false,
-    };
+    let req = crate::device::test_support::invoke_request(
+        person_imessage::target(person_imessage::BEGIN_LINK),
+        InvokeArgument::None,
+    );
     let Answered::Value(val) = bridge.answer(call, &req).await.unwrap() else {
         panic!("expected immediate value from assistant.imessage#begin-pairing");
     };

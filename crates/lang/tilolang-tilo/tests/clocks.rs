@@ -527,7 +527,7 @@ mod cases {
                 .into_iter()
                 .find(|field| {
                     field.props.get("placeholder").and_then(Value::as_text)
-                        == Some("What is this alarm for?")
+                        == Some("Enter alarm name")
                 })
                 .unwrap_or_else(|| panic!("the form's field says what to type:\n{}", dump(view.tree())));
             let binding = field.binding.as_ref().expect("the field is bound");
@@ -537,7 +537,12 @@ mod cases {
                 binding.target
             );
             // The New alarm card's chips set the days the alarm is made with.
-            let monday = button_named(view.tree(), "Mon").expect("the new alarm offers Monday");
+            let monday = of_kind(view.tree(), "ui.Chip")
+                .into_iter()
+                .find(|chip| chip.props.get("label") == Some(&Value::text("Mon")))
+                .expect("the new alarm offers Monday")
+                .key
+                .clone();
             view.fire(&monday, "press").unwrap();
             view.poll_patches().unwrap();
             let add = button_named(view.tree(), "Add alarm").expect("the form adds the alarm");

@@ -1,4 +1,4 @@
-//! Rows that arrive one by one: the same placeholder steps as [`ArrivingView`](super::ArrivingView),
+//! Rows that arrive one by one: placeholder steps for arriving content,
 //! kept per row.
 
 use std::collections::HashMap;

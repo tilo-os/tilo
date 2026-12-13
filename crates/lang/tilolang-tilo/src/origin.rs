@@ -18,7 +18,9 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use tilolang_runtime::meta::Meta;
-use tilolang_runtime::{Delivery, OutsideSink};
+use tilolang_runtime::origin::OriginWrite;
+use tilolang_runtime::{Delivery, OutsideSink, ResourceRef, Value};
+pub use wire_frame::Framing;
 
 use crate::background::Waker;
 use crate::host::Host;
@@ -297,6 +299,126 @@ pub fn take_in_samples(host: &Host, app: &str, now: &str) -> Result<(), String> 
             .map_err(|error| format!("what {name} holds for {app} was not taken in: {error}"))?;
     }
     Ok(())
+}
+
+/// Read the field `name` of `ty` on `at`, or `Ok(None)` when `ty` does not declare it.
+///
+/// # Errors
+/// The store could not answer for `at`.
+pub fn try_read(
+    host: &Host,
+    at: &ResourceRef,
+    ty: &OriginType,
+    name: &str,
+) -> Result<Option<Value>, String> {
+    let Some(field) = ty.field(name) else {
+        return Ok(None);
+    };
+    host.runtime()
+        .read(at, field)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// Read the text field `name` of `ty` on `at`, returning an empty string when absent or non-text.
+///
+/// # Errors
+/// The store could not answer for `at`.
+pub fn try_read_text(
+    host: &Host,
+    at: &ResourceRef,
+    ty: &OriginType,
+    name: &str,
+) -> Result<String, String> {
+    Ok(match try_read(host, at, ty, name)? {
+        Some(Value::Text(text)) => text,
+        _ => String::new(),
+    })
+}
+
+/// Read the boolean field `name` of `ty` on `at`, accepting non-zero integers as `true`.
+///
+/// # Errors
+/// The store could not answer for `at`.
+pub fn try_read_bool(
+    host: &Host,
+    at: &ResourceRef,
+    ty: &OriginType,
+    name: &str,
+) -> Result<bool, String> {
+    Ok(match try_read(host, at, ty, name)? {
+        Some(Value::Bool(flag)) => flag,
+        Some(Value::Int(number)) => number != 0,
+        _ => false,
+    })
+}
+
+/// Read the text field `name` of `ty` on `at`, returning an empty string when unavailable.
+#[must_use]
+pub fn read_text(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> String {
+    try_read_text(host, at, ty, name).unwrap_or_default()
+}
+
+/// Read the resource references held in the collection `field` of `at`.
+///
+/// # Errors
+/// The store could not answer for `at`.
+pub fn try_items(host: &Host, at: &ResourceRef, field: &str) -> Result<Vec<ResourceRef>, String> {
+    Ok(
+        match host
+            .runtime()
+            .read(at, field)
+            .map_err(|error| error.to_string())?
+        {
+            Value::List(items) => items
+                .into_iter()
+                .filter_map(|value| match value {
+                    Value::Ref(reference) => Some((*reference.target).clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+    )
+}
+
+/// Read the resource references held in the collection `field` of `at`, returning empty when
+/// unavailable.
+#[must_use]
+pub fn items_in(host: &Host, at: &ResourceRef, field: &str) -> Vec<ResourceRef> {
+    try_items(host, at, field).unwrap_or_default()
+}
+
+/// Build upsert writes for `items` of kind `ty` in `owner`'s collection `field`, keyed by
+/// `key_field` so existing items are updated in place without overwriting user-owned fields.
+#[must_use]
+pub fn upsert_writes(
+    host: &Host,
+    ty: &OriginType,
+    owner: &ResourceRef,
+    field: &str,
+    key_field: &str,
+    items: &[(String, Vec<(String, Value)>)],
+) -> Vec<OriginWrite> {
+    let held: BTreeMap<String, ResourceRef> = items_in(host, owner, field)
+        .into_iter()
+        .map(|item| (read_text(host, &item, ty, key_field), item))
+        .collect();
+    items
+        .iter()
+        .map(|(key, fields)| match held.get(key) {
+            Some(at) => OriginWrite::Set {
+                target: (*at).clone(),
+                fields: fields.clone(),
+            },
+            None => OriginWrite::Insert {
+                owner: owner.clone(),
+                field: field.to_owned(),
+                ty: ty.ty.clone(),
+                fields: fields.clone(),
+            },
+        })
+        .collect()
 }
 
 /// Write `message` as one JSON frame under `framing` and flush `to`.

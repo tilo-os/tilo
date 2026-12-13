@@ -132,6 +132,14 @@ done
 # it, the kernel sees a LUKS device it cannot open.
 grep -qx tilo-rollback "$root/usr/lib/tilo/initramfs-modules.txt" \
   || die 'the initramfs was not built with the unlock module (91tilo-rollback)'
+# Bare-metal Ethernet drivers must be present in the initramfs so sibling unlock
+# can reach the owner's devices on real hardware before the root is open.
+[[ -s $root/usr/lib/tilo/initramfs-drivers.txt ]] \
+  || die 'the image lacks /usr/lib/tilo/initramfs-drivers.txt'
+for drv in e1000e igb igc r8169 virtio_net; do
+  grep -qx "$drv" "$root/usr/lib/tilo/initramfs-drivers.txt" \
+    || die "the initramfs lacks bare-metal Ethernet driver $drv"
+done
 for t in cryptsetup tpm2_createprimary; do
   inside sh -c "command -v $t" >/dev/null || die "no $t, which the early-boot unlock runs"
 done

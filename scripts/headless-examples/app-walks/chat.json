@@ -190,17 +190,13 @@
           ]
         },
         {
-          "press_any": [
-            {
-              "prefix": "🎉"
-            },
-            {
-              "prefix": "Choose party"
-            },
-            {
-              "prefix": "Choose"
-            }
-          ]
+          "type": "popper"
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "says": "🎉"
         }
       ],
       "dark": true
@@ -387,7 +383,7 @@
           {
             "click_any": [
               {
-                "prefix": "What the sub-agent should do"
+                "prefix": "Describe the task"
               }
             ]
           },

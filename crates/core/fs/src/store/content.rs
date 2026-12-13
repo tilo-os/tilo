@@ -143,6 +143,7 @@ impl ContentStore {
     /// # Errors
     ///
     /// Returns an error if the content cannot be stored.
+    #[cfg(feature = "filesystem")]
     pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
         if data.is_empty() {
             return Ok(None);

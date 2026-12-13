@@ -21,13 +21,7 @@ const APP: &str = "so.tilo.chat";
 /// The page sizes listed: one row, a size that splits a resource's rows, and the CLI's.
 const PAGES: [usize; 3] = [1, 7, 40];
 
-struct Refusing;
-
-impl Planner for Refusing {
-    fn plan(&self, _: &PlanRequest<'_>) -> Result<tilolang_tilo::action::DynAction, String> {
-        Err("nothing runs while this test publishes".into())
-    }
-}
+use crate::common::NoPlanner as Refusing;
 
 /// The seeded Chat workspace: its channels and their messages, as its first scenario makes them,
 /// and the published id of its root.

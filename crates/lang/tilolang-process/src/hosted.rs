@@ -4400,7 +4400,7 @@ impl Hosted {
                     reply,
                 }
             }
-            other => other,
+            other @ ActionDirectoryRequest::Query { .. } => other,
         }
     }
 

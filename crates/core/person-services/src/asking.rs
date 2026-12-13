@@ -15,7 +15,7 @@ use tilo_actions::remote::asking::{
     Permissions, Source, TakeBack, Thing, Waiting, WaitingQuestions, Words,
 };
 use tilo_actions::remote::{
-    ActionCallError, Caller, InvokeRequest, RemoteActionTarget, VAULT_ITEM_KIND, mail,
+    ActionCallError, Caller, InvokeRequest, RemoteActionTarget, VAULT_ITEM_KIND,
 };
 use tilo_lock::MutexRecover as _;
 use tilo_member_types::PersonId;
@@ -63,14 +63,14 @@ pub fn may_grant_lasting(scope: &Asked) -> bool {
         (p, a),
         (workspace_vault::PROVIDER, workspace_vault::WEB_CALL)
             | (EGRESS_PROVIDER, EGRESS_OUTSIDE_ACTION)
-            | (mail::PROVIDER, mail::SEND)
+            | (tilo_app_id::apps::MAIL, "send")
     ) {
         return false;
     }
     let needs_res = p == workspace_vault::PROVIDER
         || p == EGRESS_PROVIDER
         || p == workspace_connections::PROVIDER
-        || (p == mail::PROVIDER && a == mail::ADD_MAIL)
+        || (p == tilo_app_id::apps::MAIL && a == "add-mail")
         || (p == workspace_accounts::PROVIDER && a == workspace_accounts::ADD_MAIL)
         || (p == workspace_models::PROVIDER && a == workspace_models::SET_KEY);
     !needs_res || scope.on.as_ref().is_some_and(|t| !t.resource.is_empty())
@@ -810,9 +810,9 @@ mod tests {
         assert!(!may_grant_lasting(&make_scope(
             "ws-1",
             "scout",
-            mail::PROVIDER,
+            tilo_app_id::apps::MAIL,
             "mail.message",
-            mail::SEND,
+            "send",
             "",
             "d1"
         )));
@@ -828,7 +828,7 @@ mod tests {
                 workspace_connections::CONNECTION_KIND,
                 workspace_connections::CALL,
             ),
-            (mail::PROVIDER, VAULT_ITEM_KIND, mail::ADD_MAIL),
+            (tilo_app_id::apps::MAIL, VAULT_ITEM_KIND, "add-mail"),
             (
                 workspace_models::PROVIDER,
                 VAULT_ITEM_KIND,
@@ -843,7 +843,10 @@ mod tests {
         let use_s = vault_use_scope(
             "ws-1",
             "scout",
-            &mail::target(mail::ADD_MAIL),
+            &RemoteActionTarget {
+                provider: tilo_app_id::apps::MAIL.to_owned(),
+                address: tilo_actions::ActionAddress::new("mail.accounts", "add-mail"),
+            },
             "item-1",
             &["smtp://b".into(), "imap://a".into(), "imap://a".into()],
         );

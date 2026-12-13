@@ -107,7 +107,6 @@ members = [
     # Agent
     "crates/core/agent-session",
     "crates/integrations/agent-turn",
-    "crates/integrations/connector",
     "crates/engines/local-model-service",
     "crates/sdk/model-client",
     "crates/integrations/model-gateway",
@@ -508,7 +507,6 @@ members = [
     "crates/core/fs",
     "crates/core/fs-content",
     "crates/core/fs-protocol",
-    "crates/core/fs-native",
     "crates/core/host-fs",
     "crates/os/system-stats",
     "crates/os/image-policy-check",

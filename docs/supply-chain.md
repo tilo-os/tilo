@@ -338,5 +338,5 @@ anchor on installed systems; only replacing the root does.
 - **Independent transparency approval.** Rekor provides public append-only
   evidence, but the repository has no separately administered approval key and
   checkpoint/freshness service yet. That independent operator is still needed
-  for robust split-view and freeze detection; the existing release-signed
+  for reliable split-view and freeze detection; the existing release-signed
   freshness attestation is only the migration anchor, not an independent vote.

@@ -817,37 +817,12 @@ fn the_shipped_liquid_glass_shows_what_lies_below() {
 #[test]
 fn a_liquid_bar_window_and_panel_in_one_frame_all_show_what_lies_below() {
     let (width, height) = (256, 192);
-    let theme = crate::theme_document::finish_theme("liquid-glass");
-    let ground = theme.tokens.colors.surfaces.base;
-    let mut scene = stripes(width, height);
-    let recording = BackdropRecording::begin();
-    layer_scene(&scene, 0);
-    let bar = RoundedRect::from_rect(Rect::new(0.0, 0.0, 256.0, 24.0), 0.0);
-    fill_role(
-        &mut scene,
-        Affine::IDENTITY,
-        &bar,
-        SurfaceRole::Bar,
-        &theme,
-        ground,
-    );
-    let window = RoundedRect::from_rect(Rect::new(8.0, 30.0, 120.0, 186.0), 12.0);
-    fill_role(
-        &mut scene,
-        Affine::IDENTITY,
-        &window,
-        SurfaceRole::Window,
-        &theme,
-        ground,
-    );
-    crate::surface::panel(&mut scene, Affine::IDENTITY, PANEL, 12.0, &theme);
-    let surfaces = recording.finish();
+    let (scene, frame) = liquid_backdrop(8.0, None);
     assert_eq!(
-        surfaces.len(),
+        frame.regions.len(),
         3,
         "the bar, the window and the panel sample"
     );
-    let frame = BackdropFrame::from_single_scene(surfaces);
     let mut renderer = OffscreenRenderer::new(width, height);
     renderer.set_backdrop(Some(std::sync::Arc::new(frame)));
     let seen = renderer.render(&scene, Color::BLACK);

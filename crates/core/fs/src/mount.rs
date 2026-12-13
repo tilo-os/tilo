@@ -6,9 +6,6 @@ use super::{
     Mutex, Namespace, PathBuf, QuickFS, Result, ServedSocket, SessionACL, StopSignals,
     mount_point_owner, parse_owner, session_supervisor,
 };
-/// The native backend is Linux's: other platforms serve the mount through FUSE.
-#[cfg(target_os = "linux")]
-use super::{native_config, run_native};
 use tilo_lock::MutexRecover as _;
 
 /// FUSE worker threads: `TILO_FS_FUSE_THREADS` when set, else one per CPU between 2 and 16.
@@ -41,7 +38,7 @@ pub(super) struct MountConfig {
     pub(super) thumb_dir: Option<PathBuf>,
     pub(super) storage_sock: Option<PathBuf>,
     pub(super) read_only: bool,
-    pub(super) backend: Option<(BackendArgs, [u8; 32])>,
+    pub(super) backend: Option<BackendArgs>,
 }
 
 /// Where a mount's kept tree is, once the workspace it serves is known: the mount stands before
@@ -319,26 +316,6 @@ pub(super) async fn run_mount(
             }),
         );
     }
-    #[cfg(target_os = "linux")]
-    if let Some((args, device)) = backend.as_ref()
-        && let Some(cfg) = native_config(
-            args,
-            *device,
-            workspace_id,
-            &mount_point,
-            predictive_cache_root.as_deref(),
-            read_only,
-        )?
-    {
-        let outcome = run_native(fs, cfg, &mut stop).await;
-        if let Some(task) = predictive_policy_task {
-            task.abort();
-        }
-        return outcome;
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = &backend;
-
     // Kernel passthrough for fully local read-only opens is opt-in while the backing files are a
     // per-open materialisation of the chunk store.
     let fs = match predictive_cache_root
@@ -348,14 +325,12 @@ pub(super) async fn run_mount(
         Some(root) => fs.with_passthrough(root.join("passthrough")),
         None => fs,
     };
-    // The local person owns the files on either backend; without one named,
-    // FUSE presents each caller as their owner.
     // Every caller is shown one owner - the mount point's, or the one named - so the kernel can
     // keep the attributes it was answered: presented per caller, they may never be cached, and
     // listing a folder asks for each file's attributes again on every listing.
     let owner = match backend
         .as_ref()
-        .and_then(|(args, _)| args.native_owner.as_deref())
+        .and_then(|args| args.native_owner.as_deref())
     {
         Some(spec) => Some(parse_owner(spec)?),
         None => mount_point_owner(&mount_point),

@@ -6,9 +6,7 @@ use tilolang_runtime::{Actor, ResourceRef, UiNode, Value, ViewInstance};
 
 const SOURCE: &str = include_str!("../../../../apps/tl/monitor/app.tl");
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn reading() -> ResourceRef {
     ResourceRef::parse_id("processes", "so.tilo.device#Processes").expect("a resource id")
@@ -108,20 +106,7 @@ fn find<'a>(node: &'a UiNode, wanted: &dyn Fn(&str) -> bool) -> Option<&'a UiNod
     node.children.iter().find_map(|child| find(child, wanted))
 }
 
-/// The nodes of `kind`, in order.
-fn of_kind<'a>(tree: &'a UiNode, kind: &str) -> Vec<&'a UiNode> {
-    fn walk<'a>(node: &'a UiNode, kind: &str, found: &mut Vec<&'a UiNode>) {
-        if node.kind == kind {
-            found.push(node);
-        }
-        for child in &node.children {
-            walk(child, kind, found);
-        }
-    }
-    let mut found = Vec::new();
-    walk(tree, kind, &mut found);
-    found
-}
+use crate::common::of_kind;
 
 fn has(view: &ViewInstance, wanted: &str) -> bool {
     shown(view).iter().any(|text| text == wanted)

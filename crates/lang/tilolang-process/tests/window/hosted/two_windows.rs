@@ -101,10 +101,7 @@ fn two_windows_of_chat_both_open_a_channel_another_device_made() {
 
     let new_channel = ada.identity_doing("Conversations", "new_channel");
     let made = ada.invoke_doing(&new_channel, &serde_json::json!({ "name": CHANNEL }));
-    assert!(
-        matches!(made, ui::tilo_actions::InvocationUpdate::Succeeded { .. }),
-        "the channel was made: {made:?}"
-    );
+    super::assert_succeeded(&made, "the channel was made");
     ada.settle();
     bo.settle_with(&mut second);
 

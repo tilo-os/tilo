@@ -147,8 +147,6 @@ pub use registry_types as registry;
 /// JSON values for action arguments, component props and native-input
 /// snapshots, re-exported so an app needs no dependency of its own.
 pub use serde_json;
-/// A view written in the app language, shown where an app places it.
-pub mod written_view;
 /// Files on every target: capability-scoped directories on Linux and macOS,
 /// the origin-private file system in the browser. Use it where `std::fs`
 /// would fail on the web.
@@ -195,17 +193,11 @@ pub mod prelude {
         widget::ControlBindingMetadata, widget::Element, widget::EventCtx,
         widget::FullscreenProvider, widget::NativeViewLifecycle, widget::Spacer, widget::Widget,
     };
-    pub use ui_app::application::{
-        ANY_MEDIA_TYPE, AppComponent, ApplicationCatalog, ApplicationDefinition,
-        ComponentBehaviour, ComponentRunnerInputs, LaunchTarget, OpenFile, PlaybackHandoff,
-        PreparedComponentInputs, ProcessContext, ProcessContextInputs, RestoreInput,
-    };
+    pub use ui_app::application::{ComponentBehaviour, ComponentRunnerInputs, PlaybackHandoff};
     pub use ui_app::application_view::{InstanceViewStore, SavedInstanceView};
     pub use ui_app::floating_surface::FloatingSurfaceProvider;
-    pub use ui_app::launch::ComponentHostPreparer;
     pub use ui_app::resource::{
         DOCUMENT_ID_XATTR, DocumentCheckout, DocumentId, ResourceSaveStatus, ResourceType,
-        WorkspaceAnswer,
     };
     pub use ui_app::tilo_actions;
     pub use ui_app::tilo_actions::{ActionError, ActionNeed, ActionRegistry, ExecutionLocus};
@@ -223,9 +215,9 @@ pub mod prelude {
         widget::Banner, widget::Button, widget::Card, widget::Checkbox, widget::Column,
         widget::Container, widget::Dropdown, widget::EmptyState, widget::FilterCount,
         widget::Filterable, widget::Filtered, widget::FindMatch, widget::FindOptions,
-        widget::Findable, widget::ModelView, widget::NavItem, widget::NavList, widget::NavSection,
-        widget::QrWidget, widget::Row, widget::Scrollable, widget::SearchField, widget::Slider,
-        widget::Spinner, widget::Stack, widget::Text, widget::TextInput, widget::Toggle,
-        widget::labeled_check, widget::labeled_field,
+        widget::Findable, widget::NavItem, widget::NavList, widget::NavSection, widget::QrWidget,
+        widget::Row, widget::Scrollable, widget::SearchField, widget::Slider, widget::Spinner,
+        widget::Stack, widget::Text, widget::TextInput, widget::Toggle, widget::labeled_check,
+        widget::labeled_field,
     };
 }

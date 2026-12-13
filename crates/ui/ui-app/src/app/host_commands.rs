@@ -2,10 +2,8 @@
 //! they enter.
 
 use super::App;
-use crate::host_chrome::edit::{EDIT_OPERATION, EDIT_RESOURCE, edit_resource};
+use crate::host_chrome::edit::{EDIT_RESOURCE, edit_resource};
 use crate::host_chrome::model::{self, HostCommand, RecentChange};
-#[cfg(feature = "model")]
-use crate::state::StateHistory as _;
 use tilo_ui_base::platform::HostShortcut;
 
 /// Changes whenever a host command's label, enabled state or presence may
@@ -25,26 +23,14 @@ pub(crate) struct HostCommandsKey {
 
 /// The Edit API: the one undo, reached by keyboard, menu and automation.
 impl App {
-    /// Run an `tilo.host:edit` operation: the same undo the keyboard does.
-    pub(super) fn execute_edit_operation(
-        &mut self,
-        encoded: &tilo_actions::EncodedAction,
-    ) -> Result<(), String> {
-        debug_assert_eq!(encoded.type_id, EDIT_OPERATION);
-        let request =
-            serde_json::from_slice(&encoded.payload).map_err(|_| "Invalid Edit operation")?;
-        self.perform_undo_request(request);
-        Ok(())
-    }
-
     pub(super) fn edit_resource_for(
-        &mut self,
+        &self,
         address: &tilo_actions::ActionAddress,
     ) -> Option<tilo_actions::ResourceSpec> {
         (address.resource == EDIT_RESOURCE).then(|| self.focused_edit_resource())
     }
 
-    fn focused_edit_resource(&mut self) -> tilo_actions::ResourceSpec {
+    fn focused_edit_resource(&self) -> tilo_actions::ResourceSpec {
         let mut resource = edit_resource(&self.focused_undo_status());
         if tilo_ui_base::widget::undo_access::local_undo_is_deferred(self.root_widget.as_ref()) {
             for action in &mut resource.actions {
@@ -122,22 +108,6 @@ impl App {
         let current_focus_idx = self
             .focused_node
             .and_then(|id| self.focusable_order.iter().position(|x| *x == id));
-        let binding = self
-            .focused_node
-            .and_then(|node| {
-                self.bindings
-                    .binding_for(node)
-                    .map(|binding| crate::bound_dispatch::callback_binding_of(&*binding).clone())
-            })
-            .or_else(|| crate::bound_dispatch::callback_binding(&*self.root_widget));
-        if let Some(binding) = binding {
-            let moved = self.move_bound_history(&binding, request);
-            if moved {
-                self.needs_sync = true;
-                self.layout.layout_dirty = true;
-            }
-            return moved;
-        }
         let owned = self
             .focused_node
             .is_some_and(|node| self.bindings.owns_document(node));
@@ -162,44 +132,9 @@ impl App {
         true
     }
 
-    #[cfg(feature = "model")]
-    /// Undo or redo in `binding`'s document. A history holding a step that
-    /// queued an outside consequence moves through the document's published
-    /// history action at the broker, so its inverse is a new admitted
-    /// invocation; any other moves in place. Whether it moved.
-    pub(super) fn move_bound_history(
-        &mut self,
-        binding: &crate::bound_dispatch::CallbackBinding,
-        request: tilo_ui_base::widget::undo_access::UndoRequest,
-    ) -> bool {
-        if self.collaboration.manager.is_connected() {
-            match binding.history_uses_compensation(&mut self.state.doc) {
-                Ok(true) => {
-                    return match self.invoke_bound_history(binding, request) {
-                        Ok(_) => true,
-                        Err(error) => {
-                            tracing::warn!(%error, "document history admission refused");
-                            false
-                        }
-                    };
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(?error, "document history owner unavailable");
-                    return false;
-                }
-            }
-        }
-        binding
-            .history_request(&mut self.state.doc, request)
-            .ok()
-            .flatten()
-            .is_some()
-    }
-
     /// What Undo would do for the target the keyboard would undo in. Reads a
     /// snapshot, so a pending edit keeps its undo step open.
-    pub(super) fn focused_undo_status(&mut self) -> tilo_ui_base::widget::undo_access::UndoStatus {
+    pub(super) fn focused_undo_status(&self) -> tilo_ui_base::widget::undo_access::UndoStatus {
         if let Some(local) =
             tilo_ui_base::widget::undo_access::local_undo_status(self.root_widget.as_ref())
         {
@@ -216,19 +151,8 @@ impl App {
     }
 
     #[cfg(feature = "model")]
-    fn focused_document_undo_status(&mut self) -> tilo_ui_base::widget::undo_access::UndoStatus {
-        let focused = self.focused_node;
-        if let Some(binding) = focused
-            .and_then(|node| {
-                self.bindings
-                    .binding_for(node)
-                    .map(|binding| crate::bound_dispatch::callback_binding_of(&*binding).clone())
-            })
-            .or_else(|| crate::bound_dispatch::callback_binding(&*self.root_widget))
-        {
-            return binding.undo_status(&mut self.state.doc).unwrap_or_default();
-        }
-        self.state.undo_status_snapshot(Some(&self.local_author))
+    fn focused_document_undo_status(&self) -> tilo_ui_base::widget::undo_access::UndoStatus {
+        crate::undo::state_status(&self.state, Some(&self.local_author))
     }
 }
 
@@ -248,7 +172,6 @@ impl App {
         } else {
             vec![self.focused_edit_resource()]
         };
-        resources.extend(self.history_local_resources());
         if self.palette_presented()
             && let Some(search) = resources.iter_mut().find(|resource| {
                 resource.id.as_str() == crate::widget::search_request::SEARCH_RESOURCE
@@ -350,9 +273,6 @@ impl App {
     /// The rows whichever History serves this app lists, in causal order.
     #[cfg(feature = "model")]
     fn history_rows(&self) -> Vec<crate::widget::HistoryEntry> {
-        self.history
-            .as_ref()
-            .map(|history| history.current_entries(&self.state.doc))
-            .unwrap_or_default()
+        Vec::new()
     }
 }

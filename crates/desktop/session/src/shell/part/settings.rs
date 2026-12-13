@@ -20,10 +20,11 @@ impl ShellPart {
     /// made, an argument does not hold the type the action declares, or the action refused.
     pub fn run_action(&mut self, action: &str, arguments: Vec<Json>) -> Result<(), String> {
         let host = self
+            .host
             .instance
             .host()
             .ok_or_else(|| "the shell's package does not run".to_owned())?;
-        let app = self.instance.app().to_owned();
+        let app = self.host.instance.app().to_owned();
         let package = host
             .package(&app)
             .ok_or_else(|| format!("`{app}` has no package"))?;
@@ -88,7 +89,7 @@ impl ShellPart {
                 author: None,
                 from: None,
             };
-            if let Some(call) = self.instance.own_record_call(&aref) {
+            if let Some(call) = self.host.instance.own_record_call(&aref) {
                 self.origin.borrow().link.own_call(call);
                 self.again = true;
                 return Ok(());

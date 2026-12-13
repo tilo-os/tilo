@@ -219,13 +219,6 @@ mod cases {
             }
         }
 
-        fn call(&self, action: &str, args: Vec<Value>) -> InvokeOutcome {
-            let id = self.app.action(action);
-            self.rt
-                .invoke_action(&me(), (id.as_str(), args))
-                .unwrap_or_else(|error| panic!("{action}: {error:?}"))
-        }
-
         fn open(&self) -> ResourceRef {
             let file = self.device.keeping("Report.pdf", "application/pdf", PDF);
             returned_ref(self.call(
@@ -281,6 +274,12 @@ mod cases {
     impl Reads for Reader {
         fn rt(&self) -> &Runtime {
             &self.rt
+        }
+    }
+
+    impl crate::common::AppBench for Reader {
+        fn app(&self) -> &App {
+            &self.app
         }
     }
 

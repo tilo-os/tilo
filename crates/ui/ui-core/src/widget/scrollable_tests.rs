@@ -530,26 +530,12 @@ tilo_test_env::scenario! {
                 .with_height(150.0)
                 .with_focus_reveal()
                 .with_child(Box::new(column));
-            let theme = Theme::dark();
-            let mut tree = TaffyTree::<()>::new();
-            let mut nodes = HashMap::new();
-            let mut text = TextRenderer::new();
-            let node = scroll.build_layout(&mut tree, &theme, &mut nodes);
-            tree.compute_layout_with_measure(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(400.0),
-                    height: taffy::AvailableSpace::Definite(150.0),
-                },
-                |known, available, node, _, _| {
-                    nodes
-                        .get(&node)
-                        .map(|p| unsafe { (**p).measure(known, available, &mut text) })
-                        .unwrap_or(Size::ZERO)
-                },
-            )
-            .unwrap();
-            scroll.apply_layout(&tree, node, Point::ZERO);
+            let (tree, node) = crate::test_support::lay_out_measured(
+                &mut scroll,
+                400.0,
+                150.0,
+                &Theme::dark(),
+            );
             assert!(
                 scroll.offset_y() > 0.0,
                 "keyboard focus below viewport must be revealed"
@@ -592,29 +578,12 @@ tilo_test_env::scenario! {
         let mut scroll = Scrollable::new_vertical()
             .with_height(150.0)
             .with_child(Box::new(section));
-        let mut tree = TaffyTree::new();
-        let mut nodes = HashMap::new();
-        let mut text = TextRenderer::new();
-        let node = scroll.build_layout(&mut tree, &Theme::dark(), &mut nodes);
-        tree.compute_layout_with_measure(
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(400.0),
-                height: taffy::AvailableSpace::Definite(150.0),
-            },
-            |known, available, node, _, _| {
-                nodes
-                    .get(&node)
-                    .map(|p| {
-                        // SAFETY: scroll exclusively owns the unchanged widget
-                        // tree; its layout map remains valid throughout measurement.
-                        unsafe { (**p).measure(known, available, &mut text) }
-                    })
-                    .unwrap_or(Size::ZERO)
-            },
-        )
-        .unwrap();
-        scroll.apply_layout(&tree, node, Point::ZERO);
+        let (tree, node) = crate::test_support::lay_out_measured(
+            &mut scroll,
+            400.0,
+            150.0,
+            &Theme::dark(),
+        );
         let at = scroll.child.as_ref().unwrap().children()[0]
             .get_rect()
             .center();
@@ -662,29 +631,8 @@ tilo_test_env::scenario! {
                         )),
                 ));
             let theme = Theme::dark().with_text_scale(scale);
-            let mut tree = TaffyTree::new();
-            let mut nodes = HashMap::new();
-            let mut text = TextRenderer::new();
-            let node = scroll.build_layout(&mut tree, &theme, &mut nodes);
-            tree.compute_layout_with_measure(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(400.0),
-                    height: taffy::AvailableSpace::Definite(150.0),
-                },
-                |known, available, node, _, _| {
-                    nodes
-                        .get(&node)
-                        .map(|p| {
-                            // SAFETY: scroll exclusively owns the unchanged widget tree;
-                            // the node map remains valid for this measurement pass.
-                            unsafe { (**p).measure(known, available, &mut text) }
-                        })
-                        .unwrap_or(Size::ZERO)
-                },
-            )
-            .unwrap();
-            scroll.apply_layout(&tree, node, Point::ZERO);
+            let (tree, node) =
+                crate::test_support::lay_out_measured(&mut scroll, 400.0, 150.0, &theme);
             let field = scroll.child.as_ref().unwrap().children()[0]
                 .get_rect()
                 .center();

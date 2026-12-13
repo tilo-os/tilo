@@ -13,7 +13,7 @@ const PHOTOS: &str = "so.tilo.photos";
 
 /// The library's pictures, by their resources.
 fn photos(host: &TilolangProcess) -> Vec<ResourceRef> {
-    let hosted = host.instances().next().expect("the instance runs");
+    let hosted = super::sole_hosted(&host);
     let instance = hosted.instance();
     let host = instance.host().expect("the instance's store");
     let root = host.root_of(PHOTOS).expect("the app's root");
@@ -59,9 +59,7 @@ fn answered(sent: &Sent, id: u64) -> Option<InvocationUpdate> {
 fn a_press_of_photos_remove_acts_at_once_and_the_system_undo_brings_the_picture_back() {
     let (app, bundle) = shipped(&shipped_dir().join("photos"));
     let (mut host, mut window, sent, inbox, _route) = running_app("ada", &app, bundle);
-    host.instances_mut()
-        .next()
-        .expect("the instance runs")
+    super::sole_hosted_mut(&mut host)
         .stage("a library")
         .unwrap_or_else(|why| panic!("{why}"));
     settle(&mut host, &mut window);
@@ -70,10 +68,7 @@ fn a_press_of_photos_remove_acts_at_once_and_the_system_undo_brings_the_picture_
     let before = photos(&host);
     assert_eq!(before.len(), 4, "the staged library holds four pictures");
     let gone = before[0].clone();
-    let (resource, action) = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let (resource, action) = super::sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.address.action == "remove")

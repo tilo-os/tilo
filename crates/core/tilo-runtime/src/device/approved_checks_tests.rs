@@ -474,30 +474,15 @@ fn undeclared_kind(workspace: &str, action: &str, asked: &str, kind: OperationKi
 
 /// The app's call to run `check_id` as that invocation's work.
 fn run_call(check_id: &str) -> InvokeRequest {
-    InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: tilo_actions::remote::RemoteActionTarget {
-            provider: tilo_action_services::approved_checks::PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(
-                tilo_action_services::approved_checks::RESOURCE,
-                tilo_action_services::approved_checks::RUN,
-            ),
-        },
-        argument: InvokeArgument::Json(
-            serde_json::json!({ "check_id": check_id })
-                .as_object()
-                .cloned()
-                .unwrap(),
-        ),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::device::test_support::invoke_json(
+        tilo_action_services::approved_checks::PROVIDER,
+        tilo_action_services::approved_checks::RESOURCE,
+        tilo_action_services::approved_checks::RUN,
+        serde_json::json!({ "check_id": check_id })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    )
 }
 
 fn admitted(serving: Option<Delivered>, heard: &Arc<Mutex<Vec<String>>>) -> Admitted {

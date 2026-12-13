@@ -12,7 +12,7 @@
 //! A mount that serves no workspace yet (and every mount that is not a device's, such as a
 //! test's) shows its tree as it is, at the mount's root.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::acl::{Access, AclHandle, IdentityKey};
@@ -182,6 +182,19 @@ impl LaidOutAcl {
     }
 }
 
+/// Splits a root-relative path into its name components. Anything that is not a plain name (`..`, a
+/// root, a prefix) is refused.
+pub fn path_components(rel: &Path) -> Result<Vec<Vec<u8>>, i32> {
+    rel.components()
+        .map(|c| match c {
+            Component::Normal(name) => Ok(name.as_encoded_bytes().to_vec()),
+            Component::CurDir => Ok(Vec::new()),
+            _ => Err(libc::EINVAL),
+        })
+        .filter(|c| !matches!(c, Ok(v) if v.is_empty()))
+        .collect()
+}
+
 impl QuickFS {
     /// Show the tree at the device's layout, at `.workspaces/<id>` once `layout` names the
     /// workspace. Given before the access list ([`Self::with_acl`]), which is evaluated on the
@@ -206,7 +219,7 @@ impl QuickFS {
     /// The tree components of `rel`, a path relative to the mount's root, as the path API takes
     /// it: `ENOENT` for a path outside the tree shown.
     pub(super) fn tree_components(&self, rel: &Path) -> Result<Vec<Vec<u8>>, i32> {
-        let device = super::native_ops::path_components(rel)?;
+        let device = path_components(rel)?;
         self.layout.tree_components(device).ok_or(libc::ENOENT)
     }
 
@@ -358,5 +371,16 @@ mod tests {
         assert_eq!(layout.node(7), Node::Tree(7));
         assert_eq!(layout.kernel_ino(ROOT_INO), SERVED_INO);
         assert_eq!(layout.kernel_ino(7), 7);
+    }
+
+    #[test]
+    fn only_plain_names_are_accepted() {
+        assert_eq!(
+            path_components(Path::new("a/./b")).unwrap(),
+            vec![b"a".to_vec(), b"b".to_vec()]
+        );
+        assert!(path_components(Path::new("../x")).is_err());
+        assert!(path_components(Path::new("/abs")).is_err());
+        assert!(path_components(Path::new("")).unwrap().is_empty());
     }
 }

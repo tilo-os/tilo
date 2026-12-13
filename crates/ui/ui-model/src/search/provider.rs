@@ -888,12 +888,6 @@ impl SearchProvider for OpenResourceSearch {
 /// A source of search results — implemented by an app for each searchable *type* it
 /// exposes (its contacts, its open files, its commands, …).
 pub trait SearchProvider {
-    /// Toolkit provenance for a component-owned proxy. Applications cannot construct a
-    /// CallbackBinding; its payload remains owned by AppComponent.
-    #[doc(hidden)]
-    fn callback_binding(&self) -> Option<crate::bound_dispatch::CallbackBinding> {
-        None
-    }
     /// The kind label this provider produces, used for diagnostics and as the default
     /// group header.
     fn name(&self) -> &str;

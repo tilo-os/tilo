@@ -376,9 +376,6 @@ impl PublishedDirectory {
         mut refresh: impl FnMut(&mut ActionDirectoryRow),
     ) {
         match request {
-            crate::ActionDirectoryRequest::ResolveLocalDocumentAction { reply, .. } => {
-                let _ = reply.send(ActionDirectoryResolution::StaleRevision);
-            }
             crate::ActionDirectoryRequest::Query { query, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.page_refreshed(&query, &mut refresh));

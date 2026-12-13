@@ -2129,7 +2129,7 @@ d-gtvxl4ug = Leiste umbenennen
     .w-window-name = Fenstername
 
 d-j5z7brtk = Leistenort
-    .w-where-the-window-goes = Wohin das Fenster geht
+    .w-enter-location = Ort eingeben
 
 d-xfexkr2v = Leistensuche
     .w-search-this-window-and-replace = Dieses Fenster durchsuchen und ersetzen
@@ -2394,7 +2394,7 @@ d-sfputxmu = Eigene Karte
     .w-add-your-name = Nenne dich
     .w-your-name = Dein Name
     .w-how-everyone-here-sees-you = So sehen dich alle hier
-    .w-what-you-re-doing = Was du gerade machst
+    .w-set-status = Status festlegen
     .w-status = Status
     .w-share-what-you-re-doing = Teilen, was du machst
     .w-what-people-in-see = Was Menschen in { $here_workspace } sehen

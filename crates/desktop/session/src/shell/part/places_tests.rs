@@ -189,7 +189,7 @@ fn serve(link: &SessionLink, service: &mut ResourceService) {
 /// The shell's frameless canvas over the layout the part holds now: the view the person's
 /// Frameless style draws, its places shown as their own views rather than in frames.
 fn canvas(part: &ShellPart) -> tilolang_tilo::runtime::ViewInstance {
-    let host = part.instance.host().expect("the shell runs");
+    let host = part.host.instance.host().expect("the shell runs");
     let app = host
         .packages()
         .last()
@@ -293,7 +293,7 @@ fn a_place_composes_the_notes_editor_over_the_note_and_an_edit_there_changes_the
 #[test]
 fn the_shell_keeps_no_copy_of_the_apps_it_composes() {
     let (part, _link) = part_with(reading_with_windows());
-    let host = part.instance.host().expect("the shell runs");
+    let host = part.host.instance.host().expect("the shell runs");
     // The apps the shell's views compose are other apps' here: what the shell's runtime runs of
     // them reads their records from the session, and the shell's record holds none of theirs.
     for app in ["so.tilo.chat", NOTES_APP, "so.tilo.tasks"] {
@@ -370,6 +370,7 @@ fn a_placed_note_is_laid_out_on_the_framed_canvas_as_its_editor() {
     }
     // The editor's title field, holding the note's title, with room on screen.
     let title = part
+        .host
         .widgets
         .host_mut()
         .a11y_nodes()

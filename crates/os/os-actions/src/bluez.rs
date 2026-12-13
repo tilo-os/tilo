@@ -203,12 +203,20 @@ fn unique_device_by_address<'a>(
     Ok(first)
 }
 
+fn require_address(address: &str) -> Result<(), String> {
+    if !valid_address(address) {
+        return Err(
+            "Bluetooth address must be six colon-separated hex pairs (for example AA:BB:CC:DD:EE:FF)"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Pairs, trusts and connects one local object for an approved handoff address; callers hold their own
 /// one-shot local authorization.
 pub fn pair_handoff(address: &str) -> Result<(), String> {
-    if !valid_address(address) {
-        return Err("invalid Bluetooth address".into());
-    }
+    require_address(address)?;
     let devices = devices()?;
     let device = unique_device_by_address(&devices, address)?
         .ok_or_else(|| format!("Bluetooth device {address} is no longer known to BlueZ"))?;
@@ -226,9 +234,7 @@ fn connected_pair_outcome(outcome: tilo_bluez::PairOutcome) -> Result<(), String
 
 /// Forgets the device at `address`: bond, keys and trust go, so it must be paired again.
 pub fn forget_address(address: &str) -> Result<(), String> {
-    if !valid_address(address) {
-        return Err("invalid Bluetooth address".into());
-    }
+    require_address(address)?;
     let devices = devices()?;
     let device = unique_device_by_address(&devices, address)?
         .ok_or_else(|| format!("Bluetooth device {address} is not known to BlueZ"))?;
@@ -238,9 +244,7 @@ pub fn forget_address(address: &str) -> Result<(), String> {
 /// Renames the device at `address` to `name`, as the person calls it on
 /// this machine. What the device calls itself stays readable as its own name.
 pub fn rename_address(address: &str, name: &str) -> Result<(), String> {
-    if !valid_address(address) {
-        return Err("invalid Bluetooth address".into());
-    }
+    require_address(address)?;
     let name = name.trim();
     if name.is_empty() {
         return Err("a Bluetooth device needs a name".into());
@@ -255,9 +259,7 @@ pub fn connect_address(address: &str) -> Result<(), String> {
 /// Lets the device at `address` connect by itself, or asks the person first: the
 /// trust `BlueZ` keeps beside the bond.
 pub fn set_trusted_address(address: &str, trusted: bool) -> Result<(), String> {
-    if !valid_address(address) {
-        return Err("invalid Bluetooth address".into());
-    }
+    require_address(address)?;
     set_trusted(&known_address(address)?.path, trusted)
 }
 

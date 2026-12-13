@@ -42,45 +42,7 @@ impl tilo_resource_store::Port for Watched {
         tilo_resource_store::Port::command(&*self.inner, command)
     }
 
-    fn declare(&self, schema: tilo_resource_store::Schema) {
-        self.inner.declare(schema);
-    }
-
-    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
-        self.inner.set_record_reader(reader);
-    }
-
-    fn held(&self, document: &str) -> Option<Vec<(String, String)>> {
-        self.inner.held(document)
-    }
-
-    fn moved(&self) {
-        self.inner.moved();
-    }
-}
-
-/// A device running Contacts, Mail and Calendar, as a workspace's laptop does.
-struct Device;
-
-impl Platform for Device {
-    fn load(&self, host: &Host) -> u64 {
-        for (source, ids) in CALENDAR_SET {
-            crate::fixtures::load_source(host, source, ids);
-        }
-        0
-    }
-
-    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-24T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        std::sync::Arc::new(|| {})
-    }
+    crate::delegate_port_methods!(*inner);
 }
 
 /// What the store was asked, in the order it was asked.
@@ -113,7 +75,15 @@ fn window() -> Window {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Device),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                for (source, ids) in CALENDAR_SET {
+                    crate::fixtures::load_source(host, source, ids);
+                }
+                0
+            })
+            .with_now("2026-11-24T09:00:00Z"),
+        ),
         Rc::new(tilolang_tilo::names::Installed),
         Box::new(app_end),
     );

@@ -13,11 +13,7 @@ fn shortcuts() -> Bundle {
 
 /// The document the window shows, as the app publishes it.
 fn shown_document(host: &TilolangProcess) -> patch::ResourceRef {
-    let instance = host
-        .instances()
-        .next()
-        .expect("the instance runs")
-        .instance();
+    let instance = super::sole_hosted(&host).instance();
     let document = instance
         .host()
         .expect("the instance has a host")
@@ -43,13 +39,7 @@ fn keyed(window: &Window, kind: &str, name: &str, value: &str) -> String {
 
 /// Press the control `key`, firing `event`.
 fn press(window: &mut Window, key: &str, event: &str) {
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key: key.to_owned(),
-        event: event.to_owned(),
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(key.to_owned(), event.to_owned());
 }
 
 /// A person starts a draft, sets what starts it and the app id there, and adds the trigger:

@@ -10,21 +10,16 @@ const CALENDAR: &str = "so.tilo.calendar";
 /// control a walk names: over the window's own host connection, never through its pointer, after
 /// the input the window last received (the serial the session names with a press).
 fn press_from_the_shell(session: &mut Session, name: &str) {
-    let after_input = Some(INPUT.with(std::cell::Cell::get));
-    let message = ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
-        name: name.to_owned(),
-        role: format!("{:?}", ui::accesskit::Role::Button),
-        identity: None,
-        action: ui::window_targets::TargetAction::Activate,
-        after_input,
-        // The serial the compositor issues the window for the person's press, as the session
-        // names it with every press it makes for them.
-        press: Some(1),
-    };
-    match &mut session.window {
-        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
-        Window::Live(app) => app.test_deliver_host_message(message),
-    }
+    session.deliver_host_message(
+        ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+            name: name.to_owned(),
+            role: format!("{:?}", ui::accesskit::Role::Button),
+            identity: None,
+            action: ui::window_targets::TargetAction::Activate,
+            after_input: Some(INPUT.with(std::cell::Cell::get)),
+            press: Some(1),
+        },
+    );
 }
 
 /// The accessibility node of the text field the event's title is typed in: the page's first

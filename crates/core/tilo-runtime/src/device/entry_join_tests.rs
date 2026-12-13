@@ -11,23 +11,12 @@
 
 use std::time::Duration;
 
-use ed25519_dalek::SigningKey;
 use tilo_server_protocol::web::{PageHost, PageHostAddress};
 use tilo_server_protocol::workspaces::Role;
-use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+use tilo_user_identity::DeviceCapabilities;
 
 use super::ServiceWorkspaces;
-
-/// A device `root` certified, and its key.
-fn enrol(
-    root: &SigningKey,
-    label: &str,
-    capabilities: DeviceCapabilities,
-) -> (SigningKey, DeviceCert) {
-    let key = SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
-    let cert = tilo_peer_state::fixture::labelled(root, &key, label, capabilities);
-    (key, cert)
-}
+use crate::device::test_support::{enrol, start_kept_server};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[expect(
@@ -41,18 +30,8 @@ async fn a_computer_joins_a_public_workspace_through_its_open_entry() {
     let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
     let (laptop_key, laptop_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
-    let server = crate::device::keep::server::KeptServer::start(
-        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
-        state.path().join("host"),
-        crate::device::keep::server::ServerIdentity {
-            user_public_key: bob.verifying_key().to_bytes(),
-            device_signing_key: host_key,
-            device_cert: host_cert.clone(),
-            revocations: RevocationList::new(),
-        },
-    )
-    .await
-    .unwrap();
+    let server =
+        start_kept_server(state.path().join("host"), &bob, host_key, host_cert.clone()).await;
     let hosted = server
         .workspaces()
         .expect("the host has workspaces")

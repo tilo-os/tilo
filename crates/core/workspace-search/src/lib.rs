@@ -272,9 +272,10 @@ impl IndexSearch {
         }
         let (answer, answered) = tilo_actions::remote::pending();
         let task = async move { answer.complete(answering.await) };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn(task)),
-            Err(_) => drop(tilo_rt::app().spawn(task)),
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            drop(runtime.spawn(task));
+        } else {
+            drop(tilo_rt::app().spawn(task));
         }
         answered
     }

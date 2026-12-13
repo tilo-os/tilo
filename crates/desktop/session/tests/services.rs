@@ -213,12 +213,7 @@ fn choosing_headphones_is_an_action_of_the_published_sound() {
     ));
 }
 
-/// The 32 bytes that name `device` in the record of the person's devices.
-fn owner_id(device: &str) -> [u8; 32] {
-    let mut raw = [0; 32];
-    raw[..device.len()].copy_from_slice(device.as_bytes());
-    raw
-}
+use crate::common::helpers::owner_id;
 
 /// The person's devices as their daemon here keeps them: the record in their own workspace, its
 /// readings of which devices are online and which it hears on this machine's local network, and

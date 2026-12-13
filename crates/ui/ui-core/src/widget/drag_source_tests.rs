@@ -4,79 +4,47 @@
 //! person let go. The region claims a press only for a gesture that is the region's own — its
 //! bars — and never a press a drag source inside it claims.
 
-use std::collections::HashMap;
-
 use super::*;
+use crate::test_support::Laid as BaseLaid;
 use crate::widget::scrollable::Scrollable;
 use crate::{widget::DragSource, widget::drag_bus};
-use taffy::{AvailableSpace, NodeId, TaffyTree};
-use tilo_ui_base::Theme;
 use tilo_ui_base::{widget::Spacer, widget::Widget};
 
-/// A widget laid out in its own tree, which every event is then dispatched against: the tree
-/// the widget's retained nodes belong to, as a window's frame lays its root out.
-struct Laid {
-    widget: Box<dyn Widget>,
-    taffy: TaffyTree<()>,
-    node: NodeId,
+/// A widget laid out in its own tree, which every event is then dispatched against.
+struct Laid(BaseLaid<Box<dyn Widget>>);
+
+impl std::ops::Deref for Laid {
+    type Target = BaseLaid<Box<dyn Widget>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Laid {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl Laid {
     /// Lay `widget` out in a viewport `width` by `height`.
-    fn of(mut widget: impl Widget + 'static, width: f32, height: f32) -> Self {
-        let mut taffy = TaffyTree::<()>::new();
-        let mut nodes = HashMap::new();
-        let node = widget.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-        tilo_ui_base::widget::solve_test_layout(
-            &mut taffy,
-            node,
-            Some((
-                AvailableSpace::Definite(width),
-                AvailableSpace::Definite(height),
-            )),
-        )
-        .expect("the widget solves its layout");
-        widget.apply_layout(&taffy, node, Point::ZERO);
-        Self {
-            widget: Box::new(widget),
-            taffy,
-            node,
-        }
+    fn of(widget: impl Widget + 'static, width: f32, height: f32) -> Self {
+        Self(BaseLaid::boxed(widget, width, height))
     }
 
     fn send(&mut self, event: &winit::event::WindowEvent) {
-        let mut doc = automerge::AutoCommit::new();
-        tilo_ui_controls::testing::Dispatch::new()
-            .doc(&mut doc)
-            .layout(&self.taffy, self.node)
-            .send(self.widget.as_mut(), event);
+        self.0.send_with_doc(event);
     }
 
     /// The centre of the source inside the laid-out tree: a press lands on the view a person
     /// sees, not on where a page's gutter leaves it.
     fn source_centre(&self) -> Point {
-        self.centre_of::<DragSource>()
+        self.0.centre_of::<DragSource>()
     }
 
     /// The centre of the laid-out widget of type `T`.
     fn centre_of<T: 'static>(&self) -> Point {
-        fn find<T: 'static>(widget: &dyn Widget) -> Option<Rect> {
-            if let Some(any) = widget.as_any()
-                && any.is::<T>()
-            {
-                return Some(widget.get_rect());
-            }
-            let mut found = None;
-            widget.for_each_child(&mut |child| {
-                if found.is_none() {
-                    found = find::<T>(child);
-                }
-            });
-            found
-        }
-        find::<T>(self.widget.as_ref())
-            .unwrap_or_else(|| panic!("the tree holds no {}", std::any::type_name::<T>()))
-            .center()
+        self.0.centre_of::<T>()
     }
 
     /// Press at `from` and carry the pointer to `to` in the steps a hand's does, without letting
@@ -104,7 +72,8 @@ impl Laid {
 
     /// The scroll view it holds, to read where its content stands.
     fn scroll(&self) -> &Scrollable {
-        self.widget
+        self.0
+            .widget
             .as_any()
             .and_then(|any| any.downcast_ref::<Scrollable>())
             .expect("a scroll view")

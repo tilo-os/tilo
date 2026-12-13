@@ -80,13 +80,7 @@ fn turn(session: &mut Session) -> Duration {
     thread_cpu().saturating_sub(started)
 }
 
-/// Step the session until `done`, so a paste on its own thread has time to
-/// finish. The steps move the session's clock on, not the machine's: the paste
-/// copies on its own thread, so the suite's hang bound is what ends the wait,
-/// never a count of turns a loaded machine would run through too fast.
-fn until(session: &mut Session, what: &str, done: impl FnMut(&mut Session) -> bool) {
-    crate::common::until(session, what, done);
-}
+use crate::common::until;
 
 /// An app copies (`cut == false`) or cuts a list of files.
 fn copy(session: &mut Session, paths: &[PathBuf], cut: bool) {

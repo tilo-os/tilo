@@ -23,7 +23,7 @@ use tilolang_tilo::share::LinkHome;
 const CHAT_APP: &str = "so.tilo.chat";
 const NOTES_APP: &str = "so.tilo.notes";
 const SITE: &str = "https://tilo.so/";
-const LOCALE: &str = include_str!("../../../sdk/tilo-app-window/locales/en-US.ftl");
+use crate::common::{EN_US_LOCALE as LOCALE, ftl_phrase, instance_call_as};
 
 /// A device with a clipboard, running `packages`, speaking the platform's English words.
 struct Device {
@@ -40,10 +40,7 @@ impl Platform for Device {
     }
 
     fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-        LOCALE
-            .lines()
-            .find_map(|line| line.strip_prefix(id)?.trim_start().strip_prefix('='))
-            .map_or_else(|| id.to_owned(), |words| words.trim().to_owned())
+        ftl_phrase(LOCALE, id)
     }
 
     fn now(&self) -> String {
@@ -99,25 +96,7 @@ fn window(
 
 /// `action` of `app` run by Ada with `args`: what it answered.
 fn call(instance: &Instance, app: &str, action: &str, args: Vec<Value>) -> Value {
-    let host = instance.host().expect("the host");
-    let id = host
-        .package(app)
-        .expect("the package")
-        .meta
-        .actions
-        .iter()
-        .find(|declared| declared.name == action)
-        .unwrap_or_else(|| panic!("no action {action}"))
-        .id
-        .clone();
-    match host
-        .runtime()
-        .invoke_action(&Actor::from(MemberId::person("ada")), (id.as_str(), args))
-        .unwrap_or_else(|error| panic!("{action}: {error}"))
-    {
-        InvokeOutcome::Done(value) => value,
-        other => panic!("{action}: {other:?}"),
-    }
+    instance_call_as(instance, app, "ada", action, args)
 }
 
 /// Tell the app what the window did, and let it answer.

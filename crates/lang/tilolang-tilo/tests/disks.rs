@@ -7,9 +7,7 @@ use tilolang_runtime::{Actor, ResourceRef, UiNode, Value, ViewInstance};
 const SOURCE: &str = include_str!("../../../../apps/tl/disks/app.tl");
 const APP: &str = "so.tilo.disks";
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn reading() -> ResourceRef {
     ResourceRef::parse_id("disks", "so.tilo.device#Disks").expect("a resource id")
@@ -526,20 +524,7 @@ fn find<'a>(node: &'a UiNode, wanted: &dyn Fn(&str) -> bool) -> Option<&'a UiNod
     node.children.iter().find_map(|child| find(child, wanted))
 }
 
-/// The nodes of `kind`, in order.
-fn of_kind<'a>(tree: &'a UiNode, kind: &str) -> Vec<&'a UiNode> {
-    fn walk<'a>(node: &'a UiNode, kind: &str, found: &mut Vec<&'a UiNode>) {
-        if node.kind == kind {
-            found.push(node);
-        }
-        for child in &node.children {
-            walk(child, kind, found);
-        }
-    }
-    let mut found = Vec::new();
-    walk(tree, kind, &mut found);
-    found
-}
+use crate::common::of_kind;
 
 #[test]
 fn a_mounted_filesystem_offers_both_ways_on_its_files() {

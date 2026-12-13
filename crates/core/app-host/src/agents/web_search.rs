@@ -101,9 +101,7 @@ fn invalid(message: impl Into<String>) -> Failure {
     failure(code::INVALID_ARGUMENTS, message, false)
 }
 
-// ---------------------------------------------------------------------------
 // What an agent's model is offered
-// ---------------------------------------------------------------------------
 
 /// The two actions as the agent's model is told them, under the names it calls
 /// them by: what each does is the published action's, and the arguments are
@@ -151,9 +149,7 @@ fn descriptor_of(action: &str) -> Option<tilo_actions::api::ActionDescriptor> {
         .find(|descriptor| descriptor.address.action == action)
 }
 
-// ---------------------------------------------------------------------------
 // What a shortcut and an app call
-// ---------------------------------------------------------------------------
 
 fn search_params() -> Vec<tilo_actions::params::ActionParam> {
     use tilo_actions::params::{ActionParam, ParamType};
@@ -383,9 +379,7 @@ pub fn descriptors() -> Vec<tilo_actions::api::ActionDescriptor> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
 // One call
-// ---------------------------------------------------------------------------
 
 /// One web call, checked against what its tool or action declares.
 #[derive(Clone, Debug, PartialEq)]
@@ -513,9 +507,7 @@ impl Call {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Reaching the web
-// ---------------------------------------------------------------------------
 
 /// What the calls reach the web with, kept across one turn's calls so an engine that is
 /// rate-limiting is left alone from one search to the next, and a body that is not text is kept
@@ -834,9 +826,7 @@ fn window(text: &str, offset: usize, max_chars: usize) -> Window {
     }
 }
 
-// ---------------------------------------------------------------------------
 // The actions a shortcut calls
-// ---------------------------------------------------------------------------
 
 /// The service a shortcut's step and an app reach the web through: its two actions run on this
 /// device, as the person who called it.

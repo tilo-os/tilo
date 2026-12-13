@@ -220,8 +220,9 @@ impl AppBrokerState {
         // nothing here yet is started with no window first.
         if !self.publishes_in(workspace, app)
             && let Some(launcher) = self.services.launcher.as_ref()
+            && let Err(error) = launcher.windowless(app, workspace, None, None)
         {
-            let _ = launcher.windowless(app, workspace, None, None);
+            tracing::warn!(%app, %workspace, %error, "failed to launch windowless app for job handler");
         }
         let request = InvokeRequest {
             asks: false,
@@ -449,7 +450,7 @@ impl Inner {
         let state = Arc::clone(self);
         let id = job.id.clone();
         std::thread::spawn(move || {
-            let _ = state.call(&job, "progress");
+            warn_handler_failure(&job, "progress", state.call(&job, "progress"));
             state.finished(&id);
         });
     }
@@ -494,11 +495,11 @@ impl JobEffects for JobHandlers {
         // A final progress runs before done, then the invocation ends with done's outcome,
         // unless the run that started the job waits on it and answers the invocation itself.
         std::thread::spawn(move || {
-            let _ = inner.call(&job, "progress");
+            warn_handler_failure(&job, "progress", inner.call(&job, "progress"));
             let waited = job.record.get(runtime_portal::process_link::JOB_WAITED)
                 == Some(&Value::Bool(true));
             if waited {
-                let _ = inner.call(&job, "done");
+                warn_handler_failure(&job, "done", inner.call(&job, "done"));
                 return;
             }
             let outcome = match inner.call(&job, "done") {
@@ -626,6 +627,19 @@ fn update_of(invocation: InvocationId, receipt: InvocationReceipt) -> Invocation
         ReceiptStatus::Accepted => {
             failed(invocation, "the handler did not answer within the deadline")
         }
+    }
+}
+
+fn warn_handler_failure(job: &Job, kind: &str, receipt: Option<InvocationReceipt>) {
+    if let Some(receipt) = receipt
+        && !matches!(receipt.status, ReceiptStatus::Completed { .. })
+    {
+        tracing::warn!(
+            job = %job.id,
+            kind,
+            status = ?receipt.status,
+            "job handler did not complete cleanly"
+        );
     }
 }
 

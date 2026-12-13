@@ -111,11 +111,6 @@ pub enum CollabEvent {
     RemoteAction {
         message: tilo_actions::remote::RemoteActionMessage,
     },
-    /// Private admission/status or refusal, never a document publication permit.
-    LocalDocumentActionReported {
-        request_id: u64,
-        result: Result<crate::PublishedInvocationObservation, crate::LocalDocumentActionError>,
-    },
     /// Content the record on `route` references arrived: an answer to
     /// the toolkit's `CollabRequest::WantContent`, or content another app on the record
     /// offered. The bytes are verified against `hash` before use.

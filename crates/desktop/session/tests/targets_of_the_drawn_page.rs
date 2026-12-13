@@ -17,7 +17,7 @@
               session ends"
 )]
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::common::people::{Device, Person};
 
@@ -33,68 +33,15 @@ fn install(device: &Device, app: &str) {
     crate::common::dev_apps::install_runtimes(&device.store().join("runtimes"));
 }
 
-/// Whether `target` is drawn anywhere: a control a window holds open but shows nowhere stands
-/// nowhere, and a click aimed at it lands on nothing.
-fn drawn(target: &Value) -> bool {
-    target["rect"].as_array().is_some_and(|rect| {
-        rect.len() == 4
-            && rect[2].as_f64().is_some_and(|width| width > 0.0)
-            && rect[3].as_f64().is_some_and(|height| height > 0.0)
-    })
-}
+use crate::common::helpers::target_drawn as drawn;
 
-/// The controls `device` shows whose name is `name` or starts with it, drawn or not.
-fn named(device: &Device, name: &str) -> Vec<Value> {
-    let answer = device.ask(&json!({"op": "list_targets", "prefixes": [name]}));
-    answer["targets"]
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| panic!("{} lists its controls: {answer}", device.label))
-}
+use crate::common::helpers::device_named as named;
 
-/// Wait until `device` draws a control whose name is `name` or starts with it, and answer it.
-#[track_caller]
-fn wait_drawn(device: &Device, name: &str) -> Value {
-    tilo_test_env::wait_for(format!("{} to draw {name:?}", device.label), || {
-        named(device, name).into_iter().find(drawn)
-    })
-}
+use crate::common::helpers::device_wait_drawn as wait_drawn;
 
-/// Press the drawn control `name` or the first one whose name starts with it, as assistive
-/// technology activates it: the way a tool or a screen reader presses a button.
-#[track_caller]
-fn press(device: &Device, name: &str) {
-    let target = wait_drawn(device, name);
-    let named_by = target["name"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{}'s control has a name: {target}", device.label));
-    let answer = device.ask(&json!({"op": "click_named", "name": named_by}));
-    assert!(
-        answer.get("err").is_none(),
-        "{} presses {named_by:?}: {answer}\n{}",
-        device.label,
-        device.diagnostic()
-    );
-}
+use crate::common::helpers::device_press as press;
 
-/// Click where `target` is drawn, as the person at `device` does: a rect read from a listing of
-/// the page on screen lands on that page.
-#[track_caller]
-fn click(device: &Device, target: &Value) {
-    let rect = &target["rect"];
-    let at = |index: usize| rect[index].as_f64().expect("a rect of numbers");
-    let answer = device.ask(&json!({
-        "op": "click_at",
-        "x": at(0) + at(2) / 2.0,
-        "y": at(1) + at(3) / 2.0,
-    }));
-    assert!(
-        answer.get("err").is_none(),
-        "{} clicks {}: {answer}",
-        device.label,
-        target["name"]
-    );
-}
+use crate::common::helpers::device_click_target as click;
 
 /// Type `text` as the person does, into whatever holds the keyboard.
 fn type_text(device: &Device, text: &str) {

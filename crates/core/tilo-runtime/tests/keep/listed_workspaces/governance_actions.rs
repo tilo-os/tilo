@@ -6,12 +6,10 @@
 use std::sync::Arc;
 
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider, Caller, CatalogueQuery, InvokeArgument, InvokeRequest,
-    ReceiptStatus, RemoteActionMessage, RemoteActionTarget, WORKSPACE_GOVERNANCE_PROVIDER,
-    WORKSPACE_INVITATIONS, workspace_governance_child, workspace_governance_resource,
-    workspace_member,
+    ActionCallError, ActionProvider, Caller, CatalogueQuery, InvokeArgument, ReceiptStatus,
+    RemoteActionMessage, RemoteActionTarget, WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITATIONS,
+    workspace_governance_child, workspace_governance_resource, workspace_member,
 };
-use tilo_actions::{ActionAddress, InvocationId};
 use tilo_peer_state::actions::{ActionService, NoActions, RemoteDevice};
 use tilo_server_client::ServerAddress;
 use tilo_server_client::link::{Dialer, Purpose};
@@ -131,22 +129,9 @@ pub(super) fn invocation(
     let serde_json::Value::Object(argument) = argument else {
         panic!("arguments are an object");
     };
-    RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: provider.into(),
-            address: ActionAddress::new(resource, action),
-        },
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    })
+    RemoteActionMessage::Invoke(crate::keep::common::invoke_json(
+        provider, resource, action, argument,
+    ))
 }
 
 pub(super) fn host_operation(action: &str, argument: serde_json::Value) -> RemoteActionMessage {
@@ -229,19 +214,10 @@ pub(super) async fn host_action_in<T: serde::de::DeserializeOwned>(
 fn invite(workspace: &str) -> RemoteActionMessage {
     let mut argument = serde_json::Map::new();
     argument.insert("role".into(), "editor".into());
-    RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(workspace, "invite"),
-        argument: InvokeArgument::Json(argument),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    })
+    RemoteActionMessage::Invoke(crate::keep::common::invoke_request(
+        RemoteActionTarget::workspace_governance(workspace, "invite"),
+        InvokeArgument::Json(argument),
+    ))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

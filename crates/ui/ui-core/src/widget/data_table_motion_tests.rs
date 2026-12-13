@@ -54,38 +54,9 @@ fn key(name: &str) -> RowIdentity {
 /// One frame: layout (only when something asked for it) and a draw.
 fn frame(table: &mut DataTable<R>, theme: &Theme) {
     if Widget::is_layout_dirty(&*table) || table.rect == Rect::ZERO {
-        let mut tree = TaffyTree::<()>::new();
-        let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-        let node = table.build_layout(&mut tree, theme, &mut node_map);
-        let root = tree.parent_node(
-            Style {
-                display: taffy::Display::Flex,
-                flex_direction: taffy::FlexDirection::Column,
-                size: Size::from_lengths(300.0, 400.0),
-                ..Default::default()
-            },
-            &[node],
-        );
-        tilo_ui_base::widget::solve_test_layout(
-            &mut tree,
-            root,
-            Some((
-                taffy::AvailableSpace::Definite(300.0),
-                taffy::AvailableSpace::Definite(400.0),
-            )),
-        )
-        .expect("layout");
-        table.apply_layout(&tree, node, Point::ZERO);
+        let _ = crate::test_support::lay_out_in_column(table, 300.0, 400.0, theme);
     }
-    let mut scene = Scene::new();
-    let mut text = TextRenderer::new();
-    table.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut scene,
-        Affine::IDENTITY,
-        &mut text,
-        theme,
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
+    let _ = crate::test_support::draw_widget(table, theme);
 }
 
 /// Lay out and draw until the table's layout rests.

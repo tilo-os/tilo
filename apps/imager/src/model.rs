@@ -9,9 +9,7 @@ use serde::{Deserialize, Serialize};
 use tilo_resource::{Id, Identified, JsonSchema, Model};
 use tilo_ui_base::format::{Units, sized};
 
-// ---------------------------------------------------------------------------
 // Source — what we are going to write or install.
-// ---------------------------------------------------------------------------
 
 /// Where the bytes to be written come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Model, JsonSchema)]
@@ -284,9 +282,7 @@ impl TiloRelease {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Target — the drive we write to.
-// ---------------------------------------------------------------------------
 
 /// Broad class of a block device (drives the icon + warning emphasis).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,9 +450,7 @@ impl TargetDrive {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Action — what to do with (source, target).
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
@@ -483,9 +477,7 @@ impl Action {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Wizard flow — the ordered steps the app walks the user through.
-// ---------------------------------------------------------------------------
 
 /// One step of the guided flow. The app is a linear wizard with a visible,
 /// six-station step indicator:
@@ -578,10 +570,8 @@ impl Step {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Install options — the host-side draft whose validated, non-secret subset
 // serialises to the installation-media preconfiguration profile.
-// ---------------------------------------------------------------------------
 
 /// The machines a release starts on, as a surface names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -600,9 +590,7 @@ pub enum TargetName {
 // standalone media tools take without the document stack this app keeps.
 pub use install_profile_model::media::{DEFAULT_HOSTNAME, Filesystem, InstallProfile, UserAccount};
 
-// ---------------------------------------------------------------------------
 // Progress / job state.
-// ---------------------------------------------------------------------------
 
 /// The phase of a write/install job.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -712,10 +700,8 @@ pub fn fmt_eta(secs: u64) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Sample data — fully populated, used by `--shots` and as the instant-on
 // seed so the screenshot is deterministic offline.
-// ---------------------------------------------------------------------------
 
 /// Two target drives: a USB stick (the flash target) and an internal `NVMe`
 /// (the install target), exactly the spec the screenshot calls for.
@@ -842,9 +828,7 @@ pub fn sample_recent_sources() -> Vec<Source> {
     ]
 }
 
-// ---------------------------------------------------------------------------
 // Formatting helpers.
-// ---------------------------------------------------------------------------
 
 /// Format a byte count with SI decimal units, the way drive and image
 /// vendors label capacities (`931.5 GB`, `1 kB`). Zero means "unknown" and reads `—`.

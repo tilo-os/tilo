@@ -37,8 +37,7 @@ fn until<T>(what: &str, mut read: impl FnMut() -> Result<T, String>) -> T {
 )]
 fn a_running_device_keeps_the_workspace_its_login_enters() {
     use tilo_actions::remote::{
-        ActionProvider as _, Caller, InvokeArgument, InvokeRequest, ReceiptStatus,
-        RemoteActionTarget,
+        ActionProvider as _, Caller, InvokeArgument, ReceiptStatus, RemoteActionTarget,
     };
     use tilo_device_identity::login::{LOG_IN, PROVIDER, RESOURCE};
 
@@ -97,27 +96,19 @@ fn a_running_device_keeps_the_workspace_its_login_enters() {
     );
     answers.serving(&part);
     let invocation = tilo_actions::InvocationId::new();
-    let request = InvokeRequest {
-        on_behalf_of: None,
+    let request = crate::device::test_support::invoke_with_id(
         invocation,
-        target: RemoteActionTarget {
+        RemoteActionTarget {
             provider: PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(RESOURCE, LOG_IN),
         },
-        argument: InvokeArgument::Json(
+        InvokeArgument::Json(
             serde_json::json!({"ticket": issuer.ticket(), "agent": "tilo"})
                 .as_object()
                 .cloned()
                 .expect("the login's arguments"),
         ),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-        asks: false,
-    };
+    );
     let receipt = answers
         .invoke(&Caller::local_system(), request)
         .wait_timeout(tilo_test_env::hang_bound())

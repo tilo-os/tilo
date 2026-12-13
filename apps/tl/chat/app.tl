@@ -1991,33 +1991,23 @@ view skills(all: Conversations) {
 /// its result, each written in place.
 view skill(s: Skill) {
     std.document(s) {
-        ui.TextInput(bind: s.name, title: true, placeholder: "What it is called")
+        ui.TextInput(bind: s.name, title: true, placeholder: "Enter skill name")
         stack(gap: .group) {
             stack(gap: .tight) {
                 text("When it applies", role: .label)
-                ui.TextInput(
-                    bind: s.work,
-                    placeholder: "The kind of work this is for, in a sentence or two",
-                )
+                ui.TextInput(bind: s.work, placeholder: "Describe when to use this skill")
             }
             stack(gap: .tight) {
                 text("How it is done here", role: .label)
-                ui.TextInput(
-                    bind: s.how,
-                    lines: 6,
-                    placeholder: "What to do, step by step where that helps",
-                )
+                ui.TextInput(bind: s.how, lines: 6, placeholder: "Enter instructions")
             }
             stack(gap: .tight) {
                 text("The form of the result", role: .label)
-                ui.TextInput(bind: s.form, placeholder: "Empty when it has no fixed form")
+                ui.TextInput(bind: s.form, placeholder: "Output format (optional)")
             }
             stack(gap: .tight) {
                 text("The model", role: .label)
-                ui.TextInput(
-                    bind: s.model,
-                    placeholder: "provider/model, empty for the person's choice",
-                )
+                ui.TextInput(bind: s.model, placeholder: "provider/model (optional)")
             }
             if not s.examples.is_empty() {
                 stack(gap: .tight) {
@@ -2251,7 +2241,7 @@ view start_sub_agent(all: Conversations) {
                 ui.TextInput(
                     bind: job,
                     lines: 3,
-                    placeholder: "What the sub-agent should do",
+                    placeholder: "Describe the task",
                     autofocus: true,
                 ) {
                     // The request stands in the conversation with the assistant, so the window
@@ -2962,12 +2952,16 @@ view channel(c: TextChannel) {
             }
         }
         inspector: {
-            channel_drawer(c, drawer, active_thread, thread_replying)
+            if drawer == "members" {
+                channel_members(c)
+            } else {
+                channel_drawer(c, drawer, active_thread, thread_replying)
+            }
         }
     }
 }
 
-/// The trailing drawer for a text channel: threaded replies, pinned messages, or member presence.
+/// Threaded replies and pinned messages in the channel drawer. Members use the channel’s shared list.
 template view channel_drawer(
     c: TextChannel,
     drawer: State<Text>,
@@ -3039,31 +3033,6 @@ template view channel_drawer(
                                     ui.Link(f.blob, label: f.name)
                                 }
                                 said(m)
-                            }
-                        }
-                    }
-                }
-            } else if drawer == "members" {
-                let readers = members(c)
-                ui.Section("Members ({readers.len()})") {
-                    for p in readers {
-                        row(gap: .related, align: .center) {
-                            avatar(p)
-                            stack(fill: 1.0, gap: .none) {
-                                text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
-                                if p.kind() == .agent {
-                                    text("Agent", role: .caption, secondary: true)
-                                }
-                            }
-                            if p != invoker {
-                                ui.Button(
-                                    "Message",
-                                    icon: .message_square,
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    on press: message_person(all, p)
-                                }
                             }
                         }
                     }
@@ -3145,10 +3114,11 @@ view pins(c: TextChannel) {
 /// admitted by its grants on granting and revoking: the same change whatever app makes it, and
 /// every device decides who reads the channel by it.
 view channel_members(c: TextChannel) {
+    let all = root Conversations
     let readers = members(c)
     let others = workspace.members.people.filter(p -> not readers.contains(p))
-    std.page(c) {
-        content: {
+    ui.Scroll(fill_height: true) {
+        stack(padding: .group, gap: .related) {
             ui.Section("Members") {
                 for p in readers {
                     row(gap: .related, align: .center) {
@@ -3157,6 +3127,16 @@ view channel_members(c: TextChannel) {
                             text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
                             if p.kind() == .agent {
                                 text("Agent", role: .caption, secondary: true)
+                            }
+                        }
+                        if p != invoker {
+                            ui.Button(
+                                "Message",
+                                icon: .message_square,
+                                icon_only: true,
+                                role: .plain,
+                            ) {
+                                on press: message_person(all, p)
                             }
                         }
                         if moderates(invoker) and p != invoker and p.kind() == .person {

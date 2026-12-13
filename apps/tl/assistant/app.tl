@@ -9,13 +9,13 @@ app so.tilo.assistant "Assistant" (
 use tilo.workspace as workspace
 use tilo.models as models
 use so.tilo.chat as chat
+use so.tilo.tasks as tasks
 use so.tilo.session as session
 use so.tilo.device as device
 use so.tilo.history as history
 
-/// The window onto the workspace's assistant. It keeps nothing of its own: the assistant is the
-/// workspace's record of its agents, and the conversation with it is the direct conversation
-/// Chat keeps, so it reads the same here, in Chat and on every device.
+/// The workspace assistant. Each assignment is a task with its own progress and
+/// discussion. Quick questions use the existing direct conversation.
 type Assistant {
 }
 
@@ -174,13 +174,7 @@ fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
 /// it has.
 view window(a: Assistant) {
     let p = models.models
-    if let ag = main_assistant(workspace.agents) {
-        if let who = chat.agent_member(ag) {
-            workspace_view(a, ag, who)
-        } else {
-            making(a)
-        }
-    } else if not has_model(p) {
+    if not has_model(p) {
         ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
             content: {
                 ui.Scroll(fill_height: true) {
@@ -190,9 +184,68 @@ view window(a: Assistant) {
         }
     } else {
         std.readable(of: workspace.agents, message: "The workspace's agents could not be read") {
-            ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
-                content: {
-                    making(a)
+            match main_assistant(workspace.agents) {
+                .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+                    content: {
+                        making(a)
+                    }
+                },
+                .some(ag) => match chat.agent_member(ag) {
+                    .none => ui.NavShell(
+                        content_kind: .page,
+                        title: std.say("Assistant"),
+                    ) {
+                        content: {
+                            if let why = unreadable(workspace.members) {
+                                std.unreadable_row(
+                                    "The workspace's agents could not be read",
+                                    why,
+                                )
+                            } else {
+                                ui.EmptyState(
+                                    "{ag.name} is unavailable",
+                                    icon: .bot,
+                                )
+                            }
+                        }
+                    },
+                    .some(who) => workspace_view(a, ag, who),
+                },
+            }
+        }
+    }
+}
+
+/// A task starts its own agent turn. Reuse Tasks' entry and live list so that an
+/// assignment made elsewhere and one made here have the same controls and history.
+view assigned_work(ag: workspace.Agent, who: Actor) {
+    on show(t: tasks.Task): open(t, view: tasks.task_page)
+    std.readable(of: tasks.tasks, message: "Assigned tasks could not be read") {
+        let assigned = tasks.tasks.items.filter(
+            t -> t.assignee == .some(who) and not tasks.closed(t.status),
+        )
+        ui.Docked {
+            foot: {
+                stack {
+                    if ag.state == .paused {
+                        ui.Text("{ag.name} is paused", role: .caption)
+                    } else {
+                        std.add_entry(
+                            "Give {ag.name} a task",
+                            tasks.new_task(tasks.tasks, assignee: .some(who)),
+                        )
+                    }
+                }
+            }
+            if assigned.is_empty() {
+                ui.EmptyState("No open tasks", icon: .list_checks)
+            } else {
+                ui.VirtualList {
+                    for t in assigned {
+                        ui.ListItem(item: t) {
+                            tasks.task_row(t, .none, false, t.parent, false)
+                        }
+                    }
                 }
             }
         }
@@ -202,11 +255,12 @@ view window(a: Assistant) {
 /// The ready Assistant workspace: sidebar for the main conversation, sub-agents, skills and
 /// supervision, with the active pane beside it.
 view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
-    state place: Text = "/chat"
+    state place: Text = "/work"
     state selected_skill: Option<chat.Skill> = .none
     state main_draft: RichText = RichText("")
     state thread_draft: RichText = RichText("")
     state draft_thread: Text = ""
+    on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
     on show sub_agents "Sub-agents": set(place, "/sub-agents")
     on show start_sub_agent "Start a sub-agent": set(place, "/start-sub-agent")
@@ -224,7 +278,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     let thread = threads.find(t -> place == "/thread/{t.id()}")
     ui.NavShell(
         content_kind: .document,
-        title: if place == "/sub-agents" {
+        title: if place == "/work" {
+            std.say("Assigned work")
+        } else if place == "/sub-agents" {
             std.say("Sub-agents")
         } else if place == "/start-sub-agent" {
             std.say("Start a sub-agent")
@@ -238,6 +294,11 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         sidebar_title: std.say("Assistant"),
     ) {
         actions: {
+            if place == "/chat" {
+                ui.Button("Open the model settings", icon: .settings, icon_only: true) {
+                    on press: open_model_settings(a)
+                }
+            }
             ui.SearchButton()
         }
         sidebar: {
@@ -246,10 +307,13 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     "/chat"
                 } else { place },
             ) {
+                ui.NavItem("/work", std.say("Assigned work"), icon: .list_checks) {
+                    on select: set(place, "/work")
+                }
                 ui.NavSection(std.say("Chats"), collapsible: true) {
                     ui.NavItem(
                         "/chat",
-                        std.say("Main chat"),
+                        std.say("Ask a question"),
                         icon: .sparkles,
                         secondary: if ag.state == .paused { std.say("Paused") } else { "" },
                     ) {
@@ -343,7 +407,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             }
         }
         content: {
-            if place == "/sub-agents" {
+            if place == "/work" {
+                assigned_work(ag, who)
+            } else if place == "/sub-agents" {
                 sub_agents_panel(a, ag, subs, place)
             } else if place == "/start-sub-agent" {
                 start_sub_agent_pane(a, ag, place)
@@ -501,12 +567,7 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
             if trouble != "" {
                 ui.EmptyState(trouble, icon: .triangle_alert, error: true, inline: true)
             }
-            ui.TextInput(
-                bind: job,
-                lines: 3,
-                placeholder: "What the sub-agent should do",
-                autofocus: true,
-            ) {
+            ui.TextInput(bind: job, lines: 3, placeholder: "Describe the task", autofocus: true) {
                 on submit: {
                     if job.trim() == "" {
                         set(trouble, "Say what the job is first")
@@ -777,7 +838,7 @@ view supervision_pane(
                         ui.TextInput(
                             bind: draft_instruction,
                             lines: 5,
-                            placeholder: "How your assistant should work in this workspace",
+                            placeholder: "Enter workspace instructions",
                             autofocus: true,
                         )
                         row(gap: .tight, align: .center) {
@@ -917,11 +978,7 @@ view conversation(
                         }
                     }
                 }
-                row(gap: .related, align: .center, wrap: true) {
-                    working(said, turn, who)
-                    spacer()
-                    model_controls(ag, place)
-                }
+                working(said, turn, who)
                 std.composer(
                     typed,
                     "Ask your assistant",
@@ -999,14 +1056,6 @@ view turn_trace(m: chat.Message) {
                                     role: .caption,
                                     secondary: true,
                                 )
-                            }
-                            spacer()
-                            if active {
-                                button(host.cancel(t.record), icon_only: true)
-                            } else if t.state == "ended"
-                                or t.state == "failed"
-                                or t.state == "cancelled" {
-                                button(host.retry(t.record), icon_only: true)
                             }
                         }
                         ui.ProgressBar(value: ratio, label: turn_progress_label(t, finished, total))

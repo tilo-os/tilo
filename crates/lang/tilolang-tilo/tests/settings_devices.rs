@@ -2,13 +2,6 @@
 //! and the MCP server's, with the verbs that name a key and take one back reaching the resources
 //! those keep.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use crate::fixtures::Sent;
 use crate::fixtures::invoker::Answered as _;
 use std::cell::RefCell;
@@ -21,10 +14,7 @@ use tilolang_runtime::delegate::Invocation;
 use tilolang_runtime::{Actor, ResourceRef, Value, ViewInstance};
 use tilolang_tilo::host::Host;
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 const APP: &str = "so.tilo.settings";
 
@@ -158,15 +148,7 @@ fn pane_with_ticket(ticket: &str) -> Pane {
 /// The pane on a device whose invite reading carries `ticket`, the person's identity settings
 /// reading `identity`.
 fn pane_with(ticket: &str, identity_reading: &serde_json::Value) -> Pane {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-    let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-    let ids = tilolang::IdsLock::parse(
-        &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-    )
-    .expect("its ids parse");
-    let metas = crate::fixtures::settings_packages().expect("the platform's packages read");
-    let compiled =
-        tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
+    let compiled = crate::common::compile_settings_package();
     let host = Host::new(
         Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
         || None,
@@ -685,39 +667,6 @@ mod still_arriving_shot {
     use tilolang_tilo::names::Installed;
     use ui::headless::Driver;
 
-    /// The Settings package as the platform's packages compile it.
-    struct Settings;
-
-    impl Platform for Settings {
-        fn load(&self, host: &Host) -> u64 {
-            let dir =
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-            let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-            let ids = tilolang::IdsLock::parse(
-                &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-            )
-            .expect("its ids parse");
-            let metas = crate::fixtures::settings_packages().expect("the platform's packages");
-            let compiled = tilolang::compile_package_source(&source, &ids, &metas)
-                .expect("the package compiles");
-            host.load_compiled(&compiled).expect("the package loads");
-            tilolang_tilo::platform::load(host.runtime(), &compiled.meta.uses);
-            0
-        }
-
-        fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-            id.to_owned()
-        }
-
-        fn now(&self) -> String {
-            "2026-11-30T09:00:00Z".to_owned()
-        }
-
-        fn waker(&self) -> Waker {
-            std::sync::Arc::new(|| {})
-        }
-    }
-
     fn captures() -> std::path::PathBuf {
         std::env::current_exe()
             .expect("the test's binary")
@@ -771,7 +720,13 @@ mod still_arriving_shot {
                 sink: None,
                 link_home: None,
             },
-            Rc::new(Settings),
+            Rc::new(
+                crate::common::StaticPlatform::with_loader(|host| {
+                    let _ = crate::common::load_settings_package(host);
+                    0
+                })
+                .with_now("2026-11-30T09:00:00Z"),
+            ),
             Rc::new(Installed),
             Box::new(app_end),
         );

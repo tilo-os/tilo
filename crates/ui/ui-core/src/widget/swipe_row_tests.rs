@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-
-use taffy::TaffyTree;
 use vello::kurbo::Point;
 use winit::event::TouchPhase;
 
 use super::*;
+use crate::test_support::{Laid as BaseLaid, touch_event};
 use tilo_process_services::time::testing::with_monotonic_time;
 use tilo_process_services::time::{Duration, Instant, now};
 use tilo_ui_base::{component::Event, component::Fired, component::Intent};
@@ -12,13 +10,7 @@ use tilo_ui_base::{component::Event, component::Fired, component::Intent};
 const WIDTH: f32 = 400.0;
 
 fn touch(phase: TouchPhase, at: Point) -> WindowEvent {
-    WindowEvent::Touch(winit::event::Touch {
-        device_id: winit::event::DeviceId::dummy(),
-        phase,
-        location: winit::dpi::PhysicalPosition::new(at.x, at.y),
-        force: None,
-        id: 7,
-    })
+    touch_event(7, phase, at)
 }
 
 struct Runs(tilo_ui_base::Intents<Fired>);
@@ -42,27 +34,20 @@ fn counted(label: &str, runs: &Runs) -> SwipeActionProps {
     }
 }
 
-struct Laid {
-    row: SwipeRow,
-    taffy: TaffyTree<()>,
-    node: taffy::NodeId,
-}
+struct Laid(BaseLaid<SwipeRow>);
 
 impl Laid {
     fn send(&mut self, event: &WindowEvent) -> bool {
-        tilo_ui_controls::testing::Dispatch::new()
-            .layout(&self.taffy, self.node)
-            .send(&mut self.row, event)
-            .handled
+        self.0.send(event)
     }
 
     fn offset(&self) -> f64 {
-        self.row.offset()
+        self.0.widget.offset()
     }
 }
 
 fn row(leading: Option<SwipeActionProps>, trailing: Option<SwipeActionProps>) -> Laid {
-    let mut row = SwipeRow::new(
+    let row = SwipeRow::new(
         Box::new(
             crate::widget::arrange::Stack::stack()
                 .fill_width()
@@ -71,20 +56,7 @@ fn row(leading: Option<SwipeActionProps>, trailing: Option<SwipeActionProps>) ->
         leading,
         trailing,
     );
-    let mut taffy = TaffyTree::<()>::new();
-    let mut nodes = HashMap::new();
-    let node = Widget::build_layout(&mut row, &mut taffy, &Theme::dark(), &mut nodes);
-    tilo_ui_base::widget::solve_test_layout(
-        &mut taffy,
-        node,
-        Some((
-            taffy::AvailableSpace::Definite(WIDTH),
-            taffy::AvailableSpace::Definite(48.0),
-        )),
-    )
-    .expect("the row lays out");
-    Widget::apply_layout(&mut row, &taffy, node, Point::ZERO);
-    Laid { row, taffy, node }
+    Laid(BaseLaid::of(row, WIDTH, 48.0))
 }
 
 /// Drag the row from its middle by `dx` and let go, at `at`.
@@ -129,7 +101,7 @@ tilo_test_env::scenario! {
                 "the row settled back, not left open"
             );
             assert!(
-                !Widget::needs_animation_frame(&row.row),
+                !Widget::needs_animation_frame(&row.0.widget),
                 "and asks for no more frames"
             );
         });
@@ -146,7 +118,7 @@ tilo_test_env::scenario! {
         with_monotonic_time(just_after, || {
             assert!(row.offset() < 0.0, "the row is on its way back");
             assert!(
-                Widget::needs_animation_frame(&row.row),
+                Widget::needs_animation_frame(&row.0.widget),
                 "it springs back over frames"
             );
         });

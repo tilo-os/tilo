@@ -1,13 +1,6 @@
 //! Settings' app-level actions show the pane a search page or setting names, as search's rows
 //! run them from outside the window, on the app's published resource.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -22,10 +15,7 @@ use tilolang_tilo::runtime::{Actor, ResourceRef, Value, ViewInstance};
 
 const APP: &str = "so.tilo.settings";
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The app as it ships: its source, its ids and the platform's packages it reads through.
 pub(crate) fn settings() -> (Host, tilolang::Compiled) {
@@ -35,15 +25,7 @@ pub(crate) fn settings() -> (Host, tilolang::Compiled) {
 /// [`settings`], the person at the window deciding by `access` (an owner's, say): what a pane
 /// offers them and what its verbs reach.
 fn settings_with(access: Option<MemberAccess>) -> (Host, tilolang::Compiled) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-    let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-    let ids = tilolang::IdsLock::parse(
-        &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-    )
-    .expect("its ids parse");
-    let metas = crate::fixtures::settings_packages().expect("the platform's packages read");
-    let compiled =
-        tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
+    let compiled = crate::common::compile_settings_package();
     let policy = access
         .as_ref()
         .map(|access| std::sync::Arc::clone(&access.policy));

@@ -11,10 +11,12 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use iroh::protocol::Router;
-use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, endpoint::presets};
+use iroh::{Endpoint, EndpointAddr};
 use tilo_server_protocol::web::{PageHost, PageHostAddress};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 use tilo_workspace_service::service::{ServiceConfig, ServiceIdentity, WorkspaceService};
+
+use super::test_support::endpoint;
 
 use tilo_peer_state::fixture::labelled_with;
 fn certified(root: &SigningKey, key: &SigningKey, label: &str, primary: bool) -> DeviceCert {
@@ -30,17 +32,6 @@ fn certified(root: &SigningKey, key: &SigningKey, label: &str, primary: bool) ->
         tilo_clock::unix_now_ns().saturating_sub(1_000_000_000),
         None,
     )
-}
-
-async fn endpoint(key: &SigningKey) -> Endpoint {
-    Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .secret_key(SecretKey::from_bytes(&key.to_bytes()))
-        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .bind()
-        .await
-        .unwrap()
 }
 
 fn addr(endpoint: &Endpoint) -> EndpointAddr {

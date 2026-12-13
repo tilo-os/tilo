@@ -66,7 +66,7 @@ impl Decorations {
                 None => return,
                 Some(true) => {
                     window.set_decorations(false);
-                    app.prepare_native_presentation(HostChrome::Native);
+                    app.present_history_in_header();
                     Self::Bar(Box::new(LiveHeader::new(app, window)))
                 }
                 Some(false) => Self::Host,

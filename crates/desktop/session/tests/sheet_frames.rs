@@ -32,15 +32,7 @@ fn session(socket: &Path) -> Session {
     })
 }
 
-/// Invoke `action` of `resource` , as the person's own choice.
-fn invoke(session: &mut Session, resource: &str, action: &str) {
-    session
-        .invoke(resource, action, &serde_json::Map::new())
-        .unwrap_or_else(|error| panic!("{resource} {action}: {error:?}"));
-    session
-        .step(std::time::Duration::from_millis(1))
-        .expect("a frame");
-}
+use crate::common::helpers::invoke_empty as invoke;
 
 /// The shell as `snapshot` writes it, the request `tilo-control snapshot` makes.
 fn snapshot(session: &mut Session, socket: &Path, path: &Path) -> image::RgbaImage {

@@ -9,12 +9,6 @@ impl App {
     /// only an animation asked for) walks nothing. New verdicts from the
     /// device move the tree generation.
     fn refresh_control_action_availability(&mut self) {
-        #[cfg(feature = "model")]
-        let (history_captures, history_api) = (
-            self.history.as_ref().is_some_and(|h| h.captures_input()),
-            self.refresh_history_controls(),
-        );
-        #[cfg(not(feature = "model"))]
         let (history_captures, history_api) = (false, std::collections::HashSet::new());
         tilo_startup_metrics::startup_mark("actions-history-done");
         let inputs = runtime::AvailabilityInputs {
@@ -26,17 +20,12 @@ impl App {
         let unchanged = self.layout.walks.availability.as_ref().filter(|walk| {
             walk.inputs == inputs && walk.controls == self.actions.last_control_availability
         });
-        if let Some(walk) = unchanged {
-            if walk.unread {
-                let history_api = inputs.history_api.clone();
-                let _ = self.refresh_bound_control_availability(&history_api);
-            }
+        if unchanged.is_some() {
             return;
         }
         #[cfg(test)]
         let _walk = crate::frame_probe::span("walk.availability");
         let history_api = inputs.history_api.clone();
-        let bound = self.refresh_bound_control_availability(&history_api);
         self.refresh_emitter_availability(history_api);
         // What each control may run is what assistive technology is offered:
         // a walk for verdicts the device changed changes it with nothing in
@@ -45,7 +34,6 @@ impl App {
         self.layout.walks.availability = Some(runtime::AvailabilityWalk {
             inputs,
             controls: self.actions.last_control_availability.clone(),
-            unread: bound.unread,
         });
     }
 
@@ -57,50 +45,6 @@ impl App {
         self.layout.walks.availability.as_ref().is_some_and(|walk| {
             walk.inputs.tree.shared_permissions != shared_permissions_revision()
         })
-    }
-
-    /// Push what the bound components' controls may run into them. Only Tilo's model hosts a
-    /// component whose controls follow permissions of its own.
-    fn refresh_bound_control_availability(
-        &mut self,
-        history_api: &std::collections::HashSet<tilo_actions::ActionAddress>,
-    ) -> BoundAvailability {
-        #[cfg(feature = "model")]
-        let bound = self.project_bound_control_availability(history_api);
-        #[cfg(not(feature = "model"))]
-        let bound = {
-            let _ = history_api;
-            BoundAvailability { unread: false }
-        };
-        bound
-    }
-
-    #[cfg(feature = "model")]
-    fn project_bound_control_availability(
-        &mut self,
-        history_api: &std::collections::HashSet<tilo_actions::ActionAddress>,
-    ) -> BoundAvailability {
-        use crate::profiling::resource_trace::{CacheResult, Stage};
-        let trace = self.trace_resource_stage(Stage::BoundDiscovery);
-        let discovered = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        );
-        let unread = discovered.is_err();
-        let snapshots = discovered.unwrap_or_default();
-        trace.finish(CacheResult::NotObserved);
-        tilo_startup_metrics::startup_mark("actions-bound-discovery-done");
-        let trace = self.trace_resource_stage(Stage::BoundControlProjection);
-        let _ = crate::bound_dispatch::refresh_bound_controls(
-            self.root_widget.as_mut(),
-            &snapshots,
-            history_api,
-        );
-        trace.finish(CacheResult::NotApplicable);
-        tilo_startup_metrics::startup_mark("actions-bound-projection-done");
-        BoundAvailability { unread }
     }
 
     /// Push the local action surface into the tree's action emitters.
@@ -166,10 +110,4 @@ impl App {
         self.actions.last_control_availability = Some(cache_key);
         trace.finish(CacheResult::NotApplicable);
     }
-}
-
-/// What pushing availability into the bound components found.
-struct BoundAvailability {
-    /// Their resources could not be read: the next frame tries again.
-    unread: bool,
 }

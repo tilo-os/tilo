@@ -170,7 +170,7 @@ subsystems:
 - [#2131](https://github.com/bootc-dev/bootc/issues/2131) / [#2132](https://github.com/bootc-dev/bootc/issues/2132) `install to-disk` builds the wrong partition layout for composefs+UKI (BIOS partition created, ESP too small)
 - [#2375](https://github.com/bootc-dev/bootc/issues/2375) status/upgrade/switch fail on non-EFI BLS systems (filed 2026-08-10, against 1.16.7)
 
-Note that #2208 and #2334 are the field-risk cluster: state that breaks across
+#2208 and #2334 are the field-risk cluster: state that breaks across
 *updates*, which is precisely what a long-lived installed base does.
 
 ### No milestone, no date

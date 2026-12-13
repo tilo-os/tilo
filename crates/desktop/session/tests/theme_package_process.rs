@@ -99,21 +99,7 @@ fn open(fixture: &mut Fixture, app: &str) {
     fixture.until_published(app);
 }
 
-/// The tab of the app's window, while the desk holds one.
-fn tab_of(session: &Session, app: &str) -> Option<u64> {
-    session.handle().read(|tree| {
-        tree.workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.strips)
-            .flat_map(|strip| &strip.window_groups)
-            .flat_map(|group| &group.tabs)
-            .find(|tab| {
-                tilo_desktop_model::apps::canonical_app_id(&tab.tile)
-                    .is_some_and(|shown| shown == app)
-            })
-            .map(|tab| tab.id)
-    })
-}
+use crate::common::helpers::tab_of_app as tab_of;
 
 /// Whether `pixel` shows `colour`, allowing for the last bit a renderer may leave off a channel.
 fn close(pixel: [u8; 4], colour: [u8; 4]) -> bool {

@@ -81,8 +81,6 @@ mod support;
 
 #[path = "accessibility_geometry.rs"]
 mod accessibility_geometry;
-#[path = "bound_component_dispatch.rs"]
-mod bound_component_dispatch;
 #[path = "colorpicker_hex_input.rs"]
 mod colorpicker_hex_input;
 #[path = "component_controls.rs"]
@@ -111,8 +109,6 @@ mod finish_render;
 mod fractional_scale_render;
 #[path = "headless_app_test.rs"]
 mod headless_app_test;
-#[path = "history_mode_focus.rs"]
-mod history_mode_focus;
 #[cfg(target_os = "linux")]
 #[path = "host_chrome_header_bar.rs"]
 mod host_chrome_header_bar;
@@ -135,7 +131,6 @@ mod menu_material_contrast;
 mod native_scenario;
 #[path = "overlay_test.rs"]
 mod overlay_test;
-mod package_primary;
 #[path = "painter_aot.rs"]
 mod painter_aot;
 #[path = "pointer_replay.rs"]

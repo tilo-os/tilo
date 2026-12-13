@@ -184,20 +184,7 @@ fn lists_agent(session: &Session, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The agent the steps below are attributed to, as an agent's turn names it.
-/// The published root of the seeded app `app` (`so.tilo.mail`): what the agent's steps
-/// show, and what they stand beside.
-fn root_of(session: &Session, app: &str) -> String {
-    let prefix = format!("tl:{app}:root-");
-    session
-        .resources()
-        .into_iter()
-        .find(|spec| spec.id.as_str().starts_with(&prefix))
-        .map_or_else(
-            || panic!("{app}'s root is published"),
-            |spec| spec.id.as_str().to_owned(),
-        )
-}
+use crate::common::helpers::root_of_session as root_of;
 
 /// The canvas point of the strip `place` stands in, and its workspace.
 fn canvas_point(

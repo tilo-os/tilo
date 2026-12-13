@@ -169,14 +169,7 @@ fn rows(session: &Session) -> Vec<ResourceSpec> {
         .unwrap_or_default()
 }
 
-fn invoke(session: &mut Session, resource: &str, action: &str, arguments: serde_json::Value) {
-    let serde_json::Value::Object(arguments) = arguments else {
-        panic!("arguments are an object");
-    };
-    session
-        .invoke(resource, action, &arguments)
-        .unwrap_or_else(|error| panic!("{resource} {action}: {error:?}"));
-}
+use crate::common::helpers::invoke;
 
 /// A line typed into the palette with no Tasks window open runs Tasks' capture: the row is the
 /// app's action, and the sentence is its line.

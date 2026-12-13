@@ -7,28 +7,7 @@ use crate::change_marks::TestApp;
 
 /// Every text the window shows, as its inspection reads it, a line each.
 fn said(app: &mut TestApp) -> String {
-    fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
-        match value {
-            serde_json::Value::String(text) if !text.is_empty() => out.push(text.clone()),
-            serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
-            serde_json::Value::Object(fields) => fields
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "path" | "widget" | "test_id"))
-                .for_each(|(_, item)| strings(item, out)),
-            _ => {}
-        }
-    }
-    let json = app
-        .harness()
-        .inspection_json()
-        .expect("the window is inspected");
-    let mut out = Vec::new();
-    strings(
-        &serde_json::from_str(&json).expect("inspection is JSON"),
-        &mut out,
-    );
-    out.dedup();
-    out.join("\n")
+    crate::change_marks::inspection_text(app)
 }
 
 #[test]

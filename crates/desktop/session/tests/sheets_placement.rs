@@ -116,13 +116,7 @@ fn focuses(session: &mut Session, client: &mut Client, index: usize) {
     }
 }
 
-/// A frame of `output` , once the session has drawn what it has.
-fn shot(session: &mut Session, output: &str) -> Screenshot {
-    session
-        .compositor()
-        .screenshot(output)
-        .unwrap_or_else(|error| panic!("a frame of {output}: {error}"))
-}
+use crate::common::helpers::shot_of as shot;
 
 fn pixel(frame: &Screenshot, x: i32, y: i32) -> [u8; 4] {
     let x = u32::try_from(x).expect("on the output");

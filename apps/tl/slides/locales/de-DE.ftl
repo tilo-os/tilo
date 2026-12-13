@@ -761,7 +761,7 @@ d-5al7yk7f = Deck
     .w-background = Hintergrund
     .w-deck-look = Erscheinungsbild
     .w-deck-theme = Farbschema
-    .w-what-you-say-over-this-slide = Was du über dieser Folie sagst
+    .w-add-speaker-notes = Vortragsnotizen hinzufügen
     .w-deck = Deck
     .w-presentation-title = Titel der Präsentation
     .w-export-as-powerpoint = Als PowerPoint exportieren
@@ -824,7 +824,7 @@ d-bljokktq = Slide picture
 d-eshxh4fk = Folienseite
     .w-slide = Folie
     .w-speaker-notes = Notizen für die Sprecherin
-    .w-what-you-say-over-this-slide = Was du über dieser Folie sagst
+    .w-add-speaker-notes = Vortragsnotizen hinzufügen
 
 d-34l2smm3 = Textfeld-Seite
     .w-slide = Folie

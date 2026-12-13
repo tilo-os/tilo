@@ -302,7 +302,7 @@ fn weekday_name(day: crate::shortcut::Weekday) -> &'static str {
     }
 }
 
-// --------------------------------------------------------------- reading ---
+// reading
 
 /// What a trigger at a time a resource holds opens with: how far from that
 /// time its moment is, in seconds and negative for before it, and the rest
@@ -827,7 +827,7 @@ fn weekday_of(name: &str) -> Result<crate::shortcut::Weekday, String> {
     }
 }
 
-// --------------------------------------------------- values on a line ---
+// values on a line
 
 /// `text` as a value on the line writes it: inside quotation marks.
 fn quoted(text: &str) -> String {

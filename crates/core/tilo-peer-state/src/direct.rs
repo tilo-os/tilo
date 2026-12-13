@@ -4294,9 +4294,15 @@ impl DirectSync {
             let replica = self.0.replica.lock();
             // Only a device that keeps the workspace sends its governance and history: a member
             // device's link is to a keeping device, which has every write the member made.
+            let keeping = replica.governance().keeping_devices();
+            let keeps_or_unplaced = keeping.is_empty()
+                || keeping
+                    .iter()
+                    .any(|address| address.host.device_public_key == device);
             self.0.admission.is_none()
                 && replica.has_governance()
                 && replica.signed_by_administrator(&device)
+                && keeps_or_unplaced
         };
         let mut messages = vec![hello];
         if bootstraps {
@@ -7215,5 +7221,76 @@ mod tests {
                 "the member holds the {field} write"
             );
         }
+    }
+
+    /// A member device of an administrator that does not keep the workspace must
+    /// not send workspace governance or other devices' retained history in
+    /// `catch_up`, because the keeping host refuses every frame authored by
+    /// another device from a non-keeping link (`LinkAdmit::permits`).
+    #[test]
+    fn a_non_keeping_member_catch_up_does_not_send_other_devices_history() {
+        let root = SigningKey::from_bytes(&[0x61; 32]);
+        let host_entry = device(&root, 0x62);
+        let member_entry = device(&root, 0x63);
+        let roster = vec![host_entry.clone(), member_entry.clone()];
+        let host_key = host_entry.0.clone();
+        let member_key = member_entry.0.clone();
+
+        let host_link = link(&roster, RevocationList::new());
+        let hint = tilo_workspace_join::sign_transport_hint(
+            "iroh",
+            "host-addr",
+            host_entry.1.clone(),
+            [7; 32],
+            &host_key,
+        )
+        .unwrap();
+        let gov = {
+            let mut replica = host_link.0.replica.lock();
+            assert!(
+                replica
+                    .governance_mut()
+                    .author_keeping_device(&hint, &host_key, tilo_clock::wall())
+                    .unwrap()
+            );
+            replica.workspace_message()
+        };
+
+        let mut member_peer = StatePeer::from_join(
+            WORKSPACE,
+            member_entry.1,
+            roster.iter().map(|(_, cert)| cert.clone()).collect(),
+            &[],
+            tilo_clock::wall(),
+        )
+        .unwrap();
+        member_peer
+            .receive_from(
+                TransportOrigin::ServerDelta(host_entry.1.device_public_key),
+                gov,
+                tilo_clock::wall(),
+            )
+            .unwrap();
+
+        let member_link = DirectSync::new(member_peer, member_key);
+
+        let host_catch_up = host_link.catch_up(true).unwrap();
+        assert!(
+            host_catch_up
+                .iter()
+                .any(|a| matches!(a.message, NeighbourMsg::SyncResp { .. })),
+            "the keeping host sends workspace governance in catch_up"
+        );
+
+        let member_catch_up = member_link.catch_up(true).unwrap();
+        assert_eq!(
+            member_catch_up.len(),
+            1,
+            "a non-keeping member sends only its IdentityHello in catch_up, not governance or other devices' history"
+        );
+        assert!(matches!(
+            member_catch_up[0].message,
+            NeighbourMsg::IdentityHello { .. }
+        ));
     }
 }

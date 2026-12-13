@@ -62,9 +62,6 @@ pub enum ServiceOperation {
     /// as it hands the workspace over or lets it go: anyone's to ask, and the
     /// handler checks the workspace names the caller among those keeping it.
     HostFrames,
-    /// Read the revocations of the host's person this host enforces: the
-    /// devices their root revoked, as the person's devices announced them.
-    ListRevocations,
     /// Make, or answer again, the one workspace of the caller's own person on
     /// this host, and invite them into it; or invite them again into a
     /// workspace they were invited into, at the role they hold there, so
@@ -149,7 +146,6 @@ impl ServiceOperation {
             Self::HostWorkspace => "workspace.host",
             Self::UnhostWorkspace => "workspace.unhost",
             Self::HostFrames => "workspace.host.frames",
-            Self::ListRevocations => "identity.revocations",
             Self::CreateOwnWorkspace => "workspace.create-own",
             Self::DeleteOwnWorkspace => "workspace.delete",
             Self::BranchOwnWorkspace => "workspace.branch-own",
@@ -228,7 +224,7 @@ impl ServiceOperation {
             // workspace asks for the invitation into that one, which its person already has:
             // making another is for a grant reaching all of them, and the handler holds a
             // narrower one to the workspace it names.
-            Self::ListWorkspaces | Self::ListRevocations | Self::CreateOwnWorkspace => true,
+            Self::ListWorkspaces | Self::CreateOwnWorkspace => true,
             Self::EnterWorkspace
             | Self::PreAdmit
             | Self::PutWorkspaceGrants
@@ -259,7 +255,7 @@ mod tests {
     use super::ServiceOperation;
     use tilo_user_identity::{AgentScope, DeviceCapabilities, DeviceCert};
 
-    const ALL: [ServiceOperation; 27] = [
+    const ALL: [ServiceOperation; 26] = [
         ServiceOperation::CreateWorkspace,
         ServiceOperation::ListWorkspaces,
         ServiceOperation::EnterWorkspace,
@@ -272,7 +268,6 @@ mod tests {
         ServiceOperation::HostWorkspace,
         ServiceOperation::UnhostWorkspace,
         ServiceOperation::HostFrames,
-        ServiceOperation::ListRevocations,
         ServiceOperation::CreateOwnWorkspace,
         ServiceOperation::DeleteOwnWorkspace,
         ServiceOperation::BranchOwnWorkspace,
@@ -343,10 +338,7 @@ mod tests {
             DeviceCapabilities::agent_grant(AgentScope::Workspace([7; 16])),
         );
         for operation in ALL {
-            let reads = matches!(
-                operation,
-                ServiceOperation::ListWorkspaces | ServiceOperation::ListRevocations
-            );
+            let reads = matches!(operation, ServiceOperation::ListWorkspaces);
             let makes = matches!(
                 operation,
                 ServiceOperation::CreateWorkspace

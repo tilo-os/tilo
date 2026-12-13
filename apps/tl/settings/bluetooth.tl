@@ -101,7 +101,7 @@ view bluetooth_pane() {
                         on act_primary: accessory.rename(draft).then(set(renaming, ""))
                         on act_secondary: set(renaming, "")
                         on dismiss: set(renaming, "")
-                        ui.TextInput(bind: draft, placeholder: "What this device is called")
+                        ui.TextInput(bind: draft, placeholder: "Enter device name")
                     }
                     ui.ModalDialog(
                         title: "Forget {accessory.name}?",

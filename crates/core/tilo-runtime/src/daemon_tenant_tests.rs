@@ -217,25 +217,12 @@ fn a_confined_daemons_tenant_socket_serves_its_account_alone() {
     let issued = client
         .invoke(
             &Caller::local_system(),
-            tilo_actions::remote::InvokeRequest {
-                asks: false,
-                invocation: tilo_actions::InvocationId::new(),
-                target: tilo_actions::remote::RemoteActionTarget {
-                    provider: tilo_server_protocol::device_tickets::PROVIDER.to_owned(),
-                    address: tilo_actions::ActionAddress::new(
-                        tilo_server_protocol::device_tickets::RESOURCE,
-                        tilo_server_protocol::device_tickets::ISSUE,
-                    ),
-                },
-                argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::new()),
-                context: None,
-                confirmation: None,
-                revision: None,
-                on_behalf_of: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            },
+            crate::device::test_support::invoke_json(
+                tilo_server_protocol::device_tickets::PROVIDER,
+                tilo_server_protocol::device_tickets::RESOURCE,
+                tilo_server_protocol::device_tickets::ISSUE,
+                serde_json::Map::new(),
+            ),
         )
         .wait_timeout(tilo_test_env::hang_bound())
         .ok()

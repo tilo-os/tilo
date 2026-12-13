@@ -1,9 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use tilo_ui_base::text_render::TextRenderer;
-use vello::Scene;
-use vello::kurbo::Affine;
 
 use winit::keyboard::ModifiersState;
 
@@ -177,14 +174,7 @@ fn opened(theme: &Theme) -> EmojiPicker {
         Rect::new(0.0, 0.0, 1280.0, 800.0),
         theme,
     );
-    let mut scene = Scene::new();
-    picker.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut scene,
-        Affine::IDENTITY,
-        &mut TextRenderer::new(),
-        theme,
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
+    let _ = crate::test_support::draw_widget(&mut picker, theme);
     picker
 }
 
@@ -239,13 +229,7 @@ fn the_workspace_comes_first_then_the_most_used_then_the_group() {
 }
 
 fn redraw(picker: &mut EmojiPicker) {
-    picker.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut Scene::new(),
-        Affine::IDENTITY,
-        &mut TextRenderer::new(),
-        &Theme::dark(),
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
+    let _ = crate::test_support::draw_widget(picker, &Theme::dark());
 }
 
 fn footer(picker: &EmojiPicker) -> String {
@@ -458,13 +442,7 @@ fn the_picker_is_a_dialog_with_its_field_tabs_and_named_emoji() {
 }
 
 fn paint(picker: &mut EmojiPicker, theme: &Theme) {
-    picker.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut Scene::new(),
-        Affine::IDENTITY,
-        &mut TextRenderer::new(),
-        theme,
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
+    let _ = crate::test_support::draw_widget(picker, theme);
 }
 
 fn contains(outer: Rect, inner: Rect) -> bool {
@@ -632,13 +610,7 @@ fn on_touch_the_search_field_is_a_finger_high() {
     let side = f64::from(tilo_ui_base::interaction::InteractionEnvironment::TOUCH.minimum_target());
     let before = picker.size(&theme).1;
     picker.set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
-    picker.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut Scene::new(),
-        Affine::IDENTITY,
-        &mut TextRenderer::new(),
-        &theme,
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
+    let _ = crate::test_support::draw_widget(&mut picker, &theme);
     let tree = picker.access_tree();
     let field = tree
         .children

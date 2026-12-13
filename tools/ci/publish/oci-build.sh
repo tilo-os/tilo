@@ -41,6 +41,18 @@ unset SOURCE_DATE_EPOCH
 # consumer reads that small layer instead of the multi-GB package ones.
 layers=${TILO_OCI_LAYERS:-false}
 b build --layers="$layers" --timestamp "$timestamp" --format oci -f "$containerfile" -t localhost/publish:build "$@" "$context"
+# Optional single-file extraction directly from the built image (format
+# `/path/in/image:/host/dest`), avoiding a redundant multi-GB oci-archive pull
+# when the caller needs metadata such as `/usr/share/tilo-vm/base.json`.
+if [[ -n ${TILO_OCI_EXTRACT:-} ]]; then
+  extract_src=${TILO_OCI_EXTRACT%%:*}
+  extract_dst=${TILO_OCI_EXTRACT#*:}
+  extract_ctr=$(b from -q localhost/publish:build)
+  trap 'b rm "$extract_ctr" >/dev/null 2>&1 || true' EXIT
+  cp "$(b mount "$extract_ctr")$extract_src" "$extract_dst"
+  b rm "$extract_ctr" >/dev/null
+  trap - EXIT
+fi
 rm -f "$out/image.oci.tar"
 # The archive is what the checks that need this one are handed, and t keys them by its bytes
 # as much as by the image: buildah's oci-archive carries the time of the copy, so one image
@@ -50,7 +62,11 @@ rm -f "$out/image.oci.tar"
 layout=$scratch/oci-layout
 rm -rf "$layout"
 mkdir -p "$layout"
-b push --compression-format gzip --force-compression localhost/publish:build "oci:$layout"
+push_args=(--compression-format gzip --force-compression)
+if [[ -n ${TILO_OCI_COMPRESSION_LEVEL:-} ]]; then
+  push_args+=(--compression-level "$TILO_OCI_COMPRESSION_LEVEL")
+fi
+b push "${push_args[@]}" localhost/publish:build "oci:$layout"
 tar -C "$layout" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
   --mode=u=rwX,go=rX -cf "$out/image.oci.tar" oci-layout index.json blobs
 rm -rf "$layout"

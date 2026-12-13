@@ -1182,81 +1182,6 @@ impl tilo_dialogs::FilePicker for Picks {
     }
 }
 
-/// The session's tools, as a test serves them: it answers each request with the next of
-/// `answers`, in the order given, and keeps what it was asked.
-struct Tools {
-    asked: std::sync::Arc<std::sync::Mutex<Vec<runtime_interface::tools::ToolIntent>>>,
-    answers: std::sync::Arc<std::sync::Mutex<Vec<runtime_interface::tools::ToolReply>>>,
-}
-
-impl Tools {
-    /// The session's end of a tools connection, and the stub answering the other end.
-    fn serving(
-        answers: Vec<runtime_interface::tools::ToolReply>,
-    ) -> (std::sync::Arc<runtime_interface::tools::Service>, Self) {
-        let stub = Self {
-            asked: std::sync::Arc::default(),
-            answers: std::sync::Arc::new(std::sync::Mutex::new(
-                answers.into_iter().rev().collect(),
-            )),
-        };
-        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("the tools connection");
-        stub.serve(ours);
-        let service =
-            runtime_interface::tools::Service::connect(theirs, "the window's workspace".to_owned());
-        (std::sync::Arc::new(service), stub)
-    }
-
-    /// Answer `stream`'s requests until it closes, on a thread of its own: what the session's end
-    /// of an app's connection does.
-    fn serve(&self, stream: std::os::unix::net::UnixStream) {
-        let asked = std::sync::Arc::clone(&self.asked);
-        let answers = std::sync::Arc::clone(&self.answers);
-        std::thread::spawn(move || {
-            use std::io::{BufRead as _, BufReader, Write as _};
-            let Ok(mut writing) = stream.try_clone() else {
-                return;
-            };
-            for line in BufReader::new(stream).lines() {
-                let Ok(line) = line else { return };
-                let Ok(request) =
-                    serde_json::from_str::<runtime_interface::tools::ToolRequest>(&line)
-                else {
-                    return;
-                };
-                asked
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(request.intent);
-                let reply = answers
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .pop()
-                    .unwrap_or_else(|| runtime_interface::tools::ToolReply {
-                        accepted: false,
-                        message: "the test service has no more answers".to_owned(),
-                        ..runtime_interface::tools::ToolReply::default()
-                    });
-                let Ok(mut encoded) = serde_json::to_vec(&reply) else {
-                    return;
-                };
-                encoded.push(b'\n');
-                if writing.write_all(&encoded).is_err() {
-                    return;
-                }
-            }
-        });
-    }
-
-    /// What it was asked, oldest first.
-    fn asked(&self) -> Vec<runtime_interface::tools::ToolIntent> {
-        self.asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-}
-
 /// A listing that offers the app `app` for a file of the kind asked.
 fn listing(app: &str) -> runtime_interface::tools::ToolReply {
     runtime_interface::tools::ToolReply {
@@ -1295,7 +1220,8 @@ fn a_person_adds_two_files_to_a_message_and_opens_one() {
     ]);
     let chooser: std::sync::Arc<dyn tilo_dialogs::FilePicker> = picks.clone();
     Session::choosing_files_with(&chooser);
-    let (tools, served) = Tools::serving(vec![listing("so.tilo.notes"), opened()]);
+    let (tools, served) =
+        super::ToolsStub::serving_answers(vec![listing("so.tilo.notes"), opened()]);
     Session::opening_files_through(&tools);
     let (mut session, _workspace) = chat_with_an_agent();
     open_the_agents_conversation(&mut session);

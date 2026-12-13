@@ -117,13 +117,7 @@ tilo_test_env::scenario! {
             ours,
         );
         let mut second = Window::over(ChannelTransport::new(theirs).unwrap());
-        second.send(&[ToApp::Fire {
-            level: Level::Root,
-            key: "early".to_owned(),
-            event: "pressed before it opened".to_owned(),
-            value: None,
-            gesture: None,
-        }]);
+        second.fire("early".to_owned(), "pressed before it opened".to_owned());
         host.turn();
         assert_eq!(host.opening(), 1);
         assert_eq!(
@@ -134,13 +128,7 @@ tilo_test_env::scenario! {
 
         // What a running window sends wakes the loop, and its frame takes it.
         let (key, event) = window.increment();
-        window.send(&[ToApp::Fire {
-            level: Level::Root,
-            key,
-            event,
-            value: None,
-            gesture: None,
-        }]);
+        window.fire(key, event);
         assert_eq!(
             wakeups(&host, 1),
             1,

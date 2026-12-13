@@ -171,34 +171,7 @@ fn choose_theme(session: &mut Session, light: bool, theme: &str) {
     });
 }
 
-/// Place `resource` on the workspace in front, in a strip of its own: the place's id and the
-/// strip's.
-fn place(session: &mut Session, resource: &str) -> (u64, u64) {
-    let before: Vec<String> = crate::common::places(session)
-        .into_iter()
-        .map(|place| place.key)
-        .collect();
-    let arguments: Map<String, Value> = json!({
-        "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 480,
-        "height": 360,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    let made = crate::common::wait_for(session, "the place is in the record", |session| {
-        crate::common::places(session)
-            .into_iter()
-            .find(|place| !before.contains(&place.key))
-    });
-    let id = crate::common::number(&made.key);
-    (id, crate::common::number(&made.strip))
-}
+use crate::common::helpers::place_resource as place;
 
 /// The strip the place `place` stands in, by the record's ids.
 fn strip_of(session: &Session, place: u64) -> Option<u64> {
@@ -368,24 +341,7 @@ fn places_of(session: &Session, strip: u64) -> Vec<u64> {
         .collect()
 }
 
-/// What the tab of the place under `title` says on its pill: the place's own title, without the
-/// app's name joined after it.
-fn tab_of(session: &Session, title: &str) -> String {
-    crate::common::layout(session)
-        .places
-        .into_iter()
-        .find(|place| place.title == title)
-        .map_or_else(
-            || panic!("the shell holds a place for {title}"),
-            |place| {
-                if place.title.is_empty() {
-                    place.name
-                } else {
-                    place.title
-                }
-            },
-        )
-}
+use crate::common::helpers::tab_of_title as tab_of;
 
 /// Tab the place `place` into the strip `strip`, as letting its window's bar go over that
 /// window's bar does: the layout's published `move` with the strip it becomes a tab of.

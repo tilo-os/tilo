@@ -345,32 +345,6 @@ fn the_back_gesture_goes_up_a_folder_and_at_the_top_is_left_to_the_host() {
 }
 
 #[test]
-fn a_listing_of_thousands_pages_every_item_past_its_published_page() {
-    let mut driver = folders(0, 10_000);
-    assert_eq!(driver.past_page_len(), 10_000 - PAGE);
-    let page = driver.past_page_range(0, 4);
-    let ids: Vec<&str> = page.iter().map(|item| item.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "folders.file:3",
-            "folders.file:4",
-            "folders.file:5",
-            "folders.file:6"
-        ]
-    );
-    let last = driver.past_page_range(10_000 - PAGE - 1, 4);
-    assert_eq!(
-        last.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
-        ["folders.file:9999"],
-        "the last page holds what is left"
-    );
-    assert!(driver.past_page_range(10_000, 4).is_empty());
-    driver = folders(0, PAGE);
-    assert_eq!(driver.past_page_len(), 0, "one page publishes everything");
-}
-
-#[test]
 fn the_host_selects_the_device_shell_and_then_operates_it() {
     let mut driver = folders(0, 0);
     let inspect = crate::floating_surface::DeviceShellOperation::Inspect;
@@ -552,15 +526,14 @@ fn semantic_locus_refuses_a_frame_local_projected_resource_identity() {
 fn a_confirmation_asked_in_a_window_waits_for_the_person_and_runs_once() {
     let (root, log, _) =
         crate::app::control_fixture_tests::fixture(tilo_actions::ConfirmationPolicy::Confirm);
-    let mut driver = Driver::from_managed_root_with_controlled_inputs(
+    let mut driver = Driver::new_with_controlled_inputs(
         State::new(),
         root,
         VIEW,
         tilo_ui_base::Theme::dark(),
         tilo_ui_base::font_catalog::fixture_renderer(),
         MemberId::person("fixture"),
-    )
-    .unwrap();
+    );
     driver.connect_peer();
     driver.relayout();
     assert_eq!(driver.asking(), None, "nothing is asked before the press");

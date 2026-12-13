@@ -31,9 +31,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-// ---------------------------------------------------------------------------
 // Transport constants
-// ---------------------------------------------------------------------------
 
 /// TCP port Grayjay-Android listens on for direct P2P sync.
 ///
@@ -75,9 +73,7 @@ pub const MAXIMUM_PACKET_SIZE_ENCRYPTED: usize = MAXIMUM_PACKET_SIZE + 16;
 /// contentEncoding:u8`. Source: `SyncSocketSession.kt` — `HEADER_SIZE = 7`.
 pub const HEADER_SIZE: usize = 7;
 
-// ---------------------------------------------------------------------------
 // Opcodes — top-level frame opcode (first byte after the size field)
-// ---------------------------------------------------------------------------
 
 /// Top-level frame opcodes. Source: `sync/internal/Opcode.kt` `enum class Opcode`.
 pub mod opcode {
@@ -106,9 +102,7 @@ pub mod stream {
     pub const END: u8 = 2;
 }
 
-// ---------------------------------------------------------------------------
 // DATA sub-opcodes — the actual sync "channels"
-// ---------------------------------------------------------------------------
 
 /// DATA sub-opcodes, carried as the `subOpcode` byte of an [`opcode::DATA`]
 /// frame. Source: `sync/GJSyncOpcodes.kt` (all `UByte`).
@@ -139,9 +133,7 @@ pub mod content_encoding {
     pub const GZIP: u8 = 1;
 }
 
-// ---------------------------------------------------------------------------
 // Plaintext frame codec (the bytes that go *inside* the Noise cipher)
-// ---------------------------------------------------------------------------
 
 /// A decoded transport frame (post-decryption, pre-gzip-inflate).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,9 +210,7 @@ pub fn decode_frame(buf: &[u8]) -> Result<Frame, FrameError> {
     })
 }
 
-// ---------------------------------------------------------------------------
 // JSON package models (kotlinx.serialization property names preserved)
-// ---------------------------------------------------------------------------
 
 /// `SyncSessionData` — sent as the [`sync_opcode::SYNC_STATE_EXCHANGE`] payload
 /// to tell the peer how far our state is caught up, so it only sends deltas.

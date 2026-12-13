@@ -123,13 +123,7 @@ fn key_by_key_typing_around_an_edit_from_elsewhere(mut session: Session) {
         &replace,
         &serde_json::json!({ "at": 0, "count": 0, "text": "// shared\n" }),
     );
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the call wrote into the file: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the call wrote into the file");
     type_key_by_key(&mut session, "\n    let x = 1;\n}");
     session.settle();
     assert_eq!(

@@ -5,13 +5,6 @@
 //! person put it, and a second window keeps its own place.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::rc::Rc;
 
 use tilo_app_window::AppWindow;

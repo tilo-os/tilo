@@ -865,7 +865,7 @@ impl Live {
         out.into_iter().collect()
     }
 
-    // ----- invalidation ----------------------------------------------------------------------
+    // invalidation
 
     /// What a change reaches: the boundaries that read a field it changed, those that saw
     /// something of a collection it changed that is no longer so, and the steps the rows of
@@ -1285,7 +1285,7 @@ impl Live {
         !self.dirty.is_empty() || !self.pending.is_empty()
     }
 
-    // ----- rendering -------------------------------------------------------------------------
+    // rendering
 
     /// One more render counted, and one more of the root's own when `id` is the root.
     fn count_render(&mut self, id: BoundId) {
@@ -1599,7 +1599,7 @@ impl Live {
         self.release(core);
     }
 
-    // ----- the tree --------------------------------------------------------------------------
+    // the tree
 
     fn node_at(&self, path: &[usize]) -> Option<&UiNode> {
         path.iter()
@@ -1892,7 +1892,7 @@ impl Live {
         Ok(())
     }
 
-    // ----- rows that follow their collection ------------------------------------------------
+    // rows that follow their collection
 
     /// Apply the steps heard for the rows of loops: each row inserted or removed is a patch, and
     /// the boundary that holds the loop does not run. Rows whose steps do not fit what they
@@ -2186,7 +2186,7 @@ impl Live {
         Some(path)
     }
 
-    // ----- lists -----------------------------------------------------------------------------
+    // lists
 
     /// The node with `key`: searched within the boundary whose key prefixes it, so a press in
     /// one row of a long list does not walk the whole tree.

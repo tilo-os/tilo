@@ -15,20 +15,7 @@ const DIFFMERGE: &str = "so.tilo.diffmerge";
 /// presses the control a walk names: over the window's own host connection, never through its
 /// pointer.
 fn press_from_the_shell(session: &mut Session, name: &str, role: ui::accesskit::Role) {
-    let message = ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
-        name: name.to_owned(),
-        role: format!("{role:?}"),
-        identity: None,
-        action: ui::window_targets::TargetAction::Activate,
-        after_input: None,
-        // The serial the compositor issues the window for the person's press, as the session
-        // names it with every press it makes for them.
-        press: Some(1),
-    };
-    match &mut session.window {
-        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
-        Window::Live(app) => app.test_deliver_host_message(message),
-    }
+    session.press_from_the_shell_role(name, role);
 }
 
 /// The role the window lists the list row `name` under: the one the shell names a press with.
@@ -52,12 +39,7 @@ fn row_role(session: &mut Session, name: &str) -> ui::accesskit::Role {
 
 /// Every label the window's tree says to a reader.
 fn said(session: &mut Session) -> Vec<String> {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
-        .collect()
+    session.a11y_labels()
 }
 
 /// Whether the window shows a page of its own beside the library: the buffer it opened.

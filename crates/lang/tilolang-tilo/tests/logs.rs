@@ -45,9 +45,7 @@ const MISSING: &str = r#"{
   "pending": []
 }"#;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn reading() -> ResourceRef {
     ResourceRef::parse_id("journal", "so.tilo.device#Journal").expect("a resource id")
@@ -381,20 +379,7 @@ fn count(view: &ViewInstance, wanted: &str) -> usize {
         .count()
 }
 
-/// The nodes of `kind`, in order.
-fn of_kind<'a>(tree: &'a UiNode, kind: &str) -> Vec<&'a UiNode> {
-    fn walk<'a>(node: &'a UiNode, kind: &str, found: &mut Vec<&'a UiNode>) {
-        if node.kind == kind {
-            found.push(node);
-        }
-        for child in &node.children {
-            walk(child, kind, found);
-        }
-    }
-    let mut found = Vec::new();
-    walk(tree, kind, &mut found);
-    found
-}
+use crate::common::of_kind;
 
 /// The first button under `node` whose words satisfy `wanted`.
 fn button<'a>(node: &'a UiNode, wanted: &dyn Fn(&str) -> bool) -> Option<&'a UiNode> {

@@ -30,13 +30,7 @@ const LIVE: &str = "session:live";
 /// The lock screen's resource, whose transport its play button runs.
 const LOCK_SCREEN: &str = "lock";
 
-/// Whether the shell on `device` shows `words`, as assistive technology reads it.
-fn shows(device: &Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as shows;
 
 /// Tube's resources, as their kinds name them (`tl.so.tilo.tube.Video`), and the playback
 /// sessions it keeps in its record (`tl.so.tilo.playback.Playback`).

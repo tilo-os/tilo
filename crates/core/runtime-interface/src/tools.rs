@@ -276,13 +276,7 @@ impl ToolIntent {
                     return Err("this VPN route requires a profile name".into());
                 }
                 if let Some(name) = profile {
-                    let trimmed = name.trim();
-                    if trimmed.is_empty()
-                        || trimmed.len() > 255
-                        || trimmed.chars().any(char::is_control)
-                    {
-                        return Err("invalid VPN profile name".into());
-                    }
+                    validate_vpn_profile(name)?;
                 }
                 Ok(())
             }
@@ -290,73 +284,42 @@ impl ToolIntent {
                 directory: Some(directory),
             } => {
                 if !is_path(directory) {
-                    return Err("invalid Terminal directory".into());
+                    return Err(
+                        "Terminal directory must be a non-empty path without control characters"
+                            .into(),
+                    );
                 }
                 Ok(())
             }
-            Self::ContainerShell { container, .. } => {
-                if container.is_empty()
-                    || container.len() > MAX_CONTAINER_NAME_BYTES
-                    || container.starts_with('-')
-                    || !container
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-                {
-                    return Err("invalid container name".into());
-                }
-                Ok(())
-            }
-            Self::OpenDrive { drive } => {
-                if drive.is_empty()
-                    || drive.len() > MAX_DRIVE_ID_BYTES
-                    || !drive
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
-                {
-                    return Err("invalid drive".into());
-                }
-                Ok(())
-            }
-            Self::OpenApplication { app } | Self::UninstallApplication { app } => {
-                if !is_app(app) {
-                    return Err("invalid app".into());
-                }
-                Ok(())
-            }
+            Self::ContainerShell { container, .. } => validate_container_name(container),
+            Self::OpenDrive { drive } => validate_drive_id(drive),
+            Self::OpenApplication { app } | Self::UninstallApplication { app } => require_app(app),
             Self::OpenLink { url } => {
                 if !is_link(url) {
-                    return Err("invalid link".into());
+                    return Err("link must be a valid URL".into());
                 }
                 Ok(())
             }
             Self::DocumentApps { path } => {
                 // A path Files opens, or the kind name the one decision for every caller asks by
                 // (`file.md`): a name is no path, and no file is opened by it.
-                if !is_path(path) && !is_workspace_path(path) {
-                    return Err("invalid document path or kind".into());
-                }
-                Ok(())
+                require_document_path(path, "document target")
             }
             Self::OpenDocument { path, app } => {
-                if !is_path(path) && !is_workspace_path(path) {
-                    return Err("invalid document path".into());
-                }
-                if app.as_deref().is_some_and(|app| !is_app(app)) {
-                    return Err("invalid app".into());
+                require_document_path(path, "document path")?;
+                if let Some(app) = app.as_deref() {
+                    require_app(app)?;
                 }
                 Ok(())
             }
             Self::OpenContent { name, hash, app } => {
                 if !is_file_name(name) {
-                    return Err("invalid file name".into());
+                    return Err("file name must be a single path segment without separators or control characters".into());
                 }
                 if !is_reference(hash) {
-                    return Err("invalid content address".into());
+                    return Err("content address is not a valid content hash".into());
                 }
-                if !is_app(app) {
-                    return Err("invalid app".into());
-                }
-                Ok(())
+                require_app(app)
             }
             Self::Drives
             | Self::Applications
@@ -422,6 +385,59 @@ impl ToolIntent {
             | Self::OpenLink { .. } => None,
         }
     }
+}
+
+fn validate_vpn_profile(name: &str) -> Result<(), String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > 255 || trimmed.chars().any(char::is_control) {
+        return Err(
+            "VPN profile name must be 1..=255 characters without control characters".into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_container_name(container: &str) -> Result<(), String> {
+    if container.is_empty()
+        || container.len() > MAX_CONTAINER_NAME_BYTES
+        || container.starts_with('-')
+        || !container
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
+        return Err(format!(
+            "container name must be 1..={MAX_CONTAINER_NAME_BYTES} ASCII alphanumeric, '_', '.' or '-' characters and not start with '-'"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_drive_id(drive: &str) -> Result<(), String> {
+    if drive.is_empty()
+        || drive.len() > MAX_DRIVE_ID_BYTES
+        || !drive
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+    {
+        return Err(format!(
+            "drive identifier must be 1..={MAX_DRIVE_ID_BYTES} ASCII alphanumeric, ':', '_' or '-' characters"
+        ));
+    }
+    Ok(())
+}
+
+fn require_app(app: &str) -> Result<(), String> {
+    if !is_app(app) {
+        return Err("application identifier is not a valid app id".into());
+    }
+    Ok(())
+}
+
+fn require_document_path(path: &str, label: &str) -> Result<(), String> {
+    if !is_path(path) && !is_workspace_path(path) {
+        return Err(format!("{label} must be a valid local or workspace path"));
+    }
+    Ok(())
 }
 
 fn is_app(app: &str) -> bool {

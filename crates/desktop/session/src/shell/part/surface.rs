@@ -15,7 +15,7 @@ impl ShellSurface for ShellPart {
         if self.hidden() {
             return Vec::new();
         }
-        self.widgets.layers()
+        self.host.widgets.layers()
     }
 
     /// The whole screen lies under the windows, which stand in its wells; the bar rides over
@@ -24,7 +24,7 @@ impl ShellSurface for ShellPart {
     /// the pictures it names are drawn above every window, as what it shows is the person's
     /// to look at rather than a backdrop behind their windows.
     fn below_windows(&self) -> bool {
-        self.widgets.below_windows() && !self.cover.over()
+        self.host.widgets.below_windows() && !self.cover.over()
     }
 
     /// The live pictures the part's views name: each window's own pixels, where the view would
@@ -97,12 +97,12 @@ impl ShellSurface for ShellPart {
             let (x, y) = (x - f64::from(ox), y - f64::from(oy));
             return x >= 0.0 && y >= 0.0 && x < f64::from(width) && y < f64::from(height);
         }
-        self.widgets.accepts_pointer(x, y)
+        self.host.widgets.accepts_pointer(x, y)
     }
 
     fn pointer_motion(&mut self, x: f64, y: f64) {
         self.pointer = (x, y);
-        self.widgets.pointer_motion(x, y);
+        self.host.widgets.pointer_motion(x, y);
         self.follow_lifted_float();
         if self.owes() {
             self.input = true;
@@ -110,7 +110,7 @@ impl ShellSurface for ShellPart {
     }
 
     fn pointer_leave(&mut self) {
-        self.widgets.pointer_leave();
+        self.host.widgets.pointer_leave();
         if self.owes() {
             self.input = true;
         }
@@ -123,7 +123,7 @@ impl ShellSurface for ShellPart {
             self.pressed_at = self.pointer;
             tilo_startup_metrics::pressed(std::time::Instant::now());
         }
-        self.widgets.pointer_button(button, pressed);
+        self.host.widgets.pointer_button(button, pressed);
     }
 
     /// The floating windows' cards, bar and body, which the part draws over the windows beneath
@@ -143,7 +143,7 @@ impl ShellSurface for ShellPart {
             f64::from(*ox) + f64::from(*width),
             f64::from(*oy) + f64::from(*height),
         );
-        let theme = self.widgets.theme();
+        let theme = self.host.widgets.theme();
         desktop
             .float_covers()
             .into_iter()
@@ -175,16 +175,16 @@ impl ShellSurface for ShellPart {
     /// only the caret goes.
     fn pressed_elsewhere(&mut self, _x: f64, _y: f64) {
         self.input = true;
-        self.widgets.clear_focus();
+        self.host.widgets.clear_focus();
     }
 
     fn pointer_axis(&mut self, scroll: Scroll) {
         self.input = true;
-        self.widgets.pointer_axis(scroll);
+        self.host.widgets.pointer_axis(scroll);
     }
 
     fn pointer_modifiers(&mut self, held: tilo_session_core::surface::KeyModifiers) {
-        self.widgets.pointer_modifiers(held);
+        self.host.widgets.pointer_modifiers(held);
     }
 
     fn outputs_changed(&mut self, outputs: &[tilo_session_core::surface::SurfaceOutput]) {
@@ -193,30 +193,11 @@ impl ShellSurface for ShellPart {
         if self.output.is_some() || self.retired() {
             return;
         }
-        let Some((x0, y0, x1, y1)) = outputs
-            .iter()
-            .map(|output| {
-                let (x, y, w, h) = output.rect;
-                (x, y, x.saturating_add(w), y.saturating_add(h))
-            })
-            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
-        else {
+        let Some((rect, scale)) = super::outputs_bounds(outputs) else {
             return;
         };
-        let (Ok(width), Ok(height)) = (
-            u32::try_from(x1.saturating_sub(x0)),
-            u32::try_from(y1.saturating_sub(y0)),
-        ) else {
-            return;
-        };
-        self.output_scale = tilo_session_core::surface::SurfaceOutput::scale_at(
-            outputs,
-            (
-                f64::from(x0) + f64::from(width) / 2.0,
-                f64::from(y0) + f64::from(height) / 2.0,
-            ),
-        );
-        self.output = Some((String::new(), (x0, y0, width, height)));
+        self.output_scale = scale;
+        self.output = Some((String::new(), rect));
         self.place();
     }
 
@@ -256,7 +237,7 @@ impl ShellSurface for ShellPart {
         // direction they leave over hands the focus to a window.
         self.cover.over()
             || self.text_input().is_some()
-            || self.widgets.takes_keys()
+            || self.host.widgets.takes_keys()
             || (!self.hidden() && self.origin.borrow().link.on_seat())
     }
 
@@ -264,31 +245,31 @@ impl ShellSurface for ShellPart {
     /// never reaches a screenshot, a recording or a share: every copy draws the part as the
     /// placeholder while it stands, and the person's own display keeps showing it.
     fn withholds_captures(&self) -> bool {
-        ShellSurface::withholds_captures(&self.widgets)
+        ShellSurface::withholds_captures(&self.host.widgets)
     }
 
     /// The regions the shell's translucent material records: the compositor blurs what lies
     /// below the part there and hands it back ([`Self::set_backdrops`]), so a glass bar shows
     /// the wallpaper it stands on rather than its own ground.
     fn backdrops(&self) -> Vec<tilo_session_core::surface::BackdropRequest> {
-        ShellSurface::backdrops(&self.widgets)
+        ShellSurface::backdrops(&self.host.widgets)
     }
 
     fn set_backdrops(&mut self, images: Vec<Option<tilo_session_core::surface::BackdropImage>>) {
-        ShellSurface::set_backdrops(&mut self.widgets, images);
+        ShellSurface::set_backdrops(&mut self.host.widgets, images);
     }
 
     /// A field of the shell has the focus (the bar's search, a settings
     /// field): the input method composes into it.
     fn text_input(&self) -> Option<SurfaceTextInput> {
         (!self.hidden())
-            .then(|| self.widgets.text_input())
+            .then(|| self.host.widgets.text_input())
             .flatten()
     }
 
     fn ime(&mut self, event: SurfaceIme) {
         self.input = true;
-        self.widgets.ime(event);
+        self.host.widgets.ime(event);
     }
 
     fn key(&mut self, key: &SurfaceKey) {
@@ -299,14 +280,14 @@ impl ShellSurface for ShellPart {
         }
         // Enter and Escape on a surface that keeps typing are its view's to answer.
         if self.answers_typing(key) {
-            self.widgets.key(key);
+            self.host.widgets.key(key);
             return;
         }
         let Some(action) = self.switcher_key(key) else {
             // A direction its views have no control left for is the desktop's: the focus leaves
             // the bar or dock for the window it points at. The desktop takes the ring away when
             // a window takes the focus; with none there, the shell keeps it.
-            let handled = self.widgets.key_input(key);
+            let handled = self.host.widgets.key_input(key);
             if !handled
                 && let Some(step) = step_of(key)
                 && let Some(leave) = &self.leave
@@ -334,7 +315,7 @@ impl ShellSurface for ShellPart {
     }
 
     fn cursor(&self) -> CursorIcon {
-        self.widgets.cursor()
+        self.host.widgets.cursor()
     }
 
     fn next_deadline(&self) -> Option<std::time::Instant> {
@@ -353,7 +334,8 @@ impl ShellSurface for ShellPart {
             return Some(std::time::Instant::now());
         }
         // The session's own deadline (the switcher's panel coming up) is due as soon as it is.
-        self.widgets
+        self.host
+            .widgets
             .next_deadline()
             .into_iter()
             .chain(self.deadline)
@@ -362,7 +344,7 @@ impl ShellSurface for ShellPart {
     }
 
     fn set_frame_interval(&mut self, interval: std::time::Duration) {
-        self.widgets.set_frame_interval(interval);
+        self.host.widgets.set_frame_interval(interval);
     }
 
     fn phase(&self) -> &'static str {
@@ -405,7 +387,7 @@ impl ShellSurface for ShellPart {
             // The toolkit took the input in: a menu the part opened, or a surface of the
             // shell's, may have opened or closed with it.
             self.follow_cover();
-            if self.widgets.wants_frame() && self.draw() {
+            if self.host.widgets.wants_frame() && self.draw() {
                 drew = true;
             }
         }
@@ -445,7 +427,8 @@ pub(super) struct Posed {
 impl super::ShellPart {
     /// Whether a menu the part's own view shows is open over the windows.
     fn menu_up(&mut self) -> bool {
-        self.widgets
+        self.host
+            .widgets
             .host_mut()
             .root_widget()
             .modal_capture()
@@ -486,7 +469,7 @@ impl super::ShellPart {
             }
             return Vec::new();
         }
-        let placement = self.widgets.placement();
+        let placement = self.host.widgets.placement();
         let (ox, oy) = placement.origin;
         let display = (
             f64::from(ox),
@@ -494,7 +477,7 @@ impl super::ShellPart {
             f64::from(placement.size.0),
             f64::from(placement.size.1),
         );
-        let motion = self.widgets.theme().motion();
+        let motion = self.host.widgets.theme().motion();
         let now = tilo_ui_base::motion::frame_now();
         let input = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
         let named = previews.pictures();
@@ -672,7 +655,7 @@ impl super::ShellPart {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 vello::kurbo::Affine::IDENTITY,
-                ui::widget::SurfaceLevel::Window.color(self.widgets.theme()),
+                ui::widget::SurfaceLevel::Window.color(self.host.widgets.theme()),
                 None,
                 &vello::kurbo::Rect::new(0.0, 0.0, f64::from(pixels.0), f64::from(pixels.1)),
             );
@@ -708,8 +691,8 @@ impl super::ShellPart {
         };
         // The row's own pixels: the pan beside the tree measures each window of the row at least
         // `44rem` and the gap between two at `1.5rem`, and a rem is what the shell draws text at.
-        desktop.set_pan_rem(ui::widget::arrange::rem_of(self.widgets.theme()));
-        let asked = self.widgets.take_pan_asks();
+        desktop.set_pan_rem(ui::widget::arrange::rem_of(self.host.widgets.theme()));
+        let asked = self.host.widgets.take_pan_asks();
         if asked.is_empty() {
             return;
         }

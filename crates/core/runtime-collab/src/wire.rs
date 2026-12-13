@@ -121,10 +121,7 @@ pub enum Operation {
         record: Record,
         call: LiveActivityCall,
     },
-    /// Admit a local document action the app already performed, as an
-    /// encoded `LocalDocumentActionReport`, answered as [`Reply::Admitted`].
-    /// A refusal starting with `LOCAL_DOCUMENT_REJECTED` proves it was not
-    /// admitted; any other failure leaves it uncertain.
+    /// Retired wire slot for local document action admission (answered as [`Reply::Admitted`]).
     Admit { record: Record, report: Vec<u8> },
     /// The endpoint's answer to the host's [`HostFrame::Ask`] `ask`.
     Answer {

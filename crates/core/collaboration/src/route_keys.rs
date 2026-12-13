@@ -22,10 +22,7 @@ pub(super) enum Keys {
     /// Channel keys requested and not held.
     Pending(KeyAccessState),
     /// Content keys from the identity service, at a service generation.
-    Content {
-        keys: collab_types::ContentKeys,
-        generation: u64,
-    },
+    Content { generation: u64 },
 }
 
 /// A route's keys, and what the app was last told of them.
@@ -102,24 +99,6 @@ impl RouteKeys {
         }
     }
 
-    /// The content secret of the members these keys belong to
-    /// ([`collab_types::ContentKeys::document_content_secret`]), while
-    /// the current epoch's key is held.
-    pub(super) fn content_secret(&self) -> Option<tilo_seal::SymmetricKey> {
-        match &self.keys {
-            Keys::Content { keys, .. } => keys.document_content_secret().ok(),
-            Keys::Plain | Keys::Pending(_) => None,
-        }
-    }
-
-    /// Keys retained for fields whose plaintext must stay out of the local document store.
-    pub(super) fn document_keys(&self) -> Option<collab_types::ContentKeys> {
-        match &self.keys {
-            Keys::Content { keys, .. } => Some(keys.clone()),
-            Keys::Plain | Keys::Pending(_) => None,
-        }
-    }
-
     /// The state, once per change, for the app.
     pub(super) fn take_state_change(&mut self) -> Option<KeyAccessState> {
         let state = self.state();
@@ -141,7 +120,7 @@ impl RouteKeys {
             Wire::Ready => {
                 if let Some(encoded) = encoded {
                     match collab_types::ContentKeys::from_bytes(encoded) {
-                        Ok(keys) => self.keys = Keys::Content { keys, generation },
+                        Ok(_) => self.keys = Keys::Content { generation },
                         Err(error) => {
                             tracing::warn!(%error, "collab: identity service sent malformed channel keys");
                         }

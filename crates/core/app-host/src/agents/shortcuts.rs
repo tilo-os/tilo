@@ -147,8 +147,7 @@ fn should_trace_target(target: &RemoteActionTarget) -> bool {
     let action = target.address.action.as_str();
     !(target.provider == PROVIDER
         || target.provider == tilo_workspace_records::vault::PROVIDER
-        || (target.provider == tilo_actions::remote::mail::PROVIDER
-            && action == tilo_actions::remote::mail::SEND)
+        || (target.provider == tilo_app_id::apps::MAIL && action == "send")
         || (target.provider == CHAT
             && matches!(
                 action,
@@ -1331,7 +1330,7 @@ fn normalize_app_id(raw: &str) -> String {
         "chat" => CHAT.to_owned(),
         "shortcuts" => PROVIDER.to_owned(),
         "events" => tilo_actions::remote::person_events::PROVIDER.to_owned(),
-        "web" => tilo_actions::remote::web::PROVIDER.to_owned(),
+        "web" => "tilo.web".to_owned(),
         other => format!("so.tilo.{other}"),
     }
 }
@@ -1564,11 +1563,8 @@ mod tests {
         let trace = TurnTrace::default();
         let req = invocation_of(
             RemoteActionTarget {
-                provider: tilo_actions::remote::mail::PROVIDER.into(),
-                address: ActionAddress::new(
-                    tilo_actions::remote::mail::RESOURCE,
-                    tilo_actions::remote::mail::SEND,
-                ),
+                provider: tilo_app_id::apps::MAIL.into(),
+                address: ActionAddress::new("mail.accounts", "send"),
             },
             InvokeArgument::Json(json!({"send": "s1"}).as_object().unwrap().clone()),
         );

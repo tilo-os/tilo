@@ -4,14 +4,12 @@
 //! toolkit: an app host running tilolang apps as wasm instances, a browser
 //! worker, a host in thin mode. The toolkit builds on it and keeps its paths
 //! (`ui::collaboration`, `ui::resource`,
-//! `ui::local_identity`, `ui::local_document_action`), so native apps
+//! `ui::local_identity`), so native apps
 //! compile unchanged.
 //!
 //! - [`record`]: a record's document, as the record store keeps it.
 //! - [`local_identity`]: who sits at this device, the process's one identity
 //!   boundary.
-//! - [`local_document_action`]: a local action observation as it is
-//!   reported to the workspace.
 //! - The collaboration manager below: the broker client.
 //!
 //! Toolkit-side collab client: a synchronous, non-blocking `send` / `poll`
@@ -99,10 +97,7 @@
 
 pub mod action_directory;
 pub mod document;
-mod incoming;
-pub use incoming::Incoming;
 pub mod invocation_scope;
-pub mod local_document_action;
 pub mod local_identity;
 pub mod resource;
 pub mod state;
@@ -116,8 +111,6 @@ pub(crate) mod time {
 }
 pub(crate) use tilo_rt::wake;
 pub(crate) use wake::WakeHandle;
-#[cfg(test)]
-pub(crate) use wake::WakeScope;
 // The tests bound what the sender's storage allocates.
 
 pub(crate) mod process {
@@ -140,18 +133,9 @@ pub use transport::{
 /// why the app did not open.
 pub const ROUTE_JOIN_FAILED: &str = "joining collaboration route failed";
 
-/// Whether this host supports the local session runtime transport.
-/// This describes transport availability, not an inherited capability or permission.
-#[cfg(feature = "local-daemons")]
-pub const SESSION_RUNTIME_SUPPORTED: bool = runtime_portal::local_socket::SUPPORTED;
-/// No local session runtime transport was included in this host.
-#[cfg(not(feature = "local-daemons"))]
-pub const SESSION_RUNTIME_SUPPORTED: bool = false;
-
 #[cfg(feature = "broker-transport")]
 mod broker;
 pub mod browser_service_sessions;
-pub mod channel_live_activity;
 #[cfg(feature = "broker-transport")]
 pub mod channel_settings;
 #[cfg(feature = "broker-transport")]
@@ -161,7 +145,6 @@ pub mod handoff;
 mod route_endpoints;
 
 pub use runtime_collab::{SurfaceDelta, SurfacePublication, SurfaceTable};
-pub mod document_content;
 #[cfg(feature = "broker-transport")]
 mod route_keys;
 #[cfg(feature = "broker-transport")]
@@ -423,13 +406,6 @@ pub enum CollabRequest {
         id: u64,
         update: tilo_actions::InvocationUpdate,
     },
-    /// Private speculative document report on the existing authenticated route.
-    /// Capture must retain the revision of its actual published directory; this
-    /// request never resolves a newer revision or grants document authorization.
-    ReportLocalDocumentAction {
-        request_id: u64,
-        report: runtime_collab::LocalDocumentActionReport,
-    },
     /// Terminal receipt for an Effect initiated by this app's local UI.
     ResourceLocalEffect {
         address: tilo_actions::ActionAddress,
@@ -487,13 +463,6 @@ impl CollabRequest {
 /// threads as inert strings and budgets only; no widget reference or Cap'n
 /// Proto handle ever leaves the UI/collaboration boundary.
 pub enum ActionDirectoryRequest {
-    /// Only explains an already-applied local mutation; never used to execute.
-    ResolveLocalDocumentAction {
-        revision: String,
-        resource: String,
-        action: String,
-        reply: tokio::sync::oneshot::Sender<runtime_collab::ActionDirectoryResolution>,
-    },
     Query {
         query: runtime_collab::ActionDirectoryQuery,
         reply: tokio::sync::oneshot::Sender<runtime_collab::ActionDirectoryPage>,
@@ -658,9 +627,6 @@ pub struct CollaborationManager {
     /// background. The app it serves keeps working on its local replica and
     /// says so ([`Self::join_refusal`]).
     join_refusal: Option<String>,
-    /// Whether document publication had failed at the last
-    /// [`Self::take_document_publication_change`].
-    publication_failed: bool,
 }
 
 impl CollaborationManager {
@@ -697,7 +663,6 @@ impl CollaborationManager {
             action_directory: DirectoryOffer::Unoffered,
             sync_expected: true,
             join_refusal: None,
-            publication_failed: false,
         };
         manager.reported_state = Some(manager.state());
         manager
@@ -728,33 +693,6 @@ impl CollaborationManager {
             continuation_instance_env().map(|instance| format!("continuation:{instance}")),
             None,
         )
-    }
-
-    /// Without the broker transport there is no native document route to
-    /// switch; callers keep their current record.
-    #[cfg(not(feature = "broker-transport"))]
-    pub fn switch_native_resource(
-        &mut self,
-        _checkout: &collab_types::document::DocumentCheckout,
-    ) -> Result<(), String> {
-        Err("native document routes need the broker transport".into())
-    }
-
-    /// Without the broker transport a window's manager has no connection
-    /// of its own to keep: the one for `checkout`.
-    #[cfg(not(feature = "broker-transport"))]
-    #[must_use]
-    pub fn for_reopened(self, checkout: &collab_types::document::DocumentCheckout) -> Self {
-        Self::for_resource(checkout)
-    }
-
-    pub fn has_native_committed_primary(&self) -> bool {
-        match (&self.backend, &self.primary_route.accepted) {
-            (Backend::Transport(transport), Some(route)) => {
-                transport.committed_document_required(&route.route.channel_id())
-            }
-            _ => false,
-        }
     }
 }
 
@@ -807,7 +745,6 @@ impl CollaborationManager {
             action_directory: DirectoryOffer::Unoffered,
             sync_expected: false,
             join_refusal: None,
-            publication_failed: false,
         }
     }
 
@@ -906,34 +843,6 @@ impl CollaborationManager {
             Backend::Disabled(_) => None,
             Backend::Transport(_) => self.primary_route.requested.as_ref(),
         }
-    }
-
-    /// Join `checkout`'s route in place of the primary route this manager
-    /// is still joining, without waiting: the broker's answer to the new
-    /// route arrives as the last one would have ([`Self::poll`]).
-    pub fn retarget_join(
-        &mut self,
-        checkout: &collab_types::document::DocumentCheckout,
-    ) -> Result<(), String> {
-        let pending = self
-            .requested_primary_route()
-            .cloned()
-            .ok_or("native primary route unavailable")?;
-        let record = checkout.id.route_record();
-        if pending.document == record {
-            return Ok(());
-        }
-        if !self.send(CollabRequest::Hello {
-            app_id: pending.app_id,
-            cluster_id: pending.cluster_id,
-            record,
-            resource_type: Some(checkout.kind.as_str().to_owned()),
-            handle: crate::local_identity::own_name(),
-        }) {
-            return Err("native route queue unavailable".into());
-        }
-        self.confirm_primary_route_in_background();
-        Ok(())
     }
 
     /// Without a built-in transport there is nothing to discover.
@@ -1053,29 +962,6 @@ impl CollaborationManager {
         Ok(())
     }
 
-    /// Report a capture on an explicitly retained document route, without
-    /// querying or rebasing its directory revision. The route must own the
-    /// captured input and published directory revision.
-    /// Queueing and admission supply neither execution proof nor publication authority.
-    /// Replies arrive as [`CollabEvent::LocalDocumentActionReported`].
-    pub fn report_local_document_action_to_route(
-        &mut self,
-        route: RouteSpec,
-        request_id: u64,
-        capture: crate::local_document_action::CapturedAction,
-    ) -> Result<(), runtime_collab::LocalDocumentActionError> {
-        use runtime_collab::LocalDocumentActionError::{Rejected, Uncertain};
-        let report = capture.into_report().map_err(Rejected)?;
-        // Reads/no-ops retain their empty mutation sets. Never infer a published
-        // action from the encoded Rust action type, or rebase a captured revision.
-        report.encode().map_err(Rejected)?;
-        self.try_send_to_route(
-            route,
-            CollabRequest::ReportLocalDocumentAction { request_id, report },
-        )
-        .map_err(|error| Uncertain(error.to_string()))
-    }
-
     /// Take no more invocations: the broker hands over the ones it already
     /// addressed to this connection, then ends its streams, which
     /// [`Self::invocations_stopped`] reports once every one handed over was
@@ -1185,7 +1071,9 @@ impl CollaborationManager {
         route: RouteSpec,
         resource_type: collab_types::document::ResourceType,
     ) {
-        let _ = self.submit(TransportCommand::Join(route, resource_type));
+        if let Err(error) = self.submit(TransportCommand::Join(route, resource_type)) {
+            tracing::warn!(%error, "collab: join_route command was not accepted");
+        }
     }
 
     /// Publish on an explicitly named additional route. The route is joined
@@ -1195,7 +1083,9 @@ impl CollaborationManager {
     /// Like [`Self::send`], this sends nothing while the manager is still
     /// connecting.
     pub fn send_to_route(&mut self, route: RouteSpec, req: CollabRequest) {
-        let _ = self.try_send_to_route(route, req);
+        if let Err(error) = self.try_send_to_route(route, req) {
+            tracing::warn!(%error, "collab: send_to_route dropped request");
+        }
     }
 
     /// Whether the actual route's original document history has been applied.
@@ -1335,10 +1225,12 @@ impl CollaborationManager {
                 }
                 Backend::Disabled(_) => None,
             };
-            let _ = self.submit(TransportCommand::Join(
+            if let Err(error) = self.submit(TransportCommand::Join(
                 route,
                 resource_type.unwrap_or_else(|| collab_types::document::ResourceType::new("")),
-            ));
+            )) {
+                tracing::warn!(%error, "collab: fallback join on unpublishable route was not accepted");
+            }
             return Err(CollabSendError::Unavailable);
         }
         // A known committed route may be refreshing. Required original
@@ -1354,16 +1246,6 @@ impl CollaborationManager {
 
     pub fn document_publication_failed(&self) -> bool {
         matches!(&self.backend, Backend::Transport(transport) if transport.document_publication_failed())
-    }
-
-    /// Whether document publication failed, or recovered, since the last
-    /// ask: an owner sends its records whole again once on each change. A
-    /// refusal stands until a later change goes through, and the same
-    /// changes sent again are refused again, so sending them again on every
-    /// pass while it stands would only loop.
-    pub fn take_document_publication_change(&mut self) -> bool {
-        let failed = self.document_publication_failed();
-        std::mem::replace(&mut self.publication_failed, failed) != failed
     }
 
     /// The kind of record `route` was joined with, as the transport holds it.
@@ -1388,13 +1270,6 @@ impl CollaborationManager {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fail_publication_for_test(&self) {
-        if let Backend::Transport(transport) = &self.backend {
-            transport.fail_closed("test terminal publication invalidation");
-        }
-    }
-
     /// Whether the broker refused or failed an action-surface publication
     /// since the last call; the caller must republish its surface.
     pub fn take_action_surface_failed(&mut self) -> bool {
@@ -1402,18 +1277,6 @@ impl CollaborationManager {
             Backend::Transport(transport) => transport.take_action_surface_failed(),
             Backend::Disabled(_) => false,
         }
-    }
-
-    pub fn stop_after_publication_failure(&mut self) {
-        if let Backend::Transport(transport) = &self.backend {
-            transport.fail_closed("pre-terminal document publication; outcome unknown");
-        }
-        // Drop the sender as well as withdrawing health, so an idle shovel
-        // wakes and closes its capability instead of awaiting another command.
-        self.backend =
-            Backend::Disabled("pre-terminal document publication; outcome unknown".into());
-        self.awaiting_primary = false;
-        self.primary_route.accepted = None;
     }
 
     pub fn set_document_owner_routes(&mut self, routes: Vec<RouteSpec>, document_generation: u64) {
@@ -1683,150 +1546,6 @@ mod primary_route_state_tests {
 }
 
 #[cfg(test)]
-mod local_document_report_tests {
-    use super::*;
-    use crate::local_document_action::{CapturedAction, PublishedInvocation};
-    use std::sync::{Arc, Mutex};
-    use tilo_lock::MutexRecover as _;
-
-    type Reports = Arc<Mutex<Vec<(Option<RouteSpec>, u64, Vec<u8>)>>>;
-    struct CaptureTransport(Reports);
-    impl CollabTransport for CaptureTransport {
-        fn status(&self) -> TransportStatus {
-            TransportStatus::Ready
-        }
-        fn submit(&mut self, command: TransportCommand) -> Result<(), TransportError> {
-            let (route, request) = match command {
-                TransportCommand::Primary(request) => (None, request),
-                TransportCommand::ToRoute(route, request) => (Some(route), request),
-                _ => return Err(TransportError::Unsupported),
-            };
-            let CollabRequest::ReportLocalDocumentAction { request_id, report } = request else {
-                return Err(TransportError::Unsupported);
-            };
-            self.0
-                .lock()
-                .unwrap()
-                .push((route, request_id, report.encode().unwrap()));
-            Ok(())
-        }
-        fn drain(&mut self, _: &mut Vec<CollabEvent>) {}
-        fn take_primary_route_result(&mut self) -> Option<Result<RouteSpec, String>> {
-            None
-        }
-        fn take_action_directory_requests(&mut self, _: &mut Vec<ActionDirectoryRequest>) {}
-    }
-
-    fn capture() -> CapturedAction {
-        let mut capture = CapturedAction {
-            ownership: None,
-            invocation: uuid::Uuid::from_bytes([1; 16]),
-            capture_id: uuid::Uuid::from_bytes([5; 16]),
-            revision: "captured-not-current".into(),
-            published: Some(PublishedInvocation {
-                resource: "document/child".into(),
-                action: "read".into(),
-                arguments: serde_json::from_value(serde_json::json!({"text": "private argument"}))
-                    .unwrap(),
-            }),
-            encoded: tilo_actions::EncodedAction {
-                type_id: "private.typed-action".into(),
-                payload: br#"{"bytes":[0,255,17]}"#.to_vec(),
-            },
-            context: Some(tilo_actions::ActionContext {
-                purpose: Some("private context".into()),
-                group: Some(tilo_actions::WorkGroup {
-                    id: "private-group".into(),
-                    label: Some("Private work".into()),
-                    kind: "issue".into(),
-                    declared_id: None,
-                    session: None,
-                }),
-                source_invocation: Some(tilo_actions::InvocationId(uuid::Uuid::from_bytes(
-                    [2; 16],
-                ))),
-                ..Default::default()
-            }),
-            original_heads: vec![],
-            mutation_hashes: vec![],
-        };
-        capture.invocation = capture.bound_invocation().unwrap();
-        capture
-    }
-
-    tilo_test_env::scenario! {
-        /// Reporting a captured local document action, each case on a manager of its own.
-        fn a_local_document_action_is_reported_exactly_or_refused;
-
-        phase exact_capture_reports_on_shared_and_local_routes_without_mutations;
-        {
-            let reports = Reports::default();
-            let mut manager =
-                CollaborationManager::with_transport(Box::new(CaptureTransport(reports.clone())));
-            let captured = capture();
-            let shared = RouteSpec::document("app", uuid::Uuid::from_bytes([3; 16]), "shared");
-            let local = RouteSpec::document("app", uuid::Uuid::from_bytes([4; 16]), "local");
-            for (request_id, route) in [(11, shared.clone()), (12, local.clone())] {
-                manager
-                    .report_local_document_action_to_route(route, request_id, captured.clone())
-                    .unwrap();
-            }
-            let reports = reports.lock_recover();
-            assert_eq!(reports.len(), 2);
-            for ((route, request_id, bytes), (expected_route, expected_id)) in
-                reports.iter().zip([(Some(shared), 11), (Some(local), 12)])
-            {
-                assert_eq!(route, &expected_route);
-                assert_eq!(*request_id, expected_id);
-                assert_eq!(bytes, &reports[0].2);
-                let report: runtime_collab::LocalDocumentActionReport =
-                    serde_json::from_slice(bytes).unwrap();
-                assert_eq!(report.invocation, captured.invocation);
-                assert_eq!(report.capture_id, captured.capture_id);
-                assert_eq!(report.bound_invocation().unwrap(), captured.invocation);
-                assert_eq!(report.revision, captured.revision);
-                assert_eq!(report.encoded, captured.encoded);
-                assert_eq!(report.context, captured.context);
-                assert_eq!(report.group, captured.context.as_ref().unwrap().group);
-                assert_eq!(report.resource, "document/child");
-                assert!(report.original_heads.is_empty());
-                assert!(report.mutation_hashes.is_empty());
-                let expected_argument = format!(
-                    "{}{{\"text\":\"private argument\"}}",
-                    tilo_actions::ARGUMENTS_JSON_PREFIX
-                );
-                assert_eq!(report.argument.as_deref(), Some(expected_argument.as_str()));
-                let debug = format!("{report:?}");
-                for private in ["private", "encoded", "context", "argument"] {
-                    assert!(!debug.contains(private));
-                }
-            }
-        }
-
-        phase unavailable_transport_and_missing_published_invocation_refuse;
-        {
-            let route = RouteSpec::document("app", uuid::Uuid::from_bytes([3; 16]), "shared");
-            assert!(
-                CollaborationManager::disabled()
-                    .report_local_document_action_to_route(route.clone(), 1, capture())
-                    .is_err()
-            );
-            let mut missing = capture();
-            missing.published = None;
-            let reports = Reports::default();
-            let mut manager =
-                CollaborationManager::with_transport(Box::new(CaptureTransport(reports.clone())));
-            assert!(
-                manager
-                    .report_local_document_action_to_route(route, 2, missing)
-                    .is_err()
-            );
-            assert!(reports.lock_recover().is_empty());
-        }
-    }
-}
-
-#[cfg(test)]
 mod portable_transport_tests {
     use super::*;
     struct ClosedPeer;
@@ -1873,53 +1592,6 @@ mod portable_transport_tests {
 
 /// Original authority retained across display background work.
 pub use runtime_collab::DisplayOrigin;
-
-/// A refusal stands until a later change goes through: the owner sends its
-/// records whole again once when publication fails and once when it
-/// recovers, never on every pass in between.
-#[cfg(test)]
-mod publication_change_tests {
-    use super::*;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    struct Refusing(Arc<AtomicBool>);
-    impl CollabTransport for Refusing {
-        fn status(&self) -> TransportStatus {
-            TransportStatus::Ready
-        }
-        fn submit(&mut self, _: TransportCommand) -> Result<(), TransportError> {
-            Ok(())
-        }
-        fn drain(&mut self, _: &mut Vec<CollabEvent>) {}
-        fn take_primary_route_result(&mut self) -> Option<Result<RouteSpec, String>> {
-            None
-        }
-        fn take_action_directory_requests(&mut self, _: &mut Vec<ActionDirectoryRequest>) {}
-        fn document_publication_failed(&self) -> bool {
-            self.0.load(Ordering::Acquire)
-        }
-    }
-
-    #[test]
-    fn a_lasting_refusal_is_one_change_and_its_end_another() {
-        let failed = Arc::new(AtomicBool::new(false));
-        let mut manager =
-            CollaborationManager::with_transport(Box::new(Refusing(Arc::clone(&failed))));
-        assert!(!manager.take_document_publication_change());
-        failed.store(true, Ordering::Release);
-        assert!(manager.take_document_publication_change(), "it failed");
-        for _ in 0..3 {
-            assert!(
-                !manager.take_document_publication_change(),
-                "the same refusal is no new change"
-            );
-        }
-        failed.store(false, Ordering::Release);
-        assert!(manager.take_document_publication_change(), "it recovered");
-        assert!(!manager.take_document_publication_change());
-    }
-}
 
 /// A primary route whose broker answers late leaves the app up: the manager
 /// joins in the background and takes the answer, the broker's hold-ups and

@@ -9,10 +9,7 @@ use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, Value};
 
 use crate::fixtures::{Replica, Workspace, open_at, rich, target};
 
-const CHAT: (&str, &str) = (
-    include_str!("../../../../apps/tl/chat/app.tl"),
-    include_str!("../../../../apps/tl/chat/app.ids"),
-);
+use crate::common::CHAT_PKG as CHAT;
 
 const APP: &str = "so.tilo.chat";
 

@@ -15,6 +15,9 @@ use crate::connector::{AccountRef, CalendarKnown, Entry, Event, Request};
 /// text fits many times over.
 pub const MAX_FRAME: usize = 64 << 20;
 
+const FRAMING: tilolang_tilo::origin::Framing =
+    tilolang_tilo::origin::Framing::big_endian(MAX_FRAME);
+
 /// What the origin asks of the connector. Each request carries the id the origin knows it by;
 /// what the server answered names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,44 +82,16 @@ pub enum FromConnector {
 /// # Errors
 /// The socket's error, or a message that does not encode or is larger than [`MAX_FRAME`].
 pub fn write<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<()> {
-    let body = serde_json::to_vec(message).map_err(io::Error::other)?;
-    if body.len() > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "a calendar connector message larger than a frame",
-        ));
-    }
-    let length = u32::try_from(body.len()).map_err(io::Error::other)?;
-    let mut frame = Vec::with_capacity(body.len().saturating_add(4));
-    frame.extend_from_slice(&length.to_be_bytes());
-    frame.extend_from_slice(&body);
-    to.write_all(&frame)?;
-    to.flush()
+    tilolang_tilo::origin::write_json_frame(FRAMING, to, message)
 }
 
-/// The next frame, waiting for it; `None` at the end of the stream.
+/// The next frame, waiting for it; `None` at a clean end of the stream.
 ///
 /// # Errors
-/// The socket's error, a frame larger than [`MAX_FRAME`], or one that does not decode.
+/// The socket's error, a truncated or oversized frame (past [`MAX_FRAME`]), or one that does not
+/// decode.
 pub fn read<T: for<'de> Deserialize<'de>>(from: &mut impl Read) -> io::Result<Option<T>> {
-    let mut length = [0_u8; 4];
-    match from.read_exact(&mut length) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(error) => return Err(error),
-    }
-    let length = usize::try_from(u32::from_be_bytes(length)).map_err(io::Error::other)?;
-    if length > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a calendar connector frame larger than allowed",
-        ));
-    }
-    let mut body = vec![0_u8; length];
-    from.read_exact(&mut body)?;
-    serde_json::from_slice(&body)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    tilolang_tilo::origin::read_json_frame(FRAMING, from)
 }
 
 #[cfg(test)]

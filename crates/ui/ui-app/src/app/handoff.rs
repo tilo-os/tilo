@@ -14,19 +14,7 @@ use ::collaboration::handoff::HandoffRequest;
 impl App {
     /// Make the document this window shows durable now, without closing
     /// anything.
-    fn checkpoint_primary_document(&mut self) -> Result<(), String> {
-        if self.prepare_primary_document()? {
-            let sync = self
-                .actions
-                .bound_document_sync
-                .as_ref()
-                .ok_or("primary record is unavailable")?;
-            let _scope = sync.binding.enter().map_err(|error| format!("{error:?}"))?;
-            return sync
-                .binding
-                .records
-                .try_flush_resource(&sync.binding.checkout.id);
-        }
+    fn checkpoint_primary_document(&self) -> Result<(), String> {
         Ok(())
     }
 

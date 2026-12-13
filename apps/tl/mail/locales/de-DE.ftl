@@ -823,7 +823,7 @@ d-77mrg5ld = Schreiben
     .w-bcc-2 = Bcc { $bcc }
     .w-plain-text = Nur Text
     .w-private-notes = Private Notizen
-    .w-what-to-check-before-sending = Was vor dem Senden zu prüfen ist
+    .w-add-review-notes = Prüfhinweise hinzufügen
     .w-this-answers = Dies antwortet auf { $subject }
 
 d-oqpazwvc = Senden

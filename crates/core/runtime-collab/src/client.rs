@@ -937,48 +937,6 @@ impl RecordHandle {
             .await
     }
 
-    /// Launch an exact installed package through this authenticated channel,
-    /// returning its observed startup outcome.
-    /// Admit a local document action the app already performed.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::LocalDocumentActionError::Rejected`] when the host proves it
-    /// was not admitted; [`crate::LocalDocumentActionError::Uncertain`] for
-    /// any other failure, which proves nothing.
-    pub async fn admit_local_document_action(
-        &self,
-        report: &crate::LocalDocumentActionReport,
-    ) -> Result<crate::PublishedInvocationObservation, crate::LocalDocumentActionError> {
-        let bytes = report
-            .encode()
-            .map_err(crate::LocalDocumentActionError::Rejected)?;
-        let reply = self
-            .channel
-            .client
-            .call(Operation::Admit {
-                record: self.channel.record.clone(),
-                report: bytes,
-            })
-            .await
-            .map_err(|error| match error {
-                Failure::Refused(reason) => crate::local_document_rejection(&reason).map_or_else(
-                    || crate::LocalDocumentActionError::Uncertain(reason.clone()),
-                    |reason| crate::LocalDocumentActionError::Rejected(reason.to_owned()),
-                ),
-                Failure::Closed | Failure::Unreadable(_) => {
-                    crate::LocalDocumentActionError::Uncertain(error.to_string())
-                }
-            })?;
-        let Reply::Admitted(observation) = reply else {
-            return Err(crate::LocalDocumentActionError::Uncertain(format!(
-                "the collaboration host answered {reply:?}"
-            )));
-        };
-        crate::checked_observation(observation, report)
-            .map_err(crate::LocalDocumentActionError::Uncertain)
-    }
-
     /// Send a browser service-session command, the Browser's only.
     pub(crate) async fn browser_service_session(
         &self,
@@ -1258,11 +1216,13 @@ pub(crate) mod testing {
     use crate::wire::{Call, FRAMING, HostFrame};
 
     /// A client, and the host end of its connection.
+    #[allow(dead_code, reason = "shared test harness helper")]
     pub(crate) struct Host {
         pub(crate) reader: tokio::io::ReadHalf<tokio::io::DuplexStream>,
         pub(crate) writer: tokio::io::WriteHalf<tokio::io::DuplexStream>,
     }
 
+    #[allow(dead_code, reason = "shared test harness helper")]
     impl Host {
         pub(crate) async fn call(&mut self) -> Call {
             FRAMING
@@ -1282,6 +1242,7 @@ pub(crate) mod testing {
         }
     }
 
+    #[allow(dead_code, reason = "shared test harness helper")]
     pub(crate) fn connected() -> (CollabClient, Host) {
         let (near, far) = tokio::io::duplex(1 << 20);
         let (reader, writer) = tokio::io::split(near);

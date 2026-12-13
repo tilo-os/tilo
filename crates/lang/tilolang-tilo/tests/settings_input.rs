@@ -5,13 +5,6 @@
 //! Every step is the pane's own: a control it shows is found and pressed, and what it sends is
 //! read as the settings service would receive it.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use crate::fixtures::Sent;
 use crate::fixtures::invoker::Answered as _;
 use std::cell::RefCell;
@@ -26,10 +19,7 @@ use tilolang_tilo::runtime::{Actor, ResourceRef, Value, ViewInstance};
 
 const APP: &str = "so.tilo.settings";
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn settings() -> Host {
     crate::fixtures::settings_host().0

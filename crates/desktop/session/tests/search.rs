@@ -243,12 +243,7 @@ fn a_page_found_in_search_runs_that_pages_own_action() {
     );
 }
 
-/// Run frames until `done` holds.
-fn until(session: &mut Session, mut done: impl FnMut(&Session) -> bool) {
-    crate::common::wait_for(session, "what the test asked for", |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ref_ok as until;
 
 fn find(resources: &[ResourceSpec], id: &str) -> Option<ResourceSpec> {
     resources.iter().find_map(|resource| {
@@ -274,14 +269,7 @@ fn row(session: &Session, title: &str) -> Option<ResourceSpec> {
         .find(|row| row.kind == SEARCH_ROW_KIND && row.label.starts_with(title))
 }
 
-fn invoke(session: &mut Session, resource: &str, action: &str, arguments: serde_json::Value) {
-    let serde_json::Value::Object(arguments) = arguments else {
-        panic!("arguments are an object");
-    };
-    session
-        .invoke(resource, action, &arguments)
-        .unwrap_or_else(|error| panic!("{resource} {action}: {error:?}"));
-}
+use crate::common::helpers::invoke;
 
 /// Tap each key in turn, a frame apart, as a person's letters arrive.
 fn keys(session: &mut Session, keycodes: &[u32]) {

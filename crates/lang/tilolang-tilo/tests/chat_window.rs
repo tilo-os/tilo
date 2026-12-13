@@ -53,36 +53,6 @@ const SIZE: (u32, u32) = (1280, 800);
 /// as they are.
 const EXCHANGES: usize = 12;
 
-/// The Chat package beside the workspace's, whose record of its agents the Assistant section reads.
-struct Chat;
-
-impl Platform for Chat {
-    fn load(&self, host: &Host) -> u64 {
-        let workspace = tilolang_tilo::platform::platform_packages()
-            .expect("the platform reads")
-            .into_iter()
-            .find(|meta| meta.app == "tilo.workspace")
-            .expect("the workspace's package");
-        host.runtime()
-            .load_foreign(workspace)
-            .expect("the workspace's package loads");
-        host.load_builtin(SOURCE, IDS).expect("the Chat package");
-        0
-    }
-
-    fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-        id.to_owned()
-    }
-
-    fn now(&self) -> String {
-        "2026-11-28T09:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> Waker {
-        std::sync::Arc::new(|| {})
-    }
-}
-
 /// The workspace's record of its agents, where the session publishes it.
 fn roster() -> ResourceRef {
     ResourceRef::parse_id(
@@ -136,7 +106,21 @@ fn opened() -> (Instance, Driver) {
             sink: None,
             link_home: None,
         },
-        Rc::new(Chat),
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                let workspace = tilolang_tilo::platform::platform_packages()
+                    .expect("the platform reads")
+                    .into_iter()
+                    .find(|meta| meta.app == "tilo.workspace")
+                    .expect("the workspace's package");
+                host.runtime()
+                    .load_foreign(workspace)
+                    .expect("the workspace's package loads");
+                host.load_builtin(SOURCE, IDS).expect("the Chat package");
+                0
+            })
+            .with_now("2026-11-28T09:00:00Z"),
+        ),
         Rc::new(Installed),
         Box::new(app_end),
     );
@@ -163,27 +147,7 @@ fn opened() -> (Instance, Driver) {
 
 /// Let the window and its instance answer each other until neither has more to say.
 fn exchange(instance: &mut Instance, harness: &mut Driver) {
-    for _ in 0..EXCHANGES {
-        instance.settle_pending();
-        let (moved, received, owing) = {
-            let Some(window) = harness
-                .root_widget_mut()
-                .as_any_mut()
-                .and_then(|widget| widget.downcast_mut::<AppWindow>())
-            else {
-                break;
-            };
-            window.flush();
-            let received = window.receive();
-            let moved = instance.update();
-            (moved, received, window.owes() || instance.pending())
-        };
-        harness.relayout();
-        if !moved && !received && !owing {
-            break;
-        }
-    }
-    harness.relayout();
+    crate::common::exchange_driver(instance, harness, EXCHANGES);
 }
 
 /// Where the window draws what reads `name`, as assistive technology and the pointer find it.

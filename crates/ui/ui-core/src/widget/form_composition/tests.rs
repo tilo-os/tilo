@@ -40,28 +40,7 @@ fn a_one_question_forms_field_stands_without_a_label() {
     );
 }
 fn solve(widget: &mut dyn Widget, width: f32, theme: &Theme) {
-    let mut tree = TaffyTree::new();
-    let mut nodes = HashMap::new();
-    let node = widget.build_layout(&mut tree, theme, &mut nodes);
-    let mut bindings = tilo_ui_base::widget::bound_nodes::BoundNodeMap::new();
-    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-    // SAFETY: exact live, exclusively owned widget tree and matching maps.
-    unsafe {
-        bindings.rebuild(widget, &tree, node, &nodes);
-        tilo_ui_base::widget::compute_widget_layout(
-            &mut tree,
-            node,
-            Size {
-                width: AvailableSpace::Definite(width),
-                height: AvailableSpace::Definite(1000.0),
-            },
-            &nodes,
-            &bindings,
-            &mut text,
-        )
-        .unwrap();
-    }
-    widget.apply_layout(&tree, node, Point::ZERO);
+    crate::test_support::host_solve_with_theme(widget, width, 1000.0, theme);
 }
 #[test]
 fn form_overrides_apply_and_reset_independently() {

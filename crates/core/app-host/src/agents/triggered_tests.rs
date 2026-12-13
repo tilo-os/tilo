@@ -123,3 +123,79 @@ fn a_turns_read_is_decided_as_the_agents_delegation() {
         "the agent reads the message its certificate delegates"
     );
 }
+
+/// A cross-app write is still answered on the resource it changed. The calling
+/// app owns neither the task nor a thread's messages.
+#[test]
+fn assignments_and_questions_reach_their_own_resources() {
+    use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget};
+    use tilo_automation::dispatch::{Armed, Event, Firer, dispatch};
+    use tilo_workspace_service::agent_shortcuts::{self, TASK, TASKS};
+
+    let person = hex::encode([7u8; 32]);
+    let caller = Caller::local_person(person.clone()).in_workspace("ws-1");
+    let agent = tilo_member_types::MemberId::agent("scout", person.clone()).mark_value();
+    let shortcut = agent_shortcuts::triggers("scout", &person, "Scout");
+    let armed = [Armed {
+        firer: Firer {
+            shortcut: &shortcut.id,
+            saver: &person,
+        },
+        shortcut: &shortcut,
+    }];
+    for (kind, app, id, parent, fields) in [
+        (TASK, TASKS, "invoice", "tasks", json!({"assignee": agent})),
+        (TASK, TASKS, "launch", "tasks", json!({"assignee": agent})),
+        (
+            MESSAGE,
+            CHAT,
+            "question",
+            "thread",
+            json!({"$in":{"$in":{"people":[agent]}}}),
+        ),
+    ] {
+        let mut event = posted(Acting::person(person.clone()));
+        event.kind = kind.into();
+        event.item = Some(tilo_automation::dispatch::ItemRef {
+            kind: kind.into(),
+            id: id.into(),
+            label: String::new(),
+        });
+        event.record = id.into();
+        event.app = "so.tilo.assistant".into();
+        event.change = format!("change-{id}");
+        let mut after = fields;
+        after["$in"]["$id"] = json!(parent);
+        event.after = Some(after);
+        let fired = dispatch(&armed, Event::Record(&event));
+        let [firing] = fired.firings.as_slice() else {
+            panic!("expected one turn for {id}")
+        };
+        let request = InvokeRequest {
+            invocation: tilo_actions::InvocationId::new(),
+            target: RemoteActionTarget {
+                provider: agent_shortcuts::PROVIDER.into(),
+                address: agent_shortcuts::answer_address("scout"),
+            },
+            argument: InvokeArgument::json(json!({
+                "event": firing.inputs["event"],
+                "cause": {"app": event.app, "kind": kind, "resource": id, "in": parent, "change": event.change},
+            })),
+            asks: false,
+            on_behalf_of: None,
+            context: None,
+            confirmation: None,
+            revision: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        let answer = super::answer_of(&caller, &request).unwrap();
+        assert_eq!(answer.place.app, app);
+        assert_eq!(answer.place.item, id);
+        assert_eq!(answer.place.record, parent);
+        assert_eq!(super::answered(&request), Some((answer.place, event)));
+        let elsewhere = Caller::local_person(person.clone()).in_workspace("other");
+        assert!(super::answer_of(&elsewhere, &request).is_err());
+    }
+}

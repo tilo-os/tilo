@@ -7,31 +7,9 @@ use tilolang_tilo::host::Host;
 
 const SHELL: &str = "so.tilo.shell";
 
-/// The toolkit's own words, which a shared view (`std.action_effects`) says its line in, and a
-/// package's own for everything else.
-struct Toolkit;
+use crate::common::ToolkitWords as Toolkit;
 
-impl tilolang_runtime::Words for Toolkit {
-    fn add(&self, catalogues: &[(String, String)]) {
-        tilo_app_window::i18n::add_catalogues(catalogues);
-    }
-
-    fn add_used(&self, catalogues: &[(String, String)]) {
-        tilo_app_window::i18n::add_shared_catalogues(catalogues);
-    }
-
-    fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
-        tilo_app_window::i18n::word(key, args, source)
-    }
-
-    fn revision(&self) -> u64 {
-        tilo_app_window::i18n::revision()
-    }
-}
-
-fn ada() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// The shell's question card, staged: one waiting call that declares an effect, one that writes
 /// only its own record, and one that declares ten. They are the shell's shipped package with

@@ -35,14 +35,7 @@ fn session() -> Session {
     )
 }
 
-/// Step the session until `done` .
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
-    let at = std::panic::Location::caller();
-    crate::common::wait_for(session, format!("the condition at {at}"), |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ok as until;
 
 /// The person's sources as Settings keeps them: a layout, then Hangul. They are chosen on a
 /// device whose session is not running, as `tilo` chooses them there: kept for the session that

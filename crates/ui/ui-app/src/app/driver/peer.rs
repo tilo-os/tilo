@@ -561,21 +561,6 @@ impl Driver {
             .connect_workspace(::collaboration::CollaborationManager::with_peer_transport(
                 RecordingPeer(Rc::clone(&exchange)),
             ));
-        // A hosted component's window says which record it carries, as its connection to the
-        // workspace does when it opens, and the workspace admits it there: the calls of the
-        // component's own actions the workspace delivers are then the window's to run.
-        if let Some(route) = crate::bound_dispatch::callback_binding(&*self.app.root_widget)
-            .and_then(|binding| binding.broker_route())
-        {
-            let said = self.app.collaboration.manager.send(CollabRequest::Hello {
-                app_id: route.app_id,
-                cluster_id: route.cluster_id,
-                record: route.document,
-                resource_type: None,
-                handle: None,
-            });
-            assert!(said, "the driver's peer takes the window's Hello");
-        }
         self.peer = Some(Peer {
             serve: Self::serve_peer,
             exchange,
@@ -612,41 +597,11 @@ impl Driver {
         self.resolve_asked(approval)
     }
 
-    /// The resources the app's call of `address` acts on where its publication lists only what it
-    /// shows (an item its view builds when asked for): resolved in the tree, under the address
-    /// the component publishes it by, as the app hands the call under the alias its publication
-    /// binds. An effect of the app's names another of its own actions by the record's own id, not
-    /// the alias the transport binds it under: the record is admitted by that name too, as it is
-    /// delivered back by it.
     fn resources_on_demand(
         &self,
-        address: &tilo_actions::ActionAddress,
+        _address: &tilo_actions::ActionAddress,
     ) -> Vec<tilo_actions::ResourceSpec> {
-        let Ok(Some(target)) = self.app.actions.bound_publication.target(address) else {
-            return Vec::new();
-        };
-        let Some(resource) = crate::bound_dispatch::local_target::resolve_on_demand(
-            self.app.root_widget.as_ref(),
-            &self.app.state.doc,
-            &target.address.address,
-        ) else {
-            return Vec::new();
-        };
-        let mut found = Vec::new();
-        if !address
-            .resource
-            .starts_with(crate::bound_dispatch::PUBLICATION_PREFIX)
-        {
-            found.push(resource.clone());
-        }
-        found.extend(
-            self.app
-                .actions
-                .bound_publication
-                .project(&target.binding, resource)
-                .ok(),
-        );
-        found
+        Vec::new()
     }
 
     /// Allow `invocation` with `approval` when it is the call that waits for the person's yes: what
@@ -859,20 +814,12 @@ impl Driver {
         if let Some(workspace) = workspace {
             let cluster_id =
                 uuid::Uuid::parse_str(&workspace).expect("the workspace is a workspace id");
-            // A hosted component's window placed in the workspace its record lives in still says
-            // which record it carries: the calls of the component's own actions stay its to run.
-            let carried = crate::bound_dispatch::callback_binding(&*self.app.root_widget)
-                .and_then(|binding| binding.broker_route())
-                .filter(|route| route.cluster_id == cluster_id);
-            let (app_id, record) = carried.map_or_else(
-                || (::collaboration::local_app_id(), None),
-                |route| (route.app_id, route.document),
-            );
+            let app_id = ::collaboration::local_app_id();
             assert!(
                 self.app.collaboration.manager.send(CollabRequest::Hello {
                     app_id,
                     cluster_id,
-                    record,
+                    record: None,
                     resource_type: None,
                     handle: None,
                 }),

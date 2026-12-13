@@ -16,8 +16,8 @@ use winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
 use crate::floating_surface::{FloatingSurfaceClientMessage, FloatingSurfaceServiceClient};
 
 use super::App;
-use super::framework_history_tests::{app_with_root, layout};
 use super::surface::AppSurface;
+use super::testing::{app_with_root, layout};
 
 /// A window 900×650 whose root is `root`, on a shell-ui connection whose
 /// shell end the test holds.

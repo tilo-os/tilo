@@ -1,13 +1,6 @@
 //! Settings' People and access page: the workspace in front's people and their roles, the agents
 //! that work there, what it grants beyond those roles, and which app opens each kind of file.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::rc::Rc;
 
 use tilolang_runtime::{Actor, Value};
@@ -16,10 +9,7 @@ use crate::fixtures::invoker::{Answered as _, Sent};
 use crate::fixtures::texts;
 use crate::settings_panes::{invoke, open_window, settings};
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The workspace's access as the session publishes it: the workspace in front with its people,
 /// its roles and which app opens what, one grant beyond their roles, and one agent at work.
@@ -531,9 +521,7 @@ fn a_role_of_the_workspaces_own_is_created_given_and_removed() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("A name for a role of your own"))
-        })
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter role name")))
         .expect("the new role's name")
         .key
         .clone();
@@ -668,7 +656,7 @@ fn agents_are_added_managed_and_limited_from_the_page() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| node.props.get("placeholder") == Some(&Value::text("A name for a new agent")))
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter new agent name")))
         .expect("the new agent's name")
         .key
         .clone();
@@ -707,20 +695,20 @@ fn agents_are_added_managed_and_limited_from_the_page() {
 
     let agent = view
         .tree()
-        .of_kind("ui.Dropdown")
+        .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| node.props.get("caption") == Some(&Value::text("Agent")))
-        .expect("the spend-limit agent dropdown")
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter agent name")))
+        .expect("the agent field")
         .key
         .clone();
     view.edit(&agent, &Value::text("a1"))
-        .expect("the agent is chosen");
+        .expect("the agent is named");
     let dollars = view
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
         .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("Dollars a day; empty for none"))
+            node.props.get("placeholder") == Some(&Value::text("Daily limit in USD (optional)"))
         })
         .expect("the dollars field")
         .key
@@ -953,7 +941,9 @@ fn a_role_is_renamed_a_rule_may_be_no_access_and_an_agent_gets_its_model() {
         .tree()
         .of_kind("ui.TextInput")
         .into_iter()
-        .find(|node| node.props.get("placeholder") == Some(&Value::text("The model it plans with")))
+        .find(|node| {
+            node.props.get("placeholder") == Some(&Value::text("Planning model (optional)"))
+        })
         .expect("the model field")
         .key
         .clone();
@@ -961,15 +951,14 @@ fn a_role_is_renamed_a_rule_may_be_no_access_and_an_agent_gets_its_model() {
         .expect("the model is typed");
     let agent = view
         .tree()
-        .of_kind("ui.Dropdown")
+        .of_kind("ui.TextInput")
         .into_iter()
-        .filter(|node| node.props.get("caption") == Some(&Value::text("Agent")))
-        .nth(1)
-        .expect("the planning-model agent dropdown")
+        .find(|node| node.props.get("placeholder") == Some(&Value::text("Enter agent name")))
+        .expect("the agent field")
         .key
         .clone();
     view.edit(&agent, &Value::text("a1"))
-        .expect("the agent is chosen");
+        .expect("the agent is named");
     view.press_answering(
         &host,
         &me(),

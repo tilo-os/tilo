@@ -33,9 +33,7 @@ fn scale_about(origin: Point, scale: f64) -> Affine {
     Affine::scale_about(scale, origin)
 }
 
-// ---------------------------------------------------------------------------
 // 1. Appear / dismiss
-// ---------------------------------------------------------------------------
 
 /// A popover, menu, sheet or dialog coming from the control that summoned it and going back to it, both
 /// about the origin nearest that control; the constants below are its shares and reach.
@@ -191,9 +189,7 @@ impl Appear {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 2. Drill in / back
-// ---------------------------------------------------------------------------
 
 /// Moving deeper into a panel and back: Quick Settings submenus, push navigation, settings sub-pages.
 pub struct Drill;
@@ -333,9 +329,7 @@ fn level_f64(level: usize) -> f64 {
     f64::from(u32::try_from(level).unwrap_or(u32::MAX))
 }
 
-// ---------------------------------------------------------------------------
 // 3. Expand / collapse
-// ---------------------------------------------------------------------------
 
 /// A disclosure, an accordion, a panel whose height follows its content: the clip height moves over
 /// content laid out once at its full height and fades in over the second half; open at `base`, close at
@@ -449,9 +443,7 @@ impl Extent {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 4. Panel slide
-// ---------------------------------------------------------------------------
 
 /// A sidebar, drawer or inspector sliding in from its edge. Content beside a docked panel is laid out
 /// at the wider of its two widths and slides with it, so it reflows once, never per frame
@@ -497,9 +489,7 @@ impl PanelSlide {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 5. Cross-fade
-// ---------------------------------------------------------------------------
 
 /// Swapping one content for another in place (the bar's clock and a live activity, an image over its
 /// placeholder): the old fades out over the first 60 %, the new in over the whole `fast` spring,
@@ -640,9 +630,7 @@ impl<K: Clone + PartialEq> CrossFade<K> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 6. List insert / remove / reorder
-// ---------------------------------------------------------------------------
 
 /// Rows arriving, leaving and changing places: a survivor springs from its old place to its new one
 /// (`base`), arrivals and departures fade while their slots open and close (`fast`), driven by
@@ -671,9 +659,7 @@ pub fn held_by_aim(aim: &crate::widget::aim::Trajectory, rect: Rect, now: Instan
     aim.aims_at(rect, now)
 }
 
-// ---------------------------------------------------------------------------
 // 7. Scroll / carousel snap
-// ---------------------------------------------------------------------------
 
 /// A carousel or paged strip settling on a detent: the release projects the fling ([`Self::rest_for`]),
 /// picks the nearest detent and carries the release velocity into it (`base`, no bounce).
@@ -719,9 +705,7 @@ impl Snap {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 8. Shared element / zoom
-// ---------------------------------------------------------------------------
 
 /// One thing becoming another in place (a window and its overview card, a photo and its full view): one
 /// rect spring between the two (`slow` in, `base` out, longer across the screen) and the contents
@@ -812,9 +796,7 @@ impl Zoom {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 9. Windows on the strip
-// ---------------------------------------------------------------------------
 
 /// Windows opening, closing, moving and resizing on the strip: rects spring on `springs.heavy`
 /// (critically damped, mass you can feel), longer for a long move.
@@ -930,9 +912,7 @@ impl WindowMotion {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 9b. Ambient chrome
-// ---------------------------------------------------------------------------
 
 /// Chrome that comes back on its own and goes when it would be in the way: widgets, the Super
 /// surface's time card.
@@ -1207,9 +1187,7 @@ impl Sweep {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 10. Press and hover feedback
-// ---------------------------------------------------------------------------
 
 /// The pressed or hovered tint of a control: it comes at once (zero latency is the feedback) and goes
 /// over `fast`; list rows and menu items use the instant state, as hovering across a list is too
@@ -1289,9 +1267,7 @@ impl Speaking {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 11. Attention
-// ---------------------------------------------------------------------------
 
 /// Calling the person's eye: a refusal shakes (a wrong password), something that needs them pulses
 /// once; never loops.
@@ -1396,9 +1372,7 @@ impl Attention {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 12. Controls
-// ---------------------------------------------------------------------------
 
 /// A control showing its new value: a switch's knob and tint, a checkbox's fill and mark, a slider's
 /// thumb, a badge's count.

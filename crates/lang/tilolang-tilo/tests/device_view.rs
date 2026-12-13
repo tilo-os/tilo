@@ -3,13 +3,6 @@
 //! device is opened on its own. Both places show the facts the device's record decides, and the
 //! one control writes the record through its own action.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -23,9 +16,7 @@ use tilolang_tilo::platform;
 /// The desktop's other computer, by its key.
 const DESKTOP: &str = "0202020202020202020202020202020202020202020202020202020202020202";
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 fn devices() -> ResourceRef {
     ResourceRef::parse_id("session:devices", "so.tilo.device#Devices").expect("a resource id")

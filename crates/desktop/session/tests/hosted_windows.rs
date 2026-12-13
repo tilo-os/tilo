@@ -1353,15 +1353,7 @@ fn a_picture_of_another_apps_window_is_refused() {
     );
 }
 
-/// Run `action` of `resource` the session publishes, with `arguments`, as an agent or a view calls it.
-fn invoke(session: &mut Session, resource: &str, action: &str, arguments: serde_json::Value) {
-    let serde_json::Value::Object(arguments) = arguments else {
-        panic!("arguments are an object");
-    };
-    session
-        .invoke(resource, action, &arguments)
-        .unwrap_or_else(|error| panic!("{resource} {action}: {error:?}"));
-}
+use crate::common::helpers::invoke;
 
 /// An app whose process ends under its window leaves the card in its place, and the card's Reopen,
 /// `reopen-closed` naming that window, binds a new spare to the app for the tab it stood in: that

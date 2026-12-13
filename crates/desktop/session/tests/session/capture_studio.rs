@@ -736,11 +736,7 @@ fn key(session: &mut Session, keycode: u32, pressed: bool) {
     input(session, InputEvent::Key { keycode, pressed });
 }
 
-/// Press and release `keycode`, as the person does.
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 /// Frames to run past the chrome the shell shows on activity: its overlay scroll bars stay fully up
 /// for 0.9 s and fade over another 0.32 s, so the shell the bar is compared against is read past

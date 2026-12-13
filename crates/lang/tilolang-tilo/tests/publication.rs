@@ -391,13 +391,7 @@ impl Shelf {
     }
 }
 
-struct NoPlanner;
-
-impl Planner for NoPlanner {
-    fn plan(&self, _: &PlanRequest<'_>) -> Result<DynAction, String> {
-        Err("not planned here".to_owned())
-    }
-}
+use crate::common::NoPlanner;
 
 fn shapes() -> Meta {
     let (_, packages) = Replica::new("ada", Workspace::new(), &[(SHAPES, "")]);

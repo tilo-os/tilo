@@ -70,42 +70,6 @@ fn list_app() -> ListApp {
     }
 }
 
-fn list_factory(
-    mut context: crate::application::ProcessContext,
-    _: crate::application::LaunchTarget,
-    _: crate::application::RestoreInput,
-) -> Result<crate::application::AppComponent, crate::launch_error::LaunchError> {
-    context
-        .initialize_new_resource(|_| Ok(()))
-        .map_err(crate::launch_error::LaunchError::Record)?;
-    Ok(crate::application::AppComponent::new(
-        context,
-        Box::new(list_app()),
-        tilo_actions::ActionRegistry::new(),
-    ))
-}
-
-/// [`ListApp`] launched as an app is, under its own wake scope: the host that keeps its record, and
-/// the driver showing it.
-fn mounted_list() -> (crate::application_test_support::ProbeHarness, Driver) {
-    let host = crate::application_test_support::ProbeHarness::new();
-    let definition = crate::application_test_support::definition(list_factory);
-    let target = crate::application::LaunchTarget::New;
-    let context = host
-        .prepare_as(
-            &definition,
-            73,
-            &target,
-            tilo_ui_base::permissions::Role::Owner,
-        )
-        .unwrap();
-    let component = definition
-        .instantiate(context, target, crate::application::RestoreInput::None)
-        .unwrap();
-    let driver = Driver::mount(component).unwrap();
-    (host, driver)
-}
-
 #[test]
 fn scrolling_a_long_list_keeps_its_layout_tree_and_measures_no_text_again() {
     let mut driver = Driver::new(State::new(), long_list(200), VIEWPORT);
@@ -202,7 +166,7 @@ fn nodes_of(driver: &Driver) -> usize {
 
 #[test]
 fn a_window_at_rest_owes_no_frame_and_a_frame_run_anyway_syncs_nothing() {
-    let (_host, mut driver) = mounted_list();
+    let mut driver = Driver::new(State::new(), Box::new(list_app()), VIEWPORT);
     driver.idle();
     assert_eq!(
         driver.queued_work_sources(),

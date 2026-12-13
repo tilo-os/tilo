@@ -545,20 +545,6 @@ async fn the_admitted_workspace_widens_nothing_for_an_agent() {
 }
 
 /// This device as its certificate authority names it before anyone signs in: it acts under its
-/// own certificate.
-struct ThisDevice {
-    certificate: tilo_user_identity::DeviceCert,
-}
-
-impl crate::certificate_authority::CertificateAuthority for ThisDevice {
-    fn authorize(&self, _: uuid::Uuid, _: &tilo_user_identity::DeviceCert) -> Result<(), String> {
-        Ok(())
-    }
-    fn own_device(&self) -> Option<tilo_user_identity::DeviceCert> {
-        Some(self.certificate.clone())
-    }
-}
-
 /// The device's reader with nobody signed in on it: its person owns Kitchen, and in Garden is
 /// a member whom someone else made neither owner nor administrator.
 fn before_sign_in(
@@ -584,9 +570,9 @@ fn before_sign_in(
     tree.workspaces.extend([kitchen, garden]);
     let membership = tree.shared();
     let services = crate::services::ProcessServices {
-        native_certificates: Some(std::sync::Arc::new(ThisDevice {
-            certificate: h.cert.clone(),
-        })),
+        native_certificates: Some(std::sync::Arc::new(
+            crate::test_support::TestAuthority::accept_all().with_local_device(h.cert.clone()),
+        )),
         ..membership.services()
     };
     let broker = crate::collab_app_broker::AppBrokerState::test_broker_with_authority(

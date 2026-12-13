@@ -601,7 +601,6 @@ impl wire::DirectorySource for HeldDirectory {
     fn resolve(
         &self,
         _: (&str, &str, &str),
-        _local_document: bool,
         _max_bytes: u32,
     ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
         let block = self.block.get();

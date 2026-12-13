@@ -7,6 +7,37 @@ use tilo_ui_base::synthetic_input::cursor_moved;
 
 use tilo_ui_base::synthetic_input::mouse_press;
 
+fn lay_out_in_box(g: &mut ToggleGroup, width: f32, height: f32, theme: &Theme) {
+    let mut taffy = TaffyTree::<()>::new();
+    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
+    let node = g.build_layout(&mut taffy, theme, &mut node_map);
+    let root = taffy.parent_node(
+        Style {
+            size: Size::from_lengths(width, height),
+            ..Style::default()
+        },
+        &[node],
+    );
+    let mut tr = TextRenderer::new();
+    taffy
+        .compute_layout_with_measure(
+            root,
+            Size {
+                width: taffy::AvailableSpace::Definite(width),
+                height: taffy::AvailableSpace::Definite(height),
+            },
+            |known, available, id, _, _| {
+                node_map.get(&id).map_or(
+                    taffy::Size::ZERO,
+                    // SAFETY: the tree owns each widget once, and the map is alive for the pass.
+                    |ptr| unsafe { (**ptr).measure(known, available, &mut tr) },
+                )
+            },
+        )
+        .unwrap();
+    g.apply_layout(&taffy, node, Point::ZERO);
+}
+
 #[test]
 fn a_disabled_strip_takes_no_input() {
     let mut g = group_at(
@@ -37,29 +68,10 @@ fn the_thumb_slides_to_a_clicked_segment_and_lands_on_a_key() {
     // The strip fits its labels through `measure`, which a plain taffy
     // pass never calls: let it take the row's width instead.
     .fill();
-    let mut taffy = TaffyTree::<()>::new();
-    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-    let node = g.build_layout(&mut taffy, &theme, &mut node_map);
-    let root = taffy.parent_node(
-        Style {
-            size: Size::from_lengths(300.0, 40.0),
-            ..Style::default()
-        },
-        &[node],
-    );
-    tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None).unwrap();
-    g.apply_layout(&taffy, node, Point::ZERO);
+    let _ = crate::test_support::lay_out_in_column(&mut g, 300.0, 40.0, &theme);
     let mut tr = TextRenderer::new();
-    let presence = tilo_ui_base::presence::PresenceCtx::default();
     let mut paint = |g: &mut ToggleGroup| {
-        let mut scene = Scene::new();
-        g.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-            &mut scene,
-            Affine::IDENTITY,
-            &mut tr,
-            &theme,
-            presence.draw_env(),
-        ));
+        let _ = crate::test_support::draw_widget_with_text(g, &theme, &mut tr);
     };
     let t0 = tilo_process_services::time::now();
     let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
@@ -236,34 +248,7 @@ fn a_folding_strip_is_placed_at_its_picker_s_width() {
         ],
         0,
     );
-    let mut taffy = TaffyTree::<()>::new();
-    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-    let node = g.build_layout(&mut taffy, &theme, &mut node_map);
-    let root = taffy.parent_node(
-        Style {
-            size: Size::from_lengths(20.0, 48.0),
-            ..Style::default()
-        },
-        &[node],
-    );
-    let mut tr = TextRenderer::new();
-    taffy
-        .compute_layout_with_measure(
-            root,
-            Size {
-                width: taffy::AvailableSpace::Definite(20.0),
-                height: taffy::AvailableSpace::Definite(48.0),
-            },
-            |known, available, id, _, _| {
-                node_map.get(&id).map_or(
-                    taffy::Size::ZERO,
-                    // SAFETY: the tree owns each widget once, and the map is alive for the pass.
-                    |ptr| unsafe { (**ptr).measure(known, available, &mut tr) },
-                )
-            },
-        )
-        .unwrap();
-    g.apply_layout(&taffy, node, Point::ZERO);
+    lay_out_in_box(&mut g, 20.0, 48.0, &theme);
     assert!(g.is_folded(), "a strip of three words folds in a row of 20");
     let bounds = g
         .accessibility()
@@ -299,34 +284,7 @@ fn a_choice_waiting_in_the_strips_menu_carries_no_bounds() {
         0,
     )
     .with_style(SegmentedStyle::Tabs);
-    let mut taffy = TaffyTree::<()>::new();
-    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-    let node = g.build_layout(&mut taffy, &theme, &mut node_map);
-    let root = taffy.parent_node(
-        Style {
-            size: Size::from_lengths(200.0, 48.0),
-            ..Style::default()
-        },
-        &[node],
-    );
-    let mut tr = TextRenderer::new();
-    taffy
-        .compute_layout_with_measure(
-            root,
-            Size {
-                width: taffy::AvailableSpace::Definite(200.0),
-                height: taffy::AvailableSpace::Definite(48.0),
-            },
-            |known, available, id, _, _| {
-                node_map.get(&id).map_or(
-                    taffy::Size::ZERO,
-                    // SAFETY: the tree owns each widget once, and the map is alive for the pass.
-                    |ptr| unsafe { (**ptr).measure(known, available, &mut tr) },
-                )
-            },
-        )
-        .unwrap();
-    g.apply_layout(&taffy, node, Point::ZERO);
+    lay_out_in_box(&mut g, 200.0, 48.0, &theme);
     let shown = g.accessibility().expect("the strip is a control").children;
     assert!(
         shown.len() == g.segments.len(),

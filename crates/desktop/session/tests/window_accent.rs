@@ -64,21 +64,7 @@ fn open(session: &mut Session, app: &str) -> u64 {
     tab_of(session, app).expect("the app's window is on the desk")
 }
 
-/// The tab of `app`'s window, while the desk holds one.
-fn tab_of(session: &Session, app: &str) -> Option<u64> {
-    session.handle().read(|tree| {
-        tree.workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.strips)
-            .flat_map(|strip| &strip.window_groups)
-            .flat_map(|group| &group.tabs)
-            .find(|tab| {
-                tilo_desktop_model::apps::canonical_app_id(&tab.tile)
-                    .is_some_and(|shown| shown == app)
-            })
-            .map(|tab| tab.id)
-    })
-}
+use crate::common::helpers::tab_of_app as tab_of;
 
 /// Where the window `tab` is drawn on the display.
 fn rect(session: &Session, tab: u64) -> ui::kurbo::Rect {

@@ -10,19 +10,8 @@ const ASKING: &str = "so.tilo.lang.asking";
 const ANSWER: &str = "Answer this on a computer.";
 
 /// Whether the window says `text` anywhere.
-fn says(session: &mut Session, text: &str) -> bool {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .any(|(_, node)| node.label().is_some_and(|label| label.trim() == text))
-}
-
-/// Whether the window says where the question is answered: on its bar's notice, standing in the
-/// desktop's bar, or in the window itself.
 fn says_to_answer_elsewhere(session: &mut Session) -> bool {
-    ui::window_toolbar::notice().is_some_and(|notice| notice.text == ANSWER)
-        || says(session, ANSWER)
+    ui::window_toolbar::notice().is_some_and(|notice| notice.text == ANSWER) || session.says(ANSWER)
 }
 
 // USER REQUIREMENT: on a phone, a press of what confirms does not run there: the window says to
@@ -31,11 +20,11 @@ fn says_to_answer_elsewhere(session: &mut Session) -> bool {
 fn a_question_a_phone_cannot_ask_says_where_to_answer_it() {
     let mut session = Session::answering_elsewhere(ASKING, "ada");
     session.window.harness().present_in_window_bar();
-    assert!(says(&mut session, "Page"), "the desk is drawn");
+    assert!(session.says("Page"), "the desk is drawn");
     session.window.press_named("Shred");
     settle(&mut session);
     assert!(
-        !says(&mut session, "Page Shredded"),
+        !session.says("Page Shredded"),
         "nothing is shredded without the yes"
     );
     if !says_to_answer_elsewhere(&mut session) {
@@ -58,7 +47,7 @@ fn a_question_a_phone_cannot_ask_says_where_to_answer_it() {
     );
     settle(&mut session);
     assert!(
-        says(&mut session, "Page Shredded"),
+        session.says("Page Shredded"),
         "their answer, made elsewhere, ran the press"
     );
 }

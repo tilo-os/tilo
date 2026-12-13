@@ -14,10 +14,7 @@ use crate::fixtures::invoker::Answered as _;
 use crate::fixtures::{control_under, labelled, set_reading};
 use crate::settings_panes::{invoke, open_window, settings};
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// One app's own rules: the pane shows which kinds of notification it arrives as, and a press
 /// sets that one kind through the section's verb while the kinds it left unset stay unset.

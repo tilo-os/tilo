@@ -3,13 +3,6 @@
 //! of a record that is an item do — the collection a resource is in is found through the field
 //! that holds its holder, not only through a collection.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang_runtime::{ResourceRef, Value};
 
 use crate::fixtures::{Replica, Workspace, target};

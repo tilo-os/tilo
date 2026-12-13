@@ -127,26 +127,6 @@ fn request_bytes(request: &CollabRequest) -> Option<usize> {
             meter.bytes(message);
         }
         CollabRequest::UpdateInvocation { update, .. } => serialized_bytes(update, &mut meter),
-        CollabRequest::ReportLocalDocumentAction { report, .. } => {
-            meter.string_capacity(&report.revision);
-            meter.string_capacity(&report.resource);
-            meter.string_capacity(&report.action);
-            if let Some(argument) = &report.argument {
-                meter.string_capacity(argument);
-            }
-            meter.string_capacity(&report.encoded.type_id);
-            meter.bytes(&report.encoded.payload);
-            serialized_bytes(&report.context, &mut meter);
-            meter.add_product(report.original_heads.capacity(), 32);
-            meter.add_product(report.mutation_hashes.capacity(), 32);
-            if let Some(group) = &report.group {
-                meter.string_capacity(&group.id);
-                if let Some(label) = &group.label {
-                    meter.string_capacity(label);
-                }
-                meter.string_capacity(&group.kind);
-            }
-        }
         CollabRequest::ResourceLocalEffect { address, update } => {
             meter.string_capacity(&address.resource);
             meter.string_capacity(&address.action);
@@ -205,7 +185,6 @@ pub(super) fn command_bytes(command: &SdkCommand) -> Option<usize> {
         SdkCommand::PrimaryReady(_)
         | SdkCommand::PublicationBarrier(_)
         | SdkCommand::FlushSettings
-        | SdkCommand::FlushLiveActivity
         | SdkCommand::ResumeInvocations => Some(std::mem::size_of::<SdkCommand>()),
         #[cfg(test)]
         SdkCommand::KeyScheduleProbe(_) => Some(std::mem::size_of::<SdkCommand>()),
@@ -423,26 +402,6 @@ pub(super) fn event_diagnostics(event: &CollabEvent) -> (&'static str, Option<us
         CollabEvent::RemoteAction { message } => {
             serialized_bytes(message, &mut meter);
             "RemoteAction"
-        }
-        CollabEvent::LocalDocumentActionReported { result, .. } => {
-            match result {
-                Ok(observation) => {
-                    if let Some(result) = &observation.result {
-                        meter.string_capacity(&result.update_json);
-                        if let Some(json) = &result.admission_json {
-                            meter.string_capacity(json);
-                        }
-                        if let Some(json) = &result.terminal_json {
-                            meter.string_capacity(json);
-                        }
-                    }
-                }
-                Err(
-                    runtime_collab::LocalDocumentActionError::Rejected(error)
-                    | runtime_collab::LocalDocumentActionError::Uncertain(error),
-                ) => meter.string_capacity(error),
-            }
-            "LocalDocumentActionReported"
         }
         CollabEvent::DocumentContent { route, hash, bytes } => {
             meter.string_capacity(&route.app_id);

@@ -3,13 +3,6 @@
 //! either way. One list of commands in one place, as the shell's menus need.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilolang::IdsLock;
 use tilolang_runtime::{Actor, InvokeOutcome, UiNode, Value, ViewInstance};
 use tilolang_tilo::host::Host;
@@ -59,9 +52,7 @@ view note_view(n: Note) {
 }
 "#;
 
-fn ada() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada;
 
 /// The fixture's note, its page drawn and nothing opened: the tree the view built.
 fn opened() -> ViewInstance {

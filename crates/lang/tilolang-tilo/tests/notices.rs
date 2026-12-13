@@ -7,13 +7,6 @@
 //! call is recorded as the app's own actions, so a press is held to the verb it ran.
 
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use tilo_ui_base::Theme;
 use tilolang_runtime::UiNode;
 use tilolang_runtime::Value;

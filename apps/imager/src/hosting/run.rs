@@ -211,7 +211,6 @@ pub(crate) fn live(flow: Flow, opened: Opened<'_>) {
     #[cfg(not(unix))]
     drop(store);
     let app = ui::App::from_scoped_parts(wake_scope, ui::State::new(), root)
-        .without_native_document_chrome()
         .with_window_title(crate::resource::CATALOG.t("installer-app-title"))
         .with_window_app_id(crate::resource::APP_ID);
     app.run_with_setup(|_| {});

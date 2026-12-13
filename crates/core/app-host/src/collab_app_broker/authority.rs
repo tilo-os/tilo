@@ -13,10 +13,6 @@ pub(crate) struct VerifiedActionCaller {
     pub(super) presentation: Vec<u8>,
     pub(super) policy_time: Option<crate::policy_clock::PolicyTime>,
     pub(super) admitted: AdmittedJoinIdentity,
-    /// A keyless native projection verified against protected device identity.
-    /// Only `certified_native_action_provider` sets this; signed/network evidence
-    /// alone never establishes physical intent.
-    pub(super) native_projection_verified: bool,
 }
 
 impl VerifiedActionCaller {
@@ -140,7 +136,6 @@ impl AppBrokerState {
         Ok(VerifiedActionCaller {
             workspace: workspace.into(),
             presentation: presentation.into(),
-            native_projection_verified: false,
             policy_time: self.registered_policy_time()?,
             admitted,
         })

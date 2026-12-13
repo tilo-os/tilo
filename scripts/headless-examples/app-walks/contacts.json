@@ -119,12 +119,12 @@
             ]
           },
           {
-            "wait_for": "Where they work"
+            "wait_for": "Enter organization"
           },
           {
             "scroll": {
               "dy": -160,
-              "at": "Where they work",
+              "at": "Enter organization",
               "to": "Add email"
             }
           },
@@ -148,14 +148,14 @@
               "dy": 160,
               "at": "ada@example.org",
               "to": {
-                "prefix": "Where they work"
+                "prefix": "Enter organization"
               }
             }
           },
           {
             "click_any": [
               {
-                "prefix": "Where they work"
+                "prefix": "Enter organization"
               }
             ]
           },

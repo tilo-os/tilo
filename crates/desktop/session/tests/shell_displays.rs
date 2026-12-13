@@ -54,13 +54,7 @@ fn session(places: &[(i32, i32)]) -> Session {
     session
 }
 
-/// Run frames until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
-    crate::common::wait_for(session, "what the test asked of the session", |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ok as until;
 
 /// How many passes in a row the shell must run no view and draw no frame to be at rest.
 const REST: u32 = 10;
@@ -419,38 +413,7 @@ fn shell_on(places: &[(i32, i32)], services: Vec<Box<dyn Service>>) -> Session {
     session
 }
 
-/// Place `resource` as a window of its own in the workspace in front, through the layout's
-/// published `place`.
-fn place_note(session: &mut Session, resource: &str) -> u64 {
-    let id = session.handle().mint_id();
-    let (workspace, row, strip) = {
-        let tree = session.handle().read(Clone::clone);
-        let workspace = tree.active_workspace().expect("a workspace is in front");
-        (
-            workspace.id().to_string(),
-            workspace.strips.first().expect("a row").id.0,
-            session.handle().mint_id(),
-        )
-    };
-    let arguments: Map<String, Value> = json!({
-        "workspace": workspace,
-        "row": row,
-        "strip": strip,
-        "place": id,
-        "resource": resource,
-        "x": 80,
-        "y": 60,
-        "width": 480,
-        "height": 360,
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    session
-        .invoke("shell:layout", "place", &arguments)
-        .unwrap_or_else(|error| panic!("place {resource}: {error:?}"));
-    id
-}
+use crate::common::helpers::place_note;
 
 /// The windows every part of the shell exports, each with the display it stands on.
 fn windows(session: &Session) -> Vec<(usize, String, TreeUpdate)> {

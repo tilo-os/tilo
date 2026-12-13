@@ -937,28 +937,6 @@ mod calculator_history {
         /// taken as they are.
         const EXCHANGES: usize = 24;
 
-        struct Calculator;
-
-        impl Platform for Calculator {
-            fn load(&self, host: &Host) -> u64 {
-                host.load_builtin(SOURCE, IDS)
-                    .expect("the Calculator package");
-                0
-            }
-
-            fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
-                id.to_owned()
-            }
-
-            fn now(&self) -> String {
-                "2026-11-29T09:00:00Z".to_owned()
-            }
-
-            fn waker(&self) -> Waker {
-                std::sync::Arc::new(|| {})
-            }
-        }
-
         fn opened() -> (Instance, Driver) {
             let (app_end, window_end) = pair();
             let mut instance = Instance::new(
@@ -972,7 +950,14 @@ mod calculator_history {
                     sink: None,
                     link_home: None,
                 },
-                Rc::new(Calculator),
+                Rc::new(
+                    crate::common::StaticPlatform::with_loader(|host| {
+                        host.load_builtin(SOURCE, IDS)
+                            .expect("the Calculator package");
+                        0
+                    })
+                    .with_now("2026-11-29T09:00:00Z"),
+                ),
                 Rc::new(Installed),
                 Box::new(app_end),
             );
@@ -991,27 +976,7 @@ mod calculator_history {
         }
 
         fn exchange(instance: &mut Instance, harness: &mut Driver) {
-            for _ in 0..EXCHANGES {
-                instance.settle_pending();
-                let (moved, received, owing) = {
-                    let Some(window) = harness
-                        .root_widget_mut()
-                        .as_any_mut()
-                        .and_then(|widget| widget.downcast_mut::<AppWindow>())
-                    else {
-                        break;
-                    };
-                    window.flush();
-                    let received = window.receive();
-                    let moved = instance.update();
-                    (moved, received, window.owes() || instance.pending())
-                };
-                harness.relayout();
-                if !moved && !received && !owing {
-                    break;
-                }
-            }
-            harness.relayout();
+            crate::common::exchange_driver(instance, harness, EXCHANGES);
         }
 
         /// Whether the window draws `name` with room on the window: a control its tree names but

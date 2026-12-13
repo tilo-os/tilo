@@ -1575,7 +1575,7 @@ view search_row(d: Document, desk: Desk, query: State<Text>, with: State<Text>) 
         }
         if desk.panel == "replace" {
             row(gap: .related, align: .center) {
-                ui.TextInput(bind: with, placeholder: "What to put there", entry: true, fill) {
+                ui.TextInput(bind: with, placeholder: "Enter replacement", entry: true, fill) {
                     on submit(w): replace_all(d, w)
                 }
                 ui.Button("Replace", icon: .arrow_up_down) {

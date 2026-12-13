@@ -63,17 +63,7 @@ view thing(t: Thing) {
 
 fn ids() -> &'static str {
     static IDS: OnceLock<String> = OnceLock::new();
-    IDS.get_or_init(|| {
-        tilolang::compile_package_with(
-            SOURCE,
-            &tilolang::IdsLock::new(),
-            &[],
-            &mut tilolang::SeededEntropy(17),
-        )
-        .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
-        .ids
-        .to_text()
-    })
+    IDS.get_or_init(|| crate::common::compiled_ids(SOURCE, 17))
 }
 
 struct Shelf;
@@ -97,34 +87,11 @@ impl Platform for Shelf {
     }
 }
 
-struct Alone;
-
-impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> Option<String> {
-        Some(who.id().to_owned())
-    }
-}
+use crate::common::Alone;
 
 /// Ada's window of the shelf, and the window's end of what it sends.
 fn window() -> (Instance, End) {
-    let (app_end, window_end) = pair();
-    let mut instance = Instance::new(
-        Config {
-            app: APP.to_owned(),
-            me: "ada".into(),
-            mode: Mode::Live,
-            device: None,
-            store: tilolang_tilo::resources::ResourceStore::in_memory(),
-            root: RootView::default(),
-            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
-            link_home: None,
-        },
-        Rc::new(Shelf),
-        Rc::new(Alone),
-        Box::new(app_end),
-    );
-    instance.sync();
-    (instance, window_end)
+    crate::common::open_live_window(APP, Shelf)
 }
 
 /// What the shelf's action `action` answered, run by Ada.

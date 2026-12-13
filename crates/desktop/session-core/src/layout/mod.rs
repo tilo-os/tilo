@@ -1414,19 +1414,7 @@ impl Layout {
         self.queries.borrow().get(&place.to_string()).cloned()
     }
 
-    /// Note the resources of a query's kind its app held when the query went out (`held`, their
-    /// ids), so what the app holds of that kind afterwards that it did not hold before is what
-    /// the search found. Called for a place showing a query and no others, by the host, which
-    /// reads the app's records.
-    pub fn note_held(&self, place: u64, held: std::collections::BTreeSet<String>) {
-        self.query_held
-            .borrow_mut()
-            .entry(place.to_string())
-            .or_insert(held);
-    }
-
-    /// The resources of a query's kind its app held when the query went out, by place: what
-    /// [`Self::note_held`] kept.
+    /// The resources of a query's kind its app held when the query went out, by place.
     #[must_use]
     pub fn held_when_asked(&self, place: u64) -> Option<std::collections::BTreeSet<String>> {
         self.query_held.borrow().get(&place.to_string()).cloned()

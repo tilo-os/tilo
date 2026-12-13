@@ -52,15 +52,6 @@ impl Client {
         }
     }
 
-    /// The workspace the client's route is in: `None` for one a test answers.
-    fn workspace(&self) -> Option<String> {
-        match &self.to {
-            To::Session(bridge) => Some(bridge.workspace()),
-            #[cfg(feature = "test-support")]
-            To::Answering(_) => None,
-        }
-    }
-
     /// Capture this window's connection to the session while the native host
     /// constructs its component: `None` outside a session (a test, a
     /// `--data-dir` profile), which keeps its own stores.
@@ -76,42 +67,6 @@ impl Client {
         service_capture_bridge().map(|bridge| Self {
             to: To::Session(bridge),
             busy: Default::default(),
-        })
-    }
-    /// [`Self::capture`] while the window is built; after that, the client this thread captured
-    /// for a window in `workspace` then. A view the framework builds again later (when the
-    /// window moves to another record of its app, as Mail's does once the workspace's mailbox
-    /// arrives) is no longer being built, and still reaches the session on its own route.
-    pub fn capture_kept(workspace: Option<&str>) -> Option<Self> {
-        thread_local! {
-            static KEPT: std::cell::RefCell<Vec<Client>> = const { std::cell::RefCell::new(Vec::new()) };
-        }
-        KEPT.with(|kept| {
-            let mut kept = kept.borrow_mut();
-            let why = match Self::captured() {
-                Ok(captured) => {
-                    let workspace = captured.workspace();
-                    kept.retain(|client| client.workspace() != workspace);
-                    kept.push(captured.another());
-                    return Some(captured);
-                }
-                Err(why) => why,
-            };
-            let found = workspace.and_then(|workspace| {
-                kept.iter()
-                    .find(|client| client.workspace().as_deref() == Some(workspace))
-                    .map(Self::another)
-            });
-            // A window an app builds in a workspace runs in a session: one with no route to it
-            // cannot ask the session for anything, which its person sees as a failure later. The
-            // session's own windows (a thread that never built an app's window, or a connection
-            // that is no broker's) need no route.
-            let app_window = !crate::native_initial::session_own(why)
-                && (why != crate::native_initial::NOT_BUILDING || !kept.is_empty());
-            if found.is_none() && workspace.is_some() && app_window {
-                tracing::warn!(why, "this window has no route to the session's services");
-            }
-            found
         })
     }
     /// Another client on the same route, with its own request in flight: a clone shares the
@@ -248,7 +203,7 @@ pub enum AccountSecret {
 }
 
 impl AccountSecrets {
-    /// The asks of the window whose route `client` is ([`Client::capture_kept`], or the
+    /// The asks of the window whose route `client` is ([`Client::capture`], or the
     /// `session()` of an app's view context).
     #[must_use]
     pub fn through(client: Client) -> Self {

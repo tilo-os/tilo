@@ -2,8 +2,7 @@
 //!
 //! Every change the host keeps of a workspace is appended here first, whatever it changed: the
 //! host's copy of the members' history ([`super::peer_parts`]) and the store's documents
-//! ([`super::resources`]), and the frames the device's store keeps of the workspace
-//! ([`super::store_frames`]). A record is framed with its length, the first eight bytes of its
+//! ([`super::resources`]). A record is framed with its length, the first eight bytes of its
 //! BLAKE3 hash and its kind; it is on disk once [`ChangeLog::sync`] answers for it, and one flush
 //! keeps every record appended while the one before it was flushed, so writers that wait at the
 //! same time share it. An append only takes the record in, under the workspace's lock: the flush
@@ -120,20 +119,8 @@ pub(super) enum Kind {
     Copy,
     /// What a store document took.
     Documents,
-    /// Bytes the device's store appended to one of the workspace's segments: the segment's
-    /// file holds them durably only once a segment of the log holding them goes
-    /// ([`ChangeLog::keep_apart`]).
+    /// Legacy frame records from earlier builds; recognized on read and skipped.
     Frames,
-}
-
-/// A file records of the log are kept in apart from it, written durably before a segment of the
-/// log holding them is removed ([`ChangeLog::keep_apart`]).
-pub(super) trait KeptApart: Send + Sync {
-    /// Make everything appended to the file so far durable.
-    ///
-    /// # Errors
-    /// The file could not be written or synced.
-    fn keep(&self) -> std::io::Result<()>;
 }
 
 /// Where a record ends in the log: past every record appended before it.
@@ -248,29 +235,6 @@ fn read(segment: u64, bytes: &[u8]) -> (Vec<Record>, End) {
             },
         });
     }
-}
-
-/// The frames the device's store appended to its segments that the log in `dir` holds, in the
-/// order appended: each with the segment's path in the store, where in it they start, and
-/// their bytes.
-///
-/// # Errors
-/// As [`ChangeLog::open`], or a record of frames does not read.
-pub(super) fn frames(dir: &Path) -> Result<Vec<(String, u64, Vec<u8>)>, String> {
-    let (records, _) = read_all(dir)?;
-    records
-        .into_iter()
-        .filter(|record| record.kind == Kind::Frames)
-        .map(|record| {
-            postcard::from_bytes(&record.body).map_err(|error| {
-                format!(
-                    "{}: a record of the store's frames in segment {} does not read: {error}",
-                    dir.display(),
-                    record.at.segment
-                )
-            })
-        })
-        .collect()
 }
 
 /// The segments of a log, and the hash each marked one names.
@@ -416,9 +380,6 @@ pub(super) struct Log {
     /// The file counting the parts that opened the workspace (`<workspace>.opened`), and the
     /// count this part's opening made: none for a log no part counted itself in.
     opened: Option<(PathBuf, u64)>,
-    /// The files records were kept in apart from the log since a segment was last removed
-    /// ([`ChangeLog::keep_apart`]).
-    apart: Vec<Arc<dyn KeptApart>>,
 }
 
 /// A segment's file as records are appended to it.
@@ -522,20 +483,9 @@ impl ChangeLog {
                     running: false,
                 },
                 opened: None,
-                apart: Vec::new(),
             })),
             syncing: Arc::new(Mutex::new(())),
         }
-    }
-
-    /// Whether `other` is this log, rather than another opening of it.
-    pub(super) fn is(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.log, &other.log)
-    }
-
-    /// Whether the workspace was let go here ([`Self::close`]).
-    pub(super) fn is_closed(&self) -> bool {
-        self.lock().closed
     }
 
     /// Whether a part that keeps the workspace opened the log.
@@ -796,35 +746,6 @@ impl ChangeLog {
         }
     }
 
-    /// Records appended to the log from now on are kept in `file` too: before a segment is
-    /// removed, everything appended to it is made durable, as a start reads it from there once
-    /// the log no longer holds it.
-    pub(super) fn keep_apart(&self, file: Arc<dyn KeptApart>) {
-        self.lock().apart.push(file);
-    }
-
-    /// Make every file records are kept in apart from the log durable ([`Self::keep_apart`]):
-    /// whether they all are, and a segment of the log may go. A file nothing appends to any
-    /// more is let go once it is.
-    fn kept_apart(&self) -> bool {
-        let apart = self.lock().apart.clone();
-        let mut kept = true;
-        for file in &apart {
-            if let Err(error) = file.keep() {
-                tracing::warn!(%error, "a file the workspace's change log keeps records in was not written; the log keeps them");
-                kept = false;
-            }
-        }
-        if kept {
-            // One kept here and held by the log and the copy taken here alone: nothing appends
-            // to it any more. One that came since was not kept yet.
-            self.lock().apart.retain(|file| {
-                Arc::strong_count(file) > 2 || !apart.iter().any(|kept| Arc::ptr_eq(kept, file))
-            });
-        }
-        kept
-    }
-
     /// `holder` reads the log at a start: no segment is removed until its files hold it.
     pub(super) fn hold(&self, holder: Holder) {
         self.lock().holders.entry(holder).or_insert(None);
@@ -859,10 +780,6 @@ impl ChangeLog {
             let gone: Vec<u64> = log.segments.range(..=held).copied().collect();
             (log.dir.clone(), gone, held)
         };
-        // What the segments kept of the store's frames is in their files durably before they go.
-        if !gone.is_empty() && !self.kept_apart() {
-            return;
-        }
         for segment in gone {
             let removed = step("removing a change log segment")
                 .map_err(std::io::Error::other)

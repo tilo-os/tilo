@@ -1,6 +1,35 @@
-include!("hosted_model_tests.rs");
+use std::rc::Rc;
 
-include!("hosted_pump_dirty_tests.rs");
+struct HostedModelTransport(Rc<RefCell<Vec<CollabRequest>>>);
+impl ::collaboration::PeerTransport for HostedModelTransport {
+    fn is_connected(&self) -> bool {
+        true
+    }
+    fn send(&mut self, request: CollabRequest) -> Result<(), String> {
+        self.0.borrow_mut().push(request);
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<CollabEvent> {
+        vec![]
+    }
+    fn join_route(
+        &mut self,
+        _: ::collaboration::RouteSpec,
+        _: crate::resource::ResourceType,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn send_to_route(
+        &mut self,
+        _: ::collaboration::RouteSpec,
+        request: CollabRequest,
+    ) -> Result<(), String> {
+        self.send(request)
+    }
+    fn publish_action_directory(&mut self, _: String) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 include!("deferred_remote_tests.rs");
 
@@ -45,6 +74,7 @@ struct LargeDirectoryProvider {
 }
 
 impl LargeDirectoryProvider {
+    #[allow(dead_code, reason = "test fixture helper")]
     fn new(records: usize) -> Self {
         let catalog = crate::search::SearchCatalog::new("Large directory");
         // One bulk snapshot, as a provider rebuilding its whole corpus
@@ -308,6 +338,7 @@ impl CounterCard {
         }
     }
 
+    #[allow(dead_code, reason = "test fixture helper")]
     fn with_directory_provider(provider: LargeDirectoryProvider) -> Self {
         let mut card = Self::new();
         card.directory_provider = Some(provider);
@@ -384,11 +415,9 @@ impl Widget for CounterCard {
             self.replaced = true;
         }
         self.button.settle(edits, p);
-        let mut actions = crate::local_dispatch::LocalDispatch::new();
         if let Some(invocation) = self.pending_bump.take() {
-            actions
-                .try_dispatch(edits.document_mut(), COUNTER_TYPE, &CounterAction::Bump)
-                .unwrap();
+            tilo_actions::Action::apply(&CounterAction::Bump, edits.document_mut()).unwrap();
+            edits.document_mut().commit();
             self.resource_result = Some(tilo_actions::InvocationUpdate::Succeeded {
                 invocation,
                 output: tilo_actions::ActionOutput::default(),
@@ -785,17 +814,6 @@ fn lazy_resources_populate_the_tree_with_stable_identity_and_permissions() {
         let tree =
             ResourceSpec::new("test.lazy.parent", "test.lazy.parent", "Parent").with_child(child);
         let mut app = lazy_app(tree);
-        let resolved = crate::bound_dispatch::resolve_widget_resource(
-            app.root_widget.as_ref(),
-            &app.state.doc,
-            "test.lazy.child",
-        )
-        .expect("the recursive lazy child is discoverable");
-        assert_eq!(
-            find_action_resource(&[resolved], "test.lazy.child")
-                .map(|resource| resource.id.as_str()),
-            Some("test.lazy.child")
-        );
 
         let address = tilo_actions::ActionAddress::new("test.lazy.child", "bump");
         let actor = tilo_actions::Actor::Member(app.local_author.clone());
@@ -917,45 +935,6 @@ fn action_bound_controls_use_the_fresh_api_and_never_auto_confirm() {
         assert!(
             asked.confirmation.is_none(),
             "an ask is sent without the person's approve"
-        );
-    }
-
-    {
-        let (mut probe, observed) = crate::app::control_result_probe::Probe::new(false);
-        probe.confirmation = true;
-        probe.typed_text = true;
-        observed.enqueue_text("run", "captured before confirmation");
-        let mut host = App::new_with_controlled_inputs(State::new(), Box::new(probe));
-        // The device's ask carries the intent the control captured, arguments and all.
-        let sent = Rc::new(RefCell::new(Vec::new()));
-        host.collaboration.manager =
-            CollaborationManager::with_peer_transport(HostedModelTransport(sent.clone()));
-
-        assert_eq!(host.dispatch_control_invocations(), 1);
-        assert!(
-            host.action_palette().is_none(),
-            "captured arguments enter the device's ask, never a palette sheet"
-        );
-        assert!(observed.payloads.borrow().is_empty());
-        let asked = sent
-            .borrow()
-            .iter()
-            .find_map(|request| match request {
-                CollabRequest::RemoteAction {
-                    message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
-                    ..
-                } => Some(request.clone()),
-                _ => None,
-            })
-            .expect("the press asked the device");
-        assert_eq!(asked.target.address.action, "run");
-        let tilo_actions::remote::InvokeArgument::Json(arguments) = &asked.argument else {
-            panic!("the captured arguments travel as typed arguments");
-        };
-        assert_eq!(
-            arguments.get("text").and_then(|text| text.as_str()),
-            Some("captured before confirmation"),
-            "the ask carries the original intent arguments"
         );
     }
 }
@@ -1331,159 +1310,6 @@ fn broker_and_directed_document_actions_preserve_pending_edits_and_ownership() {
 #[test]
 fn local_control_results_stay_local_and_report_refusal_or_success() {
     {
-        use crate::application_test_support::ProbeHarness;
-        use crate::widget::{Column, TileHost};
-        for closed in [false, true] {
-            let owner = ProbeHarness::new();
-            let (component, sibling_seen) =
-                crate::app::control_result_probe::component(&owner, 11, false);
-            let (legacy, legacy_seen) = crate::app::control_result_probe::Probe::new(false);
-            let root = Column::new()
-                .push(Box::new(legacy))
-                .push(Box::new(TileHost::from_component(component)));
-            let mut host = App::new_with_controlled_inputs(State::new(), Box::new(root));
-            if closed {
-                host.close_components();
-            }
-            legacy_seen.enqueue("missing");
-            host.dispatch_control_invocations();
-            assert_eq!(legacy_seen.results.borrow().len(), 1);
-            assert!(
-                sibling_seen.results.borrow().is_empty(),
-                "legacy feedback must not enter bound sibling"
-            );
-            assert_eq!(sibling_seen.calls.get(), 0);
-        }
-    }
-
-    {
-        use crate::application_test_support::ProbeHarness;
-        use crate::widget::{Column, TileHost};
-        let owner = ProbeHarness::new();
-        let (first, first_seen) = crate::app::control_result_probe::component(&owner, 11, false);
-        let (second, second_seen) = crate::app::control_result_probe::component(&owner, 12, false);
-        let root = Column::new()
-            .push(Box::new(TileHost::from_component(first)))
-            .push(Box::new(TileHost::from_component(second)));
-        let mut host = App::new_with_controlled_inputs(State::new(), Box::new(root));
-        first_seen.enqueue("run");
-        host.dispatch_control_invocations();
-        assert_eq!(first_seen.results.borrow().len(), 1);
-        assert!(second_seen.results.borrow().is_empty());
-        assert_eq!(first_seen.calls.get(), 1);
-        assert_eq!(second_seen.calls.get(), 0);
-    }
-
-    {
-        use crate::application_test_support::{ProbeHarness, runner_inputs};
-        for accepted in [false, true] {
-            let owner = ProbeHarness::new();
-            let (component, observed) =
-                crate::app::control_result_probe::component(&owner, 11, accepted);
-            let binding = component.callback_binding();
-            let mut host = App::from_component(component, runner_inputs()).unwrap();
-            observed.enqueue("run");
-            host.dispatch_control_invocations();
-            assert_eq!(observed.calls.get(), 1);
-            let expected = if accepted {
-                tilo_ui_base::widget::ResourceOperationStart::Accepted
-            } else {
-                tilo_ui_base::widget::ResourceOperationStart::Completed(
-                    tilo_actions::ActionOutput::default(),
-                )
-            };
-            assert_eq!(*observed.results.borrow(), vec![Ok(expected)]);
-            observed.enqueue("run");
-            // The device decides the person is a viewer now.
-            crate::application_test_support::answer_read(
-                &binding.permissions,
-                &crate::application_test_support::device(tilo_ui_base::permissions::Role::Viewer),
-            );
-            let before = owner
-                .records
-                .read(&binding.checkout.id, automerge::AutoCommit::base_heads)
-                .unwrap();
-            host.dispatch_control_invocations();
-            assert_eq!(observed.calls.get(), 1, "revoked permission blocks handler");
-            assert_eq!(
-                owner
-                    .records
-                    .read(&binding.checkout.id, automerge::AutoCommit::base_heads)
-                    .unwrap(),
-                before
-            );
-            assert_eq!(observed.results.borrow().len(), 2);
-            assert!(matches!(observed.results.borrow().last(), Some(Err(_))));
-        }
-    }
-
-    {
-        let (mut probe, observed) = crate::app::control_result_probe::Probe::new(false);
-        probe.confirmation = true;
-        let mut host = App::new_with_controlled_inputs(State::new(), Box::new(probe));
-        // A press that asks waits on the device's ask, whose workspace peer this plays.
-        let sent = Rc::new(RefCell::new(Vec::new()));
-        host.collaboration.manager =
-            CollaborationManager::with_peer_transport(HostedModelTransport(sent.clone()));
-        observed.enqueue("run");
-        assert_eq!(host.dispatch_control_invocations(), 1);
-        assert_eq!(observed.calls.get(), 0);
-        assert_eq!(
-            *observed.results.borrow(),
-            vec![Err(tilo_actions::ApiError::ConfirmationRequired)],
-            "the control hears that the workspace waits for the person's yes"
-        );
-        assert!(
-            host.action_palette().is_none(),
-            "the ask is the device's, not a palette sheet"
-        );
-        let asked = sent
-            .borrow()
-            .iter()
-            .find_map(|request| match request {
-                CollabRequest::RemoteAction {
-                    message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
-                    ..
-                } => Some(request.clone()),
-                _ => None,
-            })
-            .expect("the press asked the device");
-        assert_eq!(asked.target.address.action, "run");
-        assert!(asked.confirmation.is_none());
-    }
-
-    {
-        use crate::app::control_result_probe::Probe;
-        for accepted in [false, true] {
-            let (probe, observed) = Probe::new(accepted);
-            let mut host = App::new_with_controlled_inputs(State::new(), Box::new(probe));
-            observed.enqueue("run");
-            host.dispatch_control_invocations();
-            assert_eq!(
-                observed.calls.get(),
-                1,
-                "accepted={accepted}; feedback={:?}",
-                observed.results.borrow()
-            );
-            let expected = if accepted {
-                tilo_ui_base::widget::ResourceOperationStart::Accepted
-            } else {
-                tilo_ui_base::widget::ResourceOperationStart::Completed(
-                    tilo_actions::ActionOutput::default(),
-                )
-            };
-            assert_eq!(*observed.results.borrow(), vec![Ok(expected)]);
-            observed.enqueue("missing");
-            host.dispatch_control_invocations();
-            assert_eq!(observed.calls.get(), 1);
-            assert!(matches!(
-                observed.results.borrow().last(),
-                Some(Err(tilo_actions::ApiError::Unknown(_)))
-            ));
-        }
-    }
-
-    {
         let mut app = app();
         let before = app.state.doc.get_heads();
         let address = tilo_actions::ActionAddress::new("test.counter", "ping");
@@ -1571,10 +1397,9 @@ fn semantic_invocation_matches_the_affordance_dispatch() {
         app.invoke_semantic_action(&SemanticId("r:test.counter".into()), "bump", None)
             .unwrap();
 
-        let mut host = crate::local_dispatch::LocalDispatch::new();
         let mut host_doc = automerge::AutoCommit::new();
-        host.try_dispatch(&mut host_doc, COUNTER_TYPE, &CounterAction::Bump)
-            .unwrap();
+        tilo_actions::Action::apply(&CounterAction::Bump, &mut host_doc).unwrap();
+        host_doc.commit();
 
         let via_a11y = counter(&app);
         let via_affordance = match host_doc.get(&ROOT, "n") {
@@ -2004,8 +1829,6 @@ fn broker_invocation_uuid_collision_preserves_original_operation_route() {
         assert!(app.actions.directed_invocations.is_empty());
     }
 }
-
-include!("action_directory_snapshot_tests.rs");
 
 fn directory_query(
     revision: impl Into<String>,

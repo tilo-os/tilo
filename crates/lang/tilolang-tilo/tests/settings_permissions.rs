@@ -2,13 +2,6 @@
 //! (`session:privacy`) beside the workspaces' grants as the session publishes those
 //! (`workspace/access`), each in the words the reading gives.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use crate::fixtures::Sent;
 use crate::fixtures::invoker::Answered as _;
 use std::cell::RefCell;
@@ -22,22 +15,11 @@ use tilolang_tilo::runtime::{Actor, Value, ViewInstance};
 
 const APP: &str = "so.tilo.settings";
 
-/// The person at the settings window.
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 /// The app as it ships, its ids and the platform's packages it reads through.
 fn settings() -> Host {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-    let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-    let ids = tilolang::IdsLock::parse(
-        &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-    )
-    .expect("its ids parse");
-    let metas = crate::fixtures::settings_packages().expect("the platform's packages read");
-    let compiled =
-        tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
+    let compiled = crate::common::compile_settings_package();
     let host = Host::new(
         Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
         || None,

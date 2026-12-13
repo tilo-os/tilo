@@ -20,8 +20,6 @@ use tilo_desktop_search::Target;
 use tilo_desktop_search::providers::{CommandSpec, WindowEntry};
 use ui::kurbo::Rect;
 use ui::search::{AppScope, Scope};
-use ui::winit::event::{ElementState, WindowEvent};
-use ui::winit::keyboard::{Key, NamedKey};
 
 use super::DesktopHandle;
 use crate::desktop::navigation;
@@ -122,51 +120,6 @@ impl DesktopHandle {
     #[must_use]
     pub fn search_coming(&self) -> bool {
         self.search_opening() || self.shared.borrow().typed_ahead.coming
-    }
-
-    /// Take `event` for the search the person asked for while it is not up yet
-    /// ([`Self::search_opening`]): what they type goes into its field once it opens, Backspace takes
-    /// back what they typed, Enter chooses the top row of what that finds, and Escape leaves the
-    /// search before it opened. Every key and input method's text is the search's meanwhile, so
-    /// none reaches the window that had the keyboard before they asked; a chord's control
-    /// characters are not text. Whether the search took it.
-    pub fn type_ahead(&self, event: &WindowEvent) -> bool {
-        if !self.search_opening() {
-            return false;
-        }
-        let text = match event {
-            WindowEvent::KeyboardInput { event: key, .. } => {
-                if key.state != ElementState::Pressed {
-                    return true;
-                }
-                match &key.logical_key {
-                    Key::Named(NamedKey::Escape) => {
-                        let mut shared = self.shared.borrow_mut();
-                        shared.search_request = None;
-                        shared.typed_ahead = TypedAhead::default();
-                        shared.search.borrow_mut().close();
-                        return true;
-                    }
-                    Key::Named(NamedKey::Enter) => {
-                        self.shared.borrow_mut().typed_ahead.enter = true;
-                        self.wake();
-                        return true;
-                    }
-                    Key::Named(NamedKey::Backspace) => {
-                        self.shared.borrow_mut().typed_ahead.text.pop();
-                        return true;
-                    }
-                    _ => key.text.as_deref(),
-                }
-            }
-            WindowEvent::Ime(ui::winit::event::Ime::Commit(text)) => Some(text.as_str()),
-            WindowEvent::Ime(_) => None,
-            _ => return false,
-        };
-        if let Some(text) = text.filter(|text| !text.chars().any(char::is_control)) {
-            self.shared.borrow_mut().typed_ahead.text.push_str(text);
-        }
-        true
     }
 
     /// The row the host carried out did not happen, for `why` : search opens again where it stood,

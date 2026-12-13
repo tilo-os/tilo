@@ -319,7 +319,7 @@
         {
           "click_any": [
             {
-              "prefix": "What the sub-agent should do"
+              "prefix": "Describe the task"
             }
           ]
         },

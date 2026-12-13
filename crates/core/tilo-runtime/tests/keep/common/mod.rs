@@ -1589,3 +1589,66 @@ pub async fn servers_action(
         other => panic!("servers#{action} finished with {other:?}"),
     }
 }
+
+/// Build an [`tilo_actions::remote::InvokeRequest`] with default optional fields.
+pub fn invoke_request(
+    target: tilo_actions::remote::RemoteActionTarget,
+    argument: tilo_actions::remote::InvokeArgument,
+) -> tilo_actions::remote::InvokeRequest {
+    invoke_with_id(tilo_actions::InvocationId::new(), target, argument)
+}
+
+/// Build an [`tilo_actions::remote::InvokeRequest`] with an explicit invocation id and default
+/// optional fields.
+pub fn invoke_with_id(
+    invocation: tilo_actions::InvocationId,
+    target: tilo_actions::remote::RemoteActionTarget,
+    argument: tilo_actions::remote::InvokeArgument,
+) -> tilo_actions::remote::InvokeRequest {
+    tilo_actions::remote::InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation,
+        target,
+        argument,
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
+/// Build an [`tilo_actions::remote::InvokeRequest`] targeting `(provider, resource, action)` with
+/// `argument`.
+pub fn invoke_action(
+    provider: impl Into<String>,
+    resource: impl Into<String>,
+    action: impl Into<String>,
+    argument: tilo_actions::remote::InvokeArgument,
+) -> tilo_actions::remote::InvokeRequest {
+    invoke_request(
+        tilo_actions::remote::RemoteActionTarget {
+            provider: provider.into(),
+            address: tilo_actions::ActionAddress::new(resource, action),
+        },
+        argument,
+    )
+}
+
+/// Build an [`tilo_actions::remote::InvokeRequest`] targeting `(provider, resource, action)` with a
+/// JSON object argument.
+pub fn invoke_json(
+    provider: impl Into<String>,
+    resource: impl Into<String>,
+    action: impl Into<String>,
+    argument: serde_json::Map<String, serde_json::Value>,
+) -> tilo_actions::remote::InvokeRequest {
+    invoke_action(
+        provider,
+        resource,
+        action,
+        tilo_actions::remote::InvokeArgument::Json(argument),
+    )
+}

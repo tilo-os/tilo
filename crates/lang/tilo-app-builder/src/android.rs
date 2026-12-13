@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest as _, Sha256};
 
-use crate::{PackageArch, PackageOutcome, PackagePlatform, PackageRequest};
+use crate::{PackageArch, PackageOutcome, PackagePlatform, PackageRequest, xml_escape};
 
 /// The index of the apps packed under `assets/tilo/apps` (see [`write_apps_index`]).
 pub const APPS_INDEX: &str = "files.txt";
@@ -1030,14 +1030,6 @@ pub fn permissions(manifest: &tilo_app_package::Manifest) -> Vec<&'static str> {
         }
     }
     granted.into_iter().collect()
-}
-
-fn xml_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }
 
 /// The documents provider entry of an app that serves its person's workspace files to Android's

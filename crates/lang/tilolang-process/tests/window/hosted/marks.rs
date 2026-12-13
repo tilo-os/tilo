@@ -12,8 +12,9 @@ use crate::change_marks::Driven as _;
 use serde_json::Map;
 
 use crate::change_marks::{
-    action_id, chroma_in, marks, named, published_with, rows, run, settle, shots_dir, text_field,
+    action_id, chroma_in, marks, named, published_with, rows, run, settle, text_field,
 };
+use crate::history_window::shoot;
 
 const NOTES: &str = "so.tilo.notes";
 
@@ -47,20 +48,6 @@ fn notes_after_a_run() -> (Session, String) {
     (app, notebook)
 }
 
-fn shoot(app: &mut Session, name: &str) {
-    let Some(dir) = shots_dir() else {
-        return;
-    };
-    for (shade, theme) in [("light", ui::Theme::light()), ("dark", ui::Theme::dark())] {
-        app.harness().set_theme(theme);
-        settle(app);
-        app.harness()
-            .render_png(&dir.join(format!("{name}-{shade}.png")));
-    }
-    app.harness().set_theme(ui::Theme::light());
-    settle(app);
-}
-
 #[test]
 fn the_window_shows_what_the_run_did_in_its_colour_and_opens_the_run() {
     let (mut app, _) = notes_after_a_run();
@@ -75,7 +62,7 @@ fn the_window_shows_what_the_run_did_in_its_colour_and_opens_the_run() {
         chroma_in(&mut app, header[0].1) > ground.saturating_add(24),
         "the header's mark is in the agent's colour"
     );
-    shoot(&mut app, "notes-marks");
+    shoot(&mut app, "notes-marks", settle);
 
     // A note the run made says so under the window bar's History: its history names the run, in
     // the agent's colour, under the person's own entry. The second of the rows is one of the
@@ -119,5 +106,5 @@ fn the_field_the_run_renamed_takes_its_colour() {
         chroma_in(&mut app, end) > ground.saturating_add(8),
         "the field the run changed is tinted in its colour"
     );
-    shoot(&mut app, "note-field");
+    shoot(&mut app, "note-field", settle);
 }

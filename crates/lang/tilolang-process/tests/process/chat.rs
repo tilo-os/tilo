@@ -12,9 +12,7 @@ fn chatting() -> (TilolangProcess, Window, Sent, Inbox, RouteSpec) {
 
 /// The runtime the hosted instance runs over, as a handle of its own.
 fn runtime(host: &TilolangProcess) -> tilolang_tilo::host::Host {
-    host.instances()
-        .next()
-        .expect("the instance runs")
+    super::sole_hosted(&host)
         .instance()
         .host()
         .expect("the runtime")
@@ -40,21 +38,14 @@ fn the_bars_new_channel_makes_one() {
 
     // What the window does on the bar's New channel: the app's address and no argument. Every
     // argument the action takes has a default, so nothing is asked and the channel is made.
-    let address = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let address = super::sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "New channel")
         .expect("the app publishes the action that makes a channel")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(address);
     settle(&mut host, &mut window);
     assert!(
         window.form.is_none(),
@@ -101,21 +92,14 @@ fn chatting_with_a_channel(
         bus,
     );
     settle(&mut host, &mut window);
-    let new_channel = host
-        .instances()
-        .next()
-        .expect("the instance runs")
+    let new_channel = super::sole_hosted(&host)
         .published()
         .iter()
         .find(|action| action.action_label == "New channel")
         .expect("the app publishes New channel")
         .address
         .clone();
-    window.send(&[ToApp::Invoke {
-        address: new_channel,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    window.invoke_pressed(new_channel);
     settle(&mut host, &mut window);
     let Value::Ref(channel) = channels_of(&runtime(&host))[0].clone() else {
         panic!("a channel is a resource");
@@ -361,13 +345,7 @@ fn open_place(window: &mut Window, place: &str) {
         "a place is selected: {:?}",
         item.events.keys().collect::<Vec<_>>()
     );
-    window.send(&[ToApp::Fire {
-        level: Level::Root,
-        key: item.key,
-        event: "select".to_owned(),
-        value: None,
-        gesture: None,
-    }]);
+    window.fire(item.key, "select".to_owned());
 }
 
 // The key of the composer's rich input in the open conversation.
@@ -439,11 +417,7 @@ fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
         .expect("the app offers New channel")
         .address
         .clone();
-    ada.send(&[ToApp::Invoke {
-        address,
-        argument: None,
-        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
-    }]);
+    ada.invoke_pressed(address);
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
     open_place(&mut ada, "new-channel");
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);

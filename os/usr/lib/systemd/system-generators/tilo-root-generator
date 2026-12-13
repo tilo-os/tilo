@@ -17,12 +17,22 @@ out="${2:-/run/systemd/generator.early}"
 [ -e "${TILO_ROOT_INITRD_RELEASE:-/etc/initrd-release}" ] || exit 0
 grep -qw 'root=tilo-auto' "${TILO_ROOT_CMDLINE_FILE:-/proc/cmdline}" 2>/dev/null || exit 0
 install -d -m 0755 "$out"
-cat >"$out/tilo-root-discover.service" <<'EOF'
+# A headless initramfs (server image, no Plymouth) has nobody at a local
+# keyboard: dropping to emergency.target strands a remote machine forever,
+# whereas rebooting lets UEFI BootNext fall back to the previous OS on a trial
+# boot or retry cleanly.
+failure_action=""
+plymouth_bin="${TILO_ROOT_PLYMOUTH:-/usr/bin/plymouth}"
+if [ ! -x "$plymouth_bin" ]; then
+  failure_action="FailureAction=reboot"
+fi
+cat >"$out/tilo-root-discover.service" <<EOF
 [Unit]
 Description=Discover the Tilo root on the boot ESP's disk
 DefaultDependencies=no
 After=systemd-udev-trigger.service
 Before=initrd-root-device.target sysroot.mount
+${failure_action}
 
 [Service]
 Type=oneshot

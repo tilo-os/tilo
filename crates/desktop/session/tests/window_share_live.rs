@@ -106,18 +106,7 @@ fn live_session_of(device: &Device, workspace: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// What `device` says of who hosts `workspace` (`keeping_devices`): `Null` while it does not hold
-/// it.
-fn hosting_of(device: &Device, workspace: &str) -> Value {
-    device.ask(&json!({"op": "keeping_devices"}))["answer"]["workspaces"]
-        .as_array()
-        .and_then(|held| {
-            held.iter()
-                .find(|row| row["workspace"].as_str() == Some(workspace))
-                .cloned()
-        })
-        .unwrap_or(Value::Null)
-}
+use crate::common::helpers::hosting_of;
 
 /// What `device`'s shell holds of `workspace`: its tabs, each with what it shows, and the window
 /// shares its copy of the workspace's governance names.

@@ -16,13 +16,7 @@ fn call(r: &Replica, action: &str, args: Vec<Value>) -> Value {
     r.call(APP, action, args)
 }
 
-/// The key of the button in `node` labelled `label`.
-fn button(node: &UiNode, label: &str) -> Option<String> {
-    node.of_kind("ui.Button")
-        .iter()
-        .find(|b| b.props.get("label") == Some(&Value::text(label)))
-        .map(|b| b.key.clone())
-}
+use crate::common::button_key_opt as button;
 
 /// Type `text` into the composer of `view` and press its send button, as a person does.
 fn post(r: &Replica, view: &ViewInstance, text: &str) {
@@ -43,23 +37,7 @@ fn post(r: &Replica, view: &ViewInstance, text: &str) {
     r.commit();
 }
 
-/// Words that say a phrase's id, so what a chip says names the phrase; a declaration's words
-/// stay the source's.
-struct EchoWords;
-
-impl tilolang_runtime::Words for EchoWords {
-    fn add(&self, _catalogues: &[(String, String)]) {}
-
-    fn add_used(&self, _catalogues: &[(String, String)]) {}
-
-    fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
-        if key.starts_with("d-") {
-            source.to_owned()
-        } else {
-            format!("{key} {args:?}")
-        }
-    }
-}
+use crate::common::EchoWords;
 
 /// A workspace with Ada's channel `design` under the category `Team`.
 fn workspace() -> (
@@ -273,7 +251,15 @@ fn a_thread_chip_shows_the_last_reply_and_an_archived_thread_reopens_on_a_reply(
 #[test]
 fn a_channel_transcript_follows_its_end_and_offers_the_way_back_to_the_latest() {
     let (ada, _, _, _, design) = workspace();
-    let channel = open(&ada, &target(&design));
+    let mut channel = open(&ada, &target(&design));
+    assert!(channel.tree().first_of_kind("ui.EmptyState").is_some());
+    call(
+        &ada,
+        "send",
+        vec![design, Value::Rich(RichValue::from_text("First message"))],
+    );
+    ada.commit();
+    channel.poll_patches().unwrap();
     let list = channel
         .tree()
         .first_of_kind("ui.VirtualList")

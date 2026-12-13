@@ -4,16 +4,44 @@ use tilo_ui_base::text_render::TextStyle;
 use tilo_ui_base::text_selection::TextAffinity;
 use tilo_ui_base::text_selection::TextPosition;
 
-fn shape(fs: &mut FontSystem, text: &str, width: f32, style: &TextStyle) -> RichTextLayout {
+fn shape_spans(
+    fs: &mut FontSystem,
+    spans: &[RichSpan],
+    width: f32,
+    style: &TextStyle,
+) -> RichTextLayout {
     RichTextLayout::shape_styled(
         fs,
-        &[RichSpan::new(text)],
+        spans,
         style,
         Some(width),
         TextAlign::Left,
         vec![],
         vec![],
     )
+}
+
+fn reuse_spans(
+    fs: &mut FontSystem,
+    spans: &[RichSpan],
+    width: f32,
+    style: &TextStyle,
+    old: RichTextLayout,
+) -> RichTextLayout {
+    RichTextLayout::shape_styled_reusing(
+        fs,
+        spans,
+        style,
+        Some(width),
+        TextAlign::Left,
+        vec![],
+        vec![],
+        Some(old),
+    )
+}
+
+fn shape(fs: &mut FontSystem, text: &str, width: f32, style: &TextStyle) -> RichTextLayout {
+    shape_spans(fs, &[RichSpan::new(text)], width, style)
 }
 
 tilo_test_env::scenario! {
@@ -95,15 +123,7 @@ tilo_test_env::scenario! {
             RichSpan::new("\n"),
             RichSpan::new("tail old"),
         ];
-        let old = RichTextLayout::shape_styled(
-            &mut fs,
-            &old_spans,
-            &style,
-            Some(180.0),
-            TextAlign::Left,
-            vec![],
-            vec![],
-        );
+        let old = shape_spans(&mut fs, &old_spans, 180.0, &style);
         let bold_shape = old.buffer.lines[1].shape_opt().unwrap().spans.as_ptr();
         let normal_shape = old.buffer.lines[2].shape_opt().unwrap().spans.as_ptr();
         let normal_attrs = old.buffer.lines[2].attrs_list().clone();
@@ -116,16 +136,7 @@ tilo_test_env::scenario! {
             RichSpan::new("\n"),
             RichSpan::new("tail new\n"),
         ];
-        let retained = RichTextLayout::shape_styled_reusing(
-            &mut fs,
-            &spans,
-            &style,
-            Some(180.0),
-            TextAlign::Left,
-            vec![],
-            vec![],
-            Some(old),
-        );
+        let retained = reuse_spans(&mut fs, &spans, 180.0, &style, old);
         assert_eq!(retained.buffer.lines[2].attrs_list(), &normal_attrs);
         assert_eq!(retained.buffer.lines[3].attrs_list(), &bold_attrs);
         assert_eq!(
@@ -136,15 +147,7 @@ tilo_test_env::scenario! {
             retained.buffer.lines[3].shape_opt().unwrap().spans.as_ptr(),
             bold_shape
         );
-        let fresh = RichTextLayout::shape_styled(
-            &mut fs,
-            &spans,
-            &style,
-            Some(180.0),
-            TextAlign::Left,
-            vec![],
-            vec![],
-        );
+        let fresh = shape_spans(&mut fs, &spans, 180.0, &style);
         let text: String = spans.iter().map(|span| span.text.as_str()).collect();
         assert_geometry(&retained, &fresh, &text);
     }
@@ -159,15 +162,7 @@ tilo_test_env::scenario! {
             RichSpan::new("same שלום\n"),
             RichSpan::new("tail old"),
         ];
-        let old = RichTextLayout::shape_styled(
-            &mut fs,
-            &old_spans,
-            &style,
-            Some(180.0),
-            TextAlign::Left,
-            vec![],
-            vec![],
-        );
+        let old = shape_spans(&mut fs, &old_spans, 180.0, &style);
         let normal_attrs = old.buffer.lines[2].attrs_list().clone();
         let spans = [
             RichSpan::new("inserted\nstart new\n"),
@@ -175,26 +170,9 @@ tilo_test_env::scenario! {
             RichSpan::new("same שלום\n").bold(true),
             RichSpan::new("tail new\n"),
         ];
-        let retained = RichTextLayout::shape_styled_reusing(
-            &mut fs,
-            &spans,
-            &style,
-            Some(180.0),
-            TextAlign::Left,
-            vec![],
-            vec![],
-            Some(old),
-        );
+        let retained = reuse_spans(&mut fs, &spans, 180.0, &style, old);
         assert_ne!(retained.buffer.lines[2].attrs_list(), &normal_attrs);
-        let fresh = RichTextLayout::shape_styled(
-            &mut fs,
-            &spans,
-            &style,
-            Some(180.0),
-            TextAlign::Left,
-            vec![],
-            vec![],
-        );
+        let fresh = shape_spans(&mut fs, &spans, 180.0, &style);
         let text: String = spans.iter().map(|span| span.text.as_str()).collect();
         for (actual, expected) in retained.buffer.lines.iter().zip(&fresh.buffer.lines) {
             assert_eq!(actual.attrs_list(), expected.attrs_list());

@@ -9,8 +9,8 @@ use std::time::Duration;
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider, Caller, CatalogueQuery, InvokeArgument, InvokeRequest,
-    ReadAnswer, ReceiptStatus, RemoteActionMessage, RemoteActionTarget, ResourceReadRequest,
+    ActionCallError, ActionProvider, Caller, CatalogueQuery, InvokeRequest, ReadAnswer,
+    ReceiptStatus, RemoteActionMessage, ResourceReadRequest,
 };
 use tilo_app_host::services::HostedWorkspaces as _;
 use tilo_desktop_model::WorkspaceId;
@@ -115,22 +115,10 @@ fn call(provider: &str, (resource, action): (&str, &str), arguments: Value) -> I
     let Value::Object(arguments) = arguments else {
         panic!("a call's arguments are named");
     };
-    InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: provider.to_owned(),
-            address: tilo_actions::ActionAddress::new(resource, action),
-        },
-        argument: InvokeArgument::Json(arguments),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: Some(20_000),
-        appearance: None,
-        signed: None,
-    }
+    let mut request =
+        crate::device::test_support::invoke_json(provider, resource, action, arguments);
+    request.wait_ms = Some(20_000);
+    request
 }
 
 /// The session's `settings#set` of `name` to `value`, as any device's session asks it.

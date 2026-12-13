@@ -17,19 +17,6 @@ const REMOTE: &str = tilo_app_id::apps::SETTINGS;
 /// An app nobody granted this device.
 const STRANGER: &str = "so.tilo.writer";
 
-/// This device's authority: it runs on [`HERE`] and admits every certificate.
-struct Here;
-
-impl crate::certificate_authority::CertificateAuthority for Here {
-    fn authorize(&self, _: uuid::Uuid, _: &tilo_user_identity::DeviceCert) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn device(&self) -> Option<[u8; 32]> {
-        Some(HERE)
-    }
-}
-
 /// A view on the app's files: a read, as a drive grant of reads covers.
 fn look() -> ActionDescriptor {
     let mut look = action("look", tilo_actions::ConfirmationPolicy::None);
@@ -91,7 +78,14 @@ fn device_kept(
         None,
         tree.services(),
     );
-    assert!(state.certificate_authority.set(Arc::new(Here)).is_ok());
+    assert!(
+        state
+            .certificate_authority
+            .set(Arc::new(
+                crate::test_support::TestAuthority::accept_all().with_device(HERE)
+            ))
+            .is_ok()
+    );
     let mut files = surface(7, &workspace_id);
     files.actions.push(look());
     let stream = serve(&state, files);

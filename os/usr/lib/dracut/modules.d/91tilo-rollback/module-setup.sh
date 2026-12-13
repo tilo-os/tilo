@@ -19,6 +19,21 @@ depends() {
     return 0
 }
 
+installkernel() {
+    # Sibling unlock brings up the machine's wired (or USB-ethernet) link in
+    # the initramfs without pulling in dracut's network-root modules. Install
+    # the common bare-metal, VM, and USB-Ethernet drivers plus PHY drivers
+    # explicitly rather than `=drivers/net/ethernet`, which drags in hundreds
+    # of exotic enterprise NIC drivers and ~100 MB of firmware.
+    hostonly='' instmods \
+        e1000 e1000e igb igc ixgbe i40e ice \
+        r8169 r8152 \
+        tg3 bnxt_en mlx5_core atlantic sky2 skge alx \
+        virtio_net vmxnet3 hv_netvsc ena \
+        cdc_ether cdc_ncm ax88179_178a asix \
+        =drivers/net/phy || :
+}
+
 install() {
     inst_multiple awk bash cat chmod cryptsetup dd find grep install ln lsblk \
         readlink rm seq sleep systemd-ask-password systemd-cryptsetup systemd-escape \

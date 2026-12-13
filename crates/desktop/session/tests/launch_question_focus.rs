@@ -32,24 +32,9 @@ const APP: &str = "so.tilo.remote";
 /// What the person calls the first connection they add.
 const NAME: &str = "Build box";
 
-/// Whether `target` is drawn anywhere: a control a window holds open but shows nowhere (a menu's
-/// items while its menu is closed) stands nowhere, and a click aimed at it lands on nothing.
-fn drawn(target: &Value) -> bool {
-    target["rect"].as_array().is_some_and(|rect| {
-        rect.len() == 4
-            && rect[2].as_f64().is_some_and(|width| width > 0.0)
-            && rect[3].as_f64().is_some_and(|height| height > 0.0)
-    })
-}
+use crate::common::helpers::target_drawn as drawn;
 
-/// The controls `device` shows whose name is `name` or starts with it, drawn or not.
-fn named(device: &Device, name: &str) -> Vec<Value> {
-    let answer = device.ask(&json!({"op": "list_targets", "prefixes": [name]}));
-    answer["targets"]
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| panic!("{} lists its controls: {answer}", device.label))
-}
+use crate::common::helpers::device_named as named;
 
 /// Wait until `device` draws a control whose name is `name` or starts with it, at a place that
 /// has not moved between two readings: a window still arriving moves its controls from one pass
@@ -107,14 +92,7 @@ fn click(device: &Device, name: &str) -> Value {
     target
 }
 
-/// Whether the session says `words` anywhere, as a screen reader hears it: the shell's own parts,
-/// and every app's window, whose fields say what the person typed into them.
-fn says(device: &Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as says;
 
 /// A person whose Remote Desktop is installed: the app asks about the internet the first time it
 /// starts in their workspace.

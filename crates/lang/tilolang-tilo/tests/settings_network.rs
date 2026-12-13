@@ -1,13 +1,6 @@
 //! The Network pane's policy on open networks: the switch in the pane, and what it says of a
 //! saved network that asks for no password while this device asks before joining one.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::path::Path;
 
 use tilolang_runtime::delegate::Invocation;
@@ -73,9 +66,7 @@ const VPN: &str =
 const TETHERING: &str =
     r#"{"available": false, "hotspot": false, "band": "automatic", "clients": []}"#;
 
-fn me() -> Actor {
-    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
-}
+use crate::common::ada as me;
 
 struct Pane {
     host: Host,
@@ -91,26 +82,7 @@ impl Pane {
 
     /// The window open on the page `name`, on a device that reads `network` and `modem`.
     fn pane_of(name: &str, network: &str, modem: &str) -> Self {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-        let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-        let ids = tilolang::IdsLock::parse(
-            &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-        )
-        .expect("its ids parse");
-        let metas = crate::fixtures::settings_packages().expect("the platform's packages read");
-        let host = Host::new(me(), || None).expect("a host");
-        // The device's own resources are the platform's packages this package names, loaded
-        // here as a window's process loads them: what a read of `device.network` answers from.
-        for meta in tilolang_tilo::platform::named_platform_packages_of(&source)
-            .expect("the platform's packages read")
-        {
-            host.runtime()
-                .load_foreign(meta)
-                .expect("the device is loaded");
-        }
-        let compiled =
-            tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
-        host.load_compiled(&compiled).expect("the package loads");
+        let (host, compiled) = crate::common::load_settings_with_platform_packages();
         host.root_of(APP).expect("the app's root");
         let _ = name;
         let view = compiled

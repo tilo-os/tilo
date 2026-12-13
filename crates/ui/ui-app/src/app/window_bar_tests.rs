@@ -186,7 +186,7 @@ fn an_app_in_its_own_process_is_searched_and_its_history_opened_from_the_window_
         socket: shell_side,
         pending: Vec::new(),
     };
-    let mut app = super::super::framework_history_tests::app_with_root(
+    let mut app = super::super::testing::app_with_root(
         crate::State::new(),
         Box::new(Note {
             text: "Cat cat concat cat".into(),
@@ -263,7 +263,7 @@ fn an_app_in_its_own_process_is_searched_and_its_history_opened_from_the_window_
     // The window's History control opens the app's History panel, and the app says it is open.
     tell(&mut app, &mut shell, ToolbarEvent::History);
     // The app opens it on its next frame, as its runner draws one.
-    super::super::framework_history_tests::layout(&mut app);
+    super::super::testing::layout(&mut app);
     assert_eq!(
         app.window_history_control(),
         Some(HistoryControl::Open),
@@ -280,7 +280,7 @@ fn an_app_in_its_own_process_is_searched_and_its_history_opened_from_the_window_
 fn the_bar_options_and_replacement_are_the_apps_search() {
     use crate::window_toolbar::SearchCount;
 
-    let mut app = super::super::framework_history_tests::app_with_root(
+    let mut app = super::super::testing::app_with_root(
         crate::State::new(),
         Box::new(Note {
             text: "Cat cat concat cat".into(),
@@ -445,7 +445,7 @@ fn native_frame(app: &mut App) {
     }
     app.update_native_model();
     app.sync_model(false);
-    super::super::framework_history_tests::layout(app);
+    super::super::testing::layout(app);
 }
 
 /// An app with an address in its own process, on one end of its shell-ui connection.
@@ -456,10 +456,8 @@ fn omnibox_app() -> (App, ShellEnd) {
         socket: shell_side,
         pending: Vec::new(),
     };
-    let mut app = super::super::framework_history_tests::app_with_root(
-        crate::State::new(),
-        Box::new(Omnibox::default()),
-    );
+    let mut app =
+        super::super::testing::app_with_root(crate::State::new(), Box::new(Omnibox::default()));
     app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
     (app, shell)
 }

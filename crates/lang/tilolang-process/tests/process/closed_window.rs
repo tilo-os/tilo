@@ -85,7 +85,7 @@ fn press_send(host: &mut TilolangProcess, window: &mut Window) {
     settle(host, window);
     tilo_ui_base::press::forget();
     assert!(
-        host.instances().next().unwrap().waits_on_calls(),
+        super::sole_hosted(&host).waits_on_calls(),
         "the press waits on the person's yes, so the instance outlives its window"
     );
 }
@@ -118,10 +118,7 @@ fn a_closed_windows_instance_leaves_the_apps_invocations_to_the_window_that_repl
     );
     press_send(&mut host, &mut window);
     assert!(
-        host.instances()
-            .next()
-            .expect("the instance runs")
-            .takes_invocations(),
+        super::sole_hosted(&host).takes_invocations(),
         "a window's instance takes the invocations the device addresses to its app"
     );
 
@@ -130,10 +127,7 @@ fn a_closed_windows_instance_leaves_the_apps_invocations_to_the_window_that_repl
     // device no longer has.
     drop(window);
     settle_with_no_view(&mut host);
-    let still = host
-        .instances()
-        .next()
-        .expect("the instance keeps the run the press made");
+    let still = super::sole_hosted(&host);
     assert!(
         still.waits_on_calls(),
         "the run the person started is still on its way"
@@ -182,10 +176,7 @@ fn a_closed_windows_instance_leaves_the_apps_invocations_to_the_window_that_repl
     );
     settle_all(&mut host, &mut [&mut again], |_| false);
     let answer = answered(&sent, 1).expect("the device hears how the invocation ended");
-    assert!(
-        matches!(answer, tilo_actions::InvocationUpdate::Succeeded { .. }),
-        "the app answered the invocation: {answer:?}"
-    );
+    super::assert_succeeded(&answer, "the app answered the invocation");
     assert_eq!(
         count_of(host.instances().last().expect("the app runs")),
         1,

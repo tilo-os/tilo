@@ -438,13 +438,7 @@ fn fast_typing_around_an_edit_from_elsewhere_keeps_both() {
         &add_text,
         &serde_json::json!({ "text": "Written from elsewhere." }),
     );
-    assert!(
-        matches!(
-            answered,
-            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-        ),
-        "the call wrote into the note: {answered:?}"
-    );
+    super::assert_succeeded(&answered, "the call wrote into the note");
     let second = " then more words typed straight after it.".repeat(10);
     session.window.type_text(&second);
     session.settle();
@@ -480,13 +474,7 @@ fn replace_in_note(session: &mut Session, query: &str, with: &str) {
     ] {
         let address = ui::tilo_actions::ActionAddress::new(note.as_str(), action).encode();
         let answered = session.invoke_doing(&address, &arguments);
-        assert!(
-            matches!(
-                answered,
-                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
-            ),
-            "the {action} wrote into the note: {answered:?}"
-        );
+        super::assert_succeeded(&answered, &format!("the {action} wrote into the note"));
     }
     session.settle();
 }

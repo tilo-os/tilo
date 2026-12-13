@@ -1094,7 +1094,6 @@ doc = false
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
 "tilo-compositor" = { path = "../../crates/desktop/compositor", default-features = false, features = ["test-support"] }
 "tilo-connectivity-service" = { path = "../../crates/os/connectivity-service", default-features = false, features = [] }
-"tilo-connector" = { path = "../../crates/integrations/connector", default-features = false, features = [] }
 "tilo-contact-directory" = { path = "../../crates/core/tilo-contact-directory", default-features = false, features = [] }
 "tilo-content" = { path = "../../crates/core/content", default-features = false, features = ["default", "dir"] }
 "tilo-content-blocker" = { path = "../../crates/engines/content-blocker", default-features = false, features = [] }
@@ -1150,7 +1149,6 @@ doc = false
 "tilo-fs" = { path = "../../crates/core/fs", default-features = false, features = ["default", "document-media", "filesystem", "tree-sync"] }
 "tilo-fs-client" = { path = "../../crates/core/tilo-fs-client", default-features = false, features = [] }
 "tilo-fs-content" = { path = "../../crates/core/fs-content", default-features = false, features = [] }
-"tilo-fs-native" = { path = "../../crates/core/fs-native", default-features = false, features = [] }
 "tilo-fs-protocol" = { path = "../../crates/core/fs-protocol", default-features = false, features = [] }
 "tilo-git" = { path = "../../crates/engines/tilo-git", default-features = false, features = [] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
@@ -3600,7 +3598,6 @@ doc = false
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
 "tilo-compositor" = { path = "../../crates/desktop/compositor", default-features = false, features = ["test-support"] }
 "tilo-connectivity-service" = { path = "../../crates/os/connectivity-service", default-features = false, features = [] }
-"tilo-connector" = { path = "../../crates/integrations/connector", default-features = false, features = [] }
 "tilo-contact-directory" = { path = "../../crates/core/tilo-contact-directory", default-features = false, features = [] }
 "tilo-content" = { path = "../../crates/core/content", default-features = false, features = ["default", "dir"] }
 "tilo-content-blocker" = { path = "../../crates/engines/content-blocker", default-features = false, features = [] }
@@ -3656,7 +3653,6 @@ doc = false
 "tilo-fs" = { path = "../../crates/core/fs", default-features = false, features = ["default", "document-media", "filesystem", "tree-sync"] }
 "tilo-fs-client" = { path = "../../crates/core/tilo-fs-client", default-features = false, features = [] }
 "tilo-fs-content" = { path = "../../crates/core/fs-content", default-features = false, features = [] }
-"tilo-fs-native" = { path = "../../crates/core/fs-native", default-features = false, features = [] }
 "tilo-fs-protocol" = { path = "../../crates/core/fs-protocol", default-features = false, features = [] }
 "tilo-git" = { path = "../../crates/engines/tilo-git", default-features = false, features = [] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }

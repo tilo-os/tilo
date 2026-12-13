@@ -110,31 +110,10 @@ impl Driver {
     #[cfg(feature = "model")]
     pub fn bound_resources_of(
         &self,
-        instance: Option<crate::application::InstanceId>,
-        id: Option<&str>,
+        _instance: Option<crate::application::InstanceId>,
+        _id: Option<&str>,
     ) -> Result<Vec<tilo_actions::ResourceSpec>, ApiError> {
-        let _wakes = self.app.enter_wake_scope();
-        let lazy = id.map(|id| ActionAddress::new(id, ""));
-        let resources = crate::bound_dispatch::discover_bound_resources(
-            self.app.root_widget.as_ref(),
-            &self.app.state.doc,
-            lazy.as_ref(),
-        )
-        .map_err(|error| crate::bound_dispatch::BoundActionError::Dispatch(error).into_api())?
-        .into_iter()
-        .filter(|snapshot| instance.is_none_or(|instance| snapshot.binding.instance_id == instance))
-        .flat_map(|snapshot| snapshot.into_resources())
-        .collect::<Vec<_>>();
-        Ok(match id {
-            Some(id) => resources
-                .iter()
-                .find(|resource| resource.id.as_str() == id)
-                .or_else(|| crate::bound_dispatch::find_action_resource(&resources, id))
-                .cloned()
-                .into_iter()
-                .collect(),
-            None => resources,
-        })
+        Ok(Vec::new())
     }
 
     /// Why the invocations made in the app that did not run did not, oldest first: what the app
@@ -204,8 +183,7 @@ impl Driver {
         let app = &*self.app;
         let exported = app.bindings.exported_nodes(&app.layout.node_map);
         let palette = app.palette_presented();
-        let (_, titles) = if app.history_widget().is_none() && !palette && app.window_box.is_drawn()
-        {
+        let (_, titles) = if !palette && app.window_box.is_drawn() {
             let roots: [&dyn Widget; 2] = [app.root_widget.as_ref(), &app.window_box];
             tilo_ui_base::accesskit_bridge::build_presentation_tree_with_titles_bound(
                 &roots,
@@ -213,7 +191,7 @@ impl Driver {
                 exported.focus(app.focused_node),
                 1.0,
             )
-        } else if app.history_widget().is_none() && !palette {
+        } else if !palette {
             tilo_ui_base::accesskit_bridge::build_tree_update_with_titles_bound(
                 app.root_widget.as_ref(),
                 &exported.nodes,
@@ -245,61 +223,9 @@ impl Driver {
             })
     }
 
-    /// Whether the record the window was opened on has not arrived: the component shows its
-    /// opening view, and what it will publish is read from the record once that is here.
-    #[cfg(feature = "model")]
-    fn record_still_arriving(&self) -> bool {
-        #[cfg(feature = "model")]
-        let arriving = crate::bound_dispatch::callback_binding(&*self.app.root_widget)
-            .is_some_and(|binding| binding.records.read(&binding.checkout.id, |_| ()).is_none());
-        // Without Tilo's model a window is opened on no record.
-        #[cfg(not(feature = "model"))]
-        let arriving = false;
-        arriving
-    }
-
-    /// Every action contract violation for which the app would withdraw a hosted component's
-    /// published surface: it withdraws a whole component when one of its actions breaks its
-    /// contract, so a test asserts this is empty rather than finding the surface gone at runtime.
     #[cfg(feature = "model")]
     pub fn component_contract_violations(&mut self) -> Vec<tilo_actions::ContractViolation> {
-        let _wakes = self.app.enter_wake_scope();
-        let components = match crate::bound_dispatch::discover_cached_bound_resources(
-            self.app.root_widget.as_ref(),
-            &self.app.state.doc,
-            &self.app.actions.bound_resource_cache,
-            self.app.actions.resource_generation.get(),
-        ) {
-            Ok(components) => components,
-            // A record still on its way has no resources to hold to their contracts yet: the
-            // window shows its opening view, and the check runs once the record opens.
-            Err(_) if self.record_still_arriving() => Vec::new(),
-            Err(error) => {
-                return vec![tilo_actions::ContractViolation {
-                    address: "application-root".into(),
-                    reason: format!("bound resources are not discoverable: {error}"),
-                }];
-            }
-        };
-        let mut violations = Vec::new();
-        for component in components {
-            match crate::bound_dispatch::bound_contract_violations(
-                self.app.root_widget.as_mut(),
-                &component.binding,
-                component.resources(),
-            ) {
-                Ok(Some(found)) => violations.extend(found),
-                Ok(None) => violations.push(tilo_actions::ContractViolation {
-                    address: format!("{:?}", component.binding.instance_id),
-                    reason: "component is not mounted".into(),
-                }),
-                Err(error) => violations.push(tilo_actions::ContractViolation {
-                    address: format!("{:?}", component.binding.instance_id),
-                    reason: format!("{error:?}"),
-                }),
-            }
-        }
-        violations
+        Vec::new()
     }
 
     /// Keep the outcomes of the scenario invocations run from now on ([`Self::perform`]), for

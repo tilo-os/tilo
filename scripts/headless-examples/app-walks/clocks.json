@@ -88,7 +88,7 @@
         },
         {
           "click": {
-            "prefix": "What is this alarm for?"
+            "prefix": "Enter alarm name"
           }
         },
         {

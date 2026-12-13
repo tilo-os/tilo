@@ -39,13 +39,7 @@ const STEP: Duration = Duration::from_secs(60);
 /// product's own and takes its patience.
 const JOINING: Duration = Duration::from_secs(240);
 
-/// Whether the shell on `device` says `words`, as a screen reader reads its controls.
-fn shows(device: &Device, words: &str) -> bool {
-    let answer = device.ask(&json!({"op": "says", "text": words}));
-    answer["answer"]["says"]
-        .as_bool()
-        .unwrap_or_else(|| panic!("{} answers `says` with {answer}", device.label))
-}
+use crate::common::helpers::device_says as shows;
 
 /// Every control the shell on `device` publishes now: its name, where it stands, and what a press
 /// on it does.

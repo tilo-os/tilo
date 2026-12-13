@@ -2004,31 +2004,7 @@ impl MediaGrid {
         card_columns(width, self.extent, self.column_gap)
     }
 
-    /// `count` cards at `aspect` on their way from `from`, asked at
-    /// `since`: each reserves a card's art and text block and steps through
-    /// the framework's placeholder ([`crate::widget::ArrivingView`]). The
-    /// cards stand in one region, so the grid names its source once.
-    pub fn arriving(
-        count: usize,
-        aspect: MediaAspect,
-        from: &tilo_ui_base::arriving::Source,
-        since: tilo_process_services::time::Instant,
-    ) -> Self {
-        Self::of(
-            (0..count)
-                .map(|_| {
-                    crate::widget::ArrivingView::placeholder_since(
-                        from.clone(),
-                        since,
-                        tilo_ui_base::widget::SkeletonShape::Media(aspect),
-                    )
-                })
-                .collect(),
-        )
-    }
-
-    /// A grid of `cards` that are not all [`MediaCard`]s yet: cards on their way, each an
-    /// [`crate::widget::ArrivingView`] shaped as a card.
+    /// A grid of `cards` that are not all [`MediaCard`]s yet.
     pub fn of(cards: Vec<Element>) -> Self {
         let mut grid = Self::new(Vec::new());
         grid.cards = cards;

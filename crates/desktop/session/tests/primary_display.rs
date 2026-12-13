@@ -17,22 +17,14 @@
 use std::time::Duration;
 
 use crate::common::window::Client;
-use settings_store::hardware::{
-    DisplayConfig, DisplaySet, DisplayTransaction, OutputConfig as StoredOutput,
-};
+use settings_store::hardware::{DisplayConfig, DisplayTransaction, OutputConfig as StoredOutput};
 use tilo_compositor::OutputConfig;
 use tilo_session::{Options, Session};
 
 const WIDTH: i32 = 1000;
 const HEIGHT: i32 = 700;
 
-/// Let the session run until `done` holds.
-#[track_caller]
-fn until(session: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
-    crate::common::wait_for(session, "what the test asked of the session", |session| {
-        done(session).then_some(())
-    });
-}
+use crate::common::helpers::until_ok as until;
 
 /// A session whose two displays sit side by side, `HEADLESS-1` on the left and `HEADLESS-2` on the
 /// right.
@@ -81,24 +73,7 @@ fn right() -> (i32, i32, i32, i32) {
     (WIDTH, 0, WIDTH, HEIGHT)
 }
 
-/// The displays attached now, as Settings sees them, and the set they make.
-fn attached(session: &mut Session) -> (Vec<String>, DisplaySet) {
-    let snapshot = session
-        .compositor()
-        .display_snapshot()
-        .cloned()
-        .expect("the displays are published");
-    let descriptors: Vec<_> = snapshot
-        .outputs
-        .iter()
-        .map(|output| output.descriptor.clone())
-        .collect();
-    let connectors = descriptors
-        .iter()
-        .map(|descriptor| descriptor.connector.clone())
-        .collect();
-    (connectors, DisplaySet::of_descriptors(&descriptors))
-}
+use crate::common::helpers::attached;
 
 /// Make `primary` the display the person chose, the way Settings does: the configuration the displays
 /// attached now already have, with that one made primary, asked for as the display change the

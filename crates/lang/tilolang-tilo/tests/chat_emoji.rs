@@ -48,25 +48,7 @@ fn call(r: &Device, action: &str, args: Vec<Value>) -> Value {
     }
 }
 
-/// The transcript's rows, each its node.
-fn rows(view: &mut ViewInstance) -> Vec<UiNode> {
-    view.poll_patches().unwrap();
-    let list = view
-        .tree()
-        .first_of_kind("ui.VirtualList")
-        .expect("a transcript")
-        .key
-        .clone();
-    let len = view.list_len(&list).unwrap_or(0);
-    (0..len)
-        .filter_map(|i| {
-            let key = view.row_key(&list, i);
-            view.menu_row(&list, key.as_deref());
-            view.poll_patches().unwrap();
-            view.row(&list, i).unwrap().cloned()
-        })
-        .collect()
-}
+use crate::common::transcript_rows as rows;
 
 /// The workspace's emoji record as a window holds it for its views: what the picker and the
 /// reaction strip draw from, and where the picker's "Add emoji" adds through the record's

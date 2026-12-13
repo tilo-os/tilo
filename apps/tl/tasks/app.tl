@@ -923,11 +923,13 @@ action assign_many(chosen: List<Task>, who: Option<Actor>) uses time (
     }
 }
 
-/// Whether `who` may be given a task by `me`: an agent, `me`, or a person of the workspace. A
-/// task assigned to someone the workspace does not hold would be one nobody is doing. A host
-/// that knows no membership at all (none but a workspace's own policy names it) refuses no one
-/// by it, so a window staged for a shot or a test that names nobody still takes an assignee.
+/// An agent must still be a workspace member when the assignment runs. The
+/// picker can outlive a grant. For people, a host with no membership reading
+/// (such as a preview) keeps accepting the names it was given.
 fn in_workspace(who: Actor, me: Actor) -> Bool {
+    if who.kind() == .agent {
+        return workspace.members.people.contains(who)
+    }
     who.kind() != .person
         or who == me
         or workspace.members.people.is_empty()
@@ -2192,7 +2194,7 @@ template view task_body(t: Task) {
                 ui.Checkbox(bind: t.done) {
                     on check: check(t)
                 }
-                ui.TextInput(bind: t.title, placeholder: "What to do", title: true, fill: 1.0)
+                ui.TextInput(bind: t.title, placeholder: "Enter task title", title: true, fill: 1.0)
             }
             // What came before it in another tracker, and where it is read there: the number it
             // has here stands in the facts beside these, so a narrow page keeps its line whole.
@@ -2255,7 +2257,7 @@ template view task_body(t: Task) {
             }
             stack(lead: 1) {
                 std.origin(t)
-                ui.BlockEditor(bind: t.notes, placeholder: "Anything worth remembering about it.")
+                ui.BlockEditor(bind: t.notes, placeholder: "Add notes")
             }
         }
         std.body() {
@@ -2384,12 +2386,7 @@ view project_page(p: Project) {
             stack(gap: .related) {
                 // The page's title is the input the window's own bar names it by, alone on its
                 // line: what the window puts beside a title stands there.
-                ui.TextInput(
-                    bind: p.name,
-                    placeholder: "What the work goes towards",
-                    title: true,
-                    fill: 1.0,
-                )
+                ui.TextInput(bind: p.name, placeholder: "Enter name", title: true, fill: 1.0)
                 // Whether it is a project or an area is the field's own chip, and what the one
                 // the project is says of the work it holds.
                 facts(p)
@@ -2401,7 +2398,7 @@ view project_page(p: Project) {
                     },
                     secondary: true,
                 )
-                ui.BlockEditor(bind: p.notes, placeholder: "What it is for.")
+                ui.BlockEditor(bind: p.notes, placeholder: "Add description")
             }
             section("People") {
                 for person in p.people {
@@ -2409,7 +2406,7 @@ view project_page(p: Project) {
                         ui.Avatar(name: person.name)
                         ui.Text(person.name)
                         ui.Text(person.role, secondary: true)
-                        ui.Button("Remove", icon: .user_minus, role: .destructive) {
+                        ui.Button("Remove", icon: .user_minus) {
                             on press: remove_person(p, person)
                         }
                     }
@@ -2423,7 +2420,7 @@ view project_page(p: Project) {
                     ui.TextInput(bind: whom, placeholder: "Add someone", fill: 1.0) {
                         on submit: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
                     }
-                    ui.TextInput(bind: doing, placeholder: "What they do", fill: 1.0) {
+                    ui.TextInput(bind: doing, placeholder: "Enter role", fill: 1.0) {
                         on submit: involve(p, whom, doing).then(set(whom, "")).then(set(doing, ""))
                     }
                     ui.Button("Add", icon: .plus) {

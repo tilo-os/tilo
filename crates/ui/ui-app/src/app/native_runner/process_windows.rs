@@ -134,9 +134,7 @@ impl<'a, 'b> ProcessWindows<'a, 'b> {
         let Some(mut app) = open(pending) else {
             return;
         };
-        app.prepare_native_presentation(crate::host_chrome::HostChrome::current(
-            app.input.platform,
-        ));
+        app.present_history_in_header();
         let mut handler = app.into_handler(&self.proxy, None, |_| {});
         handler.resumed(event_loop);
         drop(scope);

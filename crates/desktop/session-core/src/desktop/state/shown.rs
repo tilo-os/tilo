@@ -91,18 +91,6 @@ impl DesktopHandle {
     pub fn window_rect(&self, tab: TabId) -> Option<Rect> {
         self.shared.borrow().shown_tabs.window_rect(tab)
     }
-
-    /// Each window group's size on the display it is laid out on, as of the last layout: the tab's
-    /// content — the pixels the window draws — where the window has laid it out, and the whole
-    /// window where it has not. A group whose row is not drawn (its strip is not on screen, or its
-    /// display shows another strip) is not here; a host pictures it at the size its share of the
-    /// strip would give it. A picture of the window fills its card by this size: a card drawn from
-    /// it stands at the window's own aspect, so what the window shows fills the card rather than
-    /// leaving bars of ground round a smaller picture.
-    #[must_use]
-    pub fn group_sizes(&self) -> Vec<(GroupId, ui::kurbo::Size)> {
-        self.shared.borrow().shown_tabs.sizes()
-    }
 }
 
 /// Where a window the shell draws stands, and the bounds of the tab it shows.
@@ -169,16 +157,6 @@ impl ShownTabs {
     pub fn window_rect(&self, tab: TabId) -> Option<Rect> {
         let shown = self.0.iter().find(|shown| shown.tab == tab)?;
         Some(shown.window)
-    }
-
-    /// Each window group's size on its display: the tab's content where the window laid it out —
-    /// the pixels the window draws, which a picture of it shows — and the whole window where it has
-    /// not.
-    pub fn sizes(&self) -> Vec<(GroupId, ui::kurbo::Size)> {
-        self.0
-            .iter()
-            .map(|shown| (shown.group, shown.content.unwrap_or(shown.window).size()))
-            .collect()
     }
 }
 

@@ -10,10 +10,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use tilo_actions::InvocationId;
-use tilo_actions::remote::{
-    InvokeArgument, InvokeRequest, RemoteActionMessage, RemoteActionTarget,
-};
+use tilo_actions::remote::{InvokeArgument, RemoteActionMessage, RemoteActionTarget};
 use tilo_runtime::device::keep::servers::applied;
 use tilo_server_protocol::WorkSetting;
 use tilo_server_protocol::WorkspaceId;
@@ -34,22 +31,13 @@ async fn try_ask(
     action: &str,
     argument: Value,
 ) -> Result<RemoteActionMessage, String> {
-    let message = RemoteActionMessage::Invoke(InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(workspace, action),
-        argument: InvokeArgument::Json(match argument {
+    let message = RemoteActionMessage::Invoke(crate::keep::common::invoke_request(
+        RemoteActionTarget::workspace_governance(workspace, action),
+        InvokeArgument::Json(match argument {
             Value::Object(object) => object,
             _ => return Err("arguments are an object".into()),
         }),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    });
+    ));
     tilo_test_env::within(
         "the serving device answers the action",
         linked.actions.ask_message(message),

@@ -38,20 +38,7 @@ fn session(root: &std::path::Path) -> (Session, Vec<String>) {
     (session, notes.into_iter().take(2).collect())
 }
 
-/// The ids of the notes the seeded notes app holds, in the order it lists them.
-fn note_ids(session: &Session) -> Vec<String> {
-    fn find(resources: &[tilo_actions::ResourceSpec], out: &mut Vec<String>) {
-        for resource in resources {
-            if resource.kind.ends_with(".Note") {
-                out.push(resource.id.as_str().to_owned());
-            }
-            find(&resource.children, out);
-        }
-    }
-    let mut out = Vec::new();
-    find(&session.resources(), &mut out);
-    out
-}
+use crate::common::helpers::note_ids;
 
 /// Show the style `preset` the way a person does: the three canvas presets through the
 /// bar's own style switch (the shell's `show_style`), the desktop through the preset it is

@@ -43,9 +43,6 @@ pub mod animation_schedule;
 #[cfg(feature = "model")]
 mod action_directory_snapshot;
 #[cfg(feature = "model")]
-mod bound_document_sync;
-mod close_admission;
-#[cfg(feature = "model")]
 mod follow_ups;
 #[cfg(feature = "model")]
 mod handoff;
@@ -63,9 +60,6 @@ mod window_box;
 mod model_lifecycle;
 #[cfg(feature = "model")]
 mod presences;
-mod retirement_assembly;
-#[cfg(test)]
-mod retirement_lifecycle_tests;
 #[cfg(feature = "model")]
 mod surface_route;
 include!("app/floating.rs");
@@ -107,8 +101,6 @@ pub const WINDOW_LOST: &str = "the window stopped without being closed";
 pub const WINDOW_LOST_EXIT_CODE: i32 = 70;
 
 mod content_zoom;
-#[cfg(test)]
-pub(crate) mod control_result_probe;
 pub mod driver;
 #[cfg(test)]
 mod driver_apps_a_tests;
@@ -127,8 +119,6 @@ mod driver_layout_check_tests;
 #[cfg(test)]
 mod driver_metrics_tests;
 #[cfg(test)]
-mod driver_owner_tests;
-#[cfg(test)]
 mod driver_palette_tests;
 #[cfg(test)]
 mod driver_resource_arguments_tests;
@@ -142,8 +132,6 @@ mod driver_widget_tests;
 mod driver_window_bar_tests;
 mod held_input;
 mod input_publication;
-#[cfg(feature = "model")]
-mod local_input_capture;
 #[cfg(test)]
 mod session_tests;
 mod surface;
@@ -263,7 +251,6 @@ impl From<accesskit_winit::Event> for UserEvent {
         }
     }
 }
-use crate::focus_navigation::Direction;
 use crate::state::State;
 #[cfg(feature = "model")]
 use ::collaboration::ActionDirectoryRequest;
@@ -503,9 +490,6 @@ struct OpenResourceSearchCache {
     provider: crate::search::OpenResourceSearch,
 }
 
-#[cfg(test)]
-use crate::bound_dispatch::find_action_resource;
-
 /// Runtime audit result for one interactive control.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ControlBindingStatus {
@@ -539,25 +523,13 @@ pub use crate::{action_locus::ActionUiRoute, floating_surface::PaintedActionMark
     )
 )]
 pub struct App {
-    #[cfg(feature = "model")]
-    retirement: Option<crate::semantic_document_read::retirement::RootRetirementPrelude>,
     #[cfg(all(any(windows, target_os = "linux"), feature = "host"))]
     startup_renderer: Option<native_runner::startup::RendererPreparation>,
     control_domain: tilo_ui_base::ControlDomain,
     wake_scope: Option<tilo_process_services::wake::WakeScope>,
     state: Box<State>,
     root_widget: Box<dyn Widget>,
-    #[cfg(feature = "model")]
-    history: Option<crate::history_mode::host::HistoryChrome>,
-    #[cfg(feature = "model")]
-    #[cfg(any(test, feature = "test-support"))]
-    controlled_installed_history_definition:
-        Option<&'static crate::history_mode::HistoryDefinition>,
     framework_input: std::rc::Rc<Cell<bool>>,
-    #[cfg(feature = "model")]
-    history_key_release: bool,
-    #[cfg(feature = "model")]
-    history_focus: Option<tilo_ui_base::widget::layout::CompositionFocus>,
     text_renderer: TextRenderer,
     palette_source: PaletteSource,
     watch_system_settings: bool,
@@ -565,7 +537,6 @@ pub struct App {
     bindings: tilo_ui_base::widget::bound_nodes::BoundNodeMap,
     #[cfg(feature = "model")]
     component_close_reports: Vec<crate::application::ComponentCloseReport>,
-    close_admission: crate::close_admission::Admission,
     /// A window asked for the thing a report is about, until the person points
     /// at it or leaves ([`report_point::Pointing`]).
     #[cfg(feature = "model")]
@@ -613,8 +584,6 @@ pub struct App {
 
     #[cfg(feature = "model")]
     collaboration: CollaborationRuntime,
-    #[cfg(feature = "model")]
-    local_input_capture: local_input_capture::LocalInputCapture,
     pub presence_ctx: PresenceCtx,
     /// The person this window acts for: who its actions are made by.
     local_author: tilo_actions::MemberId,
@@ -639,15 +608,10 @@ pub struct App {
     /// Compared against [`tilo_ui_base::widget::Widget::fullscreen_intent`] each frame so a steady desired
     /// state issues one `set_fullscreen` call — see [`fullscreen_request_decision`].
     window: WindowRuntime,
-    #[cfg(feature = "model")]
-    autosave_generation: u64,
-    #[cfg(feature = "model")]
-    document_routes: crate::history_mode::routes::OwnerDocumentRoutes,
 
     actions: Box<ActionRuntime>,
     /// The window presents search itself (its palette), rather than a shell hosting the app.
     search_presented: bool,
-    native_document_chrome: bool,
     #[cfg(feature = "model")]
     continuation: ContinuationRuntime,
     #[cfg(feature = "model")]
@@ -728,21 +692,6 @@ struct AppConstructionInputs {
 }
 
 impl AppConstructionInputs {
-    #[cfg(feature = "model")]
-    fn native_component(
-        inputs: crate::application::ComponentRunnerInputs,
-        binding: &crate::bound_dispatch::CallbackBinding,
-    ) -> Self {
-        Self::component_with_services(
-            inputs,
-            binding,
-            Self::production().with_manager(
-                ::collaboration::native_initial::take_manager()
-                    .unwrap_or_else(|| CollaborationManager::for_resource(&binding.checkout)),
-            ),
-        )
-    }
-
     /// What a mounted window is made with: the process's installed services and the launch's
     /// identity, with the app's own theme, fonts and presence.
     #[cfg(feature = "model")]
@@ -761,63 +710,6 @@ impl AppConstructionInputs {
         services.local_author = ConstructionValue::Ready(identity.author.clone());
         services.surface_id = ConstructionValue::Ready(format!("mounted:{}", identity.instance));
         services
-    }
-
-    #[cfg(feature = "model")]
-    fn component_with_services(
-        inputs: crate::application::ComponentRunnerInputs,
-        binding: &crate::bound_dispatch::CallbackBinding,
-        mut services: Self,
-    ) -> Self {
-        services.configured_theme = ConstructionValue::Ready(inputs.theme);
-        services.text_renderer = ConstructionValue::Ready(inputs.text_renderer);
-        services.palette_source = PaletteSource::Host;
-        services.local_author = ConstructionValue::Ready(binding.author.clone());
-        let mut presence = services.presence_ctx.resolve();
-        presence.add_own_identity(binding.author.clone());
-        services.presence_ctx = ConstructionValue::Ready(presence);
-        services
-    }
-
-    #[cfg(feature = "model")]
-    fn component(
-        inputs: crate::application::ComponentRunnerInputs,
-        binding: &crate::bound_dispatch::CallbackBinding,
-    ) -> Self {
-        let mut presence = PresenceCtx::empty();
-        presence.set_own_identity([binding.author.clone()]);
-        Self {
-            control_domain: None,
-            #[cfg(feature = "model")]
-            collab_manager: CollaborationManager::disabled(),
-            #[cfg(feature = "model")]
-            // A host may put the window on a workspace after it is built.
-            delivery: WorkspaceDelivery::LINKED,
-            configured_theme: ConstructionValue::Ready(inputs.theme),
-            text_renderer: ConstructionValue::Ready(inputs.text_renderer),
-            palette_source: PaletteSource::Host,
-            watch_system_settings: false,
-            local_author: ConstructionValue::Ready(binding.author.clone()),
-            presence_ctx: ConstructionValue::Ready(presence),
-            surface_id: ConstructionValue::Ready(format!(
-                "component:{}:{}",
-                binding.instance_id, binding.lifetime_id
-            )),
-            debug_mode: || false,
-            theme_store_stamp: || None,
-            screen_reader: || None,
-            your_colour: || None,
-            high_contrast: || false,
-            reduce_motion: || false,
-            text_scale: || 1.0,
-            ui_scale: || 1.0,
-            #[cfg(feature = "model")]
-            pending_continuation_restore: || None,
-            profiler: || None,
-            floating_surface_client: || None,
-            #[cfg(feature = "model")]
-            startup_presence_scope: || None,
-        }
     }
 
     /// What a window opened in the workspace is made with: [`Self::production`], joined to the
@@ -978,48 +870,8 @@ impl App {
             })
     }
 
-    /// Mount an already prepared component with explicit presentation and local services.
-    #[cfg(feature = "model")]
-    pub fn from_component(
-        component: crate::application::AppComponent,
-        inputs: crate::application::ComponentRunnerInputs,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        Self::from_component_using(component, inputs, AppConstructionInputs::component)
-            .map(|app| *app)
-    }
-
-    /// Mount a checked component on an explicitly admitted collaboration manager.
-    #[cfg(feature = "model")]
-    pub fn from_component_with_collaboration(
-        component: crate::application::AppComponent,
-        inputs: crate::application::ComponentRunnerInputs,
-        collaboration: CollaborationManager,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        Self::from_component_using(component, inputs, |inputs, binding| {
-            let mut construction = AppConstructionInputs::component(inputs, binding);
-            construction.collab_manager = collaboration;
-            construction
-        })
-        .map(|app| *app)
-    }
-
-    /// Mount a standalone native component with the process's existing system services, including
-    /// record-scoped collaboration and accessibility.
-    #[cfg(feature = "model")]
-    pub fn from_component_with_native_services(
-        component: crate::application::AppComponent,
-        inputs: crate::application::ComponentRunnerInputs,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        Self::from_component_using(component, inputs, AppConstructionInputs::native_component)
-            .map(|app| *app)
-    }
-
-    #[cfg(feature = "model")]
     /// Mount a root that keeps no record of its own, with the process's installed system services
     /// and collaboration: the window of an app whose instance keeps its own state.
-    ///
-    /// # Errors
-    /// As [`Self::from_component`]: the window could not be laid out or bound.
     #[cfg(feature = "model")]
     pub fn from_mounted(
         root: Box<dyn crate::widget::AppWidget>,
@@ -1040,115 +892,6 @@ impl App {
             app.window.app_id = Some(identity.app_id.clone());
         }
         Ok(*app)
-    }
-
-    fn from_component_using(
-        mut component: crate::application::AppComponent,
-        inputs: crate::application::ComponentRunnerInputs,
-        construction: impl FnOnce(
-            crate::application::ComponentRunnerInputs,
-            &crate::bound_dispatch::CallbackBinding,
-        ) -> AppConstructionInputs,
-    ) -> Result<Box<Self>, crate::launch_error::LaunchError> {
-        let scope = ::collaboration::native_initial::take_component_scope().unwrap_or_default();
-        let retirement = component.take_root_retirement();
-        let mut assembly = retirement_assembly::ComponentAssemblyOwnership {
-            component: None,
-            scope: None,
-            retirement,
-        };
-        let scope = assembly.scope.insert(scope);
-        let component = assembly.component.insert(component);
-        let _entry = scope.enter();
-        let handle = scope.handle();
-        component.run_inside(&handle);
-        if let Err(error) = component.mount(move |event| forward_component_wake(&handle, &event)) {
-            return Err(component.setup_error(error));
-        }
-        let binding = component.callback_binding();
-        let inputs = construction(inputs, &binding);
-        if let Some(route) = inputs.collab_manager.requested_primary_route()
-            && !binding.matches_route(route)
-        {
-            tracing::warn!(
-                requested = ?route,
-                opened = %binding.checkout.id.as_str(),
-                "application binding does not match: the collaboration route asked for is not the record the window opened"
-            );
-            return Err(component.setup_error(crate::launch_error::LaunchError::BindingMismatch));
-        }
-        let history = component.history.take();
-        #[cfg(feature = "model")]
-        let stand_in = component.harness_device();
-        let behaviour = component.behaviour;
-        let input_surface_id = (behaviour.window == crate::application::WindowRole::InputSurface)
-            .then(|| component.app_id().to_owned());
-        let Some(component) = assembly.component.take() else {
-            return Err(crate::launch_error::LaunchError::Operation(
-                "component assembly no longer owns its component".to_owned(),
-            ));
-        };
-        let mut root = Box::new(crate::widget::BoundAppWidget::new(component));
-        let mut root_ownership = retirement_assembly::AppAssemblyOwnership {
-            retirement: assembly.retirement.take(),
-            root: None,
-            wake: assembly.scope.take(),
-            state: Some(State::new()),
-            control: None,
-            inputs: Some(inputs),
-            configured_theme: None,
-            screen_reader: None,
-            values: Default::default(),
-        };
-        let validation =
-            retirement_assembly::ValidationRetirement(&root_ownership.retirement, true);
-        if let Some(registration) = &history
-            && let Err(error) = registration.validate_root(root.as_ref())
-        {
-            return Err(root
-                .component
-                .setup_error(crate::launch_error::LaunchError::Operation(
-                    error.to_string(),
-                )));
-        }
-        validation.disarm();
-        root_ownership.root = Some(root);
-        let mut app = retirement_assembly::assemble(root_ownership);
-        app.autofocus_on_structure_change = behaviour.autofocus_on_structure_change;
-        app.appearance_reconcile = behaviour.appearance_reconcile;
-        app.set_capture_protected(behaviour.capture_protected);
-        #[cfg(feature = "model")]
-        {
-            let person = tilo_actions::Acting::member(app.local_author.clone());
-            app.collaboration.stand_in =
-                stand_in.map(|device| driver::StandIn::new(device, person));
-        }
-        app.floating.window_record = Some((
-            binding.checkout.id.route().to_owned(),
-            binding.checkout.kind.as_str().to_owned(),
-        ));
-        if let Some(app_id) = input_surface_id {
-            app.window.app_id = Some(app_id);
-        }
-        if let Some(registration) = history
-            && let Err(error) = app.install_history(registration)
-        {
-            app.close_components();
-            return Err(crate::launch_error::LaunchError::ComponentSetup {
-                source: Box::new(crate::launch_error::LaunchError::Operation(
-                    error.to_string(),
-                )),
-                record: Box::new(binding.checkout),
-                recovery: crate::launch_error::LaunchRecovery::new(
-                    Some(binding.records),
-                    app.take_component_close_reports(),
-                ),
-            });
-        }
-        if behaviour.window == crate::application::WindowRole::InputSurface {
-            app.drop_native_document_chrome();
-        }
-        Ok(app)
     }
 
     /// Current SDK transport health, including fail-closed publication errors.
@@ -1179,14 +922,9 @@ impl App {
     /// Recovery reports stay owned by this host until explicitly transferred.
     pub fn close_components(&mut self) {
         self.mark_semantic_tree_stale();
-        #[cfg(feature = "model")]
-        {
-            self.retire_semantic_root();
-        }
         self.control_domain.close();
         #[cfg(feature = "model")]
         {
-            self.actions.bound_document_sync = None;
             self.component_close_reports
                 .extend(crate::component_lifecycle::close_components(
                     self.root_widget.as_mut(),
@@ -1248,83 +986,9 @@ impl App {
         context
     }
 
-    /// Detached convenience for explicitly supplied managed roots. Production
-    /// launchers construct under their installed wake scope, then install History.
-    /// # Errors
-    /// Refuses invalid or mismatched managed owner registrations.
-    #[cfg(feature = "model")]
-    pub fn from_managed_root(
-        state: State,
-        root: crate::history_mode::ManagedRoot,
-    ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
-        Self::from_managed_root_with_constructor(state, root, Self::new)
-    }
-
-    /// Explicit fixture inputs, through the same validation and installation
-    /// boundary as the public managed constructor.
-    /// # Errors
-    /// Refuses invalid or mismatched managed owner registrations.
-    #[cfg(all(
-        any(test, all(feature = "native", feature = "test-support")),
-        feature = "model"
-    ))]
-    pub fn from_managed_root_with_controlled_inputs(
-        state: State,
-        root: crate::history_mode::ManagedRoot,
-    ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
-        Self::from_managed_root_with_constructor(state, root, |state, widget| {
-            let _entry = tilo_process_services::wake::WakeScope::enter_detached();
-            *Self::with_parts(None, state, widget, AppConstructionInputs::controlled())
-        })
-    }
-
-    #[cfg(feature = "model")]
-    fn from_managed_root_with_constructor(
-        state: State,
-        root: crate::history_mode::ManagedRoot,
-        construct: impl FnOnce(State, Box<dyn Widget>) -> Self,
-    ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
-        root.history.validate_root(root.widget.as_ref())?;
-        let mut app = construct(state, root.widget);
-        app.install_history(root.history)?;
-        Ok(app)
-    }
-
     /// Registered producer inventory; legacy private ownership remains unqualified.
     pub fn control_coverage(&self) -> tilo_ui_base::ControlCoverage {
         self.control_domain.coverage()
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn install_history(
-        &mut self,
-        registration: crate::history_mode::HistoryRegistration,
-    ) -> Result<(), crate::history_mode::HistoryRegistrationError> {
-        let _entry = self.enter_wake_scope();
-        self.root_widget.sync(&self.state.doc, &self.state.root);
-        registration.validate_root(self.root_widget.as_ref())?;
-        #[cfg(any(test, feature = "test-support"))]
-        let controlled_definition = registration.definition;
-        let host = tilo_startup_metrics::span("history-install", || {
-            crate::history_mode::host::HistoryHost::new(registration, &self.state.doc)
-        })?;
-        self.history = Some(Box::new(host));
-        self.layout.walks = runtime::TreeWalks::default();
-        if let Some(history) = &mut self.history {
-            history.set_control_domain(&self.control_domain);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.controlled_installed_history_definition = Some(controlled_definition);
-        }
-        // The tree was just synced against the record, which is the state
-        // pass a window owes before it first shows: nothing is pending until
-        // the model moves from here (or init_layout places focus), so a
-        // window whose frame lays the new tree out leaves no pass behind for
-        // an idle window to run.
-        self.needs_sync = false;
-        self.init_layout();
-        tilo_startup_metrics::span("history-validate", || self.validate_history_registration())
     }
 
     /// Construct an explicitly detached app for headless or test execution.
@@ -1352,13 +1016,6 @@ impl App {
     /// Construct a live app whose root factory captures a fresh owner.
     pub fn from_factory(state: State, factory: impl FnOnce() -> Box<dyn Widget>) -> Self {
         Self::from_factory_with_inputs(state, factory, AppConstructionInputs::workspace)
-    }
-
-    /// A window showing `factory`'s root that joins no workspace: what a launch shows while the record
-    /// it opens arrives with the workspace's join ([`crate::launch::window`]).
-    #[cfg(feature = "host")]
-    pub(crate) fn without_workspace(factory: impl FnOnce() -> Box<dyn Widget>) -> Self {
-        Self::from_factory_with_inputs(State::new(), factory, AppConstructionInputs::production)
     }
 
     fn from_factory_with_inputs(
@@ -1411,18 +1068,6 @@ impl App {
             inputs = inputs
                 .with_manager(::collaboration::native_initial::take_manager().unwrap_or_default());
         }
-        inputs.control_domain = Some(domain);
-        *Self::with_parts(Some(scope), state, root, inputs)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_scoped_parts_with_controlled_ownership(
-        scope: tilo_ui_base::WakeScope,
-        state: State,
-        root: Box<dyn Widget>,
-        domain: tilo_ui_base::ControlDomain,
-    ) -> Self {
-        let mut inputs = AppConstructionInputs::controlled();
         inputs.control_domain = Some(domain);
         *Self::with_parts(Some(scope), state, root, inputs)
     }
@@ -1578,11 +1223,7 @@ impl App {
         allow(dead_code, reason = "read by the native event loop")
     )]
     pub(crate) fn model_deadline(&self) -> Option<tilo_process_services::time::Instant> {
-        #[cfg(feature = "model")]
-        let at = self.local_input_capture_deadline();
-        #[cfg(not(feature = "model"))]
-        let at = None;
-        at.into_iter().chain(self.held_input_deadline()).min()
+        self.held_input_deadline()
     }
 
     pub(crate) fn permissions_moved(&self) -> bool {
@@ -1639,21 +1280,10 @@ impl App {
         )
     }
 
-    #[cfg(feature = "model")]
-    fn retire_semantic_root(&self) {
-        if let Some(retirement) = &self.retirement {
-            retirement.retire();
-        }
-    }
-
     fn close_wake_scope(&mut self) {
         #[cfg(feature = "model")]
         {
             self.send_held_answers(true);
-        }
-        #[cfg(feature = "model")]
-        {
-            self.retire_semantic_root();
         }
         if let Some(scope) = self.wake_scope.as_mut() {
             scope.close();
@@ -1680,25 +1310,131 @@ impl App {
     fn with_parts(
         wake_scope: Option<tilo_process_services::wake::WakeScope>,
         state: State,
-        root_widget: Box<dyn Widget>,
-        inputs: AppConstructionInputs,
+        mut root_widget: Box<dyn Widget>,
+        mut inputs: AppConstructionInputs,
     ) -> Box<Self> {
-        // Before the assembly resolves the app's font system below: a window's process finds the
-        // system's fonts once its first frame is presented (`find_system_fonts_after_first_frame`
-        // at the hosts), never in front of it.
         tilo_ui_base::font_catalog::defer_system_font_find_until_first_frame();
-        retirement_assembly::assemble(retirement_assembly::AppAssemblyOwnership {
+        let _entry = wake_scope.as_ref().map_or_else(
+            tilo_process_services::wake::WakeScope::enter_detached,
+            tilo_process_services::wake::WakeScope::enter,
+        );
+        let theme_was_ready = matches!(inputs.configured_theme, ConstructionValue::Ready(_));
+        let configured_theme = inputs.configured_theme.resolve_in_place();
+        let control_domain = inputs
+            .control_domain
+            .clone()
+            .unwrap_or_else(tilo_ui_base::control_domain::ControlDomain::outer);
+        tilo_ui_base::widget::controls::attach_controls(
+            root_widget.as_mut(),
+            &control_domain,
+            tilo_ui_base::control_domain::DomainAttachment::Initial,
+        );
+        control_domain.finish_initial_installation();
+        let text_renderer = inputs.text_renderer.resolve_in_place();
+        let local_author = inputs.local_author.resolve_in_place();
+        let presence_ctx = inputs.presence_ctx.resolve_in_place();
+        let screen_reader = (inputs.screen_reader)();
+        let floating = (inputs.floating_surface_client)();
+        if floating.is_some() {
+            tilo_ui_base::workspace_sync::hosted_by_shell();
+        }
+        let mut app = Box::new(App {
+            #[cfg(all(any(windows, target_os = "linux"), feature = "host"))]
+            startup_renderer: None,
+            control_domain,
+            wake_scope,
+            state: Box::new(state),
+            root_widget,
+            framework_input: std::rc::Rc::new(Cell::new(false)),
+            text_renderer,
+            palette_source: inputs.palette_source,
+            watch_system_settings: inputs.watch_system_settings,
+            layout: LayoutRuntime::new(),
+            bindings: tilo_ui_base::widget::bound_nodes::BoundNodeMap::new(),
             #[cfg(feature = "model")]
-            retirement: None,
-            root: Some(root_widget),
-            wake: wake_scope,
-            state: Some(state),
-            control: None,
-            inputs: Some(inputs),
-            configured_theme: None,
-            screen_reader: None,
-            values: Default::default(),
-        })
+            component_close_reports: Vec::new(),
+            #[cfg(feature = "model")]
+            report_pointing: None,
+            window_box: crate::widget::context_menu::ContextMenu::new(),
+            needs_sync: true,
+            theme: configured_theme.clone(),
+            debug_mode: (inputs.debug_mode)(),
+            focused_node: None,
+            focusable_order: Vec::new(),
+            focus_anchor: None,
+            pending_focus: None,
+            pending_node_focus: None,
+            autofocus_first: false,
+            autofocus_on_structure_change: false,
+            appearance_reconcile: false,
+            theme_store_stamp: (inputs.theme_store_stamp)(),
+            last_theme_store_check: tilo_process_services::time::now(),
+            theme_schedule: None,
+            input: InputRuntime::new(),
+            #[cfg(feature = "model")]
+            focus_history: HistoryRuntime::new(),
+            #[cfg(feature = "model")]
+            collaboration: CollaborationRuntime::new(
+                std::mem::replace(&mut inputs.collab_manager, CollaborationManager::disabled()),
+                inputs.delivery,
+                &local_author,
+            ),
+            presence_ctx,
+            local_author,
+            #[cfg(feature = "model")]
+            painted_permissions: 0,
+            theme_epoch: 0,
+            frame_theme_epoch: 0,
+            #[cfg(feature = "model")]
+            presence: PresenceRuntime::new(),
+            accessibility: Box::new(AccessibilityRuntime::new(configured_theme, screen_reader)),
+            window: WindowRuntime::new(),
+            actions: Box::new(ActionRuntime::new()),
+            search_presented: false,
+            #[cfg(feature = "model")]
+            continuation: ContinuationRuntime::new((inputs.pending_continuation_restore)()),
+            #[cfg(feature = "model")]
+            action_publication_failure: None,
+            profiler: (inputs.profiler)(),
+            native_input_probe: None,
+            floating: Box::new(FloatingRuntime::new(floating)),
+        });
+
+        app.accessibility.window.your_colour = (inputs.your_colour)();
+        app.accessibility.a11y.high_contrast = (inputs.high_contrast)();
+        let from_theme =
+            !matches!(app.palette_source, PaletteSource::Owned { .. }) || theme_was_ready;
+        app.accessibility.a11y.reduce_motion = if from_theme {
+            app.accessibility.base_theme.reduce_motion
+        } else {
+            (inputs.reduce_motion)()
+        };
+        app.accessibility.a11y.screen_reader = app.accessibility.screen_reader.is_some();
+        app.accessibility.text_scale = match app.palette_source {
+            #[cfg(feature = "model")]
+            PaletteSource::Host => app.text_renderer.text_scale(),
+            PaletteSource::Owned { .. } if theme_was_ready => {
+                app.accessibility.base_theme.text_scale
+            }
+            PaletteSource::Owned { .. } => (inputs.text_scale)(),
+        };
+        app.accessibility.ui_scale = if from_theme {
+            app.accessibility.base_theme.ui_scale
+        } else {
+            (inputs.ui_scale)()
+        };
+        app.rebuild_theme();
+        #[cfg(feature = "model")]
+        if let Some(scope) = (inputs.startup_presence_scope)() {
+            app.set_presence_broadcast_scope(Some(scope));
+        }
+        app.presence_ctx.set_surface_id(inputs.surface_id.resolve());
+        #[cfg(feature = "model")]
+        {
+            app.apply_pending_continuation_restore();
+            app.publish_continuation_metadata();
+        }
+        app
     }
 
     fn rebuild_theme(&mut self) {
@@ -1795,11 +1531,7 @@ impl App {
         }
         let trace = self.trace_resource_stage(Stage::DeclarationGeneration);
         let mut declared = Vec::new();
-        crate::bound_dispatch::collect_unbound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &mut declared,
-        );
+        collect_widget_resources(self.root_widget.as_ref(), &self.state.doc, &mut declared);
         trace.finish(CacheResult::NotApplicable);
         tilo_startup_metrics::startup_mark("actions-declared-done");
         *self.actions.resource_cache.borrow_mut() = Some(ResourceCache {
@@ -1868,74 +1600,17 @@ impl App {
     #[cfg(feature = "model")]
     fn directory_explicit_visibilities(
         &self,
-        resources: &[tilo_actions::ResourceSpec],
+        _resources: &[tilo_actions::ResourceSpec],
     ) -> std::collections::HashMap<String, tilo_actions::ActionAddress> {
-        fn ids<'a>(resources: &'a [tilo_actions::ResourceSpec], out: &mut Vec<&'a str>) {
-            for resource in resources {
-                out.push(resource.id.as_str());
-                ids(&resource.children, out);
-            }
-        }
-        let mut all = Vec::new();
-        ids(resources, &mut all);
-        // Every resource of the surface is resolved through the component that published it, one
-        // per row of a long collection: its scope is held across the lookups.
-        let mut held = crate::bound_dispatch::HeldScope::default();
-        let targets: Vec<_> = all
-            .iter()
-            .map(|id| {
-                self.actions
-                    .bound_publication
-                    .target_within(&tilo_actions::ActionAddress::new(*id, ""), &mut held)
-                    .ok()
-                    .flatten()
-            })
-            .collect();
-        let wanted: Vec<_> = all
-            .iter()
-            .zip(&targets)
-            .map(|(id, target)| {
-                (
-                    target.as_ref().map(|target| target.binding.clone()),
-                    target
-                        .as_ref()
-                        .map_or(*id, |target| target.address.address.resource.as_str())
-                        .to_owned(),
-                )
-            })
-            .collect();
-        let found = crate::bound_dispatch::publication_visibilities(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &wanted,
-        );
-        // Keyed by the resource as this publication names it; the address is
-        // the resource's own, as the directory offers and resolves it.
-        all.into_iter()
-            .zip(found)
-            .filter_map(|(id, address)| address.map(|address| (id.to_owned(), address)))
-            .collect()
+        std::collections::HashMap::new()
     }
 
     #[cfg(feature = "model")]
     fn directory_explicit_visibility(
         &self,
-        resource: &tilo_actions::ResourceSpec,
+        _resource: &tilo_actions::ResourceSpec,
     ) -> Option<tilo_actions::ActionAddress> {
-        let target = self
-            .actions
-            .bound_publication
-            .target(&tilo_actions::ActionAddress::new(resource.id.as_str(), ""))
-            .ok()
-            .flatten();
-        crate::bound_dispatch::publication_visibility(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            target.as_ref().map(|target| &target.binding),
-            target.as_ref().map_or(resource.id.as_str(), |target| {
-                target.address.address.resource.as_str()
-            }),
-        )
+        None
     }
 
     #[cfg(feature = "model")]
@@ -2402,25 +2077,6 @@ struct ConfiguredPresentation {
     region: u64,
 }
 
-/// Hand a component's wake on to the App that runs it, as it was raised: a
-/// model-dirty wake stays one, and an event-queue notification (a directory
-/// request, a reply) stays one, whose consumer decides whether the model
-/// changed. Forwarding every event as model-dirty made the App sync and
-/// invalidate its directory on each, so a directory continuation it had just
-/// issued was gone before it was asked for, and a hosted app's listing never
-/// settled.
-#[cfg(feature = "model")]
-pub(crate) fn forward_component_wake(
-    handle: &tilo_process_services::wake::WakeHandle,
-    event: &tilo_process_services::wake::WakeEvent,
-) {
-    if event.requires_sync() {
-        handle.wake();
-    } else {
-        handle.notify_events();
-    }
-}
-
 impl App {
     #[doc(hidden)]
     pub fn state_mut_for_test(&mut self) -> &mut crate::state::State {
@@ -2433,30 +2089,9 @@ impl App {
     /// Returns whether the running root accepted it. A root that is not the
     /// framework host leaves the current view in place.
     #[cfg(feature = "native")]
-    pub(crate) fn install_reloaded_view(&mut self, root: DevRoot) -> bool {
-        // Only Tilo's model hosts the framework view.
-        #[cfg(not(feature = "model"))]
-        let installed = {
-            let _ = root;
-            false
-        };
-        #[cfg(feature = "model")]
-        let installed = self.install_reloaded_component_view(root);
-        installed
-    }
-
-    #[cfg(all(feature = "native", feature = "model"))]
-    fn install_reloaded_component_view(&mut self, root: DevRoot) -> bool {
-        let Some(bound) = self
-            .root_widget
-            .as_any_mut()
-            .and_then(|widget| widget.downcast_mut::<crate::widget::BoundAppWidget>())
-        else {
-            return false;
-        };
-        bound.component.install_reloaded(root);
-        self.needs_sync = true;
-        true
+    pub(crate) fn install_reloaded_view(&self, root: DevRoot) -> bool {
+        let _ = root;
+        false
     }
 
     /// Lets headless tests stand the App up without spinning a winit loop.
@@ -2494,7 +2129,7 @@ impl App {
         // widgets reported before is part of it, not a change after it.
         self.take_composition_dirty();
         self.layout.remount = false;
-        tilo_startup_metrics::span("init-layout-history", || self.build_history_presentation());
+        tilo_startup_metrics::span("init-layout-presentation", || self.build_presentation());
         tilo_startup_metrics::span("init-layout-focus-order", || {
             self.update_focusable_order();
         });
@@ -2539,22 +2174,9 @@ impl App {
         self.update_focusable_order();
     }
 
-    /// The root's structure flag, and framework History's: it is composed
-    /// as a separate root, so its replaced controls are not the app's.
     #[track_caller]
     pub(crate) fn take_composition_dirty(&mut self) -> bool {
-        let root = self.take_root_structure_dirty();
-        #[cfg(feature = "model")]
-        let history = self
-            .history
-            .as_mut()
-            .is_some_and(|history| history.take_structure_dirty());
-        #[cfg(not(feature = "model"))]
-        let history = false;
-        if history {
-            self.layout.rebuild_described = false;
-        }
-        root || history
+        self.take_root_structure_dirty()
     }
 
     /// Whether the root's widgets changed their structure since the last call; a change they do not
@@ -2733,7 +2355,7 @@ impl App {
         self.layout.adopted.clear();
         #[cfg(test)]
         let probe = crate::frame_probe::span("rebuild.build");
-        self.build_history_presentation();
+        self.build_presentation();
         self.root_widget
             .set_interaction_environment(self.input.interaction);
         #[cfg(test)]
@@ -2799,11 +2421,7 @@ impl App {
             }
         }
 
-        if self.autofocus_on_structure_change
-            && !self.accessibility.focus_trap_active
-            && !self.presents_history()
-            && !self.embeds_history()
-        {
+        if self.autofocus_on_structure_change && !self.accessibility.focus_trap_active {
             // A rebuilt tree can already hold focus: a form that re-creates
             // its controls puts the keyboard back on the field the person was
             // in, by identity. That field is where focus belongs; the old
@@ -2971,10 +2589,6 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        #[cfg(feature = "model")]
-        {
-            self.retire_semantic_root();
-        }
         self.control_domain.close();
         self.bindings.clear();
         self.layout.node_map.clear();
@@ -3251,9 +2865,6 @@ mod held_input_tests;
 #[cfg(all(test, feature = "native"))]
 mod held_input_sequence_tests;
 
-#[cfg(all(test, feature = "native", unix))]
-mod press_after_input_tests;
-
 #[cfg(test)]
 mod manual_composition_tests;
 
@@ -3262,33 +2873,19 @@ mod number_input_layout_tests;
 
 #[cfg(test)]
 mod context_menu_input_tests;
-#[cfg(test)]
-#[path = "app/history_tests.rs"]
-pub(crate) mod framework_history_tests;
 /// The fixtures the app runner's tests share, for the toolkit's tests above it.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod testing;
-#[cfg(test)]
-mod tree_record_tests;
-
-#[cfg(test)]
-mod stored_resource_tests;
 
 #[path = "app/history.rs"]
 mod framework_history;
-
-#[cfg(feature = "model")]
-mod document_routes;
 
 #[cfg(test)]
 mod focus_selection_tests;
 
 #[cfg(test)]
 mod presence_invocation_tests;
-
-#[cfg(test)]
-mod large_document_tests;
 
 #[cfg(all(test, feature = "native"))]
 mod scroll_cost_tests;
@@ -3320,10 +2917,8 @@ mod private_continuity_route_tests;
 
 #[cfg(test)]
 pub(crate) mod control_fixture_tests {
-    include!("app/deferred_invocation_tests.rs");
     include!("app/state_tick_tests.rs");
     use super::*;
-    use crate::history_mode::*;
     use std::{cell::RefCell, rc::Rc};
     pub(crate) struct Fixture {
         child: Box<dyn Widget>,
@@ -3414,16 +3009,6 @@ pub(crate) mod control_fixture_tests {
             }
         }
     }
-    static HISTORY: HistoryDefinition = HistoryDefinition {
-        app_id: "ordinary-confirmation-fixture",
-        scopes: &[HistoryScopeDefinition {
-            key: "document",
-            title: "Confirmation fixture",
-            presentation: HistoryPresentation::Domain {
-                create: crate::history_mode::test_preview,
-            },
-        }],
-    };
     fn fixture_widget(
         policy: tilo_actions::ConfirmationPolicy,
         source: std::sync::Arc<std::sync::Mutex<serde_json::Map<String, serde_json::Value>>>,
@@ -3461,22 +3046,6 @@ pub(crate) mod control_fixture_tests {
         };
         (widget, log, resources)
     }
-    fn managed(widget: Box<dyn Widget>) -> ManagedRoot {
-        let registration = HistoryRegistration::new(
-            &HISTORY,
-            vec![HistorySourceRegistration::HostDocument {
-                scope: "document",
-                resource: HistoryResource::new(
-                    "ordinary:fixture",
-                    "lifetime-confirmation",
-                    HISTORY.app_id,
-                    crate::DocumentId::for_tab(990),
-                ),
-            }],
-        )
-        .unwrap();
-        ManagedRoot::new(widget, registration)
-    }
     fn source() -> std::sync::Arc<std::sync::Mutex<serde_json::Map<String, serde_json::Value>>> {
         std::sync::Arc::new(std::sync::Mutex::new(
             serde_json::json!({"payload":"original"})
@@ -3488,70 +3057,14 @@ pub(crate) mod control_fixture_tests {
     pub(crate) fn fixture(
         policy: tilo_actions::ConfirmationPolicy,
     ) -> (
-        ManagedRoot,
+        Box<dyn Widget>,
         Rc<RefCell<Vec<serde_json::Value>>>,
         Rc<RefCell<Vec<tilo_actions::ResourceSpec>>>,
     ) {
         let (widget, log, resources) = fixture_widget(policy, source());
-        (managed(Box::new(widget)), log, resources)
+        (Box::new(widget), log, resources)
     }
     crate::testing::test_app_widget!(Fixture, "Confirmation fixture");
-    struct OwnerGuard {
-        binding: crate::bound_dispatch::CallbackBinding,
-        _host: crate::application_test_support::ProbeHarness,
-    }
-    impl OwnerGuard {
-        fn managed(&self, widget: Box<dyn Widget>) -> ManagedRoot {
-            static COMPONENT_HISTORY: HistoryDefinition = HistoryDefinition {
-                app_id: crate::application_test_support::APP,
-                scopes: HISTORY.scopes,
-            };
-            let (definition, owner) = (
-                &COMPONENT_HISTORY,
-                HistoryOwner::component(self.binding.clone()),
-            );
-            ManagedRoot::new(
-                widget,
-                HistoryRegistration::new(
-                    definition,
-                    vec![
-                        HistorySourceRegistration::owned("document", definition.app_id, owner)
-                            .unwrap(),
-                    ],
-                )
-                .unwrap(),
-            )
-        }
-    }
-    fn owned(widget: Fixture) -> (Box<dyn Widget>, OwnerGuard) {
-        use crate::application_test_support::*;
-        let host = ProbeHarness::new();
-        let definition = runner_probe_definition();
-        let target = crate::application::LaunchTarget::New;
-        let mut instance = definition
-            .instantiate(
-                host.prepare_as(
-                    definition,
-                    991,
-                    &target,
-                    tilo_ui_base::permissions::Role::Owner,
-                )
-                .unwrap(),
-                target,
-                crate::application::RestoreInput::None,
-            )
-            .unwrap();
-        instance.root = Some(Box::new(widget));
-        instance.mount(|_| {}).unwrap();
-        let binding = instance.callback_binding();
-        (
-            Box::new(crate::widget::BoundAppWidget::new(instance)),
-            OwnerGuard {
-                binding,
-                _host: host,
-            },
-        )
-    }
     pub(crate) fn layout(app: &mut App) {
         app.update_native_model();
         app.sync_model(false);
@@ -3609,13 +3122,8 @@ pub(crate) mod control_fixture_tests {
                 crate::widget::Button::new("coverage-missing-host", "Missing host action")
                     .on_action(missing_binding("tilo.host:search")),
             ));
-        let mut app = App::from_managed_root_with_controlled_inputs(
-            State::new(),
-            managed(Box::new(controls)),
-        )
-        .unwrap();
+        let mut app = App::new_with_controlled_inputs(State::new(), Box::new(controls));
         layout(&mut app);
-        assert!(app.history.is_some(), "the real History owner is installed");
         let coverage = app.control_action_coverage();
         for (control, expected) in [
             ("ordinary-emitter", ControlBindingStatus::Resolved),

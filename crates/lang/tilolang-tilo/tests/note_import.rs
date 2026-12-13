@@ -14,14 +14,8 @@ use tilolang_tilo::host::Package;
 
 use crate::fixtures::Replica;
 
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use crate::common::DISCUSSION_PKG as DISCUSSION;
+use crate::common::NOTES_PKG as NOTES;
 const APP: &str = "so.tilo.notes";
 
 /// A note that says everything a Markdown document may: a heading, a checklist, a fence, a

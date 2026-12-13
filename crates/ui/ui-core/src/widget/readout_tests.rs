@@ -1,20 +1,15 @@
 //! The readout's own tests: what it lays out, and what each frame of its motion draws.
 
 use super::*;
+use crate::test_support::{draw_widget_with_text, ms};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::motion::pin_frame_at;
-use tilo_ui_base::time::{Duration, Instant};
+use tilo_ui_base::time::Instant;
 
 const VIEWPORT: Rect = Rect::new(0.0, 0.0, 800.0, 200.0);
 
 fn theme() -> Theme {
     Theme::dark()
-}
-
-fn ms(instant: Instant, n: u64) -> Instant {
-    instant
-        .checked_add(Duration::from_millis(n))
-        .expect("test instants stay in range")
 }
 
 fn renderer() -> TextRenderer {
@@ -28,15 +23,8 @@ fn lay_out(readout: &mut Readout) {
 }
 
 fn draw(readout: &mut Readout, theme: &Theme) {
-    let mut scene = Scene::new();
     let mut text = renderer();
-    readout.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut scene,
-        Affine::IDENTITY,
-        &mut text,
-        theme,
-        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
-    ));
+    let _ = draw_widget_with_text(readout, theme, &mut text);
 }
 
 fn part(readout: &Readout, name: &str) -> Rect {

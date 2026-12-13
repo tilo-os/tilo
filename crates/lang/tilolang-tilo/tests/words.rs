@@ -36,14 +36,7 @@ impl Words for Toolkit {
     }
 }
 
-/// Plans nothing: what these tests read is what the package publishes.
-struct Unasked;
-
-impl Planner for Unasked {
-    fn plan(&self, _: &PlanRequest<'_>) -> Result<DynAction, String> {
-        Err("these tests publish, they run nothing".to_owned())
-    }
-}
+use crate::common::NoPlanner as Unasked;
 
 /// A package of `apps/tl`, as it ships, compiled on its own: what a package that imports it
 /// compiles against and loads with.

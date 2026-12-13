@@ -20,6 +20,7 @@ pub mod audio;
 pub use test_server::dev_apps;
 pub mod directory;
 pub mod held;
+pub mod helpers;
 pub mod linked;
 pub mod people;
 pub mod played_app;

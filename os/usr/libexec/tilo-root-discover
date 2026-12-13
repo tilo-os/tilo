@@ -195,6 +195,16 @@ if "$cryptsetup_probe" isLuks "$root" >/dev/null 2>&1; then
         "$systemctl_bin" start --no-block "$sibling_unit" || sibling_unit=""
       fi
     fi
+    # A headless machine (no Plymouth splash in the initramfs) has nobody at a
+    # local keyboard: if sibling unlock does not open the volume within its
+    # window, waiting forever strands a remote server (and defeats a one-shot
+    # BootNext trial boot). Give the operator a bounded window before failing so
+    # initrd's FailureAction=reboot can fall back to the previous OS.
+    effective_attach_options="$attach_options"
+    if [ -n "$sibling_unit" ] && ! command -v "$plymouth_bin" >/dev/null 2>&1; then
+      headless_timeout="${TILO_ROOT_HEADLESS_UNLOCK_TIMEOUT:-600}"
+      effective_attach_options="${effective_attach_options/,timeout=0,/,timeout=${headless_timeout},}"
+    fi
     if [ "$offer_back" -eq 1 ]; then
       if "$systemctl_bin" stop \
            systemd-ask-password-plymouth.path systemd-ask-password-plymouth.service; then
@@ -213,7 +223,7 @@ if "$cryptsetup_probe" isLuks "$root" >/dev/null 2>&1; then
     # outcome is reported.
     exec {log_fd}> >(report_rejections)
     log_pid=$!
-    LC_ALL=C SYSTEMD_LOG_TARGET=console "$cryptsetup_bin" attach root "$root" - "$attach_options" \
+    LC_ALL=C SYSTEMD_LOG_TARGET=console "$cryptsetup_bin" attach root "$root" - "$effective_attach_options" \
       >&"$log_fd" 2>&1 &
     attach_pid=$!
     exec {log_fd}>&-

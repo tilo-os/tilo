@@ -115,7 +115,9 @@ tilo_test_env::scenario! {
         let (state, _) = AppBrokerState::test_state(
             None,
             crate::services::ProcessServices {
-                native_certificates: Some(Arc::new(ClosedCertificates)),
+                native_certificates: Some(Arc::new(
+                    crate::test_support::TestAuthority::reject_all("certificate authority closed"),
+                )),
                 ..Default::default()
             },
         );
@@ -179,7 +181,9 @@ tilo_test_env::scenario! {
         for configured in [false, true] {
             let mut services = membership.services();
             if configured {
-                services.native_certificates = Some(Arc::new(ClosedCertificates));
+                services.native_certificates = Some(Arc::new(
+                    crate::test_support::TestAuthority::reject_all("certificate authority closed"),
+                ));
             }
             let broker = AppBrokerState::test_broker_with_authority(membership.authority(), services);
             let result = broker.state().host_action_owner(
@@ -360,12 +364,5 @@ tilo_test_env::scenario! {
                 invocation: request.invocation
             }
         );
-    }
-}
-
-struct ClosedCertificates;
-impl crate::certificate_authority::CertificateAuthority for ClosedCertificates {
-    fn authorize(&self, _: uuid::Uuid, _: &tilo_user_identity::DeviceCert) -> Result<(), String> {
-        Err("certificate authority closed".into())
     }
 }

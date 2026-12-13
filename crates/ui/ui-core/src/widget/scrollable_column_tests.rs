@@ -1,60 +1,20 @@
 //! A column laid out inside a scroll view: its gaps count in the scrolled content, a horizontal
 //! view keeps its cross axis stretched, and a bare leading text keeps its box and paints.
 
-use std::collections::HashMap;
-
 use taffy::{NodeId, TaffyTree};
-use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_controls::widget::{Column, Container, Text};
-use vello::Scene;
-use vello::kurbo::{Affine, Point};
 use vello_encoding::DrawTag;
 
 use super::Scrollable;
 
 fn lay_out(root: &mut dyn Widget) -> (TaffyTree<()>, NodeId) {
-    let theme = Theme::dark();
-    let mut taffy = TaffyTree::<()>::new();
-    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
-    let mut tr = TextRenderer::new();
-    let node = root.build_layout(&mut taffy, &theme, &mut node_map);
-    taffy
-        .compute_layout_with_measure(
-            node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(800.0),
-                height: taffy::AvailableSpace::Definite(600.0),
-            },
-            |known, available, node_id, _, _| {
-                if let Some(&ptr) = node_map.get(&node_id) {
-                    unsafe { (*ptr).measure(known, available, &mut tr) }
-                } else {
-                    taffy::Size::ZERO
-                }
-            },
-        )
-        .unwrap();
-    root.apply_layout(&taffy, node, Point::new(0.0, 0.0));
-    (taffy, node)
+    crate::test_support::lay_out_measured(root, 800.0, 600.0, &Theme::dark())
 }
 
 fn glyph_count(root: &mut dyn Widget) -> usize {
-    let theme = Theme::dark();
-    let mut tr = TextRenderer::new();
-    let presence = tilo_ui_base::presence::PresenceCtx::default();
-    let mut scene = Scene::new();
-    // Draw through the column's cached-draw path (the buggy one) — that's where the leading Text was
-    // dropped.
-    root.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-        &mut scene,
-        Affine::IDENTITY,
-        &mut tr,
-        &theme,
-        presence.draw_env(),
-    ));
-    scene
+    crate::test_support::draw_widget(root, &Theme::dark())
         .encoding()
         .draw_tags
         .iter()

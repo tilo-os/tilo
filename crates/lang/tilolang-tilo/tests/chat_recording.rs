@@ -11,39 +11,9 @@ use tilolang_runtime::{InvokeOutcome, UiNode, Value};
 
 const APP: &str = "so.tilo.chat";
 
-/// The device's content store, holding what the session kept of a report.
-struct Device;
+use crate::common::FixedBlobs;
 
-impl BlobHost for Device {
-    fn read(&self, _hash: &str) -> Option<Vec<u8>> {
-        Some(b"the last half minute".to_vec())
-    }
-
-    fn choose(&self, _request: &FileRequest) -> Result<Vec<FileValue>, String> {
-        Ok(Vec::new())
-    }
-
-    fn save(&self, _request: &SaveRequest, _content: &[u8]) -> Result<Saved, String> {
-        Err("this test writes no files out".to_owned())
-    }
-
-    fn keep(&self, name: &str, media: &str, bytes: &[u8]) -> Result<FileValue, String> {
-        Ok(FileValue::new(
-            name,
-            media,
-            i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-            "cd".repeat(32),
-        ))
-    }
-}
-
-/// The key of the node of `kind` in `node` labelled `label`.
-fn labelled(node: &UiNode, kind: &str, label: &str) -> Option<String> {
-    node.of_kind(kind)
-        .into_iter()
-        .find(|n| n.props.get("label") == Some(&Value::text(label)))
-        .map(|n| n.key.clone())
-}
+use crate::common::labelled_key_opt as labelled;
 
 /// A report sent from the shell's box arrives as the session hands it over: the person's words,
 /// the recording of the last moments as the report's own, which its row offers to replay, and the
@@ -61,7 +31,9 @@ fn a_report_from_the_shells_box_arrives_with_its_recording_to_replay_and_its_pic
             refusals: Vec::new(),
             host_person: None,
         });
-    ada.host.runtime().set_blobs(Device);
+    ada.host
+        .runtime()
+        .set_blobs(FixedBlobs(b"the last half minute"));
     // As the session says them: plain JSON, read the way the action API reads its arguments.
     let meta = ada.host.package(APP).expect("Chat runs").meta;
     let said = |json: serde_json::Value, ty: &str| ada.host.argument(&meta, &json, ty).unwrap();

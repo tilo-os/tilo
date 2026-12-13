@@ -56,9 +56,7 @@ fn bundle() -> Bundle {
 
 /// The address the app publishes `action` at.
 fn published(host: &TilolangProcess, action: &str) -> tilo_actions::ActionAddress {
-    host.instances()
-        .next()
-        .expect("the app runs")
+    super::sole_hosted(&host)
         .published()
         .iter()
         .find(|published| published.address.action == action)
@@ -67,19 +65,7 @@ fn published(host: &TilolangProcess, action: &str) -> tilo_actions::ActionAddres
         .clone()
 }
 
-/// The child call the instance sent, as the dispatch reads it.
-fn child_sent(sent: &Sent) -> Option<tilo_actions::remote::InvokeRequest> {
-    sent.borrow()
-        .iter()
-        .rev()
-        .find_map(|request| match request {
-            CollabRequest::RemoteAction {
-                message: RemoteActionMessage::Invoke(request),
-                ..
-            } => Some(request.clone()),
-            _ => None,
-        })
-}
+use super::child_sent;
 
 /// Answer the child call `invocation` with `status`.
 fn receipt(inbox: &Inbox, invocation: InvocationId, status: ReceiptStatus) {

@@ -2,23 +2,17 @@
 //! has landed ([`tilo_process_services::wake::WakeHandle::owe`]): asked at the end of each
 //! sync, never waited for, so the person's own frames go on meanwhile.
 
-use crate::app::document_routes::Handoff;
 use ::collaboration::CollabRequest;
 
 use super::App;
 
 impl App {
-    /// The wake scopes whose owed replies an answer waits for: the
-    /// window's, and its component's.
+    /// The wake scopes whose owed replies an answer waits for: the window's.
     pub(super) fn owing_scopes(&self) -> Vec<tilo_process_services::wake::WakeHandle> {
         self.wake_scope
             .as_ref()
             .map(tilo_process_services::wake::WakeScope::handle)
             .into_iter()
-            .chain(
-                crate::bound_dispatch::callback_binding(&*self.root_widget)
-                    .map(|binding| binding.lifetime.clone()),
-            )
             .collect()
     }
 
@@ -72,24 +66,9 @@ impl App {
     /// Send every held answer now, after the document commands they cover:
     /// once settled, or as the window closes (`closing`) and nothing more
     /// lands or opens.
-    pub(super) fn send_held_answers(&mut self, closing: bool) {
+    pub(super) fn send_held_answers(&mut self, _closing: bool) {
         if self.actions.held_answers.is_empty() {
             return;
-        }
-        // A terminal must follow the document commands it covers: queue every
-        // changed owned record first, or retire the transport as uncertain.
-        // A record whose route still joins holds the answers until the pass
-        // that finds it joined.
-        match self.queue_documents_before_terminal() {
-            Handoff::Opening if !closing => {
-                self.actions.answers_await_route = true;
-                return;
-            }
-            Handoff::Queued | Handoff::Opening => {}
-            Handoff::Stopped => {
-                self.actions.held_answers.clear();
-                return;
-            }
         }
         // What the calls asked of other providers while they ran goes first, as they asked it:
         // a request a call makes for its caller is admitted only while that call still runs.

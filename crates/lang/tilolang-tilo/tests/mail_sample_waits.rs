@@ -30,21 +30,7 @@ impl tilo_resource_store::Port for Unanswered {
         self.inner.command(command)
     }
 
-    fn declare(&self, schema: tilo_resource_store::Schema) {
-        self.inner.declare(schema);
-    }
-
-    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
-        self.inner.set_record_reader(reader);
-    }
-
-    fn held(&self, document: &str) -> Option<Vec<(String, String)>> {
-        self.inner.held(document)
-    }
-
-    fn moved(&self) {
-        self.inner.moved();
-    }
+    crate::delegate_port_methods!(*inner);
 }
 
 #[test]

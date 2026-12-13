@@ -148,10 +148,7 @@ fn key(session: &mut Session, keycode: u32, pressed: bool) {
     session.step(REFRESH).expect("step");
 }
 
-fn tap(session: &mut Session, keycode: u32) {
-    key(session, keycode, true);
-    key(session, keycode, false);
-}
+use crate::common::helpers::tap;
 
 /// One click delivered in one go: the button down and up before the session carries out what the
 /// press asked, as a quick tap of a trackpad does.

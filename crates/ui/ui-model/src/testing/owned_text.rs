@@ -37,34 +37,12 @@ impl OwnedText {
         {
             return;
         }
-        #[derive(Debug, serde::Serialize)]
-        struct WriteText {
-            root: ObjId,
-            key: String,
-            text: String,
-        }
-        impl tilo_actions::Action for WriteText {
-            fn apply(&self, doc: &mut tilo_actions::Doc) -> Result<(), tilo_actions::ActionError> {
-                tilo_ui_base::doc::put_text_diffed(doc, &self.root, &self.key, &self.text);
-                Ok(())
-            }
-        }
-        let mut host = crate::local_dispatch::LocalDispatch::new();
-        host.apply(
-            doc,
-            "test.owned-text.write",
-            &WriteText {
-                root: root.clone(),
-                key: self.key.into(),
-                text,
-            },
-            tilo_actions::ActionContext::default(),
-        )
-        .unwrap();
-        if let Some(before) = host.take_committed() {
-            self.committed.get_or_insert(before);
-        }
-        self.show(doc.doc(), root);
+        let doc = doc.document_mut();
+        let before = doc.get_heads();
+        tilo_ui_base::doc::put_text_diffed(doc, root, self.key, &text);
+        doc.commit();
+        self.committed.get_or_insert(before);
+        self.show(doc, root);
     }
 
     fn show(&mut self, doc: &AutoCommit, root: &ObjId) {

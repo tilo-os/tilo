@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::*;
-use crate::widget::ArrivingView;
 use tilo_ui_base::{arriving::Arrival, arriving::Arriving, arriving::Source};
 use winit::event::{ElementState, Modifiers};
 use winit::keyboard::{Key, ModifiersState};
@@ -50,16 +49,55 @@ impl Widget for Content {
     }
 }
 
+/// A minimal test wrapper that holds input while `arriving` is pending, then forwards events to
+/// its child once `arriving` is ready.
+struct PendingShell {
+    arriving: Arriving<(), String>,
+    child: tilo_ui_base::widget::Element,
+}
+
+impl PendingShell {
+    fn new(arriving: &Arriving<(), String>, child: tilo_ui_base::widget::Element) -> Self {
+        Self {
+            arriving: arriving.clone(),
+            child,
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        self.arriving.with(|a| matches!(a, Arrival::Ready(())))
+    }
+}
+
+impl crate::widget::AwaitsContent for PendingShell {
+    fn awaits_content(&self) -> bool {
+        !self.is_ready()
+    }
+}
+
+impl Widget for PendingShell {
+    tilo_ui_base::provides!(dyn crate::widget::AwaitsContent);
+    crate::testing::inert_widget_methods!(leaf_layout);
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        if self.is_ready() {
+            self.child.handle_event(event, ctx);
+        }
+    }
+    fn name(&self) -> &'static str {
+        "pending_shell"
+    }
+}
+
 /// A window whose content arrives with `arriving`, and what its content took.
 fn window(arriving: &Arriving<(), String>) -> (App, Took) {
     let took = Took::default();
     let shown = Rc::clone(&took);
-    let view = ArrivingView::new(arriving, move |()| -> tilo_ui_base::widget::Element {
+    let view = PendingShell::new(
+        arriving,
         Box::new(Content {
             took: Rc::clone(&shown),
-        })
-    })
-    .holding_input();
+        }),
+    );
     (
         App::new_with_controlled_inputs(crate::State::new(), Box::new(view)),
         took,
@@ -218,12 +256,12 @@ fn a_click_between_keys_before_the_content_arrives_keeps_its_place() {
     let arriving = Arriving::<(), String>::pending(Source::Local);
     let heard = Heard::default();
     let shown = Rc::clone(&heard);
-    let view = ArrivingView::new(&arriving, move |()| -> tilo_ui_base::widget::Element {
+    let view = PendingShell::new(
+        &arriving,
         Box::new(Hears {
             heard: Rc::clone(&shown),
-        })
-    })
-    .holding_input();
+        }),
+    );
     let mut app = App::new_with_controlled_inputs(crate::State::new(), Box::new(view));
     frame(&mut app);
     letter(&mut app, "a");
@@ -386,23 +424,22 @@ fn a_press_and_its_release_go_on_together() {
 }
 
 /// The window's own chrome takes what the person does in it at once, while keys wait for the
-/// app: its search, its History and the dialog that closes it each take a key and a press
-/// straight away, and the key that waits still reaches the content.
+/// app: its search and its History each take a key and a press straight away, and the key that
+/// waits still reaches the content.
 #[cfg(all(feature = "model", not(target_os = "android")))]
 #[test]
 fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
-    use crate::close_admission::Choice;
     use crate::host_chrome::model::CommandGroup;
     // The content is on its way, so the letter waits through every frame until it stands.
     let arriving = Arriving::<(), String>::pending(Source::Local);
     let heard = Heard::default();
     let shown = Rc::clone(&heard);
-    let view = ArrivingView::new(&arriving, move |()| -> tilo_ui_base::widget::Element {
+    let view = PendingShell::new(
+        &arriving,
         Box::new(Hears {
             heard: Rc::clone(&shown),
-        })
-    })
-    .holding_input();
+        }),
+    );
     let mut app = super::testing::app_with_root(crate::State::new(), Box::new(view));
     frame(&mut app);
     letter(&mut app, "a");
@@ -450,16 +487,6 @@ fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
     goes_at_once(&mut app, "History");
     history(&mut app);
     assert!(!app.history_open());
-
-    let platform = app.input.platform;
-    app.close_admission.show(
-        "close-title",
-        "close-unsaved",
-        &[Choice::Save, Choice::Discard, Choice::KeepEditing],
-        platform,
-    );
-    goes_at_once(&mut app, "the dialog that closes the window");
-    app.close_admission.dismiss();
 
     arriving.stand(Arrival::Ready(()));
     frames(&mut app);

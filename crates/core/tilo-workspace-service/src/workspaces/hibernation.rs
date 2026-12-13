@@ -219,7 +219,6 @@ impl Workspaces {
         self.inner.followers.lock_recover().remove(workspace);
         self.abort_workspace_tasks(workspace);
         self.inner.direct.release(workspace_id);
-        self.inner.store_files.forget(workspace_id);
         self.inner.store.close_writer(workspace_id);
         tilo_peer_state::evict_workspace_caches(workspace);
         drop(std::mem::take(&mut hosted.holders));

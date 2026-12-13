@@ -1,4 +1,5 @@
 use super::*;
+use crate::device::test_support::{invoke_action, invoke_json, invoke_request, invoke_with_id};
 use serde_json::json;
 use std::{
     process::Stdio,
@@ -229,25 +230,17 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
     };
     let other = owner.clone().in_new_execution();
     let id = tilo_actions::InvocationId::new();
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: id,
-        target: RemoteActionTarget {
+    let request = invoke_with_id(
+        id,
+        RemoteActionTarget {
             provider: "7".into(),
             address: tilo_actions::ActionAddress::new(
                 "files.entry:/tmp/synthetic-report",
                 "refresh",
             ),
         },
-        argument: InvokeArgument::None,
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        InvokeArgument::None,
+    );
     // The person's own shell runs a call they pressed at a point of a window, and the call waits
     // for their yes: its question keeps the window, and where in it they pressed.
     let store = tilo_remote_actions::asked::AskedStore::opened(None, None, Vec::new()).unwrap();
@@ -860,21 +853,13 @@ fn the_session_hands_its_workspace_service_a_route_that_asks_the_workspaces_devi
         },
         inputs: Vec::new(),
     };
-    let invocation = || tilo_actions::remote::InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: tilo_actions::remote::RemoteActionTarget {
-            provider: "photos.library".into(),
-            address: tilo_actions::ActionAddress::new("photos.library:main", "make-thumbnails"),
-        },
-        argument: tilo_actions::remote::InvokeArgument::default(),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
+    let invocation = || {
+        invoke_action(
+            "photos.library",
+            "photos.library:main",
+            "make-thumbnails",
+            tilo_actions::remote::InvokeArgument::default(),
+        )
     };
     let run_here = |route: &Arc<dyn tilo_actions::offload::ActionOffload>, workspace: &str| {
         let answer = tilo_rt::app()
@@ -1885,24 +1870,13 @@ fn the_desktop_keeps_what_its_device_says_of_itself_in_the_devices_record() {
     runtime
         .block_on(desktop.dispatch(
             Some(&workspace),
-            &tilo_actions::remote::RemoteActionMessage::Invoke(
-                tilo_actions::remote::InvokeRequest {
-                    asks: false,
-                    invocation: tilo_actions::InvocationId::new(),
-                    target: RemoteActionTarget {
-                        provider: DEVICES.0.to_owned(),
-                        address: keep.address(),
-                    },
-                    argument: InvokeArgument::Json(keep.arguments),
-                    context: None,
-                    confirmation: None,
-                    revision: None,
-                    on_behalf_of: None,
-                    wait_ms: None,
-                    appearance: None,
-                    signed: None,
+            &tilo_actions::remote::RemoteActionMessage::Invoke(invoke_request(
+                RemoteActionTarget {
+                    provider: DEVICES.0.to_owned(),
+                    address: keep.address(),
                 },
-            ),
+                InvokeArgument::Json(keep.arguments),
+            )),
         ))
         .expect("the daemon keeps what the device says of itself");
 
@@ -2066,22 +2040,10 @@ async fn another_roles_asks_are_refused(role: &str) {
     use tokio::io::AsyncWriteExt as _;
     let socket = role.strip_prefix("other:").expect("a role this test plays");
     let workspace = WorkspaceId::new().to_string();
-    let membership = tilo_actions::remote::InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: tilo_actions::remote::RemoteActionTarget::workspace_governance(
-            &workspace,
-            "membership",
-        ),
-        argument: InvokeArgument::None,
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    let membership = invoke_request(
+        tilo_actions::remote::RemoteActionTarget::workspace_governance(&workspace, "membership"),
+        InvokeArgument::None,
+    );
     let frames = [
         tilo_actions::remote::RemoteActionMessage::ResourceRead {
             correlation: 0,
@@ -2603,25 +2565,12 @@ fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
         if wait {
             argument.insert("wait".into(), true.into());
         }
-        tilo_actions::remote::InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: tilo_actions::InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: tilo_device_identity::login::PROVIDER.to_owned(),
-                address: tilo_actions::ActionAddress::new(
-                    tilo_device_identity::login::RESOURCE,
-                    tilo_device_identity::login::ISSUE,
-                ),
-            },
-            argument: InvokeArgument::Json(argument),
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        }
+        invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            tilo_device_identity::login::RESOURCE,
+            tilo_device_identity::login::ISSUE,
+            argument,
+        )
     };
 
     let request = issue(false);
@@ -2716,25 +2665,12 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     let issue = || {
         let mut argument = serde_json::Map::new();
         argument.insert("server".into(), true.into());
-        tilo_actions::remote::InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: tilo_actions::InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: tilo_device_identity::login::PROVIDER.to_owned(),
-                address: tilo_actions::ActionAddress::new(
-                    tilo_device_identity::login::RESOURCE,
-                    tilo_device_identity::login::ISSUE,
-                ),
-            },
-            argument: InvokeArgument::Json(argument),
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        }
+        invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            tilo_device_identity::login::RESOURCE,
+            tilo_device_identity::login::ISSUE,
+            argument,
+        )
     };
     let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
     // The device keeps the person's root: it answers what waits for that root from here.
@@ -2951,22 +2887,7 @@ fn founding_on_a_persons_device_is_told_it_has_one() {
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let (tree, agent) = daemon.connection_tree_in(None).unwrap();
     for action in [FOUND, RESTORE] {
-        let request = InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: tilo_actions::InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: PROVIDER.into(),
-                address: tilo_actions::ActionAddress::new(RESOURCE, action),
-            },
-            argument: InvokeArgument::Json(serde_json::Map::new()),
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
+        let request = invoke_json(PROVIDER, RESOURCE, action, serde_json::Map::new());
         let answered = tree
             .invoke(&agent, request)
             .wait_timeout(tilo_test_env::hang_bound())
@@ -3771,12 +3692,9 @@ fn install_development_build(daemon: &Arc<Daemon>) -> String {
     };
     let manifest = put(development_build_manifest().as_bytes());
     let program = put(b"a development build's own program");
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: tilo_actions::InvocationId::new(),
+    let request = invoke_request(
         target,
-        argument: InvokeArgument::Json(
+        InvokeArgument::Json(
             json!({
                 "manifest": {"source": manifest},
                 "payload": [{"path": "app", "file": {"source": program}}],
@@ -3785,13 +3703,7 @@ fn install_development_build(daemon: &Arc<Daemon>) -> String {
             .cloned()
             .unwrap_or_default(),
         ),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+    );
     let invocation = request.invocation;
     let receipt = tree
         .invoke(&caller, request)
@@ -4006,11 +3918,11 @@ const SECRET_RECORD_TEST: &str =
 )]
 fn a_secret_answer_is_kept_out_of_every_invocation_record() {
     use serde_json::json;
+    use tilo_actions::ActionAddress;
     use tilo_actions::remote::{
-        InvocationReceipt, InvokeRequest, ReceiptStatus, WORKSPACE_GOVERNANCE_PROVIDER,
-        WORKSPACE_VAULT, workspace_governance_child,
+        InvocationReceipt, ReceiptStatus, WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_VAULT,
+        workspace_governance_child,
     };
-    use tilo_actions::{ActionAddress, InvocationId};
     use tilo_person_services::account_logins::{AccountLogin, Place};
 
     let Some(root) = isolated_root(SECRET_RECORD_TEST) else {
@@ -4058,19 +3970,10 @@ fn a_secret_answer_is_kept_out_of_every_invocation_record() {
         ),
     };
     let argument = json!({"item": reference.to_string(), "part": "secret"});
-    let request = InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: InvocationId::new(),
+    let request = invoke_request(
         target,
-        argument: InvokeArgument::Json(argument.as_object().cloned().unwrap_or_default()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        InvokeArgument::Json(argument.as_object().cloned().unwrap_or_default()),
+    );
     let id = request.invocation;
     let answered = tree
         .invoke(&caller, request)
@@ -4142,8 +4045,7 @@ const SECRET_ARGUMENT_TEST: &str =
 )]
 fn a_secret_argument_is_kept_out_of_every_invocation_record() {
     use serde_json::json;
-    use tilo_actions::remote::InvokeRequest;
-    use tilo_actions::{ActionAddress, InvocationId};
+    use tilo_actions::ActionAddress;
     use tilo_workspace_records::accounts as workspace_accounts;
     use tilo_workspace_records::models as model_providers;
 
@@ -4157,26 +4059,17 @@ fn a_secret_argument_is_kept_out_of_every_invocation_record() {
         caller.is_own_connection(),
         "a plain connection is the person's own"
     );
-    let ask =
-        |provider: &str, resource: &str, action: &str, argument: serde_json::Value| InvokeRequest {
-            asks: false,
-            on_behalf_of: None,
-            invocation: InvocationId::new(),
-            target: RemoteActionTarget {
-                provider: provider.to_owned(),
-                address: ActionAddress::new(resource, action),
-            },
-            argument: match argument {
+    let ask = |provider: &str, resource: &str, action: &str, argument: serde_json::Value| {
+        invoke_action(
+            provider,
+            resource,
+            action,
+            match argument {
                 serde_json::Value::Object(arguments) => InvokeArgument::Json(arguments),
                 _ => InvokeArgument::None,
             },
-            context: None,
-            confirmation: None,
-            revision: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
+        )
+    };
 
     // What the device was handed at its start: the one decision every record of a call reads.
     // The vault's own actions are served where the vault is, once the person's agents run.
@@ -5394,10 +5287,8 @@ const UPLOAD_TEST: &str =
 /// version's package file, as `tilolang push` does: the workspace takes it and keeps the bytes.
 #[test]
 fn a_device_hands_its_workspace_the_first_piece_of_an_apps_file() {
-    use tilo_actions::InvocationId;
     use tilo_actions::remote::{
-        ActionProvider as _, InvokeArgument, InvokeRequest, ReceiptStatus,
-        WORKSPACE_GOVERNANCE_PROVIDER,
+        ActionProvider as _, InvokeArgument, ReceiptStatus, WORKSPACE_GOVERNANCE_PROVIDER,
     };
 
     let Some(root) = isolated_root(UPLOAD_TEST) else {
@@ -5415,25 +5306,16 @@ fn a_device_hands_its_workspace_the_first_piece_of_an_apps_file() {
     arguments.insert("offset".to_owned(), 0.into());
     arguments.insert("total".to_owned(), (bytes.len() as u64).into());
     arguments.insert("data".to_owned(), hex::encode(bytes).into());
-    let request = InvokeRequest {
-        asks: false,
-        invocation: InvocationId::new(),
-        target: RemoteActionTarget {
+    let request = invoke_request(
+        RemoteActionTarget {
             provider: WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
             address: tilo_actions::remote::workspace_governance_address(
                 &workspace,
                 "upload-app-file",
             ),
         },
-        argument: InvokeArgument::Json(arguments),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
+        InvokeArgument::Json(arguments),
+    );
     let receipt = answered(host.invoke(&caller, request))
         .unwrap_or_else(|refused| panic!("the workspace takes the upload: {refused:?}"));
     let ReceiptStatus::Completed { output } = receipt.status else {
@@ -5690,18 +5572,13 @@ fn the_workspaces_record_is_changed_through_its_own_provider_and_its_tree_decide
     let _runtime = tilo_rt::app().handle().enter();
     let workspace = daemon.workspace().unwrap();
     let (tree, caller) = daemon.connection_tree_in(Some(&workspace)).unwrap();
-    let request = |target: RemoteActionTarget, argument: serde_json::Value| InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: tilo_actions::InvocationId::new(),
-        target,
-        argument: InvokeArgument::Json(argument.as_object().cloned().unwrap()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: Some(20_000),
-        appearance: None,
-        signed: None,
+    let request = |target: RemoteActionTarget, argument: serde_json::Value| {
+        let mut req = invoke_request(
+            target,
+            InvokeArgument::Json(argument.as_object().cloned().unwrap()),
+        );
+        req.wait_ms = Some(20_000);
+        req
     };
     let at = |record: &Record, action: &str| RemoteActionTarget {
         provider: record.app.to_owned(),
@@ -5886,27 +5763,13 @@ fn the_run_a_persons_programs_are_handed_admits_them_until_the_device_is_revoked
         Some(&cert.device_public_key),
         "the programs' calls carry this device's key: {caller:?}"
     );
-    let issue = || tilo_actions::remote::InvokeRequest {
-        asks: false,
-        on_behalf_of: None,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget {
-            provider: tilo_device_identity::login::PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(
-                tilo_device_identity::login::RESOURCE,
-                tilo_device_identity::login::ISSUE,
-            ),
-        },
-        argument: InvokeArgument::Json(serde_json::Map::from_iter([(
-            "server".to_owned(),
-            true.into(),
-        )])),
-        context: None,
-        confirmation: None,
-        revision: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
+    let issue = || {
+        invoke_json(
+            tilo_device_identity::login::PROVIDER,
+            tilo_device_identity::login::RESOURCE,
+            tilo_device_identity::login::ISSUE,
+            serde_json::Map::from_iter([("server".to_owned(), true.into())]),
+        )
     };
     let call = |request| {
         run.invoke(&caller, request)

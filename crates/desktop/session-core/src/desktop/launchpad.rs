@@ -323,12 +323,6 @@ impl AgentAsk {
         }
     }
 
-    /// Whether the action is asked for one client, by its name: opening Console asks for none.
-    #[must_use]
-    pub const fn takes_client(self) -> bool {
-        !matches!(self, Self::Card)
-    }
-
     /// The parameter the action takes the client by, as Console's committed surface names it;
     /// `None` for opening its card, which takes none.
     #[must_use]

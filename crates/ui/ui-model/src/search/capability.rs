@@ -70,10 +70,8 @@ pub struct SearchProviderDescriptor {
 }
 
 /// The component whose answers `provider` serves: only Tilo's model hosts one.
-fn provider_owner(provider: &(dyn super::SearchProvider + '_)) -> Option<uuid::Uuid> {
-    provider
-        .callback_binding()
-        .map(|binding| binding.lifetime_id)
+fn provider_owner(_provider: &(dyn super::SearchProvider + '_)) -> Option<uuid::Uuid> {
+    None
 }
 
 impl SearchProviderDescriptor {
@@ -100,14 +98,6 @@ impl SearchProviderDescriptor {
             owner: provider_owner(provider),
             generation: provider.action_directory_generation(),
             invocation_domain: provider.action_directory_invocation_domain(),
-        }
-    }
-
-    /// This provider reached through the component lifetime `owner`.
-    pub(crate) fn owned_by(self, owner: uuid::Uuid) -> Self {
-        Self {
-            owner: Some(owner),
-            ..self
         }
     }
 }

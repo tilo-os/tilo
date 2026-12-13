@@ -2,13 +2,6 @@
 //! payment method, what the Linux machines used, the invoices and the pages the provider
 //! serves, in each state the host account can be in.
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test assertions"
-)]
-
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -67,15 +60,7 @@ struct Installed {
 
 impl Installed {
     fn new(reading: &str) -> Self {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
-        let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
-        let ids = tilolang::IdsLock::parse(
-            &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
-        )
-        .expect("its ids parse");
-        let metas = crate::fixtures::settings_packages().expect("the platform's packages read");
-        let compiled =
-            tilolang::compile_package_source(&source, &ids, &metas).expect("the package compiles");
+        let compiled = crate::common::compile_settings_package();
         let host = Host::new(
             Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
             || None,

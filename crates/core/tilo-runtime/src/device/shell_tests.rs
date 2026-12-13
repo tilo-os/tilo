@@ -15,19 +15,10 @@ fn membership(workspace: &str, command: &WorkspaceMembershipCommand) -> InvokeRe
         "command".to_owned(),
         serde_json::to_value(command).expect("a change encodes"),
     );
-    InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId::new(),
-        target: RemoteActionTarget::workspace_governance(workspace, MEMBERSHIP),
-        argument: InvokeArgument::Json(arguments),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    }
+    crate::device::test_support::invoke_request(
+        RemoteActionTarget::workspace_governance(workspace, MEMBERSHIP),
+        InvokeArgument::Json(arguments),
+    )
 }
 
 /// `workspace`'s policy as this device keeps it now.

@@ -995,74 +995,24 @@ mod tests;
 pub mod test_support {
     #![allow(
         dead_code,
-        unused_imports,
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_methods,
-        clippy::expect_used,
-        clippy::float_cmp,
-        clippy::implicit_hasher,
-        clippy::indexing_slicing,
-        clippy::must_use_candidate,
-        clippy::needless_pass_by_value,
-        clippy::panic,
-        clippy::unused_self,
-        clippy::unwrap_used,
         clippy::wildcard_imports,
-        reason = "test-support helpers are compiled for every test build whether or not a test uses this one"
+        reason = "shared test-support helpers"
     )]
     use super::*;
-    use std::cell::*;
-    use std::collections::*;
-    use std::path::*;
-    use std::rc::*;
-    use std::sync::atomic::*;
-    use std::sync::*;
-    use std::time::*;
-    use taffy::{AvailableSpace, Size};
-    use tilo_ui::widget::*;
-    use tilo_ui::*;
-    use tilo_ui_base::a11y::*;
-    use tilo_ui_base::component::Event;
-    use tilo_ui_base::component::*;
-    use tilo_ui_base::icons::*;
-    use tilo_ui_base::interaction::*;
-    use tilo_ui_base::paint::*;
-    use tilo_ui_base::presence::*;
-    use tilo_ui_base::tokens::*;
-    use tilo_ui_base::widget::*;
-    use tilo_ui_base::*;
-    use tilo_ui_controls::testing::Dispatch;
-    use vello::kurbo::*;
-    use vello::*;
-    use winit::event::*;
-    use winit::keyboard::*;
+
     /// A switch laid out at the origin: a 44×24 pill in a 44×32 target,
     /// its knob 12 px in from either end (20 px of travel).
     pub fn switch_at_origin(t: &mut Toggle) {
-        let mut tree = TaffyTree::<()>::new();
-        let node = t.build_layout(
-            &mut tree,
-            &Theme::dark(),
-            &mut std::collections::HashMap::new(),
-        );
-        tilo_ui_base::widget::solve_test_layout(&mut tree, node, None).unwrap();
-        t.apply_layout(&tree, node, Point::ZERO);
+        let _ = crate::test_support::lay_out_intrinsic(t, &Theme::dark());
     }
     pub fn present(t: &mut Toggle, theme: &Theme) {
-        t.draw(&mut tilo_ui_base::draw::DrawCtx::new(
-            &mut Scene::new(),
-            Affine::IDENTITY,
-            &mut TextRenderer::new(),
-            theme,
-            tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
-        ));
-        t.mark_drawn();
+        crate::test_support::present_widget(t, theme);
     }
     pub fn ms(
         t0: tilo_process_services::time::Instant,
-        ms: u64,
+        millis: u64,
     ) -> tilo_process_services::time::Instant {
-        t0 + tilo_process_services::time::Duration::from_millis(ms)
+        crate::test_support::ms(t0, millis)
     }
     pub fn counted(
         state: &tilo_ui_base::LocalState<bool>,

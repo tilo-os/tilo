@@ -504,14 +504,14 @@ action save_login(v: Vault, name: Text, origin: Text, username: Text) -> Option<
     return .none
 }
 
-/// The vault's logins, by name and by the item that holds each: what a script, an agent or
-/// another device's window lists. The passwords are never part of it.
+/// Lists login names and vault references. Pass the item unchanged to fill a Browser field.
+/// The vault checks the page's site and the caller's permission when the reference is used.
 action list_logins(v: Vault) -> LoginList (icon: .list, label: "List logins") {
     LoginList(
         logins: v.items
             .filter(i -> i.kind == .login and i.entry != "")
             .sort_by(i -> i.title.lower())
-            .map(i -> LoginEntry(item: i.entry, name: i.title)),
+            .map(i -> LoginEntry(item: reference(i), name: i.title)),
     )
 }
 
@@ -995,32 +995,36 @@ action carry(v: Vault, item: Item) (icon: .key, label: "Move the secret into the
             + item.fields.keys().map(k -> field_of(k, js(item.fields.get(k) ?? ""))).join(",")
             + "]",
     ]
-    let why = if item.entry != "" {
-        keep(item, object([["\"item\":" + js(reference(item))], pairs].flat_map(x -> x)))
-    } else { "no item" }
-    if why != "" {
-        // The vault keeps no item of that id: it is added anew, and the record names it.
-        if let arguments = parsed(object(pairs)) {
-            let answer = actions.call(address: vault_at("add"), arguments: arguments)
-            if answer.status == .ended {
-                if let out = answer.output {
-                    item.entry = id_of(at_text(out, "reference"))
+    // A refused update is not permission to create a second item. Keep the
+    // old record intact until the vault confirms where it kept the login.
+    let ask = if item.entry == "" {
+        object(pairs)
+    } else {
+        object([["\"item\":" + js(reference(item))], pairs].flat_map(x -> x))
+    }
+    if let arguments = parsed(ask) {
+        let answer = actions.call(address: vault_at("add"), arguments: arguments)
+        if answer.status == .ended {
+            if let out = answer.output {
+                let id = id_of(at_text(out, "reference"))
+                if id != "" and (item.entry == "" or item.entry == id) {
+                    item.entry = id
                     learn(item, out)
+                    item.username = ""
+                    item.password = ""
+                    item.notes = ""
+                    for o in item.origins.map(o -> o) {
+                        item.origins.remove(o)
+                    }
+                    for k in item.fields.keys() {
+                        item.fields.remove(k)
+                    }
+                    return
                 }
-            } else {
-                tell(v, std.say("An older item couldn't move into the vault"))
-                return
             }
         }
     }
-    item.password = ""
-    item.notes = ""
-    for o in item.origins.map(o -> o) {
-        item.origins.remove(o)
-    }
-    for k in item.fields.keys() {
-        item.fields.remove(k)
-    }
+    tell(v, std.say("An older item couldn't move into the vault"))
 }
 
 // ---------------------------------------------------------------- what the window reads
@@ -1414,7 +1418,13 @@ view item_page(
             after Duration(30): set(showing, .none).then(set(shown, .none))
         }
         row(gap: .related, align: .center) {
-            ui.TextInput(bind: draft_title, title: true, placeholder: "What it is called", fill) {
+            ui.TextInput(
+                bind: draft_title,
+                title: true,
+                autofocus: item.title.is_empty(),
+                placeholder: "Enter title",
+                fill,
+            ) {
                 on submit(t: Text): rename(item, t)
             }
             if show_favorite {
@@ -1437,7 +1447,7 @@ view item_page(
             // where it stands, as every other field of the page is written.
             if item.kind != .note {
                 field(identity_label(item.kind)) {
-                    ui.TextInput(bind: draft_username, placeholder: "Who it signs in as", fill) {
+                    ui.TextInput(bind: draft_username, placeholder: "Enter username", fill) {
                         on submit(t: Text): set_username(item, t)
                     }
                 }
