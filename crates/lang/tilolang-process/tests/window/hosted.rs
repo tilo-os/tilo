@@ -73,6 +73,8 @@ mod local_asks;
 mod members;
 #[path = "hosted/narrow.rs"]
 mod narrow;
+#[path = "hosted/on_page.rs"]
+mod on_page;
 #[path = "hosted/photos_import.rs"]
 mod photos_import;
 #[path = "hosted/refusal_shots.rs"]
