@@ -82,6 +82,16 @@ fn encoded(reading: &Value) -> Option<Vec<u8>> {
     }
 }
 
+/// The revision an encoded reading is published at: a hash of its bytes, and never 0, so equal
+/// readings carry the same revision whichever watch read them, and a follower's "nothing yet"
+/// names no reading.
+pub(super) fn revision(reading: Option<&[u8]>) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    reading.hash(&mut hasher);
+    hasher.finish().max(1)
+}
+
 impl PublishedResources for Served {
     fn snapshot(
         &self,

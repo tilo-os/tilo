@@ -40,8 +40,6 @@ pub(crate) struct Readings {
     workspaces: Workspaces,
     /// What lets the device read Terminal's records as itself.
     itself: Arc<DeviceSelf>,
-    /// Counts each reading published, so a follower can tell one from another.
-    edits: Arc<AtomicU64>,
     /// The watches this provider minted, by id, each with the task that ends when it does.
     watches: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     next_watch: AtomicU64,
@@ -54,7 +52,6 @@ impl Readings {
         Self {
             workspaces,
             itself,
-            edits: Arc::new(AtomicU64::new(0)),
             watches: Mutex::default(),
             next_watch: AtomicU64::new(0),
         }
@@ -217,10 +214,11 @@ impl PublishedResources for Readings {
         }
         let (workspaces, itself) = (self.workspaces.clone(), Arc::clone(&self.itself));
         let caller = caller.clone();
-        let revision = self.edits.load(Ordering::Relaxed);
         tilo_rt::part().handle().spawn(async move {
             let value = reading(&workspaces, &itself, &caller.workspace).await;
-            let _ = answer.send(Ok((revision, encoded(&value))));
+            let reading = encoded(&value);
+            let revision = super::reading::revision(reading.as_deref());
+            let _ = answer.send(Ok((revision, reading)));
         });
         answered
     }
@@ -236,17 +234,25 @@ impl PublishedResources for Readings {
         }
         let id = self.next_watch.fetch_add(1, Ordering::Relaxed);
         let (workspaces, itself) = (self.workspaces.clone(), Arc::clone(&self.itself));
-        let edits = Arc::clone(&self.edits);
         let caller = caller.clone();
         let task = tilo_rt::part().handle().spawn(async move {
             // Follow the workspace's writes before reading it, so a change between the two is
             // not missed: each matching write makes the reading again.
             let mut writes = workspaces.document_writes();
-            let publish = |reading: &Value| {
+            // The reading last sent: a write of another kind of record leaves the environments
+            // as they were, and a follower that already has them is not told again.
+            let mut sent = 0;
+            let mut publish = |reading: &Value| {
+                let reading = encoded(reading);
+                let revision = super::reading::revision(reading.as_deref());
+                if revision == sent {
+                    return true;
+                }
+                sent = revision;
                 sink.send(runtime_collab::wire::Event::Reading {
                     resource: ENVIRONMENTS.to_owned(),
-                    revision: edits.fetch_add(1, Ordering::Relaxed),
-                    reading: encoded(reading),
+                    revision,
+                    reading,
                 })
                 .is_ok()
             };
@@ -295,5 +301,93 @@ impl PublishedResources for Readings {
             message: format!("`{action}` is a change of the record, not of its reading"),
         });
         answered
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test fixtures: a failed step is the assertion"
+)]
+mod tests {
+    use super::*;
+    use crate::device::workspaces::ServiceWorkspaces;
+    use tilo_desktop_model::WorkspaceId;
+
+    /// This device's environments provider, over a workspace service hosting one workspace: the
+    /// provider, that workspace's id, and the service's directory kept alive for the test.
+    fn provider() -> (Readings, String, tempfile::TempDir) {
+        let placed = WorkspaceId::new();
+        let (service, directory) = tilo_rt::app()
+            .block_on(ServiceWorkspaces::test_hosting(placed))
+            .expect("the runtime runs");
+        let readings = Readings::of(
+            service.copies().clone(),
+            Arc::clone(service.device_itself()),
+        );
+        (readings, placed.to_string(), directory)
+    }
+
+    fn caller(workspace: &str) -> Caller {
+        Caller {
+            app_id: tilo_app_id::apps::TERMINAL.to_owned(),
+            workspace: workspace.to_owned(),
+            opened_for: None,
+        }
+    }
+
+    /// What `readings` answers `caller` now: the revision it reads at.
+    fn revision(readings: &Readings, caller: &Caller) -> u64 {
+        readings
+            .snapshot(caller, ENVIRONMENTS)
+            .blocking_recv()
+            .unwrap()
+            .unwrap()
+            .0
+    }
+
+    /// The revision the first reading a watch delivers to `caller` carries.
+    fn first_watch(readings: &Readings, caller: &Caller) -> u64 {
+        let (sink, mut events) = mpsc::unbounded_channel();
+        let watch = readings.watch(caller, ENVIRONMENTS, sink).unwrap();
+        let event = tilo_rt::app()
+            .handle()
+            .block_on(async {
+                tokio::time::timeout(tilo_test_env::hang_bound(), events.recv()).await
+            })
+            .unwrap()
+            .unwrap();
+        readings.unwatch(watch);
+        let runtime_collab::wire::Event::Reading { revision, .. } = event else {
+            panic!("a watch takes readings");
+        };
+        revision
+    }
+
+    /// The revision names the environments' content, not how many readings went by: another
+    /// workspace's caller watching three times leaves this reader's revision where it was.
+    #[test]
+    fn a_callers_revision_does_not_count_anothers_readings() {
+        let (readings, hosted, _directory) = provider();
+        let mine = caller(&hosted);
+        let first = revision(&readings, &mine);
+        let elsewhere = caller(&WorkspaceId::new().to_string());
+        for _ in 0..3 {
+            first_watch(&readings, &elsewhere);
+        }
+        assert_eq!(first, revision(&readings, &mine));
+    }
+
+    /// Two watches opened in a row over environments unchanged between them begin at one
+    /// revision, and a snapshot reads that revision too.
+    #[test]
+    fn two_watches_of_unchanged_content_begin_at_the_same_revision() {
+        let (readings, hosted, _directory) = provider();
+        let mine = caller(&hosted);
+        let one = first_watch(&readings, &mine);
+        assert_eq!(one, first_watch(&readings, &mine));
+        assert_eq!(one, revision(&readings, &mine));
     }
 }

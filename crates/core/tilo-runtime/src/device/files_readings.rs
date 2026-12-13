@@ -35,8 +35,6 @@ use super::local_files::Folders;
 /// The folders of the workspaces this device keeps, as it publishes them.
 pub(crate) struct Readings {
     folders: Arc<dyn Folders>,
-    /// Counts each reading published, so a follower can tell one from another.
-    edits: Arc<AtomicU64>,
     /// The watches this provider minted, by id, each with the task that ends when it does.
     watches: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     next_watch: AtomicU64,
@@ -46,7 +44,6 @@ pub(crate) struct Readings {
 pub(crate) fn published(folders: &Arc<dyn Folders>) -> Arc<dyn PublishedResources> {
     Arc::new(Readings {
         folders: Arc::clone(folders),
-        edits: Arc::new(AtomicU64::new(0)),
         watches: Mutex::default(),
         next_watch: AtomicU64::new(0),
     })
@@ -247,11 +244,11 @@ impl PublishedResources for Readings {
         let folders = Arc::clone(&self.folders);
         let caller = caller.clone();
         let resource = resource.to_owned();
-        let revision = self.edits.load(Ordering::Relaxed);
         // The tree is read on a thread of its own, as the broker's listing reads it: its read
         // waits for the workspace's records, which this device's runtime serves meanwhile.
         std::thread::spawn(move || {
             let reading = encoded(reading(&*folders, &caller, &resource), &folder);
+            let revision = super::reading::revision(reading.as_deref());
             let _ = answer.send(Ok((revision, reading)));
         });
         answered
@@ -269,13 +266,15 @@ impl PublishedResources for Readings {
         let workspace = caller.workspace.clone();
         let id = self.next_watch.fetch_add(1, Ordering::Relaxed);
         let folders = Arc::clone(&self.folders);
-        let edits = Arc::clone(&self.edits);
         let caller = caller.clone();
         let resource: Arc<str> = Arc::from(resource);
         let task = tilo_rt::part().handle().spawn(async move {
             // Follow the workspace's writes before reading it, so a change between the two is
             // not missed: each write of the tree makes the reading again.
             let mut writes = folders.writes();
+            // The reading last sent: a write of another folder leaves this one as it was, and
+            // a follower that already has it is not told again.
+            let mut sent = 0;
             loop {
                 // The tree is read on a thread of its own, as the broker's listing reads it:
                 // its read waits for the workspace's records, which the runtime serves meanwhile.
@@ -298,15 +297,19 @@ impl PublishedResources for Readings {
                         None
                     }
                 };
-                if sink
-                    .send(runtime_collab::wire::Event::Reading {
-                        resource: resource.to_string(),
-                        revision: edits.fetch_add(1, Ordering::Relaxed),
-                        reading: held,
-                    })
-                    .is_err()
-                {
-                    return;
+                let revision = super::reading::revision(held.as_deref());
+                if revision != sent {
+                    sent = revision;
+                    if sink
+                        .send(runtime_collab::wire::Event::Reading {
+                            resource: resource.to_string(),
+                            revision,
+                            reading: held,
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
                 }
                 if tree_wrote(&mut writes, &workspace).await.is_none() {
                     return;
@@ -1142,5 +1145,83 @@ mod tests {
             !reached("Trip/secret.md"),
             "the mount does not reach the denied file"
         );
+    }
+
+    /// The folder `resource` of one workspace a member was shared a file of, and the workspace.
+    fn shared_folder() -> (Arc<dyn super::Folders>, String) {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        share(&mut policy, "record:notes");
+        let folders = Folders::new(
+            policy,
+            vec![
+                ("record:trip".into(), "Trip".into(), true),
+                ("record:notes".into(), "Trip/notes.md".into(), false),
+            ],
+        );
+        (Arc::new(folders), id)
+    }
+
+    /// The revision `readings` answers `caller` at for `resource` now.
+    async fn revision(readings: &dyn PublishedResources, caller: &Caller, resource: &str) -> u64 {
+        readings
+            .snapshot(caller, resource)
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+    }
+
+    /// The revision the first reading a watch over `resource` delivers carries.
+    async fn first_watch(
+        readings: &dyn PublishedResources,
+        caller: &Caller,
+        resource: &str,
+    ) -> u64 {
+        let (sink, mut events) = mpsc::unbounded_channel();
+        let watch = readings.watch(caller, resource, sink).unwrap();
+        let event = tokio::time::timeout(tilo_test_env::hang_bound(), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        readings.unwatch(watch);
+        let runtime_collab::wire::Event::Reading { revision, .. } = event else {
+            panic!("a watch takes readings");
+        };
+        revision
+    }
+
+    /// The revision names the folder's content, not how many readings went by: another
+    /// workspace's refused caller watching three times leaves this reader's revision where it
+    /// was.
+    #[tokio::test]
+    async fn a_callers_revision_does_not_count_anothers_readings() {
+        let (folders, id) = shared_folder();
+        let readings = published(&folders);
+        let mine = caller(&id);
+        let first = revision(&*readings, &mine, "files/folder~Trip").await;
+        let elsewhere = caller(&WorkspaceId::new().to_string());
+        for _ in 0..3 {
+            first_watch(&*readings, &elsewhere, "files/folder~Trip").await;
+        }
+        assert_eq!(
+            first,
+            revision(&*readings, &mine, "files/folder~Trip").await
+        );
+    }
+
+    /// Two watches opened in a row over a folder unchanged between them begin at one revision,
+    /// and a snapshot reads that revision too.
+    #[tokio::test]
+    async fn two_watches_of_unchanged_content_begin_at_the_same_revision() {
+        let (folders, id) = shared_folder();
+        let readings = published(&folders);
+        let mine = caller(&id);
+        let one = first_watch(&*readings, &mine, "files/folder~Trip").await;
+        assert_eq!(
+            one,
+            first_watch(&*readings, &mine, "files/folder~Trip").await
+        );
+        assert_eq!(one, revision(&*readings, &mine, "files/folder~Trip").await);
     }
 }
