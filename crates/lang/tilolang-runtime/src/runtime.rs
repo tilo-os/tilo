@@ -1290,8 +1290,15 @@ impl Runtime {
 
     /// Say that the call `call`, which a view waits on to run what follows it (a `then`),
     /// ended, `done` or not: what a host that answered a person's ask says of the call it ran.
-    pub fn call_ended(&self, call: &str, done: bool) {
-        self.core.call_ended(call, done);
+    /// Returns whether a view was awaiting `call`.
+    pub fn call_ended(&self, call: &str, done: bool) -> bool {
+        self.core.call_ended(call, done)
+    }
+
+    /// Whether any view awaits the end of `call` to run what follows it (`a.then(b)`).
+    #[must_use]
+    pub fn awaits_call(&self, call: &str) -> bool {
+        self.core.awaits_call(call)
     }
 
     /// Open a view for `actor`, in the window of its first resource argument.

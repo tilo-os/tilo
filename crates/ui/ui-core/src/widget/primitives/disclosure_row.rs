@@ -677,7 +677,9 @@ impl DisclosureRow {
             self.face().paint(ctx, text);
         }
         // The chevron turns a quarter, from pointing at the row's end to
-        // pointing down, with the reveal.
+        // pointing down, with the reveal. Recompute after drawing dense text so
+        // `dense_words` already holds the measured width on the first paint.
+        let chevron = self.chevron_rect(theme);
         let turn = Disclose::reveal(self.progress(), 1.0).turn;
         let centre = chevron.center();
         let rotated = ctx.transform

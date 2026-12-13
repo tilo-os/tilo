@@ -577,7 +577,20 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
         }],
         ..wire::rich::RichText::default()
     };
-    let rich = |text: &str| Value::Rich(words(text));
+    let rich = |text: &str| {
+        Value::Rich(wire::rich::RichText {
+            blocks: if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![wire::rich::Block {
+                    kind: "paragraph".to_owned(),
+                    text: text.to_owned(),
+                    ..wire::rich::Block::default()
+                }]
+            },
+            ..wire::rich::RichText::default()
+        })
+    };
     let edit = |now: &str| {
         UiEvent::EditRich(
             "field".to_owned(),
@@ -3924,6 +3937,155 @@ fn a_bound_entry_takes_the_next_typing_after_it_sends() {
                 if key == "field" && event == "submit" && text == "and then"
         )),
         "the second send carried the new words alone: {second:?}"
+    );
+}
+
+/// A `RichInput` composer (as `std.composer` builds it) submits on Enter and Ctrl+Enter, keeps
+/// unsent edits when a send fails (no clearing `ToUi::Bound`), clears when the app sends an empty
+/// `ToUi::Bound` after success, and sends the next turn without concatenating the previous prompt.
+#[test]
+fn a_rich_composer_repeats_sends_with_enter_and_ctrl_enter_and_keeps_draft_on_failure() {
+    use wire::Event;
+    let rich = |text: &str| {
+        Value::Rich(wire::rich::RichText {
+            blocks: if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![wire::rich::Block {
+                    kind: "paragraph".to_owned(),
+                    text: text.to_owned(),
+                    ..wire::rich::Block::default()
+                }]
+            },
+            ..wire::rich::RichText::default()
+        })
+    };
+    let mut page = bound_page(
+        "ui.RichInput",
+        &[("placeholder", Value::text("Ask your assistant"))],
+        rich(""),
+    );
+    if let Some(ToUi::Open { tree, .. }) = page.first_mut() {
+        tree.children[0]
+            .events
+            .insert("submit".to_owned(), Event::default());
+    }
+    let (mut app, mut harness) = drawn(&page);
+    harness.click_named("field").expect("the composer is drawn");
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_control().as_deref(),
+        Some("field"),
+        "the click focused the rich composer"
+    );
+
+    // 1. Type first prompt and submit with Enter.
+    harness.type_text("What can you do?");
+    press(&mut harness, &[], "Enter");
+    let first = told(&mut app);
+    let mut acked = first
+        .iter()
+        .filter(|message| matches!(message, ToApp::EditRich { .. } | ToApp::SpliceRich { .. }))
+        .count() as u64;
+    assert!(
+        first.iter().any(|message| matches!(
+            message,
+            ToApp::Fire { key, event, .. } if key == "field" && event == "submit"
+        )),
+        "Enter submitted the first turn: {first:?}"
+    );
+
+    // 2. Simulate a failed send: the app acknowledges the press (`Took`) without clearing the
+    //    bound draft. The unsent text stays intact and can be edited and retried with Ctrl+Enter.
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    assert_eq!(
+        shown_value(&harness, "Field").as_deref(),
+        Some("What can you do?"),
+        "a failed send keeps the unsent draft in the composer"
+    );
+    harness.type_text(" Please");
+    press(&mut harness, &["ctrl"], "Enter");
+    let retry = told(&mut app);
+    acked += retry
+        .iter()
+        .filter(|message| matches!(message, ToApp::EditRich { .. } | ToApp::SpliceRich { .. }))
+        .count() as u64;
+    assert!(
+        retry.iter().any(|message| matches!(
+            message,
+            ToApp::Fire { key, event, .. } if key == "field" && event == "submit"
+        )),
+        "Ctrl+Enter submitted the retried turn: {retry:?}"
+    );
+    assert_eq!(
+        shown_value(&harness, "Field").as_deref(),
+        Some("What can you do? Please"),
+        "the retried composer carried the preserved draft plus the new suffix"
+    );
+    assert!(
+        retry.iter().any(|message| matches!(
+            message,
+            ToApp::SpliceRich { at: 16, insert, .. } if insert == " "
+        )),
+        "the retry spliced right after the preserved 16-char draft: {retry:?}"
+    );
+
+    // 3. The app's foreign send succeeds and runs `.then(set(draft, RichText("")))`, sending an
+    //    empty `ToUi::Bound`. The focused composer clears and takes the next turn cleanly.
+    send(
+        &mut app,
+        &[
+            ToUi::Took { fired: 2 },
+            ToUi::Bound {
+                level: Level::Root,
+                key: "field".to_owned(),
+                value: rich(""),
+                acked,
+            },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    assert_eq!(
+        shown_value(&harness, "Field").as_deref(),
+        Some(""),
+        "successful send clears the focused composer"
+    );
+    assert_eq!(
+        drawn_window(&mut harness).focused_control().as_deref(),
+        Some("field"),
+        "the composer keeps focus after clearing"
+    );
+
+    // 4. Type the next turn without clicking again and submit with Enter: no concatenation.
+    harness.type_text("do tilo_do {\"path\":\"so.tilo.tasks#new_task\"}");
+    press(&mut harness, &[], "Enter");
+    let next = told(&mut app);
+    assert_eq!(
+        shown_value(&harness, "Field").as_deref(),
+        Some("do tilo_do {\"path\":\"so.tilo.tasks#new_task\"}"),
+        "the second turn contains only the fresh prompt, never concatenated with the first"
+    );
+    assert!(
+        next.iter().any(|message| matches!(
+            message,
+            ToApp::EditRich { edits, .. }
+                if edits.base.blocks.is_empty()
+                    && edits.now.blocks.first().map(|b| b.text.as_str()) == Some("d")
+        ) || matches!(
+            message,
+            ToApp::SpliceRich { at: 0, insert, .. } if insert == "d"
+        )),
+        "the second turn started fresh at offset 0: {next:?}"
+    );
+    assert!(
+        next.iter().any(|message| matches!(
+            message,
+            ToApp::Fire { key, event, .. } if key == "field" && event == "submit"
+        )),
+        "Enter submitted the second turn: {next:?}"
     );
 }
 

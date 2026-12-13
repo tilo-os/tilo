@@ -630,17 +630,14 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
         conversation_with(invoker.principal(), who)
     } else { .none }
     let said: List<chat.Message> = if let d = held { d.messages } else { [] }
-    let turn = chat.working_turn(said)
+    let turn = active_turn(said)
+    let cost = recent_cost(said)
     let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
     ui.Docked {
         foot: {
             if let who = member {
                 stack(gap: .tight) {
-                    row(gap: .related, align: .center, wrap: true) {
-                        working(said, turn, who)
-                        spacer()
-                        model_controls(s, place)
-                    }
+                    working(said.last(), turn, who)
                     std.composer(
                         typed,
                         "Message {s.name}",
@@ -652,6 +649,13 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                         speakers: [who],
                         stop: stop,
                     )
+                    row(gap: .tight, align: .center, wrap: true) {
+                        model_controls(s, place)
+                        spacer()
+                        if cost > 0.0 {
+                            ui.Text("${cost.round(4)}", role: .caption, secondary: true)
+                        }
+                    }
                 }
             }
         }
@@ -715,8 +719,11 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                 ui.VirtualList(follow_end: true, page_column: true, unseen_from: first_unseen(d)) {
                     for m in said {
                         let made = created(m)
+                        let prev_model = previous_assistant_model(said, m)
+                        let same_prev = is_same_turn_prev(said, m)
+                        let same_next = is_same_turn_next(said, m)
                         ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
-                            answer(m, said)
+                            answer(m, prev_model, same_prev, same_next)
                         }
                     }
                 }
@@ -962,8 +969,9 @@ view making(a: Assistant) {
     }
 }
 
-/// The conversation with the assistant `who`: what was said, each answer with its structured
-/// action trace, inline plan progress, and workspace change summary, and the composer at the foot.
+/// The conversation with the assistant `who`: messages with avatars, timestamps, model handoffs,
+/// streaming reasoning and de-slopped action traces, plus a modern prompt field with model and
+/// reasoning effort pickers at the foot.
 view conversation(
     a: Assistant,
     ag: workspace.Agent,
@@ -980,7 +988,8 @@ view conversation(
     let unseen = if let t = thread {
         first_unseen(t)
     } else if let d = held { first_unseen(d) } else { .none }
-    let turn = chat.working_turn(said)
+    let turn = active_turn(said)
+    let cost = recent_cost(said)
     let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
     ui.Docked {
         foot: {
@@ -999,7 +1008,7 @@ view conversation(
                         }
                     }
                 }
-                working(said, turn, who)
+                working(said.last(), turn, who)
                 std.composer(
                     typed,
                     "Ask your assistant",
@@ -1013,6 +1022,13 @@ view conversation(
                     speakers: [who],
                     stop: stop,
                 )
+                row(gap: .tight, align: .center, wrap: true) {
+                    model_controls(ag, place)
+                    spacer()
+                    if cost > 0.0 {
+                        ui.Text("${cost.round(4)}", role: .caption, secondary: true)
+                    }
+                }
             }
         }
         if said.is_empty() {
@@ -1021,8 +1037,11 @@ view conversation(
             ui.VirtualList(follow_end: true, page_column: true, unseen_from: unseen) {
                 for m in said {
                     let made = created(m)
+                    let prev_model = previous_assistant_model(said, m)
+                    let same_prev = is_same_turn_prev(said, m)
+                    let same_next = is_same_turn_next(said, m)
                     ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
-                        answer(m, said)
+                        answer(m, prev_model, same_prev, same_next)
                     }
                 }
             }
@@ -1030,96 +1049,124 @@ view conversation(
     }
 }
 
-/// One message of the conversation: what it says, and for one of the assistant's answers its
-/// structured turn trace (plan progress, typed action calls, clickable targets, expandable output,
-/// and inline change summary). What links to it that the conversation shows already is not shown
-/// again under it.
-view answer(m: chat.Message, said: List<chat.Message>) {
+/// One message of the conversation: optional model handoff divider when the model changed from the
+/// previous assistant turn, live/folded reasoning, formatted Markdown body or live embedded view,
+/// calm action trace (only when tools ran or a turn failed), and linked workspace items.
+view answer(m: chat.Message, prev_model: Text, same_prev: Bool, same_next: Bool) {
+    if m.turn != "" and not same_prev {
+        if let t = invoked(m.turn) {
+            let cur_key = turn_model_key(t)
+            if cur_key != "" and prev_model != "" and cur_key != prev_model {
+                let cur_label = friendly_model_name(t.provider, t.model)
+                row(gap: .tight, align: .center) {
+                    ui.Icon(.sparkles, size: .small, tone: .info)
+                    ui.Text(std.say("Switched to {cur_label}"), role: .caption, secondary: true)
+                }
+            }
+        }
+    }
     chat.reasoning(m)
     chat.said(m)
-    if m.turn != "" {
+    if m.turn != "" and not same_next {
         turn_trace(m)
+        let non_field = linked(m).filter(l -> l.how != .field)
+        if not non_field.is_empty() {
+            std.linked(m, compact: true)
+        }
     }
-    let listed = linked(m).filter(l -> said.any(x -> l.of == x)).map(l -> l.of)
-    std.linked(m, compact: true, without: listed)
 }
 
-/// Structured trace of one assistant turn: inline plan/step progress, live tool/action trace cards
-/// with exact action calls, target resources, status/duration, expandable output, approval controls,
-/// and an inline summary of workspace changes with one-click Undo.
+/// Calm, de-slopped trace of one assistant turn: nothing for plain-text replies with zero tool
+/// calls; live progress and inline approvals while active; one compact collapsible activity row
+/// with human summaries and Undo once finished.
 view turn_trace(m: chat.Message) {
     if let t = invoked(m.turn) {
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
         let finished = t.calls.filter(c -> is_step_done(c)).count()
         let edited_count = turn_change_count(t)
-        stack(gap: .tight) {
-            // Inline plan / step progress when the turn runs multiple steps or is active.
-            if total > 0 and (active or total > 1) {
-                let ratio = if total > 0 { finished.to_float() / total.to_float() } else { 0.0 }
-                ui.Card {
-                    stack(gap: .tight) {
-                        row(gap: .tight, align: .center, wrap: true) {
-                            ui.Badge(
-                                turn_state_label(t.state),
-                                tone: if t.state == "running" {
-                                    .info
-                                } else if t.state == "waiting" {
-                                    .warning
-                                } else if t.state == "failed" {
-                                    .danger
-                                } else if t.state == "ended" { .success } else { .neutral },
+        let has_changes = edited_count > 0 or not t.made.is_empty()
+        let show_trace = total > 0
+            or t.failure != ""
+            or t.output != ""
+            or has_changes
+            or t.state == "failed"
+            or t.state == "cancelled"
+        if show_trace {
+            stack(gap: .tight) {
+                if active and total > 0 {
+                    // Live active tool progress: inline spinner, step count, progress bar, and live steps.
+                    row(gap: .tight, align: .center, wrap: true) {
+                        if t.state == "waiting" {
+                            ui.Icon(.hand, size: .small, tone: .warning)
+                            ui.Text(turn_progress_label(t, finished, total), role: .caption)
+                        } else {
+                            ui.Spinner(
+                                label: turn_progress_label(t, finished, total),
+                                beside: .caption,
                             )
-                            ui.Text("{finished} of {total} steps", role: .caption, secondary: true)
-                            if t.duration_ms > 0 {
-                                ui.Text(
-                                    format_duration(t.duration_ms),
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                            }
                         }
+                        ui.Text("{finished} of {total} steps", role: .caption, secondary: true)
+                        if t.duration_ms > 0 {
+                            ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
+                        }
+                        spacer()
+                        button(host.cancel(t.record), icon_only: true)
+                    }
+                    if total > 1 {
+                        let ratio = finished.to_float() / total.to_float()
                         ui.ProgressBar(value: ratio, label: turn_progress_label(t, finished, total))
                     }
-                }
-            }
-            // Live tool / action trace disclosure with each typed action call.
-            ui.DisclosureRow(
-                turn_header(t, total),
-                dense: true,
-                expanded: if active or t.state == "failed" { .some(true) } else { .none },
-            ) {
-                trailing: {
-                    if active {
-                        button(host.cancel(t.record), icon_only: true)
-                    } else if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
-                        button(host.retry(t.record), icon_only: true)
-                    }
-                }
-                stack(gap: .tight) {
                     for c in t.calls {
                         if let s = invoked(c) {
                             step_trace_card(c, s)
                         }
                     }
-                    if t.output != "" {
-                        ui.DisclosureRow(std.say("Turn output"), dense: true) {
-                            ui.Text(t.output, role: .code)
+                } else if total > 0
+                    or t.output != ""
+                    or t.state == "failed"
+                    or t.state == "cancelled" {
+                    // Completed or failed turn: single quiet collapsible activity row.
+                    ui.DisclosureRow(
+                        turn_header(t, total),
+                        dense: true,
+                        expanded: if t.state == "failed" { .some(true) } else { .none },
+                    ) {
+                        trailing: {
+                            row(gap: .tight, align: .center) {
+                                if t.undoable and not has_changes {
+                                    ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
+                                        on press: host.undo(t.record)
+                                    }
+                                }
+                                if t.state == "failed" or t.state == "cancelled" {
+                                    button(host.retry(t.record), icon_only: true)
+                                }
+                            }
+                        }
+                        stack(gap: .tight) {
+                            for c in t.calls {
+                                if let s = invoked(c) {
+                                    step_trace_card(c, s)
+                                }
+                            }
+                            if t.output != "" {
+                                ui.DisclosureRow(std.say("Turn output"), dense: true) {
+                                    ui.Text(t.output, role: .code)
+                                }
+                            }
+                            if t.failure != "" {
+                                ui.EmptyState(
+                                    human_failure(t.failure),
+                                    icon: .triangle_alert,
+                                    error: true,
+                                    inline: true,
+                                )
+                            }
                         }
                     }
-                    if t.failure != "" {
-                        ui.EmptyState(
-                            human_failure(t.failure),
-                            icon: .triangle_alert,
-                            error: true,
-                            inline: true,
-                        )
-                    }
                 }
-            }
-            // Inline change summary when the assistant modified workspace records.
-            if edited_count > 0 or not t.made.is_empty() {
-                ui.Card {
+                if has_changes {
                     row(gap: .tight, align: .center, wrap: true) {
                         ui.Icon(.pencil, size: .small, tone: .info)
                         ui.Text(
@@ -1129,6 +1176,7 @@ view turn_trace(m: chat.Message) {
                                 "{edited_count} workspace changes"
                             } else { "Workspace updated" },
                             role: .caption,
+                            secondary: true,
                         )
                         for res in t.made {
                             ui.Chip("Open", icon: .arrow_up_right) {
@@ -1148,8 +1196,8 @@ view turn_trace(m: chat.Message) {
     }
 }
 
-/// One typed action call inside a turn trace: status icon, human title, exact action address,
-/// duration, clickable target resource chips, shared host-offer approval controls, and output.
+/// One typed action call inside a turn trace: clean human summary, duration, clickable app chip,
+/// shared host-offer approval controls, and collapsible technical details/output.
 view step_trace_card(call_id: Text, s: host.Invoked) {
     let place = acted_in(s)
     stack(gap: .tight) {
@@ -1179,9 +1227,6 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
                     truncate,
                 )
             }
-            if s.action != "" {
-                ui.Badge(s.action, tone: .neutral)
-            }
             if s.duration_ms > 0 {
                 ui.Text(format_duration(s.duration_ms), role: .caption, secondary: true)
             }
@@ -1200,9 +1245,6 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
                     on press: session.open(made)
                 }
             }
-            if s.changes > 0 {
-                ui.Badge(if s.changes == 1 { "1 edit" } else { "{s.changes} edits" }, tone: .info)
-            }
             if s.undoable {
                 ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
                     on press: host.undo(s.record)
@@ -1218,9 +1260,16 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
         if s.failure != "" {
             ui.Text(human_failure(s.failure), role: .caption)
         }
-        if s.output != "" {
-            ui.DisclosureRow(std.say("Output"), dense: true) {
-                ui.Text(s.output, role: .code)
+        if s.output != "" or s.action != "" {
+            ui.DisclosureRow(std.say("Details"), dense: true) {
+                stack(gap: .tight) {
+                    if s.action != "" {
+                        ui.Text(s.action, role: .code)
+                    }
+                    if s.output != "" {
+                        ui.Text(s.output, role: .code)
+                    }
+                }
             }
         }
     }
@@ -1228,15 +1277,15 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
 
 /// Whether the assistant is working, in a line over the composer: while its turn runs, and from the
 /// person's message until its answer starts. Nothing while it waits for nobody.
-view working(said: List<chat.Message>, turn: Option<host.Invoked>, who: Actor) {
+view working(last: Option<chat.Message>, turn: Option<host.Invoked>, who: Actor) {
     if let t = turn {
         if t.state == "waiting" {
             ui.Text("Waiting for your answer", role: .caption, secondary: true)
         } else {
             ui.Spinner(label: "Working…", beside: .caption)
         }
-    } else if let last = said.last() {
-        if last.turn == "" and created(last)?.who == invoker.principal() {
+    } else if let m = last {
+        if m.turn == "" and created(m)?.who == invoker.principal() {
             ui.Spinner(label: "Thinking…", beside: .caption)
         }
     }
@@ -1259,21 +1308,21 @@ view welcome(
             message: "Ask a question, draft a note, organize tasks, or delegate work to a sub-agent.",
             inline: true,
         )
-        row(gap: .tight, wrap: true, distribute: .center) {
+        stack(gap: .tight, align: .center, max: 28rem) {
             for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
                 if let sub = s.sub {
-                    ui.Chip("Review {sub.job}", icon: .hand) {
+                    ui.Button("Review {sub.job}", icon: .hand, size: .small, fill) {
                         on press: set(place, "/sub/{s.id}")
                     }
                 }
             }
             if let summary = history.history.summary {
-                for brief in summary.briefs.filter(b -> b.title.trim() != "").take(2) {
+                for brief in summary.briefs.filter(b -> b.title.trim() != "").take(1) {
                     let prompt = std.say("Catch me up on {brief.title}")
                     suggestion(a, thread, prompt)
                 }
             }
-            for skill in skills {
+            for skill in skills.take(1) {
                 suggestion(a, thread, std.say("Use the {skill.name} skill"))
             }
             for idea in ideas() {
@@ -1285,7 +1334,7 @@ view welcome(
 }
 
 view suggestion(a: Assistant, thread: Option<chat.Thread>, prompt: Text) {
-    ui.Chip(prompt, icon: .sparkles) {
+    ui.Button(prompt, icon: .sparkles, size: .small, fill) {
         on press: if let t = thread {
             ask_in_thread(a, t, RichText(prompt))
         } else { ask(a, RichText(prompt)) }
@@ -1302,7 +1351,7 @@ fn ideas() -> List<Text> {
     ]
 }
 
-/// The model and provider settings shared by Assistant's composers.
+/// The model and reasoning effort pickers shared by Assistant's composers.
 view model_controls(ag: workspace.Agent, place: State<Text>) {
     let p = models.models
     let offered = p.providers.filter(x -> x.enabled and x.configured)
@@ -1321,7 +1370,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
         if by_model != .none {
             by_model
         } else {
-            offered.find(x -> p.default_provider == .some(x.id))
+            offered.find(x -> p.default_provider == .some(x.id)) ?? offered.first()
         }
     }
     let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
@@ -1336,22 +1385,39 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
         trailing: true,
     ) {
         stack(gap: .tight) {
-            ui.Scroll(max: 20rem) {
+            ui.Scroll(max: 22rem) {
                 stack(gap: .related) {
                     for provider in offered {
                         ui.Text(provider.name, role: .label)
                         for m in provider.models {
                             ui.ListRow(
                                 m.label,
+                                secondary: if m.id != m.label { m.id } else { "" },
                                 selected: active_provider?.id == .some(provider.id)
                                     and (active_model == m.id or active_model == m.label),
                             ) {
-                                on activate: models.set_default(provider: provider.id, model: m.id)
+                                on activate: if ag.model != .none {
+                                    models
+                                        .set_default(
+                                            provider: provider.id,
+                                            model: m.id,
+                                        )
+                                        .then(
+                                            workspace.set_agent_model(
+                                                workspace.agents,
+                                                agent: ag.id,
+                                                model: .none,
+                                            ),
+                                        )
+                                } else {
+                                    models.set_default(provider: provider.id, model: m.id)
+                                }
                             }
                         }
                     }
                 }
             }
+            ui.Rule()
             ui.Button("Models & API keys", icon: .key, role: .plain, size: .small) {
                 on press: set(place, "/models")
             }
@@ -1360,7 +1426,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
     if let provider = active_provider {
         let current = effort_label(provider.reasoning)
         ui.PopoverButton(
-            std.say("Reasoning: {current}"),
+            std.say("Effort: {current}"),
             icon: .sliders_horizontal,
             side: .above,
             trailing: true,
@@ -1376,7 +1442,11 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                     .some("xhigh"),
                 ]
                 for effort in efforts {
-                    ui.ListRow(effort_label(effort), selected: provider.reasoning == effort) {
+                    ui.ListRow(
+                        effort_label(effort),
+                        secondary: effort_description(effort),
+                        selected: provider.reasoning == effort,
+                    ) {
                         on activate: models.set_reasoning(provider: provider.id, effort: effort)
                     }
                 }
@@ -1398,6 +1468,204 @@ fn effort_label(effort: Option<Text>) -> Text {
     } else if level == "high" {
         std.say("High")
     } else if level == "xhigh" { std.say("Extra high") } else { std.say("Default") }
+}
+
+fn effort_description(effort: Option<Text>) -> Text {
+    let level = effort ?? ""
+    if level == "none" {
+        std.say("Fastest, no extended reasoning")
+    } else if level == "minimal" {
+        std.say("Brief check before answering")
+    } else if level == "low" {
+        std.say("Quick reasoning")
+    } else if level == "medium" {
+        std.say("Balanced depth and speed")
+    } else if level == "high" {
+        std.say("Deep multi-step reasoning")
+    } else if level == "xhigh" {
+        std.say("Maximum reasoning effort")
+    } else { std.say("Provider default") }
+}
+
+/// Canonical model identifier for handoff detection across consecutive assistant turns.
+fn turn_model_key(t: host.Invoked) -> Text {
+    let model = t.model.trim()
+    if model == "" { "" } else if t.provider != "" { "{t.provider}/{model}" } else { model }
+}
+
+/// Human-friendly model label for a turn's `(provider, model)` pair.
+fn friendly_model_name(provider_id: Text, model_id: Text) -> Text {
+    let clean = model_id.trim()
+    if clean == "" {
+        return ""
+    }
+    let providers = models.models.providers
+    let found = if provider_id != "" {
+        providers.find(p -> p.id == provider_id or p.name == provider_id)
+    } else { .none }
+    if let provider = found {
+        if let entry = provider.models.find(m -> m.id == clean or m.label == clean) {
+            return entry.label
+        }
+    }
+    if let any_provider = providers.find(p -> p.models.any(m -> m.id == clean or m.label == clean)) {
+        if let entry = any_provider.models.find(m -> m.id == clean or m.label == clean) {
+            return entry.label
+        }
+    }
+    clean
+}
+
+/// Whether the message immediately before `m` belongs to the same assistant turn (O(1)).
+fn is_same_turn_prev(said: List<chat.Message>, m: chat.Message) -> Bool {
+    if m.turn == "" {
+        return false
+    }
+    if let idx = said.index_of(m) {
+        if idx > 0 {
+            if let prev = said.at(idx - 1) {
+                return prev.turn == m.turn
+            }
+        }
+    }
+    false
+}
+
+/// Whether the message immediately after `m` belongs to the same assistant turn (O(1)).
+fn is_same_turn_next(said: List<chat.Message>, m: chat.Message) -> Bool {
+    if m.turn == "" {
+        return false
+    }
+    if let idx = said.index_of(m) {
+        if idx + 1 < said.len() {
+            if let next = said.at(idx + 1) {
+                return next.turn == m.turn
+            }
+        }
+    }
+    false
+}
+
+/// The model key of the preceding assistant turn before `m`, checked in O(1) via `index_of` and
+/// `at` (bounded to at most 6 preceding messages so 100k-message conversations stay O(1)).
+fn previous_assistant_model(said: List<chat.Message>, m: chat.Message) -> Text {
+    if m.turn == "" {
+        return ""
+    }
+    let pos = said.index_of(m)
+    if let idx = pos {
+        for step in [1, 2, 3, 4, 5, 6] {
+            if idx >= step {
+                if let prev = said.at(idx - step) {
+                    if prev.turn != "" and prev.turn != m.turn {
+                        if let t = invoked(prev.turn) {
+                            let key = turn_model_key(t)
+                            if key != "" {
+                                return key
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// Active assistant turn in `said` (same-module O(1) tail scan so `Collection<Message>` is never
+/// materialized across a cross-package argument list on 100k-message conversations).
+fn active_turn(said: List<chat.Message>) -> Option<host.Invoked> {
+    let n = said.len()
+    for offset in [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+    ] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn != "" {
+                    if let t = invoked(m.turn) {
+                        if t.state == "running" or t.state == "waiting" {
+                            return .some(t)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .none
+}
+
+/// Recent assistant turn cost in `said` (same-module O(1) tail scan, never materializes 100k items).
+fn recent_cost(said: List<chat.Message>) -> Float {
+    let n = said.len()
+    let total = 0.0
+    for offset in [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+    ] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn != "" {
+                    if let t = invoked(m.turn) {
+                        total = total + t.cost
+                    }
+                }
+            }
+        }
+    }
+    total
 }
 
 view model_management(a: Assistant, p: models.ModelProviders) {
@@ -1554,7 +1822,7 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
             ui.Text(note, role: .caption)
         }
         if sign_in != "" {
-            stack(gap: .group, align: .center, min: 22rem, max: 26rem) {
+            stack(gap: .group, align: .center, max: 26rem) {
                 if sign_in_code != "" {
                     ui.Card {
                         stack(gap: .related, align: .center, padding: .group) {
@@ -1639,8 +1907,8 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                 }
             }
         } else {
-            stack(gap: .related, align: .stretch, min: 20rem, max: 20rem) {
-                ui.Button("Sign in with ChatGPT", icon: .openai, role: .primary) {
+            stack(gap: .related, align: .center, max: 22rem) {
+                ui.Button("Sign in with ChatGPT", icon: .openai, role: .primary, fill) {
                     on press: {
                         let step = models.begin_sign_in(using: .subscription)
                         set(sign_in, step.sign_in)
@@ -1649,7 +1917,7 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                             .then(set(note, ""))
                     }
                 }
-                ui.Button("Sign in with GitHub Copilot", icon: .github_copilot) {
+                ui.Button("Sign in with GitHub Copilot", icon: .github_copilot, fill) {
                     on press: {
                         let step = models.begin_sign_in(service: "github-copilot")
                         set(sign_in, step.sign_in)
@@ -1658,10 +1926,10 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                             .then(set(note, ""))
                     }
                 }
-                ui.Button("Use Claude", icon: .claude) {
+                ui.Button("Use Claude", icon: .claude, fill) {
                     on press: models.add_preset(preset: "anthropic").then(set(note, ""))
                 }
-                ui.Button("Use Gemini", icon: .gemini) {
+                ui.Button("Use Gemini", icon: .gemini, fill) {
                     on press: models.add_preset(preset: "gemini").then(set(note, ""))
                 }
                 if not p.presets.is_empty() {
@@ -1711,12 +1979,14 @@ fn is_step_done(call_id: Text) -> Bool {
     } else { false }
 }
 
-/// Total workspace changes made by a turn and its steps.
+/// Total workspace changes made by a turn's tool steps (or by an undoable turn itself).
 fn turn_change_count(t: host.Invoked) -> Int {
-    let total = t.changes
+    let total = if t.undoable { t.changes } else { 0 }
     for c in t.calls {
         if let s = invoked(c) {
-            total = total + s.changes
+            if s.undoable or not s.made.is_empty() or s.changes > 0 {
+                total = total + s.changes
+            }
         }
     }
     total
@@ -1724,18 +1994,28 @@ fn turn_change_count(t: host.Invoked) -> Int {
 
 /// Concise header line for a turn's disclosure row.
 fn turn_header(t: host.Invoked, steps: Int) -> Text {
-    let state = turn_state_label(t.state)
-    let count = if steps == 1 { " · 1 step" } else if steps > 1 { " · {steps} steps" } else { "" }
+    let lead = if t.state == "failed" {
+        std.say("Failed")
+    } else if t.state == "cancelled" {
+        std.say("Stopped")
+    } else if steps == 1 {
+        std.say("1 step")
+    } else if steps > 1 { std.say("{steps} steps") } else { turn_state_label(t.state) }
     let dur = if t.duration_ms > 0 { " · {format_duration(t.duration_ms)}" } else { "" }
-    let model = if t.model != "" { " · {t.provider}/{t.model}" } else { "" }
+    let model_name = friendly_model_name(t.provider, t.model)
+    let model = if model_name != "" { " · {model_name}" } else { "" }
     let cost = if t.cost > 0.0 { " · ${t.cost.round(4)}" } else { "" }
-    "{state}{count}{dur}{model}{cost}"
+    "{lead}{dur}{model}{cost}"
 }
 
 /// Progress bar label for a turn's plan card.
 fn turn_progress_label(t: host.Invoked, finished: Int, total: Int) -> Text {
     if t.state == "running" {
-        std.say("Running step {finished + 1} of {total}")
+        if finished >= total {
+            std.say("Finishing up…")
+        } else {
+            std.say("Running step {finished + 1} of {total}")
+        }
     } else if t.state == "waiting" {
         std.say("Waiting for your approval")
     } else if t.state == "failed" {

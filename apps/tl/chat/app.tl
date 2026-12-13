@@ -1044,20 +1044,89 @@ fn draft_line(writing: List<Draft>, t: TextChannel | Thread | Direct) -> Option<
     .none
 }
 
-/// What is working in a conversation: the agent's turn that one of its messages answers in,
-/// while that turn runs or waits on the person. None when nothing is, and then the composer's
-/// button sends.
+/// What is working in a conversation: the agent's turn that one of its recent messages answers in,
+/// while that turn runs or waits on the person. Scans only the tail so 100k-message chats stay O(1).
 fn working_turn(said: List<Message>) -> Option<host.Invoked> {
-    for m in said {
-        if m.turn != "" {
-            if let t = invoked(m.turn) {
-                if t.state == "running" or t.state == "waiting" {
-                    return t
+    let n = said.len()
+    for offset in [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+    ] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn != "" {
+                    if let t = invoked(m.turn) {
+                        if t.state == "running" or t.state == "waiting" {
+                            return t
+                        }
+                    }
                 }
             }
         }
     }
     .none
+}
+
+/// Whether an agent has recently answered in `said` (tail-bounded so 100k-message chats stay O(1)).
+fn has_agent_turn(said: List<Message>) -> Bool {
+    let n = said.len()
+    for offset in [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+    ] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn != "" {
+                    return true
+                }
+            }
+        }
+    }
+    false
 }
 
 /// What one of an agent's answers cost, in US dollars: what its turn's model calls cost, which
@@ -1066,9 +1135,52 @@ fn answer_cost(m: Message) -> Float {
     if m.turn == "" { 0.0 } else if let t = invoked(m.turn) { t.cost } else { 0.0 }
 }
 
-/// What the agent's answers in a conversation have cost so far, in US dollars.
+/// What the agent's recent answers in a conversation have cost, in US dollars (tail-bounded for
+/// 100k-message scalability).
 fn answers_cost(said: List<Message>) -> Float {
-    said.map(m -> answer_cost(m)).sum()
+    let n = said.len()
+    let total = 0.0
+    for offset in [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+    ] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                total = total + answer_cost(m)
+            }
+        }
+    }
+    total
 }
 
 /// Whether the agent's turn that wrote `m` ended, as it may: stopped, broken off or done. An
@@ -3839,7 +3951,7 @@ view composer(
     std.composer(
         typed,
         placeholder,
-        if (agent or said.any(m -> m.turn != "")) and reads_as_call(typed.text) {
+        if (agent or has_agent_turn(said)) and reads_as_call(typed.text) {
             run_line(to, typed.text)
         } else {
             send(to, body: typed, reply_to: replying, attachments: draft.files)
@@ -4343,13 +4455,37 @@ view turn(m: Message) {
     }
 }
 
-/// What the agent's model reasoned toward an answer, folded above it: one quiet line that opens
-/// the reasoning, so the answer reads first and how it was reached is a press away. Nothing for a
-/// message that carries none.
+/// What the agent's model reasoned toward an answer: live and expanded with a spinner while
+/// actively reasoning, then automatically folded into one quiet line once the answer streams in.
+/// While a reply has begun before its first token arrives, shows a calm inline thinking state.
 view reasoning(m: Message) {
+    let active_turn: Option<host.Invoked> = if m.turn != "" {
+        if let t = invoked(m.turn) {
+            if t.state == "running" or t.state == "waiting" { .some(t) } else { .none }
+        } else { .none }
+    } else { .none }
     if m.reasoning != "" {
-        ui.DisclosureRow(std.say("Reasoning"), dense: true) {
+        let reasoning_now = active_turn != .none and m.body.is_empty()
+        ui.DisclosureRow(
+            if reasoning_now { std.say("Reasoning…") } else { std.say("Reasoning") },
+            dense: true,
+            expanded: if reasoning_now { .some(true) } else { .none },
+        ) {
+            trailing: {
+                if reasoning_now {
+                    ui.Spinner(label: "", beside: .caption)
+                }
+            }
             ui.Text(m.reasoning, role: .caption, secondary: true)
+        }
+    } else if let t = active_turn {
+        if m.body.is_empty() and m.sent_view == "" and t.calls.is_empty() {
+            ui.Spinner(
+                label: if t.state == "waiting" {
+                    std.say("Waiting for your answer")
+                } else { std.say("Thinking…") },
+                beside: .caption,
+            )
         }
     }
 }
@@ -4502,16 +4638,8 @@ view sent_view_card(m: Message) {
                         )
                 }
             }
-            if not saved_error {
-                ui.Text(
-                    if saved_note != "" {
-                        saved_note
-                    } else {
-                        std.say("A view, to add to your own views")
-                    },
-                    role: .caption,
-                    secondary: true,
-                )
+            if not saved_error and saved_note != "" {
+                ui.Text(saved_note, role: .caption, secondary: true)
             }
         }
         if saved_error and saved_note != "" {

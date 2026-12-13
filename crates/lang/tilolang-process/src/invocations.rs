@@ -620,10 +620,15 @@ fn format_output(output: Option<&Value>) -> String {
         Value::Null => return String::new(),
         Value::String(s) => s.trim().to_owned(),
         Value::Object(map) => {
-            // Skip pure turn-metadata objects (provider/model/cost_usd only).
+            // Skip pure turn-metadata objects (`provider`/`model`/`cost_usd`/`tokens`/`taken`/`summary`).
             let visible: serde_json::Map<String, Value> = map
                 .iter()
-                .filter(|(k, _)| !matches!(k.as_str(), "provider" | "model" | "cost_usd"))
+                .filter(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "provider" | "model" | "cost_usd" | "tokens" | "taken" | "summary"
+                    )
+                })
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             if visible.is_empty() {

@@ -67,8 +67,26 @@ impl Runtime {
     ///
     /// A store that cannot read the resource's log.
     pub fn created(&self, at: &ResourceRef) -> Result<Option<Created>, RuntimeError> {
-        let first = self.core.store.borrow().version_end(at, false)?;
-        Ok(first.map(|version| Created {
+        self.version_end_summary(at, false)
+    }
+
+    /// Who last changed `at`, when, and what from: its newest version in the log, `None` while it
+    /// has none (an unmade root).
+    ///
+    /// # Errors
+    ///
+    /// A store that cannot read the resource's log.
+    pub fn updated(&self, at: &ResourceRef) -> Result<Option<Created>, RuntimeError> {
+        self.version_end_summary(at, true)
+    }
+
+    fn version_end_summary(
+        &self,
+        at: &ResourceRef,
+        last: bool,
+    ) -> Result<Option<Created>, RuntimeError> {
+        let end = self.core.store.borrow().version_end(at, last)?;
+        Ok(end.map(|version| Created {
             who: self.core.made_by(&version, at),
             owner: self.core.owner(&version, at),
             from: version.from.clone(),

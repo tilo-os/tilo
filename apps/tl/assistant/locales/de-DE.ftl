@@ -76,10 +76,13 @@ d-4jarpeex = Status des Unterassistenten
     .w-done = Fertig
 
 d-usrn4eqr = Durchlauf-Kopfzeile
-    .w-1-step =  · 1 Schritt
-    .w-steps =  · { $steps } Schritte
+    .w-failed = Fehlgeschlagen
+    .w-stopped = Angehalten
+    .w-1-step = 1 Schritt
+    .w-steps = { $steps } Schritte
 
 d-crgbkhdr = Durchlauf-Fortschritt
+    .w-finishing-up = Wird abgeschlossen…
     .w-running-step-of = Schritt { $value } von { $total } läuft
     .w-waiting-for-your-approval = Wartet auf deine Freigabe
     .w-stopped-with-an-error = Mit Fehler angehalten
@@ -218,7 +221,7 @@ d-t6uhjun5 = Arbeitsbereich
     .w-archive-chat = Chat archivieren
     .w-new-chat = Neuer Chat
     .w-models-api-keys = Modelle und API-Schlüssel
-    .w-reasoning = Denktiefe: { $current }
+    .w-effort = Denktiefe: { $current }
     .w-review = { $job } prüfen
     .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
     .w-use-the-skill = Nutze die Fähigkeit { $name }
@@ -241,6 +244,7 @@ d-zdupooaz = Einrichten
     .w-try-again = Erneut versuchen
 
 d-qb53gml6 = Antwort
+    .w-switched-to = Gewechselt zu { $cur_label }
 
 d-sjvcshki = Durchlauf-Protokoll
     .w-of-steps = { $finished } von { $total } Schritten
@@ -253,11 +257,9 @@ d-sjvcshki = Durchlauf-Protokoll
 
 d-5bgkdcjd = Schritt-Karte
     .w-open = Öffnen
-    .w-1-edit = 1 Änderung
-    .w-edits = { $changes } Änderungen
     .w-undo = Rückgängig
     .w-failed = Fehlgeschlagen
-    .w-output = Ausgabe
+    .w-details = Details
 
 d-inu65gie = Arbeitet
     .w-waiting-for-your-answer = Wartet auf deine Antwort
@@ -307,6 +309,15 @@ d-y3flyhx3 = Denktiefe
     .w-high = Hoch
     .w-extra-high = Sehr hoch
     .w-default = Standard
+
+d-tktwt6oz = Denktiefe-Beschreibung
+    .w-fastest-no-extended-reasoning = Am schnellsten, ohne erweitertes Nachdenken
+    .w-brief-check-before-answering = Kurze Prüfung vor dem Antworten
+    .w-quick-reasoning = Schnelles Nachdenken
+    .w-balanced-depth-and-speed = Ausgewogene Tiefe und Geschwindigkeit
+    .w-deep-multi-step-reasoning = Tiefes mehrstufiges Nachdenken
+    .w-maximum-reasoning-effort = Maximale Denktiefe
+    .w-provider-default = Standard des Anbieters
 
 d-6eljjfks = Modelle verwalten
     .w-copy-code = Code kopieren

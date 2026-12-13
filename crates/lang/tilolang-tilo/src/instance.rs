@@ -1134,6 +1134,16 @@ impl Instance {
         self.host.borrow().clone()
     }
 
+    /// Whether any open view has a `let x = foreign.action(); ...` continuation waiting on
+    /// `call_id`.
+    #[must_use]
+    pub fn has_pending_view_call(&self, call_id: &str) -> bool {
+        [Level::Detail, Level::Root].into_iter().any(|level| {
+            self.view(level)
+                .is_some_and(|view| view.borrow().has_pending_answer(call_id))
+        })
+    }
+
     /// Resume a run or view handler suspended on a foreign call (`Invoked::Pending(call_id)`)
     /// once the host receives the daemon's answer.
     pub fn answer_call(

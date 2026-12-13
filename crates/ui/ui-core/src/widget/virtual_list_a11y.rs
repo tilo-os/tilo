@@ -16,6 +16,11 @@ use vello::kurbo::Rect;
 
 pub(super) struct KeptAccessRows<K> {
     rows: HashMap<K, KeptRow>,
+    /// Ordinal in the last [`VirtualRows::accessibility_children`] vector for each mounted row,
+    /// so [`Widget::accessibility_child_path`] and [`Widget::accessibility_child_node`] attach
+    /// every mounted row's controls to its actual synthetic node even when earlier rows are
+    /// unmounted, unnamed, folded, or outside `NAMED_PAST_VIEW`.
+    mounted_ordinals: HashMap<K, usize>,
     walk: u64,
 }
 
@@ -23,6 +28,7 @@ impl<K> Default for KeptAccessRows<K> {
     fn default() -> Self {
         Self {
             rows: HashMap::new(),
+            mounted_ordinals: HashMap::new(),
             walk: 0,
         }
     }
@@ -485,6 +491,7 @@ impl VirtualRows {
         let mut kept = self.access_rows.borrow_mut();
         let walk = kept.walk.wrapping_add(1);
         kept.walk = walk;
+        kept.mounted_ordinals.clear();
         let mut children = Vec::new();
         let mut reached = 0_usize;
         let mut bands = self.tree_bands().into_iter().peekable();
@@ -522,6 +529,8 @@ impl VirtualRows {
             if hidden {
                 continue;
             }
+            kept.mounted_ordinals
+                .insert(row.key.clone(), children.len());
             // Whether a row offers a menu is read off its model row, which a row built since
             // changed: a row built as it was when it was kept offers what it offered then.
             let menu = kept
@@ -628,6 +637,50 @@ impl VirtualRows {
                     .focused(self.is_focused)
                     .disabled(!enabled),
             )
+    }
+
+    /// The ordinal of `self.mounted[child_index]` in [`Self::accessibility_children`]: read in
+    /// O(1) from the table recorded during the last accessibility walk, or computed with the same
+    /// rule if queried before any walk.
+    pub(super) fn mounted_access_ordinal(&self, child_index: usize) -> Option<usize> {
+        let row = self.mounted.get(child_index)?;
+        if self.tree_hidden.contains(&row.key) {
+            return None;
+        }
+        let kept = self.access_rows.borrow();
+        if kept.walk != 0 {
+            return kept.mounted_ordinals.get(&row.key).copied();
+        }
+        drop(kept);
+        let named = self.viewport.range_around(
+            NAMED_PAST_VIEW as f64 * self.viewport.estimated_height(),
+            NAMED_PAST_VIEW as f64 * self.viewport.estimated_height(),
+        );
+        let mut ordinal = self.headings_before(child_index);
+        let mut mounted = self.mounted.iter().peekable();
+        for index in 0..row.index {
+            while mounted.peek().is_some_and(|m| m.index < index) {
+                mounted.next();
+            }
+            let hidden = self
+                .model
+                .key_at(index)
+                .is_some_and(|key| self.tree_hidden.contains(&key));
+            if hidden {
+                continue;
+            }
+            if mounted.next_if(|m| m.index == index).is_some() {
+                ordinal = ordinal.saturating_add(1);
+            } else if named.contains(&index)
+                && self
+                    .model
+                    .label(index)
+                    .is_some_and(|label| !label.trim().is_empty())
+            {
+                ordinal = ordinal.saturating_add(1);
+            }
+        }
+        Some(ordinal)
     }
 
     pub(super) fn headings_before(&self, child_index: usize) -> usize {
@@ -755,6 +808,68 @@ mod tests {
             [Some("Keeps their place private".to_owned())],
             "a row reads the part under its text"
         );
+    }
+
+    /// When a scrolled list unmounts earlier rows that export no unmounted node (such as unnamed
+    /// chat/assistant message rows, or rows beyond `NAMED_PAST_VIEW` in a 100k-row list), every
+    /// mounted row's `accessibility_child_path` and `accessibility_child_node` still point to its
+    /// actual ordinal in `accessibility().children`, never shifted by unmounted rows or out of
+    /// bounds.
+    #[test]
+    fn scrolled_mounted_rows_attach_controls_at_their_actual_accessibility_ordinal() {
+        use super::super::test_support::lay_out;
+        use super::super::{VecListModel, VirtualList};
+        use tilo_ui_base::widget::Widget;
+        use tilo_ui_controls::widget::Button;
+
+        let keys: Vec<u64> = (0..40).collect();
+        let model = VecListModel::new(keys, |key| *key).expect("unique keys");
+        let mut list = VirtualList::new(model, 40.0, |_, _, key| {
+            let author = format!("Author {key}");
+            let btn_id = format!("open-{key}");
+            let btn_label = format!("Open {key}");
+            Box::new(
+                Row::row()
+                    .push(Box::new(Text::new(&author)))
+                    .push(Box::new(Button::new(&btn_id, &btn_label))),
+            )
+        })
+        .with_viewport_height(160.0)
+        .with_semantic_key(|key| format!("row-{key}"));
+
+        list.set_scroll_offset(1440.0);
+        let _ = lay_out(&mut list, 400.0);
+
+        let semantics = Widget::accessibility(&list).expect("list semantics");
+        let mounted_count = Widget::children(&list).len();
+        assert!(
+            mounted_count > 0 && mounted_count < 40,
+            "scrolled list mounts only rows near the bottom, got {mounted_count}"
+        );
+        assert_eq!(
+            semantics.children.len(),
+            mounted_count,
+            "unnamed unmounted rows are omitted from accessibility children"
+        );
+        for child_index in 0..mounted_count {
+            let path = Widget::accessibility_child_path(&list, child_index)
+                .expect("row with button hands controls");
+            let node_path = Widget::accessibility_child_node(&list, child_index)
+                .expect("mounted row has an accessibility node");
+            assert_eq!(path, node_path);
+            let [ordinal] = path.as_slice() else {
+                panic!("expected single ordinal path, got {path:?}");
+            };
+            assert!(
+                *ordinal < semantics.children.len(),
+                "child {child_index} ordinal {ordinal} must be in bounds of {} children",
+                semantics.children.len()
+            );
+            assert_eq!(
+                *ordinal, child_index,
+                "child {child_index} must attach to its own synthetic node, not shift by unmounted rows"
+            );
+        }
     }
 }
 

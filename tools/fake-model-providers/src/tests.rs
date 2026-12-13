@@ -568,3 +568,84 @@ async fn every_wire_answers_a_streamed_text_a_call_and_a_summary() {
         "the chat wire was exercised"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn do_calls_parse_task_request_with_appended_runtime_context() {
+    let fake = FakeProviders::start().await.expect("the fake starts");
+    let fake = &fake;
+    let signed = sign_in(fake).await;
+    let (status, key) = form_post(
+        fake,
+        "/auth/oauth/token",
+        &[
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("client_id", "app_fake"),
+            ("requested_token", "openai-api-key"),
+            ("subject_token", signed.id.as_str()),
+            (
+                "subject_token_type",
+                "urn:ietf:params:oauth:token-type:id_token",
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(status, 200);
+    let key = key["access_token"].as_str().expect("an API key").to_owned();
+
+    let tilo_do = ToolDefinition {
+        name: "tilo_do".into(),
+        description: "run a workspace action".into(),
+        input_schema: json!({"type": "object"}),
+    };
+    let with_context = concat!(
+        "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", \"args\": {\"title\": \"Buy milk\"}}\n\n",
+        "Current time (UTC): 2026-12-13T20:14:08Z.\n\n",
+        "Live connections right now:\n",
+        "- Live Mail accounts: none (0 connected)\n",
+        "Active assistant setup:\n",
+        "- Saved shortcuts: Assistant"
+    );
+
+    for (provider, profile, model, secret) in [
+        ("ChatGPT", chatgpt(fake), "gpt-5.5", signed.access.clone()),
+        (
+            "OpenAI",
+            openai(fake, OpenAiApi::Responses),
+            "gpt-5.5",
+            key.clone(),
+        ),
+        (
+            "OpenAI",
+            openai(fake, OpenAiApi::ChatCompletions),
+            "gpt-5.5",
+            key.clone(),
+        ),
+        (
+            "Anthropic",
+            anthropic(fake),
+            "claude-sonnet-5-5",
+            "sk-ant-fake".to_owned(),
+        ),
+    ] {
+        let calling = ask(
+            fake,
+            &profile,
+            model,
+            &secret,
+            &request(with_context, vec![tilo_do.clone()]),
+        )
+        .await;
+        assert_eq!(calling.stop_reason, StopReason::ToolCalls, "{provider}");
+        let calls = calling.tool_calls().expect("a tilo_do tool call");
+        assert_eq!(calls.len(), 1, "{provider}");
+        assert_eq!(calls[0].name, "tilo_do", "{provider}");
+        assert_eq!(
+            calls[0].input,
+            json!({"path": "so.tilo.tasks#new_task", "args": {"title": "Buy milk"}}),
+            "{provider}"
+        );
+    }
+}

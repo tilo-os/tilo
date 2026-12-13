@@ -1529,6 +1529,25 @@ fn text_shown_to_be_read_says_it_is_read_only() {
             .map(|node| (node.role, node.state.read_only))
             .expect("the block's text")
     };
+    let edit_controls_of = |fixture: &RetainedEditor| -> Vec<String> {
+        let document =
+            tilo_ui_base::widget::Widget::accessibility(&*fixture.editor).expect("a document");
+        let row = document
+            .children
+            .iter()
+            .find(|row| row.role == tilo_ui_base::a11y::Role::ListItem)
+            .expect("the block's row");
+        row.children
+            .iter()
+            .filter_map(|node| node.action_target.as_deref())
+            .filter(|target| {
+                target.starts_with("notes.block-move:")
+                    || target.starts_with("notes.block-type:")
+                    || target.starts_with("notes.block-indent:")
+            })
+            .map(str::to_owned)
+            .collect()
+    };
     let mut fixture = RetainedEditor::with_editor(
         BlockEditor::new().with_read_only(true),
         400.0,
@@ -1543,7 +1562,16 @@ fn text_shown_to_be_read_says_it_is_read_only() {
         read_only,
         "the text shown to be read is read-only, as a {role:?}"
     );
+    assert!(
+        edit_controls_of(&fixture).is_empty(),
+        "a read-only block omits move/type/indent controls from its accessibility tree"
+    );
     fixture.editor.set_read_only(false);
     fixture.frame();
     assert!(!text_of(&fixture).1, "an editable block's text is a field");
+    assert_eq!(
+        edit_controls_of(&fixture).len(),
+        5,
+        "an editable block exposes move up/down, change type, and indent/outdent controls"
+    );
 }

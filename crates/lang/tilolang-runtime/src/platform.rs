@@ -849,6 +849,49 @@ impl Core {
         self.ret_h(value)
     }
 
+    /// A `host.Version` built from the `$created` / `$updated` metadata carried in another app's
+    /// reading (`Foreign::version_end`): same tuple shape as [`Self::act_value`], so views over a
+    /// foreign resource read `created(r)?.who`, `.owner`, `.at`, `.actor`, `.mine` and `.from`
+    /// identically to views inside the owning app.
+    fn foreign_version_value(
+        &self,
+        v: crate::foreign::ForeignVersion,
+        of: &ResourceRef,
+        last: bool,
+    ) -> Value {
+        let looking = self.looking_now();
+        let mine = looking.as_ref() == Some(&v.who);
+        let actor = self.actor(&v.who, mine);
+        let kind = if last { "edited" } else { "created" };
+        let did = if last {
+            String::new()
+        } else {
+            self.word("tilolang-did-created", "created it")
+        };
+        Value::Tuple(vec![
+            Value::Actor(v.who),
+            Value::Text(v.at),
+            Value::Text(String::new()),
+            Value::Opt(None),
+            Value::Text(kind.to_owned()),
+            Value::List(Vec::new()),
+            Value::resource(of),
+            Value::Opt(v.from.as_ref().map(|from| Box::new(Value::resource(from)))),
+            Value::Bool(mine),
+            Value::Text(actor),
+            Value::Text(did),
+            Value::Opt(None),
+            Value::List(Vec::new()),
+            Value::Text(String::new()),
+            Value::Int(1),
+            Value::Actor(v.owner),
+            Value::Text(String::new()),
+            Value::Text(String::new()),
+            Value::Text(String::new()),
+            Value::Text(String::new()),
+        ])
+    }
+
     /// A version of `of` as a `host.Version`: who, when, what, the run, its kind, the
     /// fields it changed by name, the resource, what its action says it does, what it did, its
     /// icon, each field it changed with what it held before and after, and how many items the
@@ -1945,13 +1988,25 @@ impl Core {
             return self.version_gap_value(at, a.h(1)?);
         }
         // The history of a resource of an app this runtime does not run is kept where that app
-        // runs, and its reading carries none of it: nothing of it is held here.
+        // runs; its first and newest version stamps (`$created` / `$updated`) arrive in its
+        // reading so views over foreign resources draw authors, timestamps, day dividers, and
+        // embedded views identically to views inside the owning app.
         if crate::foreign::is_foreign(at) {
             if imp == Imp::ReviewRestore {
                 return trap("this kind keeps no history to restore");
             }
+            if imp == Imp::VersionEnd {
+                let last = a.h(1)? != 0;
+                let key = crate::foreign::reading_key(at);
+                self.note_reading(key);
+                let end = self.foreign.borrow_mut().version_end(at, last)?;
+                return Ok(match end {
+                    Some(v) => Value::some(self.foreign_version_value(v, at, last)),
+                    None => Value::none(),
+                });
+            }
             return Ok(match imp {
-                Imp::VersionEnd | Imp::FieldChanged => Value::none(),
+                Imp::FieldChanged => Value::none(),
                 _ => Value::List(Vec::new()),
             });
         }

@@ -487,7 +487,7 @@ pub(crate) fn invokes(
                 // address that app publishes it under.
                 let on = match aref.args.first() {
                     Some(Value::Ref(target)) => {
-                        Some(if package.meta.target_of(&action.params).is_some() {
+                        Some(if !package.meta.targets_of(&action.params).is_empty() {
                             let id = target.target.id_string();
                             if id.starts_with("tl:") {
                                 id

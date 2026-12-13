@@ -3030,18 +3030,19 @@ impl Widget for VirtualRows {
 
     fn accessibility_child_path(&self, child_index: usize) -> Option<Vec<usize>> {
         let row = self.mounted.get(child_index)?;
-        self.handing_controls(row)
-            .then(|| vec![row.index.saturating_add(self.headings_before(child_index))])
+        if !self.handing_controls(row) {
+            return None;
+        }
+        self.mounted_access_ordinal(child_index)
+            .map(|ordinal| vec![ordinal])
     }
 
     fn accessibility_child_node(&self, child_index: usize) -> Option<Vec<usize>> {
-        self.mounted.get(child_index)?;
         // The row's node stands where the row does within the list's own columns, not where the
         // row widget it publishes for stands between the row's gutters: a page finds it by the
         // place the list gives its children.
-        Some(vec![
-            child_index.saturating_add(self.headings_before(child_index)),
-        ])
+        self.mounted_access_ordinal(child_index)
+            .map(|ordinal| vec![ordinal])
     }
 
     fn focus_synthetic_accessibility(&mut self, path: &[usize]) -> bool {
@@ -3049,7 +3050,7 @@ impl Widget for VirtualRows {
             return false;
         };
         let Some(index) = (0..self.mounted.len())
-            .find(|index| index.saturating_add(self.headings_before(*index)) == *child)
+            .find(|index| self.mounted_access_ordinal(*index) == Some(*child))
         else {
             return false;
         };

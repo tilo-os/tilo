@@ -353,6 +353,21 @@ impl tilo_actions::remote::ActionProvider for BrokerApi {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        // Shortcut steps (`agents.agent:<id>#answer`) and agent tool runs go through `BrokerApi`
+        // directly rather than an external session: record them in this device's invocation log so
+        // views (`invoked(m.turn)`) and `note_steps_under` can follow turns, tool steps, models,
+        // costs, and completion.
+        if let Some(records) = self.state.invocations.get() {
+            let route: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync> =
+                Arc::new(AppCalls::new(Arc::downgrade(&self.state)));
+            records.record(
+                caller,
+                caller,
+                &request,
+                caller.workspace(),
+                (route, caller.clone()),
+            );
+        }
         let origin = self.step_origin(request.invocation);
         self.state
             .action_invoke_with_origin(caller, None, None, origin.as_ref(), &request)

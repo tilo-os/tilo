@@ -438,3 +438,118 @@ fn the_chats_api_posts_are_held_in_the_workspaces_records() {
         }
     });
 }
+
+/// Two distinct workspace identities create a named channel, read its visible name and both
+/// members' names, and immediately send the first message and reply against the returned channel
+/// address over the real daemon link.
+#[test]
+fn two_members_create_channel_see_visible_names_and_send_first_message() {
+    host::run_with(&[CHAT_PACKAGE], |host| async move {
+        let workspace = host.workspace().to_owned();
+        opens(host.as_ref())
+            .await
+            .unwrap_or_else(|status| panic!("the workspace starts Chat: {status}"));
+        let ada = host.member("Ada's laptop", &workspace).await;
+        let (grace, _) = host.other_person("Grace", &workspace).await;
+
+        let owner_name = tilo_identity::provisioning::login_account_display_name();
+        let seen_by_grace = grace
+            .members(&workspace)
+            .await
+            .expect("Grace reads workspace members");
+        let member_names: Vec<&str> = seen_by_grace
+            .iter()
+            .filter_map(|m| m.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(
+            member_names.contains(&owner_name.as_str()) && member_names.contains(&"Grace"),
+            "both identities carry visible names: {seen_by_grace:?}"
+        );
+
+        let created = ada
+            .call(
+                "so.tilo.chat",
+                tilo_actions::ActionAddress::new(CHAT_RESOURCE, "new_channel"),
+                &json!({"name": "design"}),
+            )
+            .await;
+        let channel = match created {
+            Ok(tilo_actions::InvocationUpdate::Succeeded { output, .. }) => output
+                .resources
+                .into_iter()
+                .next()
+                .expect("new-channel returns the created channel address"),
+            other => panic!("new-channel succeeded with channel address: {other:?}"),
+        };
+
+        let first = ada
+            .call(
+                "so.tilo.chat",
+                tilo_actions::ActionAddress::new(channel.as_str(), "send"),
+                &json!({"body": "Hello Grace"}),
+            )
+            .await;
+        assert!(
+            matches!(first, Ok(tilo_actions::InvocationUpdate::Succeeded { .. })),
+            "immediate first send against returned channel ID succeeds: {first:?}"
+        );
+
+        let reply = grace
+            .call(
+                "so.tilo.chat",
+                tilo_actions::ActionAddress::new(channel.as_str(), "send"),
+                &json!({"body": "Hi Ada!"}),
+            )
+            .await;
+        assert!(
+            matches!(reply, Ok(tilo_actions::InvocationUpdate::Succeeded { .. })),
+            "second identity replies to the same channel ID: {reply:?}"
+        );
+
+        let id = channel
+            .strip_prefix("tl:so.tilo.chat:")
+            .expect("Chat channel address");
+        for (who, member) in [("Grace", &grace), ("Ada", &ada)] {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                let (documents, summary) = member.visible_documents(&workspace, CHAT).await;
+                let named = documents
+                    .iter()
+                    .any(|(_, doc)| doc[format!("r:{id}")]["f"]["name"] == "design");
+                let mut messages = Vec::new();
+                for (_, doc) in &documents {
+                    for (key, row) in doc.as_object().into_iter().flat_map(|map| map.iter()) {
+                        if row["p"] == id && row["k"] == "tl.so.tilo.chat.Message" {
+                            let msg_id = key.strip_prefix("r:").unwrap_or(key.as_str());
+                            let inline = &row["f"]["body"];
+                            let body = if !inline.is_null() {
+                                inline.to_string()
+                            } else {
+                                documents
+                                    .iter()
+                                    .find(|(record, _)| record.ends_with(&format!("/{msg_id}~0")))
+                                    .map(|(_, content)| content.to_string())
+                                    .unwrap_or_else(|| "missing-content".to_owned())
+                            };
+                            messages.push(body);
+                        }
+                    }
+                }
+                if named
+                    && messages.len() == 2
+                    && messages.iter().any(|body| body.contains("Hello Grace"))
+                    && messages.iter().any(|body| body.contains("Hi Ada!"))
+                {
+                    break;
+                }
+                let records: Vec<&str> = documents.iter().map(|(r, _)| r.as_str()).collect();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{who} did not see channel {id} named \"design\" with both messages within 20s: \
+                     named={named}, messages={messages:?}, records={records:?}, docs_summary=({summary})"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    });
+}

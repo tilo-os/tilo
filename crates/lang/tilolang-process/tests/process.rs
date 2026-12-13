@@ -4677,3 +4677,316 @@ fn deliver_with(
         context: None,
     });
 }
+
+/// A composer view whose `on submit` invokes a foreign action followed by
+/// `.then(set(draft, RichText("")))` (as `std.composer` in Assistant does):
+/// - `ReceiptStatus::Accepted` must trigger `Observe` so the view hears the foreign call finish.
+/// - A failed foreign call must keep the unsent draft intact.
+/// - A succeeded foreign call must run `.then(set(draft, RichText("")))` and send an empty
+///   `ToUi::Bound` to clear the composer.
+/// - A repeated submit afterwards sends only the fresh text.
+#[test]
+fn a_composer_foreign_send_observes_completion_keeps_draft_on_failure_and_clears_on_success() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let chat_source = r#"
+app so.tilo.chat_stub "Chat Stub"
+
+type Conversations {
+    title: Text = "Chat"
+}
+
+root conversations: Conversations
+
+action write_to(all: Conversations, body: RichText) {
+    all.title = "sent"
+}
+
+view window(all: Conversations) {
+    ui.Text(all.title)
+}
+
+default view window for Conversations
+"#;
+    let chat = compile(chat_source, &tilolang::IdsLock::default(), &[])
+        .unwrap_or_else(|e| panic!("chat stub compiles: {e:?}"));
+
+    let app_source = r#"
+app so.tilo.composer_stub "Composer Stub"
+use so.tilo.chat_stub as chat
+
+type Desk {
+    name: Text = "Desk"
+}
+
+root desk: Desk
+
+view window(d: Desk) {
+    state typed: RichText = RichText("")
+    stack {
+        ui.RichInput(bind: typed, placeholder: "Ask your assistant") {
+            on submit: chat.write_to(chat.conversations, typed).then(set(typed, RichText("")))
+        }
+    }
+}
+
+default view window for Desk
+"#;
+    let compiled = compile(
+        app_source,
+        &tilolang::IdsLock::default(),
+        std::slice::from_ref(&chat.meta),
+    )
+    .unwrap_or_else(|e| panic!("composer stub compiles: {e:?}"));
+    let bundle = Arc::new(Bundle::new(&compiled, [&chat]));
+
+    let app = "so.tilo.composer_stub".to_owned();
+    let route = RouteSpec::app(&app, uuid::Uuid::new_v4());
+    let bus: Rc<Bus> = Rc::default();
+    let broker = Broker::on(&bus, route.clone(), "ada");
+    let (sent, inbox) = (broker.sent(), broker.inbox());
+    let (manager, _) = connect_hello(broker, &route, "ada");
+    let content = tilo_content::ContentStore::memory();
+    let kept = tilolang_process::hosted::Kept {
+        content: Some(content.clone()),
+        chooser: None,
+        clipboard: None,
+        thumbnails: None,
+        tools: None,
+        engine: None,
+        presence: None,
+    };
+    let connection = Connection::new(manager).expect("the connection joined its route");
+    let store = ResourceStore::new(Rc::new(connection.port(None)));
+    let mut host = TilolangProcess::new(wake());
+    let (ours, theirs) = Channel::pair().unwrap();
+    let watched = ours.as_fd().try_clone_to_owned().unwrap();
+    let mut spec = Spec::new(&app, route.cluster_id.to_string(), 1, "ada");
+    spec.installed
+        .insert("so.tilo.chat_stub".to_owned(), String::new());
+    let hosted = Hosted::new(
+        bus.launched(&route, spec, &bundle),
+        connection,
+        (store, content),
+        Arc::clone(&bundle),
+        &kept,
+        Box::new(ChannelTransport::new(ours).unwrap()),
+        (&Rc::new(Phrases::new("en-US")), host.formats()),
+        wake(),
+    );
+    host.add(hosted, Some(watched));
+    let mut window = Window::over(ChannelTransport::new(theirs).unwrap());
+    settle(&mut host, &mut window);
+
+    let input_key = window
+        .root
+        .as_ref()
+        .expect("root tree")
+        .of_kind("ui.RichInput")
+        .first()
+        .expect("composer rich input")
+        .key
+        .clone();
+    let target = window.root_target.clone().expect("root target");
+
+    let rich_of = |text: &str| {
+        if text.is_empty() {
+            patch::rich::RichText::default()
+        } else {
+            patch::rich::RichText {
+                blocks: vec![patch::rich::Block {
+                    kind: "paragraph".to_owned(),
+                    text: text.to_owned(),
+                    ..patch::rich::Block::default()
+                }],
+                ..patch::rich::RichText::default()
+            }
+        }
+    };
+    let bound_text = |window: &Window| -> String {
+        match window.bound.get(&input_key) {
+            Some(patch::Value::Rich(rich)) => rich
+                .blocks
+                .iter()
+                .map(|b| b.text.as_str())
+                .collect::<String>(),
+            other => panic!("composer bound value is Rich: {other:?}"),
+        }
+    };
+    let observed = |sent: &Sent, invocation: tilo_actions::InvocationId| {
+        sent.borrow().iter().any(|request| {
+            matches!(
+                request,
+                CollabRequest::RemoteAction {
+                    message: tilo_actions::remote::RemoteActionMessage::Observe {
+                        invocation: seen,
+                        ..
+                    },
+                    ..
+                } if *seen == invocation
+            )
+        })
+    };
+
+    // 1. Type first prompt and submit: foreign call goes out, Accepted must trigger Observe,
+    //    and a Failed completion must keep the unsent draft intact.
+    window.send(&[
+        ToApp::EditRich {
+            level: Level::Root,
+            target: target.clone(),
+            key: input_key.clone(),
+            edits: patch::rich::RichEdits {
+                base: rich_of(""),
+                now: rich_of("What can you do?"),
+                record: false,
+                accepted: false,
+            },
+            gesture: None,
+            taken_at: None,
+        },
+        ToApp::Fire {
+            level: Level::Root,
+            key: input_key.clone(),
+            event: "submit".to_owned(),
+            value: None,
+            gesture: None,
+        },
+    ]);
+    settle(&mut host, &mut window);
+
+    let first_call = child_sent(&sent).expect("first foreign write_to sent");
+    assert_eq!(first_call.target.address.action, "write_to");
+    assert_eq!(bound_text(&window), "What can you do?");
+
+    inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+        message: tilo_actions::remote::RemoteActionMessage::Receipt(
+            tilo_actions::remote::InvocationReceipt {
+                invocation: first_call.invocation,
+                status: tilo_actions::remote::ReceiptStatus::Accepted,
+            },
+        ),
+    });
+    settle(&mut host, &mut window);
+    assert!(
+        observed(&sent, first_call.invocation),
+        "Accepted foreign call from view handler must be observed until completion"
+    );
+
+    // Send fails -> draft must stay intact so the user does not lose unsent edits.
+    inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+        message: tilo_actions::remote::RemoteActionMessage::Receipt(
+            tilo_actions::remote::InvocationReceipt {
+                invocation: first_call.invocation,
+                status: tilo_actions::remote::ReceiptStatus::Failed {
+                    error: tilo_actions::ActionFailure {
+                        code: "network".to_owned(),
+                        message: "network unreachable".to_owned(),
+                        details: None,
+                        retryable: true,
+                    },
+                },
+            },
+        ),
+    });
+    settle(&mut host, &mut window);
+    assert_eq!(
+        bound_text(&window),
+        "What can you do?",
+        "a failed foreign send must preserve the unsent draft"
+    );
+
+    // 2. Retry with an edit -> Accepted -> Observe -> Completed -> composer clears.
+    window.send(&[
+        ToApp::EditRich {
+            level: Level::Root,
+            target: target.clone(),
+            key: input_key.clone(),
+            edits: patch::rich::RichEdits {
+                base: rich_of("What can you do?"),
+                now: rich_of("What can you do? retry"),
+                record: false,
+                accepted: false,
+            },
+            gesture: None,
+            taken_at: None,
+        },
+        ToApp::Fire {
+            level: Level::Root,
+            key: input_key.clone(),
+            event: "submit".to_owned(),
+            value: None,
+            gesture: None,
+        },
+    ]);
+    settle(&mut host, &mut window);
+    let second_call = child_sent(&sent).expect("retried foreign write_to sent");
+    assert_ne!(second_call.invocation, first_call.invocation);
+
+    inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+        message: tilo_actions::remote::RemoteActionMessage::Receipt(
+            tilo_actions::remote::InvocationReceipt {
+                invocation: second_call.invocation,
+                status: tilo_actions::remote::ReceiptStatus::Accepted,
+            },
+        ),
+    });
+    settle(&mut host, &mut window);
+    assert!(
+        observed(&sent, second_call.invocation),
+        "Accepted retry must be observed"
+    );
+
+    inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+        message: tilo_actions::remote::RemoteActionMessage::Update {
+            correlation: Some(0),
+            invocation: second_call.invocation,
+            state: Some(tilo_actions::remote::InvocationState {
+                update: tilo_actions::InvocationUpdate::Succeeded {
+                    invocation: second_call.invocation,
+                    output: tilo_actions::ActionOutput::default(),
+                },
+                untrusted: false,
+                left_at: None,
+                link: None,
+                read_answered: false,
+            }),
+        },
+    });
+    settle(&mut host, &mut window);
+    assert_eq!(
+        bound_text(&window),
+        "",
+        "completed foreign send must run .then(set(draft, RichText(\"\"))) and clear composer"
+    );
+
+    // 3. Subsequent turn sends only the new prompt and clears again on completion.
+    window.send(&[
+        ToApp::EditRich {
+            level: Level::Root,
+            target,
+            key: input_key.clone(),
+            edits: patch::rich::RichEdits {
+                base: rich_of(""),
+                now: rich_of("do tilo_do {\"path\":\"so.tilo.tasks#new_task\"}"),
+                record: false,
+                accepted: false,
+            },
+            gesture: None,
+            taken_at: None,
+        },
+        ToApp::Fire {
+            level: Level::Root,
+            key: input_key.clone(),
+            event: "submit".to_owned(),
+            value: None,
+            gesture: None,
+        },
+    ]);
+    settle(&mut host, &mut window);
+    let third_call = child_sent(&sent).expect("third foreign write_to sent");
+    assert_ne!(third_call.invocation, second_call.invocation);
+    let arg_json = serde_json::to_string(&third_call.argument).unwrap_or_default();
+    assert!(
+        arg_json.contains("do tilo_do") && !arg_json.contains("What can you do?"),
+        "repeated send carries only the fresh prompt: {arg_json}"
+    );
+}

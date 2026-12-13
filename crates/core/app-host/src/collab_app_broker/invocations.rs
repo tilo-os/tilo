@@ -346,18 +346,74 @@ fn described_action(
 
 /// The calls `recorded` made as its steps, oldest first, of the records `listed` beside it: those
 /// made under the execution it noted ([`Recorded::steps_under`]), all but the calls of the
-/// resource it left out (an agent's writes of its own reply into its conversation). None for an
-/// invocation that noted none.
+/// resource it left out (an agent's writes of its own reply into its conversation, including edits
+/// of the reply message that write created or edits carrying this turn's invocation id). None for
+/// an invocation that noted none.
+fn is_left_out(resource: &str, leaves_out: &str) -> bool {
+    resource == leaves_out
+        || resource
+            .strip_prefix(leaves_out)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The app prefix of a tilolang published resource (`tl:<app>:<id>` -> `tl:<app>:`), when
+/// `resource` names one.
+fn tl_app_prefix(resource: &str) -> Option<&str> {
+    let rest = resource.strip_prefix("tl:")?;
+    let colon = rest.find(':')?;
+    Some(&resource[..3 + colon + 1])
+}
+
+/// Whether `step` is an in-place edit of the turn's own reply message in the same tilolang app as
+/// `leaves_out` (for example, `Reply::say` editing an existing reply message on a retried turn).
+fn is_reply_edit_of_turn(step: &Recorded, recorded: &Recorded, leaves_out: &str) -> bool {
+    if step.request.target.address.action != "edit" {
+        return false;
+    }
+    let Some(prefix) = tl_app_prefix(leaves_out) else {
+        return false;
+    };
+    if !step.request.target.address.resource.starts_with(prefix) {
+        return false;
+    }
+    let turn_id = recorded.request.invocation.0.to_string();
+    step.request
+        .argument
+        .object_or_empty()
+        .get("turn")
+        .and_then(serde_json::Value::as_str)
+        == Some(turn_id.as_str())
+}
+
 fn steps_of(recorded: &Recorded, listed: &[Recorded]) -> Vec<String> {
     let Some((execution, leaves_out)) = &recorded.steps_under else {
         return Vec::new();
     };
-    let mut steps: Vec<&Recorded> = listed
+    // Any resource created by a left-out call in this execution (e.g. `tl:so.tilo.chat:<msg_id>`
+    // returned by `Reply::send` on `tl:so.tilo.chat:<conv_id>`) is also part of the agent's own
+    // reply writes, not a user-visible tool step.
+    let left_out_made: std::collections::HashSet<&str> = listed
         .iter()
         .filter(|step| {
             step.request.invocation != recorded.request.invocation
                 && step.caller.execution_id() == Some(*execution)
-                && step.request.target.address.resource != *leaves_out
+                && is_left_out(&step.request.target.address.resource, leaves_out)
+        })
+        .filter_map(|step| match &step.state.as_ref()?.update {
+            InvocationUpdate::Succeeded { output, .. } => Some(output.resources.as_slice()),
+            _ => None,
+        })
+        .flat_map(|resources| resources.iter().map(String::as_str))
+        .collect();
+    let mut steps: Vec<&Recorded> = listed
+        .iter()
+        .filter(|step| {
+            let resource = step.request.target.address.resource.as_str();
+            step.request.invocation != recorded.request.invocation
+                && step.caller.execution_id() == Some(*execution)
+                && !is_left_out(resource, leaves_out)
+                && !left_out_made.contains(resource)
+                && !is_reply_edit_of_turn(step, recorded, leaves_out)
         })
         .collect();
     steps.sort_by_key(|step| step.started_ms);
@@ -379,6 +435,10 @@ fn described(recorded: &Recorded, action: String, listed: &[Recorded]) -> Invoca
             InvocationUpdate::Succeeded { output, .. } => Some(output),
             _ => None,
         });
+    let made = succeeded
+        .map(|output| output.resources.clone())
+        .unwrap_or_default();
+    let changes = made.len();
     Invocation {
         id: Some(recorded.request.invocation.0.to_string()),
         calls: std::iter::once(recorded.request.invocation.0.to_string())
@@ -419,10 +479,8 @@ fn described(recorded: &Recorded, action: String, listed: &[Recorded]) -> Invoca
         action: Some(action),
         summary: None,
         output: succeeded.and_then(|output| output.value.clone()),
-        made: succeeded
-            .map(|output| output.resources.clone())
-            .unwrap_or_default(),
-        changes: usize::try_from(recorded.changes).unwrap_or(usize::MAX),
+        made,
+        changes,
         undone: usize::from(recorded.undone),
         records: Vec::new(),
         undoable: false,
@@ -775,7 +833,61 @@ mod tests {
             .in_workspace(id.clone())
             .in_new_execution();
         let step = asked(&records, &run, &id, ("so.tilo.tasks", "tasks", "new_task"));
+        records.answered(tilo_actions::remote::InvocationState::new(
+            step,
+            InvocationUpdate::Succeeded {
+                invocation: step,
+                output: tilo_actions::ActionOutput {
+                    value: None,
+                    resources: vec!["tl:so.tilo.tasks:task-1".to_owned()],
+                },
+            },
+        ));
         let reply = asked(&records, &run, &id, ("so.tilo.chat", conversation, "send"));
+        records.answered(tilo_actions::remote::InvocationState::new(
+            reply,
+            InvocationUpdate::Succeeded {
+                invocation: reply,
+                output: tilo_actions::ActionOutput {
+                    value: None,
+                    resources: vec!["tl:so.tilo.chat:msg-1".to_owned()],
+                },
+            },
+        ));
+        let reply_edit_slash = asked(
+            &records,
+            &run,
+            &id,
+            (
+                "so.tilo.chat",
+                "tl:so.tilo.chat:conversations/msg-1",
+                "edit",
+            ),
+        );
+        // Real tilolang Chat messages are published as sibling ids (`tl:so.tilo.chat:<msg_id>`),
+        // not `<conv_id>/<msg_id>`, and retried turns edit an existing reply with `turn` set.
+        let reply_edit_made = asked(
+            &records,
+            &run,
+            &id,
+            ("so.tilo.chat", "tl:so.tilo.chat:msg-1", "edit"),
+        );
+        let mut retry_args = serde_json::Map::new();
+        retry_args.insert("turn".into(), serde_json::json!(turn.0.to_string()));
+        let retry_request = InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: "so.tilo.chat".to_owned(),
+                address: ActionAddress::new("tl:so.tilo.chat:msg-existing", "edit"),
+            },
+            retry_args,
+        );
+        records.record_waiting(
+            &run,
+            &retry_request,
+            Some(&id),
+            tilo_action_services::workspace_invocations::WaitingReason::NoAllowedDevice,
+        );
+        let reply_edit_retry = retry_request.invocation;
         let other = Caller::local_agent("scout", "owner")
             .in_workspace(id.clone())
             .in_new_execution();
@@ -796,15 +908,25 @@ mod tests {
             let page = state.invocations_of(&id, &person, &query, None).unwrap();
             page.items.into_iter().next().unwrap()
         };
+        let turn_view = read(turn);
         assert_eq!(
-            read(turn).calls,
+            turn_view.calls,
             vec![turn.0.to_string(), step.0.to_string()],
-            "the turn's steps are its run's calls, not its reply {reply:?} nor {elsewhere:?}"
+            "the turn's steps are its run's calls, not its reply {reply:?}, reply edits ({reply_edit_slash:?}, {reply_edit_made:?}, {reply_edit_retry:?}), nor {elsewhere:?}"
         );
         assert_eq!(
-            read(step).id,
+            turn_view.changes, 0,
+            "the turn itself made no workspace resources; status ticks are not workspace changes"
+        );
+        let step_view = read(step);
+        assert_eq!(
+            step_view.id,
             Some(step.0.to_string()),
             "a step reads as itself"
+        );
+        assert_eq!(
+            step_view.changes, 1,
+            "a step that created one resource reports one workspace change, not status-tick count"
         );
     }
 }

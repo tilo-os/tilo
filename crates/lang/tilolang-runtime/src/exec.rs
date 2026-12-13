@@ -1998,17 +1998,25 @@ impl Core {
     }
 
     /// Say the invocation `invocation` ended, `done` or not, to a view waiting on it to run what
-    /// follows it.
-    fn ended(&self, invocation: &str, done: bool) {
+    /// follows it. Returns whether a view was awaiting it.
+    fn ended(&self, invocation: &str, done: bool) -> bool {
         if let Some(end) = self.awaited.borrow_mut().get_mut(invocation) {
             *end = Some(done);
+            true
+        } else {
+            false
         }
     }
 
     /// [`Self::ended`] from the host that runs an invocation a view waits on to end, such as a
     /// pressed action a person answered: the call it got its yes for.
-    pub(crate) fn call_ended(&self, invocation: &str, done: bool) {
-        self.ended(invocation, done);
+    pub(crate) fn call_ended(&self, invocation: &str, done: bool) -> bool {
+        self.ended(invocation, done)
+    }
+
+    /// Whether a view awaits the end of `invocation` to run what follows it (`a.then(b)`).
+    pub(crate) fn awaits_call(&self, invocation: &str) -> bool {
+        self.awaited.borrow().contains_key(invocation)
     }
 
     /// Wait on the invocation `call` to end, which a view knows by its id ([`Self::awaited_end`]

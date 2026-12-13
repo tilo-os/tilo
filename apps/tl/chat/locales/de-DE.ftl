@@ -1149,6 +1149,9 @@ d-zmfzcl37 = Meldungszeile
 
 d-vghhlimb = Überlegung
     .w-reasoning = Überlegung
+    .w-reasoning-2 = Überlegt …
+    .w-waiting-for-your-answer = Wartet auf deine Antwort
+    .w-thinking = Denkt nach …
 
 d-bous5cgd = Aufsicht
     .w-supervision = Aufsicht
@@ -1584,4 +1587,3 @@ d-py7b72gl = Gesendete Ansicht
     .w-close-editor = Editor schließen
     .w-edit = Bearbeiten
     .w-open-beside = Daneben öffnen
-    .w-a-view-to-add-to-your = Eine Ansicht, die du den eigenen hinzufügen kannst

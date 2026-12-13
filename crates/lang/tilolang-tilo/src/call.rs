@@ -486,8 +486,9 @@ fn call_of(
                 .iter()
                 .find(|declared| declared.id == *action)
                 .ok_or_else(|| format!("{app} declares no action {action}"))?;
-            let target = meta.target_of(&declared.params);
-            let target = target.and_then(|_| args.first());
+            let target = (!meta.targets_of(&declared.params).is_empty())
+                .then(|| args.first())
+                .flatten();
             let resource = match target {
                 Some((_, Value::Ref(r))) => address_of(app, &r.target),
                 _ => package_resource_id(app),
@@ -968,5 +969,69 @@ mod tests {
             "the ended status is the case the code names: {:?}",
             record.fields
         );
+    }
+
+    /// A foreign action whose first parameter is a union of declared types (such as Chat's
+    /// `send(to: TextChannel | Thread | Direct, body: RichText)`) routes to that target record's
+    /// published address and passes only the remaining parameters in `arguments`.
+    #[test]
+    fn a_union_targeted_foreign_action_routes_to_the_target_resource() {
+        let chat = tilolang::compile_package(
+            r#"
+            app so.tilo.chat "Chat"
+            type TextChannel { name: Text }
+            type Direct { topic: Text }
+            action send(to: TextChannel | Direct, body: Text) {}
+            "#,
+            &tilolang::IdsLock::default(),
+            &[],
+        )
+        .expect("chat compiles");
+        let send = chat
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == "send")
+            .expect("send action")
+            .id
+            .clone();
+        let direct_ty = chat
+            .meta
+            .types
+            .iter()
+            .find(|ty| ty.name == "Direct")
+            .expect("Direct type")
+            .id
+            .clone();
+        let direct = ResourceRef {
+            doc: "root-conv".to_owned(),
+            item: Some("d-1".to_owned()),
+            ty: direct_ty,
+        };
+        let callees = Callees {
+            apps: HashMap::from([("so.tilo.chat".to_owned(), chat.meta)]),
+            ..Callees::default()
+        };
+        let invocation = Invocation::Action {
+            app: "so.tilo.chat".into(),
+            action: send,
+            name: "send".into(),
+            args: vec![
+                ("to".into(), Value::resource(&direct)),
+                ("body".into(), Value::text("Buy milk")),
+            ],
+            class: EffectClass::Undoable,
+            contract: tilolang_runtime::authority::Contract::default(),
+            author: None,
+            target: Some(direct),
+            from: None,
+            asks: false,
+            shows: Vec::new(),
+        };
+        let built = callees.call(&invocation).expect("union call builds");
+        assert_eq!(built["app"], "so.tilo.chat");
+        assert_eq!(built["resource"], "tl:so.tilo.chat:root-conv/d-1");
+        assert_eq!(built["action"], "send");
+        assert_eq!(built["arguments"], json!({"body": "Buy milk"}));
     }
 }

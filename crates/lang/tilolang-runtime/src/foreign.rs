@@ -24,6 +24,16 @@ use crate::store::Lit;
 use crate::value::{RefValue, ResourceRef, Value};
 use crate::view_state::StateKey;
 
+/// Who made or last changed a foreign resource, and when, as carried in its reading (`$created` /
+/// `$updated`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ForeignVersion {
+    pub who: crate::ids::Actor,
+    pub owner: crate::ids::Actor,
+    pub at: String,
+    pub from: Option<ResourceRef>,
+}
+
 /// How a resource of an app this runtime does not run printed when a program met it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Shown {
@@ -414,6 +424,62 @@ impl Foreign {
         Ok(self
             .source(&at)
             .and_then(|(json, _)| json.get(crate::store::UNSEEN).cloned()))
+    }
+
+    /// Who made or last updated `target` and when, as carried in its reading (`$created` /
+    /// `$updated`): `None` for a reading that carries none (platform services that keep no record
+    /// history).
+    ///
+    /// # Errors
+    ///
+    /// A message when no reading of it arrived yet, kept as a read waiting on one.
+    pub(crate) fn version_end(
+        &mut self,
+        target: &ResourceRef,
+        last: bool,
+    ) -> Result<Option<ForeignVersion>, String> {
+        let at = Self::key(target);
+        if !self.arrive(target)? {
+            if self.publishes_nothing(target) {
+                return Ok(None);
+            }
+            self.want(at, target);
+            return Err(self.not_arrived(target));
+        }
+        let key = if last {
+            crate::store::Reflected::UPDATED
+        } else {
+            crate::store::Reflected::CREATED
+        };
+        let Some(entry) = self.source(&at).and_then(|(json, _)| json.get(key)) else {
+            return Ok(None);
+        };
+        let Some(who) = entry
+            .get("who")
+            .and_then(|value| serde_json::from_value::<crate::ids::Actor>(value.clone()).ok())
+        else {
+            return Ok(None);
+        };
+        let owner = entry
+            .get("owner")
+            .and_then(|value| serde_json::from_value::<crate::ids::Actor>(value.clone()).ok())
+            .unwrap_or_else(|| who.clone());
+        let at = entry
+            .get("at")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let from = entry.get("from").and_then(|from| {
+            let id = from.get("ref").and_then(Json::as_str)?;
+            let ty = from.get("ty").and_then(Json::as_str)?;
+            ResourceRef::parse_id(id, ty.to_owned())
+        });
+        Ok(Some(ForeignVersion {
+            who,
+            owner,
+            at,
+            from,
+        }))
     }
 
     /// The words [`Self::unreadable`] answers for a root nothing published: what a view's row

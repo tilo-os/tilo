@@ -3925,31 +3925,37 @@ impl BlockEditor {
             read_only,
             ..
         } = *inputs;
-        let mut block_children = vec![
-            AccessNode::new(Role::Button)
-                .with_name(widget_text("block-a11y-move-up"))
-                .with_action_target(Self::block_move_target(&block.id, "up"))
-                .with_bounds(bounds)
-                .with_state(
-                    AccessState::new()
-                        .focusable(!up_disabled)
-                        .disabled(up_disabled),
-                ),
-            AccessNode::new(Role::Button)
-                .with_name(widget_text("block-a11y-move-down"))
-                .with_action_target(Self::block_move_target(&block.id, "down"))
-                .with_bounds(bounds)
-                .with_state(
-                    AccessState::new()
-                        .focusable(!down_disabled)
-                        .disabled(down_disabled),
-                ),
-            AccessNode::new(Role::Button)
-                .with_name(labels.change_type.clone())
-                .with_action_target(format!("notes.block-type:{}", block.id))
-                .with_bounds(bounds)
-                .with_state(AccessState::new().focusable(true)),
-        ];
+        // Read-only rich text (such as chat/assistant messages) cannot be reordered, retyped, or
+        // indented, so omit edit-only block manipulation buttons from its accessibility tree.
+        let mut block_children = if read_only {
+            Vec::new()
+        } else {
+            vec![
+                AccessNode::new(Role::Button)
+                    .with_name(widget_text("block-a11y-move-up"))
+                    .with_action_target(Self::block_move_target(&block.id, "up"))
+                    .with_bounds(bounds)
+                    .with_state(
+                        AccessState::new()
+                            .focusable(!up_disabled)
+                            .disabled(up_disabled),
+                    ),
+                AccessNode::new(Role::Button)
+                    .with_name(widget_text("block-a11y-move-down"))
+                    .with_action_target(Self::block_move_target(&block.id, "down"))
+                    .with_bounds(bounds)
+                    .with_state(
+                        AccessState::new()
+                            .focusable(!down_disabled)
+                            .disabled(down_disabled),
+                    ),
+                AccessNode::new(Role::Button)
+                    .with_name(labels.change_type.clone())
+                    .with_action_target(format!("notes.block-type:{}", block.id))
+                    .with_bounds(bounds)
+                    .with_state(AccessState::new().focusable(true)),
+            ]
+        };
         if block.kind.is_editable()
             && line.height() > 0.0
             && let Some(text) = block.line.accessibility()
@@ -3965,17 +3971,19 @@ impl BlockEditor {
                     .with_bounds(line),
             );
         }
-        for (direction, label, disabled) in [
-            ("in", &labels.indent, indent_disabled),
-            ("out", &labels.outdent, indent == 0),
-        ] {
-            block_children.push(
-                AccessNode::new(Role::Button)
-                    .with_name(label.clone())
-                    .with_action_target(format!("notes.block-indent:{}:{direction}", block.id))
-                    .with_bounds(bounds)
-                    .with_state(AccessState::new().focusable(!disabled).disabled(disabled)),
-            );
+        if !read_only {
+            for (direction, label, disabled) in [
+                ("in", &labels.indent, indent_disabled),
+                ("out", &labels.outdent, indent == 0),
+            ] {
+                block_children.push(
+                    AccessNode::new(Role::Button)
+                        .with_name(label.clone())
+                        .with_action_target(format!("notes.block-indent:{}:{direction}", block.id))
+                        .with_bounds(bounds)
+                        .with_state(AccessState::new().focusable(!disabled).disabled(disabled)),
+                );
+            }
         }
         if let Some(target) = transclusion_target(block) {
             let name = match &target {

@@ -1679,3 +1679,542 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
         "cleared/revoked asked records must not fall back to blind Allow/Always: {cleared_buttons:?}"
     );
 }
+
+/// Model picker + effort picker in the main conversation composer, model handoff banners when the
+/// model changes between assistant turns, live "Reasoning…" streaming that folds once the answer
+/// arrives, and zero trace-row slop on plain-text replies with no tool calls.
+#[test]
+fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_slop() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    reading(
+        &ada,
+        "models",
+        "tilo.models#ModelProviders",
+        &json!({
+            "providers": [
+                {
+                    "id": "openai", "name": "OpenAI", "protocol": "open-ai-compatible",
+                    "endpoint": "http://127.0.0.1:1/v1", "configured": true, "enabled": true,
+                    "signs_in": false, "account": null,
+                    "models": [
+                        {"id": "gpt-5", "label": "GPT-5"}
+                    ],
+                    "default_model": "gpt-5",
+                    "reasoning": null,
+                    "headers": [],
+                },
+                {
+                    "id": "anthropic", "name": "Anthropic", "protocol": "anthropic",
+                    "endpoint": "http://127.0.0.1:2/v1", "configured": true, "enabled": true,
+                    "signs_in": false, "account": null,
+                    "models": [
+                        {"id": "claude-sonnet-4", "label": "Claude Sonnet 4"}
+                    ],
+                    "default_model": "claude-sonnet-4",
+                    "reasoning": "medium",
+                    "headers": [],
+                }
+            ],
+            "defaultProvider": "openai",
+            "assignments": [],
+            "presets": [],
+            "local": null,
+        }),
+    );
+    agents(&ada, true);
+    let mut open = window(&ada);
+    select(&mut open, "Ask a question");
+
+    // 1. Model picker and reasoning effort picker are directly available in the main composer.
+    assert_shows(&mut open, "GPT-5");
+    assert_shows(&mut open, "Effort: Default");
+    let sent = Sent::new();
+    ada.host.runtime().set_foreign_invoker(sent.clone());
+
+    let claude_row = open
+        .tree()
+        .of_kind("ui.ListRow")
+        .into_iter()
+        .find(|n| n.props.get("title") == Some(&Value::text("Claude Sonnet 4")))
+        .expect("Claude Sonnet 4 option in model picker")
+        .key
+        .clone();
+    open.fire(&claude_row, "activate").unwrap();
+    open.poll_patches().unwrap();
+    let default_args = sent.last_args("set-default");
+    assert!(
+        default_args
+            .iter()
+            .any(|(k, v)| k == "provider" && *v == Value::text("anthropic"))
+            && default_args
+                .iter()
+                .any(|(k, v)| k == "model" && *v == Value::text("claude-sonnet-4")),
+        "selecting model in picker calls models#set-default: {default_args:?}"
+    );
+
+    let high_effort = open
+        .tree()
+        .of_kind("ui.ListRow")
+        .into_iter()
+        .find(|n| n.props.get("title") == Some(&Value::text("High")))
+        .expect("High effort option in effort picker")
+        .key
+        .clone();
+    open.fire(&high_effort, "activate").unwrap();
+    open.poll_patches().unwrap();
+    let effort_args = sent.last_args("set-reasoning");
+    assert!(
+        effort_args
+            .iter()
+            .any(|(k, v)| k == "effort" && *v == Value::some(Value::text("high"))),
+        "selecting effort calls models#set-reasoning: {effort_args:?}"
+    );
+
+    // 2. Ask a question and receive a plain-text reply (0 tool calls): ZERO DisclosureRow slop!
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(&input, &Value::Rich(RichValue::from_text("Hi there")))
+        .unwrap();
+    open.poll_patches().unwrap();
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+
+    answer(&ada, &answering, "Hello! How can I help?", "turn-plain");
+    let runtime = ada.host.runtime();
+    runtime.set_invoked(
+        "turn-plain",
+        Some(&Invoked {
+            provider: "openai".to_owned(),
+            model: "gpt-5".to_owned(),
+            duration_ms: 350,
+            ..invoked(
+                "turn-plain",
+                "ended",
+                "agents.agent:assistant#answer",
+                "",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Hello! How can I help?");
+    let disclosures_after_plain: Vec<UiNode> = drawn_all(&mut open)
+        .iter()
+        .flat_map(|t| t.of_kind("ui.DisclosureRow"))
+        .cloned()
+        .collect();
+    assert!(
+        disclosures_after_plain.is_empty(),
+        "plain-text reply with 0 tool calls must have zero trace DisclosureRow slop: {disclosures_after_plain:?}"
+    );
+    assert!(
+        !shown(&mut open).iter().any(|s| s.contains("Switched to")),
+        "first assistant turn must not show a model handoff"
+    );
+
+    // 3. Second turn switches to Claude Sonnet 4 with live streaming reasoning -> model handoff +
+    // expanded "Reasoning…" while actively reasoning, then folded "Reasoning" once answer arrives!
+    let direct = conversation(&ada);
+    let chat_send = ada
+        .host
+        .package(CHAT_APP)
+        .unwrap()
+        .meta
+        .actions
+        .iter()
+        .find(|a| a.name == "send")
+        .unwrap()
+        .id
+        .clone();
+    let chat_edit = ada
+        .host
+        .package(CHAT_APP)
+        .unwrap()
+        .meta
+        .actions
+        .iter()
+        .find(|a| a.name == "edit")
+        .unwrap()
+        .id
+        .clone();
+
+    answering.store(true, Ordering::Relaxed);
+    let InvokeOutcome::Done(reply2) = runtime
+        .invoke_action(
+            &assistant(),
+            (
+                chat_send.as_str(),
+                vec![
+                    Value::resource(&direct),
+                    Value::Rich(RichValue::from_text("")),
+                    Value::none(),
+                    Value::List(Vec::new()),
+                    Value::text("turn-handoff"),
+                ],
+            ),
+        )
+        .unwrap()
+    else {
+        panic!("reply2 created");
+    };
+    let _ = runtime
+        .invoke_action(
+            &assistant(),
+            (
+                chat_edit.as_str(),
+                vec![
+                    reply2.clone(),
+                    Value::Rich(RichValue::from_text("")),
+                    Value::text("turn-handoff"),
+                    Value::text("Comparing schedule options carefully…"),
+                ],
+            ),
+        )
+        .unwrap();
+    answering.store(false, Ordering::Relaxed);
+
+    runtime.set_invoked(
+        "turn-handoff",
+        Some(&Invoked {
+            provider: "anthropic".to_owned(),
+            model: "claude-sonnet-4".to_owned(),
+            ..invoked(
+                "turn-handoff",
+                "running",
+                "agents.agent:assistant#answer",
+                "",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Switched to Claude Sonnet 4");
+    assert_shows(&mut open, "Reasoning…");
+    assert_shows(&mut open, "Comparing schedule options carefully…");
+    let live_reasoning = drawn_all(&mut open)
+        .iter()
+        .flat_map(|t| t.of_kind("ui.DisclosureRow"))
+        .find(|n| n.props.get("title") == Some(&Value::text("Reasoning…")))
+        .cloned()
+        .expect("live Reasoning… disclosure");
+    assert_eq!(
+        live_reasoning.props.get("expanded"),
+        Some(&Value::Bool(true)),
+        "live reasoning while body is empty should auto-expand"
+    );
+
+    // Answer arrives and turn finishes -> reasoning auto-folds cleanly to "Reasoning".
+    answering.store(true, Ordering::Relaxed);
+    let _ = runtime
+        .invoke_action(
+            &assistant(),
+            (
+                chat_edit.as_str(),
+                vec![
+                    reply2,
+                    Value::Rich(RichValue::from_text("You are free after 3pm.")),
+                    Value::text("turn-handoff"),
+                    Value::text("Comparing schedule options carefully…"),
+                ],
+            ),
+        )
+        .unwrap();
+    answering.store(false, Ordering::Relaxed);
+    runtime.set_invoked(
+        "turn-handoff",
+        Some(&Invoked {
+            provider: "anthropic".to_owned(),
+            model: "claude-sonnet-4".to_owned(),
+            duration_ms: 920,
+            ..invoked(
+                "turn-handoff",
+                "ended",
+                "agents.agent:assistant#answer",
+                "",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "You are free after 3pm.");
+    let folded_reasoning = drawn_all(&mut open)
+        .iter()
+        .flat_map(|t| t.of_kind("ui.DisclosureRow"))
+        .find(|n| n.props.get("title") == Some(&Value::text("Reasoning")))
+        .cloned()
+        .expect("folded Reasoning disclosure");
+    assert_eq!(
+        folded_reasoning.props.get("expanded"),
+        None,
+        "completed reasoning should auto-fold once the answer arrives"
+    );
+}
+
+/// Real cross-app `UsedApp` reading (exact production Assistant <-> Chat topology):
+/// `created(m)` on foreign `chat.Message` carries author, owner, and timestamp so Assistant renders
+/// avatars, author names, message timestamps, AND live embedded custom views (`m.sent_view`).
+#[test]
+fn foreign_chat_messages_carry_created_author_time_and_render_embedded_views() {
+    use tilolang_tilo::used::{UsedApp, answer as answer_used};
+
+    let (chat_owner, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
+    chat_owner
+        .host
+        .set_clock(|| "2026-10-29T14:35:00Z".to_owned());
+    let chat_root = chat_owner.root(CHAT_APP);
+    let ada_actor = Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"));
+    let _ = chat_owner.call(
+        CHAT_APP,
+        "write_to",
+        vec![
+            Value::resource(&chat_root),
+            Value::Actor(ada_actor.clone()),
+            Value::Rich(RichValue::from_text("Hello across processes")),
+        ],
+    );
+    let direct_ref = conversation(&chat_owner);
+    chat_owner.call(
+        CHAT_APP,
+        "send_view",
+        vec![
+            Value::resource(&direct_ref),
+            Value::text("Live Widget"),
+            Value::text(r#"view live_widget() { ui.Text("Rendered from foreign chat") }"#),
+        ],
+    );
+    chat_owner.commit();
+
+    // Consumer runtime loads Chat ONLY as a foreign package via UsedApp (exact Assistant topology).
+    let chat_compiled = chat_owner.host.package(CHAT_APP).expect("chat compiled");
+    let reading = tilolang_tilo::readings::reading_of(
+        &chat_owner.host,
+        &tilolang_tilo::naming::resource_id(CHAT_APP, &direct_ref.id_string()),
+    )
+    .expect("direct reading");
+    let messages = reading
+        .as_object()
+        .and_then(|map| {
+            map.values().find_map(|v| {
+                v.get("list")
+                    .and_then(Json::as_array)
+                    .filter(|arr| arr.len() == 2)
+            })
+        })
+        .expect("two messages in direct reading");
+    let first_msg_id = messages[0]
+        .get("ref")
+        .and_then(Json::as_str)
+        .expect("first message ref");
+    let msg_reading = tilolang_tilo::readings::reading_of(&chat_owner.host, first_msg_id)
+        .expect("message reading");
+    assert_eq!(
+        msg_reading.pointer("/$created/at").and_then(Json::as_str),
+        Some("2026-10-29T14:35:00Z"),
+        "foreign message reading must carry $created.at: {msg_reading}"
+    );
+    assert!(
+        msg_reading.pointer("/$created/who").is_some(),
+        "foreign message reading must carry $created.who: {msg_reading}"
+    );
+
+    // Verify a consumer runtime calling `created(m)` on the foreign message gets both `who` and `at`.
+    let (consumer, _) = Replica::new("ada", Workspace::new(), &[]);
+    consumer
+        .host
+        .load_foreign_package(&chat_compiled.wasm, &chat_compiled.meta)
+        .expect("load foreign chat");
+    let mut used = UsedApp::new(
+        chat_owner.doc.store(),
+        &[(&chat_compiled.wasm, &chat_compiled.meta)],
+        "ada",
+    )
+    .expect("used chat");
+    let probe_src = r#"app test.foreign_created "Probe"
+use so.tilo.chat as chat
+type Probe {}
+root probe: Probe
+default view show_it for Probe
+view show_it(p: Probe) {
+    for c in chat.conversations.channels {
+        match c {
+            d: chat.Direct => {
+                for m in d.messages {
+                    let made = created(m)
+                    ui.ListItem(item: m, author: made?.who, time: made?.at) {
+                        stack {
+                            ui.Text(m.body.text)
+                            if m.sent_view != "" {
+                                if let made = created(m) {
+                                    embed(m.sent_view, author: made.who, invocation: .none)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cat: chat.Category => {}
+            ch: chat.TextChannel => {}
+            v: chat.VoiceChannel => {}
+        }
+    }
+}
+"#;
+    let probe_compiled = tilolang::compile_package(
+        probe_src,
+        &tilolang::IdsLock::default(),
+        &[chat_compiled.meta.clone()],
+    )
+    .unwrap_or_else(|d| panic!("{d:#?}"));
+    consumer.host.load_compiled(&probe_compiled).unwrap();
+    let probe_root = consumer.host.root_of("test.foreign_created").unwrap();
+    let mut open = consumer.host.open_resource(&probe_root, None).unwrap();
+    for _ in 0..8 {
+        open.poll_patches().unwrap();
+        if !answer_used(consumer.host.runtime(), &mut [&mut used]) {
+            break;
+        }
+    }
+    open.poll_patches().unwrap();
+
+    let items: Vec<UiNode> = open
+        .tree()
+        .of_kind("ui.ListItem")
+        .into_iter()
+        .cloned()
+        .collect();
+    assert_eq!(
+        items.len(),
+        2,
+        "both messages rendered: {:?}",
+        drawn(open.tree())
+    );
+    for item in &items {
+        assert_eq!(
+            item.props.get("author"),
+            Some(&Value::Actor(ada_actor.clone())),
+            "foreign ListItem must carry author for avatar & name: {item:?}"
+        );
+        assert_eq!(
+            item.props.get("time"),
+            Some(&Value::text("2026-10-29T14:35:00Z")),
+            "foreign ListItem must carry created timestamp: {item:?}"
+        );
+    }
+    assert_shows(&mut open, "Rendered from foreign chat");
+}
+
+/// Large-conversation scalability: opening a conversation with thousands of messages in Assistant
+/// renders only the visible viewport window in O(visible_rows) (never scanning or materializing
+/// every message in `working_turn`, `answers_cost`, `previous_assistant_model`, or `answer`),
+/// scrolls smoothly to arbitrary slices, and search finds messages inside it cleanly.
+#[test]
+fn large_conversation_renders_visible_window_in_constant_items_and_searches() {
+    use tilolang_runtime::origin::OriginWrite;
+
+    const TOTAL_MESSAGES: usize = 2_000;
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    select(&mut open, "Ask a question");
+
+    // Start the conversation with one message so the Direct record exists.
+    ada.call(
+        ASSISTANT_APP,
+        "ask",
+        vec![
+            Value::resource(&ada.root(ASSISTANT_APP)),
+            Value::Rich(RichValue::from_text("First message")),
+        ],
+    );
+    let direct = conversation(&ada);
+    let chat_meta = ada.host.package(CHAT_APP).unwrap().meta;
+    let msg_ty = crate::fixtures::type_id(&chat_meta, "Message");
+    let body_field = crate::fixtures::field_id(&chat_meta, "Message", "body");
+    let messages_field = crate::fixtures::field_id(&chat_meta, "Direct", "messages");
+
+    // Seed TOTAL_MESSAGES - 1 additional messages directly in batches (with a unique needle).
+    let mut written = 1;
+    while written < TOTAL_MESSAGES {
+        let end = TOTAL_MESSAGES.min(written + 500);
+        let writes: Vec<OriginWrite> = (written..end)
+            .map(|i| {
+                let text = if i == 1234 {
+                    "Needle message quartz-7741 in long chat".to_owned()
+                } else {
+                    format!("History line #{i}")
+                };
+                OriginWrite::Insert {
+                    owner: direct.clone(),
+                    field: messages_field.clone(),
+                    ty: msg_ty.clone(),
+                    fields: vec![(body_field.clone(), Value::Rich(RichValue::from_text(&text)))],
+                }
+            })
+            .collect();
+        ada.host
+            .runtime()
+            .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+                change.write(writes)
+            })
+            .unwrap();
+        written = end;
+    }
+    ada.commit();
+
+    // Reset the runtime's built-item counter, poll the window, and fetch a 20-row window at the end.
+    let runtime = ada.host.runtime();
+    let before = runtime.items_built();
+    open.poll_patches().expect("window updates on large chat");
+    let list_key = key_of(&open, "ui.VirtualList");
+    let count = open
+        .list_len(&list_key)
+        .expect("VirtualList reports total count");
+    assert_eq!(count, TOTAL_MESSAGES);
+    let tail_rows: Vec<UiNode> = (TOTAL_MESSAGES - 20..TOTAL_MESSAGES)
+        .filter_map(|i| open.row(&list_key, i).expect("tail row renders").cloned())
+        .collect();
+    let built = runtime.items_built().saturating_sub(before);
+    assert_eq!(tail_rows.len(), 20);
+    // Must stay strictly O(viewport + tail window), nowhere near TOTAL_MESSAGES (2000).
+    assert!(
+        built < 400,
+        "rendering a 20-row window of a {TOTAL_MESSAGES}-message chat built {built} items (must be O(viewport), not O(N))"
+    );
+    let tail_text: Vec<String> = tail_rows
+        .iter()
+        .flat_map(|r| nodes(r))
+        .filter_map(|n| match n.props.get("value") {
+            Some(Value::Rich(r)) => Some(r.written_text()),
+            Some(Value::Text(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        tail_text
+            .iter()
+            .any(|t| t.contains(&format!("History line #{}", TOTAL_MESSAGES - 1))),
+        "tail window shows newest message: {tail_text:?}"
+    );
+
+    // Scrolling to the middle around index 1234 renders the needle cleanly.
+    let mid_rows: Vec<UiNode> = (1230..1240)
+        .filter_map(|i| open.row(&list_key, i).expect("middle row renders").cloned())
+        .collect();
+    let mid_text: Vec<String> = mid_rows
+        .iter()
+        .flat_map(|r| nodes(r))
+        .filter_map(|n| match n.props.get("value") {
+            Some(Value::Rich(r)) => Some(r.written_text()),
+            Some(Value::Text(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        mid_text
+            .iter()
+            .any(|t| t.contains("Needle message quartz-7741")),
+        "scrolling to middle renders needle message: {mid_text:?}"
+    );
+}

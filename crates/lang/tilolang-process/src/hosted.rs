@@ -4849,18 +4849,21 @@ impl Hosted {
         }
     }
 
-    /// Ask the dispatch how the call `invocation`, which a run waits on, stands once it has moved
-    /// on: the answer waits until it ends, or for a while, and then asked again. A call the
-    /// dispatch runs in the background is answered this way, never on its own.
+    /// Ask the dispatch how the call `invocation`, which a run or view handler waits on, stands
+    /// once it has moved on: the answer waits until it ends, or for a while, and then asked again.
+    /// A call the dispatch runs in the background is answered this way, never on its own.
     fn follow(&self, invocation: tilo_actions::InvocationId) {
-        if !self
-            .children
-            .borrow()
-            .contains_key(&invocation.0.to_string())
-        {
+        let call = invocation.0.to_string();
+        let waited = self.children.borrow().contains_key(&call)
+            || self.waiting_calls.borrow().contains_key(&call)
+            || self
+                .instance
+                .host()
+                .is_some_and(|host| host.runtime().awaits_call(&call));
+        if !waited {
             return;
         }
-        self.observe(invocation, "a call a run waits on is not followed");
+        self.observe(invocation, "a call a run or view waits on is not followed");
     }
 
     /// Ask the dispatch how `invocation` stands once it has moved on, or after a while; `unsent`
@@ -5103,10 +5106,10 @@ impl Hosted {
         let call = receipt.invocation.0.to_string();
         // A view that waited on this call to run what follows a pressed action hears it ended
         // now: the person's yes ran it, or ended nothing.
-        if let Some(host) = self.instance.host() {
+        let woke_view = self.instance.host().is_some_and(|host| {
             let done = matches!(receipt.status, ReceiptStatus::Completed { .. });
-            host.runtime().call_ended(&call, done);
-        }
+            host.runtime().call_ended(&call, done)
+        });
         let invocation = self.waiting_calls.borrow_mut().remove(&call);
         // A call that asked a person waits on what it is about as an `Invocation` resource:
         // answered, it waits no more.
@@ -5127,9 +5130,24 @@ impl Hosted {
             }
         }
         let Some(child) = self.children.borrow_mut().remove(&call) else {
+            // A view handler (`let x = foreign.action(); ...`) may also wait on this call's
+            // typed answer outside a run.
+            if self.instance.has_pending_view_call(&call)
+                && let Some(answer) = tilolang_tilo::dispatched::answer_of(
+                    &self.callees,
+                    &call,
+                    invocation.as_ref(),
+                    &receipt.status,
+                )
+            {
+                if let Err(error) = self.instance.answer_call(&call, answer) {
+                    tracing::warn!(%call, %error, "a view continuation failed after its call ended");
+                }
+                return true;
+            }
             // A call made outside a run (a press, whose answer the dispatch read when it ran
             // the action), or one this instance has already answered.
-            return false;
+            return woke_view;
         };
         let Some(answer) = tilolang_tilo::dispatched::answer_of(
             &self.callees,

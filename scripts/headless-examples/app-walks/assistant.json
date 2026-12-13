@@ -53,6 +53,7 @@
           }
         },
         {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model-pro"}]},
         {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
         {"must": {"see": ["Your Fake API key", "Use this key"], "within": 20}},
         {"click_any": [{"prefix": "Your Fake API key"}]},
@@ -64,7 +65,7 @@
         {"click_any": [{"prefix": "Ask a question"}]},
         {
           "must": {
-            "see": ["What can I do for you?", "Ask your assistant"],
+            "see": ["What can I do for you?", "Ask your assistant", "fake-model", "Effort: Default"],
             "within": 40
           }
         }
@@ -94,6 +95,40 @@
         {"must": {"see": ["[OpenAI fake-model] Done: ok", "Assistant changed Buy milk"], "within": 90}}
       ],
       "dark": true,
+      "budget_ms": 120000
+    },
+    {
+      "id": "custom_view",
+      "said": "Ask for a custom live view: the assistant writes a live tilolang view over Tasks and it renders inline",
+      "ops": [
+        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"type": "do answer_with_view {\"title\":\"Live Tasks\","},
+        {"must": {"see": ["fake-model"], "within": 5}},
+        {"type": "\"source\":\"view v(){\\nstack{\\n"},
+        {"must": {"see": ["fake-model"], "within": 5}},
+        {"type": "ui.Text(\\\"Live Task Board\\\")\\n"},
+        {"must": {"see": ["fake-model"], "within": 5}},
+        {"type": "for t in tasks.tasks.items{\\n"},
+        {"must": {"see": ["fake-model"], "within": 5}},
+        {"type": "ui.Text(t.title)\\n}\\n}\\n}\"}"},
+        {"key": "Enter"},
+        {"must": {"see": ["Live Task Board", "Buy milk", "Save to Views"], "within": 90}}
+      ],
+      "budget_ms": 120000
+    },
+    {
+      "id": "handoff",
+      "said": "Switch model mid-conversation: the next answer uses the new model and shows a model handoff",
+      "ops": [
+        {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model-pro"}]},
+        {"must": {"see": ["fake-model-pro"], "within": 20}},
+        {"click_any": [{"prefix": "Ask your assistant"}]},
+        {"type": "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", "},
+        {"must": {"see": ["fake-model-pro"], "within": 5}},
+        {"type": "\"args\": {\"title\": \"Review Q4\"}}"},
+        {"key": "Enter"},
+        {"must": {"see": ["Switched to fake-model-pro", "[OpenAI fake-model-pro] Done: ok"], "within": 90}}
+      ],
       "budget_ms": 120000
     },
     {

@@ -493,6 +493,15 @@ impl Decorator for RichInput {
         Some(self.key.as_str())
     }
 
+    fn sync(
+        &mut self,
+        state: &tilo_ui_base::widget::AppModel,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) {
+        self.follow();
+        self.line.sync(state, path);
+    }
+
     fn build_layout(
         &mut self,
         taffy: &mut taffy::TaffyTree<()>,
@@ -507,7 +516,12 @@ impl Decorator for RichInput {
         self.value.state.revision() != self.seen || self.line.is_layout_dirty()
     }
 
+    fn needs_redraw(&self) -> bool {
+        self.value.state.revision() != self.seen || self.line.needs_redraw()
+    }
+
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut EventCtx<'_>) {
+        self.follow();
         self.line.handle_event(event, ctx);
         self.settle();
     }

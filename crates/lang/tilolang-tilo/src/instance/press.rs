@@ -112,7 +112,7 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
                 .unwrap_or_else(|| crate::naming::resource_id(app, &document))
         })
     };
-    let resource = if meta.target_of(&declared.params).is_some() {
+    let resource = if !meta.targets_of(&declared.params).is_empty() {
         match aref.args.first() {
             Some(Value::Ref(on)) => published_root(&on.target)
                 .unwrap_or_else(|| crate::call::address_of(app, &on.target)),
@@ -163,7 +163,7 @@ pub(crate) fn arguments(
             .ok_or_else(|| format!("no package of {other} is loaded"))
     };
     let mut slots = Vec::new();
-    let skip = usize::from(meta.target_of(&declared.params).is_some());
+    let skip = usize::from(!meta.targets_of(&declared.params).is_empty());
     for (at, param) in declared.params.iter().enumerate().skip(skip) {
         if let Some(field) = fields.iter().find(|field| field.at == at) {
             // A case that carries values is no single text a field shows.

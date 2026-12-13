@@ -80,7 +80,48 @@ pub fn reading_of(host: &Host, resource: &str) -> Option<Json> {
             );
         }
     }
+    // Who created and last updated the resource, and when (`$created` / `$updated`): views
+    // composed in another app (like Assistant reading Chat's messages) need these for author
+    // avatars, timestamps, day dividers, and embedded view authorship.
+    for (pseudo, summary) in [
+        (
+            tilolang_runtime::store::Reflected::CREATED,
+            runtime.created(&at).ok().flatten(),
+        ),
+        (
+            tilolang_runtime::store::Reflected::UPDATED,
+            runtime.updated(&at).ok().flatten(),
+        ),
+    ] {
+        if let Some(created) = summary {
+            fields.insert(pseudo.to_owned(), version_reading(&created));
+        }
+    }
     Some(Json::Object(fields))
+}
+
+/// Encode a `Created` / `Updated` version summary into the JSON carried by `$created` / `$updated`.
+fn version_reading(created: &tilolang_runtime::paging::Created) -> Json {
+    let mut entry = Map::new();
+    if let Ok(who) = serde_json::to_value(&created.who) {
+        entry.insert("who".to_owned(), who);
+    }
+    if let Ok(owner) = serde_json::to_value(&created.owner) {
+        entry.insert("owner".to_owned(), owner);
+    }
+    entry.insert("at".to_owned(), Json::String(created.at.clone()));
+    if let Some(from) = &created.from
+        && let Some(schema) = crate::schema::lookup(&from.ty)
+    {
+        entry.insert(
+            "from".to_owned(),
+            serde_json::json!({
+                "ref": resource_id(&schema.app, &from.id_string()),
+                "ty": format!("{}#{}", schema.app, schema.name),
+            }),
+        );
+    }
+    Json::Object(entry)
 }
 
 /// Each reference in `json` named as the session publishes it: by its published id, and its

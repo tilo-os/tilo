@@ -267,6 +267,29 @@ tilo_test_env::scenario! {
         assert_eq!(submits.take().len(), 1, "Enter sends");
         let written = last_value(&edits).expect("what was typed");
         assert_eq!(line_of(&written).0, "On all three", "no line was broken");
+
+        // Unsent edits stay intact when a send fails (the host does not clear the bound value).
+        type_text(&mut input, " retry");
+        assert_eq!(
+            crate::rich_doc::plain_text(&input.rich()),
+            "On all three retry",
+            "failed send keeps unsent draft intact"
+        );
+        let ctrl_enter = tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::Enter);
+        tilo_ui_controls::testing::Dispatch::new()
+            .modifiers(winit::keyboard::ModifiersState::CONTROL)
+            .send(&mut input, &ctrl_enter);
+        assert_eq!(submits.take().len(), 1, "Ctrl+Enter also submits");
+
+        // When the host clears the draft after a successful send, the next keystroke lands in an
+        // empty composer even before a relayout runs.
+        input.value.state.set(RichText::default());
+        type_text(&mut input, "Next turn");
+        assert_eq!(
+            crate::rich_doc::plain_text(&input.rich()),
+            "Next turn",
+            "host clear applies before subsequent typing without concatenating"
+        );
     }
 }
 

@@ -1493,6 +1493,67 @@ impl Member {
         .expect("the device link answers")
     }
 
+    /// The current store documents this member can list and read through their own device link,
+    /// paired with each document's record address, together with a diagnostic summary of variant
+    /// counts and sample top-level keys.
+    pub async fn visible_documents(
+        &self,
+        workspace: &str,
+        app: &str,
+    ) -> (Vec<(String, Value)>, String) {
+        let caller = Caller::visitor(self.device());
+        let listed = tilo_test_env::within(
+            "the member to list the app's store documents",
+            self.remote
+                .list(&caller, workspace, &format!("store:{app}")),
+        )
+        .await
+        .expect("the member can list the app's store documents");
+        let mut documents = Vec::new();
+        let mut reading_count = 0usize;
+        let mut read_count = 0usize;
+        let mut absent_count = 0usize;
+        let mut sample_keys = Vec::new();
+        for row in listed {
+            let copy = tilo_test_env::within(
+                "the member to read a listed document",
+                self.remote.read(&caller, &row.address),
+            )
+            .await
+            .expect("the member can read the listed document");
+            match copy {
+                ResourceCopy::Reading { value, .. } => {
+                    reading_count += 1;
+                    if let Some(obj) = value.as_object() {
+                        sample_keys.extend(obj.keys().take(6).cloned());
+                    }
+                    documents.push((row.address.record, value));
+                }
+                ResourceCopy::Read(value) => {
+                    read_count += 1;
+                    if let Some(obj) = value.as_object() {
+                        sample_keys.extend(obj.keys().take(6).cloned());
+                    }
+                    documents.push((row.address.record, value));
+                }
+                ResourceCopy::Document(bytes) => {
+                    panic!(
+                        "unexpected raw ResourceCopy::Document ({} bytes) for {} from RemoteDevice::read",
+                        bytes.len(),
+                        row.address.record
+                    );
+                }
+                ResourceCopy::Absent => {
+                    absent_count += 1;
+                }
+            }
+        }
+        let summary = format!(
+            "reading={reading_count}, read={read_count}, absent={absent_count}, keys={sample_keys:?}"
+        );
+        (documents, summary)
+    }
+
     /// The rows of `workspace`'s members' resource as this device reads them over its link.
     pub async fn members(&self, workspace: &str) -> Result<Vec<Value>, ActionCallError> {
         members_over(&self.remote, self.device(), workspace).await

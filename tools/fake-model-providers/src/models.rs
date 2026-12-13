@@ -330,7 +330,10 @@ fn do_calls(turn: &Turn) -> Vec<(String, Value)> {
             if !turn.tools.iter().any(|tool| tool == name) {
                 return None;
             }
-            let input: Value = serde_json::from_str(arguments).ok()?;
+            let input: Value = serde_json::Deserializer::from_str(arguments)
+                .into_iter::<Value>()
+                .next()?
+                .ok()?;
             input.is_object().then(|| (name.to_owned(), input))
         })
         .collect()

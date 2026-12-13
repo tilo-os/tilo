@@ -329,9 +329,10 @@ impl ViewInstance {
         }
     }
 
-    /// Mark what the changes heard since the last call reach.
-    fn absorb(&mut self) {
-        self.run_followups();
+    /// Mark what the changes heard since the last call reach. Returns whether any deferred
+    /// continuation (`a.then(b)`) ran while absorbing.
+    fn absorb(&mut self) -> bool {
+        let ran = self.run_followups();
         take_stream_states(&self.core, &self.live.window, &mut self.streams);
         let heard = std::mem::take(&mut *self.changes.borrow_mut());
         self.live.absorb(&self.core, &heard);
@@ -339,6 +340,7 @@ impl ViewInstance {
         if let Some(now) = self.time_passed() {
             self.live.pass_time(now);
         }
+        ran
     }
 
     /// The current tree. Rows of a `list` that were not shown are not in it (for the patches,
@@ -440,8 +442,8 @@ impl ViewInstance {
 
     /// Run what follows each step a `then` waited on that is done now, as the press that made
     /// it would have once the step was done; a step that failed or was refused ends the press
-    /// there, as it would have had it not waited.
-    fn run_followups(&self) {
+    /// there, as it would have had it not waited. Returns whether any continuation ran.
+    fn run_followups(&self) -> bool {
         let ended: Vec<(bool, ActionRef, Option<String>)> = {
             let mut waiting = self.then_waiting.borrow_mut();
             let mut ended = Vec::new();
@@ -456,22 +458,25 @@ impl ViewInstance {
             );
             ended
         };
+        let mut ran = false;
         for (done, next, gesture) in ended {
             if !done || !self.applies_here(&next) {
                 continue;
             }
+            ran = true;
             if let Err(error) = self.run_in(&next, gesture.as_deref()) {
                 tracing::warn!(action = %next.action, %error, "what followed a waiting step failed");
             }
         }
+        ran
     }
 
     /// Whether a field or view state some boundary read has changed since it last ran, or the
     /// time one read has moved on: what changed is taken in, marking the boundaries to run
     /// again, so the run that follows does not work it out a second time.
     pub fn is_stale(&mut self) -> bool {
-        self.absorb();
-        self.live.is_dirty()
+        let ran = self.absorb();
+        ran || self.live.is_dirty()
     }
 
     /// Re-run the boundaries whose reads changed, and only those, and return the patches from
@@ -1643,6 +1648,15 @@ impl ViewInstance {
                 other.kind_name()
             ))),
         }
+    }
+
+    /// Whether a `let x = foreign.action(); ...` handler in this view is waiting on `call_id`.
+    #[must_use]
+    pub fn has_pending_answer(&self, call_id: &str) -> bool {
+        self.answer_waiting
+            .borrow()
+            .iter()
+            .any(|(id, ..)| id == call_id)
     }
 
     /// Resume any view handler (`let x = ...` or `a.then(b)`) waiting on foreign call `call_id`.
