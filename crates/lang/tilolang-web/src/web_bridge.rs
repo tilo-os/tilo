@@ -957,12 +957,15 @@ view window(n: Notebook) {
             let mut doc = automerge::Automerge::new();
             doc.transact::<_, _, automerge::AutomergeError>(|tx| {
                 tx.put(automerge::ROOT, "w", "*")?;
-                let rec =
-                    tx.put_object(automerge::ROOT, format!("r:{id}"), automerge::ObjType::Map)?;
+                let rec = tx.put_object(
+                    automerge::ROOT,
+                    format!("r:root-nb000001/{id}"),
+                    automerge::ObjType::Map,
+                )?;
                 tx.put(&rec, "k", "tl.so.tilo.private_notes.Note")?;
                 tx.put(&rec, "p", "root-nb000001")?;
                 let fields = tx.put_object(&rec, "f", automerge::ObjType::Map)?;
-                let text = tx.put_object(&fields, "ftitle01", automerge::ObjType::Text)?;
+                let text = tx.put_object(&fields, "title", automerge::ObjType::Text)?;
                 tx.splice_text(&text, 0, 0, title)?;
                 Ok(())
             })
@@ -990,6 +993,10 @@ view window(n: Notebook) {
         assert!(body.contains("root-nb000001/n-1"), "doc_a hydrated: {body}");
         assert!(body.contains("root-nb000001/n-2"), "doc_b hydrated: {body}");
 
+        assert!(
+            body.contains("Secret Alpha") && body.contains("Secret Beta"),
+            "visible note contents after hydration: {body}"
+        );
         // 2. Revoke doc_a (one of two): doc_a disappears, doc_b and local root stay.
         let one_left: Json = serde_json::from_str(&crate::web_hydrate(
             handle,
@@ -1012,6 +1019,10 @@ view window(n: Notebook) {
             "remaining doc_b still shown: {body}"
         );
 
+        assert!(
+            !body.contains("Secret Alpha") && body.contains("Secret Beta"),
+            "visible note contents after hydration: {body}"
+        );
         // 3. Revoke doc_b (the last readable document): doc_b disappears, local root stays.
         let none_left: Json = serde_json::from_str(&crate::web_hydrate(
             handle,
@@ -1031,6 +1042,10 @@ view window(n: Notebook) {
         assert!(
             !body.contains("root-nb000001/n-1") && !body.contains("root-nb000001/n-2"),
             "last revoked doc forgotten: {body}"
+        );
+        assert!(
+            !body.contains("Secret Alpha") && !body.contains("Secret Beta"),
+            "visible note contents after hydration: {body}"
         );
         assert!(crate::web_close_app(handle));
     }
@@ -1160,7 +1175,7 @@ view channel(c: TextChannel) {
             tx.put(&rec, "k", "tl.so.tilo.mini_chat.TextChannel")?;
             tx.put(&rec, "p", "root-conv0001")?;
             let fields = tx.put_object(&rec, "f", automerge::ObjType::Map)?;
-            let name = tx.put_object(&fields, "fname001", automerge::ObjType::Text)?;
+            let name = tx.put_object(&fields, "name", automerge::ObjType::Text)?;
             tx.splice_text(&name, 0, 0, "design")?;
             Ok(())
         })
@@ -1191,7 +1206,7 @@ view channel(c: TextChannel) {
         assert_eq!(shown["ok"], true, "{shown}");
         let detail_body = shown["body"].as_str().unwrap_or("");
         assert!(
-            detail_body.contains("Channel:") && !detail_body.contains("w-notice"),
+            detail_body.contains("Channel: design") && !detail_body.contains("w-notice"),
             "detail view opened daemon channel without error: {detail_body}"
         );
         assert!(

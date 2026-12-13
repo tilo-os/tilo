@@ -1,5 +1,5 @@
 //! Co-located Web (semantic HTML) renderers for [`SearchButton`], [`DescribedActivityTimeline`],
-//! and [`WebView`].
+//! and the optional `WebView`.
 
 use std::fmt::Write as _;
 
@@ -8,7 +8,9 @@ use tilo_ui_base::icons::Icon;
 use tilo_ui_base::page_css::escape;
 
 use crate::search::{SearchButton, SearchButtonProps};
-use crate::widget::{ActivityTimelineProps, DescribedActivityTimeline, WebView, WebViewProps};
+use crate::widget::{ActivityTimelineProps, DescribedActivityTimeline};
+#[cfg(feature = "webview")]
+use crate::widget::{WebView, WebViewProps};
 
 impl WebRender for SearchButton {
     fn render_web(props: SearchButtonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
@@ -46,6 +48,7 @@ impl WebRender for DescribedActivityTimeline {
     }
 }
 
+#[cfg(feature = "webview")]
 impl WebRender for WebView {
     fn render_web(props: WebViewProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let title = props.title.as_deref().unwrap_or("Web view");

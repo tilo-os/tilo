@@ -24,7 +24,7 @@
         {"wait_for": "actions"},
         {
           "must": {
-            "see": ["Choose the AI your assistant uses", "Sign in with ChatGPT", "Use an API key"],
+            "see": ["Choose the AI your assistant uses", "Sign in with ChatGPT", "Other provider or API key"],
             "within": 20
           }
         },
