@@ -60,9 +60,9 @@ count, a list, a status, things someone wants to keep an eye on. Answer in words
 answer is one fact that will not move. `title` is what the view is called. `source` is one \
 `view` declaration and the functions it calls, and nothing else: no types, no actions, no `use`. \
 It names an app by the last part of its id (`tasks` for `so.tilo.tasks`) and reads what that app \
-keeps for the workspace: `view projects() { for a in tasks.tracker.areas { text(a.name) } }`. A \
+keeps for the workspace: `view projects() { for p in tasks.tasks.projects { ui.Text(p.name) } }`. A \
 control invokes one of the app's own actions, named as the app names it with `_` for `-`: \
-`button(\"Delete\", on: tasks.delete_area(tasks.tracker, a.id))`; in a view a press only \
+`ui.Button(\"Delete\") { on press: tasks.remove_project(p) }`; in a view a press only \
 suggests, and the reader allows that one thing or not. Numbers that are compared are a chart: \
 `ui.BarChart([.bars(values: [3.0, 5.0], label: \"Closed\")], categories: [\"Mon\", \"Tue\"])` \
 for amounts side by side, `ui.PieChart([.slice(label: \"Open\", value: 3.0)])` for the parts of \

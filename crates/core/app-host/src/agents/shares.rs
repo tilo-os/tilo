@@ -52,6 +52,16 @@ fn view_asked(title: &str, source: &str) -> Result<(String, String), String> {
             source.len()
         ));
     }
+    // Check syntax before sending. Each reader resolves app names under their own grants.
+    if let Err(diagnostics) = tilolang::written::check_view_ui(source) {
+        let Some(first) = diagnostics.first() else {
+            return Err("Check the view syntax and try again.".to_owned());
+        };
+        return Err(format!(
+            "Fix the view at line {}, column {} ({}): {}",
+            first.line, first.col, first.code, first.message
+        ));
+    }
     Ok((one_line(Some(title)).unwrap_or_default(), source.to_owned()))
 }
 
@@ -397,11 +407,24 @@ fn names_app(path: &str, app: &str) -> bool {
 mod tests {
     use super::{MOST_SOURCE_BYTES, Reference, asked, card, names_app, view_asked};
 
+    #[test]
+    fn a_view_can_contain_punctuation_but_must_parse_before_it_is_sent() {
+        let source = r#"view example() { ui.Text("First; card details") }"#;
+        assert_eq!(view_asked("Card", source).unwrap().1, source);
+        for broken in [
+            "view example() { let x = }",
+            "view example() { ui.Text(,) }",
+        ] {
+            let error = view_asked("Card", broken).unwrap_err();
+            assert!(error.contains("line 1, column"), "{error}");
+        }
+    }
+
     /// A view is taken by its source and a title as its first line; a document by its path
     /// without an action, called by the path where no title is given.
     #[test]
     fn a_view_and_a_document_are_taken_by_what_the_model_gave() {
-        let source = "view open() { text(\"3\") }";
+        let source = "view open() { ui.Text(\"3\") }";
         assert_eq!(
             view_asked("\n Open \nissues", source),
             Ok(("Open".to_owned(), source.to_owned()))
