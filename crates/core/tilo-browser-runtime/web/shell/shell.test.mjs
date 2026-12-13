@@ -948,3 +948,38 @@ test('onChanges notifies open panes when the workspace refuses a removed member'
   assert.equal(changesCalls >= 2, true);
   assert.deepEqual(received, [{app: 'workspace/access', reason: 'refused'}]);
 });
+
+test('an open assistant clears unavailable providers and accepts a later model reading', async t => {
+  const values = new Map();
+  const engine = {mod: {web_set_reading(_handle, key, value) {
+    values.set(key, JSON.parse(value));
+    return JSON.stringify({ok: true});
+  }}};
+  let mode = 'configured';
+  const client = createWorkspaceClient({actions: {
+    async read(app) {
+      if (app !== 'tilo.models' || ['absent', 'fallback', 'refused'].includes(mode)) return {records: []};
+      if (mode === 'denied') throw new Error('Permission denied');
+      return {records: [{value: {providers: [{id: mode, configured: true}]}}]};
+    },
+    async catalogue() {
+      const row = {provider: 'tilo.models', address: {resource: 'tilo.models', action: 'list'}};
+      return {rows: [row]};
+    },
+    async once() {
+      if (mode === 'fallback') {
+        return {state: 'succeeded', output: {value: JSON.stringify({providers: [{id: mode}]})}};
+      }
+      return {state: 'failed', error: {message: 'Permission denied'}};
+    },
+  }});
+  t.after(() => client.dispose());
+  for (mode of ['configured', 'denied', 'restored', 'absent', 'fallback', 'refused']) {
+    await hydratePlatformReadings({engine, handle: 1, client});
+    if (['denied', 'absent', 'refused'].includes(mode)) {
+      assert.equal(values.get('models'), null);
+    } else {
+      assert.equal(values.get('models')?.providers[0]?.id, mode);
+    }
+  }
+});

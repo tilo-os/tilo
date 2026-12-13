@@ -2269,20 +2269,21 @@ export async function hydratePlatformReadings({
       console.warn(`tilolang-web web_set_reading ${resource} failed:`, r.message);
     }
   };
+  let models = null;
   try {
-    let payload = null;
-    try {
-      const modelsReading = await client.read('tilo.models', '');
-      const cand = extractReadingRecord(modelsReading);
-      if (cand && Array.isArray(cand.providers)) payload = cand;
-    } catch {}
-    if (!payload && typeof client.hasAction === 'function' && await client.hasAction('tilo.models', 'list')) {
-      const listed = await client.invoke('tilo.models', 'list', {});
-      const unwrapped = unwrapActionOutput(listed);
-      if (unwrapped && typeof unwrapped === 'object') payload = unwrapped;
-    }
-    if (payload) pushReading('models', payload);
+    const reading = extractReadingRecord(await client.read('tilo.models', ''));
+    if (Array.isArray(reading?.providers)) models = reading;
   } catch {}
+  if (!models && typeof client.hasAction === 'function') {
+    try {
+      if (await client.hasAction('tilo.models', 'list')) {
+        const listed = unwrapActionOutput(await client.invoke('tilo.models', 'list', {}));
+        if (Array.isArray(listed?.providers)) models = listed;
+      }
+    } catch {}
+  }
+  // An open assistant must also learn when its model providers are no longer available.
+  pushReading('models', models);
   try {
     const agentsReading = await client.read('tilo.workspace', 'derived:tilo.workspace.agent@tab:0000000000000000');
     const val = extractReadingRecord(agentsReading);
