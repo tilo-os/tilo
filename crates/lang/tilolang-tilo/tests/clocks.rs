@@ -537,7 +537,12 @@ mod cases {
                 binding.target
             );
             // The New alarm card's chips set the days the alarm is made with.
-            let monday = button_named(view.tree(), "Mon").expect("the new alarm offers Monday");
+            let monday = of_kind(view.tree(), "ui.Chip")
+                .into_iter()
+                .find(|chip| chip.props.get("label") == Some(&Value::text("Mon")))
+                .expect("the new alarm offers Monday")
+                .key
+                .clone();
             view.fire(&monday, "press").unwrap();
             view.poll_patches().unwrap();
             let add = button_named(view.tree(), "Add alarm").expect("the form adds the alarm");
