@@ -59,12 +59,8 @@ a join or an enrollment always shows the renewal.
 
 ## What is written
 
-A renewal replaces, never copies:
-
-- the certificate under `device/certs/<root>.bin`, for each identity that
-  certifies the device;
-- the identity's fleet (`fleets/<identity id>.json`), which is where a host
-  or a listing reads the certificate a device acts with.
+A renewal replaces, never copies, the certificate under
+`device/certs/<root>.bin`, for each identity that certifies the device.
 
 `persist::install_device_cert` refuses a certificate that is not this
 device's key, does not verify, grants device admission, or belongs to another

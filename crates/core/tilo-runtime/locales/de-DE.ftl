@@ -340,3 +340,6 @@ files-put-refused = Du kannst diesem Arbeitsbereich keine Dateien hinzufügen: D
 files-change-refused = Du kannst die Dateien dieses Arbeitsbereichs nicht ändern: Dein Zugriff umfasst das nicht.
 files-read-refused = Du kannst die Dateien dieses Arbeitsbereichs nicht lesen: Dein Zugriff umfasst sie nicht.
 files-not-served = Dieser Computer stellt die Dateien dieses Arbeitsbereichs nicht bereit.
+
+# A caller other than the person's own plain client on this computer asks what only the shell runtime asks.
+shell-runtime-asks-refused = nur die eigenen Programme der Person auf diesem Computer fragen nach den Umgebungen und Shells von Terminal oder nach den Geräten der Person

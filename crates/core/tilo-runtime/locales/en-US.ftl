@@ -341,3 +341,6 @@ files-put-refused = You can't put files into this workspace: your access doesn't
 files-change-refused = You can't change this workspace's files: your access doesn't include it.
 files-read-refused = You can't read this workspace's files: your access doesn't include them.
 files-not-served = This computer doesn't serve this workspace's files.
+
+# A caller other than the person's own plain client on this computer asks what only the shell runtime asks.
+shell-runtime-asks-refused = only the person's own programs on this computer ask for Terminal's environments and shells, or for the person's devices

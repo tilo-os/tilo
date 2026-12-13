@@ -1,186 +1,67 @@
-//! The user's devices, read for the package store each time it asks.
+//! The person's devices, read for the package store each time it asks.
 //!
-//! The images an environment stacks may come from any of the user's devices, so which
-//! those are is read afresh: this device's certificate from the identity, the fleet
-//! record the identity host keeps (`fleets/<user>.json`: every device enrolled and
-//! removed, the person's servers among them). Nothing is remembered between reads, so a
-//! removed device is refused as soon as the removal has synced.
+//! The images an environment stacks may come from any of the person's devices, so which those
+//! are is asked afresh of this computer's daemon ([`PERSON_DEVICES`]): the certificates and
+//! revocations the record of their devices in their own workspace holds, their servers among
+//! them. Each is verified against the person's root as it is added, and nothing is remembered
+//! between reads, so a removed device is refused as soon as the removal has synced.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use package_store::{CertifiedFleet, FleetSource};
-use tilo_device_identity::IdentityPaths;
+use tilo_device_identity::login::PERSON_DEVICES;
+use tilo_device_identity::login::daemon::DeviceActions;
 use tilo_user_identity::{DeviceCert, RevocationEntry};
-
-const MAX_FLEET_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct UserFleet {
-    identity: IdentityPaths,
-    identity_dir: Option<PathBuf>,
+    /// The daemon's native endpoint, which reads the record.
+    daemon: PathBuf,
 }
 
+/// What the daemon answers of the person's devices.
 #[derive(serde::Deserialize)]
-struct FleetRecord {
-    identity_id: String,
+struct PersonDevices {
+    person: String,
     certificates: Vec<DeviceCert>,
     revocations: Vec<RevocationEntry>,
 }
 
 impl UserFleet {
-    pub fn at(identity: IdentityPaths, identity_dir: Option<PathBuf>) -> Self {
+    /// The person's devices as the daemon whose native endpoint is `daemon` reads them.
+    pub fn at(daemon: impl Into<PathBuf>) -> Self {
         Self {
-            identity,
-            identity_dir,
+            daemon: daemon.into(),
         }
     }
 
     pub fn from_env() -> Self {
-        let identity =
-            IdentityPaths::under(tilo_device_identity::persist::collaboration_identity_root());
-        let identity_dir = tilo_paths::xdg::config_home()
-            .filter(|dir| dir.is_absolute())
-            .map(|config| config.join("tilo").join("identity"));
-        Self::at(identity, identity_dir)
+        Self::at(
+            crate::images::device_actions()
+                .map(|actions| actions.native().to_owned())
+                .unwrap_or_default(),
+        )
     }
 }
 
 impl FleetSource for UserFleet {
     fn fleet(&self) -> Result<CertifiedFleet, String> {
-        let user = tilo_device_identity::persist::read_public_key(&self.identity.user_pubkey)
-            .map_err(|error| format!("this device has no user identity: {error}"))?;
-        let mut fleet = CertifiedFleet::new(user);
-        // Each certificate is checked as it is added: one that does not
-        // verify, or is another person's, makes nobody a device of this user.
-        let own = self.identity.device_cert_for_user(&user);
-        if let Ok(cert) = tilo_device_identity::persist::read_device_cert(&own) {
+        let answer = DeviceActions::at(&self.daemon).act(PERSON_DEVICES, serde_json::json!({}))?;
+        let devices: PersonDevices =
+            serde_json::from_value(answer).map_err(|error| error.to_string())?;
+        let person = hex::decode(&devices.person)
+            .ok()
+            .and_then(|person| <[u8; 32]>::try_from(person).ok())
+            .ok_or("the daemon named no person's root")?;
+        let mut fleet = CertifiedFleet::new(person);
+        // Each is checked as it is added: one that does not verify, or is another person's,
+        // makes nobody a device of this person.
+        for cert in devices.certificates {
             let _ = fleet.certify(cert);
         }
-        if let Some(dir) = &self.identity_dir {
-            let path = dir
-                .join("fleets")
-                .join(format!("{}.json", hex::encode(user)));
-            if let Some(record) = read_json::<FleetRecord>(&path)? {
-                if record.identity_id != hex::encode(user) {
-                    return Err(format!("{} is another identity's fleet", path.display()));
-                }
-                for cert in record.certificates {
-                    let _ = fleet.certify(cert);
-                }
-                for entry in record.revocations {
-                    let _ = fleet.revoke(entry);
-                }
-            }
+        for entry in devices.revocations {
+            let _ = fleet.revoke(entry);
         }
         Ok(fleet)
-    }
-}
-
-/// `path` parsed, `None` when it does not exist. A file that exists but
-/// cannot be read is an error: a fleet read in part could miss a removal.
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
-    };
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(file, MAX_FLEET_BYTES.saturating_add(1)),
-        &mut bytes,
-    )
-    .map_err(|error| format!("{}: {error}", path.display()))?;
-    if bytes.len() as u64 > MAX_FLEET_BYTES {
-        return Err(format!("{} is larger than a fleet may be", path.display()));
-    }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|error| format!("{}: {error}", path.display()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use package_store::DeviceCertification;
-    use tilo_user_identity::{DeviceCapabilities, RevocationReason, UserIdentity};
-
-    fn cert(root: &ed25519_dalek::SigningKey, device: [u8; 32]) -> DeviceCert {
-        let mut cert = DeviceCert {
-            user_public_key: root.verifying_key().to_bytes(),
-            device_public_key: device,
-            device_label: "device".into(),
-            capabilities: DeviceCapabilities::member(),
-            issued_at_ns: 1,
-            expires_at_ns: None,
-            signature: [0; 64],
-            issuer: None,
-        };
-        tilo_user_identity::sign_device_cert(&mut cert, root).unwrap();
-        cert
-    }
-
-    #[test]
-    fn the_fleet_is_read_from_the_identity_files_each_time() {
-        let dir = tempfile::tempdir().unwrap();
-        let identity = IdentityPaths::under(dir.path().join("system"));
-        let identity_dir = dir.path().join("config/identity");
-        let (root, user) = UserIdentity::generate("Ada", 1);
-        let (other_root, _) = UserIdentity::generate("Bob", 1);
-        let source = UserFleet::at(identity.clone(), Some(identity_dir.clone()));
-
-        assert!(source.fleet().is_err());
-
-        identity.ensure_directories().unwrap();
-        tilo_device_identity::persist::write_public_key(&identity.user_pubkey, &user.public_key)
-            .unwrap();
-        let own = identity.device_cert_for_user(&user.public_key);
-        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
-        tilo_device_identity::persist::write_device_cert(&own, &cert(&root, [1; 32])).unwrap();
-
-        let fleets = identity_dir.join("fleets");
-        std::fs::create_dir_all(&fleets).unwrap();
-        let fleet_file = fleets.join(format!("{}.json", hex::encode(user.public_key)));
-        let record = |revocations: Vec<RevocationEntry>| {
-            serde_json::json!({
-                "schema_version": 1,
-                "identity_id": hex::encode(user.public_key),
-                "certificates": [cert(&root, [2; 32]), cert(&other_root, [3; 32])],
-                "revocations": revocations,
-            })
-        };
-        std::fs::write(&fleet_file, record(Vec::new()).to_string()).unwrap();
-
-        let now = tilo_clock::unix_now_ns();
-        let fleet = source.fleet().unwrap();
-        for device in [[1; 32], [2; 32]] {
-            assert_eq!(
-                fleet.certification(&device, now),
-                DeviceCertification::Certified
-            );
-        }
-        for device in [[3; 32], [6; 32]] {
-            assert_eq!(
-                fleet.certification(&device, now),
-                DeviceCertification::Uncertified
-            );
-        }
-
-        let mut removal = RevocationEntry {
-            user_public_key: user.public_key,
-            revoked_device_public_key: [2; 32],
-            revoked_at_ns: 5,
-            reason: RevocationReason::Retired,
-            signature: [0; 64],
-        };
-        tilo_user_identity::sign_revocation_entry(&mut removal, &root).unwrap();
-        std::fs::write(&fleet_file, record(vec![removal]).to_string()).unwrap();
-        assert_eq!(
-            source.fleet().unwrap().certification(&[2; 32], now),
-            DeviceCertification::Revoked(RevocationReason::Retired)
-        );
-
-        // A fleet that cannot be read is not read as "nobody removed".
-        std::fs::write(&fleet_file, b"{").unwrap();
-        assert!(source.fleet().is_err());
     }
 }

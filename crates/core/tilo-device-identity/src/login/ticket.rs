@@ -124,6 +124,10 @@ pub const TERMINAL_RECORDS: &str = "terminalRecords";
 /// descriptor handed beside the answer, on which the host's answer and then its terminal stream
 /// follow.
 pub const OPEN_TERMINAL: &str = "openTerminal";
+/// The action the device's shell runtime asks its daemon: the person's devices as the record of
+/// their own workspace holds them, whose images it trusts. Answers the `person`'s root (hex), the
+/// `certificates` it signed for their devices and the `revocations` it signed.
+pub const PERSON_DEVICES: &str = "personDevices";
 /// The action the device's system and its person's own programs ask the device's daemon: sign
 /// `message` (hex) with the device key. Answers the Ed25519 `signature` (hex). A program that
 /// needs the device to prove who it is asks this; the key never leaves the daemon.

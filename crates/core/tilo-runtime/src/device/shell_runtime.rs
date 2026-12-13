@@ -1,9 +1,9 @@
-//! What the device's shell runtime (`ush`) asks its daemon: Terminal's environment records, and a
-//! hosted workspace's Terminal shell carried to this device.
+//! What the device's shell runtime (`ush`) asks its daemon: Terminal's environment records, a
+//! hosted workspace's Terminal shell carried to this device, and the person's devices.
 //!
 //! The runtime is one of the person's own programs on this computer, and asks at the daemon's
-//! native endpoint as they do ([`tilo_device_identity::login::daemon::DeviceActions`]); nothing
-//! else is answered these. The app is Terminal, fixed here and never the asker's to name, and the
+//! native endpoint as they do ([`tilo_device_identity::login::daemon::DeviceActions`]); only the
+//! person's own plain clients there (the runtime, `tilo mcp`) are answered these. The app is Terminal, fixed here and never the asker's to name, and the
 //! workspace is always the one the asking Terminal window runs for: a request naming none is
 //! refused, never carried out in a workspace guessed for it.
 //!
@@ -18,6 +18,11 @@
 //!   device's one endpoint. The runtime is handed one end of a socket pair at once; the host's
 //!   answer ([`workspace_terminal::Reply`]) and then its stream follow on it, byte for byte, until
 //!   either end closes.
+//! - [`PERSON_DEVICES`]: the person's devices whose images the runtime trusts, as the record of
+//!   their own workspace holds them: each certificate their root signed for a device of theirs
+//!   and each revocation it signed, which the runtime verifies against that root. A key the root
+//!   did not sign as such a device (an agent's, a script's, a key confined to a workspace, one a
+//!   stand-in or a placing host issued) is no device, and none of its images is trusted this way.
 
 use std::sync::{Arc, Mutex};
 #[cfg(unix)]
@@ -37,7 +42,10 @@ use tilo_actions::remote::{ReceiptStatus, RemoteActionTarget};
 #[cfg(unix)]
 use tilo_actions::{ActionAddress, InvocationUpdate};
 use tilo_actions::{ActionDescriptor, ActionParam, InvocationId, ParamType};
-use tilo_device_identity::login::{OPEN_TERMINAL, PROVIDER, RESOURCE, TERMINAL_RECORDS};
+use tilo_device_identity::login::{
+    OPEN_TERMINAL, PERSON_DEVICES, PROVIDER, RESOURCE, TERMINAL_RECORDS,
+};
+use tilo_workspace_service::workspaces::person_workspace::devices;
 use tilo_workspace_service::workspaces::{Workspaces, standing};
 
 use super::ticket::{failed_as, succeeded};
@@ -64,7 +72,8 @@ const WAIT_MS: u32 = 10_000;
 pub(crate) fn asks(request: &InvokeRequest) -> bool {
     request.target.provider == PROVIDER
         && request.target.address.resource == RESOURCE
-        && [TERMINAL_RECORDS, OPEN_TERMINAL].contains(&request.target.address.action.as_str())
+        && [TERMINAL_RECORDS, OPEN_TERMINAL, PERSON_DEVICES]
+            .contains(&request.target.address.action.as_str())
 }
 
 /// These actions, as the device's catalogue describes them.
@@ -110,6 +119,11 @@ pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
                 ),
             ],
         ),
+        descriptor(
+            PERSON_DEVICES,
+            "Read the person's devices whose images the shell runtime trusts.",
+            &[],
+        ),
     ]
 }
 
@@ -137,6 +151,9 @@ where
     let InvokeArgument::Json(args) = &request.argument else {
         return refused(invocation, "the shell runtime asks with its arguments");
     };
+    if request.target.address.action == PERSON_DEVICES {
+        return person_devices(asked.workspaces.copies().clone(), invocation);
+    }
     let Some(workspace) = args
         .get("workspace")
         .and_then(Value::as_str)
@@ -221,6 +238,32 @@ fn records(
             Ok(reply) => succeeded(invocation, json!({ "reply": reply, "person": person })),
             Err(reason) => failed_as(invocation, REFUSED, &reason),
         };
+        done.complete(Ok(InvocationState::new(invocation, update).receipt()));
+    });
+    answer
+}
+
+/// The person's devices as the record of their own workspace holds them ([`PERSON_DEVICES`]).
+fn person_devices(
+    copies: Workspaces,
+    invocation: InvocationId,
+) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+    let (done, answer) = tilo_actions::remote::pending();
+    tilo_rt::part().handle().spawn(async move {
+        let person = copies.device_person();
+        let record = devices::of(&copies, &person).await;
+        let certificates: Vec<_> = (record.listed(&person).into_iter())
+            .filter(|listed| listed.cert.is_root_signed_device())
+            .map(|listed| listed.cert)
+            .collect();
+        let update = succeeded(
+            invocation,
+            json!({
+                "person": hex::encode(person),
+                "certificates": certificates,
+                "revocations": record.revocations(&person),
+            }),
+        );
         done.complete(Ok(InvocationState::new(invocation, update).receipt()));
     });
     answer

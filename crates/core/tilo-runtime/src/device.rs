@@ -170,6 +170,8 @@ pub(crate) mod web_lane;
 /// How the person's workspaces stand, as the daemon publishes them to its person's shells.
 pub use shell::Standing;
 pub mod issuing;
+#[cfg(test)]
+mod shell_runtime_tests;
 pub mod shortcuts;
 pub(crate) mod signing;
 #[cfg(not(windows))]

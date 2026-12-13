@@ -9819,9 +9819,7 @@ impl RuntimeActionProvider {
         }
         if !self.is_own_client(caller) {
             return Some(Pending::ready(Err(ActionCallError::Refused {
-                reason: "only the person's own shell runtime on this computer asks for \
-                         Terminal's environments and shells"
-                    .into(),
+                reason: crate::i18n::t("shell-runtime-asks-refused"),
             })));
         }
         let Some(person) = self.admission_caller() else {
