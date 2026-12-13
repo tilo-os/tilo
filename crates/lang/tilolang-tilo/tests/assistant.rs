@@ -244,6 +244,27 @@ fn select(view: &mut ViewInstance, label: &str) {
 }
 
 #[test]
+fn an_agent_missing_from_membership_is_not_an_invitation_to_create_another() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    assert_shows(&mut open, "No open tasks");
+    // Agent membership comes from policy, independently of the roster reading.
+    let mut members = ada.host.runtime().member_policy();
+    members.retain(|member| member.who() != assistant());
+    ada.host.take_member_policy(members, None);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Assistant is unavailable");
+    assert!(
+        open.tree()
+            .of_kind("ui.EmptyState")
+            .iter()
+            .all(|node| !node.events.contains_key("act"))
+    );
+}
+
+#[test]
 fn assignments_are_independent_tasks_and_follow_changes_outside_assistant() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, true);

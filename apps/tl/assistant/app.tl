@@ -168,7 +168,17 @@ view window(a: Assistant) {
                         title: std.say("Assistant"),
                     ) {
                         content: {
-                            making(a)
+                            if let why = unreadable(workspace.members) {
+                                std.unreadable_row(
+                                    "The workspace's agents could not be read",
+                                    why,
+                                )
+                            } else {
+                                ui.EmptyState(
+                                    "{ag.name} is unavailable",
+                                    icon: .bot,
+                                )
+                            }
                         }
                     },
                     .some(who) => workspace_view(a, ag, who),
@@ -246,8 +256,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     ) {
         actions: {
             if place == "/chat" {
-                let held = conversation_with(invoker.principal(), who)
-                chat.model_switcher(if let d = held { d.messages } else { [] })
+                ui.Button("Open the model settings", icon: .settings, icon_only: true) {
+                    on press: open_model_settings(a)
+                }
             }
             ui.SearchButton()
         }
