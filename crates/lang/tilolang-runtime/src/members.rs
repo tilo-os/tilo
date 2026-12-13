@@ -135,12 +135,53 @@ impl Core {
         self.view_states.borrow_mut().set(members_key(), value);
     }
 
-    /// Whether `who` reads `at` by the read decision the host gave, as the one it acts for
-    /// ([`crate::Runtime::read_decision`]).
+    /// Whether the workspace's grants the host gave let `who` read `at`, as the one it acts for
+    /// (a Shortcut's run as its person). The one read decision: what an action may name, what a
+    /// view's and an action's collections list ([`Self::reading_for`]), and, with the records'
+    /// own readers, what `std.may_read` answers and the host reads and exports.
     pub(crate) fn reads_as(&self, who: &Actor, at: &ResourceRef) -> bool {
         let principal = self.principals.borrow().get(who).cloned();
+        let who = principal.as_ref().unwrap_or(who);
         let reads = self.members.borrow().reads.clone();
-        reads.is_none_or(|reads| reads(principal.as_ref().unwrap_or(who), at))
+        reads.is_none_or(|reads| reads(who, &self.typed(at)))
+    }
+
+    /// How many times the host gave the workspace's policy: a view draws again when it moves.
+    pub(crate) fn policy_generation(&self) -> u64 {
+        self.view_states.borrow().generation(&members_key())
+    }
+
+    /// Who the code running reads for, where the host gave a read decision: the person a view
+    /// shows to, or the one an action runs for, past the functions they call, and, while a
+    /// view's tree is drawn outside its code's frame, the person it shows to
+    /// ([`Self::draw_for`]). `None` for an app acting by itself, a visitor, an agent's program,
+    /// which reads through the host's invoker, and code nobody runs.
+    pub(crate) fn reading_for(&self) -> Option<Actor> {
+        self.members.borrow().reads.as_ref()?;
+        let frames = self.frames.borrow();
+        let who = match (frames.view(), frames.action()) {
+            (Some(view), _) => view.viewer.clone(),
+            (None, Some(run)) => run
+                .invocations
+                .last()
+                .map_or(&run.invoker, |inv| &inv.who)
+                .clone(),
+            (None, None) => self.drawing_for.borrow().clone()?,
+        };
+        (!matches!(who, Actor::App(_) | Actor::Visitor(_))).then_some(who)
+    }
+
+    /// Draw for `viewer` until the guard drops: what a view's tree reads outside its code's frame
+    /// is read as they read it ([`Self::reading_for`]).
+    pub(crate) fn draw_for(self: &Rc<Self>, viewer: &Actor) -> impl Drop + use<> {
+        struct Drawn(Rc<Core>, Option<Actor>);
+        impl Drop for Drawn {
+            fn drop(&mut self) {
+                *self.0.drawing_for.borrow_mut() = self.1.take();
+            }
+        }
+        let was = self.drawing_for.replace(Some(viewer.clone()));
+        Drawn(Rc::clone(self), was)
     }
 
     /// Read who is in the workspace from `root`, its members' resource, whose reading the host
@@ -337,14 +378,11 @@ impl Core {
     /// Whether `who` reads `target`: the answer `members(r)` gives for them, and none for an
     /// actor who is no member, an automation or an app among them (`std.may_read`).
     pub(crate) fn may_read(&self, who: &Actor, target: &ResourceRef) -> bool {
-        let target = &self.typed(target);
-        let list = self.read_members();
-        let reads = self.members.borrow().reads.clone();
-        let readers = self.readers_of(target);
-        list.iter().any(|member| {
-            who.member_id() == Some(&member.id)
-                && member_reads(reads.as_deref(), &readers, member, target)
-        })
+        let member = self
+            .read_members()
+            .iter()
+            .any(|member| who.member_id() == Some(&member.id));
+        member && self.reads_as(who, target) && self.readers_admit(who, target)
     }
 
     /// `target` with the type the store keeps it as, when the reference names none: the

@@ -341,9 +341,9 @@ impl Core {
             }
             // A write froze this listing before the read read its items: read the collection now.
             let listing = if self.frames.borrow().run().is_some_and(|run| run.journaled) {
-                self.journaled_listing(coll)?
+                self.as_read(coll, self.journaled_listing(coll)?)
             } else {
-                listing_of(&**self.store.borrow(), coll).map_err(|e| e.to_string())?
+                self.listing_as_read(coll).map_err(|e| e.to_string())?
             };
             let _ = pin.set(Rc::clone(&listing));
             return Ok(listing);
@@ -356,7 +356,7 @@ impl Core {
         {
             return Ok(Rc::clone(listing));
         }
-        let listing = listing_of(&**self.store.borrow(), coll).map_err(|e| e.to_string())?;
+        let listing = self.listing_as_read(coll).map_err(|e| e.to_string())?;
         // A view reads what the store has answered so far: a listing it has not answered yet is
         // waiting, never one that holds nothing. A view's first tree draws its waiting state for
         // it until the answer comes; a tree drawn after it keeps what it drew until then.
@@ -367,6 +367,27 @@ impl Core {
             vs.listings.push((Rc::clone(coll), Rc::clone(&listing)));
         }
         Ok(listing)
+    }
+
+    /// The store's listing of `coll`, as the one the code reads for reads it ([`Self::as_read`]).
+    pub(crate) fn listing_as_read(&self, coll: &CollRef) -> Result<Rc<Listing>, StoreError> {
+        let listing = listing_of(&**self.store.borrow(), coll)?;
+        Ok(self.as_read(coll, listing))
+    }
+
+    /// `listing` as the one the code reads for reads it ([`Self::reading_for`]): without the
+    /// items the workspace's read decision keeps from them, as if those were never there.
+    fn as_read(&self, coll: &CollRef, listing: Rc<Listing>) -> Rc<Listing> {
+        let Some(who) = self.reading_for() else {
+            return listing;
+        };
+        let kept: Vec<Rc<str>> = (listing.iter())
+            .filter(|id| self.reads_as(&who, &coll.target.item(id, coll.item.clone())))
+            .collect();
+        if kept.len() == listing.len() {
+            return listing;
+        }
+        Rc::new(Listing::from_items(kept))
     }
 
     /// The listing of `coll` in a run that journals its reads: the store's, with each read the
@@ -525,10 +546,31 @@ impl Core {
         let Some((_, item)) = self.registry.borrow().type_info(&coll.item) else {
             return Ok(Value::none());
         };
-        let resolved = field_reads(&written, &item);
+        let resolved = self.store_filter(&written, &item);
         Ok(resolved.map_or_else(Value::none, |pred| {
             Value::some(Value::Coll(Rc::new(coll.filtered(pred))))
         }))
+    }
+
+    /// [`field_reads`], where the store can answer `pred` as the code reads: not where it reads
+    /// a type that refers to its own records (a note's parent) for someone who may not read some
+    /// of them, as such a reference reads for them ([`Core::read_value`]); the caller's loop
+    /// answers then.
+    fn store_filter(
+        &self,
+        pred: &tilolang::pred::Pred<String>,
+        item: &crate::registry::TypeInfo,
+    ) -> Option<crate::store::Pred> {
+        let own = |field: &crate::registry::FieldInfo| {
+            let Some(crate::meta::Ty::Record(key)) = crate::host_res::inner_ty(&field.ty) else {
+                return false;
+            };
+            self.registry.borrow().type_for(key).as_ref() == Some(&item.id)
+        };
+        if self.reading_for().is_some() && item.fields.iter().any(own) {
+            return None;
+        }
+        field_reads(pred, item)
     }
 
     /// `coll_relatives(holder, field, parent, node, down)`: the items of the collection `field`
@@ -578,9 +620,14 @@ impl Core {
         };
         let author = Some(self.module_of_frame()?);
         let holder = holder.target;
+        let reader = self.reading_for();
         Ok(Value::some(Value::List(
             found
                 .into_iter()
+                .filter(|(id, ty)| {
+                    let at = holder.item(id, ty.clone());
+                    reader.as_ref().is_none_or(|who| self.reads_as(who, &at))
+                })
                 .map(|(id, ty)| {
                     Value::Ref(RefValue {
                         target: Rc::new(holder.item(&id, ty)),
@@ -677,9 +724,11 @@ impl Core {
         let Some((_, item)) = self.registry.borrow().type_info(&coll.item) else {
             return Ok(Value::none());
         };
-        Ok(field_reads(&bound, &item).map_or_else(Value::none, |pred| {
-            Value::some(Value::Coll(Rc::new(coll.filtered(pred))))
-        }))
+        Ok(self
+            .store_filter(&bound, &item)
+            .map_or_else(Value::none, |pred| {
+                Value::some(Value::Coll(Rc::new(coll.filtered(pred))))
+            }))
     }
 
     /// How long `coll` is: what its listing knows of its length without reading it. A filter

@@ -36,13 +36,25 @@ fn window(
 /// them: the rows of a bar's overflow, or the rows behind the title's "…", whichever the window
 /// keeps its resource's actions in. The rows of one run fold into one Export….
 fn window_export_formats(tree: &UiNode) -> Vec<String> {
-    fn walk(node: &UiNode, out: &mut Vec<String>) {
-        let a_row = matches!(node.kind.as_str(), "ui.Button" | "ui.MenuItem");
-        if a_row
+    window_export_rows(tree)
+        .into_iter()
+        .map(|(label, ..)| label)
+        .collect()
+}
+
+/// [`window_export_formats`], each with the key choosing it fires and the event that does.
+fn window_export_rows(tree: &UiNode) -> Vec<(String, String, String)> {
+    fn walk(node: &UiNode, out: &mut Vec<(String, String, String)>) {
+        let event = match node.kind.as_str() {
+            "ui.Button" => "press",
+            "ui.MenuItem" => "choose",
+            _ => "",
+        };
+        if !event.is_empty()
             && node.props.get("group") == Some(&Value::text("Export…"))
             && let Some(label) = node.props.get("label").and_then(Value::as_text)
         {
-            out.push(label.to_owned());
+            out.push((label.to_owned(), node.key.clone(), event.to_owned()));
         }
         for child in &node.children {
             walk(child, out);
@@ -185,5 +197,115 @@ fn a_notebooks_window_lists_the_formats_it_exports() {
         window_export_formats(&tree),
         ["Zip of Markdown files", "One Markdown document"],
         "the notebook's window lists the formats Notes publishes for it"
+    );
+}
+
+/// Whether a row of the notebook's window shows `item`, in whichever list of its page holds it.
+fn shows(instance: &Instance, item: &ResourceRef) -> bool {
+    fn any(node: &UiNode, item: &ResourceRef) -> bool {
+        presents(node, item) || node.children.iter().any(|child| any(child, item))
+    }
+    let view = instance.view(Level::Root).expect("the notebook's window");
+    let tree = view.borrow().tree().clone();
+    let lists: Vec<String> = ["ui.VirtualList", "ui.TreeView", "list"]
+        .iter()
+        .flat_map(|kind| tree.of_kind(kind).into_iter().map(|list| list.key.clone()))
+        .collect();
+    lists.iter().any(|list| {
+        let len = view.borrow().list_len(list).unwrap_or(0);
+        (0..len).any(|index| {
+            let row = view.borrow_mut().row(list, index).unwrap_or(None).cloned();
+            row.is_some_and(|row| any(&row, item))
+        })
+    })
+}
+
+/// A note Ada may not read is missing from her open notebook window and from what it exports,
+/// as if it were never written, from the moment the owner denies it to her. A note she reads
+/// under it stands where its nearest note she reads would hold it, here at the top of the tree:
+/// the tree and the export never name the note above it.
+#[test]
+fn a_note_its_person_may_not_read_is_missing_from_her_window_and_her_export() {
+    use tilo_action_policy::{
+        Answer, Grant, Grantee, MemberAccess, Role, TreePath, WorkspacePolicy,
+    };
+    use tilolang_tilo::meta::MetaExt as _;
+    static PACKAGES: &[(&str, &str)] = &[crate::fixtures::DISCUSSION, crate::fixtures::NOTES];
+    let (mut instance, mut far, device) = window(NOTES_APP, PACKAGES);
+    let host = instance.host().expect("the host");
+    let nb = Value::resource(&host.root_of(NOTES_APP).unwrap());
+    let write = |title: &str, body: &str, parent: Value| {
+        let args = vec![nb.clone(), Value::text(title), Value::text(body), parent];
+        target(&call(&instance, NOTES_APP, "ada", "new_note", args))
+    };
+    let _plans = write("Plans", "Lunch at one.", Value::none());
+    let secret = write("Secret", "The safe's code is 4711.", Value::none());
+    let under = write(
+        "Kid",
+        "Under the safe.",
+        Value::some(Value::resource(&secret)),
+    );
+    instance.update();
+    assert!(
+        shows(&instance, &secret),
+        "the window shows the note before the Deny"
+    );
+
+    host.add_workspace_member(&Actor::from(MemberId::person("ada")))
+        .expect("Ada is in the workspace");
+    let package = host.package(NOTES_APP).expect("the package");
+    let kind = package
+        .meta
+        .kind_of(&package.meta.type_named(&secret.ty).expect("Note").name);
+    let mut policy = WorkspacePolicy::new("workspace", "sol");
+    policy.members.insert("ada".to_owned(), Role::Editor.into());
+    let node = TreePath::workspace("workspace").app(NOTES_APP).kind(kind);
+    policy.grants.push(Grant::new(
+        "ada-denied",
+        Grantee::person("ada"),
+        node.resource(secret.id_string()),
+        tilo_action_types::KindSet::ALL,
+        Answer::Deny,
+        Grantee::person("sol"),
+    ));
+    instance.set_access(Rc::new(move || {
+        Some(MemberAccess::person(policy.clone(), "ada"))
+    }));
+    instance.update();
+    assert!(
+        !shows(&instance, &secret),
+        "her open window draws again without the note"
+    );
+    assert!(
+        shows(&instance, &under),
+        "the note she reads under it stays in her window"
+    );
+
+    let view = instance.view(Level::Root).expect("the notebook's window");
+    let (_, key, event) = window_export_rows(&view.borrow().tree().clone())
+        .into_iter()
+        .find(|(label, ..)| label == "One Markdown document")
+        .expect("the notebook's One Markdown document");
+    told(&mut far);
+    let press = ToApp::Fire {
+        level: Level::Root,
+        key,
+        event,
+        value: None,
+        gesture: None,
+    };
+    tell(&mut instance, &mut far, press);
+    let file = device
+        .saved
+        .borrow_mut()
+        .pop()
+        .expect("the notebook's document is saved");
+    assert!(
+        file.content.starts_with("# Plans\n\nLunch at one.")
+            && file.content.contains("\n# Kid\n\nUnder the safe.")
+            && !file.content.contains("Secret")
+            && !file.content.contains("4711"),
+        "her export holds what she reads, the note under the one she may not read at the top: {}",
+        file.content
     );
 }

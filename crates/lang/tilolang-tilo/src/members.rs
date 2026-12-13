@@ -159,19 +159,62 @@ pub(crate) fn kind_nodes(host: &Host) -> HashMap<String, (String, String)> {
 
 /// Who of the members reads a resource, as `access`'s policy answers for each: the node of
 /// the resource under its app and kind, read.
+///
+/// A resource no path of the policy names reads as every other such resource of its kind does:
+/// that is decided once for each reader and kind, and kept until the policy moves, which hands
+/// the runtime a new decision. Only the resources a path names are decided one by one, so a
+/// collection of ten thousand costs a lookup for each and a decision for each it names.
 #[must_use]
 pub fn reads_of(access: &MemberAccess, me: &PersonId, host: &Host) -> Rc<Reads> {
     let kinds = kind_nodes(host);
+    // An access that does not encode names, for all this decision knows, every resource.
+    let named = serde_json::to_value(access).ok().map(|held| {
+        let mut named = std::collections::HashSet::new();
+        named_in(&held, &mut named);
+        named
+    });
+    let by_kind = std::cell::RefCell::new(HashMap::<(String, Actor), bool>::new());
     let access = access.clone();
     let me = me.clone();
     Rc::new(move |who: &Actor, target: &ResourceRef| {
-        let workspace = TreePath::workspace(access.workspace());
-        let node = match kinds.get(&target.ty) {
-            Some((app, kind)) => workspace.app(app).kind(kind).resource(target.id_string()),
-            None => workspace,
+        let workspace = || TreePath::workspace(access.workspace());
+        let Some((app, kind)) = kinds.get(&target.ty) else {
+            return reads_node(&access, &me, who, &workspace());
         };
-        reads_node(&access, &me, who, &node)
+        let id = target.id_string();
+        let decide = || {
+            reads_node(
+                &access,
+                &me,
+                who,
+                &workspace().app(app).kind(kind).resource(id.as_str()),
+            )
+        };
+        let item = target.item.as_ref();
+        if (named.as_ref()).is_none_or(|named| {
+            named.contains(&id) || item.is_some_and(|item| named.contains(item))
+        }) {
+            return decide();
+        }
+        let mut by_kind = by_kind.borrow_mut();
+        *(by_kind.entry((target.ty.clone(), who.clone()))).or_insert_with(decide)
     })
+}
+
+/// Add to `named` the resources and items the paths `held` holds name one by one, wherever.
+fn named_in(held: &serde_json::Value, named: &mut std::collections::HashSet<String>) {
+    use tilo_action_policy::Level;
+    match held {
+        serde_json::Value::String(text) => named.extend(
+            (text.parse::<TreePath>().iter())
+                .flat_map(|path| path.segments().iter())
+                .filter(|segment| matches!(segment.level(), Some(Level::Resource | Level::Item)))
+                .filter_map(|segment| segment.id().map(str::to_owned)),
+        ),
+        serde_json::Value::Array(held) => held.iter().for_each(|held| named_in(held, named)),
+        serde_json::Value::Object(held) => held.values().for_each(|held| named_in(held, named)),
+        _ => {}
+    }
 }
 
 /// The store's reader decision for the workspace this host serves: who of the members a reader

@@ -165,7 +165,7 @@ fn map_set_entry(key: &str, element: &str) -> String {
     format!("{key}{MAP_SET_SEPARATOR}{element}")
 }
 
-fn inner_ty(ty: &Ty) -> Option<&Ty> {
+pub(crate) fn inner_ty(ty: &Ty) -> Option<&Ty> {
     match ty {
         Ty::Collection(t) | Ty::Set(t) | Ty::Map(t) | Ty::List(t) | Ty::Option(t) => Some(t),
         _ => None,
@@ -393,7 +393,19 @@ impl Core {
             },
             Err(e) => return Err(e.to_string()),
         };
-        self.field_value(target, field, fv, author)
+        let value = self.field_value(target, field, fv, author)?;
+        // A record of the same type it names (a note's parent) that the one the code reads for
+        // may not read is not named: the nearest one above it they may read stands in for it,
+        // or none, as if it were never there.
+        if let Value::Opt(Some(held)) = &value
+            && let Value::Ref(above) = &**held
+            && above.target.ty == target.ty
+            && let Some(who) = self.reading_for()
+            && !self.reads_as(&who, &above.target)
+        {
+            return self.read_value(&above.target, field, author);
+        }
+        Ok(value)
     }
 
     /// The record `r` names as it stood at the version `version` names, as JSON: each field by

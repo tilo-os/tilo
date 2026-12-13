@@ -413,6 +413,8 @@ pub struct Core {
     /// `describe`), while they run: a host that holds no records; `None` where the runtime
     /// answers what it holds itself.
     pub reader: RefCell<Option<Box<crate::program::ReadThrough>>>,
+    /// The person the view being drawn shows to, while its tree is built outside its code's frame.
+    pub drawing_for: RefCell<Option<crate::ids::Actor>>,
     /// Whether the invocation being made is a `try`'s, whose failure the program handles.
     pub trying: std::cell::Cell<bool>,
     /// Whether one write the code asked for is being made ([`Core::journaled_write`]): the reads
@@ -709,6 +711,7 @@ impl Core {
             published: RefCell::new(crate::published::Published::default()),
             unavailable: RefCell::new(crate::unavailable::Unavailable::default()),
             reader: RefCell::new(None),
+            drawing_for: RefCell::new(None),
             trying: std::cell::Cell::new(false),
             writing: std::cell::Cell::new(false),
             journaled_listings: RefCell::new(Vec::new()),

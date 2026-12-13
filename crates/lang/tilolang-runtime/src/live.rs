@@ -604,7 +604,7 @@ impl CollChecks {
             .iter()
             .position(|(held, _)| seen.is_of(held))
             .unwrap_or_else(|| {
-                let listing = crate::colls::listing_of(&**core.store.borrow(), &seen.coll);
+                let listing = core.listing_as_read(&seen.coll);
                 self.listings.push((Rc::clone(&seen.coll), listing.ok()));
                 self.listings.len().saturating_sub(1)
             });
@@ -674,6 +674,8 @@ pub(crate) struct Live {
     found_paths: RefCell<HashMap<String, Vec<usize>>>,
     /// The view-state clock last checked.
     state_clock: u64,
+    /// The members' policy last drawn by ([`Core::policy_generation`]).
+    policy: u64,
     /// Steps heard for the rows of loops, applied at the next poll.
     pending: Vec<Pending>,
     /// The items the person looking changed in this window since the last poll: the rows of a
@@ -743,6 +745,7 @@ impl Live {
             list_paths: RefCell::default(),
             found_paths: RefCell::default(),
             state_clock: core.view_states.borrow().clock(),
+            policy: core.policy_generation(),
             pending: Vec::new(),
             mine_items: std::collections::BTreeSet::new(),
             lists: HashMap::new(),
@@ -1132,6 +1135,12 @@ impl Live {
         let hit: Vec<BoundId> = left.into_iter().map(|(id, _)| id).collect();
         self.settle_kept(&settling);
         self.dirty.extend(hit);
+        // Who reads what moved: every boundary draws again, as its person reads now.
+        let policy = core.policy_generation();
+        if std::mem::replace(&mut self.policy, policy) != policy {
+            let all = self.bounds.iter().enumerate().filter(|(_, b)| b.is_some());
+            self.dirty.extend(all.map(|(id, _)| id));
+        }
     }
 
     /// Layout gave the boundary `key` (empty or the root's key for the view's root) the space
@@ -1323,6 +1332,7 @@ impl Live {
         // render's own patience for what it reads, then draws what the device did not answer
         // while the rest of the screen stands (see [`crate::store::drawing_view`]).
         let _drawn = crate::store::drawing_view();
+        let _for = core.draw_for(&self.viewer);
         let (target, args, depth, key, old_children, row, space) = {
             let b = self
                 .bound(id)
@@ -1721,6 +1731,7 @@ impl Live {
     pub fn poll(&mut self, core: &Rc<Core>) -> Result<Vec<Patch>, RuntimeError> {
         // What this pass reads for the collections and rows it re-runs is a render's read too.
         let _drawn = crate::store::drawing_view();
+        let _for = core.draw_for(&self.viewer);
         let mut patches = Vec::new();
         self.follow_collections(core, &mut patches)?;
         // The rows about to be rendered again read what links to them once for their page, not
@@ -2181,7 +2192,7 @@ impl Live {
         if self.lists.contains_key(&rows.parent) {
             return self.virtual_fits(core, rows);
         }
-        let Ok(listing) = crate::colls::listing_of(&**core.store.borrow(), &rows.coll) else {
+        let Ok(listing) = core.listing_as_read(&rows.coll) else {
             return false;
         };
         self.node_path_in(holder, &rows.parent)
@@ -2299,6 +2310,7 @@ impl Live {
         list: &str,
         index: usize,
     ) -> Result<Option<String>, RuntimeError> {
+        let _for = core.draw_for(&self.viewer);
         if self.lists.contains_key(list) {
             return self.show_virtual(core, list, index);
         }

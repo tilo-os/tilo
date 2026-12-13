@@ -72,13 +72,24 @@ fn open_menu(
     item: &ResourceRef,
     label: &str,
 ) -> (Level, Vec<String>, String) {
+    find_menu(instance, far, item, label)
+        .unwrap_or_else(|| panic!("no menu of {} offers {label}", item.id_string()))
+}
+
+/// [`open_menu`], `None` where the window shows no menu of `item` that offers `label`.
+fn find_menu(
+    instance: &mut Instance,
+    far: &mut End,
+    item: &ResourceRef,
+    label: &str,
+) -> Option<(Level, Vec<String>, String)> {
     for level in [Level::Detail, Level::Root] {
         let Some(view) = instance.view(level) else {
             continue;
         };
         let tree = view.borrow().tree().clone();
         if let Some((labels, key)) = menu_on(&tree, item, label) {
-            return (level, labels, key);
+            return Some((level, labels, key));
         }
         let lists: Vec<String> = ["ui.VirtualList", "ui.TreeView", "list"]
             .iter()
@@ -105,12 +116,12 @@ fn open_menu(
                 );
                 let built = view.borrow_mut().row(&list, index).unwrap().cloned();
                 if let Some((labels, key)) = built.and_then(|row| menu_on(&row, item, label)) {
-                    return (level, labels, key);
+                    return Some((level, labels, key));
                 }
             }
         }
     }
-    panic!("no menu of {} offers {label}", item.id_string());
+    None
 }
 
 /// Choose Export… on the menu of `item`, and read back the one file it saved and the menu's
@@ -408,10 +419,9 @@ fn an_apps_export_format_saves_nothing_its_person_may_not_read() {
 
     deny_ada_at(&instance, Some(node_of(&design)));
     instance.update();
-    let (saved, _) = choose_format(&mut instance, &mut far, &device, &design, "Markdown");
     assert!(
-        saved.is_empty(),
-        "the denied channel saves nothing: {saved:?}"
+        find_menu(&mut instance, &mut far, &design, "Export…").is_none(),
+        "her window offers no menu of the channel denied to her, as of one not there"
     );
     for acting in &callers {
         assert_answered_as_missing(&host, acting, &address);
