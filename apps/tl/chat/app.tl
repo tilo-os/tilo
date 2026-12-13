@@ -2896,12 +2896,16 @@ view channel(c: TextChannel) {
             }
         }
         inspector: {
-            channel_drawer(c, drawer, active_thread, thread_replying)
+            if drawer == "members" {
+                channel_members(c)
+            } else {
+                channel_drawer(c, drawer, active_thread, thread_replying)
+            }
         }
     }
 }
 
-/// The trailing drawer for a text channel: threaded replies, pinned messages, or member presence.
+/// Threaded replies and pinned messages in the channel drawer. Members use the channel’s shared list.
 template view channel_drawer(
     c: TextChannel,
     drawer: State<Text>,
@@ -2973,31 +2977,6 @@ template view channel_drawer(
                                     ui.Link(f.blob, label: f.name)
                                 }
                                 said(m)
-                            }
-                        }
-                    }
-                }
-            } else if drawer == "members" {
-                let readers = members(c)
-                ui.Section("Members ({readers.len()})") {
-                    for p in readers {
-                        row(gap: .related, align: .center) {
-                            avatar(p)
-                            stack(fill: 1.0, gap: .none) {
-                                text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
-                                if p.kind() == .agent {
-                                    text("Agent", role: .caption, secondary: true)
-                                }
-                            }
-                            if p != invoker {
-                                ui.Button(
-                                    "Message",
-                                    icon: .message_square,
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    on press: message_person(all, p)
-                                }
                             }
                         }
                     }
@@ -3079,10 +3058,11 @@ view pins(c: TextChannel) {
 /// admitted by its grants on granting and revoking: the same change whatever app makes it, and
 /// every device decides who reads the channel by it.
 view channel_members(c: TextChannel) {
+    let all = root Conversations
     let readers = members(c)
     let others = workspace.members.people.filter(p -> not readers.contains(p))
-    std.page(c) {
-        content: {
+    ui.Scroll(fill_height: true) {
+        stack(padding: .group, gap: .related) {
             ui.Section("Members") {
                 for p in readers {
                     row(gap: .related, align: .center) {
@@ -3091,6 +3071,16 @@ view channel_members(c: TextChannel) {
                             text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
                             if p.kind() == .agent {
                                 text("Agent", role: .caption, secondary: true)
+                            }
+                        }
+                        if p != invoker {
+                            ui.Button(
+                                "Message",
+                                icon: .message_square,
+                                icon_only: true,
+                                role: .plain,
+                            ) {
+                                on press: message_person(all, p)
                             }
                         }
                         if moderates(invoker) and p != invoker and p.kind() == .person {

@@ -251,7 +251,15 @@ fn a_thread_chip_shows_the_last_reply_and_an_archived_thread_reopens_on_a_reply(
 #[test]
 fn a_channel_transcript_follows_its_end_and_offers_the_way_back_to_the_latest() {
     let (ada, _, _, _, design) = workspace();
-    let channel = open(&ada, &target(&design));
+    let mut channel = open(&ada, &target(&design));
+    assert!(channel.tree().first_of_kind("ui.EmptyState").is_some());
+    call(
+        &ada,
+        "send",
+        vec![design, Value::Rich(RichValue::from_text("First message"))],
+    );
+    ada.commit();
+    channel.poll_patches().unwrap();
     let list = channel
         .tree()
         .first_of_kind("ui.VirtualList")

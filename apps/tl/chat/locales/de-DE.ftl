@@ -320,13 +320,11 @@ d-ymtess4x = Kanal
     .w-start-a-thread-from-any-message = Starte einen Thread aus einer Nachricht, um Nebendiskussionen übersichtlich zu halten.
     .w-nothing-pinned-yet = Noch nichts angeheftet
     .w-pin-a-message-from-its-menu = Hefte eine Nachricht über ihr Menü an, um sie für alle hier festzuhalten.
-    .w-members-2 = Mitglieder ({ $len })
-    .w-agent = Agent
-    .w-message-2 = Nachricht schreiben
 
 d-27cntb22 = Mitglieder des Kanals
     .w-members = Mitglieder
     .w-agent = Agent
+    .w-message = Nachricht
     .w-remove = Entfernen
     .w-not-in-the-channel = Nicht im Kanal
     .w-add = Hinzufügen
