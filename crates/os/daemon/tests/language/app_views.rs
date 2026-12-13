@@ -156,7 +156,7 @@ fn a_view_of_chat_names_the_person_at_it_as_the_workspace_does() {
             let (_, _css, body) = window.open(None)?;
             // The person starts a channel, as Chat's own button does: the sidebar holding their
             // `/me` row stands beside the conversation.
-            let new_channel = host::button_labelled(&body, "New channel")
+            let new_channel = host::button_labelled(&body, "New text channel")
                 .unwrap_or_else(|| panic!("the chat offers a new channel: {body}"));
             window.act(&WindowAsk::Act {
                 id: new_channel,
