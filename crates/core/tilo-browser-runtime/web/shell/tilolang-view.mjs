@@ -2611,7 +2611,14 @@ export async function collectWorkspaceRecords({
       await Promise.all([...docKeys].map(async targetRec => {
         try {
           const reading = await client.read(id, targetRec, {answer: 'document', throwOnError: true});
-          if (!reading || !Array.isArray(reading.records)) return;
+          if (!Array.isArray(reading?.records)) {
+            if (targetRec) {
+              transientFailedKeys.add(targetRec);
+            } else {
+              wildcardTransientFailure = true;
+            }
+            return;
+          }
           authoritative = true;
           for (const rec of reading.records) {
             if (typeof rec?.document === 'string' && rec.document.length > 0) {

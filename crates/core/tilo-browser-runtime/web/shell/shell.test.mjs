@@ -750,6 +750,7 @@ test('collectWorkspaceRecords forgets revoked docs including the last readable d
   ];
   let failTransient = false;
   let timeoutDocKey = '';
+  let nullDocKey = '';
   const client = {
     async read(app, record, opts) {
       if (failTransient) throw new Error('network timeout');
@@ -759,6 +760,9 @@ test('collectWorkspaceRecords forgets revoked docs including the last readable d
       if (app === 'so.tilo.notes' && opts?.answer === 'document') {
         if (timeoutDocKey && record === timeoutDocKey) {
           throw new Error('document read timed out');
+        }
+        if (nullDocKey && record === nullDocKey) {
+          return null;
         }
         const hit = storeEntries.find(e => e.record === record);
         return {records: hit ? [{record: hit.record, document: hit.document}] : []};
@@ -819,6 +823,19 @@ test('collectWorkspaceRecords forgets revoked docs including the last readable d
   retryAfterFailedApply.commit();
   assert.deepEqual([...hydratedDocKeys.get('so.tilo.notes')], ['reader-a/tl.so.tilo.notes.Note/n-2~0']);
   timeoutDocKey = '';
+
+  // 3b. A null/non-array reading for a still-listed doc preserves it rather than forgetting it.
+  nullDocKey = 'reader-a/tl.so.tilo.notes.Note/n-2~0';
+  const nullRead = await collectWorkspaceRecords({
+    resolvedAppId: 'so.tilo.notes',
+    watchedApps,
+    client,
+    hydratedDocKeys,
+  });
+  assert.deepEqual(nullRead.forget, []);
+  nullRead.commit();
+  assert.deepEqual([...hydratedDocKeys.get('so.tilo.notes')], ['reader-a/tl.so.tilo.notes.Note/n-2~0']);
+  nullDocKey = '';
 
   // 4. Authoritative refresh revokes the last readable doc (empty listing) -> forgets n-2.
   storeEntries = [];
