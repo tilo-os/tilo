@@ -44,6 +44,32 @@ fn posted(actor: Acting) -> DocumentEvent {
     }
 }
 
+#[test]
+fn private_context_requires_the_person_and_the_exact_agent() {
+    use tilo_member_types::{Actor, MemberId};
+
+    let person = hex::encode([7; 32]);
+    let owner = MemberId::person(person.clone());
+    let agent = MemberId::agent("scout", person.clone());
+    let sibling = MemberId::agent("helper", person.clone());
+    let private = |people| {
+        let mut event = posted(Acting::person(person.clone()));
+        event.after = Some(json!({"$in": {"people": people}}));
+        super::alone_with(&event, &agent, &person)
+    };
+    let stored = |id: &MemberId| serde_json::to_string(&Actor::Member(id.clone())).unwrap();
+
+    assert!(private(json!([stored(&agent), stored(&owner)])));
+    assert!(private(json!([owner, agent])));
+    assert!(private(json!([{"member": owner}, {"member": agent}])));
+    assert!(!private(json!([owner, sibling])));
+    assert!(!private(json!([agent, sibling])));
+    assert!(!private(json!([owner, agent, sibling])));
+    assert!(!private(json!([agent])));
+    assert!(!private(json!([agent, agent])));
+    assert!(!private(json!([stored(&agent), "invalid"])));
+}
+
 /// The person's own words reach a turn of theirs that is going; a reminder, an event or software
 /// acting for them asks a turn of its own, which waits for the one going.
 #[test]

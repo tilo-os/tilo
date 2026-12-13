@@ -41,7 +41,7 @@ use tilo_automation::dispatch::DocumentEvent;
 
 use tilo_workspace_service::agent_shortcuts::{
     AGENT_KIND, ANSWER, CAUSE, CHAT, DISCUSSION, MAIL, MODERATION, PROVIDER, TASKS, agent_of,
-    agent_resource, answer_address, names,
+    agent_resource, answer_address,
 };
 use tilo_workspace_service::service::ServiceSlot;
 use tilo_workspace_service::work::Where;
@@ -191,15 +191,42 @@ pub fn alone_with(
     else {
         return false;
     };
-    let (agent, person) = (
-        names(agent),
-        names(&tilo_member_types::MemberId::person(person)),
-    );
-    !people.is_empty()
-        && people.iter().all(|one| {
-            let one = one.to_string();
-            one.contains(&agent) || one.contains(&person)
-        })
+    let [first, second] = people.as_slice() else {
+        return false;
+    };
+    let Some(person) = tilo_member_types::MemberId::parsed_person(person) else {
+        return false;
+    };
+    let (Some(first), Some(second)) = (participant(first), participant(second)) else {
+        return false;
+    };
+    (first == person && &second == agent) || (second == person && &first == agent)
+}
+
+/// Chat stores set entries as JSON text. A materialized event can also carry the
+/// actor or member directly. An agent's delegating person is not a participant.
+fn participant(value: &Value) -> Option<tilo_member_types::MemberId> {
+    use serde::Deserialize;
+    use tilo_member_types::{Actor, MemberId};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Participant {
+        Actor(Actor),
+        Member(MemberId),
+    }
+
+    let parsed = match value {
+        Value::String(text) => serde_json::from_str::<Participant>(text),
+        _ => Participant::deserialize(value),
+    };
+    match tilo_failure::ignored!(
+        "an unreadable participant rules out private context",
+        parsed.ok()
+    )? {
+        Participant::Actor(Actor::Member(member)) | Participant::Member(member) => Some(member),
+        Participant::Actor(_) => None,
+    }
 }
 
 /// What the change says, as the turn is told it: the text of the item it made, and the files
