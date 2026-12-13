@@ -424,9 +424,41 @@ impl WebUiPage {
         if !foreign.is_empty() {
             return foreign;
         }
+        let host = self.protocol.instance.host();
+        let detail_target = self
+            .window
+            .target_for(Level::Detail)
+            .map(|r| r.id.as_str())
+            .filter(|id| !id.is_empty());
         local
             .into_iter()
             .map(|pressed| {
+                let published = host.as_ref().and_then(|host| {
+                    host.published_action(&pressed.address.resource, &pressed.address.action)
+                });
+                let opens = published
+                    .as_ref()
+                    .is_some_and(tilolang_tilo::surface::is_primary);
+                let action_app = pressed
+                    .address
+                    .resource
+                    .strip_prefix("tl:")
+                    .and_then(|rest| rest.split_once(':').map(|(app, _)| app))
+                    .unwrap_or(self.protocol.instance.app());
+                let resource_params: Vec<String> = published
+                    .as_ref()
+                    .map(|action| {
+                        action
+                            .params
+                            .iter()
+                            .filter(|param| {
+                                tilolang_runtime::meta::parse_ty(param.ty.trim(), action_app)
+                                    .is_ok_and(|ty| is_resource_ref_ty(&ty))
+                            })
+                            .map(|param| param.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let raw = serde_json::to_value(&pressed.argument).unwrap_or(Json::Null);
                 let argument = match raw {
                     Json::Object(mut map) if map.len() == 1 && map.contains_key("Json") => {
@@ -435,12 +467,18 @@ impl WebUiPage {
                     Json::String(s) if s == "None" => Json::Null,
                     other => other,
                 };
-                serde_json::json!({
+                let mut entry = serde_json::json!({
                     "invocation": pressed.invocation.0.to_string(),
                     "resource": pressed.address.resource,
                     "action": pressed.address.action,
                     "argument": argument,
-                })
+                    "opens": opens,
+                    "resource_params": resource_params,
+                });
+                if opens && let Some(provisional) = detail_target {
+                    entry["provisional"] = Json::String(provisional.to_owned());
+                }
+                entry
             })
             .collect()
     }
@@ -503,6 +541,22 @@ impl WebUiPage {
                             ty: String::new(),
                         },
                     });
+                }
+            }
+            "show_made" => {
+                let opens = cmd.get("opens").and_then(Json::as_bool).unwrap_or(false);
+                if let Some(resources) = cmd.get("resources").and_then(Json::as_array) {
+                    self.protocol.instance.answers_press(0);
+                    for anchor in resources.iter().filter_map(Json::as_str) {
+                        if anchor.is_empty() {
+                            continue;
+                        }
+                        if opens {
+                            self.protocol.instance.opens_what_it_made(anchor.to_owned());
+                        } else {
+                            self.protocol.instance.shows_what_it_made(anchor.to_owned());
+                        }
+                    }
                 }
             }
             "fire" => {
@@ -676,6 +730,20 @@ impl WebUiPage {
 
     pub fn set_catalogue_actions(&mut self, _offered: Vec<(String, String)>) -> String {
         self.render()
+    }
+}
+
+/// Whether a declared parameter type takes a workspace resource reference (or a container/union
+/// of resource references), matching [`tilolang_tilo::surface::published_param`].
+fn is_resource_ref_ty(ty: &tilolang::types::Ty) -> bool {
+    use tilolang::types::Ty;
+    match ty {
+        Ty::Record(key) => !(key.app == tilolang::host::HOST_APP && key.name == "Job"),
+        Ty::Union(_) => true,
+        Ty::Option(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Collection(inner) => {
+            is_resource_ref_ty(inner)
+        }
+        _ => false,
     }
 }
 
@@ -963,6 +1031,215 @@ view window(n: Notebook) {
         assert!(
             !body.contains("root-nb000001/n-1") && !body.contains("root-nb000001/n-2"),
             "last revoked doc forgotten: {body}"
+        );
+        assert!(crate::web_close_app(handle));
+    }
+
+    #[test]
+    fn show_made_opens_returned_channel_and_routes_immediate_first_send() {
+        use tilo_ui_base::automerge;
+        use tilo_ui_base::automerge::transaction::Transactable as _;
+
+        let mut files = BTreeMap::new();
+        files.insert(
+            "apps/tl/mini_chat/app.ids".to_owned(),
+            concat!(
+                "app = mch00001\n",
+                "Conversations = conv0001\n",
+                "TextChannel = chan0001\n",
+                "TextChannel.name = fname001\n",
+                "Message = msg00001\n",
+                "Message.body = fbody001\n",
+                "sidebar = vside001\n",
+                "channel = vchan001\n",
+            )
+            .to_owned(),
+        );
+        files.insert(
+            "apps/tl/mini_chat/app.tl".to_owned(),
+            r#"
+app so.tilo.mini_chat "MiniChat"
+type Message { body: Text = "" }
+type TextChannel {
+    name: Text = ""
+    messages: Collection<Message>
+}
+type Conversations {
+    channels: Collection<TextChannel>
+}
+root conversations: Conversations
+default view sidebar for Conversations
+default view channel for TextChannel
+
+primary action new_channel(all: Conversations, name: Text = "general") -> TextChannel {
+    all.channels.insert(TextChannel(name: name))
+}
+
+action send(to: TextChannel, body: Text) -> Message {
+    to.messages.insert(Message(body: body))
+}
+
+view sidebar(all: Conversations) {
+    stack {
+        ui.Button("New text channel") {
+            on press: new_channel(all, name: "design")
+        } as new_ch_btn
+        for c in all.channels {
+            ui.ListRow(c.name, item: c)
+        }
+    }
+}
+
+view channel(c: TextChannel) {
+    state typed: Text = ""
+    stack {
+        ui.Text("Channel: {c.name}")
+        ui.TextInput(bind: typed, placeholder: "Message") as composer
+        ui.Button("Send") {
+            on press: send(c, typed)
+        } as send_btn
+    }
+}
+"#
+            .to_owned(),
+        );
+        let files_json = serde_json::to_string(&files).unwrap();
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files_json,
+            "apps/tl/mini_chat",
+            r#"{"viewerId":"ada","viewerName":"Ada"}"#,
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "open failed: {opened}");
+        let handle = opened["handle"].as_u64().unwrap() as u32;
+        let initial_body = opened["body"].as_str().unwrap_or("");
+        let extract_key = |html: &str, needle: &str| -> String {
+            let marker = "data-k=\"";
+            let pos = html
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing `{needle}` in: {html}"));
+            let before = &html[..pos];
+            let k_start = before
+                .rfind(marker)
+                .unwrap_or_else(|| panic!("missing data-k before `{needle}` in: {html}"))
+                + marker.len();
+            let rest = &before[k_start..];
+            let k_end = rest.find('"').expect("closing quote for data-k");
+            rest[..k_end].to_owned()
+        };
+
+        // 1. Click "New text channel": emits `new-channel` with `opens: true`.
+        let new_ch_key = extract_key(initial_body, ">New text channel</span>");
+        let created: Json = serde_json::from_str(&crate::web_act(
+            handle,
+            &serde_json::json!({"kind": "fire", "key": new_ch_key, "ev": "press"}).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(created["ok"], true, "{created}");
+        let pressed = created["pressed"].as_array().expect("pressed array");
+        assert_eq!(pressed.len(), 1, "expected new_channel press: {pressed:?}");
+        assert_eq!(pressed[0]["action"], "new_channel");
+        assert_eq!(pressed[0]["opens"], true);
+        assert!(
+            pressed[0]["provisional"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "provisional detail id emitted: {pressed:?}"
+        );
+
+        // 2. Hydrate the daemon's CRDT document containing the real channel ID `ch-daemon9`
+        //    (different from the local optimistic ID created in step 1).
+        let mut doc = automerge::Automerge::new();
+        doc.transact::<_, _, automerge::AutomergeError>(|tx| {
+            tx.put(automerge::ROOT, "w", "*")?;
+            let rec = tx.put_object(
+                automerge::ROOT,
+                "r:root-conv0001/ch-daemon9",
+                automerge::ObjType::Map,
+            )?;
+            tx.put(&rec, "k", "tl.so.tilo.mini_chat.TextChannel")?;
+            tx.put(&rec, "p", "root-conv0001")?;
+            let fields = tx.put_object(&rec, "f", automerge::ObjType::Map)?;
+            let name = tx.put_object(&fields, "fname001", automerge::ObjType::Text)?;
+            tx.splice_text(&name, 0, 0, "design")?;
+            Ok(())
+        })
+        .unwrap();
+        let hex: String = doc.save().iter().map(|b| format!("{b:02x}")).collect();
+        let hydrated: Json = serde_json::from_str(&crate::web_hydrate(
+            handle,
+            &serde_json::json!({
+                "documents": [["all/tl.so.tilo.mini_chat.TextChannel/ch-daemon9~0", hex]],
+                "forget": []
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(hydrated["ok"], true, "{hydrated}");
+
+        // 3. Apply `show_made` with the daemon-returned channel address (no manual reselection).
+        let shown: Json = serde_json::from_str(&crate::web_act(
+            handle,
+            &serde_json::json!({
+                "kind": "show_made",
+                "resources": ["tl:so.tilo.mini_chat:root-conv0001/ch-daemon9"],
+                "opens": true
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(shown["ok"], true, "{shown}");
+        let detail_body = shown["body"].as_str().unwrap_or("");
+        assert!(
+            detail_body.contains("Channel:") && !detail_body.contains("w-notice"),
+            "detail view opened daemon channel without error: {detail_body}"
+        );
+        assert!(
+            detail_body.contains("data-record=\"root-conv0001/ch-daemon9\""),
+            "composer scoped to daemon channel ID: {detail_body}"
+        );
+
+        // 4. Immediately type and press Send without reselecting or reloading.
+        let input_pos = detail_body.find("<input").expect("composer input rendered");
+        let after_input = &detail_body[input_pos..];
+        let k_start = after_input.find("data-k=\"").expect("composer data-k") + "data-k=\"".len();
+        let k_end = after_input[k_start..].find('"').unwrap();
+        let composer_key = after_input[k_start..k_start + k_end].to_owned();
+        let send_key = extract_key(detail_body, ">Send</span>");
+
+        let edited: Json = serde_json::from_str(&crate::web_act(
+            handle,
+            &serde_json::json!({
+                "kind": "edit",
+                "key": composer_key,
+                "text": "Hello daemon channel"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(edited["ok"], true, "{edited}");
+
+        let sent: Json = serde_json::from_str(&crate::web_act(
+            handle,
+            &serde_json::json!({"kind": "fire", "key": send_key, "ev": "press"}).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(sent["ok"], true, "{sent}");
+        let sent_pressed = sent["pressed"].as_array().expect("send pressed array");
+        assert_eq!(
+            sent_pressed.len(),
+            1,
+            "expected send press: {sent_pressed:?}"
+        );
+        assert_eq!(sent_pressed[0]["action"], "send");
+        assert_eq!(sent_pressed[0]["opens"], false);
+        assert_eq!(
+            sent_pressed[0]["resource_params"],
+            serde_json::json!(["to"])
+        );
+        assert_eq!(
+            sent_pressed[0]["resource"], "tl:so.tilo.mini_chat:root-conv0001/ch-daemon9",
+            "first send must target the daemon-returned channel ID: {sent_pressed:?}"
         );
         assert!(crate::web_close_app(handle));
     }

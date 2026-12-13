@@ -286,6 +286,89 @@ function unwrapActionOutput(out) {
   return out.output ?? out.value ?? out.result ?? out;
 }
 
+function normalizeProvisionalKey(id) {
+  const s = String(id ?? '').trim();
+  if (!s) return '';
+  const m = s.match(/^tl:[^:]+:(.+)$/);
+  return m ? m[1] : s;
+}
+
+function toPublishedResourceAddress(appId, id) {
+  const s = String(id ?? '').trim();
+  if (!s) return '';
+  if (/^tl:[^:]+:.+$/.test(s)) return s;
+  const app = String(appId ?? '').trim();
+  return app ? `tl:${app}:${s}` : '';
+}
+
+function remapResourceRef(val, provisionalMap) {
+  if (typeof val === 'string') {
+    // Only remap exact app-qualified `tl:<app>:<id>` resource references; never
+    // rewrite bare strings or references belonging to other apps.
+    return provisionalMap.has(val) ? provisionalMap.get(val) : val;
+  }
+  if (Array.isArray(val)) {
+    let changed = false;
+    const next = val.map(item => {
+      const mapped = remapResourceRef(item, provisionalMap);
+      if (mapped !== item) changed = true;
+      return mapped;
+    });
+    return changed ? next : val;
+  }
+  return val;
+}
+
+function remapProvisionalArgs(arg, resourceParams, provisionalMap) {
+  if (
+    !provisionalMap
+    || provisionalMap.size === 0
+    || !arg
+    || typeof arg !== 'object'
+    || Array.isArray(arg)
+    || !Array.isArray(resourceParams)
+    || resourceParams.length === 0
+  ) {
+    return arg;
+  }
+  let changed = false;
+  const next = {...arg};
+  for (const name of resourceParams) {
+    if (!Object.prototype.hasOwnProperty.call(arg, name)) continue;
+    const mapped = remapResourceRef(arg[name], provisionalMap);
+    if (mapped !== arg[name]) {
+      next[name] = mapped;
+      changed = true;
+    }
+  }
+  return changed ? next : arg;
+}
+
+function resourceRefMatchesFailed(val, failedProvisionals) {
+  if (typeof val === 'string') return failedProvisionals.has(val);
+  if (Array.isArray(val)) return val.some(item => resourceRefMatchesFailed(item, failedProvisionals));
+  return false;
+}
+
+function referencesFailedProvisionalArgs(arg, resourceParams, failedProvisionals) {
+  if (
+    !failedProvisionals
+    || failedProvisionals.size === 0
+    || !arg
+    || typeof arg !== 'object'
+    || Array.isArray(arg)
+    || !Array.isArray(resourceParams)
+    || resourceParams.length === 0
+  ) {
+    return false;
+  }
+  for (const name of resourceParams) {
+    if (!Object.prototype.hasOwnProperty.call(arg, name)) continue;
+    if (resourceRefMatchesFailed(arg[name], failedProvisionals)) return true;
+  }
+  return false;
+}
+
 let enginePromise = null;
 
 /** Load and initialize the tilolang-web WASM engine and lightweight app index once. */
@@ -437,8 +520,27 @@ export function mountTilolangApp({
   let unsubDurable = null;
   let hydrating = false;
   let hydrateQueued = false;
+  let hydratePromise = null;
   let lastRenderedHtml = '';
+  let navEpoch = 0;
+  const provisionalMap = new Map();
+  const failedProvisionals = new Set();
   const attachedCallTiles = new WeakSet();
+
+  function activeRecordControl() {
+    return surface.querySelector('textarea[data-record], input[data-record]');
+  }
+
+  function findRecordControl(recordId) {
+    const raw = String(recordId ?? '').trim();
+    if (!raw) return null;
+    const bare = normalizeProvisionalKey(raw);
+    for (const el of surface.querySelectorAll('textarea[data-record], input[data-record]')) {
+      const r = el.dataset?.record ?? '';
+      if (r === raw || (bare && normalizeProvisionalKey(r) === bare)) return el;
+    }
+    return null;
+  }
 
   const host = doc.createElement('div');
   host.className = 'ts-tl-host';
@@ -622,7 +724,9 @@ export function mountTilolangApp({
           if (ans.ok) {
             if (typeof ans.body === 'string') applyWebBody(ans.body);
             const followUp = Array.isArray(ans.pressed) ? ans.pressed : [];
-            if (followUp.length > 0) await forwardPressed(followUp);
+            // Finish this call inside its queue slot. Enqueuing behind ourselves would
+            // leave this call and every later press waiting on each other.
+            if (followUp.length > 0) await runForwardPressed(followUp);
           } else if (ans.message) {
             console.error(`tilolang-web answer_call ${callId} failed:`, ans.message);
             onToast(formatFriendlyError(p.action, ans.message));
@@ -862,21 +966,112 @@ export function mountTilolangApp({
         continue;
       }
 
-      const invokeArg = p.argument ?? {};
+      const provisionalAddr = p._provisional
+        ? toPublishedResourceAddress(targetApp, p._provisional)
+        : '';
+      const resourceParams = Array.isArray(p.resource_params) ? p.resource_params : [];
+      if (
+        (p.resource && failedProvisionals.has(p.resource))
+        || referencesFailedProvisionalArgs(p.argument, resourceParams, failedProvisionals)
+      ) {
+        await answerPendingCall(p.call_id, {ok: false, error: 'Resource creation failed'});
+        continue;
+      }
+
+      const invokeArg = remapProvisionalArgs(p.argument ?? {}, resourceParams, provisionalMap);
+      const invokeResource = p.resource && provisionalMap.has(p.resource)
+        ? provisionalMap.get(p.resource)
+        : (p.resource || '');
 
       try {
         const out = await client.invoke(
           targetApp,
           p.action,
           invokeArg,
-          p.resource ? {resource: p.resource} : {},
+          invokeResource ? {resource: invokeResource} : {},
         );
         invokedWorkspace = true;
         if (disposed) return;
+        const createdResources = Array.isArray(out?.resources)
+          ? out.resources.filter(r => typeof r === 'string' && r.trim())
+          : [];
+        if (provisionalAddr && createdResources[0]) {
+          provisionalMap.set(provisionalAddr, createdResources[0]);
+        }
         const data = unwrapActionOutput(out);
-        await answerPendingCall(p.call_id, {ok: true, output: data});
+        const callOutput = createdResources.length > 0
+          ? {value: data, resources: createdResources}
+          : data;
+        await answerPendingCall(p.call_id, {ok: true, output: callOutput});
+        if (!p.call_id && createdResources.length > 0 && !disposed && engine && handle != null) {
+          const stillOnCreated = p._navEpoch == null || navEpoch === p._navEpoch;
+          let savedDraft = null;
+          if (stillOnCreated && p.opens && p._provisional) {
+            const provEl = findRecordControl(p._provisional);
+            if (provEl) {
+              savedDraft = {
+                value: String(provEl.value ?? ''),
+                focused: doc.activeElement === provEl,
+                selStart: typeof provEl.selectionStart === 'number' ? provEl.selectionStart : null,
+                selEnd: typeof provEl.selectionEnd === 'number' ? provEl.selectionEnd : null,
+              };
+            }
+          }
+          await hydrateFromWorkspace({force: true});
+          if (disposed) return;
+          const canOpenMade = !p.opens || p._navEpoch == null || navEpoch === p._navEpoch;
+          if (canOpenMade && typeof engine.mod.web_act === 'function') {
+            try {
+              const shown = JSON.parse(engine.mod.web_act(handle, JSON.stringify({
+                kind: 'show_made',
+                resources: createdResources,
+                opens: Boolean(p.opens),
+              })));
+              if (disposed) return;
+              if (shown.ok) {
+                if (typeof shown.body === 'string') applyWebBody(shown.body);
+                if (savedDraft && p.opens && (savedDraft.value || savedDraft.focused)) {
+                  const nextEl = findRecordControl(createdResources[0]);
+                  if (nextEl) {
+                    if (savedDraft.value && nextEl.value !== savedDraft.value) {
+                      nextEl.value = savedDraft.value;
+                      if (nextEl.dataset?.k) {
+                        try {
+                          engine.mod.web_act(handle, JSON.stringify({
+                            kind: 'edit',
+                            level: nextEl.dataset.lvl || 'root',
+                            key: nextEl.dataset.k,
+                            text: savedDraft.value,
+                            mode: nextEl.dataset.bind || nextEl.dataset.a || 'edit',
+                          }));
+                        } catch {}
+                      }
+                    }
+                    if (savedDraft.focused) {
+                      nextEl.focus?.();
+                      if (
+                        savedDraft.selStart != null
+                        && savedDraft.selEnd != null
+                        && typeof nextEl.setSelectionRange === 'function'
+                      ) {
+                        nextEl.setSelectionRange(savedDraft.selStart, savedDraft.selEnd);
+                      }
+                    }
+                  }
+                }
+                const followUp = Array.isArray(shown.pressed) ? shown.pressed : [];
+                if (followUp.length > 0) await runForwardPressed(followUp);
+              }
+            } catch (showErr) {
+              console.warn('tilolang-web show_made failed:', showErr);
+            }
+          }
+        }
       } catch (err) {
         invokedWorkspace = true;
+        if (provisionalAddr && p.opens) {
+          failedProvisionals.add(provisionalAddr);
+        }
         if (disposed) return;
         console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
         const friendly = formatFriendlyError(p.action, err?.message ?? err);
@@ -910,61 +1105,70 @@ export function mountTilolangApp({
   }
 
   /** Pull real Automerge CRDT documents from the live workspace (including `use`d deps) and hydrate the `.tl` instance. */
-  async function hydrateFromWorkspace() {
+  async function hydrateFromWorkspace({force = false} = {}) {
     if (!engine || handle == null || disposed || !client || watchedApps.size === 0) return;
     if (typeof engine.mod.web_hydrate !== 'function') return;
     if (hydrating) {
       hydrateQueued = true;
+      if (force && hydratePromise) {
+        await hydratePromise;
+        if (!disposed && hydratePromise) await hydratePromise;
+      }
       return;
     }
     hydrating = true;
-    try {
-      const {byId, forget, commit} = await collectWorkspaceRecords({
-        resolvedAppId,
-        watchedApps,
-        client,
-        hydratedDocKeys,
-      });
-      if (disposed) return;
-      if (typeof engine.mod.web_set_reading === 'function') {
-        await hydratePlatformReadings({
-          engine,
-          handle,
+    const run = (async () => {
+      try {
+        const {byId, forget, commit} = await collectWorkspaceRecords({
+          resolvedAppId,
+          watchedApps,
           client,
-          applyWebBody,
-          onToast,
-          isDisposed: () => disposed,
-          inviteState: lastInviteState,
+          hydratedDocKeys,
         });
-      }
-      if (disposed) return;
-      if (byId.size === 0 && forget.length === 0) {
-        commit();
-        return;
-      }
-      const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
-      const payload = forget.length > 0 ? {documents: docsPairs, forget} : docsPairs;
-      const res = JSON.parse(
-        engine.mod.web_hydrate(handle, JSON.stringify(payload)),
-      );
-      if (disposed) return;
-      if (!res.ok) {
-        console.warn(`tilolang-web web_hydrate ${appDir} refused:`, res.message || res.error);
-      } else {
-        commit();
-        if (typeof res.body === 'string') {
-          applyWebBody(res.body);
+        if (disposed) return;
+        if (typeof engine.mod.web_set_reading === 'function') {
+          await hydratePlatformReadings({
+            engine,
+            handle,
+            client,
+            applyWebBody,
+            onToast,
+            isDisposed: () => disposed,
+            inviteState: lastInviteState,
+          });
+        }
+        if (disposed) return;
+        if (byId.size === 0 && forget.length === 0) {
+          commit();
+          return;
+        }
+        const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
+        const payload = forget.length > 0 ? {documents: docsPairs, forget} : docsPairs;
+        const res = JSON.parse(
+          engine.mod.web_hydrate(handle, JSON.stringify(payload)),
+        );
+        if (disposed) return;
+        if (!res.ok) {
+          console.warn(`tilolang-web web_hydrate ${appDir} refused:`, res.message || res.error);
+        } else {
+          commit();
+          if (typeof res.body === 'string') {
+            applyWebBody(res.body);
+          }
+        }
+      } catch (err) {
+        console.warn(`tilolang-web hydrate ${appDir} failed:`, err);
+      } finally {
+        hydrating = false;
+        if (hydratePromise === run) hydratePromise = null;
+        if (hydrateQueued && !disposed) {
+          hydrateQueued = false;
+          void hydrateFromWorkspace();
         }
       }
-    } catch (err) {
-      console.warn(`tilolang-web hydrate ${appDir} failed:`, err);
-    } finally {
-      hydrating = false;
-      if (hydrateQueued && !disposed) {
-        hydrateQueued = false;
-        void hydrateFromWorkspace();
-      }
-    }
+    })();
+    hydratePromise = run;
+    await run;
   }
 
   /** Render new semantic HTML body from `WebUiPage`, preserving focus, caret, scroll, and floating menu placement. */
@@ -1067,10 +1271,28 @@ export function mountTilolangApp({
   function sendWebCmd(cmd, {debounceForward = false} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
+      const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
       const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
       if (res.ok) {
         if (typeof res.body === 'string') applyWebBody(res.body);
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
+        const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
+        const afterRecord = activeRecordControl()?.dataset?.record ?? '';
+        if (
+          cmd?.kind === 'open'
+          || cmd?.kind === 'back'
+          || (!createsAndOpens && afterRecord && afterRecord !== beforeRecord)
+        ) {
+          navEpoch += 1;
+        }
+        if (createsAndOpens) {
+          for (const p of pressed) {
+            if (p && !p.call_id && p.opens) {
+              p._navEpoch = navEpoch;
+              p._provisional = p.provisional || afterRecord || '';
+            }
+          }
+        }
         if (pressed.length) {
           if (debounceForward) queueEditPressed(pressed);
           else {

@@ -2981,7 +2981,13 @@ impl Instance {
 
     /// Show the resource `resource` a component was activated for, in front of the window.
     fn show_now(&mut self, resource: &tilo_render_protocol::patch::ResourceRef) {
-        if let Some(target) = wire::runtime_resource(resource) {
+        if let Some(mut target) = wire::runtime_resource(resource) {
+            if target.ty.is_empty()
+                && let Some(host) = self.host()
+                && let Ok(ty) = tilolang_runtime::Store::type_of(host.store(), &target)
+            {
+                target.ty = ty;
+            }
             self.show_in_window(&target, Some(ui::Front::Input), self.last_fire);
         }
     }
