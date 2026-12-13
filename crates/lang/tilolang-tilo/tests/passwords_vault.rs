@@ -29,14 +29,14 @@ const APP: &str = "so.tilo.passwords";
 const PASSWORD: &str = "correct horse battery staple";
 const BANK: &str = "0123456789abcdef0123456789abcdef";
 
-/// How the vault answers the next `add`: kept at once, still waiting for the person's answer, or
-/// failed.
+/// How the vault answers the next `add`, including a reply without a usable reference.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Outcome {
     #[default]
     Kept,
     Waiting,
     Failed,
+    MissingReference,
 }
 
 /// The vault as this test keeps it: what Passwords asked of it, by verb and its arguments, and
@@ -90,6 +90,13 @@ impl Invoker for Answering {
                 "id": "inv-1",
                 "status": "waiting",
                 "started_ms": 1,
+            }),
+            ("add", Outcome::MissingReference) => json!({
+                "id": "inv-1",
+                "status": "ended",
+                "started_ms": 1,
+                "ended_ms": 2,
+                "output": {},
             }),
             // The person said no, or the vault refused it.
             ("add", Outcome::Failed) => json!({
@@ -295,8 +302,18 @@ fn an_older_passwords_plaintext_moves_into_the_vault_once_and_leaves_the_record(
         panic!("the older record is there");
     };
     assert!(record_words(&today.host, bank).contains(PASSWORD));
-    run(&today, "settle", vec![Value::resource(&root)]);
+    for outcome in [Outcome::Failed, Outcome::MissingReference] {
+        *vault.outcome.borrow_mut() = outcome;
+        run(&today, "settle", vec![Value::resource(&root)]);
+        assert_eq!(text(&today.host, bank, "password"), PASSWORD);
+        assert_eq!(text(&today.host, bank, "username"), "ada");
+        assert_eq!(text(&today.host, bank, "entry"), "");
+        assert!(vault.items.borrow().is_empty());
+    }
 
+    *vault.outcome.borrow_mut() = Outcome::Kept;
+    vault.asked.borrow_mut().clear();
+    run(&today, "settle", vec![Value::resource(&root)]);
     let added = vault.of("add");
     let [add] = &added[..] else {
         panic!("one item is added: {added:?}");
@@ -369,6 +386,30 @@ fn a_new_item_is_the_vaults_and_its_record_holds_no_secret() {
     run(&passwords, "settle", vec![Value::resource(&root)]);
     let listed = items(&passwords.host);
     assert_eq!(listed.len(), 2, "the item kept elsewhere is listed");
+    // A caller can pass the published item straight to the Browser fill action.
+    // The model key and all other item fields stay out of the login list.
+    let logins = run(&passwords, "list_logins", vec![Value::resource(&root)]);
+    let answer = passwords
+        .host
+        .action_output(
+            APP,
+            &action_id(&passwords.host, "list_logins"),
+            Some(&logins),
+        )
+        .unwrap()
+        .value
+        .unwrap();
+    let fill: tilo_workspace_records::vault::FillField = serde_json::from_value(json!({
+        "element": "e7",
+        "item": answer["logins"][0]["item"],
+    }))
+    .expect("the page fill accepts the reference as listed");
+    assert_eq!(fill.item.id(), BANK);
+    assert_eq!(
+        answer["logins"],
+        json!([{"item": fill.item, "name": "Mail"}])
+    );
+
     let key = listed
         .iter()
         .find(|item| text(&passwords.host, item, "title") == "Model key")
