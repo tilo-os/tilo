@@ -326,7 +326,15 @@ fn an_inline_answer_and_its_saved_view_follow_the_same_task() {
         vec![
             Value::resource(&direct),
             Value::text("Your list"),
-            Value::text("view current() { for t in tasks.tasks.items { text(t.title) } }"),
+            Value::text(
+                r#"view current() {
+                    for t in tasks.tasks.items {
+                        ui.Button(t.title) {
+                            on press: tasks.retitle(t, "Review the revised proposal")
+                        }
+                    }
+                }"#,
+            ),
         ],
     );
     answering.store(false, Ordering::Relaxed);
@@ -341,20 +349,35 @@ fn an_inline_answer_and_its_saved_view_follow_the_same_task() {
     let saved = target(&kept);
     assert_eq!(ada.read(&saved, "author"), Value::Actor(assistant()));
     let mut separate = ada.host.open_resource(&saved, None).unwrap();
-    let Value::List(items) = ada.read(&ada.root("so.tilo.tasks"), "items") else {
-        panic!("task list")
-    };
-    ada.call(
-        "so.tilo.tasks",
-        "retitle",
-        vec![
-            items.first().unwrap().clone(),
-            Value::text("Review the revised proposal"),
-        ],
-    );
+    separate.poll_patches().unwrap();
+    assert_shows(&mut separate, "Read the proposal");
+    let update = separate
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .find(|node| node.props.get("label") == Some(&Value::text("Read the proposal")))
+        .expect("the task in the saved view")
+        .key
+        .clone();
+    ada.host.runtime().set_foreign_invoker(Sent::new());
+    let first = separate.fire(&update, "press").unwrap();
+    assert!(matches!(first, InvokeOutcome::Asked(_)), "{first:?}");
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Read the proposal");
+    ada.host
+        .authority()
+        .trust(&tilolang_runtime::ModuleHash::written_by(&assistant()));
+    let trusted = separate.fire(&update, "press").unwrap();
+    assert!(matches!(trusted, InvokeOutcome::Done(_)), "{trusted:?}");
+    ada.commit();
     for view in [&mut open, &mut separate] {
         view.poll_patches().unwrap();
         assert_shows(view, "Review the revised proposal");
+    }
+    assert!(ada.undo_last());
+    for view in [&mut open, &mut separate] {
+        view.poll_patches().unwrap();
+        assert_shows(view, "Read the proposal");
     }
 }
 
