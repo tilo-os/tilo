@@ -9,12 +9,12 @@ app so.tilo.assistant "Assistant" (
 use tilo.workspace as workspace
 use tilo.models as models
 use so.tilo.chat as chat
+use so.tilo.tasks as tasks
 use so.tilo.session as session
 use so.tilo.device as device
 
-/// The window onto the workspace's assistant. It keeps nothing of its own: the assistant is the
-/// workspace's record of its agents, and the conversation with it is the direct conversation
-/// Chat keeps, so it reads the same here, in Chat and on every device.
+/// The workspace assistant. Each assignment is a task with its own progress and
+/// discussion. Quick questions use the existing direct conversation.
 type Assistant {
 }
 
@@ -178,11 +178,48 @@ view window(a: Assistant) {
     }
 }
 
+/// A task starts its own agent turn. Reuse Tasks' entry and live list so that an
+/// assignment made elsewhere and one made here have the same controls and history.
+view assigned_work(ag: workspace.Agent, who: Actor) {
+    on show(t: tasks.Task): open(t, view: tasks.task_page)
+    std.readable(of: tasks.tasks, message: "Assigned tasks could not be read") {
+        let assigned = tasks.tasks.items.filter(
+            t -> t.assignee == .some(who) and not tasks.closed(t.status),
+        )
+        ui.Docked {
+            foot: {
+                stack {
+                    if ag.state == .paused {
+                        ui.Text("{ag.name} is paused", role: .caption)
+                    } else {
+                        std.add_entry(
+                            "Give {ag.name} a task",
+                            tasks.new_task(tasks.tasks, assignee: .some(who)),
+                        )
+                    }
+                }
+            }
+            if assigned.is_empty() {
+                ui.EmptyState("No open tasks", icon: .list_checks)
+            } else {
+                ui.VirtualList {
+                    for t in assigned {
+                        ui.ListItem(item: t) {
+                            tasks.task_row(t, .none, false, t.parent, false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The ready Assistant workspace: sidebar for the main conversation, sub-agents, skills and
 /// supervision, with the active pane beside it.
 view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
-    state place: Text = "/chat"
+    state place: Text = "/work"
     state selected_skill: Option<chat.Skill> = .none
+    on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
     on show sub_agents "Sub-agents": set(place, "/sub-agents")
     on show start_sub_agent "Start a sub-agent": set(place, "/start-sub-agent")
@@ -194,7 +231,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     let skill_count = chat.conversations.skills.count()
     ui.NavShell(
         content_kind: .document,
-        title: if place == "/sub-agents" {
+        title: if place == "/work" {
+            std.say("Assigned work")
+        } else if place == "/sub-agents" {
             std.say("Sub-agents")
         } else if place == "/start-sub-agent" {
             std.say("Start a sub-agent")
@@ -210,9 +249,12 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         }
         sidebar: {
             ui.NavList(selected: place) {
+                ui.NavItem("/work", std.say("Assigned work"), icon: .list_checks) {
+                    on select: set(place, "/work")
+                }
                 ui.NavItem(
                     "/chat",
-                    std.say("Assistant"),
+                    std.say("Ask a question"),
                     icon: .sparkles,
                     secondary: if ag.state == .paused { std.say("Paused") } else { "" },
                 ) {
@@ -271,7 +313,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             }
         }
         content: {
-            if place == "/sub-agents" {
+            if place == "/work" {
+                assigned_work(ag, who)
+            } else if place == "/sub-agents" {
                 sub_agents_panel(a, ag, subs, place)
             } else if place == "/start-sub-agent" {
                 start_sub_agent_pane(a, ag, place)
@@ -901,14 +945,6 @@ view turn_trace(m: chat.Message) {
                                     role: .caption,
                                     secondary: true,
                                 )
-                            }
-                            spacer()
-                            if active {
-                                button(host.cancel(t.record), icon_only: true)
-                            } else if t.state == "ended"
-                                or t.state == "failed"
-                                or t.state == "cancelled" {
-                                button(host.retry(t.record), icon_only: true)
                             }
                         }
                         ui.ProgressBar(value: ratio, label: turn_progress_label(t, finished, total))

@@ -1,6 +1,6 @@
 //! The Assistant app, as a person meets it: it asks for a model while the workspace has none,
-//! makes the workspace's assistant when the person presses for it, and then is the conversation
-//! with it, the direct conversation Chat keeps. An answer stands with the steps its turn took,
+//! makes the workspace's assistant and shows its assignments and quick questions.
+//! An answer stands with the steps its turn took,
 //! read from the system's dispatch as the window reads them.
 
 use std::sync::Arc;
@@ -128,7 +128,14 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
         Grantee::person("ada"),
     ));
     let policy = Arc::new(policy);
-    let (ada, _) = Replica::following("ada", Workspace::new(), &[CHAT, ASSISTANT], move || {
+    let mut packages = crate::fixtures::TASKS_SET.to_vec();
+    packages.insert(0, CHAT);
+    packages.push(ASSISTANT);
+    packages.push((
+        include_str!("../../../../apps/tl/views/app.tl"),
+        include_str!("../../../../apps/tl/views/app.ids"),
+    ));
+    let (ada, _) = Replica::following("ada", Workspace::new(), &packages, move || {
         let ada = MemberAccess::person(policy.clone(), "ada");
         Some(if answering.load(Ordering::Relaxed) {
             ada.acting_as(assistant(), [])
@@ -136,6 +143,7 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
             ada
         })
     });
+    ada.host.set_clock(|| "2026-10-29T10:00:00Z".to_owned());
     let metas = tilolang_tilo::platform::platform_packages().expect("the platform reads");
     for app in ["tilo.workspace", "tilo.models"] {
         let meta = metas
@@ -220,6 +228,134 @@ fn key_of(view: &ViewInstance, kind: &str) -> String {
         .unwrap_or_else(|| panic!("a {kind}:\n{}", drawn(view.tree())))
         .key
         .clone()
+}
+
+fn select(view: &mut ViewInstance, label: &str) {
+    let key = view
+        .tree()
+        .of_kind("ui.NavItem")
+        .into_iter()
+        .find(|node| node.props.get("label") == Some(&Value::text(label)))
+        .unwrap_or_else(|| panic!("missing {label}"))
+        .key
+        .clone();
+    view.fire(&key, "select").unwrap();
+    view.poll_patches().unwrap();
+}
+
+#[test]
+fn assignments_are_independent_tasks_and_follow_changes_outside_assistant() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    assert_shows(&mut open, "No open tasks");
+    for title in ["Review launch notes", "Check the invoice"] {
+        let input = key_of(&open, "ui.TextInput");
+        open.edit(&input, &Value::text(title)).unwrap();
+        open.poll_patches().unwrap();
+        open.fire_with(&input, "submit", Some(&Value::text(title)))
+            .unwrap();
+        open.poll_patches().unwrap();
+        assert_shows(&mut open, title);
+    }
+    let tasks = ada.host.root_of("so.tilo.tasks").unwrap();
+    let Value::List(items) = ada.read(&tasks, "items") else {
+        panic!("task list")
+    };
+    assert_eq!(items.len(), 2);
+    for task in &items {
+        assert_eq!(
+            ada.read(&target(task), "assignee"),
+            Value::some(Value::Actor(assistant()))
+        );
+    }
+    let chat = ada.host.root_of(CHAT_APP).unwrap();
+    assert_eq!(ada.read(&chat, "channels"), Value::List(vec![]));
+    let first = items
+        .iter()
+        .find(|t| ada.read(&target(t), "title") == Value::text("Review launch notes"))
+        .unwrap();
+    ada.call("so.tilo.tasks", "check", vec![first.clone()]);
+    ada.commit();
+    assert_eq!(ada.read(&target(first), "done"), Value::Bool(true));
+    open.poll_patches().unwrap();
+    // Tasks keeps the checked row in place until the person leaves, so they can undo it.
+    assert_shows(&mut open, "Done");
+    assert_shows(&mut open, "Check the invoice");
+    select(&mut open, "Ask a question");
+    assert_shows(&mut open, "What can I do for you?");
+    select(&mut open, "Assigned work");
+    assert!(
+        !shown(&mut open)
+            .iter()
+            .any(|line| line.contains("Review launch notes"))
+    );
+    assert_shows(&mut open, "Check the invoice");
+}
+
+/// The model boundary is a small authored view. Everything after it travels
+/// through the same actions, compiler and resource store as an actual reply.
+#[test]
+fn an_inline_answer_and_its_saved_view_follow_the_same_task() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    let input = key_of(&open, "ui.TextInput");
+    open.fire_with(&input, "submit", Some(&Value::text("Read the proposal")))
+        .unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Read the proposal");
+    select(&mut open, "Ask a question");
+    ada.call(
+        ASSISTANT_APP,
+        "ask",
+        vec![
+            Value::resource(&ada.root(ASSISTANT_APP)),
+            Value::Rich(RichValue::from_text("Show my tasks")),
+        ],
+    );
+    let direct = conversation(&ada);
+    answering.store(true, Ordering::Relaxed);
+    let message = ada.call_as(
+        &assistant(),
+        CHAT_APP,
+        "send_view",
+        vec![
+            Value::resource(&direct),
+            Value::text("Your list"),
+            Value::text("view current() { for t in tasks.tasks.items { text(t.title) } }"),
+        ],
+    );
+    answering.store(false, Ordering::Relaxed);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Read the proposal");
+    let views = "so.tilo.lang.views";
+    let kept = ada.call(
+        views,
+        "add",
+        vec![Value::resource(&ada.root(views)), message],
+    );
+    let saved = target(&kept);
+    assert_eq!(ada.read(&saved, "author"), Value::Actor(assistant()));
+    let mut separate = ada.host.open_resource(&saved, None).unwrap();
+    let Value::List(items) = ada.read(&ada.root("so.tilo.tasks"), "items") else {
+        panic!("task list")
+    };
+    ada.call(
+        "so.tilo.tasks",
+        "retitle",
+        vec![
+            items.first().unwrap().clone(),
+            Value::text("Review the revised proposal"),
+        ],
+    );
+    for view in [&mut open, &mut separate] {
+        view.poll_patches().unwrap();
+        assert_shows(view, "Review the revised proposal");
+    }
 }
 
 /// The direct conversation Chat keeps for Ada, the one her assistant answers in.
@@ -354,6 +490,7 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     agents(&ada, true);
     open.poll_patches()
         .expect("the assistant reaches the window");
+    select(&mut open, "Ask a question");
     assert_shows(&mut open, "What can I do for you?");
     let input = key_of(&open, "ui.RichInput");
     open.edit(&input, &Value::Rich(RichValue::from_text("Plan my week")))
@@ -549,6 +686,7 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
+    select(&mut open, "Ask a question");
 
     let input = key_of(&open, "ui.RichInput");
     open.edit(

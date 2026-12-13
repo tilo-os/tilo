@@ -124,7 +124,17 @@ d-k3y3wvcj = Fenster
     .w-assistant = Assistent
     .w-the-workspace-s-agents-could-not = Die Agenten des Arbeitsbereichs konnten nicht gelesen werden
 
+d-krslqnkk = Zugewiesene Aufgaben
+    .w-assigned-tasks-could-not-be-read = Zugewiesene Aufgaben konnten nicht gelesen werden
+    .w-is-paused = { $name } ist pausiert
+    .w-give-a-task = Aufgabe für { $name }
+    .w-no-open-tasks = Keine offenen Aufgaben
+
+d-qwsxr3mv = Zugewiesene Aufgaben
+
 d-t6uhjun5 = Arbeitsbereich
+    .w-assigned-work = Zugewiesene Aufgaben
+    .w-ask-a-question = Frage stellen
     .w-sub-agents = Unterassistenten
     .w-start-a-sub-agent = Unterassistenten starten
     .w-skills = Fähigkeiten
