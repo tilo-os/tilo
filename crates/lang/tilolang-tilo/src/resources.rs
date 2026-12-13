@@ -2339,6 +2339,24 @@ impl ResourceStore {
         self.inner.removed.replace(false)
     }
 
+    /// Mark resource ids from forgotten documents as gone so open views presenting them close
+    /// immediately on the next frame, and unmark any ids restored by freshly hydrated documents.
+    pub fn mark_gone(&self, gone_ids: &[String], present_ids: &[String]) {
+        if !present_ids.is_empty() {
+            let mut gone = self.inner.gone.borrow_mut();
+            for id in present_ids {
+                gone.remove(id);
+            }
+        }
+        if !gone_ids.is_empty() {
+            let mut gone = self.inner.gone.borrow_mut();
+            for id in gone_ids {
+                gone.insert(id.clone());
+            }
+            self.inner.removed.set(true);
+        }
+    }
+
     /// Whether this store knows the resource `at` is gone: this window removed it, or the store
     /// answered it holds none. A page of what is no longer there closes. A store that has not
     /// answered says nothing here, so a read still on its way never closes a page.

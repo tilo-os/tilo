@@ -277,9 +277,28 @@ impl Window {
         documents: Vec<(String, Vec<u8>)>,
         forget: &[String],
     ) -> Result<(), String> {
+        let mut gone_ids = Vec::new();
+        for doc in forget {
+            if let Some(held) = tilolang_tilo::resources::Port::held(&*self.port, doc) {
+                gone_ids.extend(held.into_iter().map(|(_, id)| id));
+            }
+        }
+        let doc_ids: Vec<String> = documents.iter().map(|(id, _)| id.clone()).collect();
         self.port.forget_documents(forget);
         self.port.take_documents(documents)?;
+        let mut present_ids = Vec::new();
+        for doc in &doc_ids {
+            if let Some(held) = tilolang_tilo::resources::Port::held(&*self.port, doc) {
+                present_ids.extend(held.into_iter().map(|(_, id)| id));
+            }
+        }
+        if !present_ids.is_empty() {
+            let present_set: std::collections::BTreeSet<&str> =
+                present_ids.iter().map(String::as_str).collect();
+            gone_ids.retain(|id| !present_set.contains(id.as_str()));
+        }
         self.instance.store_moved();
+        self.instance.mark_resources_gone(&gone_ids, &present_ids);
         self.instance.sync();
         self.exchange();
         Ok(())
@@ -506,9 +525,28 @@ impl ProtocolWindow {
         documents: Vec<(String, Vec<u8>)>,
         forget: &[String],
     ) -> Result<(), String> {
+        let mut gone_ids = Vec::new();
+        for doc in forget {
+            if let Some(held) = tilolang_tilo::resources::Port::held(&*self.port, doc) {
+                gone_ids.extend(held.into_iter().map(|(_, id)| id));
+            }
+        }
+        let doc_ids: Vec<String> = documents.iter().map(|(id, _)| id.clone()).collect();
         self.port.forget_documents(forget);
         self.port.take_documents(documents)?;
+        let mut present_ids = Vec::new();
+        for doc in &doc_ids {
+            if let Some(held) = tilolang_tilo::resources::Port::held(&*self.port, doc) {
+                present_ids.extend(held.into_iter().map(|(_, id)| id));
+            }
+        }
+        if !present_ids.is_empty() {
+            let present_set: std::collections::BTreeSet<&str> =
+                present_ids.iter().map(String::as_str).collect();
+            gone_ids.retain(|id| !present_set.contains(id.as_str()));
+        }
         self.instance.store_moved();
+        self.instance.mark_resources_gone(&gone_ids, &present_ids);
         self.instance.sync();
         let _ = self.step();
         Ok(())

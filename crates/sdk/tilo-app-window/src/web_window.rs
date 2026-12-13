@@ -41,6 +41,7 @@ pub struct WebWindow {
     detail_target: Option<tilo_render_protocol::patch::ResourceRef>,
     bound: HashMap<(Level, String), WireVal>,
     rows: HashMap<(Level, String), Vec<Node>>,
+    dirty_lists: BTreeSet<(Level, String)>,
     active_form: Option<Form>,
     active_ask: Option<Ask>,
     notices: Vec<ActiveNotice>,
@@ -60,6 +61,7 @@ impl WebWindow {
             detail_target: None,
             bound: HashMap::new(),
             rows: HashMap::new(),
+            dirty_lists: BTreeSet::new(),
             active_form: None,
             active_ask: None,
             notices: Vec::new(),
@@ -169,21 +171,26 @@ impl WebWindow {
                 target,
                 tree,
                 ..
-            } => match level {
-                Level::Root => {
-                    self.root = Some(tree);
-                    self.root_target = Some(target);
+            } => {
+                self.rows.retain(|(lvl, _), _| *lvl != level);
+                self.dirty_lists.retain(|(lvl, _)| *lvl != level);
+                match level {
+                    Level::Root => {
+                        self.root = Some(tree);
+                        self.root_target = Some(target);
+                    }
+                    Level::Detail => {
+                        self.detail = Some(tree);
+                        self.detail_target = Some(target);
+                    }
                 }
-                Level::Detail => {
-                    self.detail = Some(tree);
-                    self.detail_target = Some(target);
-                }
-            },
+            }
             ToUi::Close => {
                 self.detail = None;
                 self.detail_target = None;
                 self.bound.retain(|(lvl, _), _| *lvl != Level::Detail);
                 self.rows.retain(|(lvl, _), _| *lvl != Level::Detail);
+                self.dirty_lists.retain(|(lvl, _)| *lvl != Level::Detail);
             }
             ToUi::Patch { level, patches } => {
                 let target = match level {
@@ -212,10 +219,14 @@ impl WebWindow {
                 changes,
                 ..
             } => {
-                let rows = self.rows.entry((level, list)).or_default();
+                let mut needs_refetch = false;
+                let rows = self.rows.entry((level, list.clone())).or_default();
                 for change in changes {
                     match change {
-                        RowChange::Reset => rows.clear(),
+                        RowChange::Reset => {
+                            rows.clear();
+                            needs_refetch = true;
+                        }
                         RowChange::Removed { index } => {
                             let idx = index as usize;
                             if idx < rows.len() {
@@ -237,8 +248,13 @@ impl WebWindow {
                                 rows.push(*row);
                             }
                         }
-                        RowChange::Inserted { .. } => {}
+                        RowChange::Inserted { .. } => {
+                            needs_refetch = true;
+                        }
                     }
+                }
+                if needs_refetch {
+                    self.dirty_lists.insert((level, list));
                 }
             }
             ToUi::Form(form) => {
@@ -323,6 +339,17 @@ impl WebWindow {
             }
         }
         out
+    }
+
+    /// Drain virtual lists that received `Inserted` or `Reset` row changes and need a fresh row range.
+    pub fn take_dirty_lists(&mut self) -> Vec<(Level, String)> {
+        std::mem::take(&mut self.dirty_lists).into_iter().collect()
+    }
+
+    /// Clear cached virtual list rows before an authoritative store refresh/forget re-fetches them.
+    pub fn clear_rows(&mut self) {
+        self.rows.clear();
+        self.dirty_lists.clear();
     }
 
     /// Render the entire window to semantic HTML using the unified `crates/ui/*` component registry.

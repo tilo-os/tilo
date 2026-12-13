@@ -3982,6 +3982,16 @@ impl Instance {
         self.moved = true;
     }
 
+    /// Record resource ids withdrawn by an authoritative refresh (`forget_documents`) so open
+    /// detail/root pages presenting those resources close on the next frame, and unmark any
+    /// resource ids restored by freshly loaded documents.
+    pub fn mark_resources_gone(&mut self, gone_ids: &[String], present_ids: &[String]) {
+        self.store.mark_gone(gone_ids, present_ids);
+        if !gone_ids.is_empty() || !present_ids.is_empty() {
+            self.moved = true;
+        }
+    }
+
     /// The store answered a read a view drew its waiting state for: the views that waited run
     /// again on this frame, and read what the store says, rather than the window waiting on it.
     /// A root that was on its way when the window opened opens now.
@@ -4099,6 +4109,7 @@ impl Instance {
             }
         }
         self.poll_views();
+        self.close_gone_pages();
         self.poll_facts();
         self.flush();
     }

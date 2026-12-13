@@ -924,3 +924,27 @@ test('a waiting read and a joined read never replace the current reading', async
   const results = await Promise.all(options.map(opts => client.read('so.tilo.notes', 'n', opts)));
   assert.deepEqual(results, options);
 });
+
+test('onChanges notifies open panes when the workspace refuses a removed member', async t => {
+  let changesCalls = 0;
+  const client = createWorkspaceClient({actions: {
+    landed() {
+      return {woke: Promise.resolve(), cancel() {}};
+    },
+    async changes(cursor) {
+      changesCalls += 1;
+      if (cursor === null) return {cursor: 'c1', changed: []};
+      throw Object.assign(new Error('the person is not a member of this workspace'), {code: 'refused'});
+    },
+  }});
+  t.after(() => client.dispose());
+  const received = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timed out waiting for refusal change event')), 2000);
+    client.onChanges(changed => {
+      clearTimeout(timer);
+      resolve(changed);
+    });
+  });
+  assert.equal(changesCalls >= 2, true);
+  assert.deepEqual(received, [{app: 'workspace/access', reason: 'refused'}]);
+});

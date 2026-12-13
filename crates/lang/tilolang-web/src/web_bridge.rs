@@ -196,6 +196,7 @@ pub struct WebUiPage {
     protocol: ProtocolWindow,
     window: WebWindow,
     requested_lists: BTreeSet<(Level, String)>,
+    store_generation: u64,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
     pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
     callees: Rc<Callees>,
@@ -259,6 +260,7 @@ impl WebUiPage {
             protocol,
             window: WebWindow::new(staging.viewport, theme),
             requested_lists: BTreeSet::new(),
+            store_generation: 1,
             foreign_calls,
             pending_calls,
             callees,
@@ -317,7 +319,17 @@ impl WebUiPage {
                     }
                 }
             }
-            for (level, list) in self.window.virtual_list_keys() {
+            let dirty = self.window.take_dirty_lists();
+            if !dirty.is_empty() {
+                self.store_generation = self.store_generation.saturating_add(1);
+                for key in dirty {
+                    self.requested_lists.remove(&key);
+                }
+            }
+            let active_lists = self.window.virtual_list_keys();
+            let active_set: BTreeSet<(Level, String)> = active_lists.iter().cloned().collect();
+            self.requested_lists.retain(|k| active_set.contains(k));
+            for (level, list) in active_lists {
                 if self.requested_lists.insert((level, list.clone())) {
                     self.send_app(ToApp::Rows {
                         level,
@@ -326,7 +338,7 @@ impl WebUiPage {
                         end: 200,
                         open: None,
                         menu: None,
-                        store: 1,
+                        store: self.store_generation,
                     });
                     progress = true;
                 }
@@ -388,6 +400,9 @@ impl WebUiPage {
         forget: &[String],
     ) -> Result<String, String> {
         self.protocol.hydrate_and_forget(docs, forget)?;
+        self.store_generation = self.store_generation.saturating_add(1);
+        self.requested_lists.clear();
+        self.window.clear_rows();
         self.exchange();
         Ok(self.render())
     }

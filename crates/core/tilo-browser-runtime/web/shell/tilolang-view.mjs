@@ -2515,7 +2515,8 @@ function isAuthoritativeDenialOrAbsence(err) {
   const code = String(err?.code ?? '').toLowerCase();
   const msg = String(err?.message ?? err ?? '').toLowerCase();
   return (
-    code === 'permission-denied'
+    code === 'refused'
+    || code === 'permission-denied'
     || code === 'denied'
     || code === 'forbidden'
     || code === 'not-found'

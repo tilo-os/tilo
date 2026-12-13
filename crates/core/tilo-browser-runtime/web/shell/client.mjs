@@ -453,6 +453,18 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
   }
 
   /** Background reactive loop: wakes whenever any workspace record changes. */
+  function isAuthoritativeAccessRefusal(err) {
+    const code = String(err?.code ?? '').toLowerCase();
+    const msg = String(err?.message ?? err ?? '').toLowerCase();
+    return (
+      code === 'refused'
+      || code === 'permission-denied'
+      || code === 'denied'
+      || code === 'forbidden'
+      || /not a member|revoked|permission|denied|forbidden|unauthori[sz]ed/.test(msg)
+    );
+  }
+
   function startWatching() {
     if (watchLoopRunning || disposed) return;
     const api = actions();
@@ -466,6 +478,7 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
         cursor = null;
       }
       let retryDelay = 1500;
+      let notifiedAccessRefusal = false;
       const doc = globalThis.document;
       while (!disposed) {
         if (doc?.visibilityState === 'hidden') {
@@ -493,6 +506,7 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
           if (disposed) break;
           const delta = await api.changes(cursor);
           retryDelay = 1500;
+          notifiedAccessRefusal = false;
           cursor = delta.cursor || cursor;
           if (delta.changed.length > 0) {
             catalogueCache = null;
@@ -502,9 +516,19 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
             }
             emit({type: 'changes', changed: delta.changed});
           }
-        } catch {
+        } catch (err) {
           activeLanded = null;
           if (disposed) break;
+          if (isAuthoritativeAccessRefusal(err) && !notifiedAccessRefusal) {
+            notifiedAccessRefusal = true;
+            catalogueCache = null;
+            providerCatalogueCache.clear();
+            const revoked = [{app: 'workspace/access', reason: 'refused'}];
+            for (const fn of changeListeners) {
+              try { fn(revoked); } catch (listenerErr) { console.error('change listener error:', listenerErr); }
+            }
+            emit({type: 'changes', changed: revoked});
+          }
           await new Promise(r => setTimeout(r, retryDelay));
           retryDelay = Math.min(30_000, Math.round(retryDelay * 1.8));
         }
