@@ -292,6 +292,18 @@ impl Runtime {
         self.core.delegates_own.set(false);
     }
 
+    /// Wrap the current foreign invoker (if any) with a decorator invoker.
+    pub fn wrap_foreign_invoker(
+        &self,
+        wrap: impl FnOnce(
+            Option<Box<dyn crate::delegate::Invoker>>,
+        ) -> Box<dyn crate::delegate::Invoker>,
+    ) {
+        let prev = self.core.invoker.borrow_mut().take();
+        *self.core.invoker.borrow_mut() = Some(wrap(prev));
+        self.core.delegates_own.set(false);
+    }
+
     /// Hand the runtime the verbs the host's resources publish that no loaded package declares
     /// ([`crate::published`]): an app the host serves publishes its resources' verbs without a
     /// package loading here (Chat's `send` on a channel), and a view names one on the resource

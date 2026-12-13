@@ -379,7 +379,7 @@ view app_page(a: App) {
                     }
                 }
                 if a.installed != "" or a.fetched != "" {
-                    ui.Button("Uninstall", icon: .trash) {
+                    ui.Button("Uninstall", icon: .trash, role: .destructive) {
                         on press: remove(a)
                     }
                 }
@@ -762,7 +762,7 @@ view remote_row(s: Store, r: Remote) {
                     on press: enable_remote(s, r)
                 }
             }
-            ui.Button("Remove repository", icon: .trash) {
+            ui.Button("Remove repository", icon: .trash, role: .destructive) {
                 on press: remove_remote(s, r)
             }
         }

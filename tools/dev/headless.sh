@@ -6,10 +6,14 @@
 #   tools/dev/headless.sh up [--apps "notes ..."] [cargo headless options]
 #   tools/dev/headless.sh swap NAME            an app under apps/tl or a package by its path
 #                                              (examples/rust-tally), or a program of the session
+#   tools/dev/headless.sh tilo ARGS ...        tilo CLI in the session (ls, read, action list, do, open)
+#   tools/dev/headless.sh do ARGS ...          shorthand for `tilo do` against the session
+#   tools/dev/headless.sh theme dark|light     switch the session's appearance and wait for it
+#   tools/dev/headless.sh shot FILE [--window APP]  a PNG of the session's screen (or one app window)
+#   tools/dev/headless.sh app-shot APP [ARGS]  headless scenario PNGs via `tilolang shot` (no session)
 #   tools/dev/headless.sh step WALK [STEP ...] steps of app-walks/WALK.json, shots and walk.json
 #   tools/dev/headless.sh tilolang ARGS ...    the session build's tilolang (check, fmt, describe)
 #   tools/dev/headless.sh control ARGS ...     tilo-control in the session (windows, click, type)
-#   tools/dev/headless.sh shot FILE            a PNG of the session's screen, brought here
 #   tools/dev/headless.sh status | log | down
 #
 # `up --reset-identity` starts a new person in a fresh workspace; apps installed in the state
@@ -20,6 +24,7 @@
 # here, for a checkout that is itself on the build server. The session's state is the server's
 # target/headless; what a call brings back lands under this checkout's target/.
 set -euo pipefail
+export LC_NUMERIC=C
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$repo_root"
@@ -201,11 +206,197 @@ case $command in
     control)
         there "$build/bin/tilo-control" "$@"
         ;;
+    tilo)
+        there bash -c '
+            state=$1; build=$2; shift 2
+            ready=$state/ready.json
+            [[ -f $ready ]] || { echo "no session is up (tools/dev/headless.sh up)" >&2; exit 1; }
+            control=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"control\"])" "$ready")
+            runtime=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"runtime\"])" "$ready")
+            exec env TILO_TEST_CONTROL="$control" XDG_RUNTIME_DIR="$runtime" "$build/bin/tilo" "$@"
+        ' _ "$state" "$build" "$@"
+        ;;
+    do)
+        there bash -c '
+            state=$1; build=$2; shift 2
+            ready=$state/ready.json
+            [[ -f $ready ]] || { echo "no session is up (tools/dev/headless.sh up)" >&2; exit 1; }
+            control=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"control\"])" "$ready")
+            runtime=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"runtime\"])" "$ready")
+            exec env TILO_TEST_CONTROL="$control" XDG_RUNTIME_DIR="$runtime" "$build/bin/tilo" do "$@"
+        ' _ "$state" "$build" "$@"
+        ;;
+    theme)
+        mode=${1:?tools/dev/headless.sh theme dark|light}
+        case $mode in
+            dark) dark=true ;;
+            light) dark=false ;;
+            *) echo "theme must be dark or light (got $mode)" >&2; exit 2 ;;
+        esac
+        there bash -c '
+            state=$1; build=$2; dark=$3
+            ready=$state/ready.json
+            [[ -f $ready ]] || { echo "no session is up (tools/dev/headless.sh up)" >&2; exit 1; }
+            control=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"control\"])" "$ready")
+            python3 - "$control" "$build/bin/tilo-control" "$dark" <<'\''PY'\''
+import json, subprocess, sys, time
+sys.path.insert(0, "scripts/headless-examples")
+import real_apps
+control, ctl, want_str = sys.argv[1], sys.argv[2], sys.argv[3]
+want = (want_str == "true")
+mode_name = "dark" if want else "light"
+frame = real_apps.invocation("tilo.settings", "settings/appearance", "set-dark-mode", {"on": want}, 10000)
+resp = json.loads(subprocess.check_output([ctl, "--socket", control, "raw", json.dumps(frame)], text=True))
+if "err" in resp:
+    err = resp["err"]
+    sys.stderr.write(f"headless.sh: theme switch refused: {err}\n")
+    sys.exit(1)
+deadline = time.monotonic() + 15.0
+while time.monotonic() < deadline:
+    out = subprocess.check_output([ctl, "--socket", control, "raw", "{\"op\":\"settings\"}"], text=True)
+    data = json.loads(out)
+    ans = data.get("answer") if isinstance(data.get("answer"), dict) else data
+    drawn = ans.get("draws_dark")
+    wins = json.loads(subprocess.check_output([ctl, "--socket", control, "windows", "--json"], text=True))
+    apps_ok = all(w.get("app_draws_dark", want) == want for w in wins)
+    if (drawn is None or drawn == want) and apps_ok:
+        sys.exit(0)
+    time.sleep(0.05)
+sys.stderr.write(f"headless.sh: session did not switch to {mode_name} theme in time\n")
+sys.exit(1)
+PY
+        ' _ "$state" "$build" "$dark"
+        took "theme $mode"
+        ;;
     shot)
-        file=${1:?tools/dev/headless.sh shot FILE}
-        there bash -c '"$1" screenshot target/headless-shot.png >&2 && base64 -w0 target/headless-shot.png' _ \
-            "$build/bin/tilo-control" | base64 -d -i > "$file"
+        file=${1:?tools/dev/headless.sh shot FILE [--window APP]}
+        shift
+        window_app=
+        while (($#)); do
+            case $1 in
+                --window) window_app=${2:?--window needs an app name or id}; shift 2 ;;
+                *) echo "shot: unknown option $1" >&2; exit 2 ;;
+            esac
+        done
+        there bash -c '
+            ctl=$1; win=$2
+            "$ctl" screenshot target/headless-shot.png >&2
+            if [[ -n $win ]]; then
+                wins=$("$ctl" windows --json)
+                python3 - target/headless-shot.png "$win" "$wins" <<'\''PY'\''
+import json, struct, sys, zlib
+path, query, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+windows = json.loads(raw)
+match = None
+for w in windows:
+    app_id = str(w.get("app_id", ""))
+    if app_id == query or app_id.endswith("." + query):
+        match = w
+        break
+if not match:
+    sys.stderr.write(f"headless.sh: no open window matching {query!r}\n")
+    sys.exit(1)
+surf = match.get("surface") or {}
+geom = surf.get("geometry") or match.get("rect")
+if not geom:
+    sys.stderr.write(f"headless.sh: window {query!r} has no geometry\n")
+    sys.exit(1)
+x, y, rw, rh = [int(round(v)) for v in geom]
+try:
+    from PIL import Image
+    im = Image.open(path)
+    box = (max(0, x), max(0, y), min(im.width, x + rw), min(im.height, y + rh))
+    im.crop(box).save(path)
+except ImportError:
+    data = open(path, "rb").read()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, w, h, bit_depth, color_type = 8, 0, 0, 0, 0
+    idat = bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos:pos+4])[0]
+        ctype = data[pos+4:pos+8]
+        chunk = data[pos+8:pos+8+length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            w, h, bit_depth, color_type = struct.unpack(">IIBB", chunk[:10])
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+    bpp = {2: 3, 6: 4}[color_type] * (bit_depth // 8)
+    raw_bytes = zlib.decompress(bytes(idat))
+    stride = w * bpp
+    rows = []
+    prev = bytes(stride)
+    i = 0
+    for _ in range(h):
+        f = raw_bytes[i]; i += 1
+        row = bytearray(raw_bytes[i:i+stride]); i += stride
+        if f == 1:
+            for j in range(bpp, stride): row[j] = (row[j] + row[j-bpp]) & 0xff
+        elif f == 2:
+            for j in range(stride): row[j] = (row[j] + prev[j]) & 0xff
+        elif f == 3:
+            for j in range(stride):
+                a = row[j-bpp] if j >= bpp else 0
+                row[j] = (row[j] + ((a + prev[j]) >> 1)) & 0xff
+        elif f == 4:
+            for j in range(stride):
+                a = row[j-bpp] if j >= bpp else 0
+                b = prev[j]
+                c = prev[j-bpp] if j >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[j] = (row[j] + pr) & 0xff
+        rows.append(bytes(row))
+        prev = rows[-1]
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(w, x + rw), min(h, y + rh)
+    cw, ch = max(1, x1 - x0), max(1, y1 - y0)
+    def mk_chunk(ct, payload):
+        return struct.pack(">I", len(payload)) + ct + payload + struct.pack(">I", zlib.crc32(ct + payload) & 0xffffffff)
+    cropped = bytearray()
+    for ry in range(y0, y0 + ch):
+        cropped.append(0)
+        cropped.extend(rows[ry][x0*bpp:(x0+cw)*bpp])
+    ihdr = struct.pack(">IIBBBBB", cw, ch, bit_depth, color_type, 0, 0, 0)
+    with open(path, "wb") as out:
+        out.write(b"\x89PNG\r\n\x1a\n" + mk_chunk(b"IHDR", ihdr) + mk_chunk(b"IDAT", zlib.compress(bytes(cropped))) + mk_chunk(b"IEND", b""))
+PY
+            fi
+            base64 -w0 target/headless-shot.png' _ \
+            "$build/bin/tilo-control" "$window_app" | base64 -d -i > "$file"
         took "shot $file"
+        ;;
+    app-shot)
+        app=${1:?tools/dev/headless.sh app-shot APP [tilolang shot options...]}
+        shift
+        if [[ -d $app ]]; then
+            app_dir=$app
+        elif [[ -d apps/tl/$app ]]; then
+            app_dir=apps/tl/$app
+        elif [[ -d apps/$app ]]; then
+            app_dir=apps/$app
+        else
+            echo "headless.sh: no app directory for $app" >&2; exit 2
+        fi
+        out=target/app-shots/$(basename "$app_dir")
+        mkdir -p "$out"
+        there bash -c '
+            dir=$1; out=$2; shift 2
+            bin=
+            for cand in target/nested-session/bin/tilolang target/lounge-local/tilolang target/debug/tilolang; do
+                if [[ -x $cand ]]; then bin=$cand; break; fi
+            done
+            if [[ -z $bin ]]; then
+                cargo build --locked --quiet -p tilolang-cli --bin tilolang >&2 || exit 1
+                bin=target/debug/tilolang
+            fi
+            rm -rf "$out"; mkdir -p "$out"
+            "$bin" shot "$dir" -o "$out" "$@" >&2
+            tar -C "$out" -c . | base64 -w0
+        ' _ "$app_dir" "$out" "$@" | base64 -d -i | tar -x -C "$out"
+        echo "==> shots in $out" >&2
+        took "app-shot $app"
         ;;
     status)
         there bash -c 'state=$1

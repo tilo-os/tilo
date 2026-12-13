@@ -752,7 +752,7 @@ view alarms_place(c: Clocks) {
                             }
                         }
                         row(gap: .related) {
-                            ui.Button("Save changes", role: .primary) {
+                            ui.Button("Save changes", icon: .check, role: .primary) {
                                 on press: edit_alarm(
                                         a,
                                         if edit_label.is_empty() { a.label } else { edit_label },
@@ -798,7 +798,7 @@ view alarms_place(c: Clocks) {
                             }
                         }
                     }
-                    ui.Button("Add alarm", role: .primary) {
+                    ui.Button("Add alarm", icon: .plus, role: .primary) {
                         on press: add_alarm(
                                 c,
                                 if draft_label.is_empty() { "Alarm" } else { draft_label },
@@ -842,7 +842,7 @@ view timers_place(c: Clocks) {
                                 on press: add_minute(t)
                             }
                             if t.ends_at != .none {
-                                ui.Button("Pause", role: .primary) {
+                                ui.Button("Pause", icon: .pause, role: .primary) {
                                     on press: pause_timer(t)
                                 }
                             } else if done(t) {

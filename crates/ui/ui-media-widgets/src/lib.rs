@@ -26,6 +26,7 @@ pub mod image_viewer_component;
 pub mod level_meter;
 pub mod screen_mirror;
 pub mod slideshow_component;
+mod web;
 pub use image_viewer::ImageViewer;
 pub use screen_mirror::{ScreenMirror, ScreenMirrorProps, ScreenMirrorWindowProps};
 pub use {

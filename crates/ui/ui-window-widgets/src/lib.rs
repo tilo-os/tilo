@@ -50,6 +50,7 @@ pub mod row_menu;
 pub mod rule;
 pub mod stage;
 pub mod swapped;
+mod web;
 pub mod window_preview;
 
 pub use columns::Columns;

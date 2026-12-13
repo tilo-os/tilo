@@ -265,6 +265,7 @@ view input_pane() {
                             ui.Button(
                                 "Remove",
                                 size: .small,
+                                role: .destructive,
                                 accessible_name: "Remove {layout_label(k.layouts, layout)} from the shared layouts",
                                 enabled: i.keyboard_layouts.len() > 1,
                                 description: "The shared layouts keep at least one.",
@@ -367,6 +368,7 @@ view input_pane() {
                                         ui.Button(
                                             "Remove",
                                             size: .small,
+                                            role: .destructive,
                                             accessible_name: "Remove {layout_label(k.layouts, layout)} from {keyboard.name}",
                                         ) {
                                             on press: settings.set_keyboard_sources(
@@ -591,7 +593,7 @@ view input_pane() {
                 options: ["Ctrl+V", "Ctrl+Shift+V"],
                 caption: "It pastes with",
             )
-            ui.Button("Set it", role: .primary, size: .small) {
+            ui.Button("Set it", icon: .check, role: .primary, size: .small) {
                 on press: settings.set_paste_shortcut(
                     settings.input,
                     app: app_key(device.apps.installed, paste_app),

@@ -809,8 +809,8 @@ view resources_pane(now: device.Processes) {
     }
     ui.Section("This computer") {
         ui.PropertyList {
-            ui.Property("Host name", machine.hostname)
-            ui.Property("Kernel", machine.kernel)
+            ui.Property("Host name", machine.hostname, copyable: true)
+            ui.Property("Kernel", machine.kernel, copyable: true)
             if let model = machine.cpu_model {
                 ui.Property("Processor", model)
             }

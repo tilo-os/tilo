@@ -1089,7 +1089,7 @@ view job_row(job: device.PrintJob, printers: device.Printers, cancel: State<Text
                         on press: set(cancel, job.id)
                     }
                 } else if job_failed(job) {
-                    ui.Button("Retry", size: .small) {
+                    ui.Button("Retry", icon: .refresh, size: .small) {
                         on press: device.retry_job(device.printers, job: job.id)
                     }
                 } else {
@@ -1233,7 +1233,7 @@ view discover_pane(printers: device.Printers) {
                 icon: .printer,
             ) {
                 trailing: {
-                    ui.Button("Add", size: .small, role: .primary) {
+                    ui.Button("Add", icon: .plus, size: .small, role: .primary) {
                         on press: device.add(device.printers, uri: found.uri, name: found.name)
                     }
                 }

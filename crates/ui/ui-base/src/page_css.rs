@@ -186,8 +186,15 @@ pub fn theme_css(theme: &Theme) -> String {
         colors.semantic.danger,
         crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
     );
-    let (_, face_edge, _) = secondary_face_colors(theme, false, false);
+    let (secondary_rest, face_edge, _) = secondary_face_colors(theme, false, false);
+    let (secondary_hover, _, _) = secondary_face_colors(theme, true, false);
     let (held, _, _) = secondary_face_colors(theme, false, true);
+    let danger_wash = {
+        let l = crate::color::Oklch::from_color(secondary_rest).l;
+        let d = crate::color::Oklch::from_color(colors.semantic.danger);
+        crate::color::oklch(l, 0.035, d.h)
+    };
+    let field_edge = crate::surface::edge_on(colors.surfaces.raised);
     let ground = crate::chrome::panel_ground(theme);
     let lift = crate::surface::floating_lift(theme)
         .iter()
@@ -207,15 +214,20 @@ pub fn theme_css(theme: &Theme) -> String {
         .collect::<Vec<_>>()
         .join(",");
     let floating = format!(
-        "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};",
+        "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};--tilo-material:{};--tilo-material-blur:{}px;",
         rgba(ground),
         f64::from(tokens.radii.panel),
         rgba(crate::surface::edge_on(ground)),
         theme.tokens.icon_stroke_px,
+        rgba(colors.surfaces.material),
+        colors.surfaces.material_blur_px,
     );
     let menu_props = format!(
-        "{floating}--tilo-face-edge:{};--tilo-held:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};--tilo-danger:{};",
+        "{floating}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};--tilo-danger:{};--tilo-danger-wash:{};",
         face_edge.map_or_else(|| "transparent".to_owned(), rgba),
+        rgba(field_edge),
+        rgba(held),
+        rgba(secondary_hover),
         rgba(held),
         (line + f64::from(tokens.spacing.s2)).max(f64::from(tokens.metrics.menu_row_height)),
         f64::from(tokens.spacing.s3) - inset,
@@ -223,14 +235,20 @@ pub fn theme_css(theme: &Theme) -> String {
         tokens.spacing.s2,
         rgba(crate::chrome::panel_border(theme)),
         rgba(danger),
+        rgba(danger_wash),
     );
     format!(
-        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;{type_roles}}}",
+        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-selected-hover:{};--tilo-selection-tint:{};--tilo-base:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-inspector:{};--tilo-content-edge:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-accent-hover:{};--tilo-accent-pressed:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;--tilo-item-radius:{}px;{type_roles}}}",
         tint(content, true, false),
         tint(content, false, true),
-        rgba(colors.surfaces.raised),
+        rgba(colors.intent.selection),
+        rgba(colors.intent.selection_hover),
+        rgba(colors.intent.selection_tint),
+        rgba(colors.surfaces.base),
         rgba(colors.surfaces.content),
         rgba(colors.surfaces.sidebar),
+        rgba(colors.surfaces.inspector),
+        rgba(colors.surfaces.content_edge),
         rgba(colors.surfaces.raised),
         rgba(colors.surfaces.overlay),
         rgba(theme.text_primary),
@@ -239,9 +257,12 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(theme.border_standard),
         rgba(theme.border_focus),
         rgba(colors.intent.accent),
+        rgba(colors.intent.accent_hover),
+        rgba(colors.intent.accent_pressed),
         rgba(colors.intent.on_accent),
         theme.radius_standard,
         theme.tokens.radii.control,
+        theme.tokens.radii.detail,
     )
 }
 
@@ -252,3 +273,7 @@ pub fn theme_css(theme: &Theme) -> String {
 /// Under it Chromium floors the face's ascent: a 13 px label (ascent 12.61) stands its baseline
 /// 1 px above the app's, while 12, 14, 16 and 20 px land on the app's row.
 pub const PAGE_CSS: &str = include_str!("page.css");
+
+/// Stylesheet for the unified semantic web component renderers (`impl WebRender for W` across
+/// `crates/ui/*`), driven exclusively by `--tilo-*` custom properties from [`theme_css`].
+pub const WEB_COMPONENTS_CSS: &str = include_str!("web_components.css");

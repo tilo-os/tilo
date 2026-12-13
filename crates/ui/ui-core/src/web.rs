@@ -1,0 +1,1824 @@
+//! Co-located Web (semantic HTML) and Android (`PlatformNode` IR) renderers for all 66 described
+//! components in `tilo-ui` (`ui-core`).
+//!
+//! Auto-discovered by `tilo-component-scan` and wired onto `TOOLKIT` alongside Native
+//! (`impl Described for W`), consuming the exact same typed `W::Props`.
+
+use std::fmt::Write as _;
+
+use tilo_ui_base::component::{
+    AndroidRender, PlatformNode, PlatformRenderCtx, WebRender, WebRenderCtx,
+};
+use tilo_ui_base::page_css::escape;
+use tilo_ui_base::widget::Tone;
+
+use crate::control_hints::{ControlHints, ControlHintsProps};
+use crate::widget::{
+    Avatar, AvatarProps, Backdrop, BackdropProps, Banner, BannerKind, BannerProps, BarChip,
+    BarChipProps, CanvasPlace, Card, CardGridProps, CardProps, ChangeMark, ChangeMarkProps, Charge,
+    ChargeProps, ColorSwatchPicker, ColorSwatchPickerProps, ControlRow, ControlRowProps,
+    CropEditor, CurveEditor, CurveEditorProps, DataTableProps, DateField, DateFieldProps,
+    DatePicker, DatePickerProps, DeclaredInputHint, DeclaredModal, DeclaredPanel, DeclaredPopover,
+    DeclaredPopoverButton, DeclaredTransport, DescribedCardGrid, DescribedList, DescribedTable,
+    DescribedTreeView, DisclosureRow, DisclosureRowProps, DragRun, DragRunProps, DragSource,
+    DragSourceProps, DropTarget, DropTargetProps, DropZone, DropZoneProps, Dropdown, DropdownProps,
+    EditableLabel, EditableLabelProps, EmojiPane, EmojiPaneProps, EmptyState, EmptyStateProps,
+    Facts, FactsProps, FloatingPanelProps, IconProps, IconWidget, Image, ImageCropEditorProps,
+    ImageProps, InputHintProps, KeyHints, KeyHintsProps, Labelled, LabelledProps, ListRow,
+    ListRowProps, MediaCard, MediaCardProps, MediaGrid, MediaGridProps, MediaTransportProps,
+    ModalProps, NavList, NavListProps, ObjectHeader, ObjectHeaderProps, Page, PaintSurface,
+    PaintSurfaceProps, PlaceProps, PopoverProps, PropertyList, PropertyListProps, QrProps,
+    QrWidget, Readout, ReadoutProps, ScrollProps, Scrollable, Section, SectionDivider,
+    SectionDividerProps, SectionProps, Sheet, SheetProps, SignalMeter, SignalMeterProps, Skeleton,
+    SkeletonProps, Slider, SliderProps, StatusLine, StatusLineProps, Stepper, StepperProps,
+    StrokePreview, StrokePreviewProps, Terminal, TerminalProps, TextStack, TextStackProps,
+    TimePicker, TimePickerProps, Toggle, ToggleGroup, ToggleGroupProps, ToggleProps, Toolbar,
+    ToolbarProps, TreeViewProps, ViewTabs, ViewTabsProps, VirtualListProps, WindowWell,
+    WindowWellProps,
+};
+
+fn tone_cls(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Presence(_) => "tone-accent",
+        Tone::Success => "tone-success",
+        Tone::Warning => "tone-warning",
+        Tone::Danger => "tone-danger",
+        Tone::Info => "tone-info",
+        Tone::Neutral => "tone-neutral",
+    }
+}
+
+fn initials(name: &str) -> String {
+    let mut out: String = name
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .collect();
+    if out.is_empty() {
+        out.push('?');
+    }
+    out.to_uppercase()
+}
+
+// ── Card & CardGrid ─────────────────────────────────────────────────────────
+
+impl WebRender for Card {
+    fn render_web(props: CardProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let interactive = ctx.has_event("activate") || props.item.is_some();
+        let sel = if props.selected { " selected" } else { "" };
+        let click = if interactive { " interactive" } else { "" };
+        let _ = write!(out, "<section class=\"w-card{sel}{click}\"");
+        ctx.write_key_attr(out);
+        if let Some(a11y) = props
+            .accessible_name
+            .as_deref()
+            .or(props.title.as_deref())
+            .filter(|s| !s.is_empty())
+        {
+            let _ = write!(out, " aria-label=\"{}\"", escape(a11y));
+        }
+        if interactive {
+            ctx.write_event_attrs("activate", out);
+            out.push_str(" tabindex=\"0\"");
+        }
+        out.push('>');
+        if props.title.as_deref().is_some_and(|s| !s.is_empty()) || props.icon.is_some() {
+            out.push_str("<header class=\"w-card-head\">");
+            if let Some(icon) = props.icon {
+                out.push_str(&ctx.icon_svg(icon));
+            }
+            if let Some(t) = props.title.as_deref().filter(|s| !s.is_empty()) {
+                let _ = write!(out, "<h3 class=\"w-card-title\">{}</h3>", escape(t));
+            }
+            if let Some(c) = props.count
+                && c > 0
+            {
+                let _ = write!(out, "<span class=\"w-badge tone-neutral\">{c}</span>");
+            }
+            out.push_str("</header>");
+        }
+        out.push_str("<div class=\"w-card-body\">");
+        if ctx.has_part("body") {
+            ctx.render_part("body", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div></section>");
+    }
+}
+
+impl AndroidRender for Card {
+    fn render_android(props: CardProps, ctx: &mut PlatformRenderCtx<'_>) -> PlatformNode {
+        let mut node = PlatformNode::new("tilo.android.Card", ctx.key())
+            .flag("selected", props.selected)
+            .part("body", ctx.render_part("body"))
+            .semantics("Group", props.accessible_name.or(props.title.clone()));
+        if let Some(title) = props.title {
+            node = node.text("title", title);
+        }
+        if ctx.has_event("activate") {
+            node = node.event("activate");
+        }
+        node
+    }
+}
+
+impl WebRender for DescribedCardGrid {
+    fn render_web(props: CardGridProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-card-grid\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        if ctx.has_part("cards") {
+            ctx.render_part("cards", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── Section, DisclosureRow, Labelled, Page, Scrollable ──────────────────────
+
+impl WebRender for Section {
+    fn render_web(props: SectionProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let open = props.expanded.unwrap_or(true);
+        out.push_str("<section class=\"w-section\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref().or(props.title.as_deref()) {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        if let Some(title) = props.title.as_deref().filter(|s| !s.is_empty()) {
+            if props.collapsible {
+                let _ = write!(
+                    out,
+                    "<button type=\"button\" class=\"w-section-head collapsible\" aria-expanded=\"{open}\""
+                );
+                if ctx.has_event("toggle") {
+                    ctx.write_event_attrs("toggle", out);
+                }
+                let _ = write!(
+                    out,
+                    "><span>{}</span><span class=\"w-chevron\">{}</span></button>",
+                    escape(title),
+                    if open { "▾" } else { "▸" }
+                );
+            } else {
+                let _ = write!(out, "<h2 class=\"w-section-head\">{}</h2>", escape(title));
+            }
+        }
+        if open {
+            out.push_str("<div class=\"w-section-body\">");
+            if ctx.has_part("content") {
+                ctx.render_part("content", out);
+            } else {
+                ctx.render_default_children(out);
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</section>");
+    }
+}
+
+impl WebRender for DisclosureRow {
+    fn render_web(props: DisclosureRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let open = props.expanded.unwrap_or(false);
+        let dense = if props.dense { " dense" } else { "" };
+        let _ = write!(out, "<div class=\"w-disclosure{dense}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"w-disclosure-head\" aria-expanded=\"{open}\""
+        );
+        if ctx.has_event("toggle") {
+            ctx.write_event_attrs("toggle", out);
+        }
+        out.push('>');
+        if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        let _ = write!(
+            out,
+            "<span class=\"w-disclosure-title\">{}</span>",
+            escape(&props.title)
+        );
+        if let Some(sec) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<span class=\"w-text secondary\">{}</span>",
+                escape(sec)
+            );
+        }
+        let _ = write!(
+            out,
+            "<span class=\"w-chevron\">{}</span></button>",
+            if open { "▾" } else { "▸" }
+        );
+        if open {
+            out.push_str("<div class=\"w-disclosure-body\">");
+            if ctx.has_part("body") {
+                ctx.render_part("body", out);
+            } else {
+                ctx.render_default_children(out);
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Labelled {
+    fn render_web(props: LabelledProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-labelled\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<label class=\"w-labelled-label\">{}</label>",
+            escape(&props.label)
+        );
+        if ctx.has_part("content") {
+            ctx.render_part("content", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        if let Some(desc) = props.description.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-field-msg\">{}</div>", escape(desc));
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Page {
+    fn render_web(
+        _props: <Self as tilo_ui_base::component::Described>::Props,
+        ctx: &mut WebRenderCtx<'_>,
+        out: &mut String,
+    ) {
+        out.push_str("<div class=\"w-page\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if ctx.has_part("content") {
+            ctx.render_part("content", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Scrollable {
+    fn render_web(props: ScrollProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let mut cls = String::from("w-scroll");
+        if props.across {
+            cls.push_str(" across");
+        }
+        if props.fill_height {
+            cls.push_str(" fill");
+        }
+        let _ = write!(out, "<div class=\"{cls}\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        if ctx.has_part("content") {
+            ctx.render_part("content", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── ListRow, ControlRow, VirtualList, DataTable, TreeView, NavList ──────────
+
+impl WebRender for ListRow {
+    fn render_web(props: ListRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let interactive = ctx.has_event("activate") || props.item.is_some();
+        let mut cls = String::from("w-list-row");
+        if props.selected {
+            cls.push_str(" selected");
+        }
+        if props.dense {
+            cls.push_str(" dense");
+        }
+        if props.quiet {
+            cls.push_str(" quiet");
+        }
+        if interactive {
+            cls.push_str(" interactive");
+        }
+        let _ = write!(out, "<div class=\"{cls}\" role=\"listitem\"");
+        ctx.write_key_attr(out);
+        if interactive {
+            ctx.write_event_attrs("activate", out);
+            out.push_str(" tabindex=\"0\"");
+        }
+        out.push('>');
+        if let Some(checked) = props.checkbox.as_ref() {
+            let is_checked = checked.state.get();
+            let _ = write!(
+                out,
+                "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\"{}>",
+                escape(ctx.key()),
+                if is_checked { " checked" } else { "" }
+            );
+        }
+        if ctx.has_part("leading") {
+            out.push_str("<div class=\"w-row-lead\">");
+            ctx.render_part("leading", out);
+            out.push_str("</div>");
+        } else if let Some(icon) = props.icon {
+            out.push_str("<span class=\"w-row-icon\">");
+            out.push_str(&ctx.icon_svg(icon));
+            out.push_str("</span>");
+        } else if let Some(person) = props.avatar.as_ref() {
+            let av_name = person
+                .who
+                .as_ref()
+                .map(|w| w.name.as_str())
+                .or(person.name.as_deref())
+                .unwrap_or("");
+            let _ = write!(
+                out,
+                "<span class=\"w-avatar small\" title=\"{}\">{}</span>",
+                escape(av_name),
+                escape(&initials(av_name))
+            );
+        }
+        out.push_str("<div class=\"w-row-main\">");
+        out.push_str("<div class=\"w-row-title-line\">");
+        if let Some(prefix) = props.prefix.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<span class=\"w-row-prefix\">{}</span>",
+                escape(prefix)
+            );
+        }
+        let _ = write!(
+            out,
+            "<span class=\"w-row-title\">{}</span>",
+            escape(&props.title)
+        );
+        if let Some(badge) = props.badge.as_deref().filter(|s| !s.is_empty()) {
+            let tone = tone_cls(props.tone);
+            let _ = write!(
+                out,
+                "<span class=\"w-badge {tone}\">{}</span>",
+                escape(badge)
+            );
+        }
+        out.push_str("</div>");
+        if let Some(sec) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-row-sub\">{}</div>", escape(sec));
+        }
+        if let Some(note) = props.note.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-row-note\">{}</div>", escape(note));
+        }
+        if ctx.has_part("below") {
+            out.push_str("<div class=\"w-row-below\">");
+            ctx.render_part("below", out);
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+        if let Some(val) = props.value.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<span class=\"w-row-val\">{}</span>", escape(val));
+        }
+        if let Some(meta) = props.meta.as_deref().filter(|s| !s.is_empty()) {
+            let tone = tone_cls(props.meta_tone);
+            let _ = write!(
+                out,
+                "<span class=\"w-row-meta {tone}\">{}</span>",
+                escape(meta)
+            );
+        }
+        if ctx.has_part("trailing") {
+            out.push_str("<div class=\"w-row-trail\">");
+            ctx.render_part("trailing", out);
+            out.push_str("</div>");
+        }
+        if props.disclosure {
+            out.push_str("<span class=\"w-row-chevron\" aria-hidden=\"true\">›</span>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for ControlRow {
+    fn render_web(props: ControlRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let sel = if props.selected { " selected" } else { "" };
+        let _ = write!(out, "<div class=\"w-control-row{sel}\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        if ctx.has_event("choose") {
+            ctx.write_event_attrs("choose", out);
+        }
+        out.push('>');
+        if ctx.has_part("children") {
+            ctx.render_part("children", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DescribedList {
+    fn render_web(props: VirtualListProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-vlist\" role=\"list\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        if ctx.has_part("rows") {
+            ctx.render_part("rows", out);
+        } else {
+            ctx.render_rows("rows", out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DescribedTable {
+    fn render_web(props: DataTableProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-table-wrap\"");
+        ctx.write_key_attr(out);
+        out.push_str("><table class=\"w-table\"");
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        if !props.columns.is_empty() {
+            out.push_str("<thead><tr>");
+            for col in &props.columns {
+                let _ = write!(out, "<th>{}</th>", escape(&col.header));
+            }
+            out.push_str("</tr></thead>");
+        }
+        out.push_str("<tbody>");
+        if ctx.has_part("rows") {
+            ctx.render_part("rows", out);
+        } else {
+            ctx.render_rows("rows", out);
+        }
+        out.push_str("</tbody></table></div>");
+    }
+}
+
+impl WebRender for DescribedTreeView {
+    fn render_web(props: TreeViewProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-tree\" role=\"tree\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        if ctx.has_part("nodes") {
+            ctx.render_part("nodes", out);
+        } else {
+            ctx.render_rows("nodes", out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for NavList {
+    fn render_web(props: NavListProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let rail = if props.rail { " rail" } else { "" };
+        let _ = write!(out, "<nav class=\"w-nav-list{rail}\"");
+        ctx.write_key_attr(out);
+        if let Some(t) = props.title.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(t));
+        }
+        out.push('>');
+        if ctx.has_part("items") || ctx.has_part("") {
+            ctx.render_part("items", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</nav>");
+    }
+}
+
+// ── Toggle, Slider, ToggleGroup, ViewTabs, Dropdown, Date/Time ──────────────
+
+impl WebRender for Toggle {
+    fn render_web(props: ToggleProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let checked = props
+            .shown
+            .or_else(|| ctx.binding_bool())
+            .unwrap_or_else(|| props.value.state.get());
+        let dis = if !props.enabled { " disabled" } else { "" };
+        out.push_str("<label class=\"w-toggle\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        out.push_str("<input type=\"checkbox\" role=\"switch\"");
+        ctx.write_key_attr(out);
+        if ctx.has_event("check") {
+            ctx.write_event_attrs("check", out);
+        } else {
+            out.push_str(" data-a=\"toggle\"");
+        }
+        if checked {
+            out.push_str(" checked");
+        }
+        if let Some(name) = props.accessible_name.as_deref().or(props.label.as_deref()) {
+            let _ = write!(out, " aria-label=\"{}\"", escape(name));
+        }
+        out.push_str(dis);
+        out.push_str("><span class=\"w-toggle-track\"></span>");
+        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<span class=\"w-toggle-label\">{}</span>",
+                escape(label)
+            );
+        }
+        out.push_str("</label>");
+    }
+}
+
+impl AndroidRender for Toggle {
+    fn render_android(props: ToggleProps, ctx: &mut PlatformRenderCtx<'_>) -> PlatformNode {
+        let mut node = PlatformNode::new("tilo.android.Switch", ctx.key())
+            .flag(
+                "checked",
+                props.shown.unwrap_or_else(|| props.value.state.get()),
+            )
+            .flag("enabled", props.enabled)
+            .semantics("Switch", props.accessible_name.or(props.label.clone()));
+        if let Some(label) = props.label {
+            node = node.text("label", label);
+        }
+        if ctx.has_event("check") {
+            node = node.event("check");
+        }
+        node
+    }
+}
+
+impl WebRender for Slider {
+    fn render_web(props: SliderProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_float()
+            .unwrap_or_else(|| props.value.state.get());
+        let min = props.min.unwrap_or(0.0);
+        let max = props.max.unwrap_or(100.0);
+        let step = props.step.unwrap_or(1.0);
+        out.push_str("<div class=\"w-slider\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<span class=\"w-slider-label\">{}</span>",
+                escape(label)
+            );
+        }
+        let _ = write!(
+            out,
+            "<input type=\"range\" class=\"w-slider-input\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{val}\" data-a=\"edit\" data-k=\"{}\"",
+            escape(ctx.key())
+        );
+        if !props.enabled {
+            out.push_str(" disabled");
+        }
+        out.push('>');
+        if props.shows_value {
+            let _ = write!(
+                out,
+                "<span class=\"w-text secondary numeric\">{val:.1}</span>"
+            );
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for ToggleGroup {
+    fn render_web(props: ToggleGroupProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let fill = if props.fill { " fill" } else { "" };
+        let _ = write!(out, "<div class=\"w-seg-group{fill}\" role=\"radiogroup\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref().or(props.caption.as_deref()) {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        for (i, opt) in props.options.iter().enumerate() {
+            let sel = props.selected == Some(i as i64);
+            let cls = if sel { "w-seg active" } else { "w-seg" };
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"{cls}\" role=\"radio\" aria-checked=\"{sel}\" \
+                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\"",
+                escape(ctx.key())
+            );
+            if !props.enabled {
+                out.push_str(" disabled");
+            }
+            out.push('>');
+            if let Some(icon) = opt.icon {
+                out.push_str(&ctx.icon_svg(icon));
+            }
+            if !opt.label.is_empty() {
+                let _ = write!(out, "<span>{}</span>", escape(&opt.label));
+            }
+            out.push_str("</button>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for ViewTabs {
+    fn render_web(props: ViewTabsProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let fill = if props.fill { " fill" } else { "" };
+        let _ = write!(
+            out,
+            "<div class=\"w-seg-group w-view-tabs{fill}\" role=\"tablist\""
+        );
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        for (i, tab) in props.tabs.iter().enumerate() {
+            let sel = props.selected == Some(i as i64);
+            let cls = if sel { "w-seg active" } else { "w-seg" };
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"{cls}\" role=\"tab\" aria-selected=\"{sel}\" \
+                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\"",
+                escape(ctx.key())
+            );
+            if !props.enabled {
+                out.push_str(" disabled");
+            }
+            out.push('>');
+            if let Some(icon) = tab.icon {
+                out.push_str(&ctx.icon_svg(icon));
+            }
+            if !tab.label.is_empty() {
+                let _ = write!(out, "<span>{}</span>", escape(&tab.label));
+            }
+            out.push_str("</button>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Dropdown {
+    fn render_web(props: DropdownProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let current = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let fill = if props.fill { " fill" } else { "" };
+        let _ = write!(
+            out,
+            "<select class=\"w-select{fill}\" data-a=\"fire\" data-ev=\"change\""
+        );
+        ctx.write_key_attr(out);
+        if let Some(cap) = props.caption.as_deref().or(props.placeholder.as_deref()) {
+            let _ = write!(out, " aria-label=\"{}\"", escape(cap));
+        }
+        if !props.enabled {
+            out.push_str(" disabled");
+        }
+        out.push('>');
+        for (i, opt) in props.options.iter().enumerate() {
+            let val = props
+                .values
+                .get(i)
+                .map(String::as_str)
+                .unwrap_or(opt.as_str());
+            let sel = val == current || opt == &current;
+            let _ = write!(
+                out,
+                "<option value=\"{}\"{}>{}</option>",
+                escape(val),
+                if sel { " selected" } else { "" },
+                escape(opt)
+            );
+        }
+        out.push_str("</select>");
+    }
+}
+
+impl WebRender for EditableLabel {
+    fn render_web(props: EditableLabelProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let ph = props.placeholder.as_deref().unwrap_or("");
+        let title_cls = if props.title { " title" } else { "" };
+        let _ = write!(
+            out,
+            "<input type=\"text\" class=\"w-input w-editable-label{title_cls}\" data-a=\"edit\" data-k=\"{}\" value=\"{}\" placeholder=\"{}\">",
+            escape(ctx.key()),
+            escape(&val),
+            escape(ph)
+        );
+    }
+}
+
+impl WebRender for DateField {
+    fn render_web(props: DateFieldProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .or(props.at)
+            .unwrap_or_else(|| props.value.state.get());
+        let date_part = val.split('T').next().unwrap_or(&val);
+        let _ = write!(
+            out,
+            "<input type=\"date\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
+            escape(ctx.key()),
+            escape(date_part)
+        );
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+    }
+}
+
+impl WebRender for DatePicker {
+    fn render_web(props: DatePickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let date_part = val.split('T').next().unwrap_or(&val);
+        let _ = write!(
+            out,
+            "<input type=\"date\" class=\"w-input w-date-picker\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
+            escape(ctx.key()),
+            escape(date_part)
+        );
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+    }
+}
+
+impl WebRender for TimePicker {
+    fn render_web(props: TimePickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let _ = write!(
+            out,
+            "<input type=\"time\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
+            escape(ctx.key()),
+            escape(&val)
+        );
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+    }
+}
+
+// ── Feedback & Status: EmptyState, Banner, Avatar, IconWidget, Image, Skeleton, Facts, PropertyList ──
+
+impl WebRender for EmptyState {
+    fn render_web(props: EmptyStateProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let mut cls = String::from("w-empty");
+        if props.inline {
+            cls.push_str(" inline");
+        }
+        if props.error {
+            cls.push_str(" error");
+        }
+        let _ = write!(out, "<div class=\"{cls}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(icon) = props.icon {
+            out.push_str("<div class=\"w-empty-icon\">");
+            out.push_str(&ctx.icon_svg(icon));
+            out.push_str("</div>");
+        }
+        let _ = write!(
+            out,
+            "<div class=\"w-empty-title\">{}</div>",
+            escape(&props.title)
+        );
+        if let Some(msg) = props.message.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-empty-msg\">{}</div>", escape(msg));
+        }
+        if let Some(act) = props.action.as_deref().filter(|s| !s.is_empty())
+            && ctx.has_event("act")
+        {
+            out.push_str("<button type=\"button\" class=\"w-btn primary\"");
+            ctx.write_event_attrs("act", out);
+            let _ = write!(out, ">{}</button>", escape(act));
+        }
+        if let Some(hint) = props.hint.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-empty-hint\">{}</div>", escape(hint));
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Banner {
+    fn render_web(props: BannerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let kind_cls = match props.kind {
+            Some(BannerKind::Success) => "tone-success",
+            Some(BannerKind::Warning) => "tone-warning",
+            Some(BannerKind::Error) => "tone-danger",
+            Some(BannerKind::Neutral) => "tone-neutral",
+            Some(BannerKind::Info) | None => "tone-info",
+        };
+        let bare = if props.bare { " bare" } else { "" };
+        let _ = write!(
+            out,
+            "<div class=\"w-banner {kind_cls}{bare}\" role=\"status\""
+        );
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        out.push_str("<div class=\"w-banner-body\">");
+        let _ = write!(
+            out,
+            "<div class=\"w-banner-title\">{}</div>",
+            escape(&props.title)
+        );
+        if let Some(msg) = props.message.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-banner-msg\">{}</div>", escape(msg));
+        }
+        out.push_str("</div>");
+        if let Some(act) = props.action.as_deref().filter(|s| !s.is_empty())
+            && ctx.has_event("act")
+        {
+            out.push_str("<button type=\"button\" class=\"w-btn secondary small\"");
+            ctx.write_event_attrs("act", out);
+            let _ = write!(out, ">{}</button>", escape(act));
+        }
+        if ctx.has_event("dismiss") {
+            out.push_str(
+                "<button type=\"button\" class=\"w-btn plain icon-only\" aria-label=\"Dismiss\"",
+            );
+            ctx.write_event_attrs("dismiss", out);
+            out.push_str(">×</button>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Avatar {
+    fn render_web(props: AvatarProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let name = props
+            .name
+            .as_deref()
+            .or_else(|| props.who.as_ref().map(|p| p.name.as_str()))
+            .unwrap_or("");
+        let sq = if props.square { " square" } else { "" };
+        let _ = write!(out, "<span class=\"w-avatar{sq}\"");
+        ctx.write_key_attr(out);
+        if !name.is_empty() {
+            let _ = write!(
+                out,
+                " title=\"{}\" aria-label=\"{}\"",
+                escape(name),
+                escape(name)
+            );
+        }
+        out.push('>');
+        if let Some(icon) = props.glyph {
+            out.push_str(&ctx.icon_svg(icon));
+        } else {
+            out.push_str(&escape(&initials(name)));
+        }
+        out.push_str("</span>");
+    }
+}
+
+impl WebRender for IconWidget {
+    fn render_web(props: IconProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let tone = props.tone.map(tone_cls).unwrap_or("");
+        let sec = if props.secondary { " secondary" } else { "" };
+        let acc = if props.accent { " tone-accent" } else { "" };
+        let _ = write!(out, "<span class=\"w-icon {tone}{sec}{acc}\"");
+        ctx.write_key_attr(out);
+        if let Some(desc) = props.description.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, " role=\"img\" aria-label=\"{}\"", escape(desc));
+        }
+        out.push('>');
+        out.push_str(&ctx.icon_svg(props.icon));
+        out.push_str("</span>");
+    }
+}
+
+impl WebRender for Image {
+    fn render_web(props: ImageProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let alt = props.alt.as_deref().unwrap_or("");
+        let src = props.src.as_str();
+        if src.starts_with("http://")
+            || src.starts_with("https://")
+            || src.starts_with("data:image/")
+        {
+            let _ = write!(
+                out,
+                "<img class=\"w-image\" src=\"{}\" alt=\"{}\"",
+                escape(src),
+                escape(alt)
+            );
+            ctx.write_key_attr(out);
+            out.push('>');
+        } else {
+            out.push_str("<div class=\"w-image-placeholder\" role=\"img\"");
+            ctx.write_key_attr(out);
+            let _ = write!(out, " aria-label=\"{}\">{}</div>", escape(alt), escape(alt));
+        }
+    }
+}
+
+impl WebRender for Skeleton {
+    fn render_web(props: SkeletonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let lines = props.lines.unwrap_or(1).clamp(1, 10);
+        out.push_str("<div class=\"w-skeleton\" aria-hidden=\"true\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        for _ in 0..lines {
+            out.push_str("<div class=\"w-skeleton-line\"></div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Facts {
+    fn render_web(_props: FactsProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<dl class=\"w-facts\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if ctx.has_part("facts") {
+            ctx.render_part("facts", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</dl>");
+    }
+}
+
+impl WebRender for PropertyList {
+    fn render_web(props: PropertyListProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let striped = if props.striped { " striped" } else { "" };
+        let _ = write!(out, "<dl class=\"w-props{striped}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if ctx.has_part("properties") {
+            ctx.render_part("properties", out);
+        } else {
+            for p in &props.properties {
+                let _ = write!(
+                    out,
+                    "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
+                    escape(&p.label),
+                    escape(&p.value)
+                );
+            }
+        }
+        out.push_str("</dl>");
+    }
+}
+
+impl WebRender for StatusLine {
+    fn render_web(props: StatusLineProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-status-line\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, ">{}</div>", escape(&props.text));
+    }
+}
+
+impl WebRender for ObjectHeader {
+    fn render_web(props: ObjectHeaderProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<header class=\"w-obj-header\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        out.push_str("<div>");
+        let _ = write!(
+            out,
+            "<h2 class=\"w-text role-heading\">{}</h2>",
+            escape(&props.title)
+        );
+        if let Some(cap) = props.caption.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-text secondary\">{}</div>", escape(cap));
+        }
+        out.push_str("</div></header>");
+    }
+}
+
+impl WebRender for TextStack {
+    fn render_web(props: TextStackProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let dense = if props.dense { " dense" } else { "" };
+        let _ = write!(out, "<div class=\"w-text-stack{dense}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<div class=\"w-row-title\">{}</div>",
+            escape(&props.title)
+        );
+        if let Some(s) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-row-sub\">{}</div>", escape(s));
+        }
+        if let Some(t) = props.tertiary.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-row-note\">{}</div>", escape(t));
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── Overlays, Toolbars, Specialized Widgets ─────────────────────────────────
+
+impl WebRender for DeclaredModal {
+    fn render_web(props: ModalProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        if !props.open {
+            return;
+        }
+        out.push_str("<div class=\"w-modal-backdrop\"><div class=\"w-modal\" role=\"dialog\" aria-modal=\"true\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, " aria-label=\"{}\">", escape(&props.title));
+        let _ = write!(
+            out,
+            "<h2 class=\"w-modal-title\">{}</h2>",
+            escape(&props.title)
+        );
+        if let Some(d) = props.description.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<p class=\"w-modal-desc\">{}</p>", escape(d));
+        }
+        if ctx.has_part("body") {
+            out.push_str("<div class=\"w-modal-body\">");
+            ctx.render_part("body", out);
+            out.push_str("</div>");
+        }
+        out.push_str("<div class=\"w-modal-actions\">");
+        if let Some(s) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
+            out.push_str("<button type=\"button\" class=\"w-btn secondary\"");
+            ctx.write_event_attrs("act_secondary", out);
+            let _ = write!(out, ">{}</button>", escape(s));
+        }
+        if let Some(p) = props.primary.as_deref().filter(|s| !s.is_empty()) {
+            let role = if props.destructive {
+                "destructive"
+            } else {
+                "primary"
+            };
+            let _ = write!(out, "<button type=\"button\" class=\"w-btn {role}\"");
+            ctx.write_event_attrs("act_primary", out);
+            let _ = write!(out, ">{}</button>", escape(p));
+        }
+        out.push_str("</div></div></div>");
+    }
+}
+
+impl WebRender for DeclaredPanel {
+    fn render_web(props: FloatingPanelProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        if props.shown == Some(false) {
+            return;
+        }
+        out.push_str("<div class=\"w-panel\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        if ctx.has_part("header") {
+            out.push_str("<div class=\"w-panel-head\">");
+            ctx.render_part("header", out);
+            out.push_str("</div>");
+        }
+        out.push_str("<div class=\"w-panel-body\">");
+        ctx.render_part("body", out);
+        out.push_str("</div>");
+        if ctx.has_part("footer") {
+            out.push_str("<div class=\"w-panel-foot\">");
+            ctx.render_part("footer", out);
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DeclaredPopover {
+    fn render_web(props: PopoverProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-popover-wrap\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if ctx.has_part("anchor") {
+            ctx.render_part("anchor", out);
+        }
+        if props.open {
+            out.push_str("<div class=\"w-popover-body\">");
+            ctx.render_part("content", out);
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DeclaredPopoverButton {
+    fn render_web(
+        props: <Self as tilo_ui_base::component::Described>::Props,
+        ctx: &mut WebRenderCtx<'_>,
+        out: &mut String,
+    ) {
+        let key = ctx.key().to_owned();
+        let open = ctx.is_menu_open(&key);
+        out.push_str("<div class=\"w-menu-wrap\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"w-btn secondary\" data-a=\"menu_toggle\" data-k=\"{}\" aria-expanded=\"{open}\">",
+            escape(&key)
+        );
+        if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        if !props.icon_only && !props.label.is_empty() {
+            let _ = write!(out, "<span>{}</span>", escape(&props.label));
+        }
+        out.push_str("</button>");
+        if open {
+            out.push_str("<div class=\"w-popover-body\">");
+            ctx.render_part("content", out);
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Toolbar {
+    fn render_web(props: ToolbarProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let dir = if props.vertical { " vertical" } else { "" };
+        let _ = write!(out, "<div class=\"w-toolbar{dir}\" role=\"toolbar\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if ctx.has_part("items") {
+            ctx.render_part("items", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Stepper {
+    fn render_web(props: StepperProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let cur = props.current.unwrap_or(0);
+        out.push_str("<ol class=\"w-stepper\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        for (i, step) in props.steps.iter().enumerate() {
+            let cls = if (i as i64) < cur {
+                "w-step done"
+            } else if i as i64 == cur {
+                "w-step active"
+            } else {
+                "w-step"
+            };
+            let _ = write!(
+                out,
+                "<li class=\"{cls}\"><span>{}</span></li>",
+                escape(step)
+            );
+        }
+        out.push_str("</ol>");
+    }
+}
+
+impl WebRender for Sheet {
+    fn render_web(props: SheetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let sel = props.selection.as_deref().unwrap_or("");
+        out.push_str("<div class=\"w-sheet\" role=\"grid\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        if !sel.is_empty() {
+            let _ = write!(out, " data-selection=\"{}\"", escape(sel));
+        }
+        out.push('>');
+        // Formula / active-cell bar
+        let active_text = if !sel.is_empty() {
+            props
+                .cells
+                .iter()
+                .find(|c| c.cell.eq_ignore_ascii_case(sel))
+                .map(|c| c.text.as_str())
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            "<div class=\"w-sheet-bar\"><span class=\"w-sheet-addr numeric\">{}</span>\
+             <span class=\"w-sheet-formula\">{}</span></div>",
+            escape(if sel.is_empty() { "A1" } else { sel }),
+            escape(active_text)
+        );
+        let rows = props.rows.clamp(1, 60) as usize;
+        let cols = props.columns.clamp(1, 26) as usize;
+        out.push_str("<div class=\"w-sheet-scroll\"><table class=\"w-sheet-table\"><thead><tr><th class=\"w-sheet-corner\"></th>");
+        for c in 0..cols {
+            let col_letter = char::from(b'A' + (c as u8 % 26));
+            let _ = write!(out, "<th scope=\"col\">{col_letter}</th>");
+        }
+        out.push_str("</tr></thead><tbody>");
+        for r in 0..rows {
+            let _ = write!(
+                out,
+                "<tr><th scope=\"row\" class=\"w-sheet-rowhdr\">{}</th>",
+                r + 1
+            );
+            for c in 0..cols {
+                let col_letter = char::from(b'A' + (c as u8 % 26));
+                let addr = format!("{col_letter}{}", r + 1);
+                let cell = props
+                    .cells
+                    .iter()
+                    .find(|cell| cell.cell.eq_ignore_ascii_case(&addr));
+                let mut cls = String::from("w-sheet-cell");
+                if !sel.is_empty() && sel.eq_ignore_ascii_case(&addr) {
+                    cls.push_str(" selected");
+                }
+                if props.found.iter().any(|f| f.eq_ignore_ascii_case(&addr)) {
+                    cls.push_str(" found");
+                }
+                if props
+                    .commented
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(&addr))
+                {
+                    cls.push_str(" commented");
+                }
+                if let Some(cell) = cell {
+                    if cell.bold {
+                        cls.push_str(" bold");
+                    }
+                    if matches!(cell.kind, crate::widget::sheet::CellKind::Number) {
+                        cls.push_str(" num");
+                    }
+                }
+                let text = cell.map(|c| c.text.as_str()).unwrap_or("");
+                let _ = write!(
+                    out,
+                    "<td class=\"{cls}\" data-cell=\"{addr}\" data-a=\"fire\" data-ev=\"select\" data-k=\"{}\" data-val=\"{addr}\">{}</td>",
+                    escape(ctx.key()),
+                    escape(text)
+                );
+            }
+            out.push_str("</tr>");
+        }
+        out.push_str("</tbody></table></div></div>");
+    }
+}
+
+impl WebRender for Terminal {
+    fn render_web(props: TerminalProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let label = props.label.as_deref().unwrap_or("Terminal");
+        let _ = write!(
+            out,
+            "<div class=\"w-terminal\" role=\"region\" aria-label=\"{}\" data-terminal-session=\"{}\"",
+            escape(label),
+            escape(&props.session)
+        );
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<div class=\"w-terminal-bar\"><span class=\"w-terminal-dot\"></span>\
+             <span class=\"w-terminal-title\">{}</span>\
+             <span class=\"w-terminal-meta numeric\">{}</span></div>\
+             <div class=\"w-terminal-screen\" tabindex=\"0\" role=\"textbox\" aria-multiline=\"true\" aria-label=\"{}\">\
+             <pre class=\"w-terminal-grid\"><code><span class=\"w-term-prompt\">~ $</span> <span class=\"w-term-cursor\"> </span></code></pre>\
+             </div></div>",
+            escape(label),
+            escape(if props.session.is_empty() {
+                "local"
+            } else {
+                &props.session
+            }),
+            escape(label)
+        );
+    }
+}
+
+impl WebRender for DeclaredTransport {
+    fn render_web(props: MediaTransportProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-media-transport\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"w-btn plain icon-only\" aria-label=\"{}\"",
+            if props.playing { "Pause" } else { "Play" }
+        );
+        ctx.write_event_attrs("act_play_pause", out);
+        let _ = write!(out, ">{}</button>", if props.playing { "⏸" } else { "▶" });
+        out.push_str("<div class=\"w-transport-info\">");
+        if !props.title.is_empty() {
+            let _ = write!(
+                out,
+                "<span class=\"w-row-title\">{}</span>",
+                escape(&props.title)
+            );
+        }
+        if let Some(s) = props.subtitle.as_deref() {
+            let _ = write!(out, "<span class=\"w-row-sub\">{}</span>", escape(s));
+        }
+        out.push_str("</div></div>");
+    }
+}
+
+impl WebRender for MediaCard {
+    fn render_web(props: MediaCardProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let sel = if props.selected { " selected" } else { "" };
+        let _ = write!(out, "<div class=\"w-media-card{sel}\"");
+        ctx.write_key_attr(out);
+        if ctx.has_event("activate") {
+            ctx.write_event_attrs("activate", out);
+        }
+        out.push('>');
+        if let Some(title) = props.title.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-row-title\">{}</div>", escape(title));
+        }
+        if !props.meta.is_empty() {
+            let _ = write!(
+                out,
+                "<div class=\"w-row-sub\">{}</div>",
+                escape(&props.meta.join(" · "))
+            );
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for MediaGrid {
+    fn render_web(_props: MediaGridProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-media-grid\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if ctx.has_part("items") {
+            ctx.render_part("items", out);
+        } else {
+            ctx.render_default_children(out);
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DropZone {
+    fn render_web(props: DropZoneProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-dropzone\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        let _ = write!(
+            out,
+            "<div class=\"w-empty-title\">{}</div>",
+            escape(&props.title)
+        );
+        if let Some(msg) = props.message.as_deref() {
+            let _ = write!(out, "<div class=\"w-empty-msg\">{}</div>", escape(msg));
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DragRun {
+    fn render_web(_props: DragRunProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-drag-run\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("items", out);
+        ctx.render_part("trailing", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DragSource {
+    fn render_web(_props: DragSourceProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-drag-source\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("content", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DropTarget {
+    fn render_web(_props: DropTargetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-drop-target\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("content", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Backdrop {
+    fn render_web(props: BackdropProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-backdrop\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        if ctx.has_event("press") {
+            ctx.write_event_attrs("press", out);
+        }
+        out.push_str("></div>");
+    }
+}
+
+impl WebRender for CanvasPlace {
+    fn render_web(props: PlaceProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<section class=\"w-canvas-place\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        ctx.render_part("controls", out);
+        ctx.render_part("body", out);
+        out.push_str("</section>");
+    }
+}
+
+impl WebRender for BarChip {
+    fn render_web(props: BarChipProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let _ = write!(out, "<button type=\"button\" class=\"w-chip tone-neutral\"");
+        ctx.write_key_attr(out);
+        if props.enabled && ctx.has_event("press") {
+            ctx.write_event_attrs("press", out);
+        }
+        out.push('>');
+        if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<span>{}</span>", escape(label));
+        }
+        out.push_str("</button>");
+    }
+}
+
+impl WebRender for Charge {
+    fn render_web(props: ChargeProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let bolt = if props.charging { "⚡ " } else { "" };
+        let _ = write!(
+            out,
+            "<span class=\"w-text numeric\" data-k=\"{}\">{bolt}{}%</span>",
+            escape(ctx.key()),
+            props.percent
+        );
+    }
+}
+
+impl WebRender for ColorSwatchPicker {
+    fn render_web(props: ColorSwatchPickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-color-picker\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        for (i, swatch) in props.swatches.iter().enumerate() {
+            let sel = if props.selected == Some(i as i64) {
+                " selected"
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-swatch{sel}\" style=\"background:{}\" \
+                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\"></button>",
+                escape(swatch),
+                escape(ctx.key())
+            );
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for CurveEditor {
+    fn render_web(props: CurveEditorProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let h = if props.height > 24.0 {
+            props.height
+        } else {
+            160.0
+        };
+        let w = h * 1.4;
+        out.push_str("<div class=\"w-curve-editor\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        let _ = write!(
+            out,
+            "><svg class=\"w-curve-svg\" viewBox=\"0 0 {w:.1} {h:.1}\" height=\"{h:.0}\">\
+             <line x1=\"0\" y1=\"{h:.1}\" x2=\"{w:.1}\" y2=\"0\" stroke=\"var(--border)\" stroke-dasharray=\"4 4\" stroke-width=\"1\"/>"
+        );
+        for g in 1..4 {
+            let gx = w * (g as f64 / 4.0);
+            let gy = h * (g as f64 / 4.0);
+            let _ = write!(
+                out,
+                "<line x1=\"{gx:.1}\" y1=\"0\" x2=\"{gx:.1}\" y2=\"{h:.1}\" stroke=\"var(--border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>\
+                 <line x1=\"0\" y1=\"{gy:.1}\" x2=\"{w:.1}\" y2=\"{gy:.1}\" stroke=\"var(--border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>"
+            );
+        }
+        let pts: Vec<(f64, f64)> = if props.points.len() >= 4 {
+            props
+                .points
+                .chunks_exact(2)
+                .map(|p| (p[0].clamp(0.0, 1.0) * w, (1.0 - p[1].clamp(0.0, 1.0)) * h))
+                .collect()
+        } else {
+            vec![(0.0, h), (w, 0.0)]
+        };
+        let mut d = String::new();
+        for (i, (px, py)) in pts.iter().enumerate() {
+            let cmd = if i == 0 { "M" } else { "L" };
+            let _ = write!(d, "{cmd}{px:.1} {py:.1} ");
+        }
+        let _ = write!(
+            out,
+            "<path d=\"{}\" fill=\"none\" stroke=\"var(--accent)\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+            d.trim_end()
+        );
+        for (i, (px, py)) in pts.iter().enumerate() {
+            let _ = write!(
+                out,
+                "<circle class=\"w-curve-pt\" cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"4.5\" fill=\"var(--surface)\" stroke=\"var(--accent)\" stroke-width=\"2\" data-idx=\"{i}\"/>"
+            );
+        }
+        out.push_str("</svg></div>");
+    }
+}
+
+impl WebRender for ControlHints {
+    fn render_web(_props: ControlHintsProps, _ctx: &mut WebRenderCtx<'_>, _out: &mut String) {}
+}
+
+impl WebRender for ChangeMark {
+    fn render_web(_props: ChangeMarkProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        ctx.render_default_children(out);
+    }
+}
+
+impl WebRender for EmojiPane {
+    fn render_web(props: EmojiPaneProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        if !props.open {
+            return;
+        }
+        const EMOJIS: &[(&str, &str)] = &[
+            ("😀", "grinning smile happy"),
+            ("😂", "joy laugh"),
+            ("🥰", "love heart"),
+            ("😎", "cool sunglasses"),
+            ("🤔", "thinking"),
+            ("🙌", "celebrate hands"),
+            ("👍", "thumbs up ok"),
+            ("👎", "thumbs down"),
+            ("👏", "clap applause"),
+            ("🔥", "fire hot lit"),
+            ("✨", "sparkles star"),
+            ("🎉", "party tada"),
+            ("❤️", "red heart love"),
+            ("💙", "blue heart"),
+            ("✅", "check done"),
+            ("❌", "cross cancel"),
+            ("⚠️", "warning alert"),
+            ("🚀", "rocket launch"),
+            ("💡", "idea bulb"),
+            ("📌", "pin"),
+            ("📝", "note memo"),
+            ("📁", "folder file"),
+            ("🔍", "search find"),
+            ("⚙️", "settings gear"),
+            ("🎵", "music note"),
+            ("🎬", "video film"),
+            ("📷", "camera photo"),
+            ("🌍", "globe world earth"),
+            ("☀️", "sun weather"),
+            ("🌧️", "rain weather"),
+            ("☕", "coffee cafe"),
+            ("🍕", "pizza food"),
+            ("🏆", "trophy win"),
+            ("💬", "chat message"),
+            ("🔔", "bell notification"),
+            ("🔒", "lock secure"),
+        ];
+        let q = props.query.as_deref().unwrap_or("").trim().to_lowercase();
+        out.push_str("<div class=\"w-emoji-pane\" role=\"dialog\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push_str("><div class=\"w-emoji-grid\">");
+        for &(glyph, keywords) in EMOJIS {
+            if !q.is_empty() && !keywords.contains(&q) && !glyph.contains(&q) {
+                continue;
+            }
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-emoji-btn\" title=\"{keywords}\" \
+                 data-a=\"fire\" data-ev=\"pick\" data-k=\"{}\" data-val=\"{glyph}\">{glyph}</button>",
+                escape(ctx.key())
+            );
+        }
+        out.push_str("</div></div>");
+    }
+}
+
+impl WebRender for CropEditor {
+    fn render_web(props: ImageCropEditorProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let l = props.left.clamp(0.0, 1.0) * 100.0;
+        let t = props.top.clamp(0.0, 1.0) * 100.0;
+        let r = props.right.clamp(0.0, 1.0) * 100.0;
+        let b = props.bottom.clamp(0.0, 1.0) * 100.0;
+        let w = (r - l).max(4.0);
+        let h = (b - t).max(4.0);
+        let aspect = props
+            .aspect
+            .filter(|a| a.is_finite() && *a > 0.1)
+            .map(|a| format!(" style=\"aspect-ratio:{a:.4}\""))
+            .unwrap_or_default();
+        let _ = write!(
+            out,
+            "<div class=\"w-crop-editor\"{aspect} role=\"region\" aria-label=\"Image crop\""
+        );
+        ctx.write_key_attr(out);
+        out.push('>');
+        if props.image.src.starts_with("http")
+            || props.image.src.starts_with("data:image/")
+            || props.image.src.starts_with('/')
+        {
+            let _ = write!(
+                out,
+                "<img class=\"w-crop-img\" src=\"{}\" alt=\"Crop preview\">",
+                escape(&props.image.src)
+            );
+        }
+        let _ = write!(
+            out,
+            "<div class=\"w-crop-box\" style=\"left:{l:.2}%;top:{t:.2}%;width:{w:.2}%;height:{h:.2}%\">\
+             <span class=\"w-crop-handle nw\"></span><span class=\"w-crop-handle ne\"></span>\
+             <span class=\"w-crop-handle sw\"></span><span class=\"w-crop-handle se\"></span>\
+             </div></div>"
+        );
+    }
+}
+
+impl WebRender for DeclaredInputHint {
+    fn render_web(props: InputHintProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<span class=\"w-input-hint\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        for k in &props.keys {
+            let _ = write!(out, "<kbd class=\"w-kbd\">{}</kbd>", escape(k));
+        }
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, "<span>{}</span>", escape(l));
+        }
+        out.push_str("</span>");
+    }
+}
+
+impl WebRender for KeyHints {
+    fn render_web(_props: KeyHintsProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-key-hints\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("hints", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for PaintSurface {
+    fn render_web(props: PaintSurfaceProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let _ = write!(
+            out,
+            "<canvas class=\"w-canvas w-paint-surface\" width=\"{:.0}\" height=\"{:.0}\"",
+            props.width.clamp(160.0, 1920.0),
+            props.height.clamp(120.0, 1080.0)
+        );
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push_str("></canvas>");
+    }
+}
+
+impl WebRender for QrWidget {
+    fn render_web(props: QrProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let alt = props.alt.as_deref().unwrap_or("QR code");
+        let _ = write!(
+            out,
+            "<div class=\"w-qr\" role=\"img\" aria-label=\"{}\"",
+            escape(alt)
+        );
+        ctx.write_key_attr(out);
+        out.push('>');
+        if props.secret {
+            out.push_str("<span class=\"w-text secondary\">QR hidden</span>");
+        } else {
+            out.push_str(
+                "<svg width=\"120\" height=\"120\" viewBox=\"0 0 21 21\" aria-hidden=\"true\">\
+                 <rect width=\"21\" height=\"21\" fill=\"#fff\"/>\
+                 <rect x=\"1\" y=\"1\" width=\"5\" height=\"5\" fill=\"#000\"/><rect x=\"2\" y=\"2\" width=\"3\" height=\"3\" fill=\"#fff\"/><rect x=\"3\" y=\"3\" width=\"1\" height=\"1\" fill=\"#000\"/>\
+                 <rect x=\"15\" y=\"1\" width=\"5\" height=\"5\" fill=\"#000\"/><rect x=\"16\" y=\"2\" width=\"3\" height=\"3\" fill=\"#fff\"/><rect x=\"17\" y=\"3\" width=\"1\" height=\"1\" fill=\"#000\"/>\
+                 <rect x=\"1\" y=\"15\" width=\"5\" height=\"5\" fill=\"#000\"/><rect x=\"2\" y=\"16\" width=\"3\" height=\"3\" fill=\"#fff\"/><rect x=\"3\" y=\"17\" width=\"1\" height=\"1\" fill=\"#000\"/></svg>",
+            );
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Readout {
+    fn render_web(props: ReadoutProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        if !props.visible {
+            return;
+        }
+        out.push_str("<span class=\"w-readout\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(icon) = props.glyph {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        let val = props.value.as_deref().unwrap_or(&props.name);
+        let _ = write!(
+            out,
+            "<span class=\"w-text numeric\">{}</span></span>",
+            escape(val)
+        );
+    }
+}
+
+impl WebRender for SignalMeter {
+    fn render_web(props: SignalMeterProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let bars = match props.level {
+            crate::widget::SignalLevel::Unknown => 0,
+            crate::widget::SignalLevel::Weak => 1,
+            crate::widget::SignalLevel::Fair => 2,
+            crate::widget::SignalLevel::Good => 3,
+            crate::widget::SignalLevel::Strong => 4,
+        };
+        out.push_str("<span class=\"w-signal\" role=\"img\" aria-label=\"Signal\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        for i in 1..=4 {
+            let on = if i <= bars { " on" } else { "" };
+            let h = i * 3 + 2;
+            let _ = write!(
+                out,
+                "<span class=\"w-signal-bar{on}\" style=\"height:{h}px\"></span>"
+            );
+        }
+        out.push_str("</span>");
+    }
+}
+
+impl WebRender for StrokePreview {
+    fn render_web(props: StrokePreviewProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let _ = write!(
+            out,
+            "<span class=\"w-stroke-preview\" style=\"background:{}\" data-k=\"{}\"></span>",
+            escape(&props.colour),
+            escape(ctx.key())
+        );
+    }
+}
+
+impl WebRender for SectionDivider {
+    fn render_web(props: SectionDividerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let label = props.label.unwrap_or_default();
+        out.push_str("<div class=\"w-section-divider\" role=\"separator\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, "><span>{}</span></div>", escape(&label));
+    }
+}
+
+impl WebRender for WindowWell {
+    fn render_web(props: WindowWellProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let _ = write!(
+            out,
+            "<div class=\"w-window-well\" data-place=\"{}\"",
+            escape(&props.place)
+        );
+        ctx.write_key_attr(out);
+        out.push_str("></div>");
+    }
+}

@@ -16,8 +16,13 @@ export function servePeerFiles(port,{indexedDB=globalThis.indexedDB,IDBKeyRange=
   port.addEventListener('message',async({data:{id,type,namespace,packed}})=>{
     try{
       if(type==='open'){
-        const db=open.get(namespace)??await openFilesDatabase(namespace,indexedDB);
-        open.set(namespace,db);
+        let db=open.get(namespace);
+        if(!db){
+          const opened=await openFilesDatabase(namespace,indexedDB);
+          const existing=open.get(namespace);
+          if(existing){opened.close();db=existing;}
+          else{open.set(namespace,opened);db=opened;}
+        }
         const rows=await readPacked(db);
         port.postMessage({id,ok:true,result:rows},[rows.buffer]);
       }else if(type==='commit'){

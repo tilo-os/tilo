@@ -3707,7 +3707,7 @@ view window(w: Workbench) {
                             if let s = chosen {
                                 saved_page(w, s)
                             } else {
-                                ui.EmptyState("Nothing open", inline: true)
+                                ui.EmptyState("Nothing open", icon: .zap, inline: true)
                             }
                         } else {
                             overview(w)
@@ -3804,7 +3804,11 @@ view overview(w: Workbench) {
                                 let mine = device.devices.access.find(a -> a.id == here.id)
                                 if let mine = mine {
                                     if mine.runs_work {
-                                        ui.Button("Open Devices and access", size: .small) {
+                                        ui.Button(
+                                            "Open Devices and access",
+                                            icon: .settings,
+                                            size: .small,
+                                        ) {
                                             on press: session.open_settings(
                                                 link: "settings://devices_access",
                                             )

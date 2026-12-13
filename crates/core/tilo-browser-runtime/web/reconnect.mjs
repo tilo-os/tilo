@@ -217,8 +217,8 @@ export function createReconnect({view, window = globalThis, document = globalThi
 const COPY = {
   unreachable: [['arrival-reconnect-unreachable', 'Can’t reach { $workspace }'], ['arrival-reconnect-unreachable-unnamed', 'Can’t reach the workspace'],
     ['arrival-reconnect-unreachable-body', 'It may be restarting. It opens here as soon as it’s back.']],
-  refused: [['arrival-reconnect-refused', 'Not in { $workspace } yet'], ['arrival-reconnect-refused-unnamed', 'Not in the workspace yet'],
-    ['arrival-reconnect-refused-body', 'It turned this browser away for now. The next try asks as a new device of yours.']],
+  refused: [['arrival-reconnect-refused', 'Reconnecting to { $workspace }'], ['arrival-reconnect-refused-unnamed', 'Reconnecting to workspace'],
+    ['arrival-reconnect-refused-body', 'Your browser session expired or was reset. Re-authenticating automatically…']],
   offline: [['arrival-reconnect-offline', 'You’re offline'], ['arrival-reconnect-offline', 'You’re offline'],
     ['arrival-reconnect-offline-body', 'The workspace opens as soon as you’re back online.']],
   busy: [['arrival-reconnect-busy', '{ $workspace } is busy'], ['arrival-reconnect-busy-unnamed', 'The workspace is busy'],
@@ -241,11 +241,17 @@ export function domReconnectView({document = globalThis.document, messages = () 
   $('arrival-reconnect-now')?.addEventListener('click', () => onTryNow());
   $('arrival-reconnect-copy')?.addEventListener('click', async () => {
     const button = $('arrival-reconnect-copy');
+    const copyLabel = say('arrival-reconnect-copy', 'Copy details');
+    const copiedLabel = say('arrival-reconnect-copied', 'Copied');
     try {
+      if (!clipboard?.writeText) throw new Error('Clipboard unavailable');
       await clipboard.writeText(details);
-      button.textContent = say('arrival-reconnect-copied', 'Copied');
+      if (button) {
+        button.textContent = copiedLabel;
+        setTimeout(() => { if (button.textContent === copiedLabel) button.textContent = copyLabel; }, 3000);
+      }
     } catch {
-      button.textContent = say('arrival-reconnect-copy-failed', 'Couldn’t copy. Select the text instead.');
+      if (button) button.textContent = say('arrival-reconnect-copy-failed', 'Couldn’t copy. Select the text instead.');
     }
   });
   return {

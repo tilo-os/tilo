@@ -29,7 +29,7 @@ use std::sync::Arc;
 use tilo_net::webtransport::Answer;
 use tilo_server_client::link::Link;
 use tilo_server_protocol::web::{
-    LINK_ACTIONS_PATH, LINK_JOIN_PATH, LINK_LIVE_SESSION_PATH, LINK_PAGE_PATH, LINK_RECORDS_PATH,
+    LINK_ACTIONS_PATH, LINK_JOIN_PATH, LINK_LIVE_SESSION_PATH, LINK_RECORDS_PATH,
 };
 
 use tilo_workspace_service::service::ServerProtocol;
@@ -50,7 +50,7 @@ pub(crate) struct Serving {
 /// ([`live_session`]). One that offers only others is refused.
 fn answer(path: &str, offered: &[String]) -> Answer {
     match path {
-        LINK_PAGE_PATH | LINK_RECORDS_PATH | LINK_ACTIONS_PATH | LINK_JOIN_PATH => Answer::Accept,
+        LINK_RECORDS_PATH | LINK_ACTIONS_PATH | LINK_JOIN_PATH => Answer::Accept,
         LINK_LIVE_SESSION_PATH
             if offered
                 .iter()
@@ -173,9 +173,6 @@ pub(crate) async fn serve(listener: tilo_net::webtransport::Listener, serving: S
                             live_session(session),
                         )
                         .await;
-                    }
-                    LINK_PAGE_PATH => {
-                        super::page::serve_web(&serving.server, session).await;
                     }
                     LINK_RECORDS_PATH => {
                         let Some(link) = proved(&serving.server, &session).await else {

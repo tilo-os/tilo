@@ -414,6 +414,7 @@ d-r7exe3by = Seitenfenster
     .w-new-page = Neue Seite
 
 d-vsaswu4a = Seitenansicht
+    .w-type-your-answer = Antwort eingeben
     .w-downloads = Downloads
     .w-find-this-page-s-logins = Anmeldungen dieser Seite suchen
     .w-saved-logins = Gespeicherte Anmeldungen
@@ -513,6 +514,7 @@ d-d65os44v = Schritte der Seite
 d-pu2zdrbu = Schrittzeile
 
 d-uppzh7ic = Lesezeichenseite
+    .w-bookmark-name = Name des Lesezeichens
     .w-address = Adresse
     .w-folder = Ordner
     .w-remove-bookmark = Lesezeichen entfernen
@@ -1231,6 +1233,14 @@ d-eb3wtiud-form = Formular
 d-eb3wtiud-a = A
 
 d-fxq6nhpy = Adressseite
+    .w-ada-lovelace = Ada Lovelace
+    .w-ada = Ada
+    .w-lovelace = Lovelace
+    .w-12-st-james-s-square = 12 St James's Square
+    .w-london = London
+    .w-state-or-province = Bundesland oder Region
+    .w-sw1y-4lb = SW1Y 4LB
+    .w-united-kingdom = Vereinigtes Königreich
     .w-the-address = Die Adresse
     .w-name-for-it = Name dafür
     .w-home = Zuhause

@@ -25,7 +25,7 @@ view disk_unlock_pane() {
         ui.Section("Volume {volume.volume}") {
             ui.PropertyList {
                 ui.Property("Secrets", sealing_words(volume.sealing))
-                ui.Property("Key slot", "{volume.keyslot}")
+                ui.Property("Key slot", "{volume.keyslot}", copyable: true)
                 ui.Property("Devices that may unlock it", unlocking_devices_words(volume))
             }
             if volume.sealing == .cleartext {

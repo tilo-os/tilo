@@ -126,6 +126,9 @@ d-zwbiewmm = Rechnungen löschen
 d-5ddg7yoi = Berechnen
 
 d-3ppmgyve = Rechner
+    .w-log-2 = log₂
+    .w-x-3 = x³
+    .w-past-calculations-appear-here = Frühere Berechnungen erscheinen hier.
     .w-degrees = Grad
     .w-radians = Bogenmaß
     .w-mode = Modus
@@ -196,6 +199,9 @@ d-3ppmgyve = Rechner
     .w-surfaces = Flächen
 
 d-ef6s7d6m = Rechnung
+    .w-log-2 = log₂
+    .w-x-3 = x³
+    .w-past-calculations-appear-here = Frühere Berechnungen erscheinen hier.
     .w-degrees = Grad
     .w-radians = Bogenmaß
     .w-mode = Modus

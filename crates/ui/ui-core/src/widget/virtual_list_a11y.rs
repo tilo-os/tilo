@@ -224,6 +224,9 @@ impl VirtualRows {
             if item.item.is_none() {
                 item.item = node.item;
             }
+            if item.icon.is_none() {
+                item.icon = node.icon;
+            }
             children = node.children;
         }
         // A row that is a view of several parts publishes the rest of them after the part it is

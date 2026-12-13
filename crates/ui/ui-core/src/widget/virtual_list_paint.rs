@@ -110,13 +110,23 @@ impl VirtualRows {
             ),
         );
         let focused = self.focused_key.as_ref().filter(|_| self.is_focused);
-        for (((row, (row_rect, growing)), selection), (dy, alpha)) in self
+        let dragged_source = self
+            .reorder
+            .is_active()
+            .then(|| self.reorder.source().cloned())
+            .flatten();
+        let drop_target_key = self.reorder.target().map(|t| t.key.clone());
+        let mut drop_target_box: Option<Rect> = None;
+        for (((row, (row_rect, growing)), selection), (dy, mut alpha)) in self
             .mounted
             .iter_mut()
             .zip(boxes)
             .zip(selections)
             .zip(poses)
         {
+            if dragged_source.as_ref() == Some(&row.key) {
+                alpha *= 0.4;
+            }
             let Some(row_rect) = row_rect else {
                 continue;
             };
@@ -127,20 +137,38 @@ impl VirtualRows {
             // the column's gutter and its rounded corners clear of the pane's edges.
             let lift_bleed = self.lift;
             let mut content = crate::widget::row_content_box(row.widget.as_ref());
-            let handed = !self.delegate_selection
-                && row
-                    .widget
+            let mut row_pill_box: Option<Rect> = None;
+            let list_row_mut = if let Some(list_row) = row
+                .widget
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<crate::widget::ListRow>())
+            {
+                Some(list_row)
+            } else {
+                row.widget
                     .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<crate::widget::HoverToolbar>())
+                    .and_then(crate::widget::HoverToolbar::row_mut)
+                    .and_then(|inner| inner.as_any_mut())
                     .and_then(|any| any.downcast_mut::<crate::widget::ListRow>())
-                    .is_some_and(|list_row| {
-                        let around = content.get_or_insert_with(|| {
-                            tilo_ui_base::widget::Widget::get_rect(list_row)
-                        });
-                        let lift_box = super::lift::selection_around(row_rect, *around, lift_bleed);
-                        list_row.set_lift_box(Some(lift_box));
-                        crate::widget::RowSelectionSink::take_selection(list_row, selection);
-                        true
-                    });
+            };
+            let handed = !self.delegate_selection
+                && list_row_mut.is_some_and(|list_row| {
+                    let around = content
+                        .get_or_insert_with(|| tilo_ui_base::widget::Widget::get_rect(list_row));
+                    let lift_box = super::lift::selection_around(row_rect, *around, lift_bleed);
+                    row_pill_box = Some(lift_box);
+                    list_row.set_lift_box(Some(lift_box));
+                    crate::widget::RowSelectionSink::take_selection(list_row, selection);
+                    true
+                });
+            if drop_target_key.as_ref() == Some(&row.key) {
+                let pill = row_pill_box.unwrap_or_else(|| {
+                    let around = content.unwrap_or(row_rect);
+                    super::lift::selection_around(row_rect, around, lift_bleed)
+                });
+                drop_target_box = Some(pill + vello::kurbo::Vec2::new(0.0, dy));
+            }
             let lift = (selection.selected && !self.delegate_selection).then(|| {
                 let content = content.unwrap_or(row_rect);
                 let painted = super::lift::selection_around(row_rect, content, self.lift);
@@ -194,10 +222,13 @@ impl VirtualRows {
                 && self.focused_key.as_ref() == Some(&row.key)
             {
                 let radius = f64::from(theme.tokens.radii.item);
+                let focus_rect = row_pill_box
+                    .map(|pill| pill + vello::kurbo::Vec2::new(0.0, dy))
+                    .unwrap_or(row_rect);
                 tilo_ui_controls::widget::paint_focus_ring(
                     scene,
                     transform,
-                    row_rect.inset(-2.0),
+                    focus_rect.inset(-2.0),
                     (radius - 2.0).max(0.0),
                     theme,
                 );
@@ -299,13 +330,45 @@ impl VirtualRows {
                 .draw_child(scene, transform, text_renderer, theme, &env);
         }
         if let Some(preview) = self.reorder.preview() {
-            scene.fill(
-                vello::peniko::Fill::NonZero,
-                transform,
-                accent,
-                None,
-                &preview,
-            );
+            let is_inside = self
+                .reorder
+                .target()
+                .is_some_and(|t| t.placement == tilo_ui_base::reorder::DropPlacement::Inside);
+            if is_inside {
+                // Match the target ListRow's exact pill box (`drop_target_box`) so the highlight
+                // hugs the row cleanly without sticking out on either side.
+                let target_rect = drop_target_box.unwrap_or(preview);
+                let radius = f64::from(theme.tokens.radii.item);
+                let wash = crate::ColorCompat::with_alpha_factor(accent, 0.14);
+                let rounded = RoundedRect::from_rect(target_rect.inset(-0.75), radius);
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    wash,
+                    None,
+                    &rounded,
+                );
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(1.5),
+                    transform,
+                    accent,
+                    None,
+                    &rounded,
+                );
+            } else {
+                let line_rect = if let Some(pill) = drop_target_box {
+                    Rect::new(pill.x0 + 4.0, preview.y0, pill.x1 - 4.0, preview.y1)
+                } else {
+                    preview
+                };
+                let line = RoundedRect::from_rect(line_rect, 1.0);
+                scene.fill(vello::peniko::Fill::NonZero, transform, accent, None, &line);
+                let dot = vello::kurbo::Circle::new(
+                    (line_rect.x0, (line_rect.y0 + line_rect.y1) * 0.5),
+                    3.5,
+                );
+                scene.fill(vello::peniko::Fill::NonZero, transform, accent, None, &dot);
+            }
         }
         scene.pop_layer();
         let transform = frame_transform;

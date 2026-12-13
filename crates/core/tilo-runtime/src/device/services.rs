@@ -63,8 +63,6 @@ use tilo_identity::broker::{IdentityBrokerHandle, WorkspaceMembership};
 use tilo_invocations::Invocations;
 use tilo_lock::MutexRecover as _;
 use tilo_person_services::PersonServices;
-use tilo_server_protocol::page::PageNotice;
-use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::workspaces::{
     BRANCH_OWN_WORKSPACE, CREATE_OWN_WORKSPACE, CREATE_WEBHOOK, CreatedWorkspace, DELETE_WEBHOOK,
     DELETE_WORKSPACE, LIST_WEBHOOKS, REVOKE_KEY, RUN_UNATTENDED, WorkspaceLabels, WorkspaceListing,
@@ -1973,14 +1971,6 @@ impl Daemon {
         self.apps
             .open_view((caller, None), app, workspace, record, reveal)
             .map(|(link, _, _)| link)
-    }
-
-    /// What shows this device's workspaces' apps as web pages: what a page's session asks once
-    /// its device proved itself (`/w/<workspace>/<app>`), each app laid out by its own window
-    /// ([`Self::open_view`]). `None` on a device that shows none.
-    #[must_use]
-    pub fn pages(&self) -> Option<&dyn tilo_workspace_service::app_serving::AppPages> {
-        self.workspaces.service().sessions().handler.pages()
     }
 
     /// What the device this computer is is read from, for what enters as it
@@ -4990,15 +4980,7 @@ fn seat_services(
     forwarded: tilo_app_host::seat::Forwarders,
 ) {
     services.audio_output = Some(forwarded.audio_output);
-    // A page's view's call is the browser's that shows it; the seat carries every other.
-    services.call_media = Some(match parts.key_sessions {
-        Some(sessions) => Arc::new(super::page_media::PageMedia {
-            pages: sessions.pages_served().clone(),
-            seat: forwarded.call_media,
-        })
-            as Arc<dyn tilo_app_host::collab_app_broker::CallMediaServices>,
-        None => forwarded.call_media,
-    });
+    services.call_media = Some(forwarded.call_media);
     services.continuations = Some(forwarded.continuations);
     services.workspace_nodes = Some(forwarded.workspace_nodes);
     // The device's keyboard shortcuts, the person's account credentials and Files'
@@ -10397,17 +10379,12 @@ fn serve_key_sessions(
         &tilo_app_host::policy_clock::PolicyOrigin,
         &Arc<super::first_workspace::FirstWorkspace>,
     ),
-    live: Option<&Arc<super::live_relay::Live>>,
+    _live: Option<&Arc<super::live_relay::Live>>,
 ) -> io::Result<()> {
     let broker = broker
         .app_action_broker()
         .ok_or_else(|| io::Error::other("runtime action broker is unavailable"))?;
     let policy_time = policy_origin.capture().map_err(io::Error::other)?;
-    let views = AppViews(
-        Arc::clone(apps),
-        broker.downgrade(),
-        std::sync::atomic::AtomicU32::default(),
-    );
     let sessions: Arc<dyn crate::key_sessions::Sessions> = match founded {
         _ if serving => Arc::new(host_runs::KeptRuns {
             broker,
@@ -10442,28 +10419,6 @@ fn serve_key_sessions(
         )),
         sessions,
     );
-    key_sessions.pages_served().show_through(Arc::new(views));
-    // Who is here on each page is the workspace's live presence, which this device's live
-    // session says and hears: the page draws it and follows its changes, no poll of its own.
-    if let Some(live) = live {
-        key_sessions
-            .pages_served()
-            .presence_through(Arc::new(super::live_speaking::LivePresence(
-                Arc::downgrade(live),
-            )));
-    }
-    key_sessions
-        .pages_served()
-        .notices_through(Arc::new(AppNotices {
-            workspaces: Arc::downgrade(workspaces),
-        }));
-    // A member's page that shows their own desktop reads and writes their own shell record on
-    // their own devices: their signed calls are carried there from here, and nothing is kept.
-    key_sessions
-        .pages_served()
-        .own_records_through(Arc::new(super::own_records::MembersDevices {
-            workspaces: Arc::downgrade(workspaces),
-        }));
     Ok(())
 }
 
@@ -10499,122 +10454,6 @@ pub(super) fn action_provider(
         voice: None,
         asked: None,
     })
-}
-
-/// Apps' views on this device's web pages: each an instance of the app this daemon starts for
-/// the page's person, laid out by a window process that draws nothing ([`apps::Apps::open_view`]).
-/// The press serials it attests count up, apart from any compositor's: each names one window.
-/// The broker it notes presses with is the part's, and reached weakly: the pages keep these views,
-/// and the broker's own services keep the pages (a page's call media), so a strong one would keep
-/// the broker, and the workspaces it serves, past the part that made them.
-struct AppViews(
-    Arc<apps::Apps>,
-    tilo_app_host::collab_broker::WeakAppActionBroker,
-    std::sync::atomic::AtomicU32,
-);
-
-impl crate::key_sessions::PageViews for AppViews {
-    fn open(
-        &self,
-        workspace: &str,
-        app: &str,
-        (caller, certificate): (&Caller, &DeviceCert),
-    ) -> Result<
-        tilo_server_protocol::page::window::WindowLink,
-        tilo_server_protocol::page::PageRefusal,
-    > {
-        self.0
-            .open_view((caller, Some(certificate)), app, workspace, None, None)
-            .map(|(link, instance, carried)| {
-                let mut link = tilo_server_protocol::page::window::WindowLink::over(link);
-                link.instance = Some(instance);
-                link.carried = carried;
-                link
-            })
-            .map_err(tilo_server_protocol::page::PageRefusal::Unavailable)
-    }
-
-    fn pressed(
-        &self,
-        app: &str,
-        window: u64,
-        (signer, call, act): (&DeviceCert, &str, &tilo_actions::remote::SignedCall),
-    ) -> Option<u32> {
-        // A press a member signs on a page runs its call as them, with no yes asked, only where
-        // what the page shows is the system's interpreter laying out a tilolang package: that
-        // window process runs no code of the app's, so the call it wrote on the control (the
-        // address and arguments the browser signed) is the host's reading of the app's view.
-        // A window process with native app code in it could write any call on any element and
-        // spend the member's press on it, so a press there attests nothing and every call it
-        // leads to waits for their yes, as any app's call of its own does. Laying pages out in
-        // the daemon, apart from every app's process, is what would let this hold for them too.
-        // Which it is comes from the package as this device installed it, never from what its
-        // process says.
-        if !self.0.window_is_interpreted(app) {
-            return None;
-        }
-        // A press that comes as the part ends attests nothing: the broker that would run its call
-        // is going with the part.
-        let broker = self.1.upgrade().ok()?;
-        let serial = self.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        broker.note_signed_press(
-            window,
-            serial,
-            (signer.clone(), call.to_owned(), act.clone()),
-        );
-        Some(serial)
-    }
-}
-
-/// The notifications the person's devices show each other, as the record of their own devices
-/// keeps them: what a browser page raises as browser notifications while it is not in front, and
-/// where what the person dismisses there is answered, so the record takes it off every device of
-/// theirs. The record is the person's own workspace's, whichever workspace the page shows.
-struct AppNotices {
-    /// Kept weakly: the pages answer for reads in the workspaces this device serves, which keep
-    /// these pages for as long as they serve, so the notices never keep the workspaces.
-    workspaces: std::sync::Weak<ServiceWorkspaces>,
-}
-
-impl crate::key_sessions::PersonNotices for AppNotices {
-    fn shown(&self, caller: &Caller, now_ms: i64) -> Vec<PageNotice> {
-        let Some(&person) = caller.user_public_key() else {
-            return Vec::new();
-        };
-        let Some(workspaces) = self.workspaces.upgrade() else {
-            return Vec::new();
-        };
-        let record = block_on_owned(async move {
-            person_workspace::devices::of(workspaces.copies(), &person).await
-        });
-        record
-            .notices
-            .iter()
-            .filter(|(_, notice)| notice.shown_at(now_ms))
-            .map(|(id, notice)| PageNotice {
-                id: id.as_str().to_owned(),
-                app_name: notice.app_name.clone(),
-                title: notice.title.clone(),
-                body: notice.body.clone(),
-                urgency: notice.urgency,
-            })
-            .collect()
-    }
-
-    fn answer(&self, caller: &Caller, device: &[u8; 32], id: &str) -> Result<(), String> {
-        let person = *caller
-            .user_public_key()
-            .ok_or("the page's person is not known")?;
-        let Some(workspaces) = self.workspaces.upgrade() else {
-            return Err("this computer's daemon is stopping".to_owned());
-        };
-        let action = Devices::answering_notice(id, device, "");
-        let workspace = person_workspace_id(&person);
-        block_on_owned(async move {
-            person_workspace::apply_on(workspaces.copies(), &workspace, devices::DEVICES, action)
-                .await
-        })
-    }
 }
 
 /// The relay the server this computer logged in to is reached through: the same relay its link to

@@ -83,6 +83,7 @@
 
 extern crate self as tilo_ui_chrome;
 
+mod web;
 pub mod widget;
 
 pub use floating_surface::PaintedActionMarker;

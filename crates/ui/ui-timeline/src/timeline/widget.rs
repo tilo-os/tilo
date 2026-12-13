@@ -478,10 +478,11 @@ impl Timeline {
                 })
             }
             DragKind::Move { index, grab_off } => {
+                let item = self.items.get(index)?;
                 let geom = self.geom();
                 let col = column_at(self.rect, self.days.len(), geom, drag.current.x);
                 let day = *self.days.get(col)?;
-                let dur = (self.items[index].end_min - self.items[index].start_min).max(step);
+                let dur = (item.end_min - item.start_min).max(step);
                 let start_min = snap_minute(self.minute_at(drag.current.y) - grab_off, step)
                     .clamp(0, (MINUTES_PER_DAY - dur).max(0));
                 Some(Effect::Move {
@@ -491,8 +492,10 @@ impl Timeline {
                 })
             }
             DragKind::Resize { index } => {
+                let item = self.items.get(index)?;
+                let min_end = (item.start_min + step).min(MINUTES_PER_DAY);
                 let end_min = snap_minute(self.minute_at(drag.current.y), step)
-                    .clamp(self.items[index].start_min + step, MINUTES_PER_DAY);
+                    .clamp(min_end, MINUTES_PER_DAY);
                 Some(Effect::Resize { index, end_min })
             }
         }

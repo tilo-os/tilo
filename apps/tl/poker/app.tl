@@ -1153,7 +1153,7 @@ view seat_view(t: Table, place: Int) {
         stack(gap: .sibling) {
             ui.TextStack("Seat {place + 1}", secondary: "Open")
             if not t.players.any(p -> p.person == invoker) {
-                ui.Button("Sit here", role: .primary) {
+                ui.Button("Sit here", icon: .user_plus, role: .primary) {
                     on press: sit(t, place + 1)
                 }
             }

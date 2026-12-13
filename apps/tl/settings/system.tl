@@ -137,7 +137,7 @@ view updates_pane() {
                         ui.Button("Go back, restart later", size: .small) {
                             on press: device.rollback_later(device.update)
                         }
-                        ui.Button("Go back and restart", role: .destructive) {
+                        ui.Button("Go back and restart", icon: .rotate_ccw, role: .destructive) {
                             on press: device.rollback(device.update)
                         }
                     }
@@ -374,7 +374,7 @@ view devices_pane() {
                 },
             ) {
                 trailing: {
-                    ui.Button("Back up", size: .small) {
+                    ui.Button("Back up", icon: .archive, size: .small) {
                         on press: device.back_up_identity(listed)
                     }
                 }

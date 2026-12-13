@@ -164,7 +164,7 @@ view share_row(share: workspace.SharedOut) {
         } else { session.show_in_files(path: share.path) }
         trailing: {
             if share.can_revoke {
-                ui.Button("Take back", role: .destructive, size: .small) {
+                ui.Button("Take back", icon: .x, role: .destructive, size: .small) {
                     on press: workspace.access.revoke(id: share.id)
                 }
             }

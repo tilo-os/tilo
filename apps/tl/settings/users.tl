@@ -80,7 +80,7 @@ view users_pane(s: Settings) {
                     "The home folder stays. Sign this account out before removing it.",
                     role: .caption,
                 )
-                ui.Button("Remove the account and its files", role: .destructive) {
+                ui.Button("Remove the account and its files", icon: .trash, role: .destructive) {
                     on press: device
                         .remove(
                             device.users,

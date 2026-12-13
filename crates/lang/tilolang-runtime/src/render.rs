@@ -1446,6 +1446,21 @@ impl Core {
         meta: &tilolang::PackageMeta,
     ) -> Result<std::rc::Rc<Package>, RuntimeError> {
         let hash = self.engine.compile(wasm)?;
+        let catalogues = tilolang::meta::locales_from_wasm(wasm);
+        if !catalogues.is_empty() {
+            crate::words::WordsRole::Used.hand(&**self.words.borrow(), &catalogues);
+            if let Some((_, source)) = catalogues
+                .iter()
+                .find(|(locale, _)| locale == tilolang::messages::SOURCE_LOCALE)
+            {
+                self.source_words
+                    .borrow_mut()
+                    .extend(tilolang::messages::one_line_words(source));
+            }
+            self.catalogues
+                .borrow_mut()
+                .push((crate::words::WordsRole::Used, catalogues));
+        }
         let pkg = Package::new(hash, meta.clone()).map_err(RuntimeError::Package)?;
         self.registry
             .borrow_mut()

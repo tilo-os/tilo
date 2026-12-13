@@ -1,41 +1,88 @@
-# A user-owned, always-on Tilo server.
+# A user-owned, always-on Tilo server — one-command cross-platform quickstart.
 #
-# Create the identity/config directories, make a ticket with `tilo device add
-# --server` on a computer that holds the person's identity, then run `podman
-# compose up -d` with it in TILO_TICKET. The ticket is spent once, on the
-# volume's first start.
+# Quickstart:
+#   1. On a computer that holds your identity: `tilo device add --server`
+#   2. Start the server: `TILO_TICKET='tilo1.…' docker compose up -d`
+#      (works with `podman compose` too; named volumes require no manual mkdir/chmod).
+#
+# Optional profiles:
+#   - `--profile web`  also starts `web-entry` (client-side Web Shell + /tilolang-web/*)
+#   - `--profile api`  also starts `tilo-api` (self-hosted MCP /mcp and REST /v1)
+
 services:
   tilo-server:
     image: ${TILO_SERVER_IMAGE:-registry.tilo.so/tilo/tilo-server:latest}
     restart: unless-stopped
     environment:
       TILO_DEVICE_NAME: ${TILO_DEVICE_NAME:-Home server}
-      # The one secret a new volume joins with. Ignored once the volume holds
-      # its device key and login, so a restart never spends it.
+      # One-time enrollment ticket from `tilo device add --server`.
+      # Ignored once the volume holds its device key and login.
       TILO_TICKET: ${TILO_TICKET:-}
-    # The ticket's certify call reaches the issuing device over the peer
-    # network: a bridged container works; this deliberately joins the host
-    # network so the server's iroh endpoint is reachable on the machine's own
-    # address.
-    network_mode: host
+      TILO_WEB_LISTEN: ${TILO_WEB_LISTEN:-0.0.0.0:8443}
+      TILO_WEB_PLAIN_LISTEN: ${TILO_WEB_PLAIN_LISTEN:-}
+      TILO_WEB_ENTRY: ${TILO_WEB_ENTRY:-}
+      TILO_DOMAIN: ${TILO_DOMAIN:-}
+      TILO_TLS_CERT: ${TILO_TLS_CERT:-}
+      TILO_TLS_KEY: ${TILO_TLS_KEY:-}
+    ports:
+      # HTTPS / WebSocket peer endpoint
+      - "${TILO_HTTPS_PORT:-8443}:8443/tcp"
+      # WebTransport / HTTP3 peer endpoint
+      - "${TILO_HTTPS_PORT:-8443}:8443/udp"
+      # Iroh peer-to-peer UDP transport
+      - "${TILO_IROH_PORT:-4433}:4433/udp"
     volumes:
-      # The server configuration, written on first start.
-      - ./config:/etc/tilo:Z
-      # A device key, certificate and login. Never put a user-root private key
-      # here or in the image.
-      - ./identity:/var/lib/tilo:Z
-      # CRDT snapshots, offline pending queues, metrics, and the stable Iroh
-      # endpoint secret. Back this volume up as server state.
-      - tilo-server-state:/var/lib/tilo-server:Z
+      # Server configuration, generated on first start.
+      - tilo-config:/etc/tilo
+      # Scoped device key, certificate and login. Never put a user-root private key here.
+      - tilo-identity:/var/lib/tilo
+      # CRDT snapshots, offline pending queues, metrics, and the stable Iroh endpoint secret.
+      - tilo-server-state:/var/lib/tilo-server
     healthcheck:
-      # The daemon answers a status call, asked through the one function that finds it and run in
-      # the daemon's own environment: the probe starts nothing, and returns within a couple of
-      # seconds either way. It is not a claim that an external peer can reach us.
-      test: ["CMD-SHELL", "HOME=/var/lib/tilo-server TILO_IDENTITY_ROOT=/var/lib/tilo XDG_STATE_HOME=/var/lib/tilo/state TILO_RUNTIME_PROFILE=/var/lib/tilo-server /usr/bin/tilo status --daemon"]
+      test: ["CMD", "/usr/bin/tilo-home-peer", "--healthcheck"]
       interval: 10s
       timeout: 3s
       retries: 6
       start_period: 15s
 
+  web-entry:
+    profiles: ["web"]
+    image: ${TILO_WEB_ENTRY_IMAGE:-registry.tilo.so/tilo/web-entry:latest}
+    restart: unless-stopped
+    environment:
+      TILO_WEB_HOME_HOST: ${TILO_WEB_HOME_HOST:-}
+      TILO_WEB_HOME_NAME: ${TILO_WEB_HOME_NAME:-}
+      TILO_WEB_HOME_HOST_INFO: ${TILO_WEB_HOME_HOST_INFO:-}
+      TILO_WEB_API: ${TILO_WEB_API:-}
+    ports:
+      - "${TILO_WEB_PORT:-8080}:8080/tcp"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  tilo-api:
+    profiles: ["api"]
+    image: ${TILO_API_IMAGE:-registry.tilo.so/tilo/api:latest}
+    restart: unless-stopped
+    depends_on:
+      tilo-server:
+        condition: service_healthy
+    environment:
+      TILO_API_LISTEN: 0.0.0.0:8080
+      TILO_API_ORIGIN: ${TILO_API_ORIGIN:?set TILO_API_ORIGIN (e.g. https://api.example.com) when using --profile api}
+      TILO_API_WEB_ENTRY: ${TILO_API_WEB_ENTRY:?set TILO_API_WEB_ENTRY (e.g. https://tilo.example.com) when using --profile api}
+      TILO_API_HOST: ${TILO_API_HOST:?set TILO_API_HOST (contents of web-host.json) when using --profile api}
+      TILO_API_STATE: /state/api.json
+    ports:
+      - "${TILO_API_PORT:-8081}:8080/tcp"
+    volumes:
+      - tilo-api-state:/state
+
 volumes:
+  tilo-config:
+  tilo-identity:
   tilo-server-state:
+  tilo-api-state:

@@ -1307,7 +1307,7 @@ view target_menu(s: Session) {
                         ui.Text(tools_line(entry), secondary: true)
                         ui.Text(folders_line(entry), secondary: true)
                         row(gap: .related) {
-                            ui.Button("Open here", role: .plain) {
+                            ui.Button("Open here", icon: .terminal, role: .plain) {
                                 on press: open_in(s, "environment:{entry.record}")
                                     .then(set(managing, false))
                             }

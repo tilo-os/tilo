@@ -655,6 +655,17 @@ const PUBLISHED: &[Published] = &[
         described: false,
         listed: &[("Invocation", "")],
     },
+    Published {
+        app: "so.tilo.migrate.engine",
+        title: "Migrate engine",
+        kinds: &[],
+        roots: &[],
+        files: &[include_str!(
+            "../../../../apps/tl/migrate-engine/surface.json"
+        )],
+        described: false,
+        listed: &[],
+    },
 ];
 
 /// The device's surfaces as the file beside the session holds them: what the shell compiles
@@ -687,14 +698,17 @@ pub fn platform_roots() -> Vec<(String, String)> {
     static ROOTS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
     ROOTS
         .get_or_init(|| {
-            let tables = PUBLISHED.iter().flat_map(|published| {
-                published.roots.iter().map(move |(_, ty, published_as)| {
-                    (
-                        (*published_as).to_owned(),
-                        format!("{}#{ty}", published.app),
-                    )
-                })
-            });
+            let tables = PUBLISHED
+                .iter()
+                .chain(HOST_KEPT.iter())
+                .flat_map(|published| {
+                    published.roots.iter().map(move |(_, ty, published_as)| {
+                        (
+                            (*published_as).to_owned(),
+                            format!("{}#{ty}", published.app),
+                        )
+                    })
+                });
             tables
                 .chain(settings_types().expect("Settings' committed surfaces read"))
                 .collect()

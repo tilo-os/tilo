@@ -1098,7 +1098,12 @@ view zone_page(
                             row(gap: .related, align: .center) {
                                 ui.Text(name, role: .body)
                                 spacer
-                                ui.Button("Remove {name}", icon: .trash, icon_only: true) {
+                                ui.Button(
+                                    "Remove {name}",
+                                    icon: .trash,
+                                    icon_only: true,
+                                    role: .destructive,
+                                ) {
                                     on press: remove_interface(f, zone.kind, name)
                                 }
                             }
@@ -1219,7 +1224,13 @@ view rules_page(
                             .then(set(draft_source, rule.source))
                             .then(set(adding, true))
                     }
-                    ui.Button("Delete {name}", icon: .trash, icon_only: true, key: "Delete") {
+                    ui.Button(
+                        "Delete {name}",
+                        icon: .trash,
+                        icon_only: true,
+                        role: .destructive,
+                        key: "Delete",
+                    ) {
                         on press: delete_rule(f, zone.kind, rule.id())
                     }
                 }

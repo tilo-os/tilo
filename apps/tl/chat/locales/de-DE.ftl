@@ -231,15 +231,9 @@ d-5rkfnkg4 = Seitenleiste
     .w-no-channels-yet = Noch keine Kanäle
     .w-channels-are-where-your-workspace-talks = Kanäle sind, wo dein Arbeitsbereich spricht, jeder ein Thema.
     .w-notes-to-self = Notizen an mich
-    .w-assistant = Assistent
-    .w-sub-agents = Unteragenten
-    .w-start-a-sub-agent = Unteragenten starten
     .w-you = Du
-    .w-supervision = Aufsicht
     .w-direct-messages = Direktnachrichten
     .w-everyone = Alle
-    .w-workspace = Arbeitsbereich
-    .w-workspace-skills = Fähigkeiten im Arbeitsbereich
     .w-no-channel-open = Kein Kanal offen
     .w-rename-category = Kategorie umbenennen
     .w-move-up = Nach oben
@@ -271,6 +265,9 @@ d-5rkfnkg4 = Seitenleiste
     .w-show-this-reference = Diese Übersicht anzeigen
     .w-esc = Esc
     .w-close-this-list = Diese Liste schließen
+    .w-new = Neu
+    .w-voice = Sprache
+    .w-moderation = Moderation
 
 d-ymtess4x = Kanal
     .w-welcome-to = Willkommen in #{ $name }
@@ -1535,3 +1532,11 @@ d-zzs5yegl = Thread-Entwurf vorbereiten
     .doc = Stellt sicher, dass für diesen Thread ein Entwurf im Kanal-Drawer bereitsteht.
 
 d-zzs5yegl-t = Thread
+
+d-v5ji6ddi = Neuer Chat
+    .doc = Startet eine neue Direktnachricht.
+    .w-new-chat = Neuer Chat
+
+d-v5ji6ddi-who = Person
+
+d-v5ji6ddi-name = Name

@@ -794,7 +794,7 @@ view window(r: Remote) {
                                 on press: set(full, true)
                             }
                         }
-                        ui.Button("Disconnect", icon: .unlink) {
+                        ui.Button("Disconnect", icon: .unlink, role: .destructive) {
                             on press: set(asking, "disconnect").then(set(asked, c.id))
                         }
                     }
@@ -1304,6 +1304,7 @@ view connection_form(
                         open: true,
                         primary: "Delete connection",
                         secondary: "Cancel",
+                        destructive: true,
                     ) {
                         body: {
                             text(
@@ -1515,12 +1516,12 @@ view connection_page(c: Connection) {
                             on press: set(asking, "connect").then(set(asked, c.id))
                         }
                     } else {
-                        ui.Button("Disconnect", icon: .unlink) {
+                        ui.Button("Disconnect", icon: .unlink, role: .destructive) {
                             on press: set(asking, "disconnect").then(set(asked, c.id))
                         }
                     }
                     if trusted_key(c) != .none {
-                        ui.Button("Forget key", icon: .shield_alert) {
+                        ui.Button("Forget key", icon: .shield_alert, role: .destructive) {
                             on press: forget_host_key(c)
                         }
                     }

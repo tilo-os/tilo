@@ -12,7 +12,9 @@ export const BROWSER_ACCOUNTS_FILE = 'state/page/browser-accounts';
  * state in now counts: one a host set up again left behind is never offered
  * for that host. */
 export async function readBrowserAccounts({origin, runtime, indexedDB = globalThis.indexedDB, IDBKeyRange = globalThis.IDBKeyRange, currentDevice}) {
-  const host = new URL(origin).host;
+  if (typeof indexedDB?.databases !== 'function') return [];
+  let host;
+  try { host = new URL(origin).host; } catch { return []; }
   const names = (await indexedDB.databases()).map(database => database.name)
     .filter(name => typeof name === 'string' && name.startsWith(DATABASE_PREFIX));
   if (names.length > 8192) throw Error('Account lookup exceeds its key budget');
@@ -42,9 +44,11 @@ export async function readBrowserAccounts({origin, runtime, indexedDB = globalTh
 /** The runtime reads the same typed AccountList model Settings owns. */
 export function projectBrowserAccounts(rows, runtime, origin) {
   if (rows.length > 64) throw Error('Account lookup exceeds its profile budget');
+  let expectedHost;
+  try { expectedHost = new URL(origin).host; } catch { return []; }
   const accounts = [];
   for (const row of rows) {
-    if (row.profile !== `tilo-identity:${row.root}@${new URL(origin).host}`) continue;
+    if (row.profile !== `tilo-identity:${row.root}@${expectedHost}`) continue;
     const bytes = new Uint8Array(row.bytes);
     if (bytes.length > 1024 * 1024) throw Error('Account projection exceeds its read budget');
     for (const account of JSON.parse(runtime.project_browser_accounts(row.root, origin, bytes))) {

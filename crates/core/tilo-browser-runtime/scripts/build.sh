@@ -470,6 +470,14 @@ mkdir -p "$out/locales"
 cp "$crate"/web/locales/*.ftl "$out/locales/"
 mkdir -p "$out/app"
 cp "$crate/web/app/index.html" "$out/app/index.html"
+if [[ -d "$crate/web/shell" ]]; then
+  rm -rf "$out/shell"
+  mkdir -p "$out/shell"
+  (cd "$crate/web/shell" && find . -type f ! -name '*.test.mjs' | while IFS= read -r f; do
+    mkdir -p "$out/shell/$(dirname "$f")"
+    cp "$f" "$out/shell/$f"
+  done)
+fi
 # What the page has to resolve: every module the generated JavaScript imports. A bare name is
 # one no page has to resolve — nothing outside a browser provides it — and a page has nothing to
 # resolve it with: the entry stops at its first import and never reaches the desktop. The build

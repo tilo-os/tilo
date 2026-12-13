@@ -9,6 +9,7 @@ view workspace_pane() {
     state new_agent: Text = ""
     state limit_agent: Text = ""
     state limit_dollars: Text = ""
+    state model_agent: Text = ""
     state agent_model: Text = ""
     state confirming_delete: Bool = false
     state invite_role: Text = "Editor"
@@ -110,7 +111,7 @@ view workspace_pane() {
                                 icon: .link,
                             ) {
                                 trailing: {
-                                    ui.Button("Copy the link", size: .small) {
+                                    ui.Button("Copy the link", icon: .copy, size: .small) {
                                         on press: copy_invite(device.invite.link)
                                     }
                                 }
@@ -295,7 +296,8 @@ view workspace_pane() {
             if roster.agents.is_empty() {
                 ui.Text("No agent works in this workspace yet.", role: .caption, secondary: true)
             }
-            for agent in roster.agents.sort_by(a -> a.created_at) {
+            let sorted_agents = roster.agents.sort_by(a -> a.created_at)
+            for agent in sorted_agents {
                 // The agent is its place, which a link names
                 // (`settings://workspace/agent/<id>`): the page opens on it.
                 ui.Section(name: "agent/{agent.id}") {
@@ -344,17 +346,32 @@ view workspace_pane() {
                     on press: workspace.create_agent(workspace.agents, name: new_agent)
                 }
             }
+            let chosen_limit_agent = sorted_agents.find(a -> a.id == limit_agent)
+                ?? sorted_agents.first()
+            let chosen_model_agent = sorted_agents.find(a -> a.id == model_agent)
+                ?? sorted_agents.first()
             row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(
-                    bind: limit_agent,
-                    placeholder: "The agent, as the list names it",
-                    fill,
-                )
+                if not sorted_agents.is_empty() {
+                    ui.Dropdown(
+                        bind: limit_agent,
+                        options: sorted_agents.map(a -> a.name),
+                        values: sorted_agents.map(a -> a.id),
+                        caption: "Agent",
+                    )
+                } else {
+                    ui.TextInput(
+                        bind: limit_agent,
+                        placeholder: "The agent, as the list names it",
+                        fill,
+                    )
+                }
                 ui.TextInput(bind: limit_dollars, placeholder: "Dollars a day; empty for none")
                 ui.Button("Set its limit", size: .small) {
                     on press: workspace.set_agent_spend_limit(
                         workspace.agents,
-                        agent: limit_agent,
+                        agent: if limit_agent != "" {
+                            limit_agent
+                        } else { chosen_limit_agent?.id ?? "" },
                         limit_micros: if limit_dollars == "" {
                             .none
                         } else {
@@ -364,16 +381,27 @@ view workspace_pane() {
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(
-                    bind: limit_agent,
-                    placeholder: "The agent, as the list names it",
-                    fill,
-                )
+                if not sorted_agents.is_empty() {
+                    ui.Dropdown(
+                        bind: model_agent,
+                        options: sorted_agents.map(a -> a.name),
+                        values: sorted_agents.map(a -> a.id),
+                        caption: "Agent",
+                    )
+                } else {
+                    ui.TextInput(
+                        bind: model_agent,
+                        placeholder: "The agent, as the list names it",
+                        fill,
+                    )
+                }
                 ui.TextInput(bind: agent_model, placeholder: "The model it plans with")
                 ui.Button("Set its model", size: .small) {
                     on press: workspace.set_agent_model(
                         workspace.agents,
-                        agent: limit_agent,
+                        agent: if model_agent != "" {
+                            model_agent
+                        } else { chosen_model_agent?.id ?? "" },
                         model: if agent_model == "" { .none } else { .some(agent_model) },
                     )
                 }
@@ -646,7 +674,7 @@ view workspace_pane() {
                             }
                         }
                         row(gap: .related) {
-                            ui.Button("Grant", role: .primary) {
+                            ui.Button("Grant", icon: .check, role: .primary) {
                                 on press: grant_drive(
                                     gov.workspace,
                                     app_id(subject?.key ?? ""),
@@ -673,7 +701,7 @@ view workspace_pane() {
                             }
                         }
                         row(gap: .related) {
-                            ui.Button("Grant", role: .primary) {
+                            ui.Button("Grant", icon: .check, role: .primary) {
                                 on press: grant_permission(
                                     subject?.key ?? "",
                                     permission?.key ?? "",
@@ -740,6 +768,11 @@ view workspace_pane() {
         ui.Section("Who may read documents") {
             ui.Text(
                 "Each published document, its app's documents and the workspace's own, with who may read or change it. Changing one belongs to whoever administers the workspace.",
+                role: .caption,
+                secondary: true,
+            )
+            ui.Text(
+                "Workspace members share the workspace's encryption keys, so strictly confidential documents belong in their own workspace.",
                 role: .caption,
                 secondary: true,
             )

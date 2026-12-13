@@ -43,6 +43,7 @@ pub fn window(title: &str) -> Composition {
         focus: None,
         root,
         layers: Vec::new(),
+        presence: Vec::new(),
     }
 }
 
@@ -83,6 +84,7 @@ pub fn canvas(second_at: [f64; 2]) -> Composition {
         focus: None,
         root: map,
         layers: Vec::new(),
+        presence: Vec::new(),
     }
 }
 

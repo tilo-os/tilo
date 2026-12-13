@@ -341,25 +341,25 @@ view speakers_page(s: Settings) {
                 }
                 actions: {
                     row(fill, distribute: .end) {
-                        ui.Button("Back") {
+                        ui.Button("Back", icon: .arrow_left) {
                             on press: speaker_setup_back(made)
                         }
                         if made.step == "choose" {
-                            ui.Button("Continue", role: .primary) {
+                            ui.Button("Continue", icon: .arrow_right, role: .primary) {
                                 on press: create_speaker_set()
                             }
                         } else if made.step == "identify" {
                             if made.placement == "room" {
-                                ui.Button("Next speaker", role: .primary) {
+                                ui.Button("Next speaker", icon: .arrow_right, role: .primary) {
                                     on press: next_speaker(made)
                                 }
                             }
                         } else if made.step == "layout" {
-                            ui.Button("Continue", role: .primary) {
+                            ui.Button("Continue", icon: .arrow_right, role: .primary) {
                                 on press: speaker_setup_placed(made)
                             }
                         } else {
-                            ui.Button("Save", role: .primary) {
+                            ui.Button("Save", icon: .check, role: .primary) {
                                 on press: save_speaker_set(made)
                             }
                         }
@@ -735,7 +735,7 @@ template view speakers_calibrate(
                 spacer
                 if let r = run {
                     if r.phase == .proposed {
-                        ui.Button("Discard") {
+                        ui.Button("Discard", role: .destructive) {
                             on press: device.dismiss_calibration(device.speakers, group: known.id)
                         }
                         ui.Button("Apply", role: .primary) {

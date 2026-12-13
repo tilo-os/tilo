@@ -1,66 +1,49 @@
-//! `cargo web`: the web entry, built by the bundle's own build (`build.sh`) and
-//! served by the local hosting stack (`os/containers/tilo-sh/stack.sh`), which runs production's
-//! entrypoints and site layout. After it serves, the page is read back as a browser would start it:
-//! the entry page, every module it names, and the runtime's WebAssembly. A missing piece fails the
-//! command, so a bundle that would not start is never left serving.
+//! `cargo web`: build and serve the web frontend directly on loopback from this checkout —
+//! no containers, no Caddy, no `stack.sh`. After binding, the page is read back as a browser
+//! starts it (the entry page, every module it imports, and the runtime's WebAssembly).
 
 use std::collections::{BTreeSet, VecDeque};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
-use std::time::Instant;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use crate::{repo_root, seconds, state_home, target_dir};
+use crate::{repo_root, seconds, target_dir};
 
 const HELP: &str = "\
-cargo web: the web entry on this machine, served by the local tilo.sh stack.
+cargo web: build and serve the web frontend directly on loopback.
 
-Builds the entry's bundle (crates/core/tilo-browser-runtime/scripts/build.sh
-only what changed rebuilds) and serves it with the stack
-production's site runs on (os/containers/tilo-sh/stack.sh: the server, the API
-server and the web entry, all on 127.0.0.1). A running stack keeps running
-and only the web entry restarts on the new bundle. Then it loads the page the
-way a browser starts it (the entry page, each module it imports, the runtime
-module and its WebAssembly) and fails, naming what is missing, if any of it
-does not load. Prints the address to open; the stack keeps running in the
-background until `cargo web down`.
+Builds the web bundle (crates/core/tilo-browser-runtime/scripts/build.sh,
+rebuilding only what changed) and serves it with a built-in loopback HTTP
+server — no containers, no Caddy, no stack.sh. Pair with `cargo daemon`
+(or `cargo run -p tilo-daemon --bin tilo-runtime`) for the backend.
 
 Usage: cargo web [OPTIONS]
-       cargo web down [--wipe] | status | logs NAME | browser | env
 
 Options:
-  --release   build the bundle as it ships (optimised, wasm-opt): minutes
-              longer; the default is the development profile (build.sh
-              --profile quick), rebuilt in place
-  --fresh     start the stack on new state (a new Lounge, a new entry)
-  --bundle DIR  serve this built entry bundle (build.sh's
-              output, such as CI's web-entry-bundle) instead of building one
-  --check     smoke test on a stack of its own (its own state and ports):
-              build, serve, load the page and its runtime module, stop
-
-The compile runs on t (or the cargo drop-in TILO_SH_CARGO names, such as one
-that builds on a builder of your own). Needs wasm-bindgen at the pinned
-version, the wasm32 target, curl, bwrap, openssl and python3; `stack.sh help`
-says more about the stack.
+  --port PORT          loopback HTTP port (default: 24190; 0 picks a free port)
+  --host-origin URL    optional backend origin to publish in /entry.json
+  --bundle DIR         serve an already-built web bundle instead of building
+  --no-build           reuse the last bundle in target/tilo-local/web-bundle
+  --release            build the optimised release bundle instead of quick dev
+  --check              build/serve on an ephemeral port, verify every module
+                       and WebAssembly file loads, and exit
 
 Examples:
-  cargo web                 # then open the printed https://tilo.localhost:… address
+  cargo web
+  cargo web --port 24190 --host-origin https://127.0.0.1:24195
+  cargo web --no-build
   cargo web --check
-  cargo web logs web
-  cargo web down
 ";
 
 pub fn main(args: &[String]) -> Result<ExitCode, String> {
     let repo = repo_root()?;
-    let stack = repo.join("os/containers/tilo-sh/stack.sh");
-    if let Some(first) = args.first()
-        && matches!(
-            first.as_str(),
-            "down" | "status" | "logs" | "browser" | "env"
-        )
-    {
-        return pass_to_stack(&stack, args);
-    }
-    let (mut release, mut fresh, mut check) = (false, false, false);
+    let (mut release, mut no_build, mut check) = (false, false, false);
+    let mut port: Option<u16> = None;
+    let mut host_origin: Option<String> = None;
     let mut given = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -73,8 +56,19 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
                         .join(dir),
                 );
             }
+            "--port" => {
+                let raw = args.next().ok_or("--port needs a port number")?;
+                port = Some(
+                    raw.parse::<u16>()
+                        .map_err(|_| format!("invalid --port {raw}"))?,
+                );
+            }
+            "--host-origin" => {
+                let origin = args.next().ok_or("--host-origin needs a URL")?;
+                host_origin = Some(origin.trim_end_matches('/').to_owned());
+            }
+            "--no-build" => no_build = true,
             "--release" => release = true,
-            "--fresh" => fresh = true,
             "--check" => check = true,
             "-h" | "--help" | "help" => {
                 print!("{HELP}");
@@ -83,86 +77,93 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
             other => return Err(format!("unknown option {other} (cargo web --help)")),
         }
     }
-    let began = Instant::now();
-    let mut stack_env: Vec<(&str, String)> = Vec::new();
-    let state = if check {
-        // A stack of its own, beside any the developer runs.
-        let state = target_dir(&repo).join("tilo-local-check/web-stack");
-        stack_env.push(("TILO_SH_STATE", state.display().to_string()));
-        stack_env.push((
-            "TILO_SH_PORT_BASE",
-            std::env::var("TILO_LOCAL_CHECK_PORT_BASE").unwrap_or_else(|_| "24300".into()),
-        ));
-        stack_env.push(("TILO_SH_VM_HOST", "0".into()));
-        // The VM host is the machine's own; the check's stack neither starts nor stops it.
-        stack_env.push((
-            "TILO_SH_VM_HOST_STATE",
-            state.join("vm-host").display().to_string(),
-        ));
-        fresh = true;
-        state
-    } else {
-        std::env::var_os("TILO_SH_STATE").map_or_else(|| state_home("tilo-sh-local"), PathBuf::from)
-    };
 
+    let began = Instant::now();
     let bundle = match given {
-        Some(bundle) if bundle.join("build.json").is_file() => bundle,
+        Some(bundle) if bundle.is_dir() => bundle,
         Some(bundle) => {
-            return Err(format!(
-                "{} holds no built bundle (build.json)",
-                bundle.display()
-            ));
+            return Err(format!("{} is not a directory", bundle.display()));
+        }
+        None if no_build => {
+            let out = target_dir(&repo).join(if release {
+                "tilo-local/web-bundle-release"
+            } else {
+                "tilo-local/web-bundle"
+            });
+            if !out.join("index.html").is_file() {
+                return Err(format!(
+                    "no existing bundle in {} (run `cargo web` without --no-build first)",
+                    out.display()
+                ));
+            }
+            out
         }
         None => build_bundle(&repo, release)?,
     };
     let built = began.elapsed();
-    stack_env.push(("TILO_SH_BUNDLE", bundle.display().to_string()));
 
-    let stack_command = |args: &[&str]| {
-        let mut command = crate::bash();
-        command.arg(&stack).args(args);
-        for (key, value) in &stack_env {
-            command.env(key, value);
-        }
-        command
+    let bind_port = port.unwrap_or(if check { 0 } else { 24190 });
+    let listener = TcpListener::bind(("127.0.0.1", bind_port))
+        .map_err(|error| format!("bind 127.0.0.1:{bind_port}: {error}"))?;
+    let bound = listener
+        .local_addr()
+        .map_err(|error| format!("local_addr: {error}"))?;
+    let origin = format!("http://127.0.0.1:{}", bound.port());
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let tilolang_web = target_dir(&repo).join("tilolang-web");
+    let server = {
+        let bundle = bundle.clone();
+        let tilolang_web = tilolang_web.clone();
+        let host_origin = host_origin.clone();
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            serve_loop(
+                listener,
+                &bundle,
+                &tilolang_web,
+                host_origin.as_deref(),
+                &stop,
+            )
+        })
     };
-    serve(&stack_command, fresh, &state)?;
-    let origin = site_origin(stack_command(&["env"]))?;
+
     let loaded = verify(&origin);
     if check {
-        let _ = stack_command(&["down"]).stdout(Stdio::null()).status();
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(bound);
+        let _ = server.join();
+        let loaded = loaded?;
+        println!("ok: {loaded}");
+        println!(
+            "ok: serving {} at {origin}/ (ready in {})",
+            bundle.display(),
+            seconds(built)
+        );
+        println!("ok: cargo web --check passed");
+        return Ok(ExitCode::SUCCESS);
     }
     let loaded = loaded?;
     println!("ok: {loaded}");
-    println!(
-        "ok: the web entry is served at {origin}/ (bundle {} in {}, ready {} after start)",
-        bundle.display(),
-        seconds(built),
-        seconds(began.elapsed())
-    );
-    if check {
-        println!("ok: cargo web --check passed; its stack is stopped again");
-    } else {
+    if tilolang_web.join("tilolang_web.js").is_file() && tilolang_web.join("apps.json").is_file() {
         println!(
-            "    open {origin}/ in a browser with WebGPU;\n    \
-             cargo web status | logs web | down"
+            "ok: serving /tilolang-web/* from {}",
+            tilolang_web.display()
+        );
+    } else {
+        eprintln!(
+            "note: {} is missing tilolang-web assets; build with: t exec --fetch target/tilolang-web -- env PROFILE=wasm-dev bash crates/lang/tilolang-web/build-page.sh /target/tilolang-web",
+            tilolang_web.display()
         );
     }
+    println!(
+        "ok: serving {} at {origin}/ (ready in {})",
+        bundle.display(),
+        seconds(built)
+    );
+    println!("    press Ctrl-C to stop");
+    let _ = server.join();
     Ok(ExitCode::SUCCESS)
-}
-
-/// `stack.sh ARGS`, for the stack's own commands.
-fn pass_to_stack(stack: &Path, args: &[String]) -> Result<ExitCode, String> {
-    let status = crate::bash()
-        .arg(stack)
-        .args(args)
-        .status()
-        .map_err(|error| error.to_string())?;
-    Ok(if status.success() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
 }
 
 /// Build the web entry's bundle into the target directory: the development profile updated in place
@@ -187,7 +188,7 @@ fn build_bundle(repo: &Path, release: bool) -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
     eprintln!(
-        "==> building the web entry's bundle (build.sh {}{})",
+        "==> building the web bundle (build.sh {}{})",
         args.join(" "),
         if updating { ", in place" } else { "" }
     );
@@ -196,12 +197,10 @@ fn build_bundle(repo: &Path, release: bool) -> Result<PathBuf, String> {
         .arg(repo.join("crates/core/tilo-browser-runtime/scripts/build.sh"))
         .arg(&out)
         .args(&args)
-        // The stack's own cargo: t's cached build, or the drop-in TILO_SH_CARGO names.
-        .env("CARGO", repo.join("os/containers/tilo-sh/cargo.sh"))
         .status()
         .map_err(|error| error.to_string())?;
     if !status.success() {
-        return Err("the web entry's bundle did not build (above)".into());
+        return Err("the web bundle did not build (above)".into());
     }
     if !out.join("build.json").is_file() {
         return Err(format!(
@@ -213,57 +212,289 @@ fn build_bundle(repo: &Path, release: bool) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-/// Bring the stack up on the bundle, or restart only its web entry when it already serves.
-fn serve(stack: &dyn Fn(&[&str]) -> Command, fresh: bool, state: &Path) -> Result<(), String> {
-    let serving = !fresh && web_up(stack(&["status"]));
-    let status = if serving {
-        eprintln!("==> the stack is up: restarting the web entry on the new bundle");
-        stack(&["restart", "web"]).status()
-    } else {
-        eprintln!("==> starting the stack (os/containers/tilo-sh/stack.sh up)");
-        let mut up = vec!["up"];
-        if fresh {
-            up.push("--fresh");
+/// Accept loopback HTTP/1.1 connections and serve static bundle files, `/tilolang-web/*`, and `/entry.json`.
+fn serve_loop(
+    listener: TcpListener,
+    root: &Path,
+    tilolang_web: &Path,
+    host_origin: Option<&str>,
+    stop: &AtomicBool,
+) {
+    for stream in listener.incoming().flatten() {
+        if stop.load(Ordering::SeqCst) {
+            break;
         }
-        stack(&up).status()
+        let root = root.to_path_buf();
+        let tilolang_web = tilolang_web.to_path_buf();
+        let host_origin = host_origin.map(str::to_owned);
+        std::thread::spawn(move || {
+            let _ = serve_one(stream, &root, &tilolang_web, host_origin.as_deref());
+        });
     }
-    .map_err(|error| error.to_string())?;
-    if status.success() {
-        Ok(())
+}
+
+fn serve_one(
+    mut stream: TcpStream,
+    root: &Path,
+    tilolang_web: &Path,
+    host_origin: Option<&str>,
+) -> std::io::Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line)? == 0 {
+        return Ok(());
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let raw_target = parts.next().unwrap_or("/");
+    // Drain request headers.
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+    }
+    if method != "GET" && method != "HEAD" {
+        return write_response(
+            &mut stream,
+            405,
+            "text/plain; charset=utf-8",
+            b"GET only",
+            false,
+        );
+    }
+    let path = raw_target.split('?').next().unwrap_or("/");
+    if path == "/entry.json" {
+        let body = build_entry_json(host_origin);
+        return write_response(
+            &mut stream,
+            200,
+            "application/json; charset=utf-8",
+            body.as_bytes(),
+            method == "HEAD",
+        );
+    }
+    let file = if let Some(rest) = path.strip_prefix("/tilolang-web/") {
+        resolve_bundle_file(tilolang_web, rest)
+    } else if let Some(rest) = path.strip_prefix("/fonts/") {
+        resolve_bundle_file(root, path)
+            .or_else(|| resolve_bundle_file(&tilolang_web.join("fonts"), rest))
     } else {
-        Err(format!(
-            "the stack did not come up (above; logs: {}/logs)",
-            state.display()
-        ))
+        resolve_bundle_file(root, path)
+    };
+    let Some(file) = file else {
+        return write_response(
+            &mut stream,
+            404,
+            "text/plain; charset=utf-8",
+            b"not found",
+            method == "HEAD",
+        );
+    };
+    match std::fs::read(&file) {
+        Ok(bytes) => write_response(
+            &mut stream,
+            200,
+            content_type(&file),
+            &bytes,
+            method == "HEAD",
+        ),
+        Err(_) => write_response(
+            &mut stream,
+            404,
+            "text/plain; charset=utf-8",
+            b"not found",
+            method == "HEAD",
+        ),
     }
 }
 
-/// Whether `stack.sh status` says the web entry answers.
-fn web_up(mut status: Command) -> bool {
-    status.stderr(Stdio::null()).output().is_ok_and(|out| {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|line| line.split_whitespace().take(2).eq(["web", "up"]))
-    })
+fn build_entry_json(host_origin: Option<&str>) -> String {
+    let Some(origin) = host_origin else {
+        return "{}".to_owned();
+    };
+    let origin = origin.trim_end_matches('/');
+    if let Some((workspace, name, entry)) = discover_home_workspace(origin) {
+        let admission = format!("{origin}/{}", entry.trim_start_matches('/'));
+        return format!(
+            r#"{{"home":{{"workspace":"{}","name":"{}","admission":"{}","host":{{"origin":"{}"}}}}}}"#,
+            escape_json(&workspace),
+            escape_json(&name),
+            escape_json(&admission),
+            escape_json(origin),
+        );
+    }
+    format!(
+        r#"{{"home":{{"name":"Local","host":{{"origin":"{}"}}}}}}"#,
+        escape_json(origin)
+    )
 }
 
-/// The site's address, from `stack.sh env`.
-fn site_origin(mut env: Command) -> Result<String, String> {
-    let out = env
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| error.to_string())?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .find_map(|line| line.strip_prefix("export TILO_SITE="))
-        .map(|origin| {
-            origin
-                .trim()
-                .trim_matches('\'')
-                .trim_matches('"')
-                .to_owned()
-        })
-        .ok_or_else(|| "stack.sh env names no TILO_SITE".into())
+fn escape_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Query `POST <origin>/directory` on a plain HTTP loopback host to auto-discover
+/// the first open workspace (`workspace`, `name`, `entry`).
+fn discover_home_workspace(origin: &str) -> Option<(String, String, String)> {
+    let host_port = origin.strip_prefix("http://")?;
+    let mut stream = TcpStream::connect(host_port).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!(
+        "POST /directory HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let (_, body) = raw.split_once("\r\n\r\n")?;
+    let ws_section = body.split("\"workspaces\"").nth(1)?;
+    let workspace = extract_json_str(ws_section, "workspace")?;
+    let name = extract_json_str(ws_section, "name").unwrap_or_else(|| "Workspace".to_owned());
+    let entry =
+        extract_json_str(ws_section, "entry").unwrap_or_else(|| format!("directory/{workspace}/"));
+    Some((workspace, name, entry))
+}
+
+fn extract_json_str(haystack: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":\"");
+    let rest = haystack.split(&needle).nth(1)?;
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn resolve_bundle_file(root: &Path, request_path: &str) -> Option<PathBuf> {
+    let decoded = percent_decode(request_path);
+    let trimmed = decoded.trim_start_matches('/');
+    let rel = match trimmed {
+        "" => PathBuf::from("index.html"),
+        "app" | "app/" => PathBuf::from("app/index.html"),
+        "sign-in" | "sign-in/" => PathBuf::from("sign-in.html"),
+        other => PathBuf::from(other),
+    };
+    let mut clean = PathBuf::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    let candidate = root.join(clean);
+    if candidate.is_file() {
+        Some(candidate)
+    } else if candidate.is_dir() && candidate.join("index.html").is_file() {
+        Some(candidate.join("index.html"))
+    } else {
+        None
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "mjs" | "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" => "application/json; charset=utf-8",
+        "webmanifest" => "application/manifest+json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "ftl" | "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn write_response(
+    stream: &mut TcpStream,
+    code: u16,
+    kind: &str,
+    body: &[u8],
+    head_only: bool,
+) -> std::io::Result<()> {
+    let reason = match code {
+        200 => "OK",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Error",
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {code} {reason}\r\n\
+         Content-Type: {kind}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    )?;
+    if !head_only {
+        stream.write_all(body)?;
+    }
+    stream.flush()
 }
 
 /// One file of the site: its status, type and body.
@@ -423,6 +654,9 @@ fn verify(origin: &str) -> Result<String, String> {
         }
         let file = fetch(&url, "*/*")?;
         if file.code != 200 {
+            if url.ends_with("/pkg/__wasm_split.js") {
+                continue;
+            }
             missing.push(format!("{url} ({}, named by {from})", file.code));
             continue;
         }

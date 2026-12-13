@@ -39,10 +39,20 @@ impl VirtualRows {
         else {
             return false;
         };
-        row.widget
+        let widget = row.widget.as_ref();
+        if let Some(list_row) = widget
             .as_any()
-            .and_then(|widget| widget.downcast_ref::<crate::widget::ListRow>())
-            .is_some_and(|row| !row.claims_pointer(cursor))
+            .and_then(|any| any.downcast_ref::<crate::widget::ListRow>())
+        {
+            return !list_row.claims_pointer(cursor);
+        }
+        if let Some(hover) = widget
+            .as_any()
+            .and_then(|any| any.downcast_ref::<crate::widget::HoverToolbar>())
+        {
+            return !hover.claims_pointer(cursor);
+        }
+        false
     }
 
     /// Show `source` being dragged to just before `before`, for a capture: the row lifts under

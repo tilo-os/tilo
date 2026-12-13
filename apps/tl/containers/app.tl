@@ -642,8 +642,8 @@ view inspect_pane(item: device.Container) {
     ui.Section("Details") {
         ui.PropertyList {
             ui.Property("ID", item.id.slice(0, 12), copyable: true)
-            ui.Property("Image", item.image)
-            ui.Property("Command", item.command)
+            ui.Property("Image", item.image, copyable: true)
+            ui.Property("Command", item.command, copyable: true)
             ui.Property("Created", item.created)
             ui.Property("State", item.status_detail)
         }
@@ -786,10 +786,10 @@ view images_page(c: Containers, engine_now: device.Containers, prompt: State<Tex
                             ) {
                                 trailing: {
                                     row(gap: .tight) {
-                                        ui.Button("Pull again", size: .small) {
+                                        ui.Button("Pull again", icon: .refresh, size: .small) {
                                             on press: begin_pull(c, reference_of(image))
                                         }
-                                        ui.Button("Add a tag", size: .small) {
+                                        ui.Button("Add a tag", icon: .tag, size: .small) {
                                             on press: set(prompt, "tag:{reference_of(image)}")
                                         }
                                         ui.Button(
@@ -939,7 +939,7 @@ view create_form(c: Containers, open: State<Bool>) {
                         )
                     }
                     field("Command", help: "Empty to run the image's default.") {
-                        ui.TextInput(bind: c.draft.command)
+                        ui.TextInput(bind: c.draft.command, placeholder: "e.g. /bin/sh -c ...")
                     }
                 }
             }

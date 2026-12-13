@@ -36,6 +36,9 @@ export function videoTrack(source, layer) {
 /** The largest size within `layer` that keeps the source's shape, even,
  * never larger than the source (shell `video::fitted`). */
 export function fitted(width, height, box) {
+  if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) && box?.width > 0 && box?.height > 0)) {
+    return [2, 2];
+  }
   let w = width;
   let h = height;
   if (width > box.width || height > box.height) {

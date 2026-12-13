@@ -239,7 +239,10 @@ fn caption(
     let (pad_x, pad_y) = (8.0, 4.0);
     let chip_w = f64::from(w) + 2.0 * pad_x;
     let chip_h = f64::from(h) + 2.0 * pad_y;
-    let x = (rect.x0 - OUTSET).clamp(bounds.x0 + 4.0, (bounds.x1 - chip_w - 4.0).max(bounds.x0));
+    let x = (rect.x0 - OUTSET).clamp(
+        bounds.x0 + 4.0,
+        (bounds.x1 - chip_w - 4.0).max(bounds.x0 + 4.0),
+    );
     let above = rect.y0 - OUTSET - chip_h - 4.0;
     let y = if above >= bounds.y0 + 4.0 {
         above

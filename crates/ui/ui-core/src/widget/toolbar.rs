@@ -2228,12 +2228,13 @@ impl Widget for Toolbar {
             .targets()
             .iter()
             .map(|target| {
-                let (name, route, expanded, checked, enabled, why) = match target {
+                let (name, icon, route, expanded, checked, enabled, why) = match target {
                     Target::Item(index) => {
                         let command = self.command(*index);
                         let open = self.item_menu.as_ref().is_some_and(|(i, _)| i == index);
                         (
                             command.map(|c| c.name().to_owned()).unwrap_or_default(),
+                            command.and_then(|c| c.icon),
                             format!("toolbar.item.{index}"),
                             command.and_then(|c| c.menu.as_ref()).map(|_| open),
                             command.and_then(|c| c.active),
@@ -2243,6 +2244,7 @@ impl Widget for Toolbar {
                     }
                     Target::Overflow => (
                         "More commands".to_owned(),
+                        Some(tilo_ui_base::icons::Icon::MoreHorizontal),
                         "toolbar.overflow".to_owned(),
                         Some(self.menu.is_open()),
                         None,
@@ -2257,6 +2259,7 @@ impl Widget for Toolbar {
                 };
                 let node = AccessNode::new(role)
                     .with_name(name)
+                    .with_icon(icon)
                     .with_action_target(route)
                     .with_bounds(self.target_rect(*target).unwrap_or(Rect::ZERO))
                     .with_state(AccessState {

@@ -75,6 +75,10 @@ pub struct PublicWidget {
 #[derive(Clone, Debug, Default)]
 pub struct Scan {
     pub described: Vec<DescribedWidget>,
+    /// Widget type names with `impl WebRender for W`.
+    pub web: Vec<String>,
+    /// Widget type names with `impl AndroidRender for W`.
+    pub android: Vec<String>,
     pub props: Vec<Props>,
     pub custom: Vec<CustomEntry>,
     pub widgets: Vec<PublicWidget>,
@@ -86,6 +90,24 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// Whether the described widget `name` has an `impl WebRender for W`.
+    #[must_use]
+    pub fn has_web(&self, name: &str) -> bool {
+        let bare = name.split('<').next().unwrap_or_default().trim();
+        self.web
+            .iter()
+            .any(|w| w.split('<').next().unwrap_or_default().trim() == bare)
+    }
+
+    /// Whether the described widget `name` has an `impl AndroidRender for W`.
+    #[must_use]
+    pub fn has_android(&self, name: &str) -> bool {
+        let bare = name.split('<').next().unwrap_or_default().trim();
+        self.android
+            .iter()
+            .any(|w| w.split('<').next().unwrap_or_default().trim() == bare)
+    }
+
     /// The props no described widget or hand-written entry is built from: parts.
     pub fn parts(&self) -> Vec<&Props> {
         self.props
@@ -209,6 +231,8 @@ pub fn scan(src: &Path) -> std::io::Result<Scan> {
             }
         }
         read_described(&text, &top, file, &mut out.described);
+        read_platform_impls(&text, "WebRender", &mut out.web);
+        read_platform_impls(&text, "AndroidRender", &mut out.android);
         read_props(&text, &top, file, &mut out.props);
         if let Some(custom) = read_custom(&text, &modules, file) {
             out.custom.push(custom);
@@ -473,6 +497,22 @@ fn impls_of<'a>(text: &'a str, tr: &str) -> Vec<(&'a str, &'a str)> {
     out
 }
 
+fn read_platform_impls(text: &str, trait_name: &str, out: &mut Vec<String>) {
+    for (header, _) in impls_of(text, trait_name) {
+        if let Some(widget) = type_after_for(header) {
+            let short = widget
+                .rsplit("::")
+                .next()
+                .unwrap_or(&widget)
+                .trim()
+                .to_owned();
+            if !short.is_empty() && !out.contains(&short) {
+                out.push(short);
+            }
+        }
+    }
+}
+
 fn read_described(text: &str, top: &str, file: &Path, out: &mut Vec<DescribedWidget>) {
     for (header, body) in impls_of(text, "Described") {
         let Some(widget) = type_after_for(header) else {
@@ -686,13 +726,15 @@ pub fn registry_source(scan: &Scan, toolkit: &str, exports: Exports) -> String {
         .described
         .iter()
         .map(|d| {
-            (
-                d.file.clone(),
-                format!(
-                    "{toolkit}::component::entry::<{}>()",
-                    path(&d.top, &d.widget)
-                ),
-            )
+            let ty_path = path(&d.top, &d.widget);
+            let mut expr = format!("{toolkit}::component::entry::<{ty_path}>()");
+            if scan.has_web(&d.widget) {
+                let _ = write!(expr, ".with_web::<{ty_path}>()");
+            }
+            if scan.has_android(&d.widget) {
+                let _ = write!(expr, ".with_android::<{ty_path}>()");
+            }
+            (d.file.clone(), expr)
         })
         .chain(
             scan.custom

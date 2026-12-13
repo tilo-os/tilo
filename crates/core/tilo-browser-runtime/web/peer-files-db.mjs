@@ -10,7 +10,7 @@ export const databaseName=namespace=>`${DATABASE_PREFIX}${namespace}`;
 /** Open `namespace`'s database, made when it is not there. */
 export async function openFilesDatabase(namespace,indexedDB=globalThis.indexedDB){
   const request=indexedDB.open(databaseName(namespace),1);
-  request.onupgradeneeded=()=>request.result.createObjectStore('parts',{keyPath:['path','part']});
+  request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('parts'))request.result.createObjectStore('parts',{keyPath:['path','part']});};
   return requestResult(request);
 }
 

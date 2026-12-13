@@ -68,6 +68,7 @@
 pub mod timeline;
 pub mod timeline_density;
 pub mod track_timeline;
+mod web;
 pub use timeline_density::TimelineDensity;
 pub use {
     timeline::Ghost, timeline::MonthFace, timeline::MonthReport, timeline::MonthTarget,

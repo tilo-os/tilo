@@ -1,7 +1,7 @@
 # Self-hosting a workspace host
 
 A [host](hosts.md) keeps workspaces online. `tilo.sh` is our hosted service, and the same server
-stack works on hardware you control — only the endpoint URL changes.
+software runs on hardware you control — only the endpoint URL changes.
 
 ## Pointing clients at your host
 
@@ -14,51 +14,71 @@ stack works on hardware you control — only the endpoint URL changes.
 API keys are tied to your identity rather than a single server, so the same key works against any
 host storing your workspaces.
 
-## Run one from the Tilo repository
+## 1. One-command OCI container (`os/containers/tilo-server`)
 
-The product's parts are in the Tilo repository, and one command brings them all up on one machine, with
-production's entrypoints and environment:
+The fastest way to run an always-on host on any Linux, macOS, or Windows machine with Docker or
+Podman. The image runs non-root (`10001:10001`), uses named volumes (no manual `mkdir`/`chmod`),
+and ships a built-in health check.
+
+1. On a computer that holds your identity, mint a one-time enrollment ticket:
+
+   ```sh
+   tilo device add --server
+   ```
+
+2. From [`os/containers/tilo-server/`](../../os/containers/tilo-server/README.md), start the server:
+
+   ```sh
+   TILO_TICKET='tilo1.…' docker compose up -d
+   ```
+
+   (`podman compose up -d` works identically.)
+
+Add optional Compose profiles when you need them:
+
+- **`--profile web`** — pairs `tilo-server` with `web-entry` (`registry.tilo.so/tilo/web-entry:latest`)
+  on port `8080`, serving the unified client-side Web Shell and `/tilolang-web/*`.
+- **`--profile api`** — pairs `tilo-server` with `tilo-api` (`registry.tilo.so/tilo/api:latest`)
+  on port `8081`, serving self-hosted MCP (`/mcp`) and REST (`/v1`).
+
+See [`os/containers/tilo-server/README.md`](../../os/containers/tilo-server/README.md) for standalone
+`docker run` / `podman run` commands, environment variables (`TILO_TLS_CERT`, `TILO_TLS_KEY`,
+`TILO_DOMAIN`, `TILO_WEB_ENTRY`), and backup guidance.
+
+## 2. Full Tilo Server OS (`tilo-host`)
+
+For a dedicated home server, bare-metal machine, or VM, run the full signed Tilo Server OS image
+(`registry.tilo.so/tilo/tilo-host`). It includes everything in the container deployment plus:
+
+- Immutable `bootc` OS updates and Secure Boot verification.
+- Hosted Linux VMs / KVM guest sandboxes for workspace terminals and hosted browsers (requires `/dev/kvm`).
+
+## 3. Local development checkout (`cargo daemon` + `cargo web`)
+
+When developing from a checkout of the repository, run the plain Rust binaries directly on loopback
+— no containers, no Caddy, no wrapper stack:
 
 ```sh
 git clone https://code.tilo.so/tilo/tilo
 cd tilo
-os/containers/tilo-sh/stack.sh up
-eval "$(os/containers/tilo-sh/stack.sh env)"   # TILO_API_URL, TILO_SITE, and the local CA
+cargo daemon                                # starts an isolated tilo-runtime daemon on loopback
+cargo web                                   # builds and serves the Web Shell at http://127.0.0.1:24190
 ```
 
-That gives you, on loopback ports, the API the SDKs and agents use, the host your workspaces live on, and
-the page a person opens — the same programs the hosted product runs. It builds them from the checkout with
-the cargo drop-in `TILO_SH_CARGO` names, else with `$CARGO`, else with this machine's `cargo`; it also
-wants `caddy` and `bubblewrap`, and says which is missing. Everything listens on `127.0.0.1`;
-`stack.sh status` says where, and `stack.sh logs <service>` says what happened.
-
-Then use it exactly as the hosted one:
-
-```sh
-tilo login                              # this computer as one of your devices, approved in Tilo
-tilo do account/keys#create name="My backend" --out my-backend.key
-export TILO_API_KEY=$(cat my-backend.key)   # what the SDKs read
-```
-
-and point your agent's MCP configuration at `http://localhost:24110/mcp`.
-
-`stack.sh env` also sets the certificate authority the local site is signed with, for Node and Python,
-so the SDKs trust it. For a browser of your own, import the CA file it names as a trusted authority.
+`cargo daemon` prints the `TILO_RUNTIME_PROFILE` and `TILO_IDENTITY_ROOT` exports that point
+`tilo`, the SDKs, and agents at it (use `cargo daemon --stop` to end it). Pass `--host-origin URL`
+to `cargo web` to advertise a backend origin in `/entry.json`, and press Ctrl-C to stop it.
 
 ## What is not there yet
 
-- **A switch that makes an ordinary computer a host for agents.** There is none in Tilo today: the way to
-  have a host of your own is the local stack above, which is what we test the product with. When a Tilo
-  desktop can host workspaces for its person's agents, it will be the same API and the same keys, pointed
-  at that machine. On a machine that is yours alone, `TILO_SH_TERMINAL_ON_MACHINE=1 stack.sh up` has
-  your agents' Terminal start real programs (`git`, `cargo`) on it, unconfined, as the stack's own user.
-- **Webhooks.** A host tells you what happened over the [event stream](events.md) it serves. Nothing calls
-  your server.
-- **A hosted Browser needs a machine with KVM.** Running pages in a workspace's own Linux machine is part of
-  that machine's VM host, which the local stack starts where the computer has `/dev/kvm`; without one,
-  workspaces, keys and the API work and the Browser and a VM's commands do not.
+- **Webhooks.** A host tells you what happened over the [event stream](events.md) it serves.
+  Nothing calls your server.
+- **A hosted Browser needs a machine with KVM.** Running pages in a workspace's own Linux machine
+  requires `/dev/kvm` (included in `tilo-host`); without KVM, workspaces, sync, keys, the Web Shell,
+  and the API work, while hosted Browser and VM commands do not.
 
 ## Where next
 
 - [Hosts](hosts.md): what a host keeps, and one host versus several.
 - [Quickstart](quickstart.md): the same steps against tilo.sh.
+- [Tilo server container README](../../os/containers/tilo-server/README.md): full Compose and env-var reference.

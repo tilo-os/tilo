@@ -244,6 +244,7 @@ d-ecmxyqle = Image taggen~present
 d-6sqyauxv = Download beginnen~present
 
 d-khvbvqhn = Fenster
+    .w-e-g-bin-sh-c = z. B. /bin/sh -c
     .w-delete = Löschen
     .w-container-details = Containerdetails
     .w-containers = Container

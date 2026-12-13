@@ -32,6 +32,7 @@ pub mod rows;
 pub mod shell;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod terminal;
+pub mod web_window;
 pub mod window;
 
 pub use tilo_render_protocol::patch::{

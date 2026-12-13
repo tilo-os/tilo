@@ -168,7 +168,9 @@ export const pairingStatus = code => `Pairing code ${code}. This tab is a new de
  * the person compares them before their page signs that tab in.
  */
 export function deviceCodeOf(device) {
-  return String(Number.parseInt(String(device ?? '').slice(0, 8), 16) % 1_000_000).padStart(6, '0');
+  const parsed = Number.parseInt(String(device ?? '').slice(0, 8), 16);
+  if (!Number.isFinite(parsed)) return '000000';
+  return String(parsed % 1_000_000).padStart(6, '0');
 }
 
 /** The `pair` secret of a link: the person, then the ticket if any. */
@@ -242,9 +244,16 @@ export function deviceLabel(navigator = globalThis.navigator ?? {}, native = glo
 export function whenRequested(requestedAtMs, {now = Date.now(), locale} = {}) {
   const seconds = Math.round((now - requestedAtMs) / 1000);
   if (!Number.isFinite(seconds) || seconds < 45) return 'just now';
-  const format = new Intl.RelativeTimeFormat(locale, {numeric: 'auto'});
+  let format;
+  try {
+    format = new Intl.RelativeTimeFormat(locale, {numeric: 'auto'});
+  } catch {
+    format = new Intl.RelativeTimeFormat('en', {numeric: 'auto'});
+  }
   const minutes = Math.round(seconds / 60);
-  return minutes < 60 ? format.format(-minutes, 'minute') : format.format(-Math.round(minutes / 60), 'hour');
+  if (minutes < 60) return format.format(-minutes, 'minute');
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? format.format(-hours, 'hour') : format.format(-Math.round(hours / 24), 'day');
 }
 
 /** What to tell the new device when pairing failed with `error`, or `null`

@@ -17,17 +17,17 @@ view media_codecs_section() {
             trailing: {
                 row(gap: .tight, align: .center, wrap: true) {
                     if codecs.offered.any(x -> x == "install") {
-                        ui.Button("Install", size: .small, role: .primary) {
+                        ui.Button("Install", icon: .download, size: .small, role: .primary) {
                             on press: device.install(device.codec_pack)
                         }
                     }
                     if codecs.offered.any(x -> x == "refresh") {
-                        ui.Button("Check again", size: .small) {
+                        ui.Button("Check again", icon: .refresh, size: .small) {
                             on press: device.refresh(device.codec_pack)
                         }
                     }
                     if codecs.offered.any(x -> x == "remove") {
-                        ui.Button("Remove", size: .small, role: .destructive) {
+                        ui.Button("Remove", icon: .trash, size: .small, role: .destructive) {
                             on press: device.remove(device.codec_pack)
                         }
                     }

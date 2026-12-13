@@ -57,6 +57,7 @@ export async function showRecoveryWords(words, {document = globalThis.document, 
     form.className = 'tilo-entry-card tilo-recovery';
     form.dataset.card = 'recovery-words';
     form.setAttribute('role', 'dialog');
+    form.setAttribute('aria-modal', 'true');
     form.setAttribute('aria-labelledby', 'tilo-recovery-heading');
 
     const heading = document.createElement('h2');
@@ -95,14 +96,21 @@ export async function showRecoveryWords(words, {document = globalThis.document, 
     hand.type = 'button';
     hand.className = 'tilo-recovery-copy';
     hand.textContent = copy.copy;
+    let copyTimer = 0;
     hand.addEventListener('click', () => {
-      Promise.resolve(clipboard?.writeText?.(list.join(' '))).then(() => { hand.textContent = copy.copied; }, () => {});
+      if (typeof clipboard?.writeText !== 'function') return;
+      Promise.resolve(clipboard.writeText(list.join(' '))).then(() => {
+        hand.textContent = copy.copied;
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => { hand.textContent = copy.copy; }, 3000);
+      }, () => {});
     });
     // Row-reversed like every entry card: the action that goes on is rightmost.
     actions.append(go, hand);
 
     form.addEventListener('submit', event => {
       event.preventDefault();
+      clearTimeout(copyTimer);
       form.remove();
       resolve();
     });

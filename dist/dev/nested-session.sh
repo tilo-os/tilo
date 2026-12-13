@@ -84,6 +84,7 @@
 # whose binary, manifest or surface changed. A changed shared runtime
 # repackages every app, since apps link its exact build.
 set -euo pipefail
+export LC_NUMERIC=C
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # A runtime directory a device's daemon answers in is the machine's, and this session leaves it.

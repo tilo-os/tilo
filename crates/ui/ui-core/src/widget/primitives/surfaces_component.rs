@@ -648,7 +648,9 @@ impl Widget for DeclaredPanel {
         theme: &tilo_ui_base::theme::Theme,
         node_map: &mut std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
     ) -> taffy::NodeId {
-        self.panel.build_layout(taffy, theme, node_map)
+        let id = self.panel.build_layout(taffy, theme, node_map);
+        node_map.insert(id, self);
+        id
     }
 
     fn apply_layout(&mut self, taffy: &taffy::TaffyTree<()>, node: taffy::NodeId, origin: Point) {

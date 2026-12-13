@@ -797,6 +797,9 @@ impl Widget for NavRow {
         }
         if let NavRowKind::Item { spec, .. } = &self.row.kind {
             node.value = spec.count.map(|count| count.value().to_string());
+            if spec.icon.is_some() {
+                node = node.with_icon(spec.icon);
+            }
         }
         node.semantic_key = self.row.kind.semantic_key();
         Some(node)

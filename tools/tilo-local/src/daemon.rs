@@ -51,6 +51,9 @@ Options:
                       founding one: the ticket `tilo device add` printed on one
                       of their devices
   --no-build          run the last build (target/debug) as it is
+  --server            also enable the loopback web host (HTTPS 24195 + HTTP 24196)
+                      for `cargo web --host-origin http://127.0.0.1:24196`
+  --web-port PORT     enable the loopback web host on PORT (and plain HTTP PORT+1)
   --stop              stop the daemon this state directory started, and exit
   --check             smoke test: start it on a fresh state, ask it `tilo status
                       --daemon` and one read action (devices#info), stop it, and
@@ -113,6 +116,7 @@ struct Options {
     build: bool,
     fresh: bool,
     ticket: Option<String>,
+    web_port: Option<u16>,
 }
 
 /// What to do with the daemon.
@@ -133,6 +137,7 @@ fn parse(args: Vec<String>) -> Result<Option<Options>, String> {
         build: true,
         fresh: false,
         ticket: None,
+        web_port: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -148,6 +153,17 @@ fn parse(args: Vec<String>) -> Result<Option<Options>, String> {
             "--state" => options.state = PathBuf::from(value("--state")?),
             "--ticket" => options.ticket = Some(value("--ticket")?),
             "--no-build" => options.build = false,
+            "--server" => options.web_port = Some(24195),
+            "--web-port" => {
+                let raw = value("--web-port")?;
+                let parsed = raw
+                    .parse::<u16>()
+                    .map_err(|_| format!("invalid --web-port {raw}"))?;
+                if parsed == 0 || parsed == u16::MAX {
+                    return Err(format!("--web-port must be between 1 and {}", u16::MAX - 1));
+                }
+                options.web_port = Some(parsed);
+            }
             "--fresh" => options.fresh = true,
             "--check" => options.run = Run::Check,
             "--stop" => options.run = Run::Stop,
@@ -225,7 +241,7 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     if options.build {
         build(repo, options.ticket.is_some())?;
     }
-    let mut child = start(repo, state, &profile).map_err(|error| {
+    let mut child = start(repo, state, &profile, options.web_port).map_err(|error| {
         format!(
             "{error} (the state is {}; remove it with --fresh)",
             state.display()
@@ -249,6 +265,13 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
         }
     };
     print!("{}", reach(state, &profile, began.elapsed(), reached));
+    if let Some(port) = options.web_port {
+        let plain = port.saturating_add(1);
+        println!(
+            "Web host:  https://127.0.0.1:{port} (plain loopback http://127.0.0.1:{plain})\n\
+             Run web:   cargo web --host-origin http://127.0.0.1:{plain}\n"
+        );
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -365,7 +388,12 @@ fn cargo(repo: &Path, args: &[&str]) -> Result<(), String> {
 
 /// Start the daemon over `profile` in the background: a process of its own, its output in the
 /// state's log, and its pid written down for `--stop`.
-fn start(repo: &Path, state: &Path, profile: &Path) -> Result<Child, String> {
+fn start(
+    repo: &Path,
+    state: &Path,
+    profile: &Path,
+    web_port: Option<u16>,
+) -> Result<Child, String> {
     let binary = target_dir(repo).join("debug/tilo-runtime");
     if !binary.is_file() {
         return Err(format!("no {} (run without --no-build)", binary.display()));
@@ -386,19 +414,54 @@ fn start(repo: &Path, state: &Path, profile: &Path) -> Result<Child, String> {
     let errors = log
         .try_clone()
         .map_err(|error| format!("{}: {error}", log_path.display()))?;
-    let mut child = Command::new(&binary)
-        .arg("--profile")
+    let mut cmd = Command::new(&binary);
+    cmd.arg("--profile")
         .arg(profile)
         .env("TILO_RUNTIME_PROFILE", profile)
         .env("TILO_IDENTITY_ROOT", state.join(IDENTITY_DIR))
         .env("HOME", state.join(HOME_DIR))
+        .env("XDG_DATA_HOME", state.join(HOME_DIR).join(".local/share"))
+        .env("XDG_CONFIG_HOME", state.join(HOME_DIR).join(".config"))
+        .env("XDG_STATE_HOME", state.join(HOME_DIR).join(".local/state"))
+        .env("XDG_CACHE_HOME", state.join(HOME_DIR).join(".cache"))
+        .env(
+            "TILO_APPS_DATA_DIR",
+            state.join(HOME_DIR).join(".local/share/tilo/apps"),
+        )
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env_remove("TILO_TEST_CONTROL")
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(errors))
-        .process_group(0)
+        .process_group(0);
+    if let Some(port) = web_port {
+        let plain = port.saturating_add(1);
+        let cfg_path = state.join("server.toml");
+        if !cfg_path.is_file() {
+            let cfg = format!(
+                "app_serving = true\n\
+                 iroh_listen = \"0.0.0.0:0\"\n\
+                 web_entry = \"http://127.0.0.1:24190/\"\n\
+                 web_listen = \"127.0.0.1:{port}\"\n\n\
+                 [[kept]]\n\
+                 id = \"53e15337-c67f-467c-a97e-065e89c718fc\"\n\
+                 name = \"Tilo\"\n\
+                 entry = \"open\"\n\
+                 default_role = \"editor\"\n"
+            );
+            fs::write(&cfg_path, cfg)
+                .map_err(|error| format!("{}: {error}", cfg_path.display()))?;
+        }
+        cmd.env("TILO_SERVER_CONFIG", &cfg_path)
+            .env("TILO_WEB_PLAIN_LISTEN", format!("127.0.0.1:{plain}"))
+            .env(
+                "TILO_SERVER_ALLOWED_ORIGINS",
+                "http://127.0.0.1:24190,http://localhost:24190",
+            )
+            .env("TILO_WORKSPACE_REGISTRIES", "{\"registries\":[]}");
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|error| format!("could not start {}: {error}", binary.display()))?;
     let pidfile = state.join(PID_FILE);
@@ -734,7 +797,7 @@ fn check(repo: &Path, asked: &Options) -> Result<ExitCode, String> {
         build(repo, true)?;
         timings.push(format!("build {}", seconds(began.elapsed())));
     }
-    let mut child = start(repo, &state, &profile)?;
+    let mut child = start(repo, &state, &profile, None)?;
     let outcome = probe(repo, &state, &profile, &mut child, &mut timings);
     let stopped = end_daemon(&state, &profile);
     verdict(outcome, stopped, &state, &timings)

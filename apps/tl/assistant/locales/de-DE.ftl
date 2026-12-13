@@ -121,8 +121,24 @@ d-ph2j2n5e = Assistenten pausieren oder fortsetzen
 d-fvxwz3bz = Anweisungen aktualisieren
 
 d-k3y3wvcj = Fenster
+    .w-copy-code = Code kopieren
+    .w-waiting-for-sign-in-to-complete = Warten auf Abschluss der Anmeldung…
     .w-assistant = Assistent
     .w-the-workspace-s-agents-could-not = Die Agenten des Arbeitsbereichs konnten nicht gelesen werden
+    .w-choose-the-ai-your-assistant-uses = Wähle die KI für deinen Assistenten
+    .w-sign-in-with-an-account-you = Melde dich mit einem Konto an, das du schon hast, oder nutze einen API-Schlüssel.
+    .w-open-sign-in-page = Anmeldeseite öffnen
+    .w-enter-this-code-on-the-sign = Gib diesen Code auf der Anmeldeseite ein:
+    .w-i-ve-signed-in = Ich bin angemeldet
+    .w-cancel = Abbrechen
+    .w-your-api-key = Dein API-Schlüssel für { $name }
+    .w-use-this-key = Diesen Schlüssel verwenden
+    .w-choose-another-way = Anders einrichten
+    .w-sign-in-with-chatgpt = Mit ChatGPT anmelden
+    .w-sign-in-with-github-copilot = Mit GitHub Copilot anmelden
+    .w-use-claude = Claude verbinden
+    .w-use-gemini = Gemini verbinden
+    .w-other-provider-or-api-key = Anderer Anbieter oder API-Schlüssel
 
 d-t6uhjun5 = Arbeitsbereich
     .w-sub-agents = Unterassistenten
@@ -179,6 +195,21 @@ d-t6uhjun5 = Arbeitsbereich
     .w-it-cannot-read-the-main-chat = Er kann den Hauptchat nicht lesen. Seine Unterhaltung hier gehört ihm allein.
     .w-no-messages-with-yet = Noch keine Nachrichten mit { $name }
     .w-send-a-message-below-to-steer = Schreibe unten eine Nachricht, um diesen Unterassistenten zu steuern oder nachzufragen.
+    .w-is-paused-and-will-not-answer = { $name } ist pausiert und beantwortet keine neuen Nachrichten.
+    .w-resume = Fortsetzen
+    .w-ask-your-assistant = Frag deinen Assistenten
+    .w-what-can-i-do-for-you = Was kann ich für dich tun?
+    .w-ask-a-question-draft-a-note = Stell eine Frage, entwirf eine Notiz, ordne Aufgaben oder delegiere Arbeit an einen Unterassistenten.
+    .w-models-keys = Modelle und Schlüssel
+    .w-chats = Chats
+    .w-main-chat = Hauptchat
+    .w-archive-chat = Chat archivieren
+    .w-new-chat = Neuer Chat
+    .w-models-api-keys = Modelle und API-Schlüssel
+    .w-reasoning = Denktiefe: { $current }
+    .w-review = { $job } prüfen
+    .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
+    .w-use-the-skill = Nutze die Fähigkeit { $name }
 
 d-7l6dljrc = Hauptchat
 
@@ -196,13 +227,6 @@ d-zdupooaz = Einrichten
     .w-set-up-the-assistant = Assistenten einrichten
     .w-your-assistant-isn-t-set-up = Dein Assistent ist nicht eingerichtet
     .w-try-again = Erneut versuchen
-
-d-upomrvcm = Unterhaltung
-    .w-paused = Pausiert
-    .w-is-paused-and-will-not-answer = { $name } ist pausiert und beantwortet keine neuen Nachrichten.
-    .w-resume = Fortsetzen
-    .w-ask-your-assistant = Frag deinen Assistenten
-    .w-send = Senden
 
 d-qb53gml6 = Antwort
 
@@ -231,15 +255,56 @@ d-inu65gie = Arbeitet
     .w-working = Arbeitet…
     .w-thinking = Denkt nach…
 
-d-tcbzdi3l = Willkommen
-    .w-what-can-i-do-for-you = Was kann ich für dich tun?
-    .w-ask-a-question-draft-a-note = Stell eine Frage, entwirf eine Notiz, ordne Aufgaben oder delegiere Arbeit an einen Unterassistenten.
+d-byxs7gw6 = Neuer Chat
+    .doc = Startet einen neuen Chat mit dem Assistenten.
+    .w-new-chat = Neuer Chat
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist nicht eingerichtet
 
-d-6m2aq7fg = Einrichtung
+d-byxs7gw6-title = Titel
+
+d-es6ow2lg = Vorschlag
+
+d-hvjkch3s = Neuer Chat
+
+d-b7madbju = Im Chat fragen
+
+d-b7madbju-thread = Chat
+
+d-b7madbju-body = Nachricht
+
+d-7nrkvmei = Chat archivieren
+
+d-7nrkvmei-thread = Chat
+
+d-jfl3emlm = Modelle und Schlüssel
+
+d-y3flyhx3 = Denktiefe
+    .w-none = Keine
+    .w-minimal = Minimal
+    .w-low = Niedrig
+    .w-medium = Mittel
+    .w-high = Hoch
+    .w-extra-high = Sehr hoch
+    .w-default = Standard
+
+d-6eljjfks = Modelle verwalten
+    .w-copy-code = Code kopieren
+    .w-waiting-for-sign-in-to-complete = Warten auf Abschluss der Anmeldung…
+    .w-providers = Anbieter
+    .w-not-connected = Nicht verbunden
+    .w-enable = { $name } aktivieren
+    .w-manage = { $name } verwalten
+    .w-set-api-key = API-Schlüssel eingeben
+    .w-refresh-models = Modelle aktualisieren
+    .w-remove = Entfernen
+    .w-save-key = Schlüssel speichern
+    .w-enter-an-api-key-first = Gib zuerst einen API-Schlüssel ein
+    .w-set-api-key-for = API-Schlüssel für { $name } eingeben
+    .w-connect-a-provider = Anbieter verbinden
     .w-choose-the-ai-your-assistant-uses = Wähle die KI für deinen Assistenten
     .w-sign-in-with-an-account-you = Melde dich mit einem Konto an, das du schon hast, oder nutze einen API-Schlüssel.
-    .w-open-the-sign-in-page = Anmeldeseite öffnen
-    .w-enter-this-code-there = Gib dort diesen Code ein:
+    .w-open-sign-in-page = Anmeldeseite öffnen
+    .w-enter-this-code-on-the-sign = Gib diesen Code auf der Anmeldeseite ein:
     .w-i-ve-signed-in = Ich bin angemeldet
     .w-cancel = Abbrechen
     .w-your-api-key = Dein API-Schlüssel für { $name }
@@ -247,5 +312,11 @@ d-6m2aq7fg = Einrichtung
     .w-choose-another-way = Anders einrichten
     .w-sign-in-with-chatgpt = Mit ChatGPT anmelden
     .w-sign-in-with-github-copilot = Mit GitHub Copilot anmelden
-    .w-use-an-api-key = API-Schlüssel verwenden
-    .w-more-choices-in-settings = Mehr Möglichkeiten in den Einstellungen
+    .w-use-claude = Claude verbinden
+    .w-use-gemini = Gemini verbinden
+    .w-other-provider-or-api-key = Anderer Anbieter oder API-Schlüssel
+
+d-3hkxlhd4 = Code kopieren
+    .doc = Kopiert einen Einmal-Anmeldecode in die Zwischenablage.
+
+d-3hkxlhd4-code = Code

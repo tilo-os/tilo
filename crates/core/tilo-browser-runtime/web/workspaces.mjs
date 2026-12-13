@@ -194,13 +194,14 @@ export function workspaceChoices({home = null, homeWorkspace = null, entered = [
   if (own && current?.kind !== 'own') {
     choices.push({id: `${OPEN_WORKSPACE}own`, name: 'Your desktop', origin: null, workspace: null, home: false, own: true, unavailable: false, place: null, role: null, madeAt: null});
   }
+  const hostOf = orig => { try { return new URL(orig).host; } catch { return String(orig || ''); } };
   if (homeOrigin && !(here && isHome(here))) {
-    choices.push({id: `${OPEN_WORKSPACE}home`, name: home.name || new URL(homeOrigin).host, origin: homeOrigin,
+    choices.push({id: `${OPEN_WORKSPACE}home`, name: home.name || hostOf(homeOrigin), origin: homeOrigin,
       workspace: home.workspace ?? null, home: true, own: false, unavailable: false, place: null, role: null, madeAt: null});
   }
   for (const entry of knownWorkspaces({entered, listed, answering})) {
     if (isHome({host: entry.origin, workspace: entry.workspace}) || (here && originOf(here.host) === entry.origin && here.workspace === entry.workspace)) continue;
-    choices.push({id: `${OPEN_WORKSPACE}${entry.origin}/${entry.workspace}`, name: entry.name || new URL(entry.origin).host,
+    choices.push({id: `${OPEN_WORKSPACE}${entry.origin}/${entry.workspace}`, name: entry.name || hostOf(entry.origin),
       origin: entry.origin, workspace: entry.workspace, home: false, own: false, unavailable: entry.unavailable,
       place: entry.place ?? null, role: entry.role ?? null, madeAt: entry.madeAt ?? null});
   }

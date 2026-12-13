@@ -448,6 +448,7 @@ export function startArrival({document = globalThis.document, window = globalThi
   watch.observe(status, {childList: true, characterData: true, subtree: true});
   function stop() {
     clearInterval(timer);
+    clearTimeout(swap);
     watch.disconnect();
     observer?.disconnect();
   }

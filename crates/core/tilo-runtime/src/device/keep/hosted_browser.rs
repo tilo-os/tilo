@@ -1934,11 +1934,6 @@ impl tilo_workspace_service::app_serving::AppActionServer for Beside {
         tilo_workspace_service::app_serving::AppActionServer::tracks(&*self.browsers, workspace_id)
             || self.rest().is_some_and(|apps| apps.tracks(workspace_id))
     }
-
-    fn pages(&self) -> Option<&dyn tilo_workspace_service::app_serving::AppPages> {
-        tilo_workspace_service::app_serving::AppActionServer::pages(&*self.browsers)
-            .or_else(|| self.rest()?.pages())
-    }
 }
 
 /// The provider this host is on its device's dispatch: the open of Browser it places, and the page

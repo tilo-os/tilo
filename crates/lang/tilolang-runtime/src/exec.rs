@@ -1848,9 +1848,7 @@ impl Core {
         };
         Ok(match invoker.invoke(invocation) {
             Invoked::Done(result) => InvokeOutcome::Done(result),
-            // Nothing waits on a call made outside a run: what it changes comes back as its
-            // app's readings.
-            Invoked::Pending(_) => InvokeOutcome::Done(Value::Unit),
+            Invoked::Pending(call) => InvokeOutcome::Asked(call),
             Invoked::Failed(reason) => return Err(RuntimeError::Trap(reason)),
             Invoked::Refused(_) => InvokeOutcome::Denied,
         })
@@ -1874,7 +1872,7 @@ impl Core {
         };
         Ok(match answer {
             Invoked::Done(result) => InvokeOutcome::Done(result),
-            Invoked::Pending(_) => InvokeOutcome::Done(Value::Unit),
+            Invoked::Pending(call) => InvokeOutcome::Asked(call),
             Invoked::Failed(reason) => return Err(RuntimeError::Trap(reason)),
             // The action API said no: nothing ran here.
             Invoked::Refused(_) => InvokeOutcome::Denied,

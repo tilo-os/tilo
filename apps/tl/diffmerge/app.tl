@@ -1310,7 +1310,10 @@ action clear_notice(s: Session) {
 }
 
 view toolbar(s: Session, mode: State<Text>, at: State<Int>, at_hunk: State<Int>) {
-    ui.ToggleGroup(selected: if mode == "merge" { 1 } else if mode == "folders" { 2 } else { 0 }) {
+    ui.ToggleGroup(
+        selected: if mode == "merge" { 1 } else if mode == "folders" { 2 } else { 0 },
+        caption: "Compare mode",
+    ) {
         ui.Segment("Diff")
         ui.Segment("Merge")
         ui.Segment("Folders")
@@ -1464,7 +1467,7 @@ view comparison_page(s: Session, at: State<Int>, side: State<Text>) {
         }
     } else if space.compact {
         stack(gap: .tight, fill: 1.0) {
-            ui.ToggleGroup(selected: if side == "left" { 0 } else { 1 }) {
+            ui.ToggleGroup(selected: if side == "left" { 0 } else { 1 }, caption: "Active side") {
                 ui.Segment(if s.left_label == "" { "Left" } else { s.left_label })
                 ui.Segment(if s.right_label == "" { "Right" } else { s.right_label })
                 on change(i): set(side, if i == 1 { "right" } else { "left" })

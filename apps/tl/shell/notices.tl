@@ -51,7 +51,7 @@ view notice_list() {
                     ui.Text(unread_line(), role: .caption, secondary: true, live: .polite)
                     spacer
                     if not all.is_empty() {
-                        ui.Button("Clear all", icon: .trash, size: .small) {
+                        ui.Button("Clear all", icon: .trash, size: .small, role: .destructive) {
                             on press: device.clear(device.notifications)
                         }
                     }
@@ -149,7 +149,7 @@ view undo_band() {
     row(gap: .related, align: .center, wrap: true) {
         ui.Text("Notifications cleared", role: .caption, secondary: true)
         spacer
-        ui.Button("Undo", role: .secondary, size: .small) {
+        ui.Button("Undo", icon: .undo_2, role: .secondary, size: .small) {
             on press: device.undo_clear(device.notifications)
         }
     }
@@ -338,15 +338,15 @@ view banner_row(n: device.Notice) {
                 // the banner resource's own, and the rest of the sender's choices run as a choice.
                 for a in n.actions {
                     if a.key == "answer" or a.key == "accept" {
-                        ui.Button("Answer", role: .primary, size: .small) {
+                        ui.Button("Answer", icon: .phone, role: .primary, size: .small) {
                             on press: device.answer_call(device.banners, banner: "{n.number}")
                         }
                     } else if a.key == "decline" or a.key == "reject" or a.key == "hangup" {
-                        ui.Button("Decline", size: .small, role: .plain) {
+                        ui.Button("Decline", icon: .phone_off, size: .small, role: .destructive) {
                             on press: device.decline_call(device.banners, banner: "{n.number}")
                         }
                     } else if a.key == "snooze" {
-                        ui.Button("Snooze", size: .small, role: .plain) {
+                        ui.Button("Snooze", icon: .clock, size: .small, role: .plain) {
                             on press: device.snooze(device.banners, banner: "{n.number}")
                         }
                     } else if a.key != "inline-reply" {

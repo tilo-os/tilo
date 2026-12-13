@@ -1,0 +1,222 @@
+//! Co-located Web (semantic HTML) renderers for all 16 described components in
+//! `tilo-ui-window-widgets`.
+
+use std::fmt::Write as _;
+
+use tilo_ui_base::component::{WebRender, WebRenderCtx};
+use tilo_ui_base::page_css::escape;
+
+use crate::swapped::SwappedProps;
+use crate::{
+    Board, BoardProps, ChromeBody, ChromeProps, DeclaredRail, DisclosureBand, DisclosureBandProps,
+    Docked, DockedProps, DrawnWindow, DrawnWindowProps, FollowFrame, FollowFrameProps, Fullscreen,
+    FullscreenProps, Magnify, MagnifyProps, PagePreview, PagePreviewProps, PageSidebarProps,
+    PageSlide, PageSlideProps, PeerPointers, PeerPointersProps, Rule, RuleProps, Stage, StageProps,
+    Swapped, WindowPreview, WindowPreviewProps,
+};
+
+impl WebRender for Board {
+    fn render_web(props: BoardProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-board\" role=\"region\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        if ctx.has_part("lists") || ctx.has_part("") {
+            ctx.render_part("lists", out);
+        } else {
+            for list in &props.lists {
+                let _ = write!(
+                    out,
+                    "<section class=\"w-board-col\" data-k=\"{}\"><header class=\"w-board-col-head\">{}</header></section>",
+                    escape(&list.key),
+                    escape(list.title.as_deref().unwrap_or(""))
+                );
+            }
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for ChromeBody {
+    fn render_web(props: ChromeProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-chrome-body\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        ctx.render_part("body", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DisclosureBand {
+    fn render_web(_props: DisclosureBandProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-disclosure-band\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("content", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Docked {
+    fn render_web(_props: DockedProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-docked\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        out.push_str("<div class=\"w-docked-content\">");
+        ctx.render_part("content", out);
+        out.push_str("</div>");
+        if ctx.has_part("foot") {
+            out.push_str("<div class=\"w-docked-foot\">");
+            ctx.render_part("foot", out);
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for DrawnWindow {
+    fn render_web(_props: DrawnWindowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-drawn-window\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("body", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for FollowFrame {
+    fn render_web(props: FollowFrameProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let _ = write!(
+            out,
+            "<div class=\"w-follow-frame\" style=\"border-color:{}\"",
+            escape(&props.colour)
+        );
+        ctx.write_key_attr(out);
+        out.push_str("></div>");
+    }
+}
+
+impl WebRender for Fullscreen {
+    fn render_web(props: FullscreenProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        if !props.showing {
+            return;
+        }
+        out.push_str("<div class=\"w-fullscreen\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        ctx.render_part("body", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Magnify {
+    fn render_web(props: MagnifyProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let zoom = props.zoom.clamp(0.25, 4.0);
+        let _ = write!(out, "<div class=\"w-magnify\" style=\"zoom:{zoom:.2}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("body", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for PagePreview {
+    fn render_web(props: PagePreviewProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-page-preview\"");
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            "><span>{}</span><span class=\"w-text secondary numeric\">{} / {}</span></div>",
+            escape(&props.label),
+            props.page,
+            props.page_count
+        );
+    }
+}
+
+impl WebRender for DeclaredRail {
+    fn render_web(props: PageSidebarProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<aside class=\"w-page-rail\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if let Some(h) = props.header.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-nav-pane-head\">{}</div>", escape(h));
+        }
+        for i in 0..props.count.max(0) {
+            let active = if i == props.current { " selected" } else { "" };
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-page-thumb{active}\" data-a=\"fire\" data-ev=\"select\" data-k=\"{}\" data-val=\"{i}\">{}</button>",
+                escape(ctx.key()),
+                i + 1
+            );
+        }
+        out.push_str("</aside>");
+    }
+}
+
+impl WebRender for PageSlide {
+    fn render_web(_props: PageSlideProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-page-slide\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("page", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for PeerPointers {
+    fn render_web(_props: PeerPointersProps, _ctx: &mut WebRenderCtx<'_>, _out: &mut String) {
+        // Peer cursor overlay is rendered by the live multiplayer layer.
+    }
+}
+
+impl WebRender for Rule {
+    fn render_web(props: RuleProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<hr class=\"w-rule\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+    }
+}
+
+impl WebRender for Stage {
+    fn render_web(props: StageProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-stage\"");
+        ctx.write_key_attr(out);
+        if let Some(n) = props.name.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(n));
+        }
+        out.push('>');
+        ctx.render_default_children(out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Swapped {
+    fn render_web(_props: SwappedProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-swapped\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("body", out);
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for WindowPreview {
+    fn render_web(props: WindowPreviewProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-window-preview\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, ">{}</div>", escape(&props.window));
+    }
+}

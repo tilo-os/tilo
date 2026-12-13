@@ -1,0 +1,1751 @@
+/**
+ * Live-Connected Tilolang View Host (`tilolang-web` WASM ↔ live workspace `peer.actions`).
+ *
+ * Runs ANY real `.tl` app from `apps/tl/*` directly in the browser via `tilolang-web`
+ * WebAssembly, hydrates its store from the live workspace's real Automerge CRDT
+ * documents (`ResourceRead` with `answer: "document"`), forwards every pressed typed
+ * action straight to `peer.actions.once(...)`, and re-hydrates live whenever the
+ * Agent, another person, or another device writes to the workspace.
+ */
+
+import {normalizeActionName} from './client.mjs';
+
+function formatFriendlyError(action, raw) {
+  let text = String(raw ?? '').trim();
+  if (!text) return 'Something went wrong. Please try again.';
+  // Unwrap tilolang runtime trap/abort wrappers to expose the authored `require` message.
+  text = text
+    .replace(/^Error:\s*/i, '')
+    .replace(/^the action failed and was rolled back:\s*/i, '')
+    .replace(/^trap:\s*/i, '')
+    .replace(/^abort:\s*/i, '')
+    .replace(/^abort:\s*/i, '')
+    .trim();
+  if (!text) return 'Something went wrong. Please try again.';
+  if (/not offered|not permitted|may not invoke|permission denied|forbidden/i.test(text)) {
+    return 'You don’t have permission to do that in this workspace.';
+  }
+  if (/bad arguments|does not fit a parameter|missing required|invalid argument|expected/i.test(text)) {
+    return 'That action could not be completed. Please try again.';
+  }
+  if (/unreachable|failed to fetch|networkerror|load failed|connection refused/i.test(text)) {
+    return 'Couldn’t reach your Tilo host. Check your connection and try again.';
+  }
+  if (/timed out|timeout/i.test(text)) {
+    return 'That took too long to finish. Please try again.';
+  }
+  if (/not found|no record|no document/i.test(text)) {
+    return 'That item could not be found — it may have been removed.';
+  }
+  if (/panicked at|unreachable|runtimeerror|wasm|thread '.*' panicked/i.test(text)) {
+    return 'Something went wrong while running this action. Please try again.';
+  }
+  return text.length > 180 ? `${text.slice(0, 177)}…` : text;
+}
+
+/**
+ * Lightweight, zero-dependency DOM morpher for `applyWebBody`.
+ * Reuses live DOM nodes (preserving focus, caret, `<select>` popups, scroll, and CSS transitions)
+ * instead of tearing down `surface.innerHTML` on every state change.
+ */
+function morphChildren(parent, nextParent, activeEl, preserveInputValue) {
+  const oldChildren = [...parent.childNodes];
+  const nextChildren = [...nextParent.childNodes];
+  const keyedOld = new Map();
+  for (const child of oldChildren) {
+    if (child.nodeType === 1 && child.dataset?.k) {
+      keyedOld.set(`${child.tagName}:${child.dataset.k}`, child);
+    }
+  }
+
+  let oldIdx = 0;
+  for (let i = 0; i < nextChildren.length; i++) {
+    const nextChild = nextChildren[i];
+    let match = null;
+
+    if (nextChild.nodeType === 1 && nextChild.dataset?.k) {
+      const k = `${nextChild.tagName}:${nextChild.dataset.k}`;
+      match = keyedOld.get(k) || null;
+      if (match) keyedOld.delete(k);
+    }
+    if (!match) {
+      const candidate = parent.childNodes[i];
+      if (
+        candidate
+        && candidate.nodeType === nextChild.nodeType
+        && (candidate.nodeType !== 1 || (candidate.tagName === nextChild.tagName && !candidate.dataset?.k && !nextChild.dataset?.k))
+      ) {
+        match = candidate;
+      }
+    }
+
+    if (match) {
+      const ref = parent.childNodes[i] || null;
+      if (match !== ref) parent.insertBefore(match, ref);
+      morphNode(match, nextChild, activeEl, preserveInputValue);
+    } else {
+      const ref = parent.childNodes[i] || null;
+      parent.insertBefore(nextChild, ref);
+    }
+    oldIdx = i + 1;
+  }
+
+  while (parent.childNodes.length > nextChildren.length) {
+    const tail = parent.lastChild;
+    if (!tail) break;
+    tail.remove();
+  }
+}
+
+function morphNode(existing, next, activeEl, preserveInputValue) {
+  if (existing.nodeType === 3 || existing.nodeType === 8) {
+    if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
+    return;
+  }
+  if (existing.nodeType !== 1 || next.nodeType !== 1) return;
+  if (existing.tagName !== next.tagName) {
+    existing.replaceWith(next);
+    return;
+  }
+
+  const isFocusedInput = activeEl === existing && (
+    existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
+  );
+  const nextNames = new Set(next.getAttributeNames());
+  for (const attr of existing.getAttributeNames()) {
+    if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open') continue;
+    if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
+    if (!nextNames.has(attr)) existing.removeAttribute(attr);
+  }
+  for (const attr of nextNames) {
+    if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
+      const nextVal = next.getAttribute(attr) ?? '';
+      const clearedByApp = nextVal === '' && !preserveInputValue;
+      if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
+        if (existing.value !== nextVal) existing.value = nextVal;
+      }
+      continue;
+    }
+    if (attr === 'checked' && existing.tagName === 'INPUT') {
+      existing.checked = true;
+      continue;
+    }
+    const val = next.getAttribute(attr);
+    if (existing.getAttribute(attr) !== val) existing.setAttribute(attr, val);
+  }
+  if (existing.tagName === 'INPUT' && existing.type === 'checkbox' && !nextNames.has('checked')) {
+    existing.checked = false;
+  }
+  if (existing.tagName === 'TEXTAREA') {
+    const nextVal = next.textContent ?? '';
+    const clearedByApp = nextVal === '' && !preserveInputValue;
+    if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
+      if (existing.value !== nextVal) existing.value = nextVal;
+    }
+    return;
+  }
+  if (existing.tagName === 'SELECT') {
+    morphChildren(existing, next, activeEl, preserveInputValue);
+    const selOpt = next.querySelector('option[selected]');
+    if (!isFocusedInput && selOpt && existing.value !== selOpt.value) {
+      existing.value = selOpt.value;
+    }
+    return;
+  }
+  // SVG subtrees replace cleanly when serialized markup differs
+  if (existing.namespaceURI === 'http://www.w3.org/2000/svg') {
+    if (existing.innerHTML !== next.innerHTML) existing.innerHTML = next.innerHTML;
+    return;
+  }
+  morphChildren(existing, next, activeEl, preserveInputValue);
+}
+
+function unwrapActionOutput(out) {
+  if (!out || typeof out !== 'object') return {};
+  return out.output ?? out.value ?? out.result ?? out;
+}
+
+let enginePromise = null;
+
+/** Load and initialize the tilolang-web WASM engine and lightweight app index once. */
+export function loadTilolangEngine(baseUrl = '/tilolang-web') {
+  if (enginePromise) return enginePromise;
+  enginePromise = (async () => {
+    const cleanBase = baseUrl.replace(/\/$/, '');
+    const mod = await import(`${cleanBase}/tilolang_web.js`);
+    await mod.default({module_or_path: `${cleanBase}/tilolang_web_bg.wasm`});
+
+    const loadedApps = new Set();
+    const loadingApps = new Map();
+    let filesJson = '';
+    let filesCached = false;
+    let apps = [];
+    let lazyMode = false;
+
+    // Fast path: load tiny apps-index.json (~6 KB) and lazy-fetch per-app bundles on demand
+    if (typeof mod.merge_files === 'function') {
+      try {
+        const idxRes = await fetch(`${cleanBase}/apps-index.json`);
+        if (idxRes.ok) {
+          apps = await idxRes.json();
+          lazyMode = true;
+          filesCached = true;
+        }
+      } catch {}
+    }
+
+    if (!lazyMode) {
+      const appsRes = await fetch(`${cleanBase}/apps.json`);
+      if (!appsRes.ok) throw new Error(`apps.json: HTTP ${appsRes.status}`);
+      filesJson = await appsRes.text();
+      if (typeof mod.set_files === 'function') {
+        const cached = JSON.parse(mod.set_files(filesJson));
+        filesCached = Boolean(cached?.ok);
+      }
+      const filesObj = JSON.parse(filesJson);
+      for (const key of Object.keys(filesObj).sort()) {
+        if (!key.startsWith('apps/tl/') || !key.endsWith('/app.tl')) continue;
+        const dir = key.slice(0, -'/app.tl'.length);
+        const src = filesObj[key] || '';
+        const m = src.match(/^app\s+([\w.-]+)\s+"([^"]+)"/m);
+        apps.push({
+          dir,
+          slug: dir.slice('apps/tl/'.length),
+          appId: m ? m[1] : `so.tilo.${dir.slice('apps/tl/'.length)}`,
+          title: m ? m[2] : dir.slice('apps/tl/'.length),
+        });
+      }
+    }
+
+    async function ensureAppFiles(appDir) {
+      if (!lazyMode) return;
+      const slug = appDir.replace(/^apps\/tl\//, '').replace(/\/.*$/, '');
+      if (loadedApps.has(slug)) return;
+      if (loadingApps.has(slug)) return loadingApps.get(slug);
+      const p = (async () => {
+        const res = await fetch(`${cleanBase}/apps/${encodeURIComponent(slug)}.json`);
+        if (!res.ok) throw new Error(`app bundle ${slug}: HTTP ${res.status}`);
+        const text = await res.text();
+        const merged = JSON.parse(mod.merge_files(text));
+        if (!merged?.ok) throw new Error(merged?.message || `merge_files ${slug} failed`);
+        loadedApps.add(slug);
+      })().finally(() => {
+        loadingApps.delete(slug);
+      });
+      loadingApps.set(slug, p);
+      return p;
+    }
+
+    return {mod, filesJson, filesCached, apps, ensureAppFiles};
+  })().catch(err => {
+    enginePromise = null;
+    throw err;
+  });
+  return enginePromise;
+}
+
+const SERVICE_ALIASES = Object.freeze({
+  models: 'tilo.models',
+  accounts: 'tilo.accounts',
+  workspace: 'tilo.workspace',
+});
+
+export function parseTargetApp(pressed, fallbackAppId) {
+  if (pressed?.app) {
+    const app = String(pressed.app).trim();
+    const head = app.split('/')[0];
+    return SERVICE_ALIASES[head] ?? head;
+  }
+  const res = String(pressed?.resource ?? '').trim();
+  const tlMatch = res.match(/^tl:([^:]+):/);
+  if (tlMatch) return tlMatch[1];
+  if (res === 'so.tilo.session' || res.startsWith('so.tilo.session/')) return 'so.tilo.session';
+  const dotted = res.match(/^((?:so\.)?tilo\.[^/:]+)(?:\/|$)/);
+  if (dotted) return dotted[1];
+  const head = res.split('/')[0];
+  if (head in SERVICE_ALIASES) return SERVICE_ALIASES[head];
+  return fallbackAppId;
+}
+
+const SESSION_OPEN_ACTIONS = new Set([
+  'open_app',
+  'open-app',
+  'open_settings',
+  'open-settings',
+  'open',
+]);
+
+/**
+ * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
+ * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
+ * inside `container`, wired live to the workspace `client`.
+ */
+export function mountTilolangApp({
+  container,
+  client,
+  appDir,
+  appId = '',
+  appLabel = '',
+  dark = true,
+  locale = '',
+  onToast = () => {},
+  onAppId = () => {},
+  onReady = null,
+  onSessionAction = null,
+  onOpenAnotherApp = null,
+  voiceController = null,
+}) {
+  const doc = container.ownerDocument;
+  let disposed = false;
+  let handle = null;
+  let engine = null;
+  let isDark = Boolean(dark);
+  let resolvedAppId = appId;
+  let watchedApps = new Set(appId ? [appId] : []);
+  let resizeObserver = null;
+  let resizeTimer = null;
+  let hydrateDebounceTimer = null;
+  let editForwardTimer = null;
+  let pendingEditPressed = [];
+  let unsubChanges = null;
+  let unsubDurable = null;
+  let hydrating = false;
+  let hydrateQueued = false;
+  let lastComposerText = '';
+  let lastRenderedHtml = '';
+  const attachedCallTiles = new WeakSet();
+
+  const host = doc.createElement('div');
+  host.className = 'ts-tl-host';
+  host.style.cssText = 'flex:1;min-height:0;position:relative;overflow:auto;display:flex;flex-direction:column;';
+  host.dataset.tlDir = appDir;
+  host.dataset.tlApp = appId || appDir;
+  host.dataset.tlLabel = appLabel || appDir;
+  renderSkeleton();
+  container.appendChild(host);
+
+  const styleEl = doc.createElement('style');
+  const surface = doc.createElement('div');
+  surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
+
+  function renderSkeleton() {
+    host.textContent = '';
+  }
+
+  function renderError(title, detail) {
+    host.innerHTML = '';
+    const wrap = doc.createElement('div');
+    wrap.className = 't-empty';
+    wrap.style.cssText = 'margin:auto;max-width:420px;padding:32px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;';
+    const h = doc.createElement('h2');
+    h.className = 't-empty-title';
+    h.style.cssText = 'margin:0;font-size:18px;font-weight:650;';
+    h.textContent = title || 'Could not open app';
+    const p = doc.createElement('p');
+    p.className = 't-empty-msg t-empty-err';
+    p.style.cssText = 'margin:0;font-size:13.5px;opacity:0.8;line-height:1.5;';
+    p.textContent = formatFriendlyError('', detail);
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 't-btn t-btn-primary';
+    btn.textContent = 'Retry';
+    btn.addEventListener('click', () => { void open(); });
+    wrap.append(h, p, btn);
+    host.appendChild(wrap);
+  }
+
+  function attachCallTiles() {
+    if (typeof voiceController?.attachTile !== 'function') return;
+    for (const el of surface.querySelectorAll('.tilo-call[data-live]')) {
+      if (attachedCallTiles.has(el)) continue;
+      attachedCallTiles.add(el);
+      try {
+        voiceController.attachTile(el);
+      } catch (err) {
+        console.error('voice tile attach error:', err);
+      }
+    }
+  }
+
+  function enableEditableBlocks() {
+    for (const el of surface.querySelectorAll('[data-a="edit"]')) {
+      if (!el.getAttribute('contenteditable')) {
+        try {
+          el.setAttribute('contenteditable', 'plaintext-only');
+          if (el.contentEditable !== 'plaintext-only') {
+            el.setAttribute('contenteditable', 'true');
+          }
+        } catch {
+          el.setAttribute('contenteditable', 'true');
+        }
+      }
+    }
+    attachCallTiles();
+  }
+
+  function scheduleHydrate(delayMs = 120) {
+    if (disposed) return;
+    clearTimeout(hydrateDebounceTimer);
+    hydrateDebounceTimer = setTimeout(() => {
+      if (!disposed) void hydrateFromWorkspace();
+    }, delayMs);
+  }
+
+  async function triggerDownload(contentRef, fileName) {
+    if (!client?.downloadLink || !contentRef) return;
+    try {
+      const url = await client.downloadLink(contentRef, fileName || 'download');
+      const a = doc.createElement('a');
+      a.href = url;
+      a.download = fileName || '';
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      doc.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      onToast(`Download failed: ${err?.message ?? err}`);
+    }
+  }
+
+  function openModelSettings(section = 'models') {
+    if (typeof onSessionAction !== 'function') return false;
+    try {
+      return Boolean(onSessionAction({
+        action: 'open_app',
+        argument: {app: 'so.tilo.settings', section},
+      }));
+    } catch (err) {
+      console.error('session action handler error:', err);
+      return false;
+    }
+  }
+
+  /** Forward every typed action pressed inside the `.tl` view to the live workspace. */
+  let forwardChain = Promise.resolve();
+
+  function forwardPressed(pressedList) {
+    if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
+      return forwardChain;
+    }
+    const next = forwardChain.then(() => runForwardPressed(pressedList));
+    forwardChain = next.catch(() => {});
+    return next;
+  }
+
+  async function runForwardPressed(pressedList) {
+    if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) return;
+    // Any workspace call, failed or not, re-hydrates: a failed call must roll the
+    // optimistic WASM state back to what the workspace actually persisted.
+    let invokedWorkspace = false;
+    for (const p of pressedList) {
+      if (!p?.action) continue;
+      const targetApp = parseTargetApp(p, resolvedAppId || appId);
+      const normAction = normalizeActionName(p.action);
+
+      // Intercept model/permissions settings shortcuts so "More choices in Settings" opens Settings immediately
+      if (normAction === 'open-model-settings') {
+        if (openModelSettings('models')) continue;
+      }
+      if (normAction === 'open-permissions-settings') {
+        if (openModelSettings('permissions')) continue;
+      }
+
+      // Local shell UI state actions (e.g. launcher_query, close_launcher) stay in-process
+      if (targetApp === 'so.tilo.shell' || targetApp === 'tl:so.tilo.shell') {
+        continue;
+      }
+
+      // Intercept session navigation and shell overlay/device actions (`so.tilo.session`, `so.tilo.device`, `desktop`)
+      if (
+        (
+          (targetApp === 'so.tilo.session' && (SESSION_OPEN_ACTIONS.has(p.action) || SESSION_OPEN_ACTIONS.has(normAction) || normAction === 'switch-workspace' || normAction === 'workspace-settings' || normAction === 'search' || normAction === 'choose-search-row' || normAction === 'filter-search'))
+          || ((targetApp === 'so.tilo.device' || targetApp === 'desktop') && (normAction === 'show-surface' || normAction === 'hide-surface' || normAction === 'close-surface' || normAction === 'set-spotlight' || normAction === 'search'))
+          || (targetApp === 'so.tilo.settings.sections' && normAction === 'learn-control-hint')
+        )
+        && typeof onSessionAction === 'function'
+      ) {
+        try {
+          if (onSessionAction(p)) continue;
+        } catch (err) {
+          console.error('session action handler error:', err);
+        }
+      }
+
+      // Route Chat voice channel join/leave/mute to `voiceController`
+      if (
+        (normAction === 'join-call' || normAction === 'leave-call' || normAction === 'mute-call')
+        && (targetApp === 'so.tilo.chat' || resolvedAppId === 'so.tilo.chat')
+      ) {
+        if (normAction === 'join-call' && typeof voiceController?.joinChannel === 'function') {
+          try {
+            await voiceController.joinChannel({
+              app: 'so.tilo.chat',
+              record: p.resource || '',
+              label: p.argument?.name || p.argument?.label || 'Voice channel',
+            });
+          } catch (err) {
+            onToast(`Voice channel: ${err?.message ?? err}`);
+          }
+        } else if (normAction === 'leave-call' && typeof voiceController?.leave === 'function') {
+          try {
+            await voiceController.leave();
+          } catch (err) {
+            onToast(`Leave call: ${err?.message ?? err}`);
+          }
+        } else if (normAction === 'mute-call' && typeof voiceController?.setMuted === 'function') {
+          try {
+            voiceController.setMuted(Boolean(p.argument?.on));
+          } catch (err) {
+            onToast(`Mute: ${err?.message ?? err}`);
+          }
+        }
+        continue;
+      }
+
+      // Bridge content downloads from apps/tl/files
+      if (normAction === 'download' && (p.argument?.content || p.argument?.ref)) {
+        await triggerDownload(p.argument.content || p.argument.ref, p.argument.name || p.argument.filename);
+        continue;
+      }
+
+      const answerPendingCall = async (callId, payload) => {
+        if (!callId || !engine || handle == null || disposed) return;
+        if (typeof engine.mod.web_answer_call !== 'function') return;
+        try {
+          const ans = JSON.parse(engine.mod.web_answer_call(handle, String(callId), JSON.stringify(payload)));
+          if (disposed) return;
+          if (ans.ok) {
+            if (typeof ans.body === 'string') applyWebBody(ans.body);
+            const followUp = Array.isArray(ans.pressed) ? ans.pressed : [];
+            if (followUp.length > 0) await forwardPressed(followUp);
+          } else if (ans.message) {
+            console.error(`tilolang-web answer_call ${callId} failed:`, ans.message);
+            onToast(formatFriendlyError(p.action, ans.message));
+          }
+        } catch (err) {
+          console.error(`tilolang-web answer_call ${callId} threw:`, err);
+        }
+      };
+
+      // OAuth / device-code sign-in flow (`Sign in with ChatGPT`, `Sign in with GitHub Copilot`, accounts)
+      if (normAction === 'begin-sign-in' && (targetApp === 'tilo.models' || targetApp === 'tilo.accounts')) {
+        try {
+          const out = await client.invoke(
+            targetApp,
+            p.action,
+            p.argument ?? {},
+            p.resource ? {resource: p.resource} : {},
+          );
+          invokedWorkspace = true;
+          if (disposed) return;
+          const data = unwrapActionOutput(out);
+          await answerPendingCall(p.call_id, {ok: true, output: data});
+          const page = data?.page ?? data?.open ?? data?.url ?? '';
+          if (page && typeof globalThis.open === 'function') {
+            globalThis.open(page, '_blank', 'noopener');
+          }
+          // Automatically poll `wait-sign-in` in the background so the person never has to click
+          // "I've signed in" manually once they complete OpenAI / Copilot sign-in in the other tab.
+          const signInId = data?.signIn ?? data?.sign_in ?? '';
+          if (targetApp === 'tilo.models' && signInId) {
+            void (async () => {
+              for (let attempt = 0; attempt < 45 && !disposed; attempt++) {
+                try {
+                  const waitOut = await client.invoke('tilo.models', 'wait-sign-in', {signIn: signInId});
+                  if (disposed) return;
+                  const state = unwrapActionOutput(waitOut);
+                  if (state?.state === 'done') {
+                    await hydrateFromWorkspace();
+                    return;
+                  }
+                  if (state?.state === 'failed') {
+                    if (state.reason) onToast(state.reason);
+                    await hydrateFromWorkspace();
+                    return;
+                  }
+                } catch {
+                  return;
+                }
+              }
+            })();
+          }
+        } catch (err) {
+          if (disposed) return;
+          console.error(`tilolang-web sign-in ${targetApp} failed:`, err);
+          const friendly = formatFriendlyError(p.action, err?.message ?? err);
+          await answerPendingCall(p.call_id, {ok: false, error: friendly});
+          onToast(friendly);
+        }
+        continue;
+      }
+
+      // Local-only UI navigation actions in Shell and Settings should not be forwarded as workspace mutations
+      if (
+        (targetApp === 'so.tilo.shell' && (normAction === 'launcher-query' || normAction === 'choose-launcher-row' || normAction === 'open-launcher' || normAction === 'close-launcher'))
+        || (targetApp === 'so.tilo.settings' && normAction === 'open-pane')
+      ) {
+        await answerPendingCall(p.call_id, {ok: true, output: null});
+        continue;
+      }
+
+      // Chat composer sends via local WASM draft; pass the typed body directly when draft isn't on the daemon
+      let invokeArg = p.argument ?? {};
+      if (
+        targetApp === 'so.tilo.chat'
+        && normAction === 'send'
+        && invokeArg.draft
+        && !invokeArg.body
+        && lastComposerText.trim()
+      ) {
+        const {draft: _dropDraft, ...rest} = invokeArg;
+        invokeArg = {...rest, body: lastComposerText};
+        lastComposerText = '';
+      }
+
+      try {
+        const out = await client.invoke(
+          targetApp,
+          p.action,
+          invokeArg,
+          p.resource ? {resource: p.resource} : {},
+        );
+        invokedWorkspace = true;
+        if (disposed) return;
+        const data = unwrapActionOutput(out);
+        await answerPendingCall(p.call_id, {ok: true, output: data});
+      } catch (err) {
+        invokedWorkspace = true;
+        if (disposed) return;
+        console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
+        const friendly = formatFriendlyError(p.action, err?.message ?? err);
+        await answerPendingCall(p.call_id, {ok: false, error: friendly});
+        if (!surface.querySelector('.w-notice')) onToast(friendly);
+      }
+    }
+    if (invokedWorkspace) scheduleHydrate(120);
+  }
+
+  function flushPendingEditPressed() {
+    clearTimeout(editForwardTimer);
+    editForwardTimer = null;
+    if (pendingEditPressed.length > 0) {
+      const batch = pendingEditPressed;
+      pendingEditPressed = [];
+      void forwardPressed(batch);
+    }
+  }
+
+  function queueEditPressed(pressedList) {
+    if (!Array.isArray(pressedList) || pressedList.length === 0) return;
+    pendingEditPressed = mergePendingEdits(pendingEditPressed, pressedList);
+    clearTimeout(editForwardTimer);
+    editForwardTimer = setTimeout(() => {
+      flushPendingEditPressed();
+    }, 150);
+  }
+
+  /** Pull real Automerge CRDT documents from the live workspace (including `use`d deps) and hydrate the `.tl` instance. */
+  async function hydrateFromWorkspace() {
+    if (!engine || handle == null || disposed || !client || watchedApps.size === 0) return;
+    if (typeof engine.mod.web_hydrate !== 'function') return;
+    if (hydrating) {
+      hydrateQueued = true;
+      return;
+    }
+    hydrating = true;
+    try {
+      const byId = new Map();
+      // `so.tilo.settings` is `windows: .personal`: its own `Settings` root lives in the local
+      // window store (never in the shared workspace), and hydrating `use`d workspace docs (`chat`,
+      // `files`) via `take_documents` would wipe the local `Settings` root.
+      const reads = resolvedAppId === 'so.tilo.settings' ? [] : [...watchedApps].map(async id => {
+        if (id === 'so.tilo.settings') return;
+        try {
+          // 1. Discover every readable store document for `id` (both workspace-wide `*/...` and
+          //    reader-scoped `<hash>/...` such as Direct conversations), plus fallback logical listing.
+          const docKeys = new Set();
+          try {
+            const storeListing = await client.read(`store:${id}`, '', {answer: 'listing'});
+            const storeDocs = Array.isArray(storeListing?.records) ? storeListing.records : [];
+            for (const entry of storeDocs) {
+              const docId = String(entry?.record ?? '').trim();
+              if (docId) docKeys.add(docId);
+            }
+          } catch {}
+          if (docKeys.size === 0) {
+            const listing = await client.read(id, '', {answer: 'listing'});
+            const listed = Array.isArray(listing?.records) ? listing.records : [];
+            for (const entry of listed) {
+              const r = String(entry?.record ?? entry?.id ?? '').trim();
+              if (!r) continue;
+              const kind = String(entry?.kind ?? '').trim();
+              const slash = r.indexOf('/');
+              if (slash < 0) {
+                if (kind) docKeys.add(`*/${kind}#0`);
+                docKeys.add(`*/${r}#0`);
+                if (kind) docKeys.add(`*/${kind}/${r}~0`);
+              } else {
+                const parent = r.slice(0, slash);
+                if (parent) docKeys.add(`*/${parent}#0`);
+                docKeys.add(`*/${r}#0`);
+                if (kind) docKeys.add(`*/${kind}/${r}~0`);
+              }
+            }
+          }
+          if (docKeys.size === 0) docKeys.add('');
+          await Promise.all([...docKeys].map(async targetRec => {
+            try {
+              const reading = await client.read(id, targetRec, {answer: 'document'});
+              if (!reading || !Array.isArray(reading.records)) return;
+              for (const rec of reading.records) {
+                if (typeof rec?.document === 'string' && rec.document.length > 0) {
+                  const key = targetRec || String(rec.id ?? rec.record ?? `${id}:*`);
+                  if (!byId.has(key)) byId.set(key, {id: key, document: rec.document});
+                }
+              }
+            } catch {}
+          }));
+        } catch (err) {
+          // A `use`d dependency without a stored document is normal; anything else is worth seeing.
+          if (!/not found|no record|no document/i.test(String(err?.message ?? err))) {
+            console.warn(`tilolang-web read ${id} failed:`, err);
+          }
+        }
+      });
+      await Promise.all(reads);
+      if (disposed) return;
+      if (typeof engine.mod.web_set_reading === 'function') {
+        await hydratePlatformReadings({
+          engine,
+          handle,
+          client,
+          applyWebBody,
+          onToast,
+          isDisposed: () => disposed,
+        });
+      }
+      if (disposed || byId.size === 0) return;
+      const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
+      const res = JSON.parse(
+        engine.mod.web_hydrate(handle, JSON.stringify(docsPairs)),
+      );
+      if (disposed) return;
+      if (!res.ok) {
+        console.warn(`tilolang-web web_hydrate ${appDir} refused:`, res.message || res.error);
+      } else if (typeof res.body === 'string') {
+        applyWebBody(res.body);
+      }
+    } catch (err) {
+      console.warn(`tilolang-web hydrate ${appDir} failed:`, err);
+    } finally {
+      hydrating = false;
+      if (hydrateQueued && !disposed) {
+        hydrateQueued = false;
+        void hydrateFromWorkspace();
+      }
+    }
+  }
+
+  /** Render new semantic HTML body from `WebUiPage`, preserving focus, caret, scroll, and floating menu placement. */
+  function positionOpenMenus() {
+    for (const menu of surface.querySelectorAll('.t-menu[data-menu-for]')) {
+      const key = menu.dataset.menuFor;
+      const trigger = surface.querySelector(`[data-menu-toggle="${CSS.escape(key)}"]`);
+      if (!trigger) continue;
+      const tr = trigger.getBoundingClientRect();
+      const vw = globalThis.innerWidth || 1280;
+      const vh = globalThis.innerHeight || 800;
+      // Measure menu dimensions after render
+      const mw = Math.max(224, menu.offsetWidth || 240);
+      const mh = Math.min(400, menu.offsetHeight || 260);
+      const inLeftRail = tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
+      let left = inLeftRail ? tr.right + 8 : tr.left;
+      let top = inLeftRail ? tr.top : tr.bottom + 6;
+      if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
+      if (top + mh > vh - 8) top = Math.max(8, tr.top - mh - 6);
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+    }
+  }
+
+  function applyWebBody(html, {preserveInputValue = false} = {}) {
+    if (typeof html !== 'string') return;
+    if (html === lastRenderedHtml && surface.childNodes.length > 0) {
+      positionOpenMenus();
+      return;
+    }
+    lastRenderedHtml = html;
+    const active = doc.activeElement;
+    if (surface.childNodes.length === 0) {
+      surface.innerHTML = html;
+    } else {
+      const tpl = doc.createElement('template');
+      tpl.innerHTML = html;
+      morphChildren(surface, tpl.content, active, preserveInputValue);
+    }
+    enableEditableBlocks();
+    positionOpenMenus();
+  }
+
+  function sendWebCmd(cmd, {debounceForward = false} = {}) {
+    if (!engine || handle == null || disposed) return null;
+    try {
+      const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
+      if (res.ok) {
+        if (typeof res.body === 'string') applyWebBody(res.body);
+        const pressed = Array.isArray(res.pressed) ? res.pressed : [];
+        if (pressed.length) {
+          if (debounceForward) queueEditPressed(pressed);
+          else {
+            flushPendingEditPressed();
+            void forwardPressed(pressed);
+          }
+        }
+      } else if (res.message) {
+        console.error('tilolang-web web_act refused:', res.message);
+        onToast(formatFriendlyError('', res.message));
+      }
+      return res;
+    } catch (err) {
+      console.error('tilolang-web web_act error:', err);
+      return null;
+    }
+  }
+
+  // Click handling for direct `WebUiPage` elements
+  surface.addEventListener('click', ev => {
+    const dlEl = ev.target?.closest?.('[data-download], [data-content-ref]');
+    if (dlEl) {
+      const ref = dlEl.dataset.contentRef || dlEl.dataset.download;
+      if (ref) {
+        ev.preventDefault();
+        void triggerDownload(ref, dlEl.dataset.fileName || dlEl.getAttribute('download') || '');
+        return;
+      }
+    }
+
+    const menuToggle = ev.target?.closest?.('[data-menu-toggle], [data-a="menu_toggle"]');
+    if (menuToggle) {
+      ev.stopPropagation();
+      const key = menuToggle.dataset.menuToggle || menuToggle.dataset.k;
+      if (key) sendWebCmd({kind: 'menu_toggle', key});
+      return;
+    }
+
+    const cmdEl = ev.target?.closest?.('[data-cmd]');
+    if (cmdEl) {
+      const kind = cmdEl.dataset.cmd;
+      const payload = {kind};
+      if (cmdEl.dataset.lvl) payload.level = cmdEl.dataset.lvl;
+      if (cmdEl.dataset.k) payload.key = cmdEl.dataset.k;
+      if (cmdEl.dataset.form) payload.form = Number(cmdEl.dataset.form);
+      if (cmdEl.dataset.answer) payload.answer = cmdEl.dataset.answer;
+      sendWebCmd(payload);
+      return;
+    }
+
+    const drawerToggle = ev.target?.closest?.('[data-drawer-toggle="true"], [data-a="toggle_sidebar"]');
+    if (drawerToggle) {
+      const shell = drawerToggle.closest('.w-nav-shell, .t-nav-shell');
+      if (shell) {
+        const isMobile = (doc.defaultView?.innerWidth ?? 1200) <= 768;
+        if (isMobile) {
+          if (shell.getAttribute('data-drawer-open') === 'true') shell.removeAttribute('data-drawer-open');
+          else shell.setAttribute('data-drawer-open', 'true');
+        } else {
+          const cur = shell.getAttribute('data-sidebar-collapsed');
+          if (cur === '1' || cur === 'true') shell.removeAttribute('data-sidebar-collapsed');
+          else shell.setAttribute('data-sidebar-collapsed', '1');
+        }
+      }
+      return;
+    }
+
+    const openEl = ev.target?.closest?.('[data-a="open"][data-open]');
+    if (openEl) {
+      sendWebCmd({
+        kind: 'open',
+        key: openEl.dataset.k || '',
+        open: openEl.dataset.open,
+      });
+      return;
+    }
+
+    const drawerClose = ev.target?.closest?.('[data-drawer-close="true"]');
+    if (drawerClose) {
+      drawerClose.closest('.w-nav-shell, .t-nav-shell')?.removeAttribute('data-drawer-open');
+      return;
+    }
+
+    const toggleEl = ev.target?.closest?.('[data-bind="toggle"], [data-a="toggle"]');
+    if (toggleEl) {
+      const isInput = toggleEl.tagName === 'INPUT';
+      const checked = isInput
+        ? Boolean(toggleEl.checked)
+        : toggleEl.getAttribute('aria-checked') !== 'true';
+      sendWebCmd({
+        kind: 'toggle',
+        level: toggleEl.dataset.lvl || 'root',
+        key: toggleEl.dataset.k,
+        checked,
+      });
+      return;
+    }
+
+    const swatchEl = ev.target?.closest?.('[data-bind="edit"][data-val], [data-a="edit"][data-val]');
+    if (swatchEl) {
+      sendWebCmd({
+        kind: 'edit',
+        level: swatchEl.dataset.lvl || 'root',
+        key: swatchEl.dataset.k,
+        text: swatchEl.dataset.val,
+        mode: 'edit',
+      });
+      return;
+    }
+
+    const copyEl = ev.target?.closest?.('[data-copy-text]');
+    if (copyEl) {
+      ev.stopPropagation();
+      const txt = copyEl.dataset.copyText ?? '';
+      if (globalThis.navigator?.clipboard?.writeText) {
+        globalThis.navigator.clipboard.writeText(txt).then(
+          () => onToast('Copied to clipboard'),
+          () => onToast('Could not copy to clipboard'),
+        );
+      } else {
+        onToast('Clipboard is unavailable in this browser context');
+      }
+      return;
+    }
+
+    const evEl = ev.target?.closest?.('[data-ev][data-k]');
+    if (evEl) {
+      if (ev.target?.closest?.('[data-stop-prop="true"]')) ev.stopPropagation();
+      const cmd = {
+        kind: 'fire',
+        level: evEl.dataset.lvl || 'root',
+        key: evEl.dataset.k,
+        event: evEl.dataset.ev,
+      };
+      if (evEl.dataset.evVal !== undefined) cmd.value = evEl.dataset.evVal;
+      else if (evEl.dataset.val !== undefined) cmd.value = evEl.dataset.val;
+      else if (evEl.dataset.evInt !== undefined) cmd.value = Number(evEl.dataset.evInt);
+      if (evEl.classList.contains('w-nav-item') || evEl.classList.contains('t-nav-item')) {
+        evEl.closest('.w-nav-shell, .t-nav-shell')?.removeAttribute('data-drawer-open');
+      }
+      sendWebCmd(cmd);
+      return;
+    }
+
+    // Clicking anywhere outside an open menu closes it cleanly
+    if (surface.querySelector('.w-menu, .t-menu') && !ev.target?.closest?.('.w-menu, .t-menu')) {
+      sendWebCmd({kind: 'menu_close'});
+    }
+  });
+
+  // ── Interactive heavy Web surfaces (Map, Sheet, Terminal, Curve, Crop, Paint, Clock, Countdown) ──
+  function mercatorProject(lat, lon, zoom) {
+    const n = Math.pow(2, zoom);
+    const rad = Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 180;
+    const x = ((lon + 180) / 360) * n;
+    const y = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) * 0.5 * n;
+    return [x, y];
+  }
+  function mercatorUnproject(x, y, zoom) {
+    const n = Math.pow(2, zoom);
+    const lon = (x / n) * 360 - 180;
+    const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
+    return [latRad * 180 / Math.PI, lon];
+  }
+  function rebuildMapTiles(mapEl, lat, lon, zoom) {
+    const tilesHost = mapEl.querySelector('.w-map-tiles');
+    if (!tilesHost) return;
+    const tpl = mapEl.dataset.basemap || 'https://tile.openstreetmap.org/%z/%x/%y.png';
+    const z = Math.max(1, Math.min(19, Math.round(zoom)));
+    const maxTile = (1 << z) - 1;
+    const [tcx, tcy] = mercatorProject(lat, lon, z);
+    const bx = Math.floor(tcx);
+    const by = Math.floor(tcy);
+    const fx = tcx - bx;
+    const fy = tcy - by;
+    const frag = doc.createDocumentFragment();
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const tx = ((bx + dx) % (maxTile + 1) + (maxTile + 1)) % (maxTile + 1);
+        const ty = by + dy;
+        if (ty < 0 || ty > maxTile) continue;
+        const img = doc.createElement('img');
+        img.className = 'w-map-tile';
+        img.alt = '';
+        img.decoding = 'async';
+        img.src = tpl.replace('%z', String(z)).replace('%x', String(tx)).replace('%y', String(ty));
+        const lx = Math.round((dx - fx) * 256);
+        const ly = Math.round((dy - fy) * 256);
+        img.style.transform = `translate(calc(50% + ${lx}px), calc(50% + ${ly}px))`;
+        frag.appendChild(img);
+      }
+    }
+    tilesHost.style.transform = '';
+    tilesHost.replaceChildren(frag);
+    const coordsEl = mapEl.querySelector('.w-map-coords');
+    if (coordsEl) coordsEl.textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)} · z${z}`;
+  }
+
+  let activeDrag = null;
+  surface.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+
+    // 1. CurveEditor control point drag
+    const curvePt = ev.target?.closest?.('.w-curve-pt');
+    if (curvePt) {
+      const svg = curvePt.closest('.w-curve-svg');
+      const wrap = curvePt.closest('.w-curve-editor');
+      if (svg && wrap) {
+        ev.preventDefault();
+        activeDrag = {kind: 'curve', svg, wrap, pt: curvePt};
+        curvePt.setPointerCapture?.(ev.pointerId);
+        return;
+      }
+    }
+
+    // 2. CropEditor handle drag
+    const cropHandle = ev.target?.closest?.('.w-crop-handle');
+    if (cropHandle) {
+      const editor = cropHandle.closest('.w-crop-editor');
+      const box = cropHandle.closest('.w-crop-box');
+      if (editor && box) {
+        ev.preventDefault();
+        const corner = ['nw', 'ne', 'sw', 'se'].find(c => cropHandle.classList.contains(c)) || 'se';
+        activeDrag = {kind: 'crop', editor, box, corner};
+        cropHandle.setPointerCapture?.(ev.pointerId);
+        return;
+      }
+    }
+
+    // 3. PaintSurface 2D canvas drawing
+    const paintCanvas = ev.target?.closest?.('canvas.w-paint-surface');
+    if (paintCanvas) {
+      const ctx2d = paintCanvas.getContext?.('2d');
+      if (ctx2d) {
+        const rect = paintCanvas.getBoundingClientRect();
+        const sx = paintCanvas.width / Math.max(1, rect.width);
+        const sy = paintCanvas.height / Math.max(1, rect.height);
+        const x = (ev.clientX - rect.left) * sx;
+        const y = (ev.clientY - rect.top) * sy;
+        ctx2d.strokeStyle = getComputedStyle(doc.documentElement).getPropertyValue('--accent').trim() || '#5b8cff';
+        ctx2d.lineWidth = 3;
+        ctx2d.lineCap = 'round';
+        ctx2d.lineJoin = 'round';
+        ctx2d.beginPath();
+        ctx2d.moveTo(x, y);
+        activeDrag = {kind: 'paint', canvas: paintCanvas, ctx2d};
+        paintCanvas.setPointerCapture?.(ev.pointerId);
+        return;
+      }
+    }
+
+    // 4. Map drag-to-pan
+    const mapEl = ev.target?.closest?.('.w-map');
+    if (mapEl && !ev.target?.closest?.('button, input, a')) {
+      const lat = Number(mapEl.dataset.lat);
+      const lon = Number(mapEl.dataset.lon);
+      const zoom = Number(mapEl.dataset.zoom || 13);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        ev.preventDefault();
+        activeDrag = {kind: 'map', mapEl, startX: ev.clientX, startY: ev.clientY, lat, lon, zoom, dx: 0, dy: 0};
+        mapEl.setPointerCapture?.(ev.pointerId);
+      }
+    }
+  });
+
+  surface.addEventListener('pointermove', ev => {
+    if (!activeDrag) return;
+    if (activeDrag.kind === 'map') {
+      activeDrag.dx = ev.clientX - activeDrag.startX;
+      activeDrag.dy = ev.clientY - activeDrag.startY;
+      const tiles = activeDrag.mapEl.querySelector('.w-map-tiles');
+      if (tiles) tiles.style.transform = `translate(${activeDrag.dx}px, ${activeDrag.dy}px)`;
+    } else if (activeDrag.kind === 'paint') {
+      const rect = activeDrag.canvas.getBoundingClientRect();
+      const sx = activeDrag.canvas.width / Math.max(1, rect.width);
+      const sy = activeDrag.canvas.height / Math.max(1, rect.height);
+      activeDrag.ctx2d.lineTo((ev.clientX - rect.left) * sx, (ev.clientY - rect.top) * sy);
+      activeDrag.ctx2d.stroke();
+    } else if (activeDrag.kind === 'curve') {
+      const rect = activeDrag.svg.getBoundingClientRect();
+      const vb = activeDrag.svg.viewBox.baseVal;
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+      activeDrag.pt.setAttribute('cx', (nx * vb.width).toFixed(1));
+      activeDrag.pt.setAttribute('cy', (ny * vb.height).toFixed(1));
+      const pts = [...activeDrag.svg.querySelectorAll('.w-curve-pt')].map(c => [Number(c.getAttribute('cx')), Number(c.getAttribute('cy'))]);
+      const path = activeDrag.svg.querySelector('path');
+      if (path && pts.length >= 2) {
+        path.setAttribute('d', pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' '));
+      }
+    } else if (activeDrag.kind === 'crop') {
+      const rect = activeDrag.editor.getBoundingClientRect();
+      const px = Math.max(0, Math.min(100, ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+      const py = Math.max(0, Math.min(100, ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+      let l = parseFloat(activeDrag.box.style.left) || 0;
+      let t = parseFloat(activeDrag.box.style.top) || 0;
+      let r = l + (parseFloat(activeDrag.box.style.width) || 100);
+      let b = t + (parseFloat(activeDrag.box.style.height) || 100);
+      if (activeDrag.corner.includes('w')) l = Math.min(r - 5, px);
+      if (activeDrag.corner.includes('e')) r = Math.max(l + 5, px);
+      if (activeDrag.corner.includes('n')) t = Math.min(b - 5, py);
+      if (activeDrag.corner.includes('s')) b = Math.max(t + 5, py);
+      activeDrag.box.style.left = `${l.toFixed(2)}%`;
+      activeDrag.box.style.top = `${t.toFixed(2)}%`;
+      activeDrag.box.style.width = `${(r - l).toFixed(2)}%`;
+      activeDrag.box.style.height = `${(b - t).toFixed(2)}%`;
+    }
+  });
+
+  surface.addEventListener('pointerup', () => {
+    if (!activeDrag) return;
+    const drag = activeDrag;
+    activeDrag = null;
+    if (drag.kind === 'map' && (Math.abs(drag.dx) > 3 || Math.abs(drag.dy) > 3)) {
+      const [cx, cy] = mercatorProject(drag.lat, drag.lon, drag.zoom);
+      const [nLat, nLon] = mercatorUnproject(cx - drag.dx / 256, cy - drag.dy / 256, drag.zoom);
+      drag.mapEl.dataset.lat = nLat.toFixed(5);
+      drag.mapEl.dataset.lon = nLon.toFixed(5);
+      rebuildMapTiles(drag.mapEl, nLat, nLon, drag.zoom);
+      if (drag.mapEl.dataset.k) {
+        const camZoom = Math.pow(2, drag.zoom - 12);
+        sendWebCmd({kind: 'fire', key: drag.mapEl.dataset.k, event: 'rest', value: [nLat, nLon, camZoom, nLat + 0.05, nLat - 0.05, nLon + 0.05, nLon - 0.05]});
+      }
+    } else if (drag.kind === 'curve' && drag.wrap.dataset.k) {
+      const vb = drag.svg.viewBox.baseVal;
+      const flat = [];
+      for (const c of drag.svg.querySelectorAll('.w-curve-pt')) {
+        flat.push(Number(c.getAttribute('cx')) / Math.max(1, vb.width));
+        flat.push(1 - Number(c.getAttribute('cy')) / Math.max(1, vb.height));
+      }
+      sendWebCmd({kind: 'fire', key: drag.wrap.dataset.k, event: 'change', value: flat});
+    } else if (drag.kind === 'crop' && drag.editor.dataset.k) {
+      const l = (parseFloat(drag.box.style.left) || 0) / 100;
+      const t = (parseFloat(drag.box.style.top) || 0) / 100;
+      const r = l + (parseFloat(drag.box.style.width) || 100) / 100;
+      const b = t + (parseFloat(drag.box.style.height) || 100) / 100;
+      sendWebCmd({kind: 'fire', key: drag.editor.dataset.k, event: 'change', value: [l, t, r, b]});
+    }
+  });
+
+  // Map wheel zoom
+  surface.addEventListener('wheel', ev => {
+    const mapEl = ev.target?.closest?.('.w-map');
+    if (!mapEl) return;
+    const lat = Number(mapEl.dataset.lat);
+    const lon = Number(mapEl.dataset.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    ev.preventDefault();
+    const curZoom = Number(mapEl.dataset.zoom || 13);
+    const nextZoom = Math.max(1, Math.min(19, curZoom + (ev.deltaY < 0 ? 1 : -1)));
+    if (nextZoom === curZoom) return;
+    mapEl.dataset.zoom = nextZoom.toFixed(2);
+    rebuildMapTiles(mapEl, lat, lon, nextZoom);
+    if (mapEl.dataset.k) {
+      const camZoom = Math.pow(2, nextZoom - 12);
+      sendWebCmd({kind: 'fire', key: mapEl.dataset.k, event: 'rest', value: [lat, lon, camZoom, lat + 0.05, lat - 0.05, lon + 0.05, lon - 0.05]});
+    }
+  }, {passive: false});
+
+  // Sheet inline cell double-click edit
+  surface.addEventListener('dblclick', ev => {
+    const cell = ev.target?.closest?.('.w-sheet-cell');
+    if (!cell || cell.querySelector('input')) return;
+    const sheet = cell.closest('.w-sheet');
+    const orig = cell.textContent ?? '';
+    const input = doc.createElement('input');
+    input.type = 'text';
+    input.className = 'w-sheet-editor';
+    input.value = orig;
+    cell.textContent = '';
+    cell.appendChild(input);
+    input.focus();
+    input.select();
+    const finish = (commit) => {
+      const next = commit ? input.value : orig;
+      cell.textContent = next;
+      const formula = sheet?.querySelector('.w-sheet-formula');
+      if (formula) formula.textContent = next;
+      if (commit && next !== orig && sheet?.dataset.k) {
+        sendWebCmd({kind: 'edit', key: sheet.dataset.k, text: `${cell.dataset.cell}=${next}`, mode: 'submit'});
+      }
+    };
+    input.addEventListener('keydown', ke => {
+      if (ke.key === 'Enter') { ke.preventDefault(); finish(true); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true), {once: true});
+  });
+
+  // Terminal live keyboard input -> echoes & forwards to connected work-taking device
+  surface.addEventListener('keydown', ev => {
+    const termScreen = ev.target?.closest?.('.w-terminal-screen');
+    if (!termScreen) return;
+    const code = termScreen.querySelector('.w-terminal-grid code');
+    const term = termScreen.closest('.w-terminal');
+    if (!code || !term) return;
+    let buf = termScreen.dataset.inputBuf || '';
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const line = buf;
+      termScreen.dataset.inputBuf = '';
+      const cursor = code.querySelector('.w-term-cursor');
+      const prev = doc.createElement('span');
+      prev.textContent = `${line}\n`;
+      if (cursor) cursor.before(prev);
+      const nextPrompt = doc.createElement('span');
+      nextPrompt.className = 'w-term-prompt';
+      nextPrompt.textContent = '~ $ ';
+      if (cursor) cursor.before(nextPrompt);
+      termScreen.scrollTop = termScreen.scrollHeight;
+      if (line.trim() && term.dataset.k) {
+        sendWebCmd({kind: 'fire', key: term.dataset.k, event: 'send', value: `${line}\n`});
+      }
+      return;
+    }
+    if (ev.key === 'Backspace') {
+      ev.preventDefault();
+      buf = buf.slice(0, -1);
+    } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault();
+      buf += ev.key;
+    } else {
+      return;
+    }
+    termScreen.dataset.inputBuf = buf;
+    let live = code.querySelector('.w-term-live');
+    if (!live) {
+      live = doc.createElement('span');
+      live.className = 'w-term-live';
+      const cursor = code.querySelector('.w-term-cursor');
+      if (cursor) cursor.before(live);
+      else code.appendChild(live);
+    }
+    live.textContent = buf;
+  });
+
+  // Live 1-second ticker for WallClock and Countdown widgets
+  function tickLiveWidgets() {
+    if (disposed) return;
+    const now = new Date();
+    for (const el of surface.querySelectorAll('.w-clock[data-zone]')) {
+      const timeEl = el.querySelector('.w-clock-time');
+      if (!timeEl) continue;
+      const zone = el.dataset.zone;
+      try {
+        const opts = {hour: '2-digit', minute: '2-digit'};
+        if (zone && zone !== 'Local') opts.timeZone = zone;
+        timeEl.textContent = new Intl.DateTimeFormat(locale || undefined, opts).format(now);
+      } catch {
+        timeEl.textContent = now.toTimeString().slice(0, 5);
+      }
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const el of surface.querySelectorAll('.w-countdown[data-at]')) {
+      const target = Number(el.dataset.at);
+      const total = Number(el.dataset.total || 0);
+      if (!Number.isFinite(target) || target <= 0) continue;
+      const rem = Math.max(0, target - nowSec);
+      const m = Math.floor(rem / 60);
+      const s = rem % 60;
+      const valEl = el.querySelector('.w-countdown-value');
+      if (valEl) valEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      const ring = el.querySelectorAll('.w-countdown-ring circle')[1];
+      if (ring && total > 0) {
+        const circ = 2 * Math.PI * 34;
+        const frac = Math.max(0, Math.min(1, rem / total));
+        ring.setAttribute('stroke-dashoffset', String((circ * (1 - frac)).toFixed(2)));
+      }
+    }
+  }
+  const liveWidgetTimer = setInterval(tickLiveWidgets, 1000);
+
+  // Close open floating menu when clicking anywhere in the document outside this surface
+  const onDocClick = ev => {
+    if (!disposed && surface.querySelector('.w-menu, .t-menu') && !surface.contains(ev.target)) {
+      sendWebCmd({kind: 'menu_close'});
+    }
+  };
+  doc.addEventListener('click', onDocClick);
+
+  // Handle native `<form class="t-dialog-form">` submit (Enter key or Submit button)
+  surface.addEventListener('submit', ev => {
+    const formEl = ev.target?.closest?.('form.t-dialog-form[data-form-id]');
+    if (!formEl) return;
+    ev.preventDefault();
+    flushPendingEditPressed();
+    sendWebCmd({kind: 'form_submit', form: Number(formEl.dataset.formId)});
+  });
+
+  // Input & change handling for `<input>`, `<textarea>`, `<select>`, `<input type="range">`
+  surface.addEventListener('input', ev => {
+    const el = ev.target;
+    if (!el?.dataset?.k) return;
+    const formHost = el.closest?.('form.t-dialog-form[data-form-id]');
+    if (formHost) {
+      sendWebCmd({
+        kind: 'form_edit',
+        form: Number(formHost.dataset.formId),
+        field: el.dataset.k,
+        text: el.value,
+      });
+      return;
+    }
+    if (el.tagName === 'INPUT' && el.type === 'range') {
+      const min = Number(el.min ?? 0);
+      const max = Number(el.max ?? 1);
+      const val = Number(el.value ?? 0);
+      const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+      el.style.setProperty('--t-pct', `${pct.toFixed(2)}%`);
+    }
+    if (el.tagName === 'TEXTAREA' && (el.classList.contains('w-code-area') || el.classList.contains('t-code-area'))) {
+      const gutter = el.parentElement?.querySelector?.('.w-code-gutter, .t-code-gutter');
+      if (gutter) {
+        const lines = el.value.split('\n').length;
+        if (gutter.childElementCount !== lines) {
+          let html = '';
+          for (let i = 1; i <= lines; i++) html += `<span>${i}</span>`;
+          gutter.innerHTML = html;
+        }
+      }
+    }
+    const bind = el.dataset.bind || el.dataset.a;
+    if (bind === 'splice' || bind === 'edit') {
+      sendWebCmd({
+        kind: 'edit',
+        level: el.dataset.lvl || 'root',
+        key: el.dataset.k,
+        text: el.value,
+        mode: bind,
+      }, {debounceForward: true});
+    } else if (el.dataset.ev) {
+      sendWebCmd({
+        kind: 'fire',
+        level: el.dataset.lvl || 'root',
+        key: el.dataset.k,
+        event: el.dataset.ev,
+        value: el.value,
+      }, {debounceForward: true});
+    }
+  });
+
+  surface.addEventListener('change', ev => {
+    const el = ev.target;
+    if (!el?.dataset?.k || el.tagName !== 'SELECT') return;
+    sendWebCmd({
+      kind: 'edit',
+      level: el.dataset.lvl || 'root',
+      key: el.dataset.k,
+      text: el.value,
+      mode: 'edit',
+    });
+  });
+
+  surface.addEventListener('focusout', () => {
+    flushPendingEditPressed();
+  });
+
+  surface.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') {
+      const openDrawer = surface.querySelector('.t-nav-shell[data-drawer-open="true"]');
+      if (openDrawer) {
+        ev.preventDefault();
+        openDrawer.removeAttribute('data-drawer-open');
+        return;
+      }
+      const formBackdrop = surface.querySelector('[data-form-backdrop]');
+      if (formBackdrop) {
+        ev.preventDefault();
+        sendWebCmd({kind: 'form_cancel', form: Number(formBackdrop.dataset.formBackdrop)});
+        return;
+      }
+      const alertDialog = surface.querySelector('.t-dialog-backdrop [role="alertdialog"]');
+      if (alertDialog) {
+        const cancelBtn = alertDialog.querySelector('button[data-cmd="ask_answer"][data-answer="no"], button[data-cmd="ask_answer"]:last-of-type');
+        if (cancelBtn) {
+          ev.preventDefault();
+          cancelBtn.click();
+          return;
+        }
+      }
+    }
+    if (ev.key === 'Escape' && surface.querySelector('.t-menu')) {
+      ev.preventDefault();
+      sendWebCmd({kind: 'menu_close'});
+      return;
+    }
+    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && surface.querySelector('.t-menu')) {
+      const items = [...surface.querySelectorAll('.t-menu .t-menuitem:not(:disabled)')];
+      if (items.length > 0) {
+        ev.preventDefault();
+        const idx = items.indexOf(doc.activeElement);
+        const nextIdx = ev.key === 'ArrowDown'
+          ? (idx + 1) % items.length
+          : (idx - 1 + items.length) % items.length;
+        items[nextIdx]?.focus();
+        return;
+      }
+    }
+    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target?.closest?.('.t-autocomplete')) {
+      const opts = [...ev.target.closest('.t-autocomplete').querySelectorAll('.t-ac-row')];
+      if (opts.length > 0) {
+        ev.preventDefault();
+        const idx = opts.indexOf(doc.activeElement);
+        const nextIdx = ev.key === 'ArrowDown'
+          ? (idx + 1) % opts.length
+          : (idx <= 0 ? opts.length - 1 : idx - 1);
+        opts[nextIdx]?.focus();
+        return;
+      }
+    }
+    if (ev.key === 'Escape' && ev.target?.dataset?.acCancel === 'true') {
+      ev.preventDefault();
+      sendWebCmd({
+        kind: 'fire',
+        level: ev.target.dataset.lvl || 'root',
+        key: ev.target.dataset.k,
+        event: 'cancel',
+      });
+      return;
+    }
+    const submitsOnEnter = ev.target?.dataset?.submit === '1' || ev.target?.dataset?.submit === 'true';
+    if (ev.key === 'Enter' && submitsOnEnter && (!ev.shiftKey || ev.ctrlKey || ev.metaKey)) {
+      ev.preventDefault();
+      flushPendingEditPressed();
+      sendWebCmd({
+        kind: 'fire',
+        level: ev.target.dataset.lvl || 'root',
+        key: ev.target.dataset.k,
+        event: 'submit',
+        value: ev.target.value,
+      });
+    }
+  });
+
+  // Keyboard accessibility: Tab focus trap in modals, Tab indent in code editors, Enter/Space on custom interactive rows
+  surface.addEventListener('keydown', ev => {
+    if (ev.key === 'Tab') {
+      const modal = surface.querySelector('.t-dialog-backdrop, [data-form-backdrop]');
+      if (modal) {
+        const focusables = [...modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (ev.shiftKey && (doc.activeElement === first || !modal.contains(doc.activeElement))) {
+            ev.preventDefault();
+            last.focus();
+            return;
+          }
+          if (!ev.shiftKey && doc.activeElement === last) {
+            ev.preventDefault();
+            first.focus();
+            return;
+          }
+        }
+      }
+      if (ev.target?.tagName === 'TEXTAREA' && ev.target.classList.contains('t-code-area')) {
+        ev.preventDefault();
+        const ta = ev.target;
+        const start = ta.selectionStart ?? 0;
+        const end = ta.selectionEnd ?? start;
+        ta.value = `${ta.value.slice(0, start)}  ${ta.value.slice(end)}`;
+        ta.selectionStart = ta.selectionEnd = start + 2;
+        ta.dispatchEvent(new Event('input', {bubbles: true}));
+        return;
+      }
+    }
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      const target = ev.target?.closest?.('[data-ev][data-k]');
+      if (target) {
+        const tag = target.tagName;
+        if (tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'A' && tag !== 'SELECT') {
+          ev.preventDefault();
+          target.click();
+        }
+      }
+    }
+  });
+
+  // Drag-and-drop file upload bridge for `apps/tl/files`
+  const isFilesApp = () => appDir === 'apps/tl/files' || resolvedAppId === 'so.tilo.file-explorer';
+  host.addEventListener('dragover', ev => {
+    if (!isFilesApp() || !ev.dataTransfer?.types?.includes('Files')) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'copy';
+    host.dataset.dropActive = 'true';
+  });
+  host.addEventListener('dragleave', ev => {
+    if (!host.contains(ev.relatedTarget)) delete host.dataset.dropActive;
+  });
+  host.addEventListener('drop', async ev => {
+    delete host.dataset.dropActive;
+    if (!isFilesApp() || !client?.uploadFile) return;
+    const files = [...(ev.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
+    ev.preventDefault();
+    for (const file of files) {
+      try {
+        onToast(`Uploading ${file.name}…`);
+        const content = await client.uploadFile(file);
+        await client.invoke('so.tilo.file-explorer', 'upload', {
+          name: file.name,
+          content,
+          size: file.size,
+          mime: file.type || 'application/octet-stream',
+        });
+        onToast(`Uploaded ${file.name}`);
+      } catch (err) {
+        onToast(`Upload ${file.name}: ${err?.message ?? err}`);
+      }
+    }
+    scheduleHydrate(100);
+  });
+
+  async function open() {
+    try {
+      engine = await loadTilolangEngine();
+      if (disposed) return;
+      if (typeof engine.ensureAppFiles === 'function') {
+        await engine.ensureAppFiles(appDir);
+      }
+      if (disposed) return;
+      if (handle != null) {
+        try { engine.mod.web_close_app(handle); } catch {}
+        handle = null;
+      }
+      const rect = host.getBoundingClientRect();
+      const width = Math.max(44, Math.round(rect.width || 1024));
+      const height = Math.max(44, Math.round(rect.height || 720));
+      // Open empty (`scenario: ""`) — real state comes from the live workspace via `web_hydrate`
+      const opts = {width, height, dark: isDark, scenario: ''};
+      if (locale) opts.locale = locale;
+      const viewerId = client?.peer?.userPublicKey || '';
+      if (viewerId) {
+        opts.viewerId = viewerId;
+        opts.viewerName = client?.member?.label || 'You';
+      }
+      const opened = JSON.parse(
+        engine.mod.web_open_app(engine.filesCached ? '' : engine.filesJson, appDir, JSON.stringify(opts)),
+      );
+      if (disposed) {
+        if (opened.ok && opened.handle != null) engine.mod.web_close_app(opened.handle);
+        return;
+      }
+      if (!opened.ok) {
+        renderError(`${appLabel || appDir} didn’t open`, opened.message || 'The app could not start.');
+        return;
+      }
+      handle = opened.handle;
+      resolvedAppId = opened.app?.app || resolvedAppId || appDir;
+      watchedApps = new Set([resolvedAppId]);
+      for (const pkg of opened.packages ?? []) {
+        if (pkg?.app) watchedApps.add(pkg.app);
+      }
+      host.dataset.tlApp = resolvedAppId;
+      onAppId(resolvedAppId);
+
+      styleEl.textContent = opened.css || '';
+      host.innerHTML = '';
+      host.append(styleEl, surface);
+      applyWebBody(opened.body || '');
+
+      // Hydrate immediately with live workspace CRDT documents (app + all `use`d deps)
+      await hydrateFromWorkspace();
+
+      // Re-hydrate live whenever the Agent or another member writes to this app or any dependency
+      if (client && !unsubChanges) {
+        unsubChanges = client.onChanges(changed => {
+          const hit = changed.some(c => c.app && watchedApps.has(c.app));
+          if (hit) scheduleHydrate(80);
+        });
+      }
+      if (client && !unsubDurable && typeof client.onDurable === 'function') {
+        unsubDurable = client.onDurable(ev => {
+          const app = ev?.record?.app;
+          if (!app || watchedApps.has(app)) scheduleHydrate(80);
+        });
+      }
+
+      if (typeof ResizeObserver === 'function' && !resizeObserver) {
+        resizeObserver = new ResizeObserver(() => {
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => {
+            if (!engine || handle == null || disposed) return;
+            const r = host.getBoundingClientRect();
+            const w = Math.max(44, Math.round(r.width));
+            const h = Math.max(44, Math.round(r.height));
+            try {
+              const res = JSON.parse(engine.mod.web_resize(handle, w, h));
+              if (res.ok && typeof res.body === 'string') {
+                applyWebBody(res.body);
+              }
+            } catch {}
+          }, 80);
+        });
+        resizeObserver.observe(host);
+      }
+      if (typeof onReady === 'function') {
+        onReady({engine, handle, setReading});
+      }
+    } catch (err) {
+      if (disposed) return;
+      console.error(`tilolang-web open ${appDir} failed:`, err);
+      renderError(`${appLabel || appDir} didn’t load`, String(err?.message ?? err));
+    }
+  }
+
+  function setReading(resource, value) {
+    if (!engine || handle == null || disposed) return false;
+    if (typeof engine.mod.web_set_reading !== 'function') return false;
+    try {
+      const json = typeof value === 'string' ? value : JSON.stringify(value);
+      const res = JSON.parse(engine.mod.web_set_reading(handle, resource, json));
+      if (!res?.ok) return false;
+      if (typeof res.body === 'string' && res.body.length > 0) {
+        applyWebBody(res.body);
+      }
+      return true;
+    } catch (err) {
+      console.error(`tilolang-web set_reading ${resource} failed:`, err);
+      return false;
+    }
+  }
+
+  void open();
+
+  return {
+    host,
+    setReading,
+    refresh() { void hydrateFromWorkspace(); },
+    setVisible(visible) {
+      host.style.display = visible ? 'flex' : 'none';
+      if (visible && engine && handle != null && !disposed) {
+        const r = host.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          const w = Math.max(44, Math.round(r.width));
+          const h = Math.max(44, Math.round(r.height));
+          try {
+            const res = JSON.parse(engine.mod.web_resize(handle, w, h));
+            if (res.ok && typeof res.body === 'string') {
+              applyWebBody(res.body);
+            }
+          } catch {}
+        }
+      }
+    },
+    setTheme(nextDark) {
+      isDark = Boolean(nextDark);
+      if (!engine || handle == null || disposed) return false;
+      if (typeof engine.mod.web_set_theme !== 'function') return false;
+      try {
+        const res = JSON.parse(engine.mod.web_set_theme(handle, isDark));
+        if (!res?.ok) return false;
+        if (typeof res.css === 'string') styleEl.textContent = res.css;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    dispose() {
+      disposed = true;
+      flushPendingEditPressed();
+      clearTimeout(resizeTimer);
+      clearTimeout(hydrateDebounceTimer);
+      clearInterval(liveWidgetTimer);
+      doc.removeEventListener('click', onDocClick);
+      resizeObserver?.disconnect();
+      unsubChanges?.();
+      unsubDurable?.();
+      if (engine && handle != null) {
+        try { engine.mod.web_close_app(handle); } catch {}
+        handle = null;
+      }
+      host.remove();
+    },
+  };
+}
+
+/**
+ * Stage live workspace platform readings (`models`, workspace agents, authoritative
+ * `workspace/members`) into a mounted `tilolang-web` handle. On an absent or refused
+ * `workspace/members` read, clears any stale membership reading (`"null"`) and surfaces a
+ * recoverable user error instead of keeping a stale member list.
+ */
+export async function hydratePlatformReadings({
+  engine,
+  handle,
+  client,
+  applyWebBody = () => {},
+  onToast = () => {},
+  isDisposed = () => false,
+}) {
+  const pushReading = (resource, value) => {
+    if (isDisposed()) return;
+    const payload = value && typeof value === 'object' ? JSON.stringify(value) : 'null';
+    const r = JSON.parse(engine.mod.web_set_reading(handle, resource, payload));
+    if (!isDisposed() && r.ok && typeof r.body === 'string') {
+      applyWebBody(r.body);
+    } else if (!r.ok) {
+      console.warn(`tilolang-web web_set_reading ${resource} failed:`, r.message);
+    }
+  };
+  try {
+    let payload = null;
+    try {
+      const modelsReading = await client.read('tilo.models', '');
+      const first = modelsReading?.records?.[0];
+      const cand = first?.value ?? first?.fields ?? first?.data ?? (first && !first.absent && !first.document ? first : null);
+      if (cand && Array.isArray(cand.providers)) payload = cand;
+    } catch {}
+    if (!payload && typeof client.hasAction === 'function' && await client.hasAction('tilo.models', 'list')) {
+      const listed = await client.invoke('tilo.models', 'list', {});
+      const unwrapped = unwrapActionOutput(listed);
+      if (unwrapped && typeof unwrapped === 'object') payload = unwrapped;
+    }
+    if (payload) pushReading('models', payload);
+  } catch {}
+  try {
+    const agentsReading = await client.read('tilo.workspace', 'derived:tilo.workspace.agent@tab:0000000000000000');
+    const first = agentsReading?.records?.[0];
+    const val = first && !first.absent ? (first.value ?? first.fields ?? first.data) : null;
+    pushReading('workspace:tilo.workspace.agent', val);
+  } catch {
+    pushReading('workspace:tilo.workspace.agent', null);
+  }
+  try {
+    const membersReading = await client.read('tilo.workspace', 'workspace/members', {throwOnError: true});
+    const first = membersReading?.records?.[0];
+    const val = first && !first.absent ? (first.value ?? first.fields ?? first.data) : null;
+    pushReading('workspace/members', val);
+  } catch (err) {
+    pushReading('workspace/members', null);
+    if (!isDisposed()) {
+      console.warn(`tilolang-web workspace/members read failed:`, err);
+      onToast(formatFriendlyError('read', err?.message ?? err));
+    }
+  }
+}
+
+/**
+ * Merge newly pressed edit actions into the pending batch, keeping one entry per
+ * `(app, resource, action)`: a later edit to the same target replaces the earlier
+ * one, while edits to other targets in the same debounce window are kept.
+ */
+export function mergePendingEdits(pending, incoming) {
+  const merged = new Map();
+  const keyOf = p => `${p?.app ?? ''}\u0000${p?.resource ?? ''}\u0000${p?.action ?? ''}`;
+  for (const p of pending ?? []) merged.set(keyOf(p), p);
+  for (const p of incoming ?? []) {
+    const key = keyOf(p);
+    merged.delete(key);
+    merged.set(key, p);
+  }
+  return [...merged.values()];
+}

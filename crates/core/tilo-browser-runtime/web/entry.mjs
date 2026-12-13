@@ -78,7 +78,9 @@ const bareHref = location => location.href.replace(/#\/?$/, '');
 export function homeRoute({location, mode, home = null}) {
   const bare = bareEntry(location);
   if (!bare || !home) return null;
-  const scope = {kind: 'workspace', host: new URL(home.host.origin).origin, workspace: home.workspace ?? null};
+  const host = originOf(home.host?.origin);
+  if (!host) return null;
+  const scope = {kind: 'workspace', host, workspace: home.workspace ?? null};
   // `home.app` is the app in front: on the desktop among the workspace's
   // other apps, or full tab under an app entry. Without one, the desktop.
   const target = home.app ? {scope, app: home.app} : {scope};
@@ -91,7 +93,9 @@ export function homeRoute({location, mode, home = null}) {
 export function chosenRoute({location, mode, home = null, chosen = null}) {
   const bare = bareEntry(location);
   if (!bare || !home || mode !== 'desktop' || !chosen?.workspace) return null;
-  return {mode, target: {scope: {kind: 'workspace', host: new URL(chosen.origin).origin, workspace: chosen.workspace}}};
+  const host = originOf(chosen.origin);
+  if (!host) return null;
+  return {mode, target: {scope: {kind: 'workspace', host, workspace: chosen.workspace}}};
 }
 
 /** `route` with a workspace its link names no server for at the server the site names
@@ -195,16 +199,17 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   // A wait-list invitation that opened the person's own workspace in place of
   // the one its link names: from here on the page is in that one, as a link
   // to it says.
-  const ownAdmitted = Boolean(ownFirst && peer);
+  const peerOrigin = originOf(peer?.origin);
+  const ownAdmitted = Boolean(ownFirst && peer && peerOrigin);
   if (ownAdmitted) {
-    route = {mode: 'desktop', target: {scope: {kind: 'workspace', host: new URL(peer.origin).origin, workspace: peer.workspace}}};
+    route = {mode: 'desktop', target: {scope: {kind: 'workspace', host: peerOrigin, workspace: peer.workspace}}};
   }
   // An invitation whose server only it names (one reached over iroh alone) admits at that
   // server: the link from here on names it, so the next visit comes back to it.
-  const admittedElsewhere = !ownAdmitted && Boolean(peer?.origin) && route.target.scope.kind === 'workspace'
-    && new URL(peer.origin).origin !== route.target.scope.host;
+  const admittedElsewhere = !ownAdmitted && Boolean(peerOrigin) && route.target.scope.kind === 'workspace'
+    && peerOrigin !== route.target.scope.host;
   if (admittedElsewhere) {
-    route = {...route, target: {...route.target, scope: {...route.target.scope, host: new URL(peer.origin).origin}}};
+    route = {...route, target: {...route.target, scope: {...route.target.scope, host: peerOrigin}}};
   }
   say(loading);
   onStep('open');
@@ -212,27 +217,10 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   if (peer && route.target.scope.kind === 'workspace' && (ownAdmitted || admittedElsewhere || !route.target.scope.workspace)) {
     route = {...route, target: {...route.target, scope: {...route.target.scope, workspace: peer.workspace}}};
   }
-  // The web version is the page the server renders of a workspace: this
-  // browser is a device of it now, and the page takes over from here. What
-  // the link named of an app is the page it opens, and the thing it named
-  // there is what that page opens first; a link naming none lands on the
-  // workspace's front page, which lists its apps.
   if (peer && route.target.scope.kind === 'workspace' && route.target.scope.workspace) {
     deps.onPageFirst?.(peer);
-    const app = route.target.app ? `/${String(route.target.app).split('.').pop()}` : '';
-    const resource = typeof route.target.resource === 'string'
-      ? route.target.resource : route.target.resource?.id;
-    const show = app && resource ? `/${encodeURIComponent(resource)}` : '';
-    const url = `${entry.base}w/${route.target.scope.workspace}${app}${show}`;
-    // A first visit sets itself up before it is in a workspace of its own:
-    // the entry keeps the browser on its first screen, holding the page it
-    // would have handed over, until the person is done or skips
-    // (`deps.holdFirstScreen`).
-    if (deps.holdFirstScreen?.({url, workspace: route.target.scope.workspace, entry, peer, route})) return null;
-    window.location.replace(url);
-    return null;
+    if (deps.holdFirstScreen?.({workspace: route.target.scope.workspace, entry, peer, route})) return null;
+    return {peer, route, entry};
   }
-  // A link that opens no workspace (the person's own desktop, a peer that
-  // names none) has no page to hand over to.
   throw new Error('This link opens no workspace. Open one of your workspaces to use Tilo on the web.');
 }

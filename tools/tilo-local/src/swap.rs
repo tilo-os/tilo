@@ -103,8 +103,16 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, package: &Path) -> Resu
     let name = package
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let field = |key: &str| PathBuf::from(json::string_field(ready_text, key).unwrap_or_default());
-    let (bin, store) = (field("bin"), field("store"));
+    let field = |key: &str| -> Result<PathBuf, String> {
+        let value = json::string_field(ready_text, key).unwrap_or_default();
+        if value.is_empty() {
+            return Err(format!(
+                "the session's ready file is missing `{key}`: restart with `cargo headless &`"
+            ));
+        }
+        Ok(PathBuf::from(value))
+    };
+    let (bin, store) = (field("bin")?, field("store")?);
     let runtimes = store.join("runtimes");
     let version = std::fs::read_to_string(runtimes.join(".version"))
         .map_err(|error| format!("{}/.version: {error}", runtimes.display()))?;
@@ -142,6 +150,13 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, package: &Path) -> Resu
         })
         .collect();
     packages.sort();
+    if packages.is_empty() {
+        let _ = std::fs::remove_dir_all(&out);
+        return Err(format!(
+            "tilolang build produced no .tapp packages for {}",
+            package.display()
+        ));
+    }
     // The session's system store, beside its app store, lists the publisher the session's apps are
     // signed by as the system's own, as the session's start reads it: a swapped Settings holds
     // what the system's own Settings may.
@@ -277,6 +292,7 @@ fn restart_alone(state: &Path, ready: &Path, name: &str) -> Result<(), String> {
     let began = Instant::now();
     while request.exists() {
         if began.elapsed() > RESTARTS_WITHIN {
+            let _ = std::fs::remove_file(&request);
             return Err(format!(
                 "{name} did not answer again within {}; see {}/logs",
                 seconds(RESTARTS_WITHIN),

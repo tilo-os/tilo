@@ -113,7 +113,24 @@ impl Served {
             // reading of it to change, and the press that made the call carries. An app of the
             // workspace that runs nowhere beside the window is refused, as a host with no
             // dispatch refuses it.
-            if tilolang_tilo::platform::platform_package(app).is_ok() {
+            if let Ok(pkg) = tilolang_tilo::platform::platform_package(app) {
+                let name = invocation.name();
+                let norm = name.replace('_', "-");
+                let returns_value = pkg
+                    .actions
+                    .iter()
+                    .find(|a| {
+                        a.name == name
+                            || a.id == name
+                            || a.verb == name
+                            || a.name.replace('_', "-") == norm
+                            || a.verb.replace('_', "-") == norm
+                    })
+                    .and_then(|a| a.result.as_deref())
+                    .is_some_and(|r| !r.is_empty() && r != "Unit");
+                if returns_value {
+                    return Invoked::Pending(format!("web:{app}:{name}"));
+                }
                 return Invoked::Done(tilolang_tilo::runtime::Value::Unit);
             }
             return Invoked::Refused(format!(
@@ -183,7 +200,7 @@ impl Served {
 
 /// The resource a view reads as the one a provider publishes at `resource`, by the type the
 /// platform names it as.
-fn reading_target(resource: &str) -> Option<ResourceRef> {
+pub(crate) fn reading_target(resource: &str) -> Option<ResourceRef> {
     tilolang_tilo::platform::platform_roots()
         .into_iter()
         .find(|(published, _)| published == resource)

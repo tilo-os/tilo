@@ -1,0 +1,673 @@
+/**
+ * Typed workspace client for the Tilo Web Shell.
+ *
+ * Talks directly to the admitted workspace peer (`peer.actions`, `peer.live`,
+ * `peer.voice`) over WebTransport — zero fakes, zero server-rendered HTML pages.
+ * Every read goes through `ResourceRead`, every mutation goes through a signed
+ * typed `Invoke` + `Observe`, and live updates flow through `landed` + `changes`
+ * + `peer.live` presence and durable notifications.
+ */
+
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
+
+export function normalizeActionName(name) {
+  return String(name ?? '').trim().replace(/_/g, '-');
+}
+
+export function normalizeAppId(appId) {
+  const raw = String(appId ?? '').trim();
+  if (!raw) return '';
+  const tlMatch = raw.match(/^tl:([^:]+):/);
+  if (tlMatch) return normalizeAppId(tlMatch[1]);
+  const slashIdx = raw.indexOf('/');
+  return slashIdx >= 0 ? raw.slice(0, slashIdx) : raw;
+}
+
+function decodeJsonValue(val) {
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (!trimmed) return val;
+  const first = trimmed[0];
+  if (
+    first !== '{'
+    && first !== '['
+    && first !== '"'
+    && trimmed !== 'true'
+    && trimmed !== 'false'
+    && trimmed !== 'null'
+  ) {
+    return val;
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return val;
+  }
+}
+
+function decodeOutput(output) {
+  if (output == null) return output;
+  if (typeof output === 'string') return decodeJsonValue(output);
+  if (typeof output === 'object' && 'value' in output && typeof output.value === 'string') {
+    const decoded = decodeJsonValue(output.value);
+    if (decoded !== output.value) {
+      return {...output, value: decoded};
+    }
+  }
+  return output;
+}
+
+function normalizeMember(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const colour = raw.colour ?? raw.color ?? '';
+  return {
+    publisher: raw.publisher ?? '',
+    label: raw.label ?? raw.name ?? '',
+    agent: Boolean(raw.agent),
+    activity: raw.activity ?? null,
+    focus: raw.focus ?? null,
+    place: raw.place ?? null,
+    call: raw.call ?? null,
+    pointer: raw.pointer ?? null,
+    wave: raw.wave ?? null,
+    colour,
+    color: colour,
+    device: raw.device ?? '',
+    user: raw.user ?? '',
+    availability: raw.availability ?? null,
+  };
+}
+
+function presenceSignature(members) {
+  return JSON.stringify(members.map(m => [
+    m.publisher,
+    m.label,
+    m.agent,
+    m.activity,
+    m.focus,
+    m.place,
+    m.call,
+    m.wave,
+    m.colour,
+  ]));
+}
+
+export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
+  const listeners = new Set();
+  const changeListeners = new Set();
+  const presenceListeners = new Set();
+  let catalogueCache = null;
+  let cataloguePromise = null;
+  let disposed = false;
+  let watchLoopRunning = false;
+  let activeLanded = null;
+  let wakeVisibility = null;
+  let cursor = null;
+  let lastPresenceSig = '';
+  let unsubPeerPresence = null;
+  let unsubLiveState = null;
+
+  const actions = () => peer?.actions;
+
+  function emit(event) {
+    for (const fn of listeners) {
+      try { fn(event); } catch (err) { console.error('shell listener error:', err); }
+    }
+  }
+
+  const providerCatalogueCache = new Map();
+  const providerCataloguePromises = new Map();
+
+  /** Fetch and cache the workspace's action catalogue (optionally scoped to one provider / parent resource). */
+  async function catalogue({refresh = false, provider = null, parent = null} = {}) {
+    const api = actions();
+    if (!api) return {providers: [], rows: [], actions: []};
+    if (provider) {
+      const cacheKey = parent ? `${provider}\0${parent}` : provider;
+      if (!refresh && providerCatalogueCache.has(cacheKey)) {
+        return providerCatalogueCache.get(cacheKey);
+      }
+      if (!refresh && providerCataloguePromises.has(cacheKey)) {
+        return providerCataloguePromises.get(cacheKey);
+      }
+      const p = (async () => {
+        try {
+          const query = parent
+            ? {provider, parent_resource: parent, max_results: 256}
+            : {provider, max_results: 256};
+          const page = await api.catalogue(query);
+          const out = page ?? {providers: [], rows: [], actions: []};
+          providerCatalogueCache.set(cacheKey, out);
+          return out;
+        } finally {
+          providerCataloguePromises.delete(cacheKey);
+        }
+      })();
+      providerCataloguePromises.set(cacheKey, p);
+      return p;
+    }
+    if (!refresh && catalogueCache) return catalogueCache;
+    if (!refresh && cataloguePromise) return cataloguePromise;
+    cataloguePromise = (async () => {
+      try {
+        const page = await api.catalogue({max_results: 2000});
+        catalogueCache = page ?? {providers: [], rows: [], actions: []};
+        return catalogueCache;
+      } finally {
+        cataloguePromise = null;
+      }
+    })();
+    return cataloguePromise;
+  }
+
+  /**
+   * Resolve a typed action target `{provider, address: {resource, action}}`
+   * from the live workspace catalogue, falling back to the canonical app id.
+   */
+  async function resolveTarget(appId, actionName, {resource = null} = {}) {
+    const rawApp = String(appId ?? '').trim();
+    const canonicalApp = normalizeAppId(rawApp);
+    const normAction = normalizeActionName(actionName);
+    const cat = await catalogue();
+    let list = cat.rows ?? cat.actions ?? [];
+    if (canonicalApp) {
+      try {
+        const scoped = await catalogue({provider: canonicalApp});
+        const scopedRows = scoped?.rows ?? scoped?.actions ?? [];
+        if (scopedRows.length > 0) {
+          list = [...scopedRows, ...list];
+        }
+      } catch {}
+    }
+
+    const extractTarget = entry => {
+      if (entry?.target) return entry.target;
+      const prov = entry?.provider || canonicalApp || rawApp;
+      if (prov && entry?.action?.address) {
+        return {provider: prov, address: entry.action.address};
+      }
+      if (prov && entry?.address) {
+        return {provider: prov, address: entry.address};
+      }
+      return null;
+    };
+
+    const entryAddr = entry => {
+      const target = entry?.target ?? entry;
+      return target?.address ?? entry?.action?.address ?? {};
+    };
+
+    const matchesAction = (addr, entry) => {
+      const a = String(addr?.action ?? '');
+      if (a === actionName || normalizeActionName(a) === normAction) return true;
+      const effects = entry?.action?.contract?.effects ?? entry?.contract?.effects;
+      if (Array.isArray(effects)) {
+        return effects.some(eff => {
+          const v = String(eff?.verb ?? '');
+          return v === actionName || normalizeActionName(v) === normAction;
+        });
+      }
+      return false;
+    };
+
+    const matchesApp = (target, addr) => {
+      const provider = String(target?.provider ?? '');
+      const addrRes = String(addr?.resource ?? '');
+      if (provider === canonicalApp || (rawApp && provider === rawApp)) return true;
+      if (provider.endsWith(`:${canonicalApp}`) || (rawApp && provider.endsWith(`:${rawApp}`))) return true;
+      if (rawApp && provider.endsWith(`.${rawApp}`)) return true;
+      if (addrRes === canonicalApp || (rawApp && addrRes === rawApp)) return true;
+      if (addrRes === `tl:${canonicalApp}` || (rawApp && addrRes === `tl:${rawApp}`)) return true;
+      if (addrRes.startsWith(`tl:${canonicalApp}:`) || (rawApp && addrRes.startsWith(`tl:${rawApp}:`))) return true;
+      if (addrRes.startsWith(`${canonicalApp}/`) || (rawApp && addrRes.startsWith(`${rawApp}/`))) return true;
+      return false;
+    };
+
+    // 1. Exact resource + action match in the live catalogue
+    if (resource) {
+      const exactRes = list.find(entry => {
+        const target = entry?.target ?? entry;
+        const addr = entryAddr(entry);
+        return matchesApp(target, addr) && matchesAction(addr, entry) && addr.resource === resource;
+      });
+      const resolved = extractTarget(exactRes);
+      if (resolved) return resolved;
+    }
+
+    // 2. Provider/app + action match in the live catalogue (preserving instance resource when given)
+    const exactApp = list.find(entry => {
+      const target = entry?.target ?? entry;
+      const addr = entryAddr(entry);
+      return matchesApp(target, addr) && matchesAction(addr, entry);
+    });
+    const resolvedApp = extractTarget(exactApp);
+    if (resolvedApp) {
+      const targetIsPackage = /^tl:[^:]+$/.test(String(resolvedApp.address?.resource || ''));
+      if (resource && resolvedApp.address?.resource !== resource && !targetIsPackage) {
+        return {
+          provider: resolvedApp.provider,
+          address: {
+            ...resolvedApp.address,
+            resource,
+          },
+        };
+      }
+      return resolvedApp;
+    }
+
+    // 3. Action published under workspace governance (`tilo.workspace`, e.g. agents/models/vault/accounts).
+    // Governance children (`workspace.permissions:<id>/agents`, `/models`, `/vault`, `/accounts`) live under
+    // the workspace's root governance resource, so query its children when not in the top-level page.
+    if (canonicalApp.startsWith('tilo.')) {
+      try {
+        const wsScoped = await catalogue({provider: 'tilo.workspace'});
+        const wsRows = wsScoped?.rows ?? wsScoped?.actions ?? [];
+        const sub = canonicalApp === 'tilo.workspace'
+          ? (resource ? `/${String(resource).replace(/^\/+/, '')}` : '')
+          : `/${canonicalApp.slice('tilo.'.length)}`;
+        const findGov = rows => {
+          if (sub) {
+            const bySub = rows.find(entry => {
+              const addr = entryAddr(entry);
+              return String(addr?.resource ?? '').endsWith(sub) && matchesAction(addr, entry);
+            });
+            if (bySub) return bySub;
+          }
+          if (canonicalApp === 'tilo.workspace') {
+            return rows.find(entry => matchesAction(entryAddr(entry), entry));
+          }
+          return null;
+        };
+        let govMatch = findGov(wsRows);
+        if (!govMatch) {
+          const rootIds = [...new Set(
+            wsRows
+              .map(entry => String(entryAddr(entry)?.resource ?? entry?.resource?.id ?? ''))
+              .filter(id => id.startsWith('workspace.permissions:') && !id.includes('/')),
+          )];
+          for (const parent of rootIds) {
+            const childPage = await catalogue({provider: 'tilo.workspace', parent});
+            const childRows = childPage?.rows ?? childPage?.actions ?? [];
+            govMatch = findGov(childRows);
+            if (govMatch) break;
+          }
+        }
+        const resolvedGov = extractTarget(govMatch);
+        if (resolvedGov) return resolvedGov;
+      } catch {}
+    }
+
+    // Not offered in this caller's live catalogue: never fabricate a synthetic target.
+    return null;
+  }
+
+  /**
+   * Invoke a typed workspace action and await its terminal result.
+   * Accepts either a full target `{provider, address: {resource, action}}`
+   * or `(appId, actionName, argument, opts)`.
+   */
+  async function invoke(targetOrApp, actionOrArg, maybeArg, maybeOpts) {
+    const api = actions();
+    if (!api) throw new Error('Workspace actions are not connected');
+    let target;
+    let argument;
+    let opts;
+    if (typeof targetOrApp === 'string') {
+      target = await resolveTarget(targetOrApp, actionOrArg, maybeOpts);
+      if (!target) {
+        throw new Error(`Action "${actionOrArg}" is not offered on "${targetOrApp}" for this caller`);
+      }
+      argument = maybeArg ?? {};
+      opts = maybeOpts ?? {};
+    } else {
+      target = targetOrApp;
+      argument = actionOrArg ?? {};
+      opts = maybeArg ?? {};
+    }
+    const receipt = await api.once(target, argument, opts);
+    if (receipt.state === 'unknown') {
+      throw new Error(receipt.message || 'Action status unknown on host');
+    }
+    if (TERMINAL.has(receipt.state)) {
+      if (receipt.state === 'failed') {
+        const msg = receipt.error?.message || receipt.error?.code || 'Action failed';
+        if (
+          typeof targetOrApp === 'string'
+          && !opts._retriedCatalogue
+          && /unknown|not found|no action/i.test(String(msg))
+        ) {
+          catalogueCache = null;
+          providerCatalogueCache.clear();
+          return invoke(targetOrApp, actionOrArg, maybeArg, {...opts, _retriedCatalogue: true});
+        }
+        throw new Error(msg);
+      }
+      if (receipt.state === 'cancelled') {
+        throw new Error(receipt.message || 'Action cancelled');
+      }
+      const output = decodeOutput(receipt.output);
+      emit({type: 'action', target, output});
+      return output;
+    }
+    // Follow accepted invocation until it settles (up to 60s).
+    const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
+    while (!disposed && Date.now() < deadline) {
+      const waitMs = Math.min(10_000, Math.max(500, deadline - Date.now()));
+      const update = await api.observe(receipt.invocation, {waitMs});
+      if (update.state === 'succeeded') {
+        const output = decodeOutput(update.output);
+        emit({type: 'action', target, output});
+        return output;
+      }
+      if (update.state === 'failed') {
+        throw new Error(update.error?.message || update.error?.code || 'Action failed');
+      }
+      if (update.state === 'cancelled') {
+        throw new Error(update.message || 'Action cancelled');
+      }
+    }
+    if (disposed) {
+      throw new Error('Workspace session closed');
+    }
+    throw new Error('Action timed out waiting for result');
+  }
+
+  const inFlightReads = new Map();
+
+  /** Read a workspace app's CRDT record as structured JSON (deduplicates identical in-flight reads). */
+  async function read(app, record = '', opts = {}) {
+    const api = actions();
+    if (!api?.read) return null;
+    const dedupeKey = `${app}\u0000${record}\u0000${opts.answer ?? ''}`;
+    if (!opts.noDedupe && inFlightReads.has(dedupeKey)) {
+      return inFlightReads.get(dedupeKey);
+    }
+    const p = (async () => {
+      try {
+        return await api.read(app, record, opts);
+      } catch (err) {
+        if (opts.throwOnError) throw err;
+        return null;
+      } finally {
+        inFlightReads.delete(dedupeKey);
+      }
+    })();
+    if (!opts.noDedupe) inFlightReads.set(dedupeKey, p);
+    return p;
+  }
+
+  /** List all readable resources in the workspace (or one app). */
+  async function listResources(app = '') {
+    const api = actions();
+    if (!api?.listResources) return [];
+    try {
+      const res = await api.listResources(app);
+      return Array.isArray(res) ? res : (res?.resources ?? res?.items ?? []);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Upload a browser File/Blob into the workspace content store. */
+  async function uploadFile(file) {
+    const api = actions();
+    if (!api?.put) throw new Error('File upload is not available');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const {upload} = await api.put.begin(bytes.byteLength);
+    if (upload == null) throw new Error('Upload could not start');
+    const CHUNK = 64 * 1024;
+    const SUB = 8 * 1024;
+    try {
+      for (let offset = 0; offset < bytes.byteLength; offset += CHUNK) {
+        const slice = bytes.subarray(offset, Math.min(offset + CHUNK, bytes.byteLength));
+        const parts = [];
+        for (let i = 0; i < slice.length; i += SUB) {
+          parts.push(String.fromCharCode.apply(null, slice.subarray(i, Math.min(i + SUB, slice.length))));
+        }
+        await api.put.append(upload, offset, btoa(parts.join('')));
+      }
+      const {content} = await api.put.finish(upload);
+      return content;
+    } catch (err) {
+      try { await api.put.abort?.(upload); } catch {}
+      throw err;
+    }
+  }
+
+  /** Create a temporary download URL for a content reference. */
+  async function downloadLink(contentRef, name) {
+    const api = actions();
+    if (!api?.link) throw new Error('Download links are not available');
+    const {path} = await api.link(contentRef, name);
+    if (!path) throw new Error('No download link returned');
+    let base = globalThis.location?.origin ?? '';
+    if (peer?.origin) {
+      try { base = new URL(peer.origin).origin; } catch {}
+    }
+    return path.startsWith('http') ? path : `${base}${path}`;
+  }
+
+  /**
+   * Send a message to the workspace's Assistant (creating it first if needed).
+   * Optional `context` attaches structured metadata about what the user right-clicked
+   * or selected so the agent can inspect and act on it directly.
+   */
+  async function askAssistant(promptText, context = null) {
+    const text = String(promptText ?? '').trim();
+    if (!text) throw new Error('Type a message first');
+    const fullBody = context ? formatContextPrompt(text, context) : text;
+    try {
+      return await invoke('so.tilo.assistant', 'ask', {body: fullBody});
+    } catch (err) {
+      const msg = String(err?.message ?? err);
+      if (/not set up|assistant/i.test(msg)) {
+        // Attempt to initialize the workspace assistant automatically once.
+        await invoke('so.tilo.assistant', 'make_assistant', {});
+        return invoke('so.tilo.assistant', 'ask', {body: fullBody});
+      }
+      throw err;
+    }
+  }
+
+  /** Background reactive loop: wakes whenever any workspace record changes. */
+  function startWatching() {
+    if (watchLoopRunning || disposed) return;
+    const api = actions();
+    if (!api?.changes || !api?.landed) return;
+    watchLoopRunning = true;
+    void (async () => {
+      try {
+        const init = await api.changes(null);
+        cursor = init.cursor;
+      } catch {
+        cursor = null;
+      }
+      let retryDelay = 1500;
+      const doc = globalThis.document;
+      while (!disposed) {
+        if (doc?.visibilityState === 'hidden') {
+          await new Promise(resolve => {
+            const onVis = () => {
+              if (disposed || doc.visibilityState !== 'hidden') {
+                doc.removeEventListener('visibilitychange', onVis);
+                wakeVisibility = null;
+                resolve();
+              }
+            };
+            wakeVisibility = () => {
+              doc.removeEventListener('visibilitychange', onVis);
+              wakeVisibility = null;
+              resolve();
+            };
+            doc.addEventListener('visibilitychange', onVis);
+          });
+          if (disposed) break;
+        }
+        try {
+          activeLanded = api.landed(6000);
+          await activeLanded.woke;
+          activeLanded = null;
+          if (disposed) break;
+          const delta = await api.changes(cursor);
+          retryDelay = 1500;
+          cursor = delta.cursor || cursor;
+          if (delta.changed.length > 0) {
+            catalogueCache = null;
+            providerCatalogueCache.clear();
+            for (const fn of changeListeners) {
+              try { fn(delta.changed); } catch (err) { console.error('change listener error:', err); }
+            }
+            emit({type: 'changes', changed: delta.changed});
+          }
+        } catch {
+          activeLanded = null;
+          if (disposed) break;
+          await new Promise(r => setTimeout(r, retryDelay));
+          retryDelay = Math.min(30_000, Math.round(retryDelay * 1.8));
+        }
+      }
+      watchLoopRunning = false;
+    })();
+  }
+
+  function onChanges(fn) {
+    changeListeners.add(fn);
+    startWatching();
+    return () => changeListeners.delete(fn);
+  }
+
+  function onEvent(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  /** Online members from `peer.live.presenceMembers()`, normalizing `colour` -> `color`. */
+  function onlineMembers() {
+    try {
+      const raw = peer?.live?.presenceMembers?.() ?? [];
+      if (!Array.isArray(raw)) return [];
+      return raw.map(normalizeMember).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Publish presence fields to `peer.live.publishPresence(partial)`. */
+  function publishPresence(partial) {
+    if (disposed || !partial) return;
+    try {
+      peer?.live?.publishPresence?.(partial);
+    } catch {}
+  }
+
+  function notifyPresenceIfChanged() {
+    if (disposed || presenceListeners.size === 0) return;
+    const members = onlineMembers();
+    const sig = presenceSignature(members);
+    if (sig === lastPresenceSig) return;
+    lastPresenceSig = sig;
+    for (const fn of [...presenceListeners]) {
+      try { fn(members); } catch (err) { console.error('presence listener error:', err); }
+    }
+  }
+
+  function ensurePresenceSubscribed() {
+    if (!unsubPeerPresence && typeof peer?.subscribe === 'function') {
+      unsubPeerPresence = peer.subscribe(() => notifyPresenceIfChanged());
+    }
+    if (!unsubLiveState && typeof peer?.live?.onState === 'function') {
+      unsubLiveState = peer.live.onState(() => notifyPresenceIfChanged());
+    }
+  }
+
+  /** Subscribe reactively to live presence changes (diffed to avoid redundant renders). */
+  function onPresence(fn) {
+    presenceListeners.add(fn);
+    ensurePresenceSubscribed();
+    return () => {
+      presenceListeners.delete(fn);
+      if (presenceListeners.size === 0) {
+        unsubPeerPresence?.();
+        unsubPeerPresence = null;
+        unsubLiveState?.();
+        unsubLiveState = null;
+      }
+    };
+  }
+
+  /** Subscribe to durable record notifications from `peer.live.onDurable`. */
+  function onDurable(fn) {
+    if (typeof peer?.live?.onDurable === 'function') {
+      return peer.live.onDurable(fn);
+    }
+    return () => {};
+  }
+
+  function dispose() {
+    disposed = true;
+    activeLanded?.release?.();
+    wakeVisibility?.();
+    unsubPeerPresence?.();
+    unsubPeerPresence = null;
+    unsubLiveState?.();
+    unsubLiveState = null;
+    listeners.clear();
+    changeListeners.clear();
+    presenceListeners.clear();
+  }
+
+  return {
+    peer,
+    route,
+    entry,
+    get voice() { return peer?.voice ?? null; },
+    get workspace() { return peer?.workspace ?? route?.target?.scope?.workspace ?? ''; },
+    get workspaceName() { return peer?.workspaceName || 'Workspace'; },
+    get member() {
+      const m = peer?.member ?? {};
+      const colour = m.colour ?? m.color ?? '';
+      return {label: m.label || 'You', colour, color: colour};
+    },
+    catalogue,
+    async hasAction(appId, actionName, opts = {}) {
+      try {
+        return Boolean(await resolveTarget(appId, actionName, opts));
+      } catch {
+        return false;
+      }
+    },
+    resolveTarget,
+    invoke,
+    read,
+    listResources,
+    uploadFile,
+    downloadLink,
+    askAssistant,
+    onlineMembers,
+    publishPresence,
+    onPresence,
+    onDurable,
+    onChanges,
+    onEvent,
+    dispose,
+  };
+}
+
+/**
+ * Format a user prompt with structured context from a right-click target or selection
+ * so the workspace Assistant knows the exact resource, path, and excerpt.
+ */
+export function formatContextPrompt(promptText, ctx) {
+  if (!ctx || typeof ctx !== 'object') return promptText;
+  const parts = [];
+  if (ctx.kind) parts.push(`type: ${ctx.kind}`);
+  if (ctx.title) parts.push(`title: "${ctx.title}"`);
+  if (ctx.app) parts.push(`app: ${ctx.app}`);
+  if (ctx.resource) parts.push(`resource: ${ctx.resource}`);
+  if (ctx.path) parts.push(`path: ${ctx.path}`);
+  const header = parts.length ? `[Context: ${parts.join(' · ')}]` : '';
+  const excerpt = ctx.excerpt
+    ? `\n> ${String(ctx.excerpt).trim().slice(0, 600).replace(/\n/g, '\n> ')}`
+    : '';
+  return [header, excerpt, '', promptText].filter((s, i) => i === 3 || s).join('\n').trim();
+}

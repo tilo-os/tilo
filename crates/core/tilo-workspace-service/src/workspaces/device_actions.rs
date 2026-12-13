@@ -2124,7 +2124,9 @@ impl Answers {
             {
                 return served.invoke(caller, request);
             }
-            if caller.user_public_key() == Some(self.work.person()) {
+            if hosted(&request.target.provider)
+                || caller.user_public_key() == Some(self.work.person())
+            {
                 return self.work.govern(caller, request);
             }
             return Pending::ready(Err(ActionCallError::NotPermitted));

@@ -41,11 +41,9 @@ try{
  if(!setup||typeof setup!=='object'||typeof setup.step!=='string'){
   setup=null;
   if(!bare||!fresh())return;
-  // Nothing this browser kept: no setup, no host that let it in, no
-  // workspace it entered. Whether the setup is even theirs to take up is
-  // the site's entry's to say (it may keep a wait list instead), so the
-  // screen is wired but held, and the page shows it once it is in.
-  root.setAttribute('data-first-screen-hold','');
+  // Fresh visitors enter the workspace immediately; progressive onboarding
+  // asks whether to keep their identity after a few actions and offers
+  // recovery words in Settings or after further use.
   return;
  }else if(setup.step==='later'){
   // Shown on the site itself, and kept for later still: until they take

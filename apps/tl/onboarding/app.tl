@@ -716,11 +716,15 @@ template view backup_page(
                         if s.backup_verified {
                             // Continue stays the clear way on after a verified backup; another
                             // copy is an optional follow-up.
-                            ui.Button("Save another copy", role: .secondary) {
+                            ui.Button("Save another copy", icon: .save, role: .secondary) {
                                 on press: session.browse(s)
                             }
                         } else {
-                            ui.Button("Choose location and save backup…", role: .primary) {
+                            ui.Button(
+                                "Choose location and save backup…",
+                                icon: .save,
+                                role: .primary,
+                            ) {
                                 on press: session.browse(s)
                             }
                         }
@@ -792,6 +796,7 @@ template view key_answer(s: session.Setup, i: Int, typed: State<Text>) {
         ui.Labelled("Word {check_at(s, i)}") {
             ui.TextInput(
                 bind: typed,
+                placeholder: "Enter word",
                 verbatim: true,
                 mistakes: if s.key_wrong.at(i) == .some(true) { [0, typed.len()] } else { [] },
             ) {

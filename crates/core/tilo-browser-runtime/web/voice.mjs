@@ -682,9 +682,10 @@ export function createVoiceCall({
     },
     /** The pictures the app shows: `[{person, source, layer}]`. */
     showPictures(items) {
+      const list = Array.isArray(items) ? items : [];
       const self = members().find(member => member.self);
-      shown = items.filter(item => !(self && item.person === self.user));
-      ownLayer = items.find(item => item.source === 'camera' && item.person === self?.user)?.layer ?? null;
+      shown = list.filter(item => item && !(self && item.person === self.user));
+      ownLayer = list.find(item => item?.source === 'camera' && item.person === self?.user)?.layer ?? null;
       // A device that starts showing a source is asked for a keyframe until
       // one arrives: nothing before it decodes.
       const keys = new Set();
@@ -760,6 +761,7 @@ export function createVoiceCall({
       environment.removeEventListener?.('online', online);
       connection?.removeEventListener?.('change', online);
       listeners.clear();
+      frameListeners.clear();
     },
   };
 }

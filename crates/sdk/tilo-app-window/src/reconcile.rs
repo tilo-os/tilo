@@ -1389,10 +1389,17 @@ impl Reconciler {
         tilo_ui_webview::set_window_surface(outer_surface);
         #[cfg(not(target_arch = "wasm32"))]
         ui::terminal::set_window_sessions(outer_terminals);
-        let element = built.unwrap_or_else(|error| {
+        let mut element = built.unwrap_or_else(|error| {
             self.note_broken(node, &error);
             self.text_of(node, "", TextRole::Caption)
         });
+        if fill_weight(node).is_some()
+            && let Some(button) = element
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<ui::widget::Button>())
+        {
+            button.set_fill_width(true);
+        }
         Self::with_item_menu(element)
     }
 

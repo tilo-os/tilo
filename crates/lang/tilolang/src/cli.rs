@@ -169,6 +169,14 @@ fn check_once(dir: &Path, o: &Options) -> Result<bool, String> {
                         );
                         current = false;
                     }
+                    let mismatches = crate::messages::mismatched_variables(&source, &text);
+                    if !mismatches.is_empty() {
+                        eprintln!(
+                            "warning: {}: locales/{locale}.ftl has placeholder variable mismatches: {}; keep the same {{ $var }} names as the source",
+                            b.dir.display(),
+                            mismatches.join(", ")
+                        );
+                    }
                 }
             }
             if o.write_ids {

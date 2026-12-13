@@ -610,6 +610,24 @@ fn result_of(
     }
 }
 
+fn snake_to_camel(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut upper = false;
+    for ch in s.chars() {
+        if ch == '_' {
+            upper = true;
+        } else if upper {
+            for u in ch.to_uppercase() {
+                out.push(u);
+            }
+            upper = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// A plain JSON value of `ty`, as the package that declares `ty` reads it: its fields by name
 /// (or by id), a case by its variant's name.
 fn declared_value(
@@ -678,7 +696,10 @@ fn declared_value(
                 .ok_or_else(|| format!("{} is not an object", declared.name))?;
             let mut fields = BTreeMap::new();
             for field in &declared.fields {
-                let Some(value) = entries.get(&field.name).or_else(|| entries.get(&field.id))
+                let Some(value) = entries
+                    .get(&field.name)
+                    .or_else(|| entries.get(&field.id))
+                    .or_else(|| entries.get(&snake_to_camel(&field.name)))
                 else {
                     continue;
                 };
@@ -702,20 +723,50 @@ fn declared_value(
                 .iter()
                 .find(|declared| declared.id.eq(&key.name) || declared.name.eq(&key.name))
                 .ok_or_else(|| format!("{} declares no enum {}", key.app, key.name))?;
-            let case = json
-                .as_str()
-                .ok_or_else(|| format!("{} is not a case name", declared.name))?;
+            let (case, payload_obj) = match json {
+                Json::String(s) => (s.as_str(), None),
+                Json::Object(map) => {
+                    let tag_key = declared.tag.as_deref();
+                    let tag = tag_key
+                        .and_then(|k| map.get(k))
+                        .or_else(|| map.get("state"))
+                        .or_else(|| map.get("kind"))
+                        .or_else(|| map.get("type"))
+                        .and_then(Json::as_str)
+                        .ok_or_else(|| format!("{} is not a case name", declared.name))?;
+                    (tag, Some(map))
+                }
+                _ => return Err(format!("{} is not a case name", declared.name)),
+            };
             // The value carries the case's id, the one the code comparing it with `.{case}`
             // built: the name a reading writes is only how the workspace spells it.
             let variant = declared
                 .variants
                 .iter()
-                .find(|variant| variant.name == case || variant.id == case)
+                .find(|variant| {
+                    variant.name == case
+                        || variant.id == case
+                        || variant.name.replace('_', "-") == case
+                })
                 .ok_or_else(|| format!("`{case}` is not a case of {}", declared.name))?;
+            let mut fields = BTreeMap::new();
+            if let Some(entries) = payload_obj {
+                for field in &variant.fields {
+                    let Some(value) = entries
+                        .get(&field.name)
+                        .or_else(|| entries.get(&field.id))
+                        .or_else(|| entries.get(&snake_to_camel(&field.name)))
+                    else {
+                        continue;
+                    };
+                    let ty = tilolang_runtime::meta::parse_ty(&field.ty, &owner.app)?;
+                    fields.insert(field.id.clone(), declared_value(apps, owner, &ty, value)?);
+                }
+            }
             Ok(Value::Enum(EnumValue {
                 ty: declared.id.clone(),
                 variant: variant.id.clone(),
-                fields: BTreeMap::new(),
+                fields,
             }))
         }
         _ => from_json(json),

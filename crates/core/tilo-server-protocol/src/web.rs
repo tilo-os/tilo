@@ -234,10 +234,6 @@ impl ServerInfo {
 /// the session (the relay handshake, `crate::auth`), then the live session's own
 /// admission and `moq-lite` follow, as over iroh.
 pub const LINK_LIVE_SESSION_PATH: &str = "/peer/v1/link/live-session";
-/// A workspace's apps as web pages ([`crate::page`]): the first stream proves
-/// which device opened the session (the handshake of `crate::auth`), then
-/// carries the pages it asks for and what its person does on them.
-pub const LINK_PAGE_PATH: &str = "/peer/v1/link/page";
 /// A device's link to another device of its workspace over WebTransport: the
 /// first stream proves which device opened the session (the handshake of
 /// `crate::auth`), then the link's own streams carry what the same link

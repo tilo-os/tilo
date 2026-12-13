@@ -693,6 +693,8 @@ pub struct Instance {
     refused: Option<ToApp>,
     /// The act of the message being carried out, which a refusal keeps in [`Self::refused`].
     retry_act: Option<ToApp>,
+    /// Runs suspended waiting on a foreign call (`Invoked::Pending(call_id)`), keyed by `call_id`.
+    waiting_calls: std::collections::BTreeMap<String, crate::runtime::ids::RunId>,
 }
 
 /// What a window's edit carries: a control's whole value, or a rich-text editor's gesture — the
@@ -829,6 +831,7 @@ impl Instance {
             save_written: None,
             refused: None,
             retry_act: None,
+            waiting_calls: std::collections::BTreeMap::new(),
         }
     }
 
@@ -1131,6 +1134,52 @@ impl Instance {
         self.host.borrow().clone()
     }
 
+    /// Resume a run or view handler suspended on a foreign call (`Invoked::Pending(call_id)`)
+    /// once the host receives the daemon's answer.
+    pub fn answer_call(
+        &mut self,
+        call_id: &str,
+        answer: crate::runtime::delegate::Invoked,
+    ) -> Result<(), String> {
+        if let Some(run) = self.waiting_calls.remove(call_id) {
+            let Some(host) = self.host() else {
+                return Err("the app host is not open".to_owned());
+            };
+            let outcome = host.runtime().answer_call(&run, answer);
+            self.store.tell_written();
+            self.moved = true;
+            return match outcome {
+                Ok(crate::runtime::run::RunOutcome::Waits { run, call }) => {
+                    self.waiting_calls.insert(call, run);
+                    Ok(())
+                }
+                Ok(_) => Ok(()),
+                Err(error) => Err(error.to_string()),
+            };
+        }
+        let val = match answer {
+            crate::runtime::delegate::Invoked::Done(v) => Some(v),
+            _ => None,
+        };
+        for level in [Level::Detail, Level::Root] {
+            if let Some(view) = self.view(level) {
+                let res = view.borrow().answer_pending_call(call_id, val.clone());
+                self.store.tell_written();
+                self.moved = true;
+                match res {
+                    Ok(Some(InvokeOutcome::Waits { run, call })) => {
+                        self.waiting_calls.insert(call, run);
+                        return Ok(());
+                    }
+                    Ok(Some(_)) => return Ok(()),
+                    Ok(None) => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Why this instance is refused: a package it needs did not load, so its window is ended
     /// with the reason instead of drawn on what is missing ([`Platform::load_refused`]).
     #[must_use]
@@ -1415,6 +1464,31 @@ impl Instance {
     /// the call `calls` names for it.
     pub fn set_press_calls(&mut self, calls: Rc<dyn PressCalls>) {
         self.press_calls = Some(calls);
+    }
+
+    /// Record every pressed action of this app into [`Self::take_pressed`] even when no native
+    /// session dispatch is attached (for example, a browser page forwarding presses over
+    /// WebTransport).
+    pub fn record_press_calls(&mut self) {
+        struct LocalPressCalls;
+        impl PressCalls for LocalPressCalls {
+            fn begin(
+                &self,
+                _address: &ActionAddress,
+                _press: Option<u32>,
+            ) -> Option<tilo_actions::InvocationId> {
+                Some(tilo_actions::InvocationId::new())
+            }
+            fn announce(
+                &self,
+                _press: tilo_actions::InvocationId,
+                _address: &ActionAddress,
+                _argument: &tilo_actions::remote::InvokeArgument,
+            ) {
+            }
+            fn end(&self) {}
+        }
+        self.press_calls = Some(Rc::new(LocalPressCalls));
     }
 
     /// Run no press of the app's own action on one of its own roots here: the host keeps the
@@ -3070,11 +3144,13 @@ impl Instance {
             // What it wrote before it waits stands on screen while it waits — the sheet a step's
             // pick closes — so the views hear those fields now; one that fails takes the writes
             // back and tells them again.
-            Ok(
-                InvokeOutcome::Waits { .. }
-                | InvokeOutcome::WaitsJob { .. }
-                | InvokeOutcome::Asked(_),
-            ) => {
+            Ok(InvokeOutcome::Waits { run, call }) => {
+                self.waiting_calls.insert(call, run);
+                self.store.tell_written();
+                self.moved = true;
+                Ok(())
+            }
+            Ok(InvokeOutcome::WaitsJob { .. } | InvokeOutcome::Asked(_)) => {
                 self.store.tell_written();
                 self.moved = true;
                 Ok(())
@@ -3390,11 +3466,16 @@ impl Instance {
             }
             // It waits on a call it made through the dispatch, or on a person's yes to one: the
             // record it waits in is drawn by the shell's one asking view, and the answer runs it.
-            Ok(
-                InvokeOutcome::Waits { .. }
-                | InvokeOutcome::WaitsJob { .. }
-                | InvokeOutcome::Asked(_),
-            ) => {
+            Ok(InvokeOutcome::Waits { run, call }) => {
+                self.waiting_calls.insert(call, run);
+                pending.forget();
+                self.form = None;
+                self.out.push(ToUi::Form(None));
+                self.store.tell_written();
+                self.moved = true;
+                Ok(())
+            }
+            Ok(InvokeOutcome::WaitsJob { .. } | InvokeOutcome::Asked(_)) => {
                 pending.forget();
                 self.form = None;
                 self.out.push(ToUi::Form(None));
@@ -3656,6 +3737,7 @@ impl Instance {
                 shown.bound.clear();
             }
             outcome?;
+            self.record_bound_edit(&view.borrow(), key, edited);
             self.send_open(level, None);
             // The edit's own write told the store, and its watchers, which document it
             // changed: the next frame reads again what the host publishes of it (a note's
@@ -3673,6 +3755,7 @@ impl Instance {
             typed_at,
             &*self.platform,
         )?;
+        self.record_bound_edit(&view.borrow(), key, edited);
         if shown {
             // The app has taken one more edit of the control. A rich text's value is counted as
             // a splice is, so the window can tell a value sent after it took the person's words
@@ -3691,6 +3774,43 @@ impl Instance {
         // the next frame, and no other document's tree is rebuilt for it.
         self.moved = true;
         Ok(())
+    }
+
+    fn record_bound_edit(&mut self, view: &ViewInstance, key: &str, edited: &Edited) {
+        let Some(calls) = self.press_calls.as_ref() else {
+            return;
+        };
+        let Some((at, field)) = view.bound_field_binding(key) else {
+            return;
+        };
+        let (verb, value_json) = match edited {
+            Edited::Value(Value::Text(text)) => (
+                crate::action::EDIT_TEXT_ACTION,
+                serde_json::Value::String(text.clone()),
+            ),
+            Edited::Value(Value::Bool(flag)) => (
+                crate::action::EDIT_FLAG_ACTION,
+                serde_json::Value::Bool(*flag),
+            ),
+            _ => return,
+        };
+        let address =
+            ActionAddress::new(crate::naming::resource_id(&self.app, &at.id_string()), verb);
+        let Some(invocation) = calls.begin(&address, None) else {
+            return;
+        };
+        let mut map = serde_json::Map::new();
+        map.insert("field".to_owned(), serde_json::Value::String(field));
+        map.insert("value".to_owned(), value_json);
+        let argument = tilo_actions::remote::InvokeArgument::Json(map);
+        calls.announce(invocation, &address, &argument);
+        calls.end();
+        self.pressed.push(Pressed {
+            invocation,
+            address,
+            argument,
+            outcome: PressOutcome::of(&Ok(InvokeOutcome::Done(Value::Unit))),
+        });
     }
 
     fn edit_view(

@@ -292,6 +292,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         carries_out,
         icon,
         drawn,
+        numeric_range,
     } = a;
     *role == b.role
         && *semantic_key == b.semantic_key
@@ -318,6 +319,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         && *carries_out == b.carries_out
         && *icon == b.icon
         && *drawn == b.drawn
+        && *numeric_range == b.numeric_range
 }
 
 fn inspection_own_eq(a: &InspectionNode, b: &InspectionNode) -> bool {

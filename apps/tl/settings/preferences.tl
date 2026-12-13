@@ -37,7 +37,7 @@ view spelling_pane() {
                 icon: .spell_check,
             ) {
                 trailing: {
-                    ui.Button("Remove", size: .small) {
+                    ui.Button("Remove", icon: .trash, size: .small, role: .destructive) {
                         on press: settings.remove(
                             settings.personal_dictionary,
                             spelling: word.spelling,
@@ -54,7 +54,7 @@ view spelling_pane() {
                 placeholder: "Its language tag, or empty for every language",
                 fill,
             )
-            ui.Button("Add the word", role: .primary) {
+            ui.Button("Add the word", icon: .plus, role: .primary) {
                 on press: settings
                     .add(
                         settings.personal_dictionary,

@@ -16,7 +16,6 @@ mod fetch;
 pub mod install;
 mod link;
 pub mod oauth;
-mod page;
 mod page_errors;
 #[cfg(test)]
 mod tests;
@@ -1323,23 +1322,6 @@ async fn handle(web: &Web, request: Request<hyper::body::Incoming>) -> Response<
         };
         let outcome = linq.handle_webhook(&parts.headers, &bytes).await;
         return status(outcome.status, outcome.message);
-    }
-    // The page's face, which the page's stylesheet names on this origin.
-    if request.method() == Method::GET
-        && let Some(response) = page::font(request.uri().path())
-    {
-        return response;
-    }
-    // A workspace's app as a web page: the document its script opens the
-    // page from, over the device's own session.
-    if request.method() == Method::GET
-        && let Some(address) = tilo_server_protocol::page::PageAddress::parse(request.uri().path())
-    {
-        let link = web.context.link.get().map(LiveLink::now).or_else(|| {
-            let address = web.server_info.address.as_ref()?;
-            address.web.clone()
-        });
-        return page::answer(&address, link.as_ref(), web.page_origin());
     }
     // A person's picture, which a place outside Tilo fetches at the public
     // address a bridged post names.

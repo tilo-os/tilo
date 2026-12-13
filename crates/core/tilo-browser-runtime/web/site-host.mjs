@@ -111,6 +111,7 @@ export function siteServer(origin, store = storage()) {
   if (typeof text !== 'string') return null;
   try {
     const info = JSON.parse(text);
+    if (!info?.hostCert || !info?.address?.endpointAddr) return null;
     named.set(at, {text, info});
     return {text, info};
   } catch {

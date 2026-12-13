@@ -758,7 +758,7 @@ view partitions_pane(d: Disks, drive: device.Drive, formatting: State<Text>) {
                             }
                             ui.Text("Locked; unlock it first", role: .caption, secondary: true)
                         } else {
-                            ui.Button("Open", size: .small, role: .primary) {
+                            ui.Button("Open", icon: .folder_open, size: .small, role: .primary) {
                                 on press: device.mount(device.disks, device: partition.name)
                             }
                         }

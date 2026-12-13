@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use serde_json::json;
 use tilo_app_window::AppWindow;
-use tilo_render_protocol::patch::local::pair;
+use tilo_render_protocol::patch::{self, local::pair};
 use tilolang_runtime::ResourceRef;
 use tilolang_runtime::delegate::Invocation;
 use tilolang_tilo::background::Waker;
@@ -254,8 +254,8 @@ fn shoot(harness: &Driver, name: &str) {
 #[test]
 fn a_window_that_frames_itself_has_one_bar_with_one_set_of_controls() {
     let (mut instance, mut harness) = opened();
-    click(&mut instance, &mut harness, "Sub-agents");
-    shoot(&harness, "assistant-empty");
+    click(&mut instance, &mut harness, "general");
+    shoot(&harness, "channel-open");
     for control in ["Minimize", "Maximize", "Close"] {
         let found = all_drawn(&harness, control);
         assert_eq!(found.len(), 1, "one {control} in the window: {found:?}");
@@ -279,12 +279,39 @@ fn a_window_that_frames_itself_has_one_bar_with_one_set_of_controls() {
     }
 }
 
+/// Open Chat's `sub_agents` view in the detail pane, as a link or search hit does.
+fn open_sub_agents(instance: &mut Instance, harness: &mut Driver) {
+    let (root, view_id) = {
+        let host = instance.host().expect("the host");
+        let root = host.root_of(CHAT).expect("the Chat root");
+        let view_id = host
+            .package(CHAT)
+            .expect("the package")
+            .meta
+            .views
+            .iter()
+            .find(|v| v.name == "sub_agents")
+            .expect("the sub_agents view")
+            .id
+            .clone();
+        (root, view_id)
+    };
+    instance.open_with(
+        &patch::ResourceRef {
+            id: root.id_string(),
+            ty: root.ty.clone(),
+        },
+        &view_id,
+    );
+    exchange(instance, harness);
+}
+
 /// The empty state's one step stands centred under its words, and a pointer press on it, where the
 /// window draws it, asks the workspace's record to make the assistant.
 #[test]
 fn create_assistant_stands_in_the_empty_state_and_a_click_makes_it() {
     let (mut instance, mut harness) = opened();
-    click(&mut instance, &mut harness, "Sub-agents");
+    open_sub_agents(&mut instance, &mut harness);
     let heading =
         drawn(&harness, "You have no assistant in this workspace").expect("the empty state");
     let button = drawn(&harness, "Create assistant").expect("the button");
@@ -315,7 +342,7 @@ fn create_assistant_stands_in_the_empty_state_and_a_click_makes_it() {
 #[test]
 fn a_refused_assistant_says_why() {
     let (mut instance, mut harness) = opened();
-    click(&mut instance, &mut harness, "Sub-agents");
+    open_sub_agents(&mut instance, &mut harness);
     click(&mut instance, &mut harness, "Create assistant");
     shoot(&harness, "assistant-refused");
     let said: Vec<String> = harness
@@ -358,9 +385,9 @@ fn pixel(frame: &[u8], (x, y): (f64, f64)) -> [u8; 4] {
 #[test]
 fn a_selected_row_shows_selection_and_the_keyboard_rings_its_edge() {
     let (mut instance, mut harness) = opened();
-    click(&mut instance, &mut harness, "Sub-agents");
-    let row = drawn(&harness, "Sub-agents").expect("the chosen row");
-    let other = drawn(&harness, "Supervision").expect("a row not chosen");
+    click(&mut instance, &mut harness, "Unread");
+    let row = drawn(&harness, "Unread").expect("the chosen row");
+    let other = drawn(&harness, "general").expect("a row not chosen");
     let y = row.center().1;
     // Inside the selection, at its trailing edge and well within it; and the row's box past the
     // selection's edge, beside the same place on a row nobody chose.

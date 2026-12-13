@@ -2775,6 +2775,7 @@ impl Widget for ToggleGroup {
                 let mut node = AccessNode::new(Role::ToggleButton)
                     .with_action_target(self.segment_id(i))
                     .with_name(s.label.clone())
+                    .with_icon(s.icon)
                     .with_state(
                         AccessState::new()
                             .checked(on)

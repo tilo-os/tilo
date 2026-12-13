@@ -113,7 +113,7 @@ stop it and say whether it worked.
 cargo desktop              # the Tilo desktop in a window on your desktop
 cargo headless             # the session and its apps with no window, for agents and tests
 cargo daemon               # a device daemon in the background, over a profile of its own
-cargo web                  # the web desktop, served by the local tilo.sh stack
+cargo web                  # the web frontend, served directly on http://127.0.0.1:24190
 ```
 
 `cargo desktop` (Linux with a Wayland desktop) installs the apps as signed
@@ -134,14 +134,14 @@ a throwaway person of its own, as `cargo headless` does; `--ticket` logs it in a
 a device of an existing person with a ticket `tilo device add` printed instead.
 `cargo daemon --stop` ends it.
 
-`cargo web` builds the web entry's bundle and serves it with the server, API server
-and web entry production runs, on 127.0.0.1; it loads the page's modules and
-runtime back before it prints the address, and fails naming what is missing.
-The stack keeps running until `cargo web down`. It needs the
-`wasm32-unknown-unknown` Rust target (`rustup target add
-wasm32-unknown-unknown`), the `wasm-bindgen` CLI at the version
-`crates/core/tilo-browser-runtime/Cargo.toml` pins, `curl`, `bwrap`,
-`openssl` and `python3`; [testing tilo.sh](docs/testing-tilo-sh.md) covers the stack.
+`cargo web` builds the web frontend bundle (rebuilding only what changed) and serves it
+directly on `http://127.0.0.1:24190` with a built-in loopback HTTP server — no containers,
+no Caddy, no `stack.sh`. It verifies every module and WebAssembly file loads before printing
+the address, and runs in the foreground until you press Ctrl-C. Pair it with `cargo daemon`
+(pass `--host-origin URL` to publish a backend origin in `/entry.json`). Useful flags:
+`--port PORT`, `--no-build`, `--release`, and `--check`. It needs the
+`wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`) and the
+`wasm-bindgen` CLI at the version `crates/core/tilo-browser-runtime/Cargo.toml` pins.
 
 A single app in its own window needs none of these: `cargo run --locked -p
 notes` (on macOS too). For changes to the OS image, boot or devices, use a

@@ -11,6 +11,7 @@ use tilo.models as models
 use so.tilo.chat as chat
 use so.tilo.session as session
 use so.tilo.device as device
+use so.tilo.history as history
 
 /// The window onto the workspace's assistant. It keeps nothing of its own: the assistant is the
 /// workspace's record of its agents, and the conversation with it is the direct conversation
@@ -33,6 +34,27 @@ action ask(a: Assistant, body: RichText) (icon: .send, label: "Ask the assistant
     if let member = chat.assistant_member(workspace.agents) {
         chat.write_to(chat.conversations, member, body)
     }
+}
+
+/// Starts a separate chat in the assistant's direct conversation with the invoker.
+action new_chat(a: Assistant, title: Text = std.say("New chat")) -> chat.Thread (
+    icon: .plus,
+    label: "New chat",
+) {
+    require main_assistant_member() != .none "Your assistant isn't set up yet"
+    let who = main_assistant_member() ?? invoker.principal()
+    chat.new_direct_thread(chat.conversations, who, name: title)
+}
+
+action ask_in_thread(a: Assistant, thread: chat.Thread, body: RichText) (
+    icon: .send,
+    label: "Ask in chat",
+) {
+    chat.send(thread, body)
+}
+
+action archive_chat(a: Assistant, thread: chat.Thread) (icon: .archive, label: "Archive chat") {
+    chat.archive_thread(thread, archived: true)
 }
 
 /// Writes `body` to a sub-agent identified by `agent_id`, in that sub-agent's own direct
@@ -137,6 +159,10 @@ fn main_assistant(roster: workspace.WorkspaceAgent) -> Option<workspace.Agent> {
         .first()
 }
 
+fn main_assistant_member() -> Option<Actor> {
+    if let ag = main_assistant(workspace.agents) { chat.agent_member(ag) } else { .none }
+}
+
 /// The direct conversation of the person looking with the assistant `who`, none before the first
 /// message.
 fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
@@ -148,31 +174,26 @@ fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
 /// it has.
 view window(a: Assistant) {
     let p = models.models
-    if not has_model(p) {
+    if let ag = main_assistant(workspace.agents) {
+        if let who = chat.agent_member(ag) {
+            workspace_view(a, ag, who)
+        } else {
+            making(a)
+        }
+    } else if not has_model(p) {
         ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
             content: {
-                setup(a, p)
+                ui.Scroll(fill_height: true) {
+                    setup(a, p)
+                }
             }
         }
     } else {
         std.readable(of: workspace.agents, message: "The workspace's agents could not be read") {
-            match main_assistant(workspace.agents) {
-                .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
-                    content: {
-                        making(a)
-                    }
-                },
-                .some(ag) => match chat.agent_member(ag) {
-                    .none => ui.NavShell(
-                        content_kind: .page,
-                        title: std.say("Assistant"),
-                    ) {
-                        content: {
-                            making(a)
-                        }
-                    },
-                    .some(who) => workspace_view(a, ag, who),
-                },
+            ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+                content: {
+                    making(a)
+                }
             }
         }
     }
@@ -183,15 +204,24 @@ view window(a: Assistant) {
 view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     state place: Text = "/chat"
     state selected_skill: Option<chat.Skill> = .none
+    state main_draft: RichText = RichText("")
+    state thread_draft: RichText = RichText("")
+    state draft_thread: Text = ""
     on show main_chat "Main chat": set(place, "/chat")
     on show sub_agents "Sub-agents": set(place, "/sub-agents")
     on show start_sub_agent "Start a sub-agent": set(place, "/start-sub-agent")
     on show skills "Skills": set(place, "/skills")
     on show supervision "Supervision": set(place, "/supervision")
+    on show models_and_keys "Models & keys": set(place, "/models")
     on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
     let subs = chat.subs_of(workspace.agents, ag)
     let active_subs = subs.filter(s -> is_sub_active(s)).count()
     let skill_count = chat.conversations.skills.count()
+    let direct = conversation_with(invoker.principal(), who)
+    let threads: List<chat.Thread> = if let d = direct {
+        d.threads.filter(t -> not t.archived)
+    } else { [] }
+    let thread = threads.find(t -> place == "/thread/{t.id()}")
     ui.NavShell(
         content_kind: .document,
         title: if place == "/sub-agents" {
@@ -202,21 +232,60 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             std.say("Skills")
         } else if place == "/supervision" {
             std.say("Supervision")
-        } else { std.say("Assistant") },
+        } else if place == "/models" {
+            std.say("Models & keys")
+        } else if let t = thread { t.name } else { std.say("Assistant") },
         sidebar_title: std.say("Assistant"),
     ) {
         actions: {
             ui.SearchButton()
         }
         sidebar: {
-            ui.NavList(selected: place) {
-                ui.NavItem(
-                    "/chat",
-                    std.say("Assistant"),
-                    icon: .sparkles,
-                    secondary: if ag.state == .paused { std.say("Paused") } else { "" },
-                ) {
-                    on select: set(place, "/chat")
+            ui.NavList(
+                selected: if place.starts_with("/thread/") and thread == .none {
+                    "/chat"
+                } else { place },
+            ) {
+                ui.NavSection(std.say("Chats"), collapsible: true) {
+                    ui.NavItem(
+                        "/chat",
+                        std.say("Main chat"),
+                        icon: .sparkles,
+                        secondary: if ag.state == .paused { std.say("Paused") } else { "" },
+                    ) {
+                        on select: set(place, "/chat")
+                    }
+                    for t in threads {
+                        let path = "/thread/{t.id()}"
+                        ui.NavItem(path, t.name, icon: .message_circle, item: t) {
+                            on select: if draft_thread == path {
+                                set(place, path)
+                            } else {
+                                set(thread_draft, RichText(""))
+                                    .then(
+                                        set(draft_thread, path),
+                                    )
+                                    .then(set(place, path))
+                            }
+                            menu: {
+                                ui.MenuItem("Archive chat", icon: .archive) {
+                                    on choose: archive_chat(a, t)
+                                        .then(
+                                            set(place, if place == path { "/chat" } else { place }),
+                                        )
+                                }
+                            }
+                        }
+                    }
+                    ui.NavItem("/new-chat", std.say("New chat"), icon: .plus) {
+                        on select: {
+                            let t = new_chat(a)
+                            let path = "/thread/{t.id()}"
+                            set(thread_draft, RichText(""))
+                                .then(set(draft_thread, path))
+                                .then(set(place, path))
+                        }
+                    }
                 }
                 ui.NavSection(std.say("Sub-agents"), collapsible: true) {
                     ui.NavItem(
@@ -251,6 +320,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     }
                 }
                 ui.NavSection(std.say("Manage"), collapsible: true) {
+                    ui.NavItem("/models", std.say("Models & keys"), icon: .key) {
+                        on select: set(place, "/models")
+                    }
                     ui.NavItem(
                         "/skills",
                         std.say("Skills"),
@@ -279,14 +351,18 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                 skills_panel(selected_skill)
             } else if place == "/supervision" {
                 supervision_pane(a, ag, subs, place)
+            } else if place == "/models" {
+                model_management(a, models.models)
             } else if place.starts_with("/sub/") {
                 let sub_id = place.replace("/sub/", "")
                 match subs.find(s -> s.id == sub_id) {
                     .some(sub_ag) => sub_agent_pane(a, sub_ag, place),
-                    .none => conversation(a, ag, who),
+                    .none => conversation(a, ag, who, direct, .none, subs, place, main_draft),
                 }
+            } else if let t = thread {
+                conversation(a, ag, who, direct, .some(t), subs, place, thread_draft)
             } else {
-                conversation(a, ag, who)
+                conversation(a, ag, who, direct, .none, subs, place, main_draft)
             }
         }
     }
@@ -478,15 +554,19 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
         foot: {
             if let who = member {
                 stack(gap: .tight) {
-                    row(gap: .related, align: .center) {
+                    row(gap: .related, align: .center, wrap: true) {
                         working(said, turn, who)
                         spacer()
-                        chat.model_switcher(said)
+                        model_controls(s, place)
                     }
                     std.composer(
                         typed,
                         "Message {s.name}",
-                        ask_sub_agent(a, agent_id: s.id, body: typed),
+                        if let d = held {
+                            chat.send(d, typed)
+                        } else {
+                            chat.write_to(chat.conversations, who, typed)
+                        },
                         speakers: [who],
                         stop: stop,
                     )
@@ -802,10 +882,22 @@ view making(a: Assistant) {
 
 /// The conversation with the assistant `who`: what was said, each answer with its structured
 /// action trace, inline plan progress, and workspace change summary, and the composer at the foot.
-view conversation(a: Assistant, ag: workspace.Agent, who: Actor) {
-    state typed: RichText = RichText("")
-    let held = conversation_with(invoker.principal(), who)
-    let said: List<chat.Message> = if let d = held { d.messages } else { [] }
+view conversation(
+    a: Assistant,
+    ag: workspace.Agent,
+    who: Actor,
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    subs: List<workspace.Agent>,
+    place: State<Text>,
+    typed: State<RichText>,
+) {
+    let said: List<chat.Message> = if let t = thread {
+        t.messages
+    } else if let d = held { d.messages } else { [] }
+    let unseen = if let t = thread {
+        first_unseen(t)
+    } else if let d = held { first_unseen(d) } else { .none }
     let turn = chat.working_turn(said)
     let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
     ui.Docked {
@@ -825,24 +917,30 @@ view conversation(a: Assistant, ag: workspace.Agent, who: Actor) {
                         }
                     }
                 }
-                row(gap: .related, align: .center) {
+                row(gap: .related, align: .center, wrap: true) {
                     working(said, turn, who)
                     spacer()
-                    chat.model_switcher(said)
+                    model_controls(ag, place)
                 }
                 std.composer(
                     typed,
                     "Ask your assistant",
-                    ask(a, typed),
+                    if let t = thread {
+                        chat.send(t, typed)
+                    } else if let d = held {
+                        chat.send(d, typed)
+                    } else {
+                        chat.write_to(chat.conversations, who, typed)
+                    },
                     speakers: [who],
                     stop: stop,
                 )
             }
         }
         if said.is_empty() {
-            welcome(a, who)
-        } else if let d = held {
-            ui.VirtualList(follow_end: true, page_column: true, unseen_from: first_unseen(d)) {
+            welcome(a, thread, subs, place)
+        } else {
+            ui.VirtualList(follow_end: true, page_column: true, unseen_from: unseen) {
                 for m in said {
                     let made = created(m)
                     ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
@@ -1046,13 +1144,13 @@ view step_trace_card(s: host.Invoked) {
         }
         if s.state == "waiting" {
             row(gap: .tight) {
-                ui.Button("Allow", role: .primary, size: .small) {
+                ui.Button("Allow", icon: .check, role: .primary, size: .small) {
                     on press: host.resolve(s.record, "approve")
                 }
                 ui.Button("Always", size: .small) {
                     on press: host.resolve(s.record, "always")
                 }
-                ui.Button("Deny", role: .destructive, size: .small) {
+                ui.Button("Deny", icon: .x, role: .destructive, size: .small) {
                     on press: host.resolve(s.record, "decline")
                 }
             }
@@ -1086,7 +1184,13 @@ view working(said: List<chat.Message>, turn: Option<host.Invoked>, who: Actor) {
 
 /// Before the first message: what the assistant is for, and a few things to ask it, each sent as
 /// the person's first message when pressed.
-view welcome(a: Assistant, who: Actor) {
+view welcome(
+    a: Assistant,
+    thread: Option<chat.Thread>,
+    subs: List<workspace.Agent>,
+    place: State<Text>,
+) {
+    let skills = chat.conversations.skills.filter(s -> s.name.trim() != "").take(2)
     stack(gap: .group, padding: .group, align: .center, fill) {
         spacer()
         ui.EmptyState(
@@ -1096,13 +1200,35 @@ view welcome(a: Assistant, who: Actor) {
             inline: true,
         )
         row(gap: .tight, wrap: true, distribute: .center) {
-            for idea in ideas() {
-                ui.Chip(idea, icon: .sparkles) {
-                    on press: ask(a, RichText(idea))
+            for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
+                if let sub = s.sub {
+                    ui.Chip("Review {sub.job}", icon: .hand) {
+                        on press: set(place, "/sub/{s.id}")
+                    }
                 }
+            }
+            if let summary = history.history.summary {
+                for brief in summary.briefs.filter(b -> b.title.trim() != "").take(2) {
+                    let prompt = std.say("Catch me up on {brief.title}")
+                    suggestion(a, thread, prompt)
+                }
+            }
+            for skill in skills {
+                suggestion(a, thread, std.say("Use the {skill.name} skill"))
+            }
+            for idea in ideas() {
+                suggestion(a, thread, idea)
             }
         }
         spacer()
+    }
+}
+
+view suggestion(a: Assistant, thread: Option<chat.Thread>, prompt: Text) {
+    ui.Chip(prompt, icon: .sparkles) {
+        on press: if let t = thread {
+            ask_in_thread(a, t, RichText(prompt))
+        } else { ask(a, RichText(prompt)) }
     }
 }
 
@@ -1116,18 +1242,242 @@ fn ideas() -> List<Text> {
     ]
 }
 
+/// The model and provider settings shared by Assistant's composers.
+view model_controls(ag: workspace.Agent, place: State<Text>) {
+    let p = models.models
+    let offered = p.providers.filter(x -> x.enabled and x.configured)
+    let pinned = (ag.model ?? "").trim()
+    let prefix = pinned.split("/").first() ?? ""
+    let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
+        ?? offered.find(x -> x.name.lower() == prefix.lower())
+    let pinned_provider = if pinned.starts_with("{prefix}/") { named_provider } else { .none }
+    let model = if pinned_provider != .none {
+        pinned.slice(prefix.len() + 1, pinned.len()).trim()
+    } else { pinned }
+    let active_provider = if pinned_provider != .none {
+        pinned_provider
+    } else {
+        let by_model = offered.find(x -> x.models.any(m -> m.id == model or m.label == model))
+        if by_model != .none {
+            by_model
+        } else {
+            offered.find(x -> p.default_provider == .some(x.id))
+        }
+    }
+    let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
+    let label = if let provider = active_provider {
+        let entry = provider.models.find(m -> m.id == active_model or m.label == active_model)
+        entry?.label ?? active_model
+    } else { active_model }
+    ui.PopoverButton(
+        if label != "" { label } else { std.say("Model") },
+        icon: .sparkles,
+        side: .above,
+        trailing: true,
+    ) {
+        stack(gap: .tight) {
+            ui.Scroll(max: 20rem) {
+                stack(gap: .related) {
+                    for provider in offered {
+                        ui.Text(provider.name, role: .label)
+                        for m in provider.models {
+                            ui.ListRow(
+                                m.label,
+                                selected: active_provider?.id == .some(provider.id)
+                                    and (active_model == m.id or active_model == m.label),
+                            ) {
+                                on activate: models.set_default(provider: provider.id, model: m.id)
+                            }
+                        }
+                    }
+                }
+            }
+            ui.Button("Models & API keys", icon: .key, role: .plain, size: .small) {
+                on press: set(place, "/models")
+            }
+        }
+    }
+    if let provider = active_provider {
+        let current = effort_label(provider.reasoning)
+        ui.PopoverButton(
+            std.say("Reasoning: {current}"),
+            icon: .sliders_horizontal,
+            side: .above,
+            trailing: true,
+        ) {
+            stack(gap: .tight) {
+                let efforts: List<Option<Text>> = [
+                    .none,
+                    .some("none"),
+                    .some("minimal"),
+                    .some("low"),
+                    .some("medium"),
+                    .some("high"),
+                    .some("xhigh"),
+                ]
+                for effort in efforts {
+                    ui.ListRow(effort_label(effort), selected: provider.reasoning == effort) {
+                        on activate: models.set_reasoning(provider: provider.id, effort: effort)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn effort_label(effort: Option<Text>) -> Text {
+    let level = effort ?? ""
+    if level == "none" {
+        std.say("None")
+    } else if level == "minimal" {
+        std.say("Minimal")
+    } else if level == "low" {
+        std.say("Low")
+    } else if level == "medium" {
+        std.say("Medium")
+    } else if level == "high" {
+        std.say("High")
+    } else if level == "xhigh" { std.say("Extra high") } else { std.say("Default") }
+}
+
+view model_management(a: Assistant, p: models.ModelProviders) {
+    state key_for: Text = ""
+    state key: Text = ""
+    state feedback: Text = ""
+    ui.Scroll {
+        stack(gap: .group, padding: .group) {
+            if feedback != "" {
+                ui.Text(feedback, role: .caption)
+            }
+            if not p.providers.is_empty() {
+                ui.Section("Providers") {
+                    for provider in p.providers {
+                        ui.ListRow(
+                            provider.name,
+                            secondary: if provider.configured {
+                                provider.account ?? ""
+                            } else { std.say("Not connected") },
+                            icon: if provider.signs_in { .fingerprint } else { .cloud },
+                        ) {
+                            trailing: {
+                                row(gap: .tight, align: .center) {
+                                    ui.Toggle(
+                                        shown: provider.enabled,
+                                        label: "Enable {provider.name}",
+                                    ) {
+                                        on check(enabled): models.set_enabled(
+                                            provider: provider.id,
+                                            enabled: enabled,
+                                        )
+                                    }
+                                    ui.MenuButton(
+                                        "Manage {provider.name}",
+                                        icon: .more_horizontal,
+                                        icon_only: true,
+                                    ) {
+                                        if not provider.signs_in {
+                                            ui.MenuItem("Set API key", icon: .key) {
+                                                on choose: set(key, "")
+                                                    .then(
+                                                        set(key_for, provider.id),
+                                                    )
+                                            }
+                                        }
+                                        ui.MenuItem("Refresh models", icon: .refresh) {
+                                            on choose: {
+                                                let listed = models.refresh_models(
+                                                    provider: provider.id,
+                                                )
+                                                set(
+                                                    feedback,
+                                                    if listed.problem != .none {
+                                                        std.say(
+                                                            "Couldn't refresh models for {provider.name}",
+                                                        )
+                                                    } else { "" },
+                                                )
+                                            }
+                                        }
+                                        ui.MenuItem("Remove", icon: .trash, destructive: true) {
+                                            on choose: models
+                                                .remove_provider(
+                                                    provider: provider.id,
+                                                )
+                                                .then(
+                                                    set(key, ""),
+                                                )
+                                                .then(
+                                                    set(key_for, ""),
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if not provider.signs_in
+                            and (key_for == provider.id or not provider.configured and key_for == "") {
+                            if key_for == provider.id {
+                                provider_key(provider, key, key_for)
+                            } else {
+                                ui.Button(
+                                    "Set API key for {provider.name}",
+                                    icon: .key,
+                                    role: .plain,
+                                    size: .small,
+                                ) {
+                                    on press: set(key_for, provider.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ui.Section("Connect a provider") {
+                setup(a, p, onboarding: false)
+            }
+        }
+    }
+}
+
+view provider_key(provider: models.ProviderView, key: State<Text>, key_for: State<Text>) {
+    let save = models
+        .set_key(provider: provider.id, key: key)
+        .then(set(key, ""))
+        .then(set(key_for, ""))
+    row(gap: .related, align: .center, wrap: true) {
+        ui.TextInput(bind: key, placeholder: "Your {provider.name} API key", secret: true, fill)
+        ui.Button(
+            "Save key",
+            role: .primary,
+            size: .small,
+            enabled: key.trim() != "",
+            description: "Enter an API key first",
+        ) {
+            on press: save
+        }
+        ui.Button("Cancel", size: .small, role: .plain) {
+            on press: set(key, "").then(set(key_for, ""))
+        }
+    }
+}
+
+/// Copies a one-time sign-in code to the clipboard.
+action copy_sign_in_code(code: Text) uses clipboard (icon: .copy, label: "Copy code") {
+    clipboard.copy(code)
+}
+
 /// Setting up the model the assistant answers with, in the window itself: signing in to an account
 /// the person already pays for, or keeping an API key. Everything is kept where Settings keeps it,
 /// through the same actions, and Settings has every other choice.
-view setup(a: Assistant, p: models.ModelProviders) {
+view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
     state sign_in: Text = ""
     state sign_in_code: Text = ""
     state sign_in_page: Text = ""
     state key: Text = ""
     state note: Text = ""
-    let keyless = p.providers.find(x -> not x.signs_in and not x.configured)
-    ui.Scroll(fill_height: true) {
-        stack(gap: .group, padding: .group, align: .center, fill: 1.0) {
+    let keyless = p.providers.find(x -> onboarding and not x.signs_in and not x.configured)
+    stack(gap: .group, padding: .group, align: .center, fill: 1.0) {
+        if onboarding {
             spacer()
             ui.EmptyState(
                 "Choose the AI your assistant uses",
@@ -1140,124 +1490,136 @@ view setup(a: Assistant, p: models.ModelProviders) {
                 error: note != "",
                 inline: true,
             )
-            if sign_in != "" {
-                stack(gap: .related, align: .center) {
-                    if sign_in_page != "" {
-                        ui.Link(sign_in_page, label: "Open the sign-in page")
-                    }
-                    if sign_in_code != "" {
-                        row(gap: .related, align: .center) {
-                            ui.Text("Enter this code there:", role: .caption)
+        } else if note != "" {
+            ui.Text(note, role: .caption)
+        }
+        if sign_in != "" {
+            stack(gap: .group, align: .center, min: 22rem, max: 26rem) {
+                if sign_in_code != "" {
+                    ui.Card {
+                        stack(gap: .related, align: .center, padding: .group) {
+                            ui.Text(
+                                "Enter this code on the sign-in page:",
+                                role: .caption,
+                                secondary: true,
+                            )
                             ui.Text(sign_in_code, role: .code)
-                        }
-                    }
-                    row(gap: .related, align: .center) {
-                        ui.Button("I've signed in", role: .primary) {
-                            on press: {
-                                let state = models.wait_sign_in(signIn: sign_in)
-                                match state {
-                                    .done(provider) => set(sign_in, "").then(set(note, "")),
-                                    .waiting => set(note, "The sign-in isn't finished yet."),
-                                    .failed(reason) => set(sign_in, "")
-                                        .then(
-                                            set(note, "The sign-in didn't finish: {reason}"),
-                                        ),
-                                }
+                            ui.Button("Copy code", icon: .copy, size: .small) {
+                                on press: copy_sign_in_code(sign_in_code)
                             }
-                        }
-                        ui.Button("Cancel") {
-                            on press: models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
                         }
                     }
                 }
-            } else if let provider = keyless {
-                stack(gap: .related, align: .center) {
-                    row(gap: .related, align: .center) {
-                        ui.TextInput(
-                            bind: key,
-                            placeholder: "Your {provider.name} API key",
-                            secret: true,
-                        ) {
-                            on submit: {
-                                if key.trim() == "" {
-                                    set(note, "Paste your {provider.name} API key first")
-                                } else {
-                                    models
-                                        .set_key(
-                                            provider: provider.id,
-                                            key: key,
-                                        )
-                                        .then(set(key, ""))
-                                        .then(set(note, ""))
-                                }
-                            }
-                        }
-                        ui.Button("Use this key", role: .primary) {
-                            on press: {
-                                if key.trim() == "" {
-                                    set(note, "Paste your {provider.name} API key first")
-                                } else {
-                                    models
-                                        .set_key(
-                                            provider: provider.id,
-                                            key: key,
-                                        )
-                                        .then(set(key, ""))
-                                        .then(set(note, ""))
-                                }
-                            }
-                        }
-                    }
-                    ui.Button("Choose another way", role: .plain, size: .small) {
-                        on press: models
-                            .remove_provider(provider: provider.id)
-                            .then(set(key, ""))
-                            .then(set(note, ""))
-                    }
+                if sign_in_page != "" {
+                    ui.Link(sign_in_page, label: "Open sign-in page", role: .subheading)
                 }
-            } else {
-                stack(gap: .related, align: .center) {
-                    ui.Button("Sign in with ChatGPT", icon: .fingerprint, role: .primary) {
+                ui.Text("Waiting for sign-in to complete…", role: .caption, secondary: true)
+                row(gap: .related, align: .center) {
+                    ui.Button("I've signed in", icon: .check, size: .small) {
                         on press: {
-                            let step = models.begin_sign_in(using: .subscription)
-                            set(sign_in, step.sign_in)
-                                .then(set(sign_in_code, step.code))
-                                .then(set(sign_in_page, step.page))
-                                .then(set(note, ""))
-                        }
-                    }
-                    ui.Button("Sign in with GitHub Copilot", icon: .fingerprint) {
-                        on press: {
-                            let step = models.begin_sign_in(service: "github-copilot")
-                            set(sign_in, step.sign_in)
-                                .then(set(sign_in_code, step.code))
-                                .then(set(sign_in_page, step.page))
-                                .then(set(note, ""))
-                        }
-                    }
-                    if not p.presets.is_empty() {
-                        ui.MenuButton("Use an API key", icon: .key) {
-                            for preset in p.presets {
-                                ui.MenuItem(preset.name) {
-                                    on choose: models
-                                        .add_preset(
-                                            preset: preset.preset,
-                                        )
-                                        .then(set(note, ""))
-                                }
+                            let state = models.wait_sign_in(signIn: sign_in)
+                            match state {
+                                .done(provider) => set(sign_in, "").then(set(note, "")),
+                                .waiting => set(note, "The sign-in isn't finished yet."),
+                                .failed(reason) => set(sign_in, "")
+                                    .then(
+                                        set(note, "The sign-in didn't finish: {reason}"),
+                                    ),
                             }
                         }
                     }
-                    ui.Button(
-                        "More choices in Settings",
-                        icon: .settings,
-                        role: .plain,
-                        size: .small,
-                    ) {
-                        on press: open_model_settings(a)
+                    ui.Button("Cancel", role: .plain, size: .small) {
+                        on press: models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
                     }
                 }
             }
+        } else if let provider = keyless {
+            stack(gap: .related, align: .center) {
+                row(gap: .related, align: .center) {
+                    ui.TextInput(
+                        bind: key,
+                        placeholder: "Your {provider.name} API key",
+                        secret: true,
+                    ) {
+                        on submit: {
+                            if key.trim() == "" {
+                                set(note, "Paste your {provider.name} API key first")
+                            } else {
+                                models
+                                    .set_key(
+                                        provider: provider.id,
+                                        key: key,
+                                    )
+                                    .then(set(key, ""))
+                                    .then(set(note, ""))
+                            }
+                        }
+                    }
+                    ui.Button("Use this key", role: .primary) {
+                        on press: {
+                            if key.trim() == "" {
+                                set(note, "Paste your {provider.name} API key first")
+                            } else {
+                                models
+                                    .set_key(
+                                        provider: provider.id,
+                                        key: key,
+                                    )
+                                    .then(set(key, ""))
+                                    .then(set(note, ""))
+                            }
+                        }
+                    }
+                }
+                ui.Button("Choose another way", role: .plain, size: .small) {
+                    on press: models
+                        .remove_provider(provider: provider.id)
+                        .then(set(key, ""))
+                        .then(set(note, ""))
+                }
+            }
+        } else {
+            stack(gap: .related, align: .stretch, min: 20rem, max: 20rem) {
+                ui.Button("Sign in with ChatGPT", icon: .openai, role: .primary) {
+                    on press: {
+                        let step = models.begin_sign_in(using: .subscription)
+                        set(sign_in, step.sign_in)
+                            .then(set(sign_in_code, step.code))
+                            .then(set(sign_in_page, step.page))
+                            .then(set(note, ""))
+                    }
+                }
+                ui.Button("Sign in with GitHub Copilot", icon: .github_copilot) {
+                    on press: {
+                        let step = models.begin_sign_in(service: "github-copilot")
+                        set(sign_in, step.sign_in)
+                            .then(set(sign_in_code, step.code))
+                            .then(set(sign_in_page, step.page))
+                            .then(set(note, ""))
+                    }
+                }
+                ui.Button("Use Claude", icon: .claude) {
+                    on press: models.add_preset(preset: "anthropic").then(set(note, ""))
+                }
+                ui.Button("Use Gemini", icon: .gemini) {
+                    on press: models.add_preset(preset: "gemini").then(set(note, ""))
+                }
+                if not p.presets.is_empty() {
+                    ui.MenuButton("Other provider or API key", icon: .key) {
+                        for preset in p.presets {
+                            ui.MenuItem(preset.name) {
+                                on choose: models
+                                    .add_preset(
+                                        preset: preset.preset,
+                                    )
+                                    .then(set(note, ""))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if onboarding {
             spacer()
         }
     }

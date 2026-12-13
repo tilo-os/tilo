@@ -187,6 +187,9 @@ impl Described for Button {
         }
         if let Some(role) = role {
             button = button.role(role);
+            if role == ButtonRole::Key {
+                button = button.fill_width();
+            }
         }
         if let Some(on) = toggled {
             button = button.toggled(on);

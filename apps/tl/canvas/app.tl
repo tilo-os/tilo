@@ -2778,7 +2778,7 @@ view version_timeline(a: Artwork) {
                     ui.Button(c.name, icon: .bookmark) {
                         on press: go_to_checkpoint(a, c)
                     }
-                    ui.Button("Remove", icon: .trash, icon_only: true) {
+                    ui.Button("Remove", icon: .trash, icon_only: true, role: .destructive) {
                         on press: remove_checkpoint(a, c)
                     }
                 }
@@ -4894,7 +4894,7 @@ view layers_rail(
                             ) {
                                 on press: set_mask(a, mask, invert: not mask.invert)
                             }
-                            ui.Button("Remove the mask", icon: .trash) {
+                            ui.Button("Remove the mask", icon: .trash, role: .destructive) {
                                 on press: remove_layer(a, mask)
                             }
                         } else if layer.mask_of == "" {
@@ -5273,7 +5273,7 @@ view layers_rail(
 /// The text a person last placed: its words, its size, its colour, its weight and its slope.
 view text_panel(t: Mark) {
     ui.Section("Text") {
-        ui.TextInput(bind: t.text)
+        ui.TextInput(bind: t.text, placeholder: "Enter text…")
         ui.Text("Size", role: .caption, secondary: true)
         ui.Slider(bind: t.size, label: "Size", min: 4.0, max: 400.0)
         ui.Text("Line height", role: .caption, secondary: true)
@@ -5281,7 +5281,7 @@ view text_panel(t: Mark) {
         ui.Text("Tracking", role: .caption, secondary: true)
         ui.Slider(bind: t.tracking, label: "Tracking", min: -1.0, max: 10.0)
         ui.Text("Set along a path, as SVG path data", role: .caption, secondary: true)
-        ui.TextInput(bind: t.text_path)
+        ui.TextInput(bind: t.text_path, placeholder: "M 0 0 L 100 0")
         ui.ColorPicker(bind: t.colour, swatches: inks(), columns: 7, label: "Text colour")
         row(gap: .tight) {
             ui.Button("Light", toggled: t.weight == 300) {

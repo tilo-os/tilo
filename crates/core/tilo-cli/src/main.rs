@@ -1189,7 +1189,6 @@ fn run_hosted(
     workspace: Option<String>,
     cmd: Cmd,
 ) -> Result<Result<ExitCode>, Box<Cmd>> {
-    let needs_workspace = || anyhow::anyhow!("name the workspace: -w <name or id>");
     let reach = api::Reach { key_file, json };
     Ok(match cmd {
         Cmd::Do {
@@ -1209,26 +1208,31 @@ fn run_hosted(
             &resource,
             cursor.as_deref(),
         )),
-        Cmd::View { resource, picture } => workspace
-            .ok_or_else(needs_workspace)
-            .map(|workspace| hosted::view(reach, &workspace, &resource, picture.as_deref())),
-        Cmd::Files { cmd } => workspace
-            .ok_or_else(needs_workspace)
-            .map(|workspace| hosted::files(reach, &workspace, cmd)),
-        Cmd::Run { file } => workspace
-            .ok_or_else(needs_workspace)
-            .map(|workspace| hosted::program(reach, &workspace, &file)),
+        Cmd::View { resource, picture } => Ok(hosted::view(
+            reach,
+            workspace.as_deref(),
+            &resource,
+            picture.as_deref(),
+        )),
+        Cmd::Files { cmd } => Ok(hosted::files(reach, workspace.as_deref(), cmd)),
+        Cmd::Run { file } => Ok(hosted::program(reach, workspace.as_deref(), &file)),
         Cmd::Invocations {
             invocation: Some(id),
             wait,
             cancel,
             ..
-        } => workspace
-            .ok_or_else(needs_workspace)
-            .map(|workspace| hosted::invocation(reach, &workspace, &id, (wait, cancel))),
-        Cmd::Invocations { limit, cursor, .. } => workspace
-            .ok_or_else(needs_workspace)
-            .map(|workspace| hosted::invocations(reach, &workspace, limit, cursor.as_deref())),
+        } => Ok(hosted::invocation(
+            reach,
+            workspace.as_deref(),
+            &id,
+            (wait, cancel),
+        )),
+        Cmd::Invocations { limit, cursor, .. } => Ok(hosted::invocations(
+            reach,
+            workspace.as_deref(),
+            limit,
+            cursor.as_deref(),
+        )),
         Cmd::Sdk { cmd } => Ok(sdk::generate(reach, workspace.as_deref(), cmd)),
         Cmd::Action { cmd } => Ok(desktop::run_action(reach, workspace.as_deref(), cmd)),
         // A migration runs on the device that holds the data and lands in the workspace that
@@ -1260,7 +1264,7 @@ fn entered_workspace_note(name: &str) -> String {
 fn acts_in_a_workspace(cmd: &Cmd) -> bool {
     matches!(
         cmd,
-        Cmd::Files { .. } | Cmd::Run { .. } | Cmd::Invocations { .. }
+        Cmd::View { .. } | Cmd::Files { .. } | Cmd::Run { .. } | Cmd::Invocations { .. }
     ) || matches!(cmd, Cmd::Ls { what, .. } if !what.as_deref().is_some_and(hosted::on_account))
         || matches!(cmd, Cmd::Read { resource, .. } if !hosted::on_account(resource))
 }

@@ -29,14 +29,21 @@ export function pickImageFile({document = globalThis.document} = {}) {
     input.accept = 'image/*';
     input.style.display = 'none';
     let settled = false;
+    let focusTimer = 0;
+    const onFocus = () => {
+      focusTimer = setTimeout(() => { if (!settled && !input.files?.length) done(null); }, 350);
+    };
     const done = file => {
       if (settled) return;
       settled = true;
+      clearTimeout(focusTimer);
+      globalThis.removeEventListener?.('focus', onFocus);
       input.remove();
       resolve(file ?? null);
     };
     input.addEventListener('change', () => done(input.files?.[0]));
     input.addEventListener('cancel', () => done(null));
+    globalThis.addEventListener?.('focus', onFocus, {once: true});
     document.body.append(input);
     input.click();
   });
@@ -76,6 +83,7 @@ export async function squarePhoto(image, {side = PHOTO_SIDE} = {}) {
     if (!crop) throw new Error('That image is empty');
     const canvas = canvasOf(side);
     const context = canvas.getContext('2d');
+    if (!context) throw new Error('2D canvas is unavailable');
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
     context.drawImage(bitmap, (bitmap.width - crop) / 2, (bitmap.height - crop) / 2, crop, crop, 0, 0, side, side);
@@ -96,7 +104,12 @@ export async function squarePhoto(image, {side = PHOTO_SIDE} = {}) {
 export async function photoPixels(url) {
   const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(url ?? '');
   if (!match) throw new Error('not a profile picture');
-  const binary = atob(match[2]);
+  let binary;
+  try {
+    binary = atob(match[2]);
+  } catch {
+    throw new Error('not a profile picture');
+  }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   const bitmap = await createImageBitmap(new Blob([bytes], {type: match[1]}));
@@ -107,6 +120,7 @@ export async function photoPixels(url) {
       ? new OffscreenCanvas(width, height)
       : Object.assign(globalThis.document.createElement('canvas'), {width, height});
     const context = canvas.getContext('2d');
+    if (!context) throw new Error('2D canvas is unavailable');
     context.drawImage(bitmap, 0, 0, width, height);
     const {data} = context.getImageData(0, 0, width, height);
     return {width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength)};
@@ -122,11 +136,14 @@ export async function fetchPersonProfile(origin, user, fetcher = (...args) => gl
   // that never resolves, and the page reaches it over iroh alone. Asking it would only fail,
   // once per person met; people there go by what their presence says.
   if (isInvitedServer(origin)) return null;
-  const response = await fetcher(new URL('/peer/v1/profile/fetch', origin).href, {
+  let url;
+  try { url = new URL('/peer/v1/profile/fetch', origin).href; } catch { return null; }
+  const response = await fetcher(url, {
     method: 'POST', headers: {'content-type': 'text/plain'}, body: user, credentials: 'omit',
   });
   if (!response.ok) return null;
-  const kept = await response.json();
+  let kept;
+  try { kept = await response.json(); } catch { return null; }
   const profile = kept?.profile ?? null;
   return profile?.user_public_key === user ? {...profile, issued_at_ms: Number(kept.issued_at_ms) || 0} : null;
 }

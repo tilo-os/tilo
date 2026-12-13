@@ -958,3 +958,54 @@ fn shift_tab_lifts_a_row_out_from_a_parent_the_window_does_not_show() {
         "the row comes out beside the parent it stood under"
     );
 }
+
+/// A tree row's hover toolbar stands vertically inside the row's bounds (never straddling outside
+/// onto neighboring rows), and a tree with `into` wired accepts dragging a row inside a leaf node.
+#[test]
+fn hover_toolbar_stays_inside_row_and_leaf_nodes_accept_drops() {
+    use tilo_ui::widget::ListModel as _;
+    use tilo_ui_app::app::driver::Driver;
+    use tilo_ui_base::theme::Theme;
+
+    fn find_rect(node: &tilo_ui_app::headless::InspectionNode, widget: &str) -> Option<[f64; 4]> {
+        if node.widget == widget {
+            return Some(node.rect);
+        }
+        for child in &node.children {
+            if let Some(rect) = find_rect(child, widget) {
+                return Some(rect);
+            }
+        }
+        None
+    }
+
+    let queue = tilo_ui_base::Intents::default();
+    let mut a = node("a", None, false, &queue);
+    a.toolbar = vec![ButtonProps {
+        label: "New sub-note".into(),
+        icon: Some(tilo_ui_base::icons::Icon::Plus),
+        icon_only: true,
+        press: Event::View(Intent::new(&queue, "a", "quick")),
+        ..ButtonProps::default()
+    }];
+    let b = node("b", None, false, &queue);
+    let tree = tree_of(vec![a, b], true, moves(&queue));
+    assert!(
+        tree.rows().accepts_children(0),
+        "a leaf node in a tree with `into` wired accepts drops inside"
+    );
+    assert!(
+        tree.rows().accepts_children(1),
+        "every leaf node in a tree with `into` wired accepts drops inside"
+    );
+
+    let harness = Driver::for_root(tilo_ui_app::State::new(), tree, (320, 240), Theme::dark());
+    let root = harness.inspection().root;
+    let row_rect = find_rect(&root, "HoverToolbar").expect("row wrapped in HoverToolbar");
+    let face_rect = find_rect(&root, "HoverToolbarFace").expect("HoverToolbarFace present");
+    assert!(
+        face_rect[1] >= row_rect[1] - 0.5
+            && face_rect[1] + face_rect[3] <= row_rect[1] + row_rect[3] + 0.5,
+        "hover toolbar must stay vertically inside the row: row={row_rect:?}, face={face_rect:?}"
+    );
+}

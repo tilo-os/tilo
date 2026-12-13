@@ -1443,40 +1443,61 @@ view notebook(nb: Notebook) {
         // What the tree cannot hold: the open note's headings under it, the notebook's tags,
         // and the page beside it.
         below: {
-            stack(gap: .related) {
-                row(gap: .tight, wrap: true) {
-                    ui.Chip("Pinned", icon: .pin, selected: filter_mode == "pinned") {
-                        on press: set(
-                                filter_mode,
-                                if filter_mode == "pinned" { "" } else { "pinned" },
-                            )
-                            .then(set(shown_tag, ""))
-                            .then(
-                                set(
-                                    open_note,
-                                    if filter_mode == "pinned" {
-                                        nb.notes.filter(n -> not n.archived).first()
-                                    } else { .none },
-                                ),
-                            )
-                    }
-                    ui.Chip("Archived", icon: .archive, selected: filter_mode == "archived") {
-                        on press: set(
-                                filter_mode,
-                                if filter_mode == "archived" { "" } else { "archived" },
-                            )
-                            .then(set(shown_tag, ""))
-                            .then(
-                                set(
-                                    open_note,
-                                    if filter_mode == "archived" {
-                                        nb.notes.filter(n -> not n.archived).first()
-                                    } else { .none },
-                                ),
-                            )
+            let pinned_count = nb.notes.filter(n -> n.pinned and not n.archived).count()
+            let archived_count = nb.notes.filter(n -> n.archived).count()
+            stack(gap: .group) {
+                ui.SectionDivider()
+                note_outline(heading_lines, heading_levels, reveal)
+                if pinned_count > 0 or archived_count > 0 or filter_mode != "" {
+                    stack(gap: .tight) {
+                        if pinned_count > 0 or filter_mode == "pinned" {
+                            ui.ListRow(
+                                title: "Pinned",
+                                meta: if pinned_count > 0 { "{pinned_count}" } else { "" },
+                                icon: .pin,
+                                dense: true,
+                                selected: filter_mode == "pinned",
+                            ) {
+                                on activate: set(
+                                        filter_mode,
+                                        if filter_mode == "pinned" { "" } else { "pinned" },
+                                    )
+                                    .then(set(shown_tag, ""))
+                                    .then(
+                                        set(
+                                            open_note,
+                                            if filter_mode == "pinned" {
+                                                nb.notes.filter(n -> not n.archived).first()
+                                            } else { .none },
+                                        ),
+                                    )
+                            }
+                        }
+                        if archived_count > 0 or filter_mode == "archived" {
+                            ui.ListRow(
+                                title: "Archived",
+                                meta: if archived_count > 0 { "{archived_count}" } else { "" },
+                                icon: .archive,
+                                dense: true,
+                                selected: filter_mode == "archived",
+                            ) {
+                                on activate: set(
+                                        filter_mode,
+                                        if filter_mode == "archived" { "" } else { "archived" },
+                                    )
+                                    .then(set(shown_tag, ""))
+                                    .then(
+                                        set(
+                                            open_note,
+                                            if filter_mode == "archived" {
+                                                nb.notes.filter(n -> not n.archived).first()
+                                            } else { .none },
+                                        ),
+                                    )
+                            }
+                        }
                     }
                 }
-                note_outline(heading_lines, heading_levels, reveal)
                 notebook_tags(nb, shown_tag, filter_mode, open_note)
             }
         }
@@ -1509,18 +1530,27 @@ view notebook_tags(
                 ui.MenuButton(picked.name, icon: .ellipsis, icon_only: true, target: picked)
             }
         }
-        if nb.tags.is_empty() {
-            text("No tags yet", role: .caption, secondary: true)
-        } else {
-            row(gap: .tight, align: .center, wrap: true) {
+        if not nb.tags.is_empty() {
+            stack(gap: .none) {
                 for tag in nb.tags {
-                    row(gap: .tight, align: .center) {
-                        ui.Chip(tag.name, icon: .tag, selected: chosen == tag.name) {
-                            on press: set(chosen, if chosen == tag.name { "" } else { tag.name })
-                                .then(set(filter_mode, ""))
-                                .then(set(open_note, .none))
-                        }
-                        text("{tagged_count(nb, tag)}", role: .caption, secondary: true)
+                    let n_tagged = tagged_count(nb, tag)
+                    ui.ListRow(
+                        title: tag.name,
+                        meta: if n_tagged > 0 { "{n_tagged}" } else { "" },
+                        icon: .tag,
+                        dense: true,
+                        selected: chosen == tag.name,
+                    ) {
+                        on activate: set(chosen, if chosen == tag.name { "" } else { tag.name })
+                            .then(set(filter_mode, ""))
+                            .then(
+                                set(
+                                    open_note,
+                                    if chosen == tag.name {
+                                        nb.notes.filter(n -> not n.archived).first()
+                                    } else { .none },
+                                ),
+                            )
                     }
                 }
             }
@@ -1634,7 +1664,7 @@ view notebook_menu(open: Option<Note>) {
 
 /// The control a row shows while it is hovered: a note inside it.
 view add_child(n: Note) {
-    ui.Button("New sub-note", icon: .plus, icon_only: true) {
+    ui.Button("New sub-note", icon: .plus, icon_only: true, role: .plain, size: .small) {
         on press: new_child(n)
     }
 }
@@ -1699,21 +1729,14 @@ template view note_page(
     state page_ask: Int = 0
     state format_ask: Option<Text> = .none
     state asked: Int = 0
-    let md_lines = n.body.markdown(links: Map<Text>(), from: "").split("\n")
-    let tasks_done = md_lines
-        .filter(l -> l.trim().starts_with("- [x] ") or l.trim().starts_with("- [X] "))
-        .len()
-    let tasks_open = md_lines.filter(l -> l.trim().starts_with("- [ ] ")).len()
-    let tasks_total = tasks_done + tasks_open
-    let backlinks: List<Note> = if n.title.trim() == "" {
-        []
-    } else {
-        nb.notes.filter(
-            other -> other != n
-                and not other.archived
-                and other.body.text.lower().contains(n.title.trim().lower()),
-        )
-    }
+    let sub_notes: List<Note> = nb.notes.filter(x -> x.parent == n and not x.archived)
+    let backlinks: List<Note> = nb.notes.filter(
+        other -> other != n
+            and not other.archived
+            and (other.body.references.any(r -> r == n)
+                or n.title.trim() != ""
+                    and other.body.text.lower().contains(n.title.trim().lower())),
+    )
     // The page's blocks are groups of their own, a group gutter apart: the head, the body, what
     // links here and the discussion. The title, where the note stands and what it
     // holds are one head, closer together.
@@ -1731,39 +1754,24 @@ template view note_page(
         stack(gap: .related) {
             ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
             note_details(n)
-            if tasks_total > 0 {
-                let pct = tasks_done * 100 / tasks_total
-                stack(gap: .tight) {
-                    row(gap: .related, align: .center) {
-                        ui.Icon(.circle_check, size: .small, secondary: true)
-                        text(
-                            "Checklist: {tasks_done} of {tasks_total} done ({pct}%)",
-                            role: .caption,
-                            secondary: true,
-                        )
-                    }
-                    ui.ProgressBar(
-                        value: tasks_done.to_float() / tasks_total.to_float(),
-                        label: "Checklist progress",
-                    )
-                }
-            }
-            row(gap: .related, align: .center, wrap: true) {
-                for t in n.tags {
-                    // A tag deleted from the notebook is carried by no note any more.
-                    if nb.tags.any(x -> x.name == t) {
-                        ui.Chip(t) {
-                            on remove: untag(n, t)
+            if not n.tags.is_empty() or not nb.tags.is_empty() {
+                row(gap: .tight, align: .center, wrap: true) {
+                    for t in n.tags {
+                        // A tag deleted from the notebook is carried by no note any more.
+                        if nb.tags.any(x -> x.name == t) {
+                            ui.Chip(t) {
+                                on remove: untag(n, t)
+                            }
                         }
                     }
-                }
-                if not nb.tags.is_empty() {
-                    ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
-                        for t in nb.tags {
-                            ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
-                                on choose: if n.tags.contains(t.name) {
-                                    untag(n, t.name)
-                                } else { tag(n, t.name) }
+                    if not nb.tags.is_empty() {
+                        ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
+                            for t in nb.tags {
+                                ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
+                                    on choose: if n.tags.contains(t.name) {
+                                        untag(n, t.name)
+                                    } else { tag(n, t.name) }
+                                }
                             }
                         }
                     }
@@ -1780,38 +1788,44 @@ template view note_page(
                 ui.ToolbarButton("Strikethrough", icon: .strikethrough, priority: 18) {
                     on press: set(asked, asked + 1).then(set(format_ask, "strike:{asked + 1}"))
                 }
+                ui.ToolbarButton("Inline code", icon: .code, priority: 17) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
+                }
                 ui.ToolbarSeparator()
-                ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 17) {
+                ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 16) {
                     on press: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
                 }
-                ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 16) {
+                ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 15) {
                     on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
                 }
-                ui.ToolbarButton("Bulleted list", icon: .list, priority: 15) {
+                ui.ToolbarButton("Bulleted list", icon: .list, priority: 14) {
                     on press: set(asked, asked + 1).then(set(format_ask, "bullets:{asked + 1}"))
                 }
-                ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 14) {
+                ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 12) {
                     on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
                 }
                 ui.ToolbarSeparator()
-                ui.ToolbarButton("Checklist", icon: .circle_check, priority: 13) {
-                    on press: insert_block(n, "checklist")
+                ui.ToolbarButton("Checklist", icon: .circle_check, priority: 11) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "checklist:{asked + 1}"))
                 }
-                ui.ToolbarButton("Code block", icon: .code, priority: 12) {
-                    on press: insert_block(n, "code")
+                ui.ToolbarButton("Code block", icon: .file_code, priority: 10) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "codeblock:{asked + 1}"))
                 }
-                ui.ToolbarButton("Quote", icon: .quote, priority: 11) {
-                    on press: insert_block(n, "quote")
+                ui.ToolbarButton("Quote", icon: .quote, priority: 9) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
                 }
-                ui.ToolbarButton("Callout", icon: .sparkles, priority: 10) {
-                    on press: insert_block(n, "callout")
+                ui.ToolbarButton("Callout", icon: .sparkles, priority: 8) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "callout:{asked + 1}"))
+                }
+                ui.ToolbarButton("Divider", icon: .minus, priority: 7) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "divider:{asked + 1}"))
                 }
                 ui.ToolbarSeparator()
                 ui.ToolbarButton(
                     if n.pinned { "Unpin" } else { "Pin" },
                     icon: if n.pinned { .pin_off } else { .pin },
                     toggled: n.pinned,
-                    priority: 9,
+                    priority: 6,
                 ) {
                     on press: pin(n)
                 }
@@ -1819,11 +1833,11 @@ template view note_page(
                     if n.archived { "Restore" } else { "Archive" },
                     icon: .archive,
                     toggled: n.archived,
-                    priority: 8,
+                    priority: 5,
                 ) {
                     on press: archive(n)
                 }
-                ui.ToolbarButton("Copy link", icon: .link, priority: 7) {
+                ui.ToolbarButton("Copy link", icon: .link, priority: 4) {
                     on press: copy_link(n)
                 }
             }
@@ -1874,6 +1888,25 @@ template view note_page(
         }
         if n.reacted != "" {
             text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)
+        }
+        if not sub_notes.is_empty() {
+            section("Sub-notes ({sub_notes.len()})") {
+                stack(gap: .tight) {
+                    for child in sub_notes {
+                        ui.ListRow(
+                            title: meta(child).title,
+                            secondary: child.body.excerpt,
+                            icon: if child.pinned { .pin } else { .file_text },
+                            dense: true,
+                        ) {
+                            on activate: open(child)
+                        }
+                    }
+                    ui.Button("New sub-note", icon: .plus, role: .plain) {
+                        on press: new_child(n)
+                    }
+                }
+            }
         }
         if not backlinks.is_empty() {
             section("Backlinks ({backlinks.len()})") {
@@ -1932,6 +1965,12 @@ view note_details(n: Note) {
     let made = created(n)?.at
     let edited = updated(n)?.at
     let count = n.body.text.words()
+    let md_lines = n.body.markdown(links: Map<Text>(), from: "").split("\n")
+    let tasks_done = md_lines
+        .filter(l -> l.trim().starts_with("- [x] ") or l.trim().starts_with("- [X] "))
+        .len()
+    let tasks_open = md_lines.filter(l -> l.trim().starts_with("- [ ] ")).len()
+    let tasks_total = tasks_done + tasks_open
     // Written since it was made: a note written once says nothing of when.
     let shows_edited = edited != .none and edited != made
     // A page another service held before this notebook arrived here when it was imported: its
@@ -1996,6 +2035,12 @@ view note_details(n: Note) {
                         role: .caption,
                         secondary: true,
                     )
+                }
+            }
+            if tasks_total > 0 {
+                row(gap: .tight, align: .center) {
+                    ui.Icon(.circle_check, size: .small, secondary: true)
+                    text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
                 }
             }
         }

@@ -1855,6 +1855,7 @@ impl Driver {
     /// Draw with `theme` from the next frame on, and run that frame.
     pub fn set_theme(&mut self, theme: Theme) {
         // A window shown on this surface wears the theme whole, as one it opened with.
+        self.pictures = Default::default();
         self.app.adopt_theme(theme);
         self.run_frame();
     }

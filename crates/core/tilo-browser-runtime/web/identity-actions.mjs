@@ -87,7 +87,10 @@ export function setupOrigin({peer, home}) {
   if (!origin || !namedByInvitation(origin)) return origin;
   // The same server, named twice: the site's home and the one the invitation
   // reached, by the endpoint each names.
-  const bySite = JSON.parse(home?.host?.info ?? 'null')?.address?.endpointAddr?.id ?? null;
+  let bySite = null;
+  try {
+    bySite = JSON.parse(home?.host?.info ?? 'null')?.address?.endpointAddr?.id ?? null;
+  } catch {}
   const reached = peer?.host?.address?.endpointAddr?.id ?? null;
   return bySite !== null && bySite === reached ? named : null;
 }
@@ -289,6 +292,7 @@ export function createIdentityActions({
   const decide = (id, request) => async approved => {
     await pairing.answer(id, request, approved);
     tickets.delete(id);
+    if (!tickets.size) { stopPairing?.(); stopPairing = null; }
     return {approved, label: request.label};
   };
   // The device that logged in with one of this page's tickets, looked for while one is open;
@@ -482,6 +486,12 @@ export function createIdentityActions({
         }
         onError(error);
       }
+    },
+    /** Stop any active pairing poll timer and close open pairing sheets. */
+    dispose() {
+      stopPairing?.();
+      stopPairing = null;
+      for (const id of [...tickets.keys()]) closeTicket(id);
     },
   };
   return controller;

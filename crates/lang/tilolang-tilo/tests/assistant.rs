@@ -548,6 +548,79 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
     );
 }
 
+#[test]
+fn separate_chats_keep_their_messages_in_their_own_threads() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+
+    fn select(open: &mut ViewInstance, path: &str) {
+        let row = open
+            .tree()
+            .of_kind("ui.NavItem")
+            .into_iter()
+            .find(|row| row.props.get("key") == Some(&Value::text(path)))
+            .unwrap_or_else(|| panic!("no sidebar item for {path}: {}", drawn(open.tree())))
+            .key
+            .clone();
+        open.fire(&row, "select").expect("the chat can be selected");
+        open.poll_patches().expect("the selected chat is shown");
+    }
+
+    select(&mut open, "/new-chat");
+    let first = match ada.read(&conversation(&ada), "threads") {
+        Value::List(threads) => target(threads.first().expect("the first chat was made")),
+        other => panic!("the direct conversation holds its threads: {other:?}"),
+    };
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(
+        &input,
+        &Value::Rich(RichValue::from_text("First chat only")),
+    )
+    .expect("the first chat takes the message");
+    open.poll_patches().expect("the draft reaches the window");
+    open.fire(&input, "submit").expect("the first chat sends");
+    open.poll_patches().expect("the message reaches the window");
+    assert_shows(&mut open, "First chat only");
+
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(
+        &input,
+        &Value::Rich(RichValue::from_text("First chat draft")),
+    )
+    .expect("the first chat takes a draft");
+    open.poll_patches().expect("the draft reaches the window");
+    select(&mut open, "/new-chat");
+    assert_shows(&mut open, "What can I do for you?");
+    assert!(
+        shown(&mut open)
+            .iter()
+            .all(|word| !word.contains("First chat"))
+    );
+
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(
+        &input,
+        &Value::Rich(RichValue::from_text("Second chat only")),
+    )
+    .expect("the second chat takes the message");
+    open.poll_patches().expect("the draft reaches the window");
+    open.fire(&input, "submit").expect("the second chat sends");
+    open.poll_patches().expect("the message reaches the window");
+    assert_shows(&mut open, "Second chat only");
+
+    select(&mut open, &format!("/thread/{}", first.id_string()));
+    assert_shows(&mut open, "First chat only");
+    assert!(
+        shown(&mut open)
+            .iter()
+            .all(|word| !word.contains("Second chat"))
+    );
+    select(&mut open, "/chat");
+    assert_shows(&mut open, "What can I do for you?");
+}
+
 /// Multi-step assistant turns render an inline plan progress card, typed action calls with
 /// duration and expandable output, and an inline workspace change summary with Undo.
 #[test]

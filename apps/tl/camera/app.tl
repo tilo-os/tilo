@@ -1627,7 +1627,7 @@ view documents_page(c: Camera, page: State<Text>) {
                     ui.Button("Later", icon: .arrow_down, icon_only: true) {
                         on press: move_page(c, true)
                     }
-                    ui.Button("Remove page", icon: .trash_2) {
+                    ui.Button("Remove page", icon: .trash_2, role: .destructive) {
                         on press: remove_page(c)
                     }
                     ui.Button("Crop", icon: .scissors) {

@@ -1129,7 +1129,11 @@ template view operator_body(p: Project, op: Operator) {
         }
     }
     for connection in p.connections.filter(c -> c.to_node == op.node and c.active) {
-        ui.Button("Disconnect {port_words(connection.to_port)}", icon: .unlink) {
+        ui.Button(
+            "Disconnect {port_words(connection.to_port)}",
+            icon: .unlink,
+            role: .destructive,
+        ) {
             on press: disconnect(p, op, connection.to_port)
         }
     }

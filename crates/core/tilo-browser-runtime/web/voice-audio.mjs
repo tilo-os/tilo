@@ -118,8 +118,11 @@ async function qualifyCodecs(environment) {
       timestamp: 0,
       data: new Float32Array(FRAME_SAMPLES),
     });
-    encoder.encode(frame);
-    frame.close();
+    try {
+      encoder.encode(frame);
+    } finally {
+      frame.close();
+    }
     await encoder.flush();
     if (encoderError) throw encoderError;
     if (!encoded?.byteLength) throw new Error('Opus encoder produced no bytes');
@@ -135,8 +138,8 @@ async function qualifyCodecs(environment) {
     if (decoderError) throw decoderError;
     if (decodedFrames === 0) throw new Error('Opus decoder produced no audio');
   } finally {
-    encoder.close();
-    decoder.close();
+    try { encoder.close(); } catch {}
+    try { decoder.close(); } catch {}
   }
 }
 
@@ -186,8 +189,12 @@ async function inspectCapabilities(environment) {
 
 /** The microphones the page may choose, as `{deviceId, label}`. */
 export async function audioInputs(environment = globalThis) {
-  const devices = await environment.navigator?.mediaDevices?.enumerateDevices?.() ?? [];
-  return devices.filter(device => device.kind === 'audioinput').map(({deviceId, label}) => ({deviceId, label}));
+  try {
+    const devices = await environment.navigator?.mediaDevices?.enumerateDevices?.() ?? [];
+    return devices.filter(device => device.kind === 'audioinput').map(({deviceId, label}) => ({deviceId, label}));
+  } catch {
+    return [];
+  }
 }
 
 export function createBrowserAudio({environment = globalThis, onReport = () => {}} = {}) {
@@ -622,7 +629,8 @@ export function createBrowserAudio({environment = globalThis, onReport = () => {
               return false;
             }
             publisher.reservedSamples += duration;
-            publisher.gain = gain;
+            const numericGain = Number(gain);
+            publisher.gain = Number.isFinite(numericGain) ? Math.min(2, Math.max(0, numericGain)) : 1;
             const bytes = payload.slice();
             try {
               worker.postMessage({

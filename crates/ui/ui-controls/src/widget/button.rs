@@ -683,6 +683,14 @@ impl Button {
         self
     }
 
+    pub fn set_fill_width(&mut self, fill: bool) {
+        if self.fill_width != fill {
+            self.fill_width = fill;
+            self.measured_width = None;
+            self.layout_dirty = true;
+        }
+    }
+
     #[must_use]
     pub fn control_size(mut self, size: ControlSize) -> Self {
         self.control_size = size;
@@ -3040,6 +3048,7 @@ impl Widget for Button {
         };
         let node = AccessNode::new(role)
             .with_semantic_key(&self.id)
+            .with_icon(self.icon)
             .with_bounds(self.painted_hit.as_ref().map_or_else(
                 || self.hit_rect(),
                 |hit| {

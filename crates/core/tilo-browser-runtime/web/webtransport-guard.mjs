@@ -179,6 +179,9 @@ export function installWebTransportGuard({
       scope.removeEventListener?.('pagehide', onPageHide);
       scope.removeEventListener?.('beforeunload', onBeforeUnload);
       scope.removeEventListener?.('online', onOnline);
+      if (NativeWebTransport.prototype && typeof nativeClose === 'function') {
+        defineClose(NativeWebTransport.prototype, nativeClose);
+      }
       if (scope.WebTransport === GuardedWebTransport) scope.WebTransport = NativeWebTransport;
       delete scope[GUARD_SYMBOL];
     },

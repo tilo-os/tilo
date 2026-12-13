@@ -67,8 +67,13 @@ function readFrames(stream, environment, onFrame, onEnded) {
       try {
         for (;;) {
           const {value, done} = await reader.read();
-          if (done || stopped) { value?.close(); return; }
-          onFrame(value);
+          if (done || stopped) { value?.close?.(); return; }
+          try {
+            onFrame(value);
+          } catch (error) {
+            value?.close?.();
+            throw error;
+          }
         }
       } catch {
         if (!stopped) onEnded();
@@ -83,16 +88,17 @@ function readFrames(stream, environment, onFrame, onEnded) {
   element.playsInline = true;
   element.srcObject = stream;
   void element.play().catch(() => {});
+  let fallbackTimer = 0;
   const next = () => {
     if (stopped) return;
     if (element.videoWidth && element.videoHeight) {
       try { onFrame(new environment.VideoFrame(element, {timestamp: performance.now() * 1000})); } catch {}
     }
     if (typeof element.requestVideoFrameCallback === 'function') element.requestVideoFrameCallback(next);
-    else setTimeout(next, 1000 / FPS.camera);
+    else fallbackTimer = setTimeout(next, 1000 / FPS.camera);
   };
   next();
-  return () => { stopped = true; element.srcObject = null; };
+  return () => { stopped = true; clearTimeout(fallbackTimer); try { element.pause(); } catch {} element.srcObject = null; };
 }
 
 /**
@@ -163,6 +169,7 @@ export function createPictureEncoder({source, stream, environment = globalThis, 
           output.canvas = new environment.OffscreenCanvas(width, height);
           output.context = output.canvas.getContext('2d');
         }
+        if (!output.context) continue;
         output.context.drawImage(frame, 0, 0, width, height);
         scaled = new environment.VideoFrame(output.canvas, {timestamp: frame.timestamp});
       }
@@ -178,10 +185,16 @@ export function createPictureEncoder({source, stream, environment = globalThis, 
     repeatTimer = setTimeout(() => {
       if (stopped || !last) return;
       // A still picture: the last one again, as a keyframe.
-      const again = new environment.VideoFrame(last, {timestamp: performance.now() * 1000});
-      encode(again, true);
-      again.close();
-      repeatLater();
+      let again = null;
+      try {
+        again = new environment.VideoFrame(last, {timestamp: performance.now() * 1000});
+        encode(again, true);
+      } catch (error) {
+        report({type: 'video-repeat-error', error});
+      } finally {
+        again?.close();
+      }
+      if (!stopped) repeatLater();
     }, REPEAT_MS);
   }
 
@@ -390,6 +403,11 @@ export function createPictureInbox({maxBytes = INBOX_BYTES} = {}) {
       if (keyframe) behind.delete(key);
       else if (behind.has(key)) return;
       const size = picture.object.byteLength;
+      if (size > maxBytes) {
+        dropStream(key);
+        behind.add(key);
+        return;
+      }
       while (bytes + size > maxBytes && queue.length) {
         const oldest = keyOf(queue[0].picture);
         dropStream(oldest);
@@ -442,6 +460,10 @@ export function createPictureInbox({maxBytes = INBOX_BYTES} = {}) {
 /** The cameras the page may choose, as `{deviceId, label}`. Labels appear once the page may use
  * one; enumerating never asks. */
 export async function videoInputs(environment = globalThis) {
-  const devices = await environment.navigator?.mediaDevices?.enumerateDevices?.() ?? [];
-  return devices.filter(device => device.kind === 'videoinput').map(({deviceId, label}) => ({deviceId, label}));
+  try {
+    const devices = await environment.navigator?.mediaDevices?.enumerateDevices?.() ?? [];
+    return devices.filter(device => device.kind === 'videoinput').map(({deviceId, label}) => ({deviceId, label}));
+  } catch {
+    return [];
+  }
 }

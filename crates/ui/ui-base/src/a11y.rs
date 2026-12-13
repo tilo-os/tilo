@@ -466,6 +466,9 @@ pub struct AccessNode {
     /// alone, as the app does.
     #[serde(skip)]
     pub drawn: Option<Drawn>,
+    /// For numeric range controls (sliders, gauges): `[min, max, step, value]`.
+    #[serde(skip)]
+    pub numeric_range: Option<[f64; 4]>,
 }
 
 /// What a row draws ([`AccessNode::drawn`]) beside its glyph, check and chevron, which its node
@@ -545,7 +548,14 @@ impl AccessNode {
             carries_out: None,
             icon: None,
             drawn: None,
+            numeric_range: None,
         }
+    }
+
+    /// Set numeric range bounds `[min, max, step, value]` for range controls such as sliders.
+    pub fn with_numeric_range(mut self, min: f64, max: f64, step: f64, value: f64) -> Self {
+        self.numeric_range = Some([min, max, step, value]);
+        self
     }
 
     /// Show `icon` before its words ([`Self::icon`]).

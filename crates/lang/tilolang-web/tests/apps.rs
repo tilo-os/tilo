@@ -427,7 +427,7 @@ fn an_app_with_a_window_shows_its_content_on_the_page() {
         ("apps/tl/files", "This folder is empty"),
         ("apps/tl/feeds", "A quiet morning in the city"),
         ("apps/tl/photos", "Dawn"),
-        ("apps/tl/canvas", "No artwork yet"),
+        ("apps/tl/canvas", "New artwork"),
         ("apps/tl/weather", "The week ahead"),
     ];
     let mut failures = Vec::new();
@@ -506,4 +506,113 @@ fn a_page_opened_with_a_link_runs_the_apps_open_link() {
         "the client's window stands after the link opened nothing it holds"
     );
     tilolang_web::app_close(handle(&answer));
+}
+
+#[test]
+fn settings_switches_panes_repeatedly() {
+    let files = files_json(&app_files());
+    let answer = open(
+        &files,
+        "apps/tl/settings",
+        r#"{"width": 1280, "height": 800, "scenario": ""}"#,
+    );
+    assert_eq!(answer["ok"], true, "{}", answer["message"]);
+    let h = handle(&answer);
+    let set_host: Json = serde_json::from_str(&tilolang_web::app_set_reading(
+        h,
+        "host-info",
+        r#"{"hostname":"This browser","pretty_name":"Web","kernel":"web","arch":"wasm32","uptime":"unknown","model":"","cpu":"unknown","memory_bytes":0,"firmware":""}"#,
+    ))
+    .unwrap();
+    assert_eq!(set_host["ok"], true, "{set_host}");
+    let set_dev: Json = serde_json::from_str(&tilolang_web::app_set_reading(
+        h,
+        "session:devices",
+        r#"{"devices":[{"id":"d1","label":"Desktop","online":true,"nearby":false,"local":false,"display":true,"wakeable":false,"audio_output":false,"seen_ms":1760003600000,"storage":[]}],"access":[],"playing":null,"chosen":null,"sounds":[],"routes":[],"asks":[],"signed_in":true,"workspace":"w1","workspaces":[{"key":"w1","name":"Tilo"}],"refused":""}"#,
+    ))
+    .unwrap();
+    assert_eq!(set_dev["ok"], true, "{set_dev}");
+    let set_cat: Json =
+        serde_json::from_str(&tilolang_web::app_set_catalogue_actions(h, "[]")).unwrap();
+    assert_eq!(set_cat["ok"], true, "{set_cat}");
+    let mut current_html = answer["body"].as_str().expect("body").to_owned();
+    let patches_html = |v: &Json| -> String {
+        v["patches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                p["replace"]["html"]
+                    .as_str()
+                    .or_else(|| p["insert"]["html"].as_str())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    current_html.push_str(&patches_html(&set_host));
+    current_html.push_str(&patches_html(&set_dev));
+    let (themes_id, themes_t) =
+        element(&current_html, "activate", "key:item:themes").expect("Themes nav item");
+    let (shell_id, shell_t) =
+        element(&current_html, "activate", "key:item:shell").expect("Shell nav item");
+    let (models_id, models_t) =
+        element(&current_html, "activate", "key:item:agent_models").expect("Agent models nav item");
+
+    let r1 = act(h, themes_id, themes_t.as_deref(), "\"activate\"");
+    assert_eq!(r1["ok"], true, "{r1}");
+    let s1 = r1.to_string();
+    assert!(
+        s1.contains("Installed theme packages"),
+        "1st click (Themes) failed: {s1}"
+    );
+
+    let r2 = act(h, shell_id, shell_t.as_deref(), "\"activate\"");
+    assert_eq!(r2["ok"], true, "{r2}");
+    let s2 = r2.to_string();
+    assert!(
+        s2.contains("h2") && !s2.contains("Installed theme packages"),
+        "2nd click (Shell) failed: {s2}"
+    );
+
+    let r3 = act(h, models_id, models_t.as_deref(), "\"activate\"");
+    assert_eq!(r3["ok"], true, "{r3}");
+    let s3 = r3.to_string();
+    assert!(
+        s3.contains("ChatGPT") || s3.contains("API key") || s3.contains("Providers"),
+        "3rd click (Agent models) failed: {s3}"
+    );
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
+fn unified_web_renderer_opens_real_apps_through_ui_registry() {
+    let files = files_json(&app_files());
+    for root in [
+        "apps/tl/tasks",
+        "apps/tl/notes",
+        "apps/tl/gallery",
+        "apps/tl/settings",
+    ] {
+        let raw = tilolang_web::web_open_app(
+            &files,
+            root,
+            r#"{"width": 1280, "height": 800, "dark": true}"#,
+        );
+        let answer: Json = serde_json::from_str(&raw).expect("valid JSON");
+        assert_eq!(answer["ok"], true, "{root}: {}", answer["message"]);
+        let body = answer["body"].as_str().expect("body string");
+        let css = answer["css"].as_str().expect("css string");
+        assert!(body.contains("w-root"), "{root}: missing w-root");
+        assert!(
+            body.len() > 200,
+            "{root}: body too small ({} bytes)",
+            body.len()
+        );
+        assert!(
+            css.contains("--tilo-accent"),
+            "{root}: missing theme tokens in css"
+        );
+        let h = answer["handle"].as_u64().expect("handle") as u32;
+        assert!(tilolang_web::web_close_app(h));
+    }
 }

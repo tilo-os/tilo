@@ -440,17 +440,17 @@ initial action standard_places(f: Files) {
 /// the folders under it, this computer's root, its trash, the files opened lately and its apps.
 fn default_places() -> List<Place> {
     [
-        Place(label: "Home", path: "~", order: 10),
-        Place(label: "Desktop", path: "~/Desktop", order: 15),
-        Place(label: "Documents", path: "~/Documents", order: 20),
-        Place(label: "Downloads", path: "~/Downloads", order: 30),
-        Place(label: "Pictures", path: "~/Pictures", order: 40),
-        Place(label: "Music", path: "~/Music", order: 50),
-        Place(label: "Videos", path: "~/Videos", order: 60),
-        Place(label: "Trash", path: "trash", order: 70),
-        Place(label: "Shared with me", path: "shared", order: 75),
-        Place(label: "Recent", path: "recent", order: 80),
-        Place(label: "Applications", path: "applications", group: "Places", order: 90),
+        Place(label: "Home", path: "~", group: "Places", order: 10),
+        Place(label: "Recent", path: "recent", group: "Places", order: 20),
+        Place(label: "Shared with me", path: "shared", group: "Places", order: 30),
+        Place(label: "Trash", path: "trash", group: "Places", order: 40),
+        Place(label: "Desktop", path: "~/Desktop", group: "Library", order: 10),
+        Place(label: "Documents", path: "~/Documents", group: "Library", order: 20),
+        Place(label: "Downloads", path: "~/Downloads", group: "Library", order: 30),
+        Place(label: "Pictures", path: "~/Pictures", group: "Library", order: 40),
+        Place(label: "Music", path: "~/Music", group: "Library", order: 50),
+        Place(label: "Videos", path: "~/Videos", group: "Library", order: 60),
+        Place(label: "Applications", path: "applications", group: "Library", order: 70),
         Place(label: "Root", path: "/", group: "This computer", order: 10),
     ]
 }
@@ -3346,6 +3346,8 @@ view places(f: Files, s: Session) {
                         .store
                     } else if place.path == "/" {
                         .hard_drive
+                    } else if place.path == "~/Documents" {
+                        .file_text
                     } else if place.path == "~/Pictures" {
                         .image
                     } else if place.path == "~/Music" {
@@ -3428,36 +3430,67 @@ view places(f: Files, s: Session) {
                 }
             }
         }
-        ui.NavSection("Folders") {
-            for place in f.places.filter(x -> x.group == "Folders") {
-                ui.NavItem(
-                    place.path,
-                    place.label,
-                    icon: if place.path == "~" {
-                        .home
-                    } else if place.path == "trash" {
-                        .trash_2
-                    } else if place.path == "shared" {
-                        .users
-                    } else if place.path == "recent" {
-                        .clock
-                    } else if place.path == "applications" {
-                        .store
-                    } else if place.path == "/" {
-                        .hard_drive
-                    } else if place.path == "~/Pictures" {
-                        .image
-                    } else if place.path == "~/Music" {
-                        .music
-                    } else if place.path == "~/Videos" {
-                        .video
-                    } else if place.path == "~/Downloads" {
-                        .download
-                    } else if place.path == "~/Desktop" {
-                        .monitor
-                    } else if place.path == "~/Remote" { .cloud } else { .folder },
-                ) {
-                    on select: go(f, place.path)
+        let library_places = f.places.filter(x -> x.group == "Library").sort_by(x -> x.order)
+        if not library_places.is_empty() {
+            ui.NavSection("Library") {
+                for place in library_places {
+                    ui.NavItem(
+                        place.path,
+                        place.label,
+                        icon: if place.path == "~/Documents" {
+                            .file_text
+                        } else if place.path == "~/Pictures" {
+                            .image
+                        } else if place.path == "~/Music" {
+                            .music
+                        } else if place.path == "~/Videos" {
+                            .video
+                        } else if place.path == "~/Downloads" {
+                            .download
+                        } else if place.path == "~/Desktop" {
+                            .monitor
+                        } else if place.path == "applications" { .store } else { .folder },
+                    ) {
+                        on select: go(f, place.path)
+                    }
+                }
+            }
+        }
+        let custom_folders = f.places.filter(x -> x.group == "Folders")
+        if not custom_folders.is_empty() {
+            ui.NavSection("Folders") {
+                for place in custom_folders {
+                    ui.NavItem(
+                        place.path,
+                        place.label,
+                        icon: if place.path == "~" {
+                            .home
+                        } else if place.path == "trash" {
+                            .trash_2
+                        } else if place.path == "shared" {
+                            .users
+                        } else if place.path == "recent" {
+                            .clock
+                        } else if place.path == "applications" {
+                            .store
+                        } else if place.path == "/" {
+                            .hard_drive
+                        } else if place.path == "~/Documents" {
+                            .file_text
+                        } else if place.path == "~/Pictures" {
+                            .image
+                        } else if place.path == "~/Music" {
+                            .music
+                        } else if place.path == "~/Videos" {
+                            .video
+                        } else if place.path == "~/Downloads" {
+                            .download
+                        } else if place.path == "~/Desktop" {
+                            .monitor
+                        } else if place.path == "~/Remote" { .cloud } else { .folder },
+                    ) {
+                        on select: go(f, place.path)
+                    }
                 }
             }
         }
@@ -3478,6 +3511,8 @@ view places(f: Files, s: Session) {
                         .store
                     } else if place.path == "/" {
                         .hard_drive
+                    } else if place.path == "~/Documents" {
+                        .file_text
                     } else if place.path == "~/Pictures" {
                         .image
                     } else if place.path == "~/Music" {
@@ -3780,10 +3815,10 @@ view clash_row(f: Files, c: Clash) {
             ui.Button("Skip", role: .plain) {
                 on press: answer_clash(f, "skip")
             }
-            ui.Button("Keep both", role: .primary) {
+            ui.Button("Keep both", icon: .copy, role: .primary) {
                 on press: answer_clash(f, "keep-both")
             }
-            ui.Button("Replace", role: .destructive) {
+            ui.Button("Replace", icon: .refresh, role: .destructive) {
                 on press: answer_clash(f, "replace")
             }
             ui.Button("Cancel", role: .plain) {
@@ -3826,7 +3861,7 @@ view share_row(f: Files, s: Session) {
                 ui.Button("Can edit", size: .small) {
                     on press: share_with(f, person, "editor")
                 }
-                ui.Button("Remove", size: .small, role: .destructive) {
+                ui.Button("Remove", icon: .x, size: .small, role: .destructive) {
                     on press: share_with(f, person, "")
                 }
             }
@@ -4477,7 +4512,7 @@ view recent_files(f: Files, s: Session) {
                                         on press: show_containing(f, r.path)
                                     }
                                 }
-                                ui.Button("Remove", icon: .x, size: .small) {
+                                ui.Button("Remove", icon: .x, size: .small, role: .destructive) {
                                     on press: forget_recent(f, r.path)
                                 }
                             }

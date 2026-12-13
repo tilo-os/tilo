@@ -21,27 +21,96 @@ mkdir -p "$out/fonts"
 wasm-bindgen --target web --out-dir "$out" \
   "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/tilolang_web.wasm"
 
-python3 - "$out/apps.json" <<'PY'
-import base64, json, pathlib, sys
+if command -v node >/dev/null 2>&1; then
+  node --check "$out/tilolang_web.js"
+fi
+
+if [[ ("$profile" == "wasm-release" || "${WASM_OPT:-0}" == "1") ]] && command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -Oz \
+    --enable-bulk-memory \
+    --enable-nontrapping-float-to-int \
+    --enable-sign-ext \
+    --enable-mutable-globals \
+    --enable-reference-types \
+    --enable-simd \
+    "$out/tilolang_web_bg.wasm" -o "$out/tilolang_web_bg.wasm.opt" \
+    && mv "$out/tilolang_web_bg.wasm.opt" "$out/tilolang_web_bg.wasm"
+fi
+
+mkdir -p "$out/apps"
+python3 - "$out" <<'PY'
+import base64, json, pathlib, re, sys
+out = pathlib.Path(sys.argv[1])
 names = {"app.ids", "tilo-app.toml", "surface.json"}
 files = {}
+pkg_files = {}
+native_files = {}
+
 for path in sorted(pathlib.Path("apps/tl").rglob("*")):
     if not path.is_file():
         continue
-    # A package's `media/**` is what its views and scenarios name as `pkg:media/…`: bytes, so
-    # the map carries them base64, as `open_app` reads them.
-    if "media" in path.relative_to("apps/tl").parts[1:-1]:
-        files[path.as_posix()] = base64.b64encode(path.read_bytes()).decode("ascii")
+    rel = path.relative_to("apps/tl")
+    slug = rel.parts[0]
+    if "media" in rel.parts[1:-1]:
+        val = base64.b64encode(path.read_bytes()).decode("ascii")
     elif path.suffix in {".tl", ".ftl"} or path.name in names:
-        files[path.as_posix()] = path.read_text(encoding="utf-8")
-# A directory with a manifest and a surface is a native app a package can `use`: its metadata is
-# what the package compiles against, as a `tilolang build` search reads it.
+        val = path.read_text(encoding="utf-8")
+    else:
+        continue
+    posix = path.as_posix()
+    files[posix] = val
+    pkg_files.setdefault(slug, {})[posix] = val
+
+# A directory with a manifest and a surface is a native app a package can `use`.
 for app in sorted(pathlib.Path("apps").glob("*")):
     if (app / "tilo-app.toml").is_file() and (app / "surface.json").is_file():
         for name in ("tilo-app.toml", "surface.json"):
             path = app / name
-            files[path.as_posix()] = path.read_text(encoding="utf-8")
-pathlib.Path(sys.argv[1]).write_text(json.dumps(files, ensure_ascii=False), encoding="utf-8")
+            val = path.read_text(encoding="utf-8")
+            files[path.as_posix()] = val
+            native_files[path.as_posix()] = val
+
+(out / "apps.json").write_text(json.dumps(files, ensure_ascii=False), encoding="utf-8")
+
+# Build per-app index and lazy bundles (app + transitive `use` dependencies + native surfaces)
+id_to_slug = {}
+app_meta = {}
+direct_uses = {}
+for slug, pmap in sorted(pkg_files.items()):
+    app_tl = pmap.get(f"apps/tl/{slug}/app.tl", "")
+    has_tl = any(p.endswith(".tl") for p in pmap)
+    has_root = any(re.search(r'^\s*root\s+', txt, re.M) for p, txt in pmap.items() if p.endswith(".tl"))
+    m = re.search(r'^app\s+([\w.-]+)\s+"([^"]+)"', app_tl, re.M)
+    app_id = m.group(1) if m else f"so.tilo.{slug}"
+    title = m.group(2) if m else slug
+    id_to_slug[app_id] = slug
+    if has_tl and has_root:
+        app_meta[slug] = {"dir": f"apps/tl/{slug}", "slug": slug, "appId": app_id, "title": title}
+    uses = set()
+    for p, txt in pmap.items():
+        if p.endswith(".tl"):
+            for um in re.finditer(r'^\s*use\s+([\w.-]+)', txt, re.M):
+                uses.add(um.group(1))
+    direct_uses[slug] = uses
+
+index = [app_meta[s] for s in sorted(app_meta)]
+(out / "apps-index.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+
+for slug in sorted(pkg_files):
+    bundle = dict(native_files)
+    seen = set()
+    stack = [slug]
+    while stack:
+        cur = stack.pop()
+        if cur in seen or cur not in pkg_files:
+            continue
+        seen.add(cur)
+        bundle.update(pkg_files[cur])
+        for dep_id in direct_uses.get(cur, ()):
+            dep_slug = id_to_slug.get(dep_id)
+            if dep_slug and dep_slug not in seen:
+                stack.append(dep_slug)
+    (out / "apps" / f"{slug}.json").write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
 PY
 
 fonts="$(python3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope product)"

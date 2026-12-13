@@ -539,6 +539,20 @@ struct Answer {
     invocation: InvocationId,
 }
 
+/// Normalize a trigger cause's owning app from its resource kind when a cross-app action
+/// (e.g. `so.tilo.assistant#ask` writing a `so.tilo.chat` message) stamped the caller's app.
+fn normalize_place_app(mut place: Where) -> Where {
+    use tilo_workspace_service::agent_shortcuts::{MAIL_MESSAGE, MESSAGE, TASK};
+    match place.kind.as_str() {
+        MESSAGE => place.app = CHAT.to_owned(),
+        TASK => place.app = TASKS.to_owned(),
+        MAIL_MESSAGE => place.app = MAIL.to_owned(),
+        MODERATION => place.app = MODERATION.to_owned(),
+        _ => {}
+    }
+    place
+}
+
 /// The change the answer `request` answers, and where it was made: what a live activity says it
 /// works on and opens. None for a request that is no answer.
 #[must_use]
@@ -551,7 +565,7 @@ pub fn answered(request: &InvokeRequest) -> Option<(Where, DocumentEvent)> {
         "an answer whose arguments do not read as JSON names no turn a live activity shows",
         serde_json::from_str::<Map<String, Value>>(arguments).ok()
     )?;
-    let place = tilo_failure::ignored!(
+    let place: Where = tilo_failure::ignored!(
         "an answer whose change does not read names no turn a live activity shows",
         serde_json::from_value(arguments.get(CAUSE)?.clone()).ok()
     )?;
@@ -559,7 +573,7 @@ pub fn answered(request: &InvokeRequest) -> Option<(Where, DocumentEvent)> {
         "an answer whose event does not read names no turn a live activity shows",
         serde_json::from_value(arguments.get(EVENT_INPUT)?.clone()).ok()
     )?;
-    Some((place, event))
+    Some((normalize_place_app(place), event))
 }
 
 /// Read `request`'s argument as the [`Answer`] it names, started for `caller`.
@@ -578,6 +592,7 @@ fn answer_of(caller: &Caller, request: &InvokeRequest) -> Result<Answer, String>
             serde_json::from_value(cause)
                 .map_err(|_| "the change that started the turn does not read as one")
         })?;
+    let place = normalize_place_app(place);
     let event: DocumentEvent = arguments
         .get(EVENT_INPUT)
         .cloned()

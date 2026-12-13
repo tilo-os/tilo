@@ -321,7 +321,14 @@ fn compiled() -> &'static Result<Vec<Packages>, String> {
                 })
             });
             let compiled = compiled.collect::<Result<Vec<_>, String>>()?;
-            each.extend(Packages::of(compiled, &platform).each_app());
+            for pkg in Packages::of(compiled, &platform).each_app() {
+                if !each
+                    .iter()
+                    .any(|existing: &Packages| existing.app() == pkg.app())
+                {
+                    each.push(pkg);
+                }
+            }
         }
         Ok(each)
     })
@@ -831,8 +838,20 @@ fn on_record(
     open: impl FnOnce(ResourceStore) -> Result<Opened, String>,
 ) -> Result<Opened, String> {
     let files = WorkspaceFiles(record.clone());
+    let agents = record.workspace_agents_reading();
     let opened = open(store(record))?;
     opened.host.runtime().set_blobs(files);
+    if let Some(reading) = agents
+        && let Some(target) = ResourceRef::parse_id(
+            "workspace:tilo.workspace.agent",
+            "tilo.workspace#WorkspaceAgent",
+        )
+    {
+        let _ = opened
+            .host
+            .runtime()
+            .set_reading(&target, &reading.to_string());
+    }
     Ok(opened)
 }
 

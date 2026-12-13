@@ -3446,6 +3446,7 @@ fn edit_types(meta: &Meta, type_name: &str, planner: &Arc<dyn Planner>) -> Vec<A
                     .unwrap_or_else(refused)
             },
         )
+        .of_kind(tilo_actions::ActionKind::Undoable)
         // The platform runs it for a bound field, and an agent may ask for it; a person
         // changes the field in the control they see, whose own action they press.
         .for_audience(tilo_actions::Audience::Agents);
@@ -3522,6 +3523,7 @@ fn block_edit_type(
                 .unwrap_or_else(refused)
         },
     )
+    .of_kind(tilo_actions::ActionKind::Undoable)
     .for_audience(tilo_actions::Audience::Agents);
     Arc::clone(spec.action_type())
 }

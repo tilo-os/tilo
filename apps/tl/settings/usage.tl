@@ -32,7 +32,7 @@ view data_usage_pane() {
                 ) {
                     trailing: {
                         row(gap: .tight, align: .center, wrap: true) {
-                            ui.Button("Start again", size: .small) {
+                            ui.Button("Start again", icon: .rotate_ccw, size: .small) {
                                 on press: settings.reset_data_used(
                                     settings.network_usage,
                                     connection: key,

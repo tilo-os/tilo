@@ -45,7 +45,6 @@ pub mod live;
 pub mod mesh;
 pub mod metrics;
 pub mod operator;
-pub mod page;
 pub mod policy;
 pub mod public_avatars;
 pub mod refusal;

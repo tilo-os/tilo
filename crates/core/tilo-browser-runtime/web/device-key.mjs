@@ -479,14 +479,21 @@ const STORE_BEFORE = 'custody';
 export function idbStorage({indexedDB = globalThis.indexedDB, name = 'tilo-device', store = 'device-key', create = true} = {}) {
   const open = () => new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1);
-    request.onupgradeneeded = () => (create ? request.result.createObjectStore(store) : request.transaction.abort());
+    request.onupgradeneeded = () => {
+      if (!create) { request.transaction.abort(); return; }
+      if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
+    };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error ?? Error('IndexedDB open failed'));
   });
   let db;
+  let opening;
   let kept;
   const run = async (mode, action) => {
-    db ??= await open();
+    if (!db) {
+      opening ??= open().then(opened => { db = opened; return opened; }, err => { opening = undefined; throw err; });
+      await opening;
+    }
     kept ??= store === 'device-key' && !db.objectStoreNames.contains(store) && db.objectStoreNames.contains(STORE_BEFORE)
       ? STORE_BEFORE : store;
     return new Promise((resolve, reject) => {
@@ -495,8 +502,8 @@ export function idbStorage({indexedDB = globalThis.indexedDB, name = 'tilo-devic
       let result;
       request.onsuccess = () => { result = request.result; };
       tx.oncomplete = () => resolve(result);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error ?? Error('IndexedDB transaction failed'));
+      tx.onabort = () => reject(tx.error ?? Error('IndexedDB transaction aborted'));
     });
   };
   return {

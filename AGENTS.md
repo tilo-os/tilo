@@ -122,31 +122,20 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 
 ## Run and inspect
 
-- Iterate against a headless session that stays up on the build server between edits,
-  one per worktree. Each step is one command and takes seconds:
-
-  ```
-  tools/dev/headless.sh up --apps notes          # once: build and start it
-  tools/dev/headless.sh swap notes               # a .tl app: reloaded in its window, state kept
-  tools/dev/headless.sh swap tilo-session        # a program: built incrementally, restarted alone
-  tools/dev/headless.sh step notes write         # walk steps (app-walks/notes.json): shots, walk.json
-  tools/dev/headless.sh tilolang check apps/tl/notes
-  tools/dev/headless.sh control snapshot         # tilo-control: click "New note", type "hello"
-  tools/dev/headless.sh shot shot.png            # a PNG of the screen, brought back
-  ```
-
-  Prefer actions (`tilo mcp`, `tilo do`) to pointer input; inject input only to test
-  input, hit-testing or painting. `cargo desktop` gives a window on your desktop.
+- **Plain Rust binaries — no containers, no wrapper stacks:**
+  - `cargo daemon` — start an isolated `tilo-runtime` daemon (prints `TILO_RUNTIME_PROFILE` / `TILO_IDENTITY_ROOT`)
+  - `cargo web [--host-origin URL]` — build and serve the web frontend directly on loopback (`http://127.0.0.1:24190`)
+  - `cargo app <name>` / `cargo app shot <name> --viewport 1280x800` — standalone native app window or headless screenshots
+  - `cargo shell` — headless 1280x800 shell
+  - `cargo desktop` — Tilo desktop in a window
+- Prefer actions (`tilo mcp`, `tilo do`) to pointer input; inject input only to test
+  input, hit-testing or painting.
 - A daemon or CLI for a VM or machine: `t build --locked --profile lounge-local -p
   tilo-daemon -p tilo-cli --bin tilo-runtime --bin tilo`. An app's walk: `t test
   app-walk/apps/NAME`.
-- Hosted `tilo.sh` (server, API, web): `os/containers/tilo-sh/stack.sh up` and `stack.sh
-  restart NAME` run and incrementally rebuild the stack on the build server in seconds
-  (see `docs/testing-tilo-sh.md`).
 - Server install proof retries: set `TILO_SERVER_PLAN_ALLOW_BASE_DRIFT=1` to swap changed
   daemon/server layers against the existing base instead of rebuilding the full base OS
   image when a shared crate like `tilo-runtime` changed.
-- `cargo web` and headless Chromium only for web/WASM changes; close browsers on exit.
 - Images come from `shots` or a headless session, never the user's desktop; check
   visual changes in more than one theme. Clean up everything you start.
 - `tilo device` owns dev VMs and swaps (`tilo device guide images|kernel|scenarios`).

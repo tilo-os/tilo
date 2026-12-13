@@ -456,6 +456,17 @@ impl Host {
         self.serve_rows(&rows)
     }
 
+    /// Clear any previously served `workspace/members` reading (e.g. when a subsequent read
+    /// returns absent or is refused), leaving `workspace.members` absent so stale membership
+    /// never persists.
+    pub fn clear_member_reading(&self) {
+        *self.inner.member_rows.borrow_mut() = Rc::new(HashMap::new());
+        let _ = self
+            .runtime()
+            .set_absent(&crate::platform::workspace_members());
+        self.inner.members_named_moved.set(true);
+    }
+
     /// The members `rows` name, as the runtime's members and every view that names a member
     /// reads them: who is in the workspace, and the reading of them a view reads. Whether the
     /// reading moved.
@@ -785,5 +796,85 @@ mod tests {
                 "Cy, whom the grant keeps out, does not, nor does his agent of the same id as Ada's"
             );
         }
+    }
+
+    #[test]
+    fn grant_removal_and_last_agent_retired_remove_agent_from_membership() {
+        let mut a = access();
+        let me = PersonId::from("me");
+        assert!(
+            members_of(&a, &me)
+                .iter()
+                .any(|m| m.id.agent_id() == Some("planner")),
+            "policy-admitted agent is a member"
+        );
+        // Revoke the agent-member grant (last and only agent retired/revoked).
+        let mut policy = std::sync::Arc::unwrap_or_clone(a.policy);
+        policy
+            .grants
+            .retain(|g| !g.id.0.starts_with("agent-member:"));
+        a = MemberAccess::person(policy, "ada");
+        let after = members_of(&a, &me);
+        assert!(
+            after.iter().all(|m| m.id.agent_id().is_none()),
+            "removing the last agent-member grant leaves zero agents in membership: {after:?}"
+        );
+        // A non-membership answer grant does not synthesize membership either.
+        let mut policy = std::sync::Arc::unwrap_or_clone(a.policy);
+        policy.grants.push(Grant::new(
+            "answer:planner:notes",
+            Grantee::agent("planner", "ada"),
+            TreePath::workspace("workspace").app("notes"),
+            KindSet::READ_UNDOABLE,
+            Answer::Allow,
+            Grantee::person("ada"),
+        ));
+        a = MemberAccess::person(policy, "ada");
+        assert!(
+            members_of(&a, &me)
+                .iter()
+                .all(|m| m.id.agent_id().is_none()),
+            "a non-membership grant never admits an agent into workspace membership"
+        );
+    }
+
+    #[test]
+    fn delayed_and_empty_member_readings_never_synthesize_ungranted_agents() {
+        let store = crate::resources::ResourceStore::in_memory();
+        let host = Host::open(store, Actor::Member(MemberId::person("me")), None, || None)
+            .expect("host opens");
+        host.let_members_be_read_elsewhere();
+        // Before any authoritative workspace/members reading arrives, member_rows is empty.
+        assert!(host.member_rows().is_empty());
+        // An authoritative reading containing only people admits no agent, even if a roster exists elsewhere.
+        host.serve_member_reading(&serde_json::json!({
+            "people": [
+                { "actor": { "member": { "person": "ada" } }, "name": "Ada" }
+            ]
+        }));
+        assert_eq!(host.member_rows().len(), 1);
+        assert!(host.member_rows().keys().all(|id| id.agent_id().is_none()));
+        // When an agent IS admitted in the authoritative reading, it appears; when retired/removed
+        // (next reading omits it), it disappears cleanly even if no agents remain.
+        host.serve_member_reading(&serde_json::json!({
+            "people": [
+                { "actor": { "member": { "person": "ada" } }, "name": "Ada" },
+                { "actor": { "member": { "agent": { "id": "planner", "person": "ada" } } }, "name": "Planner" }
+            ]
+        }));
+        assert!(
+            host.member_rows()
+                .keys()
+                .any(|id| id.agent_id() == Some("planner"))
+        );
+        host.serve_member_reading(&serde_json::json!({
+            "people": [
+                { "actor": { "member": { "person": "ada" } }, "name": "Ada" }
+            ]
+        }));
+        assert!(
+            host.member_rows().keys().all(|id| id.agent_id().is_none()),
+            "retiring the last agent removes it from member_rows"
+        );
     }
 }

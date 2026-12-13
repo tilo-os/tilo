@@ -4656,7 +4656,10 @@ impl Task {
                     signed_host_message(message, &cert, signer.as_ref()).await,
                 )
             } else {
-                (workspace_id.to_string(), message)
+                let scope = workspace_id.to_string();
+                let message =
+                    signed_workspace_message(message, &scope, &cert, signer.as_ref()).await;
+                (scope, message)
             };
             let mut asked = ask_signing(
                 &link,
@@ -4710,6 +4713,31 @@ impl Task {
 /// roster names it. The invitation into a workspace is signed for that workspace
 /// ([`tilo_server_protocol::workspaces::invitation_scope`]), so a grant reaching it alone proves
 /// its key there. Anything else, and one that cannot be signed, goes as it is.
+async fn signed_workspace_message(
+    message: tilo_actions::remote::RemoteActionMessage,
+    workspace: &str,
+    cert: &DeviceCert,
+    signer: &dyn tilo_server_client::DeviceSigner,
+) -> tilo_actions::remote::RemoteActionMessage {
+    use tilo_actions::remote::RemoteActionMessage;
+    let RemoteActionMessage::Invoke(mut request) = message else {
+        return message;
+    };
+    if request.signed.is_none()
+        && let Ok(signed) = tilo_server_protocol::invocation::sign_invocation(
+            workspace,
+            &request,
+            cert,
+            signer,
+            tilo_clock::unix_now_ns(),
+        )
+        .await
+    {
+        request.signed = Some(Box::new(signed));
+    }
+    RemoteActionMessage::Invoke(request)
+}
+
 async fn signed_host_message(
     message: tilo_actions::remote::RemoteActionMessage,
     cert: &DeviceCert,

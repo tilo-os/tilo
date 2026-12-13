@@ -45,7 +45,7 @@ view hung_window(w: device.Window) {
             ui.Button("Wait") {
                 on press: session.wait_window(window(w))
             }
-            ui.Button("Force quit", role: .destructive) {
+            ui.Button("Force quit", icon: .power, role: .destructive) {
                 on press: session.force_quit_app(window(w))
             }
         }

@@ -1555,7 +1555,7 @@ view auth_panel(w: Workspace) {
                     on press: set(typed, "").then(set(sheet, "credential"))
                 }
                 if w.builder.auth.reference != "" {
-                    ui.Button("Forget sign-in", icon: .trash, role: .plain) {
+                    ui.Button("Forget sign-in", icon: .trash, role: .destructive) {
                         on press: forget_credential(w)
                     }
                 }

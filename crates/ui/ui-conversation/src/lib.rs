@@ -71,6 +71,7 @@ pub mod draft;
 pub mod earlier;
 pub mod list;
 mod list_component;
+mod web;
 pub use list_component::{
     ConversationEntryProps, ConversationListProps, DescribedConversationList,
 };

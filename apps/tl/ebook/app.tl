@@ -1325,6 +1325,7 @@ view library_settings(lib: Library) {
                                             "Delete {s.name}",
                                             icon: .trash_2,
                                             icon_only: true,
+                                            role: .destructive,
                                         ) {
                                             on press: delete_scheme(lib, s)
                                         }
@@ -1396,7 +1397,7 @@ view face_row(lib: Library, f: Font, renaming: State<Text>, draft: State<Text>) 
                     on press: set(draft, f.name).then(set(renaming, f.family))
                 }
                 if not f.builtin {
-                    ui.Button("Remove", icon: .trash_2, size: .small) {
+                    ui.Button("Remove", icon: .trash_2, size: .small, role: .destructive) {
                         on press: remove_font(lib, f)
                     }
                 }
@@ -1705,7 +1706,13 @@ view annotations_panel(
                                     show_passage(b, m.chapter, m.block),
                                 )
                             trailing: {
-                                ui.Button("Delete", icon: .trash_2, icon_only: true, size: .small) {
+                                ui.Button(
+                                    "Delete",
+                                    icon: .trash_2,
+                                    icon_only: true,
+                                    role: .destructive,
+                                    size: .small,
+                                ) {
                                     on press: delete_mark(b, m)
                                 }
                             }
@@ -1941,7 +1948,7 @@ view book_page(b: Book) {
                         row(gap: .related, align: .center, wrap: true) {
                             rich_input(bind: note_text, placeholder: "Write a note on the passage")
                             ui.ColorPicker(bind: pick_color, label: "Note colour")
-                            ui.Button("Save note", role: .primary) {
+                            ui.Button("Save note", icon: .check, role: .primary) {
                                 on press: add_note(b, chapter, picked, pick_color, note_text)
                                     .then(set(noting, false))
                                     .then(
@@ -2124,7 +2131,7 @@ view mark_line(b: Book, m: Mark, commenting: State<Option<Mark>>, comment_text: 
                     on press: change_color(b, m, colour.value)
                 }
             }
-            ui.Button("Delete", icon: .trash_2) {
+            ui.Button("Delete", icon: .trash_2, role: .destructive) {
                 on press: delete_mark(b, m)
             }
         }
@@ -2146,7 +2153,7 @@ view mark_line(b: Book, m: Mark, commenting: State<Option<Mark>>, comment_text: 
             if on == m {
                 row(gap: .related, align: .center) {
                     rich_input(bind: comment_text, placeholder: "Comment on the highlight")
-                    ui.Button("Send comment") {
+                    ui.Button("Send comment", icon: .send) {
                         on press: comment(b, m, comment_text)
                             .then(set(commenting, .none))
                             .then(set(comment_text, RichText("")))

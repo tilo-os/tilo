@@ -704,15 +704,55 @@ impl<'a> Walk<'a> {
         if composed.live.is_none()
             && (pictured
                 || children.is_empty()
-                    && crate::composition::page::shows_paint(semantics.as_ref(), composed.rect))
+                    && crate::composition::page::shows_paint_widget(
+                        widget.name(),
+                        semantics.as_ref(),
+                        composed.rect,
+                    ))
         {
             composed.picture = Some(Picture::default());
         }
         // A glyph is a vector: a host that draws no pictures still has the shape to show.
-        composed.glyph = widget
-            .as_any()
-            .and_then(|any| any.downcast_ref::<crate::widget::IconWidget>())
-            .map(|icon| icon.icon().name().to_owned());
+        let button_role_str = |role: tilo_ui_controls::widget::ButtonRole| match role {
+            tilo_ui_controls::widget::ButtonRole::Primary => Some("primary"),
+            tilo_ui_controls::widget::ButtonRole::Secondary => Some("secondary"),
+            tilo_ui_controls::widget::ButtonRole::Plain => Some("plain"),
+            tilo_ui_controls::widget::ButtonRole::Destructive => Some("destructive"),
+            tilo_ui_controls::widget::ButtonRole::Bar => Some("bar"),
+            tilo_ui_controls::widget::ButtonRole::Key => None,
+        };
+        let surface_level_str = |level: crate::widget::SurfaceLevel| match level {
+            crate::widget::SurfaceLevel::Ground => "ground",
+            crate::widget::SurfaceLevel::Window => "window",
+            crate::widget::SurfaceLevel::Region => "region",
+            crate::widget::SurfaceLevel::Raised => "raised",
+            crate::widget::SurfaceLevel::Floating => "floating",
+        };
+        if let Some(any) = widget.as_any() {
+            if let Some(icon) = any.downcast_ref::<crate::widget::IconWidget>() {
+                composed.glyph = Some(icon.icon().name().to_owned());
+            } else if let Some(button) = any.downcast_ref::<tilo_ui_controls::widget::Button>() {
+                composed.glyph = button.glyph().map(|i| i.name().to_owned());
+                composed.button_role = button_role_str(button.role_of());
+            } else if let Some(menu_button) =
+                any.downcast_ref::<tilo_ui_controls::widget::MenuButton>()
+            {
+                let button = menu_button.button();
+                composed.glyph = button.glyph().map(|i| i.name().to_owned());
+                composed.button_role = button_role_str(button.role_of());
+            } else if let Some(surface) = any.downcast_ref::<crate::widget::Surface>() {
+                composed.surface_level = Some(surface_level_str(surface.level()));
+            }
+        }
+        if composed.surface_level.is_none() && widget.name() == "FloatingPanel" {
+            composed.surface_level = Some("floating");
+        }
+        if composed.glyph.is_none() {
+            composed.glyph = semantics
+                .as_ref()
+                .and_then(|s| s.icon)
+                .map(|i| i.name().to_owned());
+        }
         composed.semantics = semantics;
         composed.children = children;
         composed
@@ -792,11 +832,38 @@ impl Driver {
                 .and_then(|address| walk.innermost(*address))
                 .map(|(path, _)| path.clone())
         });
+        let presence = self
+            .app
+            .presence_ctx
+            .presence_marks()
+            .into_iter()
+            .filter(|mark| mark.rect.width() > 0.0 && mark.rect.height() > 0.0)
+            .map(|mark| {
+                let (r, g, b) = self.app.presence_ctx.color_for(&mark.user);
+                let name = mark
+                    .saying
+                    .clone()
+                    .unwrap_or_else(|| self.app.presence_ctx.display_name(&mark.user));
+                tilo_ui::composition::ComposedPresence {
+                    id: mark.user.id().to_owned(),
+                    name,
+                    color: [r, g, b],
+                    rect: [
+                        mark.rect.x0,
+                        mark.rect.y0,
+                        mark.rect.width(),
+                        mark.rect.height(),
+                    ],
+                    selection: mark.selection,
+                }
+            })
+            .collect();
         Composition {
             viewport: [width, height],
             focus,
             root,
             layers,
+            presence,
         }
     }
 }
@@ -871,7 +938,7 @@ fn tiles(rect: [f64; 4], scrolled: f64, children: &mut [Composed]) -> Option<Str
         );
         let _ = write!(
             place,
-            "grid-column:{}/{};grid-row:{}/{};margin:0;",
+            "grid-column:{}/{};grid-row:{}/{};margin:0;min-height:0;",
             column.0, column.1, row.0, row.1
         );
         // What stands before the box's start (rows a list scrolled up, a part reaching past its

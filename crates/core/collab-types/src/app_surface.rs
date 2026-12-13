@@ -119,6 +119,45 @@ impl Surfaces {
         }
     }
 
+    /// Name `bytes`, the compiled surface of an app built into this build (such as a built-in
+    /// tilolang app running in the workspace service with no installed `.tapp` package), for
+    /// `app_id`, unless a package already named one.
+    pub fn register_built_in_bytes(&self, app_id: &str, bytes: &[u8]) {
+        let mut file = match crate::surface::SurfaceFile::compiled(bytes) {
+            Ok(file) => file,
+            Err(error) => {
+                tracing::warn!(
+                    app = app_id,
+                    %error,
+                    "the app's built-in surface is not the compiled form; it declares no resources, reads or footprints"
+                );
+                return;
+            }
+        };
+        if let Some(verb) = file
+            .resources
+            .iter()
+            .flat_map(|resource| &resource.verbs)
+            .find(|verb| crate::Stamp::RESERVED_VERBS.contains(&verb.id.as_str()))
+        {
+            tracing::warn!(
+                app = app_id,
+                verb = verb.id,
+                "the app's built-in surface names a reserved verb; it declares no resources, reads or footprints"
+            );
+            return;
+        }
+        file.resources
+            .retain(|resource| !self.keeps_system(&resource.kind));
+        let hash = *blake3::hash(bytes).as_bytes();
+        let mut named = self.named.lock_recover();
+        if let std::collections::btree_map::Entry::Vacant(entry) = named.entry(app_id.to_owned()) {
+            let bytes = held_bytes(hash, bytes);
+            entry.insert(Named::new(app_id, hash, bytes, Ok(file), true));
+            self.arrived();
+        }
+    }
+
     /// Name `bytes`, the compiled surface (`surface.json`) the signed package `app_id` ships, as
     /// the one it runs with, replacing any held before (an update of the app). Bytes that are not
     /// the canonical compiled form name none.
@@ -428,6 +467,12 @@ pub fn register_named(app_id: &str, bytes: &[u8], hash: &str) -> Result<(), Stri
 /// unless a package already named one.
 pub fn register_built_in(app_id: &str, json: &'static str) {
     Surfaces::process().register_built_in(app_id, json);
+}
+
+/// Name `bytes`, the compiled surface of a built-in app compiled into this build,
+/// for `app_id`, unless a package already named one.
+pub fn register_built_in_bytes(app_id: &str, bytes: &[u8]) {
+    Surfaces::process().register_built_in_bytes(app_id, bytes);
 }
 
 /// Name `bytes`, the compiled surface (`surface.json`) the signed package

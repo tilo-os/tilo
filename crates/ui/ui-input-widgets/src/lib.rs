@@ -48,6 +48,7 @@ pub mod relative_time;
 pub mod shortcut_recorder;
 pub mod time_field;
 pub mod timer;
+mod web;
 
 pub use {
     clock::ClockProps, clock::ClockReading, clock::WallClock, clock::reading as clock_reading,

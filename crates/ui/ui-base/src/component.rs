@@ -1560,7 +1560,12 @@ macro_rules! described {
     };
 }
 
-/// One described widget, as the generic adapter reaches it.
+pub use crate::platform_render::{
+    AndroidRender, PlatformHost, PlatformNode, PlatformProp, PlatformRenderCtx, RenderTarget,
+    WebHost, WebRender, WebRenderCtx,
+};
+
+/// One described widget, as the generic adapter reaches it across every rendering target.
 #[derive(Clone, Copy)]
 pub struct Entry {
     pub name: &'static str,
@@ -1572,6 +1577,55 @@ pub struct Entry {
     pub part_views: for<'a> fn(&'a mut Element, &str) -> Option<&'a mut dyn PartViews>,
     /// The views of one item of a part, to change by key in place.
     pub item_views: for<'a> fn(&'a mut Element, &str, &str, &str) -> Option<&'a mut dyn PartViews>,
+    /// Semantic HTML/SVG web renderer consuming the same typed `W::Props`.
+    pub render_web:
+        Option<fn(&mut dyn Source, &mut WebRenderCtx<'_>, &mut String) -> Result<(), Error>>,
+    /// Android (Jetpack Compose / View IR) renderer consuming the same typed `W::Props`.
+    pub render_android:
+        Option<fn(&mut dyn Source, &mut PlatformRenderCtx<'_>) -> Result<PlatformNode, Error>>,
+}
+
+impl Entry {
+    /// Attach the co-located [`WebRender`] backend for widget `W`.
+    #[must_use]
+    pub fn with_web<W: WebRender>(mut self) -> Self {
+        fn render_web<W: WebRender>(
+            source: &mut dyn Source,
+            ctx: &mut WebRenderCtx<'_>,
+            out: &mut String,
+        ) -> Result<(), Error> {
+            let props = W::Props::from_source(source)?;
+            W::render_web(props, ctx, out);
+            Ok(())
+        }
+        self.render_web = Some(render_web::<W>);
+        self
+    }
+
+    /// Attach the co-located [`AndroidRender`] backend for widget `W`.
+    #[must_use]
+    pub fn with_android<W: AndroidRender>(mut self) -> Self {
+        fn render_android<W: AndroidRender>(
+            source: &mut dyn Source,
+            ctx: &mut PlatformRenderCtx<'_>,
+        ) -> Result<PlatformNode, Error> {
+            let props = W::Props::from_source(source)?;
+            Ok(W::render_android(props, ctx))
+        }
+        self.render_android = Some(render_android::<W>);
+        self
+    }
+
+    /// Whether this component has an implementation for `target`.
+    #[must_use]
+    pub fn supports(&self, target: RenderTarget) -> bool {
+        match target {
+            RenderTarget::Native => true,
+            RenderTarget::Web => self.render_web.is_some(),
+            RenderTarget::Android => self.render_android.is_some(),
+            RenderTarget::Ios => false,
+        }
+    }
 }
 
 /// The [`Entry`] of the widget `W`.
@@ -1618,6 +1672,8 @@ pub fn entry<W: Described>() -> Entry {
         update: update::<W>,
         part_views: part_views::<W>,
         item_views: item_views::<W>,
+        render_web: None,
+        render_android: None,
     }
 }
 
@@ -1782,6 +1838,39 @@ impl Registry {
         part: &str,
     ) -> Option<&'a mut dyn PartViews> {
         (self.get(name)?.part_views)(widget, part)
+    }
+
+    /// Render the component `name` for the Web target (`RenderTarget::Web`) through its co-located
+    /// [`WebRender`] implementation. Returns `Ok(true)` if rendered, `Ok(false)` if the entry has
+    /// no web renderer attached yet, or `Err` if the component is unknown or props fail to parse.
+    pub fn render_web(
+        &self,
+        name: &str,
+        source: &mut dyn Source,
+        ctx: &mut WebRenderCtx<'_>,
+        out: &mut String,
+    ) -> Result<bool, Error> {
+        let entry = self.get(name).ok_or_else(|| self.cannot_stand(name))?;
+        let Some(render) = entry.render_web else {
+            return Ok(false);
+        };
+        render(source, ctx, out)?;
+        Ok(true)
+    }
+
+    /// Render the component `name` for the Android target (`RenderTarget::Android`) through its
+    /// co-located [`AndroidRender`] implementation.
+    pub fn render_android(
+        &self,
+        name: &str,
+        source: &mut dyn Source,
+        ctx: &mut PlatformRenderCtx<'_>,
+    ) -> Result<Option<PlatformNode>, Error> {
+        let entry = self.get(name).ok_or_else(|| self.cannot_stand(name))?;
+        let Some(render) = entry.render_android else {
+            return Ok(None);
+        };
+        render(source, ctx).map(Some)
     }
 
     /// The catalogue of every described widget of these sets.

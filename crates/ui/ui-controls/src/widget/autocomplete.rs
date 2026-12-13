@@ -1721,7 +1721,17 @@ impl Widget for Autocomplete {
             event.fire(Some(tilo_ui_base::component::Value::Text(kind.clone())));
             return true;
         }
-        if key_path.is_empty() || key_path == [own_key] {
+        if key_path.is_empty()
+            || key_path == [own_key]
+            || matches!(
+                action,
+                Action::SetValue(_)
+                    | Action::SetSelection { .. }
+                    | Action::Focus
+                    | Action::Expand
+                    | Action::Collapse
+            )
+        {
             let (state, path) = tilo_ui_base::doc::document(state, path);
             return match action {
                 Action::Focus | Action::Expand => {
@@ -1736,6 +1746,8 @@ impl Widget for Autocomplete {
                     let handled = Widget::perform_action(&mut self.input, action, &[], state, path);
                     if handled && matches!(action, Action::SetValue(_)) {
                         self.input.set_focus(true);
+                        self.edited = true;
+                        self.from_row = false;
                         self.outcome = AutocompleteOutcome::None;
                         self.recompute();
                         self.open = true;

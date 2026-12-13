@@ -387,7 +387,7 @@ view states(g: Gallery) {
                 }
                 sample("Read-only") {
                     ui.InState(.rest) {
-                        ui.TextInput(text: "Ada Lovelace")
+                        ui.TextInput(text: "Ada Lovelace", placeholder: "Name")
                     }
                 }
             }

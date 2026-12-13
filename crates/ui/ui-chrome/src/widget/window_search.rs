@@ -1198,7 +1198,7 @@ impl WindowSearch {
             }
         }
         let after = after(want_everywhere, want_app, want_previous, want_next);
-        let field_w = (spare - after).clamp(CONTROL_PX, field_max);
+        let field_w = (spare - after).clamp(CONTROL_PX, field_max.max(CONTROL_PX));
         let block = field_w + after;
         let start = if self.trailing {
             self.anchor.x1 - block

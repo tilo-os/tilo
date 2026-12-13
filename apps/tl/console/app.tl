@@ -791,7 +791,7 @@ view client_card(c: AgentCard) {
                                 on press: let_agent_go_on(c)
                             }
                         } else {
-                            ui.Button("Revoke", role: .destructive) {
+                            ui.Button("Revoke", icon: .x, role: .destructive) {
                                 on press: revoke_agent(c)
                             }
                         }

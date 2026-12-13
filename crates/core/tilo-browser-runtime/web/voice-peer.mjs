@@ -154,7 +154,9 @@ export function createPeerVoice({peer, workspace, device = null, person = '', cr
     pump(json) {
       let events;
       try { events = JSON.parse(json); } catch { events = []; }
-      for (const event of events) if (event.workspace === workspace) emit(event);
+      if (Array.isArray(events)) {
+        for (const event of events) if (event?.workspace === workspace) emit(event);
+      }
       if (joined !== null) refresh();
     },
     /** Retire the old identity's media before replacing its certified peer. */

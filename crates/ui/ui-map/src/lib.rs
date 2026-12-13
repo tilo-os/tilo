@@ -2591,6 +2591,63 @@ impl Map {
         out
     }
 
+    /// Cartographic graticule lines drawn underneath the basemap for world maps so offline or
+    /// loading viewports always read as a map surface rather than an empty void.
+    fn draw_world_graticule(&self, scene: &mut Scene, transform: Affine, theme: &Theme) {
+        if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 {
+            return;
+        }
+        let camera = self.shown.get();
+        let corner = self.rect.origin();
+        let step = if camera.zoom >= 14.0 {
+            0.002
+        } else if camera.zoom >= 12.0 {
+            0.005
+        } else if camera.zoom >= 10.0 {
+            0.02
+        } else if camera.zoom >= 8.0 {
+            0.1
+        } else if camera.zoom >= 4.0 {
+            1.0
+        } else {
+            15.0
+        };
+        let top_left = camera.to_canvas(corner, self.rect.origin());
+        let bot_right = camera.to_canvas(corner, Point::new(self.rect.x1, self.rect.y1));
+        let (max_lat, min_lon) = mercator_unproject(top_left);
+        let (min_lat, max_lon) = mercator_unproject(bot_right);
+        let line_color = tilo_ui::color::with_alpha_scaled(theme.tokens.colors.text_primary, 0.08);
+        let stroke = vello::kurbo::Stroke::new(1.0);
+        let first_lon = (min_lon / step).floor() as i64;
+        let last_lon = (max_lon / step).ceil() as i64;
+        for i in first_lon..=last_lon.min(first_lon + 64) {
+            let lon = (i as f64) * step;
+            let p0 = camera.to_screen(corner, mercator_project(max_lat.min(85.0), lon));
+            let p1 = camera.to_screen(corner, mercator_project(min_lat.max(-85.0), lon));
+            scene.stroke(
+                &stroke,
+                transform,
+                line_color,
+                None,
+                &vello::kurbo::Line::new(p0, p1),
+            );
+        }
+        let first_lat = (min_lat / step).floor() as i64;
+        let last_lat = (max_lat / step).ceil() as i64;
+        for i in first_lat..=last_lat.min(first_lat + 64) {
+            let lat = ((i as f64) * step).clamp(-85.0, 85.0);
+            let p0 = camera.to_screen(corner, mercator_project(lat, min_lon));
+            let p1 = camera.to_screen(corner, mercator_project(lat, max_lon));
+            scene.stroke(
+                &stroke,
+                transform,
+                line_color,
+                None,
+                &vello::kurbo::Line::new(p0, p1),
+            );
+        }
+    }
+
     /// The basemap under everything else: the tiles the viewport shows at the sharpest level
     /// that covers it, and, where one is still on its way, the coarser tile it stands in that
     /// has loaded, so imagery never blanks when the person zooms or pans.
@@ -3541,6 +3598,9 @@ impl Widget for Map {
             );
         }
         let pictures = tilo_ui::pictures::Pictures::window();
+        if self.world {
+            self.draw_world_graticule(scene, transform, theme);
+        }
         self.draw_basemap(scene, transform, &pictures);
         self.report_fault(&pictures);
         self.draw_tracks(scene, transform, theme);
@@ -4261,6 +4321,8 @@ impl Map {
         self.seen_rect()
     }
 }
+
+mod web;
 
 include!(concat!(env!("OUT_DIR"), "/component_registry.rs"));
 

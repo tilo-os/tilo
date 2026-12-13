@@ -262,7 +262,9 @@ export function rememberedWorkspaces({local = globalThis.localStorage} = {}) {
   for (const {workspace, origin, name} of enteredWorkspaces(local)) {
     if (seen.has(workspace)) continue;
     seen.add(workspace);
-    workspaces.push({scope: workspace, name: name ?? new URL(origin).host});
+    let fallback = String(origin || workspace);
+    try { fallback = new URL(origin).host; } catch {}
+    workspaces.push({scope: workspace, name: name ?? fallback});
   }
   return workspaces;
 }
@@ -438,19 +440,19 @@ export async function startSignInPage({
     if (card[part]) card[part].hidden = !shown;
   };
   const tell = text => {
-    card.message.textContent = text;
+    if (card.message) card.message.textContent = text;
     show('message', Boolean(text));
   };
   const stop = words => {
-    card.heading.textContent = words;
+    if (card.heading) card.heading.textContent = words;
     show('request', false);
     show('actions', false);
     tell('');
     document.documentElement.dataset.signIn = 'stopped';
   };
   const decided = busy => {
-    card.allow.disabled = busy;
-    card.cancel.disabled = busy;
+    if (card.allow) card.allow.disabled = busy;
+    if (card.cancel) card.cancel.disabled = busy;
   };
 
   document.documentElement.dataset.signIn = 'checking';
@@ -552,6 +554,7 @@ export async function startSignInPage({
         decided(false);
         tell(error instanceof SignInLinkError ? error.message : 'Tilo could not answer this sign-in. Try again.');
         document.documentElement.dataset.signIn = 'failed';
+      } finally {
         await deviceKey?.close?.();
       }
     });

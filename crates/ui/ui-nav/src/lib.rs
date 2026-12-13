@@ -4450,6 +4450,7 @@ impl tilo_ui_base::widget::controls::ActionControls for NavShell {
 }
 
 mod component;
+mod web;
 pub use component::NavShellProps;
 
 impl NavShell {

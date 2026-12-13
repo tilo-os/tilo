@@ -82,6 +82,7 @@ pub mod reading;
 pub use reading::{Reading, ReadingMode, ReadingProps};
 pub mod rich_doc;
 pub mod slash_menu;
+mod web;
 pub use slash_menu::{SlashCommand, SlashHostCommand, SlashMenu};
 mod mention_picker;
 mod rich_input;

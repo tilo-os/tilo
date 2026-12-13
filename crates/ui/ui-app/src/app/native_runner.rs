@@ -3328,8 +3328,13 @@ impl AppHandler {
     fn handle_other_window_event(&mut self, window: &Arc<Window>, other: WindowEvent) -> bool {
         let synthesized_touch = self.dispatching_touch_pointer;
         let _dispatch = slow_event::phase("dispatch");
-        self.app
-            .surface_input(window.as_ref(), other, synthesized_touch)
+        let consumed = self
+            .app
+            .surface_input(window.as_ref(), other.clone(), synthesized_touch);
+        if !consumed && self.part_bar.route_unhandled_header(&**window, &other) {
+            return true;
+        }
+        consumed
     }
 }
 

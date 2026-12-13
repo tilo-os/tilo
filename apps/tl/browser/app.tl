@@ -3858,7 +3858,11 @@ view page_dialog(p: Page, answer_text: State<Text>) {
                 ui.Text(ask.message)
                 if ask.kind == "prompt" {
                     ui.Labelled("Your answer") {
-                        ui.TextInput(bind: answer_text, autofocus: true) {
+                        ui.TextInput(
+                            bind: answer_text,
+                            placeholder: "Type your answer…",
+                            autofocus: true,
+                        ) {
                         }
                     }
                 }
@@ -4184,13 +4188,13 @@ view bookmark_page(k: Bookmark) {
             }
             ui.Section("Details") {
                 ui.ControlRow(label: "Name") {
-                    ui.TextInput(bind: k.title, fill: 1.0)
+                    ui.TextInput(bind: k.title, placeholder: "Bookmark name", fill: 1.0)
                 }
                 ui.ControlRow(label: "Folder") {
                     ui.TextInput(bind: k.folder, placeholder: "Top of the bookmarks", fill: 1.0)
                 }
             }
-            ui.Button("Remove bookmark", icon: .trash) {
+            ui.Button("Remove bookmark", icon: .trash, role: .destructive) {
                 on press: remove_bookmark(k)
             }
         }
@@ -4207,31 +4211,31 @@ view address_page(a: Address) {
                     ui.TextInput(bind: a.label, placeholder: "Home", fill: 1.0)
                 }
                 ui.ControlRow(label: "Full name") {
-                    ui.TextInput(bind: a.full_name, fill: 1.0)
+                    ui.TextInput(bind: a.full_name, placeholder: "Ada Lovelace", fill: 1.0)
                 }
                 ui.ControlRow(label: "Given name") {
-                    ui.TextInput(bind: a.given_name, fill: 1.0)
+                    ui.TextInput(bind: a.given_name, placeholder: "Ada", fill: 1.0)
                 }
                 ui.ControlRow(label: "Family name") {
-                    ui.TextInput(bind: a.family_name, fill: 1.0)
+                    ui.TextInput(bind: a.family_name, placeholder: "Lovelace", fill: 1.0)
                 }
                 ui.ControlRow(label: "Street") {
-                    ui.TextInput(bind: a.street, fill: 1.0)
+                    ui.TextInput(bind: a.street, placeholder: "12 St James's Square", fill: 1.0)
                 }
                 ui.ControlRow(label: "City") {
-                    ui.TextInput(bind: a.city, fill: 1.0)
+                    ui.TextInput(bind: a.city, placeholder: "London", fill: 1.0)
                 }
                 ui.ControlRow(label: "Region") {
-                    ui.TextInput(bind: a.region, fill: 1.0)
+                    ui.TextInput(bind: a.region, placeholder: "State or province", fill: 1.0)
                 }
                 ui.ControlRow(label: "Postal code") {
-                    ui.TextInput(bind: a.postal_code, fill: 1.0)
+                    ui.TextInput(bind: a.postal_code, placeholder: "SW1Y 4LB", fill: 1.0)
                 }
                 ui.ControlRow(label: "Country") {
-                    ui.TextInput(bind: a.country, fill: 1.0)
+                    ui.TextInput(bind: a.country, placeholder: "United Kingdom", fill: 1.0)
                 }
             }
-            ui.Button("Delete address", icon: .trash) {
+            ui.Button("Delete address", icon: .trash, role: .destructive) {
                 on press: delete_address(a)
             }
         }
@@ -4247,7 +4251,7 @@ view visit_page(v: Visit) {
                 ui.Property("Last opened", "{v.last}", copyable: true)
                 ui.Property("Opened", "{v.count}")
             }
-            ui.Button("Forget this page", icon: .trash) {
+            ui.Button("Forget this page", icon: .trash, role: .destructive) {
                 on press: forget_visit(v)
             }
         }
@@ -4440,7 +4444,7 @@ view form_row(f: RememberedForm) {
                 } else { "{q.label} ({q.answer})" },
             )
         }
-        ui.Button("Forget this form", icon: .trash) {
+        ui.Button("Forget this form", icon: .trash, role: .destructive) {
             on press: forget_form(f)
         }
     }
@@ -4514,7 +4518,7 @@ view browser_settings(b: Browser) {
                     for f in b.forms {
                         form_row(f)
                     }
-                    ui.Button("Forget all remembered forms", icon: .trash) {
+                    ui.Button("Forget all remembered forms", icon: .trash, role: .destructive) {
                         on press: forget_all_forms(b)
                     }
                 }

@@ -133,7 +133,7 @@ export function mountWaitList({elements, root, workspace, contact = null, mail =
     const page = words.contact.contact.startsWith('https://');
     const link = Object.assign(document.createElement('a'), {
       textContent: page ? words.contact.contact.slice('https://'.length) : words.contact.contact,
-      href: page ? words.contact.contact : `mailto:${words.contact.contact}`, rel: 'noopener',
+      href: page ? words.contact.contact : `mailto:${words.contact.contact}`, rel: 'noopener noreferrer',
     });
     if (page) link.target = '_blank';
     contactLine.replaceChildren(words.contact.before, link, words.contact.after);
@@ -199,6 +199,7 @@ export function mountWaitList({elements, root, workspace, contact = null, mail =
     }
     try {
       const left = await leaveIt();
+      if (!left) return;
       show(left.mail ? 'inbox' : 'listed', left.email);
       leaveButton.focus?.();
     } catch (refusal) {
@@ -212,6 +213,7 @@ export function mountWaitList({elements, root, workspace, contact = null, mail =
     if (again.disabled || !address) return;
     try {
       const left = await leaveIt();
+      if (!left) return;
       show(left.mail ? 'inbox' : 'listed', left.email);
       note.textContent = say('arrival-wait-again-sent', 'Sent again. We send at most one link an hour, so check your spam folder too.');
       note.setAttribute('role', 'status');

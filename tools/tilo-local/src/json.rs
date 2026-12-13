@@ -13,7 +13,11 @@ pub fn string_field(text: &str, key: &str) -> Option<String> {
             '"' => return Some(out),
             '\\' => match chars.next()? {
                 'n' => out.push('\n'),
+                'r' => out.push('\r'),
                 't' => out.push('\t'),
+                'b' => out.push('\u{0008}'),
+                'f' => out.push('\u{000c}'),
+                '/' => out.push('/'),
                 'u' => {
                     let code: String = chars.by_ref().take(4).collect();
                     out.push(char::from_u32(u32::from_str_radix(&code, 16).ok()?)?);

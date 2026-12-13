@@ -100,7 +100,13 @@ async function viaInvitation({origin, invitation, offered = null, id = null, dee
   // A link that names a place inside the workspace (`deep`: an app, or a
   // resource of one) opens that place.
   if (ownFirst) {
-    const own = await deps.ownWorkspace(joined);
+    let own;
+    try {
+      own = await deps.ownWorkspace(joined);
+    } catch (error) {
+      try { await joined.dispose?.(); } catch {}
+      throw error;
+    }
     if (own?.workspace && own.workspace !== joined.workspace) {
       // One device key per server for this tab: the workspace the invitation
       // let them into lets it go before their own takes it.
@@ -139,7 +145,12 @@ async function ready(peer) {
  * and the entry the site lists is its own workspace's. */
 function entryUrl(listed, workspace) {
   if (!listed?.admission || !workspace || listedWorkspace(listed) === workspace) return listed;
-  const entry = new URL(listed.admission);
+  let entry;
+  try {
+    entry = new URL(listed.admission);
+  } catch {
+    return listed;
+  }
   const segments = entry.pathname.split('/');
   const at = segments.lastIndexOf('directory');
   if (at >= 0 && segments[at + 1]) segments[at + 1] = encodeURIComponent(workspace);
@@ -300,6 +311,10 @@ export async function admit({scope, deep = false, secrets = {}, tickets, home = 
         way = runtime.wayIn(link, JSON.stringify({...here, accounts: accounts.length}));
         continue;
       case 'member': {
+        if (!accounts.length) {
+          way = runtime.wayInAfter('member', JSON.stringify({...here, accounts: 0}));
+          continue;
+        }
         const account = accounts.length === 1 ? accounts[0] : await deps.chooseAccount(accounts);
         onProgress({phase: 'connecting'});
         try {

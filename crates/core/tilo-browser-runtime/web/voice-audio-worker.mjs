@@ -143,8 +143,11 @@ function createDecoder(message) {
         return;
       }
       const samples = new Float32Array(frame.numberOfFrames);
-      frame.copyTo(samples, {planeIndex: 0, format: 'f32-planar'});
-      frame.close();
+      try {
+        frame.copyTo(samples, {planeIndex: 0, format: 'f32-planar'});
+      } finally {
+        frame.close();
+      }
       self.postMessage({
         type: 'decoded',
         publisherId: state.publisherId,
@@ -275,7 +278,7 @@ function removePublisher(message) {
 function stop() {
   if (stopped) return;
   stopped = true;
-  encoder?.close?.();
+  try { encoder?.close?.(); } catch {}
   for (const state of decoders.values()) {
     try { state.decoder.close(); } catch {}
   }

@@ -244,6 +244,8 @@ impl HostDesktop {
         set_private(runtime)?;
         let control = runtime.join("control.sock");
         let mut command = Command::new(bin.join("tilo-session"));
+        let log = file(&home.join("host-desktop.log"))?;
+        let stderr_log = log.try_clone().map_err(|error| error.to_string())?;
         command
             .args(["--backend", "headless", "--size", "1600x1000"])
             .args(["--session-bus", "none", "--system-bus", "none", "--no-x11"])
@@ -262,8 +264,8 @@ impl HostDesktop {
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY")
             .stdin(Stdio::null())
-            .stdout(file(&home.join("host-desktop.log"))?)
-            .stderr(file(&home.join("host-desktop.log"))?)
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(stderr_log))
             .process_group(0);
         if let Some(icd) = lavapipe() {
             command

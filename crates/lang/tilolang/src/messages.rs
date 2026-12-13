@@ -300,6 +300,120 @@ pub fn stale_keys_for(app: &str, source: &str, translation: &str) -> Vec<String>
         .collect()
 }
 
+/// Variable mismatches between `source` and `translation` for keys present in both: a translation
+/// that drops a `{ $var }` from the source silently hides data at runtime, and one that names an
+/// unknown `{ $var }` renders a raw placeholder.
+#[must_use]
+pub fn mismatched_variables(source: &str, translation: &str) -> Vec<String> {
+    let src_entries = catalogue_entries(source);
+    let tr_entries = catalogue_entries(translation);
+    let mut out = Vec::new();
+    for (key, tr_body) in &tr_entries {
+        let Some(src_body) = src_entries.get(key) else {
+            continue;
+        };
+        let src_vars = fluent_variables(src_body);
+        let tr_vars = fluent_variables(tr_body);
+        if src_vars == tr_vars {
+            continue;
+        }
+        let mut parts = Vec::new();
+        let missing: Vec<String> = src_vars
+            .difference(&tr_vars)
+            .map(|v| format!("${v}"))
+            .collect();
+        if !missing.is_empty() {
+            parts.push(format!("missing {}", missing.join(", ")));
+        }
+        let extra: Vec<String> = tr_vars
+            .difference(&src_vars)
+            .map(|v| format!("${v}"))
+            .collect();
+        if !extra.is_empty() {
+            parts.push(format!("unknown {}", extra.join(", ")));
+        }
+        out.push(format!("{key} ({})", parts.join("; ")));
+    }
+    out
+}
+
+fn catalogue_entries(catalogue: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut message: Option<String> = None;
+    let mut current: Option<String> = None;
+    for line in catalogue.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.is_empty() {
+            current = None;
+            continue;
+        }
+        if let Some((name, value)) = trimmed.split_once(" =") {
+            let key = if line.starts_with(char::is_whitespace) {
+                if let (Some(attr), Some(msg)) = (name.strip_prefix('.'), &message) {
+                    Some(format!("{msg}.{attr}"))
+                } else {
+                    None
+                }
+            } else {
+                message = Some(name.to_owned());
+                Some(name.to_owned())
+            };
+            if let Some(key) = key {
+                out.insert(key.clone(), value.trim_start().to_owned());
+                current = Some(key);
+                continue;
+            }
+        }
+        if line.starts_with(char::is_whitespace)
+            && let Some(key) = &current
+            && let Some(body) = out.get_mut(key)
+        {
+            body.push('\n');
+            body.push_str(trimmed);
+        }
+    }
+    out
+}
+
+fn fluent_variables(body: &str) -> std::collections::BTreeSet<String> {
+    let mut vars = std::collections::BTreeSet::new();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'$' if depth > 0 => {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric()
+                        || bytes[end] == b'_'
+                        || bytes[end] == b'-')
+                {
+                    end += 1;
+                }
+                if end > start {
+                    vars.insert(body[start..end].to_owned());
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    vars
+}
+
 /// Why `words` read as code rather than as words a person says, if they do: a name keeps what it was
 /// written with (`save_draft`, `notes.save()`, `store::notes`), and a one-letter word inside a phrase
 /// is the binding a name was built from. A one-letter word after a number is a unit (`91 B`,
@@ -822,6 +936,22 @@ mod tests {
             assert_eq!(
                 pattern("Then `{a.b}` is a value and `{ }` is not."),
                 "Then `{ $b }` is a value and `{\"{\"} {\"}\"}` is not."
+            );
+        }
+
+        phase mismatched_variables_catches_dropped_or_unknown_placeholders;
+        {
+            let source = "d-a = Notes\n    .w-pinned = Pinned · { $pinned_count }\n    .w-done = { $done }/{ $total } done\n";
+            let ok = "d-a = Notizen\n    .w-pinned = Angepinnt · { $pinned_count }\n    .w-done = { $done }/{ $total } erledigt\n";
+            assert!(super::mismatched_variables(source, ok).is_empty());
+
+            let broken = "d-a = Notizen\n    .w-pinned = Angepinnt\n    .w-done = { $done }/{ $count } erledigt\n";
+            assert_eq!(
+                super::mismatched_variables(source, broken),
+                [
+                    "d-a.w-done (missing $total; unknown $count)",
+                    "d-a.w-pinned (missing $pinned_count)",
+                ]
             );
         }
     }

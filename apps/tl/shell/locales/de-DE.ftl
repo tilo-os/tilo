@@ -696,7 +696,7 @@ d-lwt7iwsj = Dock-Kachel
     .w-style-settings = Stileinstellungen
 
 d-dpqvjh2f = Launcher
-    .w-row = Zeile
+    .w-row = Zeile { $selected }
     .w-search-apps-windows-actions-and-files = Suche Apps, Fenster, Aktionen und Dateien
     .w-windows = Fenster
     .w-recent-windows = Letzte Fenster
@@ -2555,7 +2555,7 @@ d-ndz2uyn2 = Freigabezeile
 d-73qaarxf = Freigabeangabe
     .w-anyone-with-the-link = jeder mit dem Link
     .w-someone = jemand
-    .w-an-unnamed = jemand ohne Namen
+    .w-an-unnamed = ein unbenannter { $holder_kind }
     .w-can-edit = darf bearbeiten
     .w-can-view = darf ansehen
     .w-outside-this-workspace = { $who }, außerhalb dieses Arbeitsbereichs, { $what }
@@ -2937,3 +2937,26 @@ d-e6imeztb-style = Stil
 
 d-emz6ohhw = Voreinstellungsleiste
     .w-chrome-preset = Voreinstellung
+
+d-5qnhyrqu = Arbeitsbereich
+    .w-workspace = Arbeitsbereich
+
+d-vn3euurt = Web-Shell
+    .w-search = Suchen
+    .w-all-apps = Alle Apps
+    .w-live-activity = Live-Aktivität
+    .w-settings = Einstellungen
+
+d-alzhwkhg = Arbeitsbereich-Menü
+    .w-new-workspace = Neuer Arbeitsbereich
+    .w-join-a-workspace = Einem Arbeitsbereich beitreten
+    .w-invite-members = Mitglieder einladen
+    .w-members-workspace-settings = Mitglieder & Arbeitsbereichs-Einstellungen
+    .w-all-workspaces = Alle Arbeitsbereiche
+
+d-qvniqlpb = Konto-Menü
+    .w-account = Konto
+    .w-profile-identity = Profil & Identität
+    .w-members-permissions = Mitglieder & Berechtigungen
+    .w-settings = Einstellungen
+    .w-switch-appearance = Erscheinungsbild wechseln

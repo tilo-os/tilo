@@ -1845,9 +1845,13 @@ view change_detail(g: Repository, s: Session, c: Change) {
 view change_code(s: Session, c: Change) {
     let lang = language_of(s, c.language)
     if c.binary {
-        ui.EmptyState("Binary file", message: "There is no text to compare.")
+        ui.EmptyState("Binary file", message: "There is no text to compare.", icon: .file)
     } else if c.unified == "" {
-        ui.EmptyState("No changes to show", message: "Only the file's permissions changed.")
+        ui.EmptyState(
+            "No changes to show",
+            message: "Only the file's permissions changed.",
+            icon: .file_code,
+        )
     } else if s.layout == .split and not space.compact {
         row(gap: .related, fill) {
             code_column(s, c, true)
@@ -2309,13 +2313,14 @@ view commit_file(f: CommitFile) {
             icon: .file_code,
         )
         if f.binary {
-            ui.EmptyState("Binary file", message: "There is no text to compare.")
+            ui.EmptyState("Binary file", message: "There is no text to compare.", icon: .file)
         } else if f.unified == "" {
             ui.EmptyState(
                 "No changes to show",
                 message: if f.additions > 0 or f.deletions > 0 {
                     "There is no text to compare."
                 } else { "Only the file's permissions changed." },
+                icon: .file_code,
             )
         } else {
             ui.CodeEditor(

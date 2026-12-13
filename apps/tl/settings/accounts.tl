@@ -535,7 +535,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 )
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Add account", role: .primary) {
+                ui.Button("Add account", icon: .plus, role: .primary) {
                     on press: {
                         let why = add_mail_account(
                             address: address,
@@ -635,7 +635,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                         role: .caption,
                         secondary: true,
                     )
-                    ui.Button("Sign in with Google", size: .small) {
+                    ui.Button("Sign in with Google", icon: .log_in, size: .small) {
                         on press: {
                             // The sign-in waiting when this one begins, cancelled once this one waits.
                             let waiting = sign_in

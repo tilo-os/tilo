@@ -753,9 +753,16 @@ impl VirtualRows {
         let marks = self.tree.clone()?;
         let fraction = ((cursor.y - row.y0) / row.height().max(1.0)).clamp(0.0, 1.0);
         let depth = self.depth_of(key);
-        let mut placement = if fraction < 0.25 {
+        let accepts = self.model.accepts_children(index);
+        let mut placement = if !accepts {
+            if fraction < 0.5 {
+                DropPlacement::Before
+            } else {
+                DropPlacement::After
+            }
+        } else if fraction < 0.28 {
             DropPlacement::Before
-        } else if fraction > 0.75 || !self.model.accepts_children(index) {
+        } else if fraction > 0.72 {
             DropPlacement::After
         } else {
             DropPlacement::Inside

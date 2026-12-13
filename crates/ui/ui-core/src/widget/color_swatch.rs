@@ -45,6 +45,25 @@ impl ColorSwatch {
     }
 }
 
+/// CSS colour string for a swatch, carried in its accessibility node's value so
+/// web renderers can paint the real swatch colour instead of raw text.
+fn swatch_css_color(color: Color) -> String {
+    let rgba = color.to_rgba8();
+    if rgba.a == 0 {
+        "transparent".to_owned()
+    } else if rgba.a == 255 {
+        format!("#{:02x}{:02x}{:02x}", rgba.r, rgba.g, rgba.b)
+    } else {
+        format!(
+            "rgba({},{},{},{:.3})",
+            rgba.r,
+            rgba.g,
+            rgba.b,
+            f32::from(rgba.a) / 255.0
+        )
+    }
+}
+
 /// The colour in words: the family a person names it by, or black, white or grey.
 fn colour_name(color: Color) -> String {
     let (hue, saturation, value) = crate::color::rgb_to_hsv(color);
@@ -165,11 +184,17 @@ impl ColorSwatchFace {
     }
 
     pub fn accessibility(&self, action_target: impl Into<String>) -> AccessNode {
-        AccessNode::new(Role::RadioButton)
+        let mut node = AccessNode::new(Role::RadioButton)
             .with_name(self.name.clone())
             .with_action_target(action_target)
             .with_bounds(self.target_rect)
-            .with_state(AccessState::new().focusable(true).checked(self.selected))
+            .with_state(AccessState::new().focusable(true).checked(self.selected));
+        if self.none {
+            node = node.with_value("transparent");
+        } else {
+            node = node.with_value(swatch_css_color(self.color));
+        }
+        node
     }
 
     pub fn paint(
@@ -902,6 +927,7 @@ impl Widget for ColorSwatchPicker {
                 AccessNode::new(Role::ListItem)
                     .with_action_target(format!("swatch:{i}"))
                     .with_name(swatch.spoken_name())
+                    .with_value(swatch_css_color(swatch.color))
                     // The cells are custom-painted synthetic descendants, so
                     // export their real logical-pixel rects for AT hit testing
                     // and overlay inspection just like the shared pointer path.

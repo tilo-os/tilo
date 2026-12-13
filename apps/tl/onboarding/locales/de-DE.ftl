@@ -43,6 +43,7 @@ d-fpy25ryh = Beschriebener Schritt
     .w-identity-setup-step-of = Identitätseinrichtung, Schritt { $step_number } von { $total_steps }: { $stage_name }
 
 d-qthaupcj = Einrichtung
+    .w-enter-word = Wort eingeben
     .w-desktop-tour = Desktop-Tour
     .w-step-of-4 = Schritt { $tour } von 4
     .w-step-of = Schritt { $step_number } von { $total_steps }

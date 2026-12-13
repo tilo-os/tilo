@@ -707,16 +707,14 @@ fn agents_are_added_managed_and_limited_from_the_page() {
 
     let agent = view
         .tree()
-        .of_kind("ui.TextInput")
+        .of_kind("ui.Dropdown")
         .into_iter()
-        .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("The agent, as the list names it"))
-        })
-        .expect("the agent field")
+        .find(|node| node.props.get("caption") == Some(&Value::text("Agent")))
+        .expect("the spend-limit agent dropdown")
         .key
         .clone();
     view.edit(&agent, &Value::text("a1"))
-        .expect("the agent is named");
+        .expect("the agent is chosen");
     let dollars = view
         .tree()
         .of_kind("ui.TextInput")
@@ -963,16 +961,15 @@ fn a_role_is_renamed_a_rule_may_be_no_access_and_an_agent_gets_its_model() {
         .expect("the model is typed");
     let agent = view
         .tree()
-        .of_kind("ui.TextInput")
+        .of_kind("ui.Dropdown")
         .into_iter()
-        .find(|node| {
-            node.props.get("placeholder") == Some(&Value::text("The agent, as the list names it"))
-        })
-        .expect("the agent field")
+        .filter(|node| node.props.get("caption") == Some(&Value::text("Agent")))
+        .nth(1)
+        .expect("the planning-model agent dropdown")
         .key
         .clone();
     view.edit(&agent, &Value::text("a1"))
-        .expect("the agent is named");
+        .expect("the agent is chosen");
     view.press_answering(
         &host,
         &me(),

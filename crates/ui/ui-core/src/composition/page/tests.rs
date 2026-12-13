@@ -32,6 +32,37 @@ fn nodes_render_as_the_elements_their_roles_name() {
 }
 
 #[test]
+fn presence_marks_render_as_colored_carets_and_selections() {
+    let mut comp = window("Notes");
+    comp.presence.push(crate::composition::ComposedPresence {
+        id: "alice".to_owned(),
+        name: "Alice".to_owned(),
+        color: [66, 133, 244],
+        rect: [120.0, 200.0, 2.0, 20.0],
+        selection: false,
+    });
+    comp.presence.push(crate::composition::ComposedPresence {
+        id: "alice".to_owned(),
+        name: "Alice".to_owned(),
+        color: [66, 133, 244],
+        rect: [100.0, 200.0, 20.0, 20.0],
+        selection: true,
+    });
+    let html = Page::new().render(&comp);
+    assert!(html.contains("class=\"tilo-presence-layer\""), "{html}");
+    assert!(
+        html.contains("class=\"tilo-presence-caret\"")
+            && html.contains("--peer:rgb(66,133,244);")
+            && html.contains("<span class=\"tilo-presence-pill\">Alice</span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"tilo-presence-sel\"") && html.contains("width:20.0px;"),
+        "{html}"
+    );
+}
+
+#[test]
 fn a_change_patches_only_what_changed_and_keeps_every_number() {
     let mut page = Page::new();
     let first = page.render(&window("Groceries"));
@@ -176,7 +207,9 @@ fn a_painted_widget_is_its_picture_with_what_acts_over_it() {
     composition.root.children.push(chart);
     let html = Page::new().render(&composition);
     assert!(
-        html.contains("<img class=\"tilo-paint\" src=\"data:image/png;base64,AAAA\" alt=\"\">"),
+        html.contains(
+            "<img class=\"tilo-paint\" src=\"data:image/png;base64,AAAA\" alt=\"\" width=\"400\" height=\"200\">"
+        ),
         "{html}"
     );
     assert!(html.contains("aria-label=\"Sales\""), "{html}");
@@ -274,6 +307,37 @@ fn a_fields_open_list_follows_its_input() {
     assert!(
         html.contains("display:flex;flex-direction:column;flex-grow:1;width:100%;min-height:32px;"),
         "{html}"
+    );
+}
+
+/// A field's default submit action (`SUBMIT_TARGET`) is triggered by Enter, never rendered as a
+/// visible `<button>` underneath the `<input>`.
+#[test]
+fn a_fields_submit_action_does_not_render_a_visible_button() {
+    let mut composition = window("Browser");
+    let mut field = Composed::new(
+        "Root[0]/TextInput[0]".to_owned(),
+        "TextInput",
+        [0.0, 48.0, 600.0, 32.0],
+    );
+    field.semantics = Some(
+        AccessNode::new(Role::TextInput)
+            .with_name("Address and search".to_owned())
+            .with_children(vec![
+                AccessNode::new(Role::Button)
+                    .with_name("Submit address".to_owned())
+                    .with_action_target(tilo_ui_base::accesskit_bridge::SUBMIT_TARGET),
+            ]),
+    );
+    composition.root.children.push(field);
+    let html = Page::new().render(&composition);
+    assert!(
+        html.contains("data-submit=\"tilo.submit\""),
+        "input carries data-submit: {html}"
+    );
+    assert!(
+        !html.contains("Submit address") && !html.contains("data-t=\"tilo.submit\""),
+        "submit action must not render a visible button: {html}"
     );
 }
 

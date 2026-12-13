@@ -283,7 +283,7 @@ type Report (readers: author and moderator) {
     banned: Bool = false
 }
 
-/// A side conversation branched off one message.
+/// A separate conversation within a channel or a direct conversation.
 type Thread {
     name: Text
     /// What has been said here so far, in a few paragraphs, as an agent last wrote it down: what
@@ -932,6 +932,17 @@ action message_person(all: Conversations, who: Actor) -> Direct (
         d.people.add(p)
     }
     d
+}
+
+/// Starts a separate chat with `who`, under the same membership as their direct conversation.
+action new_direct_thread(
+    all: Conversations,
+    who: Actor,
+    name: Text = std.say("New chat"),
+) -> Thread (icon: .plus, label: "New chat") {
+    let d = message_person(all, who)
+    let title = if name.trim() == "" { std.say("New chat") } else { name.trim() }
+    d.threads.insert(Thread(name: title))
 }
 
 /// Whether `who` may be written to here by `me`: an agent, `me`, or a person of the workspace.
@@ -2041,7 +2052,7 @@ view example_row(s: Skill, e: Example) {
                 text(e.note, role: .caption, secondary: true)
             }
         }
-        ui.Button("Remove") {
+        ui.Button("Remove", icon: .trash, role: .destructive) {
             on press: drop_example(s, e)
         }
     }
@@ -2258,7 +2269,7 @@ view start_sub_agent(all: Conversations) {
                         }
                     }
                 }
-                ui.Button("Start", role: .primary) {
+                ui.Button("Start", icon: .play, role: .primary) {
                     on press: {
                         let _ = ask_for_sub_agent(all, agent: a, job: job)
                         match direct_of(
@@ -2375,14 +2386,22 @@ view sidebar(all: Conversations) {
         .then(open(all, view: supervision))
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
         sidebar_actions: {
-            ui.Button("New channel", icon: .plus, icon_only: true, key: "Ctrl+Shift+N") {
+            ui.MenuButton("New", icon: .plus, icon_only: true) {
+                ui.MenuItem("New text channel", icon: .hash) {
+                    on choose: new_channel(all)
+                }
+                ui.MenuItem("New voice channel", icon: .volume_2) {
+                    on choose: new_voice_channel(all)
+                }
+                ui.MenuItem("New category", icon: .folder_plus) {
+                    on choose: new_category(all)
+                }
+            }
+            ui.Button("New text channel", icon: .hash, icon_only: true, key: "Ctrl+Shift+N") {
                 on press: new_channel(all)
             }
             ui.Button("New voice channel", icon: .volume_2, icon_only: true, key: "Ctrl+Shift+V") {
                 on press: new_voice_channel(all)
-            }
-            ui.Button("New category", icon: .folder_plus, icon_only: true) {
-                on press: new_category(all)
             }
             ui.Button(
                 "",
@@ -2395,10 +2414,30 @@ view sidebar(all: Conversations) {
             }
         }
         sidebar: {
-            // The places: the workspace's conversations and, under them, its agent and what is
-            // done here. A workspace holding no conversation yet says so where one would stand,
-            // in the content: the places keep the agent, which a person reaches from the first
-            // day.
+            let has_text_channels = all.channels.any(
+                x -> match x {
+                    c: Category => false,
+                    ch: TextChannel => not ch.archived,
+                    v: VoiceChannel => false,
+                    d: Direct => false,
+                },
+            )
+            let has_voice_channels = all.channels.any(
+                x -> match x {
+                    c: Category => false,
+                    ch: TextChannel => false,
+                    v: VoiceChannel => true,
+                    d: Direct => false,
+                },
+            )
+            let has_direct = all.channels.any(
+                x -> match x {
+                    c: Category => false,
+                    ch: TextChannel => false,
+                    v: VoiceChannel => false,
+                    d: Direct => d.people.contains(invoker),
+                },
+            )
             ui.NavList(selected: shown) {
                 ui.NavItem("/unread", "Unread", icon: .inbox, count: unread_total) {
                     on select: set(shown, "/unread").then(open(all, view: unread))
@@ -2546,153 +2585,181 @@ view sidebar(all: Conversations) {
                                 }
                             }
                         }
-                        ch: TextChannel => {
-                            if not ch.archived {
-                                ui.NavItem(
-                                    ch.id(),
-                                    ch.name,
-                                    icon: .hash,
-                                    item: ch,
-                                    count: unread_of_channel(ch),
-                                    secondary: draft_line(writing, ch),
-                                    mentions: mentions(ch),
-                                ) {
-                                    menu: {
-                                        ui.MenuItem("Rename channel", icon: .pencil) {
-                                            on choose: rename_channel(ch)
-                                        }
-                                        ui.MenuItem("Set the topic", icon: .file_text) {
-                                            on choose: set_topic(ch)
-                                        }
-                                        ui.MenuItem(
-                                            if ch.archived {
-                                                "Restore channel"
-                                            } else { "Archive channel" },
-                                            icon: .archive,
+                        ch: TextChannel => {}
+                        v: VoiceChannel => {}
+                        d: Direct => {}
+                    }
+                }
+                if has_text_channels {
+                    ui.NavSection("Channels", collapsible: true) {
+                        menu: {
+                            ui.MenuItem("New text channel", icon: .hash) {
+                                on choose: new_channel(all)
+                            }
+                        }
+                        for item in all.channels {
+                            match item {
+                                c: Category => {}
+                                ch: TextChannel => {
+                                    if not ch.archived {
+                                        ui.NavItem(
+                                            ch.id(),
+                                            ch.name,
+                                            icon: .hash,
+                                            item: ch,
+                                            count: unread_of_channel(ch),
+                                            secondary: draft_line(writing, ch),
+                                            mentions: mentions(ch),
                                         ) {
-                                            on choose: archive_channel(
-                                                ch,
-                                                archived: not ch.archived,
-                                            )
+                                            menu: {
+                                                ui.MenuItem("Rename channel", icon: .pencil) {
+                                                    on choose: rename_channel(ch)
+                                                }
+                                                ui.MenuItem("Set the topic", icon: .file_text) {
+                                                    on choose: set_topic(ch)
+                                                }
+                                                ui.MenuItem(
+                                                    if ch.archived {
+                                                        "Restore channel"
+                                                    } else { "Archive channel" },
+                                                    icon: .archive,
+                                                ) {
+                                                    on choose: archive_channel(
+                                                        ch,
+                                                        archived: not ch.archived,
+                                                    )
+                                                }
+                                            }
+                                            on select: set(shown, ch.id()).then(open(ch))
                                         }
                                     }
-                                    on select: set(shown, ch.id()).then(open(ch))
                                 }
+                                v: VoiceChannel => {}
+                                d: Direct => {}
                             }
                         }
-                        v: VoiceChannel => {
-                            let key = v.id()
-                            let in_call = call_members(v)
-                            ui.NavItem(
-                                key,
-                                v.name,
-                                icon: .volume_2,
-                                item: v,
-                                count: in_call.len(),
-                            ) {
-                                menu: {
-                                    ui.MenuItem("Join voice", icon: .phone) {
-                                        on choose: set(shown, key).then(open(v)).then(join_call(v))
-                                    }
-                                    if moderates(invoker) {
-                                        ui.MenuSeparator()
-                                        ui.MenuItem("Rename voice channel", icon: .pencil) {
-                                            on choose: rename_voice_channel(v)
+                    }
+                }
+                if has_voice_channels {
+                    ui.NavSection("Voice", collapsible: true) {
+                        menu: {
+                            ui.MenuItem("New voice channel", icon: .volume_2) {
+                                on choose: new_voice_channel(all)
+                            }
+                        }
+                        for item in all.channels {
+                            match item {
+                                c: Category => {}
+                                ch: TextChannel => {}
+                                v: VoiceChannel => {
+                                    let key = v.id()
+                                    let in_call = call_members(v)
+                                    ui.NavItem(
+                                        key,
+                                        v.name,
+                                        icon: .volume_2,
+                                        item: v,
+                                        count: in_call.len(),
+                                    ) {
+                                        menu: {
+                                            ui.MenuItem("Join voice", icon: .phone) {
+                                                on choose: set(shown, key)
+                                                    .then(
+                                                        open(v),
+                                                    )
+                                                    .then(
+                                                        join_call(v),
+                                                    )
+                                            }
+                                            if moderates(invoker) {
+                                                ui.MenuSeparator()
+                                                ui.MenuItem("Rename voice channel", icon: .pencil) {
+                                                    on choose: rename_voice_channel(v)
+                                                }
+                                                ui.MenuItem(
+                                                    "Delete voice channel",
+                                                    icon: .trash,
+                                                    destructive: true,
+                                                ) {
+                                                    on choose: delete_channel(all, v)
+                                                }
+                                            }
                                         }
-                                        ui.MenuItem(
-                                            "Delete voice channel",
-                                            icon: .trash,
-                                            destructive: true,
+                                        on select: set(shown, key).then(open(v))
+                                    }
+                                    for m in in_call {
+                                        ui.NavItem(
+                                            "{key}/{m.who.id()}",
+                                            m.who.name() ?? phrase("tilolang-unnamed-member"),
+                                            person: m.who,
+                                            speaking: m.speaking,
+                                            secondary: call_state(m),
+                                            parent: key,
                                         ) {
-                                            on choose: delete_channel(all, v)
+                                            on select: set(shown, key).then(open(v))
                                         }
                                     }
                                 }
-                                on select: set(shown, key).then(open(v))
+                                d: Direct => {}
                             }
-                            for m in in_call {
-                                ui.NavItem(
-                                    "{key}/{m.who.id()}",
-                                    m.who.name() ?? phrase("tilolang-unnamed-member"),
-                                    person: m.who,
-                                    speaking: m.speaking,
-                                    secondary: call_state(m),
-                                    parent: key,
-                                ) {
-                                    on select: set(shown, key).then(open(v))
+                        }
+                    }
+                }
+                // Everyone in the workspace, on a page of their own, alongside active DMs and
+                // Notes to self: the sidebar lists the conversations a person has, never every
+                // member, so a workspace with a thousand of them keeps its channels in sight.
+                if not workspace.members.people.is_empty() or has_direct {
+                    ui.NavSection("Direct messages", collapsible: true) {
+                        if not workspace.members.people.is_empty() {
+                            ui.NavItem("/people", "Everyone", icon: .users) {
+                                on select: set(shown, "/people").then(open(all, view: people))
+                            }
+                        }
+                        for item in all.channels {
+                            match item {
+                                c: Category => {}
+                                ch: TextChannel => {}
+                                v: VoiceChannel => {}
+                                d: Direct => {
+                                    // A direct conversation reads as the other person's row: their
+                                    // avatar and presence. The conversation with yourself is your
+                                    // notes, and says so. One you are not in is not yours to see.
+                                    if d.people.contains(invoker) {
+                                        if let other = other_in(d, invoker) {
+                                            ui.NavItem(
+                                                d.id(),
+                                                other.name() ?? phrase("tilolang-unnamed-member"),
+                                                person: other,
+                                                item: d,
+                                                count: unread_of(d),
+                                                secondary: draft_line(writing, d),
+                                                mentions: mentions(d),
+                                            ) {
+                                                on select: set(shown, d.id()).then(open(d))
+                                            }
+                                        } else {
+                                            ui.NavItem(
+                                                d.id(),
+                                                "Notes to self",
+                                                icon: .bookmark,
+                                                item: d,
+                                                count: unread_of(d),
+                                                secondary: draft_line(writing, d),
+                                                mentions: mentions(d),
+                                            ) {
+                                                on select: set(shown, d.id()).then(open(d))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                        d: Direct => {
-                            // A direct conversation reads as the other person's row: their
-                            // avatar and presence. The conversation with yourself is your
-                            // notes, and says so. One you are not in is not yours to see.
-                            if d.people.contains(invoker) {
-                                if let other = other_in(d, invoker) {
-                                    ui.NavItem(
-                                        d.id(),
-                                        other.name() ?? phrase("tilolang-unnamed-member"),
-                                        person: other,
-                                        item: d,
-                                        count: unread_of(d),
-                                        secondary: draft_line(writing, d),
-                                        mentions: mentions(d),
-                                    ) {
-                                        on select: set(shown, d.id()).then(open(d))
-                                    }
-                                } else {
-                                    ui.NavItem(
-                                        d.id(),
-                                        "Notes to self",
-                                        icon: .bookmark,
-                                        item: d,
-                                        count: unread_of(d),
-                                        secondary: draft_line(writing, d),
-                                        mentions: mentions(d),
-                                    ) {
-                                        on select: set(shown, d.id()).then(open(d))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
-                // The workspace's assistant: the sub-agents it started and what it runs
-                // on. Its conversation is the one under Direct messages, where the
-                // workspace's agents stand as the members they are.
-                ui.NavSection("Assistant", collapsible: true) {
-                    ui.NavItem("/assistant/sub-agents", "Sub-agents", icon: .users) {
-                        on select: set(shown, "/assistant/sub-agents")
-                            .then(open(all, view: sub_agents))
-                    }
-                    ui.NavItem("/assistant/start", "Start a sub-agent", icon: .pencil) {
-                        on select: set(shown, "/assistant/start")
-                            .then(open(all, view: start_sub_agent))
-                    }
-                    ui.NavItem("/assistant/supervision", "Supervision", icon: .gauge) {
-                        on select: set(shown, "/assistant/supervision")
-                            .then(open(all, view: supervision))
-                    }
-                }
-                // Everyone in the workspace, on a page of their own: the sidebar lists the
-                // conversations a person has, never every member, so a workspace with a
-                // thousand of them keeps its channels in sight.
-                if not workspace.members.people.is_empty() {
-                    ui.NavSection("Direct messages") {
-                        ui.NavItem("/people", "Everyone", icon: .users) {
-                            on select: set(shown, "/people").then(open(all, view: people))
-                        }
-                    }
-                }
-                // How work is done here, which the workspace's agents read before they
-                // start: a window of its own.
-                ui.NavSection("Workspace") {
-                    ui.NavItem("/skills", "Workspace skills", icon: .sparkles) {
-                        on select: set(shown, "/skills").then(open(all, view: skills))
-                    }
-                    // What people reported, for those who decide it: every report of the
-                    // workspace on one page, the open ones to decide.
-                    if moderates(invoker) {
+                // What people reported, for those who decide it: every report of the
+                // workspace on one page, the open ones to decide.
+                if moderates(invoker) {
+                    ui.NavSection("Moderation") {
                         ui.NavItem("/reports", "Reports", icon: .flag) {
                             on select: set(shown, "/reports").then(open(all, view: reports))
                         }
@@ -2708,10 +2775,9 @@ view sidebar(all: Conversations) {
         }
         content: {
             // What stands where a conversation would, while the places have one to choose. A
-            // workspace holding no channel and no one else to talk to says what is missing
-            // here, where the first one would stand.
-            if all.channels.is_empty()
-                and workspace.members.people.filter(m -> m != invoker).is_empty() {
+            // workspace holding no channel says what is missing here, where the first one would
+            // stand.
+            if all.channels.is_empty() {
                 stack(gap: .group, padding: .section, align: .center, fill) {
                     spacer()
                     ui.EmptyState(
@@ -3094,7 +3160,12 @@ view channel_members(c: TextChannel) {
                             }
                         }
                         if moderates(invoker) and p != invoker and p.kind() == .person {
-                            ui.Button("Remove", icon: .user_minus, size: .small) {
+                            ui.Button(
+                                "Remove",
+                                icon: .user_minus,
+                                size: .small,
+                                role: .destructive,
+                            ) {
                                 on press: workspace.revoke_read(
                                     workspace.members,
                                     resource: c,
@@ -3604,38 +3675,42 @@ view composer(
     }
     // While a turn works here, the button that would send stops it instead, until the person
     // types something to say.
+    state typed: RichText = RichText("")
     let stop: Option<Action> = if let t = working_turn(said) {
         .some(host.cancel(t.record))
     } else { .none }
     row(gap: .tight, align: .center, wrap: true) {
         ui.Button("Bold", icon: .bold, icon_only: true, role: .plain, size: .small) {
-            on press: insert_formatting(draft, "**bold**")
+            on press: set(typed, RichText("{typed.text}**bold**"))
         }
         ui.Button("Italic", icon: .italic, icon_only: true, role: .plain, size: .small) {
-            on press: insert_formatting(draft, "*italic*")
+            on press: set(typed, RichText("{typed.text}*italic*"))
         }
         ui.Button("Inline code", icon: .code, icon_only: true, role: .plain, size: .small) {
-            on press: insert_formatting(draft, "`code`")
+            on press: set(typed, RichText("{typed.text}`code`"))
         }
         ui.Button("Code block", icon: .file_code, icon_only: true, role: .plain, size: .small) {
-            on press: insert_formatting(draft, "```\n\n```")
+            on press: set(typed, RichText("{typed.text}\n```\n\n```"))
         }
         ui.Button("Quote", icon: .quote, icon_only: true, role: .plain, size: .small) {
-            on press: insert_formatting(draft, "> ")
+            on press: set(typed, RichText("{typed.text}\n> "))
+        }
+        ui.Button("Attach", icon: .paperclip, icon_only: true, role: .plain, size: .small) {
+            on press: file.choose(attach(draft))
         }
         spacer()
         share_menu(to)
     }
-    std.composer_draft(
-        draft,
+    std.composer(
+        typed,
         placeholder,
-        if (agent or said.any(m -> m.turn != "")) and reads_as_call(draft.body.text) {
-            run_line(to, draft.body.text)
+        if (agent or said.any(m -> m.turn != "")) and reads_as_call(typed.text) {
+            run_line(to, typed.text)
         } else {
-            send(to, reply_to: replying, draft: .some(draft)).then(set(replying, .none))
+            send(to, body: typed, reply_to: replying, attachments: draft.files)
+                .then(set(replying, .none))
         },
         speakers: speakers(said),
-        attach: .some(file.choose(attach(draft))),
         stop: stop,
     )
 }
@@ -4250,7 +4325,7 @@ view revision(
         ui.Button("Cancel") {
             on press: set(editing, .none)
         }
-        ui.Button("Save", role: .primary) {
+        ui.Button("Save", icon: .check, role: .primary) {
             on press: edit(m, revised).then(set(editing, .none))
         }
     }

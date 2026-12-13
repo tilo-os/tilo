@@ -27,7 +27,8 @@
 import {createPeerVoice} from './voice-peer.mjs';
 import {visitorLocale} from './arrival.mjs';
 import {hex} from './hex.mjs';
-import {memberText} from './json-text.mjs';
+import {memberText, objectText} from './json-text.mjs';
+import {decodeVideoObject} from './video-profile.mjs';
 import {changed as pageChanged} from './changes.mjs';
 import {AdmissionError} from './admission.mjs';
 import {adoptDeviceKey, BROWSER_DEVICES, idbStorage, openDeviceKey, rememberBrowserDevice} from './device-key.mjs';
@@ -141,7 +142,7 @@ export function profileDevice(profile, namespaces = globalThis.localStorage, slo
 function keepProfileDevice(profile, slot, device, namespaces) {
   const all = readProfileDevices(namespaces);
   all[forSlot(profile, slot)] = device;
-  namespaces?.setItem(PROFILE_DEVICES, JSON.stringify(all));
+  try { namespaces?.setItem(PROFILE_DEVICES, JSON.stringify(all)); } catch {}
 }
 function forgetBrowserDevice(publicKey, namespaces) {
   if (!publicKey || !namespaces) return;
@@ -213,7 +214,7 @@ const hostNamespace = (serverCert, index, cert = undefined, current = undefined)
     const byDevice = pick(`${PROFILE_DEVICE}:${key}:${deviceKey}`);
     if (byDevice !== current) return byDevice;
   }
-  return pick(`${PROFILE_DEVICE}:${key}:${hexKey(random(new Uint8Array(16)))}`);
+  return pick(`${PROFILE_DEVICE}:${key}:${hexKey(globalThis.crypto.getRandomValues(new Uint8Array(16)))}`);
 };
 /** The wasm runtime, loaded through the page host. */
 const pageRuntime = async desktop => (desktop ?? await import('./host.mjs')).loadRuntime?.('peer', 'tickets');
@@ -229,6 +230,173 @@ export function storageFailureCode(error) {
 }
 // Differs from `hex` in input type: accepts hex strings and nullish values in addition to bytes.
 const hexKey = key => (typeof key === 'string' ? key : hex(key ?? []));
+
+const WINDOW_VIEW_RENEW_MS = 2000;
+const WINDOW_VIEW_MAX_SIDE = 8192;
+const WINDOW_CODECS = ['h264', 'vp9', 'av1'];
+// KeyboardEvent.code is the physical key. The host applies its own keyboard layout.
+const EVDEV_KEYS = {
+  Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7,
+  Digit7: 8, Digit8: 9, Digit9: 10, Digit0: 11, Minus: 12, Equal: 13, Backspace: 14, Tab: 15,
+  KeyQ: 16, KeyW: 17, KeyE: 18, KeyR: 19, KeyT: 20, KeyY: 21, KeyU: 22, KeyI: 23,
+  KeyO: 24, KeyP: 25, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29,
+  KeyA: 30, KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34, KeyH: 35, KeyJ: 36, KeyK: 37,
+  KeyL: 38, Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43,
+  KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
+  Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, NumpadMultiply: 55,
+  AltLeft: 56, Space: 57, CapsLock: 58, F1: 59, F2: 60, F3: 61, F4: 62,
+  F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68, NumLock: 69, ScrollLock: 70,
+  Numpad7: 71, Numpad8: 72, Numpad9: 73, NumpadSubtract: 74, Numpad4: 75, Numpad5: 76,
+  Numpad6: 77, NumpadAdd: 78, Numpad1: 79, Numpad2: 80, Numpad3: 81, Numpad0: 82,
+  NumpadDecimal: 83, IntlBackslash: 86, F11: 87, F12: 88, IntlRo: 89, Convert: 92,
+  NonConvert: 94, NumpadEnter: 96, ControlRight: 97, NumpadDivide: 98, PrintScreen: 99,
+  AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105, ArrowRight: 106,
+  End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111, NumpadEqual: 117,
+  Pause: 119, IntlYen: 124, MetaLeft: 125, MetaRight: 126, ContextMenu: 127,
+};
+// DOM orders middle before right while evdev puts right first.
+const EVDEV_BUTTONS = [272, 274, 273, 275, 276];
+
+/** Return a JSON integer token without rounding a salted tab id or video sequence. */
+function windowInteger(value) {
+  if ((typeof value === 'number' && !Number.isSafeInteger(value))
+      || !['number', 'bigint', 'string'].includes(typeof value)
+      || !/^[0-9]+$/.test(String(value))) {
+    throw new TypeError('expected an unsigned window id or sequence');
+  }
+  const integer = BigInt(value);
+  if (integer > 0xffff_ffff_ffff_ffffn) throw new RangeError('window id or sequence exceeds u64');
+  return String(integer);
+}
+
+function windowInput(event, width, height) {
+  const kind = event.kind ?? event.type;
+  const position = Number.isFinite(event.x) && Number.isFinite(event.y)
+    ? {PointerMotion: {
+      x: Math.max(0, Math.min(event.x * width, width - 1)),
+      y: Math.max(0, Math.min(event.y * height, height - 1)),
+    }} : null;
+  switch (kind) {
+    case 'pointer-move':
+    case 'pointermove':
+      return position ? [position] : [];
+    case 'pointer-down':
+    case 'pointerdown':
+    case 'pointer-up':
+    case 'pointerup': {
+      const button = EVDEV_BUTTONS[event.button];
+      if (typeof button !== 'number') return [];
+      const edge = {PointerButton: {button, pressed: kind === 'pointer-down' || kind === 'pointerdown'}};
+      return position ? [position, edge] : [edge];
+    }
+    case 'wheel': {
+      if (!Number.isFinite(event.deltaX) || !Number.isFinite(event.deltaY)) return [];
+      const axis = {PointerAxis: {dx: event.deltaX, dy: event.deltaY}};
+      return position ? [position, axis] : [axis];
+    }
+    case 'key-down':
+    case 'keydown':
+    case 'key-up':
+    case 'keyup': {
+      if (event.repeat || !Object.hasOwn(EVDEV_KEYS, event.code)) return [];
+      // The host derives modifiers from the key transitions of this viewer's seat.
+      return [{Key: {keysym: EVDEV_KEYS[event.code], pressed: kind === 'key-down' || kind === 'keydown', modifiers: 0}}];
+    }
+    default: return [];
+  }
+}
+
+/** One remote window shown by this page, carried on its workspace's live session. */
+function createWindowViewer(peer, workspace) {
+  let watching;
+  let renewal;
+  const say = (host, control) => peer()?.shareControl(workspace, host, control);
+  const view = views => `{"View":${objectText({
+    views, hardware: '[]', software: JSON.stringify(WINDOW_CODECS),
+  })}}`;
+
+  function renew() {
+    const current = peer();
+    if (!current || !watching) return;
+    const {host, tab, width, height} = watching;
+    // The session may have opened its live link since the last ask.
+    current.showWindows(workspace, `[{"device":${JSON.stringify(host)},"tabs":[${tab}]}]`);
+    say(host, view(`[${objectText({tab, width, height})}]`));
+  }
+
+  function stop() {
+    if (!watching) return;
+    const {host} = watching;
+    watching = undefined;
+    clearInterval(renewal);
+    try {
+      peer()?.showWindows(workspace, '[]');
+      say(host, view('[]'));
+    } catch { /* the session may already have closed */ }
+  }
+
+  function watch({host, tab, width, height, onFrame, onControl}) {
+    host = hexKey(host).toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(host)) throw new TypeError('window host must be a 32-byte device key');
+    tab = windowInteger(tab);
+    if (![width, height].every(side => Number.isFinite(side) && side > 0)) {
+      throw new RangeError('window dimensions must be positive');
+    }
+    width = Math.max(1, Math.min(WINDOW_VIEW_MAX_SIDE, Math.round(width)));
+    height = Math.max(1, Math.min(WINDOW_VIEW_MAX_SIDE, Math.round(height)));
+    stop();
+    const watched = {host, tab, width, height, pictureWidth: width, pictureHeight: height, onFrame, onControl};
+    watching = watched;
+    try {
+      renew();
+    } catch (error) {
+      stop();
+      throw error;
+    }
+    // The host expires a View after six seconds without a renewal.
+    renewal = setInterval(() => { try { renew(); } catch {} }, WINDOW_VIEW_RENEW_MS);
+    return () => { if (watching === watched) stop(); };
+  }
+
+  function sendInput({host, tab, event}) {
+    tab = windowInteger(tab);
+    host = hexKey(host).toLowerCase();
+    if (watching?.host !== host || watching.tab !== tab) return;
+    for (const input of windowInput(event, watching.pictureWidth, watching.pictureHeight)) {
+      say(host, `{"Input":${objectText({tab, event: JSON.stringify(input)})}}`);
+    }
+  }
+
+  function requestKeyframe({host, tab, seq}) {
+    tab = windowInteger(tab);
+    host = hexKey(host).toLowerCase();
+    if (watching?.host !== host || watching.tab !== tab) return;
+    say(host, `{"Keyframe":${objectText({tab, seq: windowInteger(seq)})}}`);
+  }
+
+  function pump() {
+    for (const {from, track, tab, body} of peer()?.takeWindowEvents?.() ?? []) {
+      const watched = watching;
+      if (!watched || watched.host !== from || watched.tab !== String(tab)) continue;
+      try {
+        if (track === 'window') {
+          try {
+            const {width, height} = decodeVideoObject(body);
+            watched.pictureWidth = width;
+            watched.pictureHeight = height;
+          } catch { /* the caller still receives the original bytes */ }
+          watched.onFrame?.(body);
+        } else if (track === 'share') {
+          watched.onControl?.(body);
+        }
+      } catch (error) {
+        (globalThis.reportError ?? console.error)(error);
+      }
+    }
+  }
+
+  return {watch, sendInput, requestKeyframe, stop, pump};
+}
 
 /** `InvokeArgument` for a JavaScript value: nothing, a prompted text, or a typed object. */
 function invokeArgument(argument) {
@@ -334,9 +502,13 @@ export function createLiveLayer(peer, runtime, workspace, {
   /** Take what the workspace said since the last call: the members'
    * ephemeral previews (their presence is merged into the board as it
    * arrives, never handed on). */
-  function pump(events = JSON.parse(peer.takeLiveEvents())) {
+  function pump(events) {
+    if (events === undefined) {
+      try { events = JSON.parse(peer.takeLiveEvents()); } catch { events = []; }
+    }
+    if (!Array.isArray(events)) return;
     for (const event of events) {
-      switch (event.kind) {
+      switch (event?.kind) {
         case 'durable': durableChanged(event.record); break;
         case 'preview': preview(event.publisher, event.record, event.seq, event.ops); break;
         case 'previewEnd': preview(event.publisher, event.record, null, null); break;
@@ -574,6 +746,7 @@ async function connect({
   resetReady();
   let actions;
   let voice;
+  const windows = workspace ? createWindowViewer(() => peer, workspace) : undefined;
   let disposed = false;
   let revoked = false;
   let haltedPeer = false;
@@ -648,6 +821,7 @@ async function connect({
     if (host.address?.web?.origin) webTransportGuard().haltOrigin(host.address.web.origin);
     actions?.dispose();
     voice?.dispose();
+    windows?.stop();
     stopLive();
     try { peer?.dispose?.(); } catch {}
     forgotRevoked ??= forgetRevokedDevice({
@@ -690,9 +864,12 @@ async function connect({
         // The session's next frame carries both: the durable changes this page
         // reads, and what the members said (presence, pointers, previews).
         live.pump(durable);
-        live.pump(JSON.parse(peer.takeLiveEvents()));
+        let liveEvents = [];
+        try { liveEvents = JSON.parse(peer.takeLiveEvents()); } catch {}
+        live.pump(liveEvents);
       }
       voice?.pump(peer.takeVoiceEvents?.() ?? '[]');
+      windows?.pump();
     }
     announce();
   };
@@ -901,7 +1078,10 @@ async function connect({
         for (const row of rows) {
           if (await knownAs(pushAuth, row.id) !== name) continue;
           await actions.once(TOLD('told', 'acknowledge'), {told: row.id, device: 'Tilo Shell', by: action || 'opened'});
-          if (row.about?.app) location.hash = `#/me/${row.about.app}`;
+          if (row.about?.app) {
+            if (typeof shell?.openApp === 'function') shell.openApp(row.about.app);
+            else if (globalThis.location) globalThis.location.hash = `#/me/${row.about.app}`;
+          }
           return;
         }
       } catch { /* answered where the page next reads the log */ }
@@ -1169,7 +1349,17 @@ async function connect({
       return status(id, {waitMs: 0});
     }
 
-    const base64ToHex = b64 => Array.from(atob(String(b64 ?? '')), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+    const base64ToHex = b64 => {
+      const normalized = String(b64 ?? '').trim().replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+      let decoded;
+      try {
+        decoded = atob(padded);
+      } catch {
+        throw new ActionsError('invalid', 'invalid base64 content payload');
+      }
+      return Array.from(decoded, c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+    };
     async function contentPut(step) {
       correlation += 1;
       const result = (await ask({ContentPutRequest: {correlation, step}})).ContentPutResponse?.result;
@@ -1180,8 +1370,8 @@ async function connect({
     const nonNegInt = n => Math.max(0, Math.floor(Number(n) || 0));
     const put = Object.freeze({
       begin: async size => ({upload: (await contentPut({begin: {size: nonNegInt(size)}})).begun?.upload ?? null}),
-      append: async (upload, offset, piece) => ({written: (await contentPut({append: {upload: Math.floor(Number(upload)), offset: nonNegInt(offset), bytes: base64ToHex(piece)}})).appended?.written ?? null}),
-      finish: async upload => ({content: (await contentPut({finish: {upload: Math.floor(Number(upload))}})).finished?.content ?? null}),
+      append: async (upload, offset, piece) => ({written: (await contentPut({append: {upload: nonNegInt(upload), offset: nonNegInt(offset), bytes: base64ToHex(piece)}})).appended?.written ?? null}),
+      finish: async upload => ({content: (await contentPut({finish: {upload: nonNegInt(upload)}})).finished?.content ?? null}),
       many: async pieces => ({contents: (await contentPut({many: {files: (Array.isArray(pieces) ? pieces : []).map(base64ToHex)}})).many?.contents ?? []}),
       have: async hashes => ({present: (await contentPut({have: {hashes: (Array.isArray(hashes) ? hashes : []).map(String)}})).have?.present ?? []}),
     });
@@ -1194,17 +1384,60 @@ async function connect({
       throw failure(result.Err);
     }
 
+    async function read(app, record = '', {answer = 'reading', after = null, waitMs = 0, joined = false} = {}) {
+      correlation += 1;
+      const req = {
+        workspace,
+        app: String(app ?? ''),
+        record: String(record ?? ''),
+        joined: Boolean(joined),
+        answer,
+        ...(typeof after === 'string' && after ? {after} : {}),
+        ...(Number.isFinite(waitMs) && waitMs > 0 ? {wait_ms: Math.min(Math.trunc(waitMs), 30_000)} : {}),
+      };
+      const reply = await ask({ResourceRead: {correlation, read: req}});
+      const result = reply.ResourceReading?.result;
+      if (typeof result?.Ok === 'string') {
+        try { return JSON.parse(result.Ok); } catch { return result.Ok; }
+      }
+      if (!result?.Err) throw new ActionsError('unavailable', 'the server did not answer');
+      throw failure(result.Err);
+    }
+
+    async function listResources(app = '') {
+      return read(app, '', {answer: 'listing'});
+    }
+
+    async function contentGet(content, offset = 0, length = 0) {
+      correlation += 1;
+      const reply = await ask({
+        ContentGetRequest: {
+          correlation,
+          content: String(content ?? ''),
+          offset: nonNegInt(offset),
+          length: nonNegInt(length),
+        },
+      });
+      const result = reply.ContentGetResponse?.result;
+      if (result?.Ok) return result.Ok;
+      if (!result?.Err) throw new ActionsError('unavailable', 'the server did not answer');
+      throw failure(result.Err);
+    }
+
     return {
       catalogue,
       invoke,
       once,
       observe,
+      read,
+      listResources,
       changes,
       landed,
       status,
       cancel,
       put,
       link,
+      contentGet,
       dispose() { entries.clear(); },
     };
   }
@@ -1225,6 +1458,7 @@ async function connect({
   const page = typeof globalThis.addEventListener === 'function' ? globalThis : null;
   const leavePage = event => {
     if (event?.persisted) return;
+    windows?.stop();
     stopLive();
   };
   page?.addEventListener('pagehide', leavePage);
@@ -1251,6 +1485,7 @@ async function connect({
       unsubscribeStorage?.();
       actions?.dispose();
       voice?.dispose();
+      windows?.stop();
       stopLive();
       if (!haltedPeer) peer?.dispose();
       if (forgotRevoked) await forgotRevoked;
@@ -1405,6 +1640,13 @@ async function connect({
     },
     /** The workspace's calls (`voice-peer.mjs`), or `undefined` without a workspace. */
     get voice() { return voice; },
+    /** The workspace's remote window viewer, or `undefined` without a workspace. */
+    windows: windows && {
+      watch: windows.watch,
+      sendInput: windows.sendInput,
+      requestKeyframe: windows.requestKeyframe,
+      stop: windows.stop,
+    },
     /** This peer in the wasm runtime, for mounts that replicate through it. */
     get runtimeId() { return peer?.id ?? pageId; },
     /** Resolves once the host admitted the workspace (`phase === 'ready'`);
@@ -1800,7 +2042,9 @@ export async function forgetDeviceCertificate({store, runtime, profile, device, 
  * connection that failed (`failure-screen.mjs`, `unanswered`). */
 function hostUnreached(origin, snapshot) {
   const why = snapshot?.error ? `: ${snapshot.error}` : '';
-  return {phase: 'failed', errorCode: 'unanswered', error: `connection refused or lost before ${new URL(origin).origin} answered${why}`};
+  let label = String(origin ?? '');
+  try { label = new URL(origin).origin; } catch {}
+  return {phase: 'failed', errorCode: 'unanswered', error: `connection refused or lost before ${label} answered${why}`};
 }
 
 /** What a page says of itself once it let its session go and could not start
@@ -1838,7 +2082,13 @@ function hostRefusal(code, message, retryAfter = null, entry = null) {
 
 /** The workspace `entry` (its base URL, `…/directory/<workspace>/`) lets people into. */
 function entryWorkspace(entry) {
-  const segments = new URL(entry).pathname.split('/').filter(Boolean);
+  let pathname;
+  try {
+    pathname = new URL(entry).pathname;
+  } catch {
+    return null;
+  }
+  const segments = pathname.split('/').filter(Boolean);
   const at = segments.lastIndexOf('directory');
   return at >= 0 ? segments[at + 1] ?? null : null;
 }

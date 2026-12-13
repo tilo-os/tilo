@@ -291,6 +291,7 @@ d-gd45slyw = Umzugszeile
 d-m6xdvzmk = Umzugsseite
 
 d-ppjrgkrc = Quelle beginnen
+    .w-enter-password-or-api-key = Passwort oder API-Schlüssel eingeben
     .w-this-computer-cannot-bring-this-in = Dieser Computer kann das nicht übernehmen
     .w-connect-the-account-first-nothing-is = Verbinde zuerst das Konto. Übernommen wird erst, was du auswählst.
     .w-server = Server

@@ -501,8 +501,8 @@ view entry_detail(entry: device.JournalEntry) {
                 ui.Property("Severity", severity_words(entry.priority))
                 ui.Property("Unit", entry.unit)
                 ui.Property("Program", entry.identifier)
-                ui.Property("Process ID", pid_words)
-                ui.Property("Host", entry.hostname)
+                ui.Property("Process ID", pid_words, copyable: true)
+                ui.Property("Host", entry.hostname, copyable: true)
                 ui.Property("Boot ID", entry.boot_id, copyable: true)
                 ui.Property("Transport", entry.transport)
             }

@@ -757,7 +757,11 @@ export async function installNodeCertificate({origin, certificate, sessionCertif
   if (response.status !== 200) {
     throw installRefusal(response.status, text);
   }
-  return JSON.parse(text);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new IdentityError('install-refused', 'the node returned a malformed response');
+  }
 }
 
 /** Why a node refused an install request: `install-token-refused` (403),
@@ -770,7 +774,12 @@ const installRefusal = (status, text) => new IdentityError(
 const canonicalBase64 = certificate => typeof certificate === 'string' && /^[A-Za-z0-9+/]+=*$/.test(certificate);
 
 const unbase64url = text => {
-  const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - text.length % 4) % 4));
+  let binary;
+  try {
+    binary = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - text.length % 4) % 4));
+  } catch {
+    throw new IdentityError('malformed', 'invalid base64url encoding');
+  }
   return Uint8Array.from(binary, char => char.charCodeAt(0));
 };
 
@@ -794,7 +803,12 @@ export async function nodeInstallInfo({origin, devicePublicKey, installToken, ru
   if (response.status !== 200) {
     throw installRefusal(response.status, text);
   }
-  const info = JSON.parse(text);
+  let info;
+  try {
+    info = JSON.parse(text);
+  } catch {
+    throw new IdentityError('install-refused', 'the node returned a malformed install info response');
+  }
   const node = devicePublicKey.toLowerCase();
   if (info?.device_public_key !== node) throw new IdentityError('install-refused', 'the node at this origin has another key');
   if (!info.session) return {sessionPublicKey: null};

@@ -29,7 +29,9 @@ export const originOf = value => new URL(value).origin;
 const readJson = (store, key, fallback) => {
   try { return JSON.parse(store?.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; }
 };
-export const sameEntry = (a, b) => originOf(a.origin) === originOf(b.origin) && a.workspace === b.workspace;
+export const sameEntry = (a, b) => {
+  try { return originOf(a?.origin) === originOf(b?.origin) && a?.workspace === b?.workspace; } catch { return false; }
+};
 const validEntry = entry => {
   try { return typeof entry?.workspace === 'string' && entry.workspace && Boolean(originOf(entry.origin)); } catch { return false; }
 };
@@ -40,7 +42,7 @@ const readEntered = store => {
   const list = readJson(store, ENTERED, []);
   return Array.isArray(list) ? list.filter(keptEntry) : [];
 };
-const writeEntered = (store, list) => store?.setItem(ENTERED, JSON.stringify(list));
+const writeEntered = (store, list) => { try { store?.setItem(ENTERED, JSON.stringify(list)); } catch {} };
 
 /** The device key (hex) of the host whose certificate is `hostCert`, or
  * `null` when it names none. */
@@ -68,7 +70,9 @@ export function enteredWorkspaces(store = globalThis.localStorage) {
 /** Stop reopening `entry` on a bare entry, when it is the one chosen. */
 function unchoose(store, entry) {
   const chosen = readJson(store, CHOSEN, null);
-  if (chosen && validEntry(chosen) && sameEntry(chosen, entry)) store?.removeItem(CHOSEN);
+  if (chosen && validEntry(chosen) && sameEntry(chosen, entry)) {
+    try { store?.removeItem(CHOSEN); } catch {}
+  }
 }
 
 /** The stored list, as the runtime's rules read it (they drop what is no
@@ -176,8 +180,10 @@ export async function settleFailedWorkspace(runtime, {origin, workspace}, {hostI
 /** Keep `{origin, workspace}` as the workspace a bare entry reopens; `null` goes
  * back to the web host's home workspace. */
 export function chooseWorkspace(choice, store = globalThis.localStorage) {
-  if (choice && validEntry(choice)) store?.setItem(CHOSEN, JSON.stringify({origin: originOf(choice.origin), workspace: choice.workspace}));
-  else store?.removeItem(CHOSEN);
+  try {
+    if (choice && validEntry(choice)) store?.setItem(CHOSEN, JSON.stringify({origin: originOf(choice.origin), workspace: choice.workspace}));
+    else store?.removeItem(CHOSEN);
+  } catch {}
 }
 
 /** The workspace the person last chose to open, while this browser still

@@ -1699,7 +1699,7 @@ pub(super) fn mist_band_rect(viewport: vello::kurbo::Rect, mist: &super::geom::E
     match mist.edge {
         MistEdge::Left | MistEdge::Right => {
             let cy = y0 + mist.along * h;
-            let top = (cy - extent / 2.0).clamp(y0, y1 - extent.min(h));
+            let top = (cy - extent / 2.0).clamp(y0, (y1 - extent.min(h)).max(y0));
             let bot = (top + extent).min(y1);
             if matches!(mist.edge, MistEdge::Left) {
                 Rect::new(x0, top, x0 + depth, bot)
@@ -1709,7 +1709,7 @@ pub(super) fn mist_band_rect(viewport: vello::kurbo::Rect, mist: &super::geom::E
         }
         MistEdge::Top | MistEdge::Bottom => {
             let cx = x0 + mist.along * w;
-            let left = (cx - extent / 2.0).clamp(x0, x1 - extent.min(w));
+            let left = (cx - extent / 2.0).clamp(x0, (x1 - extent.min(w)).max(x0));
             let right = (left + extent).min(x1);
             if matches!(mist.edge, MistEdge::Top) {
                 Rect::new(left, y0, right, y0 + depth)

@@ -434,6 +434,13 @@ d-ytalmtyb = Worte zum lokalen Fortschritt
     .w-not-set-up = Nicht eingerichtet
 
 d-i67tvpqg = Settings window
+    .w-device = Gerät
+    .w-all-settings = Alle Einstellungen
+    .w-this-device = Dieses Gerät
+    .w-hardware-server = Hardware & Server
+    .w-device-server = Geräteserver
+    .w-your-devices = Deine Geräte
+    .w-configuring = { $dev_label } wird konfiguriert
     .w-diagnostics = Diagnose
     .w-settings = Einstellungen
     .w-connectivity = Verbindungen
@@ -2183,6 +2190,8 @@ d-juhocpyw = About pane
     .w-these-reports-stay-on-this-computer = Diese Berichte bleiben auf diesem Computer.
 
 d-ozpkxud5 = Themes pane
+    .w-theme-name = Theme-Name
+    .w-tilo-sans = Tilo Sans
     .w-theme-packages-could-not-be-read = Theme-Pakete konnten nicht gelesen werden
     .w-the-theme-package-is-not-installed = Das Theme-Paket ist auf diesem Gerät nicht installiert
     .w-every-app-shows-tilo-s-theme = Jede App zeigt Tilos Theme, bis das Paket hier installiert ist; deine anderen Geräte, die es haben, zeigen es.
@@ -2411,6 +2420,11 @@ d-laci57k4 = Permissions pane
     .w-workspace-access-can-t-be-checked = Der Zugriff im Arbeitsbereich ist nicht prüfbar; es ist unbekannt, was die Arbeitsbereiche vergeben haben. Versuche es erneut, wenn der Desktop fertig gestartet ist.
     .w-no-workspace-here-gives-anything-beyond = Kein Arbeitsbereich hier gibt etwas über seine eigenen Dokumente hinaus.
     .w-this-workspace = Dieser Arbeitsbereich
+    .w-take-back-this-permission = Diese Berechtigung zurücknehmen?
+    .w-it-stops-applying-at-once-review = Sie gilt sofort nicht mehr. Sieh dir zuerst ihre Aktivität an, wenn du unsicher bist.
+    .w-keep-permission = Berechtigung behalten
+    .w-review-activity-first = Zuerst die Aktivität ansehen
+    .w-take-back-permission = Berechtigung zurücknehmen
 
 d-3mj4u2bp = Einfügekürzel-Wörter
     .w-pastes-with-ctrl-shift-v = Fügt mit Strg+Umschalt+V ein
@@ -3169,6 +3183,8 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-the-device = Das Gerät
     .w-what-it-may-do-there = Was es dort tun darf
     .w-everything = Alles
+    .w-agent = Agent
+    .w-workspace-members-share-the-workspace-s = Mitglieder eines Arbeitsbereichs teilen dessen Verschlüsselungsschlüssel; streng vertrauliche Dokumente gehören daher in einen eigenen Arbeitsbereich.
 
 d-2tais4qi = Eine Berechtigung geben
     .doc = Gibt `subject` die Berechtigung `permission`, so lange wie `lasts` sagt: eine bis `until` endet an `day` zur Uhrzeit `at` und wird gegeben, sobald beides gewählt ist und noch bevorsteht.

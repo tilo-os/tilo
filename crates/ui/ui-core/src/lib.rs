@@ -190,6 +190,7 @@ pub mod text_input {
     pub use tilo_presentation::text_input::{Failure, Receipt, Resolver};
 }
 pub mod terminal;
+mod web;
 pub mod widget;
 pub mod window_icon;
 

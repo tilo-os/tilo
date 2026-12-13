@@ -403,6 +403,7 @@ d-vs7efbe6 = Sammlung
     .w-comparison = Vergleich
 
 d-kxbrjtkd = Sitzungsfenster
+    .w-active-side = Aktive Seite
     .w-untitled-comparison = Unbenannter Vergleich
     .w-diff = Vergleich
     .w-merge = Zusammenführen

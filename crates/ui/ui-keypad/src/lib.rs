@@ -1599,6 +1599,8 @@ impl Widget for KeyPad {
 #[cfg(test)]
 mod tests;
 
+mod web;
+
 include!(concat!(env!("OUT_DIR"), "/component_registry.rs"));
 
 /// The on-screen keyboard's key pad, which a window builds by name beside the toolkit's

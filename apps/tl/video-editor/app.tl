@@ -4938,7 +4938,7 @@ template view mix_inspector(p: Project, playhead: State<Float>) {
         for t in ordered_tracks(p) {
             stack(gap: .tight) {
                 row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: t.name, fill)
+                    ui.TextInput(bind: t.name, placeholder: std.say("Track name"), fill)
                     ui.Button(
                         "",
                         icon: .trash_2,
@@ -6013,7 +6013,7 @@ template view inspector(
             }
         }
     } else if let m = media {
-        ui.TextInput(bind: m.name, title: true)
+        ui.TextInput(bind: m.name, placeholder: std.say("Media name"), title: true)
         ui.Text(form_words(m.form), role: .caption, secondary: true)
         if m.form == .title {
             ui.TextInput(bind: m.words, placeholder: std.say("Words"), lines: 3) {

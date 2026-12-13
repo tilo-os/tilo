@@ -2,6 +2,15 @@
 
 This guide covers testing Tilo **without opening a window**: a session on the offscreen backend, the control socket that drives it, the Python harnesses that put the tree's own apps in it, and the ways to measure what the frame loop does. Every command below writes PNG and JSON to disk; nothing needs a display server attached to your terminal.
 
+## Quick reference (one command per workflow)
+
+| Goal | Command |
+|---|---|
+| **Open ONE standalone native app window** (no nested Tilo OS shell) | `cargo app notes` (`--no-build` to reuse staged build; `--stop` to stop daemon) |
+| **Headless screenshot of an app or shell view** (fast, no compositor/GPU) | `cargo app shot notes --viewport 1280x800` / `cargo app shot shell --scenario "the default shell"` |
+| **Drive an app via actions/resources → headless screenshot** | `tools/dev/headless.sh up --apps notes` → `tools/dev/headless.sh do ...` → `tools/dev/headless.sh theme light` → `tools/dev/headless.sh shot out.png --window notes` |
+| **Open a live shell view headlessly** (seeded apps, `tilo` actions, screenshots) | `cargo shell` (`--ready /tmp/shell.json` for scripts; `--size WxH --scale S`) |
+
 Four layers, each useful on its own:
 
 1. **`tilo-session --backend headless`** — the real session binary, painting into an off-screen texture instead of a display, publishing the same sockets and files a login session does.

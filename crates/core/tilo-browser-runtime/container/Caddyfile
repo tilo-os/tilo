@@ -140,15 +140,21 @@
 		}
 	}
 
-	# A workspace's app as a web page, /w/<workspace>/<app>[/<target>]: the
-	# deployment's server renders it, and answers its address here, at this
-	# site's own origin, so the page proves itself with the device this
-	# browser already keeps for the site.
-	handle /w/* {
-		# The server as its own address: a deployment's edge names it as it is
-		# reached (the stack's tls container matches it by that name).
-		reverse_proxy {$TILO_WEB_SERVER:127.0.0.1:9} {
-			header_up Host {upstream_hostport}
+	# Client-side tilolang-web WASM engine and bundled `.tl` app catalog.
+	handle /tilolang-web/* {
+		root * {$TILO_WEB_SITE:/srv/tilo-web}
+		header Cache-Control "no-cache"
+		file_server {
+			precompressed br zstd
+		}
+	}
+
+	# Webfont cuts referenced by `/fonts/*.woff2` in `page.css`.
+	handle /fonts/* {
+		root * {$TILO_WEB_SITE:/srv/tilo-web}/tilolang-web
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server {
+			precompressed br zstd
 		}
 	}
 

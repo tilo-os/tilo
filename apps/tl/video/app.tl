@@ -482,7 +482,12 @@ view video(c: Clip) {
                                         ui.ListRow(title: item.title, icon: .film) {
                                             on activate: play_queued(lib, item)
                                         }
-                                        ui.Button("Remove from queue", icon: .x, icon_only: true) {
+                                        ui.Button(
+                                            "Remove from queue",
+                                            icon: .x,
+                                            icon_only: true,
+                                            role: .destructive,
+                                        ) {
                                             on press: remove_queued(lib, item)
                                         }
                                     }
@@ -507,7 +512,7 @@ view video(c: Clip) {
                                     on activate: play_clip(lib, v.clip)
                                 }
                             }
-                            ui.Button("Clear recent videos", icon: .trash) {
+                            ui.Button("Clear recent videos", icon: .trash, role: .destructive) {
                                 on press: clear_recent(r)
                             }
                         }
@@ -520,7 +525,12 @@ view video(c: Clip) {
                                 ui.ListRow(pl.name, icon: .list_music) {
                                     on activate: add_to_playlist(lib, pl, c)
                                 }
-                                ui.Button("Delete shared playlist", icon: .trash, icon_only: true) {
+                                ui.Button(
+                                    "Delete shared playlist",
+                                    icon: .trash,
+                                    icon_only: true,
+                                    role: .destructive,
+                                ) {
                                     on press: delete_playlist(lib, pl)
                                 }
                             }
@@ -559,6 +569,7 @@ view video(c: Clip) {
                                         "Delete timestamp annotation",
                                         icon: .trash,
                                         icon_only: true,
+                                        role: .destructive,
                                     ) {
                                         on press: delete_bookmark(lib, b)
                                     }

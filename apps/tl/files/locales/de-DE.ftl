@@ -555,6 +555,7 @@ d-n9jkqy4o = Dateien
 
 d-z6cheebf = Orte
     .w-places = Orte
+    .w-library = Mediathek
     .w-workspaces = Arbeitsbereiche
     .w-cloud = Cloud
     .w-import-from = Importieren aus

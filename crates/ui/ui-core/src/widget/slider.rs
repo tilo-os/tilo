@@ -1443,10 +1443,14 @@ impl Widget for Slider {
             .accessible_name
             .as_deref()
             .and_then(|name| tilo_ui_base::i18n::spoken_name(name, self.name_resolved));
+        let step = self
+            .step
+            .unwrap_or_else(|| ((self.range.1 - self.range.0).abs() / 100.0).max(0.01));
         let mut node = AccessNode::new(Role::Slider)
             .with_semantic_key(self.identity().unwrap_or("slider"))
             .with_optional_name(name)
             .with_value(self.spoken_value())
+            .with_numeric_range(self.range.0, self.range.1, step, self.value)
             .with_state(
                 AccessState::new()
                     .focusable(self.is_focusable())

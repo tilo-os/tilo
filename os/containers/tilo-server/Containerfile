@@ -55,26 +55,38 @@ RUN --mount=type=bind,from=rpms,source=/repo,target=/repo \
     && /usr/bin/busybox mkdir -p /etc/pki/ca-trust/extracted/pem \
     && /usr/bin/busybox mv /ca-bundle.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
     && /usr/bin/busybox test -s /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+    && /usr/bin/busybox mkdir -p -m 0700 /var/lib/tilo /var/lib/tilo-server /etc/tilo /run/tilo-server \
+    && /usr/bin/busybox chown 10001:10001 /var/lib/tilo /var/lib/tilo-server /etc/tilo /run/tilo-server \
     && ! /usr/bin/busybox find / -xdev \
         \( -name 'libssl.so*' -o -name 'libcrypto.so*' -o -name openssl \) \
         -print -quit | /usr/bin/busybox grep -q .
+
+LABEL org.opencontainers.image.title="Tilo server" \
+      org.opencontainers.image.description="Always-on authenticated Tilo workspace server daemon (iroh + HTTPS/WebTransport)" \
+      org.opencontainers.image.source="https://code.tilo.so/tilo/tilo" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY bin/tilo /usr/bin/tilo
 COPY bin/tilo-runtime /usr/bin/tilo-runtime
 COPY os/containers/tilo-server/tilo-home-peer /usr/bin/tilo-home-peer
 RUN /usr/bin/busybox chmod 0755 /usr/bin/tilo-home-peer /usr/bin/tilo /usr/bin/tilo-runtime
 
-# Where the daemon writes state + reads config. The container
-# operator mounts a volume here for persistence.
+USER 10001:10001
+
+# Where the daemon writes state + reads config. Named volumes mounted here
+# inherit the pre-created 10001:10001 (0700) ownership on first start.
 VOLUME ["/var/lib/tilo-server", "/var/lib/tilo", "/etc/tilo"]
 
-# Iroh uses UDP + hole-punching, but for a public-relay deployment
-# a stable UDP port is nice to have. iroh's default bind is
-# ephemeral; the config file lets an operator pin a fixed port.
+# Iroh peer-to-peer UDP transport (with encrypted relay fallback and NAT
+# traversal when a direct path is unavailable).
 EXPOSE 4433/udp
-# The server's own web UI: its pages, their script and the page protocol are linked into
-# the daemon, so no asset tree is copied in. HTTPS on the port its configuration names.
+# HTTPS (TCP) and WebTransport/HTTP3 (UDP) peer endpoints on the port
+# web_listen names. The client-side Web Shell is served separately by web-entry.
 EXPOSE 8443/tcp
+EXPOSE 8443/udp
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 \
+    CMD ["/usr/bin/tilo-home-peer", "--healthcheck"]
 
 # Default command: the daemon.
 ENTRYPOINT ["/usr/bin/tilo-home-peer"]

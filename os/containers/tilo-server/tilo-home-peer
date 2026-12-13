@@ -1,47 +1,102 @@
 #!/usr/bin/busybox sh
 set -eu
 
+# Shared environment for both the daemon and `--healthcheck`, so status probes
+# always look in the exact same state/profile/identity paths as the daemon.
+TILO_IDENTITY_ROOT=${TILO_IDENTITY_ROOT:-/var/lib/tilo}
+TILO_RUNTIME_PROFILE=${TILO_RUNTIME_PROFILE:-/var/lib/tilo-server}
+HOME=${HOME:-$TILO_RUNTIME_PROFILE}
+XDG_STATE_HOME=${XDG_STATE_HOME:-$TILO_RUNTIME_PROFILE/state}
+TILO_SERVER_CONFIG=${TILO_SERVER_CONFIG:-/etc/tilo/server.toml}
+export TILO_IDENTITY_ROOT TILO_RUNTIME_PROFILE HOME XDG_STATE_HOME TILO_SERVER_CONFIG
+
+if [ "${1:-}" = "--healthcheck" ]; then
+    exec /usr/bin/tilo status --daemon
+fi
+
 if [ -e /var/lib/tilo-server/decommissioned ]; then
     echo "This Tilo server is decommissioned; services remain stopped"
     exec /usr/bin/busybox sleep infinity
 fi
 
-# This machine's identity and the login that joins it live on the volume an operator persists,
-# so one ticket is spent once per volume, never once per start.
-TILO_IDENTITY_ROOT=${TILO_IDENTITY_ROOT:-/var/lib/tilo}
-export TILO_IDENTITY_ROOT
-
-# The device's one daemon keeps what a server keeps, as its configuration says, its state on the
-# server volume.
-export HOME=/var/lib/tilo-server TILO_RUNTIME_PROFILE=/var/lib/tilo-server
-export TILO_SERVER_CONFIG=/etc/tilo/server.toml
+# Ensure identity, profile, state and config directories exist with 0700
+# permissions so fresh Docker/Podman volumes never fail private-dir checks.
+config_dir=$(/usr/bin/busybox dirname "$TILO_SERVER_CONFIG")
+/usr/bin/busybox mkdir -p -m 0700 \
+    "$TILO_IDENTITY_ROOT" \
+    "$TILO_RUNTIME_PROFILE" \
+    "$XDG_STATE_HOME" \
+    "$config_dir"
+/usr/bin/busybox chmod 0700 \
+    "$TILO_IDENTITY_ROOT" \
+    "$TILO_RUNTIME_PROFILE" \
+    "$XDG_STATE_HOME" 2>/dev/null || true
 
 # A volume that already holds its device key, certificate and login is one of the person's
 # devices: a ticket handed to it is left unspent. An empty volume is a machine joining an
-# existing owner, and the one secret that does it is the ticket `tilo device add` printed on an
-# owner device, which the daemon spends at its first start, as it spends a system credential.
+# existing owner, and the one secret that does it is the ticket `tilo device add --server`
+# printed on an owner device, which the daemon spends at its first start.
 credentials=/run/tilo-server/credentials
-/usr/bin/busybox mkdir -p -m 0700 "$credentials"
+if ! /usr/bin/busybox mkdir -p -m 0700 "$credentials" 2>/dev/null; then
+    credentials="$TILO_RUNTIME_PROFILE/.credentials"
+    /usr/bin/busybox mkdir -p -m 0700 "$credentials"
+fi
 /usr/bin/busybox rm -f "$credentials/tilo.ticket"
 if ! ls "$TILO_IDENTITY_ROOT/device/certs/"*.bin >/dev/null 2>&1 \
-    || [ ! -s "$TILO_RUNTIME_PROFILE/state/tilo/device/login.json" ]; then
+    || [ ! -s "$XDG_STATE_HOME/tilo/device/login.json" ]; then
     if [ -z "${TILO_TICKET:-}" ]; then
-        echo 'no identity on this volume: make a ticket with `tilo device add` and pass it as TILO_TICKET' >&2
+        echo 'tilo-server: no identity on this volume: make a ticket with `tilo device add --server` and pass it as TILO_TICKET' >&2
         exit 1
     fi
     (umask 077 && printf '%s\n' "$TILO_TICKET" > "$credentials/tilo.ticket")
 fi
 export CREDENTIALS_DIRECTORY=$credentials
-# The name the person's devices show it by.
+
+# The name the person's devices show this server by.
 export HOSTNAME="${TILO_DEVICE_NAME:-Home server}"
 
-if [ ! -s /etc/tilo/server.toml ]; then
-    umask 022
-    printf '%s\n' \
-        'iroh_listen = "0.0.0.0:4433"' \
-        'trust_policy = { kind = "allow_matching_user" }' \
-        'work = { from = "own_devices" }' \
-        > /etc/tilo/server.toml
+# Optional loopback plain-HTTP listener (read directly by tilo-runtime).
+if [ -n "${TILO_WEB_PLAIN_LISTEN:-}" ]; then
+    export TILO_WEB_PLAIN_LISTEN
 fi
 
+# Generate server.toml on first boot from environment variables if absent.
+web_listen=${TILO_WEB_LISTEN:-0.0.0.0:8443}
+if [ ! -s "$TILO_SERVER_CONFIG" ]; then
+    if { [ -n "${TILO_TLS_CERT:-}" ] && [ -z "${TILO_TLS_KEY:-}" ]; } \
+        || { [ -z "${TILO_TLS_CERT:-}" ] && [ -n "${TILO_TLS_KEY:-}" ]; }; then
+        echo 'tilo-server: TILO_TLS_CERT and TILO_TLS_KEY must both be set together' >&2
+        exit 1
+    fi
+
+    umask 022
+    {
+        printf 'iroh_listen = "0.0.0.0:4433"\n'
+        printf 'trust_policy = { kind = "allow_matching_user" }\n'
+        printf 'work = { from = "own_devices" }\n'
+        if [ -n "$web_listen" ] && [ "$web_listen" != "none" ] && [ "$web_listen" != "off" ]; then
+            printf 'web_listen = "%s"\n' "$web_listen"
+        fi
+        if [ -n "${TILO_WEB_ENTRY:-}" ]; then
+            web_entry=$TILO_WEB_ENTRY
+            case "$web_entry" in
+                */) ;;
+                *) web_entry="$web_entry/" ;;
+            esac
+            printf 'web_entry = "%s"\n' "$web_entry"
+        fi
+        if [ -n "${TILO_TLS_CERT:-}" ] && [ -n "${TILO_TLS_KEY:-}" ]; then
+            printf '\n[web_tls.files]\n'
+            printf 'chain = "%s"\n' "$TILO_TLS_CERT"
+            printf 'key = "%s"\n' "$TILO_TLS_KEY"
+            if [ -n "${TILO_DOMAIN:-}" ]; then
+                printf 'host = "%s"\n' "$TILO_DOMAIN"
+            fi
+        else
+            printf 'web_tls = "local"\n'
+        fi
+    } > "$TILO_SERVER_CONFIG"
+fi
+
+echo "tilo-server: starting \"$HOSTNAME\" (config=$TILO_SERVER_CONFIG, web=$web_listen, iroh=0.0.0.0:4433)"
 exec /usr/bin/tilo-runtime "$@"

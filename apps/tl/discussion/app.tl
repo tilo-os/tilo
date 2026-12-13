@@ -271,7 +271,7 @@ view comment_row(
                     ui.Button("Cancel") {
                         on press: set(editing, .none)
                     }
-                    ui.Button("Save", role: .primary) {
+                    ui.Button("Save", icon: .check, role: .primary) {
                         on press: edit(c, revised).then(set(editing, .none))
                     }
                 }

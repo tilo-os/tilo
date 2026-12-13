@@ -161,6 +161,9 @@ pub struct ViewInstance {
     /// What follows a step that waited (`a.then(b)`, whose `a` waits on a call): the
     /// invocation it waits on to end, and `b` with the act it is part of, run once `a` is done.
     then_waiting: RefCell<Vec<(crate::ids::RunId, ActionRef, Option<String>)>>,
+    /// Handler continuations (`let x = foreign.action(); ...`) suspended waiting on a foreign
+    /// call's typed answer: `(call_id, answer_steps_aref, gesture)`.
+    answer_waiting: RefCell<Vec<(String, ActionRef, Option<String>)>>,
     /// Whether the person held Shift with the press whose action runs now: on what can be
     /// undone, that press is their yes to what the workspace asks first.
     shift_held: std::cell::Cell<bool>,
@@ -261,6 +264,7 @@ impl ViewInstance {
             begun: RefCell::default(),
             streams,
             then_waiting: RefCell::default(),
+            answer_waiting: RefCell::default(),
             shift_held: std::cell::Cell::new(false),
             place_asks: std::cell::Cell::new(0),
         };
@@ -804,6 +808,19 @@ impl ViewInstance {
             RuntimeError::BadArgs(format!("event `{event}` of `{key}` carries no value"))
         })?;
         self.read_states(&mut aref)?;
+        if let Some(Value::Text(text)) = value {
+            match self.core.entry_fill(&mut aref, text) {
+                Ok(true) => {}
+                Ok(false) => return Ok(None),
+                Err(fail) => {
+                    let fail = match fail {
+                        crate::engine::HostFail::Trap(message) => message,
+                        crate::engine::HostFail::Suspend => "the entry is suspended".to_owned(),
+                    };
+                    return Err(RuntimeError::BadArgs(fail));
+                }
+            }
+        }
         Ok(Some(aref))
     }
 
@@ -1558,59 +1575,114 @@ impl ViewInstance {
         aref: &ActionRef,
         gesture: Option<&str>,
     ) -> Result<InvokeOutcome, RuntimeError> {
-        let [Value::Action(first), Value::Text(id), Value::List(captures)] = aref.args.as_slice()
-        else {
+        let [Value::Action(first), Value::Text(_), Value::List(_)] = aref.args.as_slice() else {
             return Err(RuntimeError::BadArgs("a malformed handler answer".into()));
         };
         // The steps after a binding run only on the answer its action gives: an action
-        // that is refused, fails, or waits on a call answers none.
+        // that waits on a foreign call saves this continuation until the host answers it.
         match self.run_in(first, gesture)? {
-            InvokeOutcome::Done(answer) => {
-                let Some(module) = aref.author.as_ref() else {
-                    return Err(RuntimeError::NotFound(
-                        "the module a handler's steps are in".into(),
-                    ));
-                };
-                // The steps are the view's own code, so they run in a frame of its
-                // window: what they read and set is that window's state.
-                let Some(package) = self.core.registry.borrow().package(module) else {
-                    return Err(RuntimeError::NotFound(format!("module {module}")));
-                };
-                let Some(steps) = package.meta.at_event.iter().find(|f| f.id == *id) else {
-                    return Err(RuntimeError::NotFound(format!(
-                        "the steps after a binding: `{id}`"
-                    )));
-                };
-                let mut given = Vec::with_capacity(captures.len().saturating_add(1));
-                given.push(answer);
-                for capture in captures {
-                    given.push(match capture {
-                        Value::State { key, scalar } => self.state_now(key, *scalar),
-                        other => other.clone(),
-                    });
-                }
-                let next = self.core.call_in_view(
-                    &package,
-                    &tilolang::ir::at_event_export(id),
-                    &steps.params,
-                    &given,
-                    &self.live.window,
-                    &self.live.viewer,
-                    &steps.result,
-                )?;
-                match next {
-                    Value::Action(mut next) => {
-                        self.read_states(&mut next)?;
-                        self.run_in(&next, gesture)
-                    }
-                    other => Err(RuntimeError::BadArgs(format!(
-                        "a handler's steps answer an action, not {}",
-                        other.kind_name()
-                    ))),
-                }
+            InvokeOutcome::Done(answer) => self.finish_answer_steps(aref, answer, gesture),
+            InvokeOutcome::Asked(call) => {
+                self.answer_waiting.borrow_mut().push((
+                    call.clone(),
+                    ActionRef::clone(aref),
+                    gesture.map(str::to_owned),
+                ));
+                Ok(InvokeOutcome::Asked(call))
             }
             other => Ok(other),
         }
+    }
+
+    fn finish_answer_steps(
+        &self,
+        aref: &ActionRef,
+        answer: Value,
+        gesture: Option<&str>,
+    ) -> Result<InvokeOutcome, RuntimeError> {
+        let [_, Value::Text(id), Value::List(captures)] = aref.args.as_slice() else {
+            return Err(RuntimeError::BadArgs("a malformed handler answer".into()));
+        };
+        let Some(module) = aref.author.as_ref() else {
+            return Err(RuntimeError::NotFound(
+                "the module a handler's steps are in".into(),
+            ));
+        };
+        let Some(package) = self.core.registry.borrow().package(module) else {
+            return Err(RuntimeError::NotFound(format!("module {module}")));
+        };
+        let Some(steps) = package.meta.at_event.iter().find(|f| f.id == *id) else {
+            return Err(RuntimeError::NotFound(format!(
+                "the steps after a binding: `{id}`"
+            )));
+        };
+        let mut given = Vec::with_capacity(captures.len().saturating_add(1));
+        given.push(answer);
+        for capture in captures {
+            given.push(match capture {
+                Value::State { key, scalar } => self.state_now(key, *scalar),
+                other => other.clone(),
+            });
+        }
+        let next = self.core.call_in_view(
+            &package,
+            &tilolang::ir::at_event_export(id),
+            &steps.params,
+            &given,
+            &self.live.window,
+            &self.live.viewer,
+            &steps.result,
+        )?;
+        match next {
+            Value::Action(mut next) => {
+                self.read_states(&mut next)?;
+                self.run_in(&next, gesture)
+            }
+            other => Err(RuntimeError::BadArgs(format!(
+                "a handler's steps answer an action, not {}",
+                other.kind_name()
+            ))),
+        }
+    }
+
+    /// Resume any view handler (`let x = ...` or `a.then(b)`) waiting on foreign call `call_id`.
+    /// Passing `Some(value)` runs the continuation with `value`; `None` cancels it cleanly.
+    pub fn answer_pending_call(
+        &self,
+        call_id: &str,
+        answer: Option<Value>,
+    ) -> Result<Option<InvokeOutcome>, RuntimeError> {
+        let pending_answer = {
+            let mut waiting = self.answer_waiting.borrow_mut();
+            waiting
+                .iter()
+                .position(|(id, ..)| id == call_id)
+                .map(|idx| waiting.remove(idx))
+        };
+        if let Some((_, aref, gesture)) = pending_answer {
+            return match answer {
+                Some(val) => self
+                    .finish_answer_steps(&aref, val, gesture.as_deref())
+                    .map(Some),
+                None => Ok(None),
+            };
+        }
+        let pending_then = {
+            let mut waiting = self.then_waiting.borrow_mut();
+            waiting
+                .iter()
+                .position(|(id, ..)| id == call_id)
+                .map(|idx| waiting.remove(idx))
+        };
+        if let Some((_, next, gesture)) = pending_then {
+            return match answer {
+                Some(_) if self.applies_here(&next) => {
+                    self.run_in(&next, gesture.as_deref()).map(Some)
+                }
+                _ => Ok(None),
+            };
+        }
+        Ok(None)
     }
 
     /// Whether the follow-up `next` of a `then` applies to what it acts on, as its `applies`
@@ -2022,6 +2094,15 @@ impl ViewInstance {
         let node = self.live.find(key)?;
         let binding = node.binding.clone().or_else(|| self.begun_binding(key))?;
         binding.field().map(|(at, _)| at.clone())
+    }
+
+    /// The resource and field name the control `key` edits, as the view draws it now.
+    pub fn bound_field_binding(&self, key: &str) -> Option<(ResourceRef, String)> {
+        let node = self.live.find(key)?;
+        let binding = node.binding.clone().or_else(|| self.begun_binding(key))?;
+        binding
+            .field()
+            .map(|(at, field)| (at.clone(), field.to_owned()))
     }
 
     /// Whether the control `key` is the view's own state: it holds no resource's field, and is

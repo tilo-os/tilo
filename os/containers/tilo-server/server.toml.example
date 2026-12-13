@@ -12,13 +12,23 @@ iroh_listen = "0.0.0.0:4433"
 # See README.md before changing this for a cross-user workspace.
 trust_policy = { kind = "allow_matching_user" }
 
-# The server serves its own web UI, on by default: the pages its members open in a browser.
-# It is on unless its person turns it off from one of their devices, so nothing here
-# switches it; this names where it answers, and the certificate it answers with.
+# HTTPS (TCP) and WebTransport/HTTP3 (UDP) peer endpoints, on by default.
+# Its person can toggle it from any device via the `web.serve` action on the
+# server's entry in their Servers workspace. The client-side Web Shell itself
+# is served separately by `web-entry` (and advertised via `web_entry` below).
 web_listen = "0.0.0.0:8443"
+
+# Optional origin (ending in `/`) of the Web Shell (`web-entry`) paired with
+# this server, announced in catalogue locators so share links open there.
+# web_entry = "https://tilo.example/"
+
 # The certificate is one its person's local CA issues, kept on the server's volume, which
 # their own devices trust, until the deployment names a PEM chain and key:
-# web_tls = { files = { chain = "/run/secrets/tls-chain.pem", key = "/run/secrets/tls-key.pem", host = "server.example" } }
+#
+# [web_tls.files]
+# chain = "/run/secrets/tls-chain.pem"
+# key = "/run/secrets/tls-key.pem"
+# host = "server.example"
 web_tls = "local"
 
 # `allow_matching_user` hosts open an owner workspace when it first subscribes.

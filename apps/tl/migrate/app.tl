@@ -542,7 +542,11 @@ view source_start(g: Migration) {
                 }
                 field("Password or key", help: "Kept in this computer's vault.") {
                     ui.Labelled("Password or key") {
-                        ui.TextInput(bind: secret, secret: true)
+                        ui.TextInput(
+                            bind: secret,
+                            secret: true,
+                            placeholder: "Enter password or API key",
+                        )
                     }
                 }
             }
@@ -591,7 +595,7 @@ view migration_body(g: Migration) {
         }
         section("What to bring in") {
             if g.items.is_empty() {
-                ui.EmptyState("The review found nothing to bring in", inline: true)
+                ui.EmptyState("The review found nothing to bring in", icon: .inbox, inline: true)
             } else {
                 // The rows are built as they scroll into view, so a source of ten thousand items
                 // costs the rows on screen. An item has no page of its own: its row is all of it.

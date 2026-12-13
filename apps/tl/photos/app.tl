@@ -2831,14 +2831,14 @@ view viewer(
                 on press: file.save(export_photo(p), name: p.name)
             }
             if p.edited != "" {
-                ui.Button("Reset edits", icon: .undo_2) {
+                ui.Button("Reset edits", icon: .undo_2, role: .destructive) {
                     on press: reset_edits(p)
                 }
             }
             ui.Button("Share", icon: .screen_share) {
                 on press: copy_link(lib, p).then(set(shared, photo_link(p)))
             }
-            ui.Button("Remove", icon: .trash, keys: ["Delete"]) {
+            ui.Button("Remove", icon: .trash, role: .destructive, keys: ["Delete"]) {
                 on press: set(confirming, true)
             }
         }
@@ -3081,7 +3081,7 @@ view album_editor(lib: Library, deleting: State<Bool>) {
                     on press: cancel_album_draft(lib)
                 }
                 if draft.album != "" {
-                    ui.Button("Delete album", icon: .trash) {
+                    ui.Button("Delete album", icon: .trash, role: .destructive) {
                         on press: set(deleting, true)
                     }
                 }
@@ -3213,7 +3213,7 @@ fn analysis_word(phase: Text) -> Text {
 /// map, and the picture as a file to save.
 view details_fields(lib: Library, p: Photo) {
     stack(gap: .related) {
-        ui.TextInput(bind: p.name, title: true)
+        ui.TextInput(bind: p.name, placeholder: "Photo name", title: true)
         row(gap: .related, wrap: true) {
             ui.TextInput(bind: p.captured_at, placeholder: "Captured time", fill)
             ui.TextInput(bind: p.folder, placeholder: "Folder", fill)

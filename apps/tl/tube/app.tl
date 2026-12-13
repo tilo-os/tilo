@@ -2198,7 +2198,7 @@ view watched_page(h: WatchEntry) {
 view history_list(yt: YouTube, in_column: Bool) {
     let entries = my_history(yt, invoker)
     if entries.is_empty() {
-        ui.EmptyState("Nothing watched yet")
+        ui.EmptyState("Nothing watched yet", icon: .history)
     } else {
         std.list(entries, in_column: in_column) { (entry, at) ->
             ui.ListItem(item: entry, presence: at) {
@@ -2714,7 +2714,12 @@ view comments_section(
                                 text(r.text, role: .caption)
                                 spacer()
                                 if r.member == .some(invoker) or r.member == .none {
-                                    ui.Button("Delete", icon: .trash, icon_only: true) {
+                                    ui.Button(
+                                        "Delete",
+                                        icon: .trash,
+                                        icon_only: true,
+                                        role: .destructive,
+                                    ) {
                                         on press: retract_reply(r)
                                     }
                                 }
@@ -2934,7 +2939,13 @@ view settings_page(yt: YouTube) {
                     icon: .monitor,
                 ) {
                     trailing: {
-                        ui.Button("Revoke device", icon: .trash, icon_only: true, size: .small) {
+                        ui.Button(
+                            "Revoke device",
+                            icon: .trash,
+                            icon_only: true,
+                            size: .small,
+                            role: .destructive,
+                        ) {
                             on press: revoke_device(yt, d)
                         }
                     }

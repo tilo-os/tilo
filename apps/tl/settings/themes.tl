@@ -160,7 +160,7 @@ template view theme_editor(t: settings.ThemeRecord) {
     }
     ui.Section("Name and polarity") {
         setting("Name", "What the theme is called") {
-            ui.TextInput(bind: t.name)
+            ui.TextInput(bind: t.name, placeholder: "Theme name")
         }
         setting("Dark", "Light ink on dark surfaces; turning it keeps the hue") {
             ui.Toggle(shown: t.dark, label: "Dark") {
@@ -170,7 +170,7 @@ template view theme_editor(t: settings.ThemeRecord) {
             }
         }
         setting("High contrast", "The theme's own high-contrast palette") {
-            ui.Toggle(bind: t.high_contrast) {
+            ui.Toggle(bind: t.high_contrast, label: "High contrast") {
                 on check(on): review_contrast_on(t.id, "", on)
             }
         }
@@ -216,7 +216,7 @@ template view theme_editor(t: settings.ThemeRecord) {
             }
         }
         setting("Inverted accent", "Presses and selections in ink, with no hue") {
-            ui.Toggle(bind: t.monochrome) {
+            ui.Toggle(bind: t.monochrome, label: "Inverted accent") {
                 on check(on): review_contrast_on(t.id, "monochrome", on)
             }
         }
@@ -383,7 +383,7 @@ template view theme_editor(t: settings.ThemeRecord) {
             }
         }
         setting("Interface face", "The typeface the desktop is drawn in") {
-            ui.TextInput(bind: t.face)
+            ui.TextInput(bind: t.face, placeholder: "Tilo Sans")
         }
         setting("Text size", "The body text's size, in points") {
             ui.Slider(

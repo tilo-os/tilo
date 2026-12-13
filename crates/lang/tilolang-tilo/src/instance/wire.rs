@@ -431,12 +431,16 @@ pub fn runtime_value(value: &wire::Value) -> Option<Value> {
                     .to_owned(),
             )))
         }
-        // What a drop carries: the card and its place.
+        // What a drop carries: the card and its place (where the place may be absent for top-level
+        // drops, encoded as `Value::Opt`).
         wire::Value::List(items) => {
             Value::List(items.iter().map(runtime_value).collect::<Option<_>>()?)
         }
+        wire::Value::Opt(inner) => Value::Opt(match inner {
+            Some(inner) => Some(Box::new(runtime_value(inner)?)),
+            None => None,
+        }),
         wire::Value::Unit
-        | wire::Value::Opt(_)
         | wire::Value::Rich(_)
         | wire::Value::Error(_)
         | wire::Value::Map(_)
@@ -611,5 +615,36 @@ mod tests {
                 vec![wire::Patch::SetRoot(new.clone())]
             );
         }
+    }
+
+    #[test]
+    fn runtime_value_preserves_optional_drop_targets() {
+        let moved = wire::ResourceRef {
+            id: "notes:a".to_owned(),
+            ty: "Note".to_owned(),
+        };
+        let target = wire::ResourceRef {
+            id: "notes:b".to_owned(),
+            ty: "Note".to_owned(),
+        };
+        let into_payload = wire::Value::List(vec![
+            wire::Value::Ref(moved.clone()),
+            wire::Value::Opt(Some(Box::new(wire::Value::Ref(target)))),
+        ]);
+        let Some(Value::List(parts)) = runtime_value(&into_payload) else {
+            panic!("expected List for [moved, Some(target)]");
+        };
+        assert_eq!(parts.len(), 2);
+        assert!(matches!(parts[0], Value::Ref(_)));
+        assert!(matches!(parts[1], Value::Opt(Some(_))));
+
+        let top_level_payload =
+            wire::Value::List(vec![wire::Value::Ref(moved), wire::Value::Opt(None)]);
+        let Some(Value::List(top_parts)) = runtime_value(&top_level_payload) else {
+            panic!("expected List for [moved, None]");
+        };
+        assert_eq!(top_parts.len(), 2);
+        assert!(matches!(top_parts[0], Value::Ref(_)));
+        assert_eq!(top_parts[1], Value::Opt(None));
     }
 }

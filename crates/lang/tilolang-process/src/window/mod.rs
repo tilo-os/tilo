@@ -25,7 +25,6 @@ pub mod hosted;
 pub mod i18n;
 pub mod mount;
 pub mod rust_app;
-pub mod shown_on_page;
 #[cfg(target_os = "linux")]
 pub mod spare;
 pub mod updates;

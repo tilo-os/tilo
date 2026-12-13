@@ -30,9 +30,10 @@ view apps_access_pane(s: Settings) {
             for each in installed {
                 ui.ListRow(
                     each.name,
-                    secondary: if each.verified or each.key == "" {
-                        "Version {each.version}"
-                    } else { "Key {each.key}" },
+                    secondary: "Version {each.version}",
+                    note: if not each.verified and each.key != "" {
+                        "Key {each.key}"
+                    } else { "" },
                     icon: .app_window,
                 ) {
                     trailing: {

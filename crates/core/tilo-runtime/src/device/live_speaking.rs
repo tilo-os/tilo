@@ -206,30 +206,6 @@ impl Speaking {
         Arc::clone(&self.here_moved)
     }
 
-    /// Who is here in `workspace` now, as its speaker's board heard it, as a page's people view
-    /// reads it: the names they go by, the members they are, and what each is doing.
-    pub(crate) fn present(&self, workspace: &str) -> Vec<crate::key_sessions::Present> {
-        let speaker = self
-            .speakers
-            .lock_recover()
-            .get(workspace)
-            .and_then(Weak::upgrade);
-        let Some(speaker) = speaker else {
-            return Vec::new();
-        };
-        speaker
-            .present()
-            .into_iter()
-            .map(|present| crate::key_sessions::Present {
-                label: present.label().to_owned(),
-                member: present.member.clone(),
-                user: present.user.clone(),
-                agent: present.agent(),
-                activity: present.activity().map(|(line, _)| line.to_owned()),
-            })
-            .collect()
-    }
-
     /// Watch `workspace`: `sink` hears every word another member says there until the watch is
     /// dropped. `id` names the connection, so a word it says itself is not handed back.
     pub(crate) fn watch_app(
@@ -730,26 +706,6 @@ impl RunVoice {
         if let Some(live) = self.live.upgrade() {
             live.speaking.say_run(&self.workspace, &self.session, None);
         }
-    }
-}
-
-/// The daemon's live presence, as the workspaces' pages read who is here: a way back to the
-/// live session that says and hears it, kept weak so a page never holds the daemon's session
-/// open.
-pub(crate) struct LivePresence(pub(crate) Weak<Live>);
-
-impl crate::key_sessions::PagePresence for LivePresence {
-    fn present(&self, workspace: &str) -> Vec<crate::key_sessions::Present> {
-        self.0
-            .upgrade()
-            .map(|live| live.speaking.present(workspace))
-            .unwrap_or_default()
-    }
-
-    fn moved(&self) -> Arc<tokio::sync::Notify> {
-        self.0
-            .upgrade()
-            .map_or_else(Arc::default, |live| live.speaking.moved())
     }
 }
 

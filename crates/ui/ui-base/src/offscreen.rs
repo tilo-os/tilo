@@ -6,9 +6,8 @@
 //! Compare frames with [`OffscreenRenderer::pixels_differing_beyond_aa`], never byte equality; retained
 //! paint matches a full render within the same ±1.
 
-/// How a picture is drawn with no GPU adapter: on the CPU in the native toolkit (`offscreen/cpu.rs`),
-/// never on a browser page (`offscreen/no_cpu.rs`).
-#[cfg_attr(not(feature = "native"), path = "offscreen/no_cpu.rs")]
+/// How a picture is drawn with no GPU adapter: on the CPU (`offscreen/cpu.rs`, `tilo-cpu-raster`),
+/// both natively and in WebAssembly (`tilolang-web`).
 mod cpu;
 pub mod pixels;
 
@@ -567,40 +566,48 @@ pub fn render_picture(
     height: u32,
     bg: Color,
 ) -> Result<Vec<u8>, String> {
-    /// The renderer the last picture was drawn with, kept for the next: making one builds every
-    /// shader the rasteriser has, which on a software adapter takes seconds, and a page draws a
-    /// picture of each part it shows as one each time it is drawn. It is kept for the process,
-    /// never in a thread's storage: wgpu reads its own thread storage as a buffer goes, which a
-    /// thread's end may already have taken.
-    static PICTURES: Mutex<Option<OffscreenRenderer>> = Mutex::new(None);
-    let kept = PICTURES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-    let made = match kept {
-        Some(mut offscreen) => {
-            offscreen.resize(width, height);
-            Ok(offscreen)
+    #[cfg(target_arch = "wasm32")]
+    {
+        return cpu::render(scene, width, height, bg)
+            .unwrap_or_else(|| Err(format!("no CPU renderer for a {width}x{height} picture")));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        /// The renderer the last picture was drawn with, kept for the next: making one builds every
+        /// shader the rasteriser has, which on a software adapter takes seconds, and a page draws a
+        /// picture of each part it shows as one each time it is drawn. It is kept for the process,
+        /// never in a thread's storage: wgpu reads its own thread storage as a buffer goes, which a
+        /// thread's end may already have taken.
+        static PICTURES: Mutex<Option<OffscreenRenderer>> = Mutex::new(None);
+        let kept = PICTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let made = match kept {
+            Some(mut offscreen) => {
+                offscreen.resize(width, height);
+                Ok(offscreen)
+            }
+            None => OffscreenRenderer::try_new(width, height),
+        };
+        match made {
+            Ok(mut offscreen) => {
+                let drawn = offscreen.try_render_resilient(scene, bg);
+                *PICTURES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(offscreen);
+                drawn
+            }
+            Err(OffscreenError::NoAdapter) => {
+                cpu::render(scene, width, height, bg).unwrap_or_else(|| {
+                    Err(format!(
+                        "no renderer for a {width}x{height} picture: {}",
+                        OffscreenError::NoAdapter
+                    ))
+                })
+            }
+            Err(why) => Err(format!("no renderer for a {width}x{height} picture: {why}")),
         }
-        None => OffscreenRenderer::try_new(width, height),
-    };
-    match made {
-        Ok(mut offscreen) => {
-            let drawn = offscreen.try_render_resilient(scene, bg);
-            *PICTURES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(offscreen);
-            drawn
-        }
-        Err(OffscreenError::NoAdapter) => {
-            cpu::render(scene, width, height, bg).unwrap_or_else(|| {
-                Err(format!(
-                    "no renderer for a {width}x{height} picture: {}",
-                    OffscreenError::NoAdapter
-                ))
-            })
-        }
-        Err(why) => Err(format!("no renderer for a {width}x{height} picture: {why}")),
     }
 }
 

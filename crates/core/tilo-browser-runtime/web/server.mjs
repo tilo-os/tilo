@@ -9,7 +9,7 @@
  * local proxy) is accepted: the page then needs no certificate exception.
  */
 import * as host from './host.mjs';
-import {connectPeer} from './peer.mjs';
+import {connectPeer, withDeviceKey} from './peer.mjs';
 import {idbStorage, openDeviceKey} from './device-key.mjs';
 
 /**
@@ -30,12 +30,12 @@ export async function connectServerPeer({
   // Each device key of the profile (one per tab open at once) is a device of
   // its own, with a namespace of its own.
   if (deviceKey.slot) device = `${device}#${deviceKey.slot}`;
-  const peer = await connectPeer({
+  const peer = await withDeviceKey(deviceKey, () => connectPeer({
     // The runtime, with the peer's code, and the profile's storage come
     // through host.mjs, which loads them once for this page.
     origin, userPublicKey, workspace, label, profile, device, displayName, deviceKey, desktop: host,
     onPairingCode, onSignIn, onStatus, signal, fetch: fetcher, live,
-  });
+  }), signal);
   return Object.create(peer, {
     workspace: {value: workspace, enumerable: true},
     /** This peer in the runtime (`WasmPeer.id`). */

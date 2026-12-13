@@ -730,7 +730,7 @@ view channel_step(d: Discord) {
     ui.Toggle(bind: d.setup_mirror, label: "Channels made here are made in Discord too")
     ui.Toggle(bind: d.setup_roles, label: "The workspace's roles are kept as this server's")
     row(gap: .related, align: .center, wrap: true) {
-        ui.Button("Back", role: .plain) {
+        ui.Button("Back", icon: .arrow_left, role: .plain) {
             on press: back_to_servers(d)
         }
         spacer

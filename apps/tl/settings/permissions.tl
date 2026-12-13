@@ -7,6 +7,9 @@
 /// whichever of their devices the answer stands. The workspace's side is the grants its own
 /// Permissions tab lists (`workspace.access`), read here and changed there.
 view permissions_pane() {
+    state confirming_revoke: Bool = false
+    state revoke_id: Text = ""
+    state revoke_holder: Text = ""
     let p = device.privacy
     let access = workspace.access
     ui.Section("This device") {
@@ -125,7 +128,7 @@ view permissions_pane() {
                                     allowed: not stored.allowed,
                                 )
                             }
-                            ui.Button("Forget", size: .small, role: .destructive) {
+                            ui.Button("Forget", icon: .trash, size: .small, role: .destructive) {
                                 on press: p.forget_secrets(app: stored.app)
                             }
                         }
@@ -201,7 +204,13 @@ view permissions_pane() {
                             ui.Chip(grant.section, tone: .neutral)
                             if grant.can_revoke {
                                 ui.Button("Take back", size: .small, role: .destructive) {
-                                    on press: workspace.access.revoke(id: grant.id)
+                                    on press: set(revoke_id, grant.id)
+                                        .then(
+                                            set(revoke_holder, grant.holder),
+                                        )
+                                        .then(
+                                            set(confirming_revoke, true),
+                                        )
                                 }
                             }
                         }
@@ -209,26 +218,38 @@ view permissions_pane() {
                 }
             }
         }
+        ui.ModalDialog(
+            title: "Take back this permission?",
+            description: "It stops applying at once. Review its activity first if you are unsure.",
+            secondary: "Keep permission",
+            tertiary: "Review activity first",
+            primary: "Take back permission",
+            destructive: true,
+            open: confirming_revoke,
+        ) {
+            on act_primary: workspace.access
+                .revoke(id: revoke_id)
+                .then(set(confirming_revoke, false))
+            on act_secondary: set(confirming_revoke, false)
+            on act_tertiary: workspace.access.review_activity().then(set(confirming_revoke, false))
+            on dismiss: set(confirming_revoke, false)
+            ui.Text(revoke_holder, role: .caption, secondary: true)
+        }
     }
 }
 
 /// What a device of this machine is called.
 fn capability_title(capability: device.Capability) -> Text {
-    if capability == .camera {
-        "Camera"
-    } else if capability == .microphone {
-        "Microphone"
-    } else if capability == .screen {
-        "Screen"
-    } else if capability == .location {
-        "Location"
-    } else if capability == .input {
-        "Keyboard and pointer"
-    } else if capability == .api {
-        "Acting as you"
-    } else if capability == .native {
-        "Its own native program, with the graphics card"
-    } else { "Sound the machine plays" }
+    match capability {
+        .camera => "Camera",
+        .microphone => "Microphone",
+        .screen => "Screen",
+        .location => "Location",
+        .input => "Keyboard and pointer",
+        .system-audio => "Sound the machine plays",
+        .api => "Acting as you",
+        .native => "Its own native program, with the graphics card",
+    }
 }
 
 /// Whether a device is blocked by a switch, as the reading says.
@@ -266,22 +287,17 @@ fn posture_words(posture: device.Posture) -> Text {
 fn answer_words(answered: device.Answer) -> Text {
     let what = if answered.allowed {
         capability_title(answered.capability)
-    } else if answered.capability == .microphone {
-        "May not use the microphone"
-    } else if answered.capability == .camera {
-        "May not use the camera"
-    } else if answered.capability == .screen {
-        "May not use the screen"
-    } else if answered.capability == .input {
-        "May not use the keyboard and pointer"
-    } else if answered.capability == .location {
-        "May not use the location"
-    } else if answered.capability == .api {
-        "May not act as you"
-    } else if answered.capability == .native {
-        "May not run its own native program"
     } else {
-        "May not use the sound the machine plays"
+        match answered.capability {
+            .camera => "May not use the camera",
+            .microphone => "May not use the microphone",
+            .screen => "May not use the screen",
+            .location => "May not use the location",
+            .input => "May not use the keyboard and pointer",
+            .system-audio => "May not use the sound the machine plays",
+            .api => "May not act as you",
+            .native => "May not run its own native program",
+        }
     }
     let where = if answered.this_device {
         "on this device"

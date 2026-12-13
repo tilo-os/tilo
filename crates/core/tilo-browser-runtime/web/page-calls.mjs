@@ -110,6 +110,7 @@ export function createPageCalls({
       typeof call.inputs === 'function' ? call.inputs() : [],
       typeof call.cameras === 'function' ? call.cameras() : [],
     ]).then(([microphones, cameras]) => {
+      if (disposed) return;
       const next = {inputs: named(microphones), cameras: named(cameras)};
       if (JSON.stringify(next) === JSON.stringify(devices)) return;
       devices = next;
@@ -176,7 +177,7 @@ export function createPageCalls({
 
   /** Hold `requestId` until the call moves past `seen`, or its hold runs out. */
   function watch(requestId, seen) {
-    if (held) clearTimeout(held.timer);
+    if (held) cancel(held.timer);
     if (seen < revision) {
       answered(requestId);
       return;
@@ -195,7 +196,7 @@ export function createPageCalls({
     if (revision <= held.seen) return;
     const {requestId, timer} = held;
     held = null;
-    clearTimeout(timer);
+    cancel(timer);
     answered(requestId);
   }
 
@@ -252,9 +253,15 @@ export function createPageCalls({
           }
           void call.selectCamera(command.camera_id);
           break;
-        case 'set_volume':
-          call.setVolume(command.member, Number(command.percent) / 100);
+        case 'set_volume': {
+          const pct = Number(command.percent);
+          if (!Number.isFinite(pct)) {
+            send({request_id: requestId, answer: {refused: 'Volume must be a finite percentage'}});
+            return;
+          }
+          call.setVolume(command.member, Math.max(0, Math.min(200, pct)) / 100);
           break;
+        }
         case 'show':
           call.showPictures(command.pictures);
           break;
@@ -274,7 +281,7 @@ export function createPageCalls({
     status,
     dispose() {
       disposed = true;
-      if (held) clearTimeout(held.timer);
+      if (held) cancel(held.timer);
       held = null;
       unsubscribe?.();
       unsubscribeCalls?.();

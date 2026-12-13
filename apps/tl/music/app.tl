@@ -527,7 +527,7 @@ view track(tr: Track) {
                     on press: play_next(lib, tr)
                 }
                 if tr.offline != "" {
-                    ui.Button("Remove download", icon: .trash) {
+                    ui.Button("Remove download", icon: .trash, role: .destructive) {
                         on press: remove_offline(tr)
                     }
                 }
@@ -865,7 +865,7 @@ view search_page(lib: Library) {
                 icon: .search,
             )
         } else if lib.search_state == "searching" {
-            ui.EmptyState("Searching…")
+            ui.EmptyState("Searching…", icon: .search)
         } else if lib.search_trouble != "" {
             ui.EmptyState("The catalogue did not answer", message: lib.search_trouble, icon: .info)
         } else {
@@ -902,7 +902,9 @@ view search_page(lib: Library) {
 /// mark says what the person did with the song.
 view track_list(lib: Library, songs: List<Track>, empty: Text) {
     if songs.is_empty() {
-        ui.EmptyState(empty)
+        if empty != "" {
+            ui.EmptyState(empty, icon: .music)
+        }
     } else {
         ui.VirtualList(selection_follows_focus: true, in_column: false) {
             on activate(x: Track): play_song(x)
@@ -935,7 +937,7 @@ fn row_line(song: Track) -> Text {
 /// The albums as cards.
 view album_grid(lib: Library, albums: List<Album>) {
     if albums.is_empty() {
-        ui.EmptyState("No albums yet")
+        ui.EmptyState("No albums yet", icon: .disc_3)
     } else {
         ui.MediaGrid(size: .regular) {
             for a in albums {
@@ -950,7 +952,7 @@ view album_grid(lib: Library, albums: List<Album>) {
 /// The artists as cards.
 view artist_grid(lib: Library, artists: List<Artist>) {
     if artists.is_empty() {
-        ui.EmptyState("No artists yet")
+        ui.EmptyState("No artists yet", icon: .users)
     } else {
         ui.MediaGrid(size: .small) {
             for a in artists {
@@ -1261,7 +1263,11 @@ view queue_page(lib: Library) {
 view mixtape_list(lib: Library) {
     stack(gap: .related) {
         if lib.mixtapes.is_empty() {
-            ui.EmptyState("No playlists of your own yet", action: "New playlist") {
+            ui.EmptyState(
+                "No playlists of your own yet",
+                icon: .list_music,
+                action: "New playlist",
+            ) {
                 on act: new_mixtape(lib, "New playlist")
             }
         } else {
@@ -1374,7 +1380,7 @@ view taste_page(lib: Library) {
                     ui.Button("Refresh", icon: .refresh) {
                         on press: spotify_devices(lib)
                     }
-                    ui.Button("Disconnect", icon: .x) {
+                    ui.Button("Disconnect", icon: .x, role: .destructive) {
                         on press: disconnect_spotify(lib)
                     }
                 }

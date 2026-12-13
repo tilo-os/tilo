@@ -1077,6 +1077,7 @@ d-xzdcj2rx = Kuchen
     .w-no-team-has-logged-hours-this = Kein Team hat diese Woche Stunden gebucht.
 
 d-jec7wncm = Zustände
+    .w-name = Name
     .w-each-control-at-rest-under-the = Jedes Bedienelement in Ruhe, unter dem Zeiger, gedrückt gehalten, mit dem Fokus der Tastatur, nicht verfügbar, und gewählt oder falsch, wo es das sein kann.
     .w-primary-button = Hauptschaltfläche
     .w-the-one-action-a-place-is = Die eine Aktion, für die ein Ort da ist.

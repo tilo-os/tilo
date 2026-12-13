@@ -1161,6 +1161,25 @@ impl RecordReads {
             .state_snapshot(workspace)
             .await
             .ok_or_else(refused)?;
+        if let Some(store_app) = app.strip_prefix("store:") {
+            let docs = workspaces
+                .app_store_documents(workspace, store_app)
+                .map_err(|reason| ActionCallError::Unavailable { reason })?;
+            return Ok(docs
+                .into_iter()
+                .map(|record| {
+                    tilo_actions::remote::ListedResource::document(ResourceAddress {
+                        workspace: workspace.to_owned(),
+                        app: store_app.to_owned(),
+                        record,
+                    })
+                })
+                .filter(|listed| {
+                    self.decides(&state, caller, &listed.address, ActionKind::Read)
+                        .is_ok()
+                })
+                .collect());
+        }
         let listed = workspaces
             .own_listing(workspace)
             .map_err(|reason| ActionCallError::Unavailable { reason })?;

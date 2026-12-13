@@ -21,6 +21,8 @@ use tilo_ui_base::{widget::Decorator, widget::Element, widget::EventCtx, widget:
 enum Stands {
     /// Centred on the row's top edge at its trailing corner.
     Straddling,
+    /// Vertically centred inside the row's trailing edge, with no floating card.
+    Trailing,
     /// In a band of their own this tall over the row, at its trailing end.
     Above(f64),
 }
@@ -56,6 +58,19 @@ impl HoverToolbar {
             crate::widget::arrange::Part::new(row),
             controls,
             Stands::Straddling,
+            None,
+        )
+    }
+
+    /// `row`, with `controls` shown vertically centred inside its trailing edge on hover and
+    /// focus, with no floating card or straddling outside the row — suited to compact tree and
+    /// list rows.
+    #[must_use]
+    pub fn inline_trailing(row: Element, controls: Vec<Element>) -> Self {
+        Self::around(
+            crate::widget::arrange::Part::new(row),
+            controls,
+            Stands::Trailing,
             None,
         )
     }
@@ -102,11 +117,15 @@ impl HoverToolbar {
         for control in controls {
             bar = bar.push(control);
         }
-        // A floating surface, as every control that stands over content.
-        let surface: Element = Box::new(
-            crate::widget::Surface::new(crate::widget::SurfaceLevel::Floating, Box::new(bar))
-                .padded(Rhythm::Tight),
-        );
+        // Compact inline trailing controls sit directly inside the row without a floating card;
+        // straddling and above-band toolbars sit on a floating surface over content.
+        let surface: Element = match stands {
+            Stands::Trailing => Box::new(bar.align(Align::Center)),
+            Stands::Straddling | Stands::Above(_) => Box::new(
+                crate::widget::Surface::new(crate::widget::SurfaceLevel::Floating, Box::new(bar))
+                    .padded(Rhythm::Tight),
+            ),
+        };
         let face = ToolbarFace {
             bar: surface,
             shown: Rc::clone(&shown),
@@ -116,6 +135,10 @@ impl HoverToolbar {
             Stands::Straddling => Layers::layers()
                 .push_part(row)
                 .push_straddling(Box::new(face), At::TopTrailing),
+            // Inside the row's trailing edge, vertically centred, never overflowing neighbours.
+            Stands::Trailing => Layers::layers()
+                .push_part(row)
+                .push_at(Box::new(face), At::Trailing),
             // The band over the content, the controls at its trailing end, a tight step above
             // the content's edge.
             Stands::Above(height) => {
@@ -184,7 +207,7 @@ impl HoverToolbar {
     /// shows them, and Tab reaches them, which shows them too.
     fn focus_shows(&self) -> bool {
         match self.stands {
-            Stands::Straddling => focus_within(&self.layers),
+            Stands::Straddling | Stands::Trailing => focus_within(&self.layers),
             Stands::Above(_) => self
                 .layers
                 .children()
@@ -205,6 +228,31 @@ impl HoverToolbar {
     #[must_use]
     pub fn row(&self) -> Option<&dyn Widget> {
         self.layers.children().into_iter().next()
+    }
+
+    /// The row under the toolbar, mutably.
+    pub fn row_mut(&mut self) -> Option<&mut (dyn Widget + 'static)> {
+        self.layers.child_mut(0).map(std::ops::DerefMut::deref_mut)
+    }
+
+    /// Whether `point` hits a visible toolbar control or an interactive sub-control inside the
+    /// wrapped row (so list reordering does not hijack clicks on the row's buttons/checkboxes).
+    #[must_use]
+    pub fn claims_pointer(&self, point: Point) -> bool {
+        if self.shown.openness.get() > 0.0
+            && self
+                .layers
+                .children()
+                .into_iter()
+                .nth(1)
+                .is_some_and(|face| face.get_rect().contains(point))
+        {
+            return true;
+        }
+        self.row()
+            .and_then(|widget| widget.as_any())
+            .and_then(|any| any.downcast_ref::<crate::widget::ListRow>())
+            .is_some_and(|row| row.claims_pointer(point))
     }
 
     fn follow(&mut self, theme: Option<&Theme>) {

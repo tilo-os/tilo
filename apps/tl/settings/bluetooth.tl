@@ -131,7 +131,7 @@ view bluetooth_pane() {
                         ) {
                             on activate: nearby.pair()
                             trailing: {
-                                ui.Button("Pair", size: .small, role: .primary) {
+                                ui.Button("Pair", icon: .link, size: .small, role: .primary) {
                                     on press: nearby.pair()
                                 }
                             }

@@ -408,6 +408,30 @@ impl Record {
         self.workspaces.workspace_content(&self.workspace, hash)
     }
 
+    /// The workspace's agents record as tilolang reads it (`workspace:tilo.workspace.agent`),
+    /// when the workspace keeps one.
+    #[cfg(feature = "apps")]
+    #[must_use]
+    pub fn workspace_agents_reading(&self) -> Option<Json> {
+        let runtime = self.runtime.as_ref()?;
+        let workspaces = self.workspaces.clone();
+        let workspace = self.workspace.clone();
+        let list = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+        let agents = runtime.block_on(async move {
+            workspaces
+                .read_resource::<tilo_workspace_agent::WorkspaceAgents>(
+                    &workspace,
+                    (tilo_workspace_agent::OWNER, &list),
+                )
+                .await
+                .ok()
+                .flatten()
+        })?;
+        Some(tilo_resource::read::reading::<
+            tilo_workspace_agent::WorkspaceAgents,
+        >(&agents))
+    }
+
     /// Why the workspace refused the first write it refused through this record, when it
     /// refused one: what was written before it stands, and nothing after it was sent.
     #[must_use]

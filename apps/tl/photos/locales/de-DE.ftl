@@ -475,6 +475,7 @@ d-opj2blvg = Leerer Ort
     .w-open-a-photo-or-drop-pictures = Öffne ein Foto oder ziehe Bilder auf das Fenster, um deine Bibliothek zu beginnen.
 
 d-dy2z5spw = Detailfelder
+    .w-photo-name = Fotoname
     .w-read-from-file-again = Aus Datei neu einlesen
     .w-captured-time = Aufnahmezeit
     .w-folder = Ordner

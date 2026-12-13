@@ -99,19 +99,25 @@ fn show(json: bool, typed: &Value, said: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The id of the workspace `named` names, by its name or id; else the one these calls serve
+/// (the daemon's, or the desktop's).
+async fn required_workspace_of(client: &Calls, named: Option<&str>) -> Result<String> {
+    match named {
+        Some(named) => client.workspace_id(named).await,
+        None => Ok(client
+            .served_workspace()
+            .context("name the workspace: -w <name or id>")?
+            .to_owned()),
+    }
+}
+
 /// The id of the workspace `named` names, by its name or id; none for the account's own
 /// `path`; else the one these calls serve (the daemon's, or the desktop's).
 async fn workspace_of(client: &Calls, named: Option<&str>, path: &str) -> Result<Option<String>> {
-    Ok(match named {
-        Some(named) => Some(client.workspace_id(named).await?),
-        None if on_account(path) => None,
-        None => Some(
-            client
-                .served_workspace()
-                .context("name the workspace: -w <name or id>")?
-                .to_owned(),
-        ),
-    })
+    if named.is_none() && on_account(path) {
+        return Ok(None);
+    }
+    Ok(Some(required_workspace_of(client, named).await?))
 }
 
 /// The id of the workspace `named` names, by its name or id, as `reach` knows it.
@@ -276,13 +282,13 @@ fn still_running(answer: &Value) {
 /// answers, after stopping it (`cancel`), followed for `wait_ms` at most while it runs.
 pub fn invocation(
     reach: Reach<'_>,
-    workspace: &str,
+    workspace: Option<&str>,
     id: &str,
     (wait_ms, cancel): (Option<u64>, bool),
 ) -> ExitCode {
     run(async {
         let client = open(reach).await?;
-        let workspace = client.workspace_id(workspace).await?;
+        let workspace = required_workspace_of(&client, workspace).await?;
         if cancel {
             client
                 .typed(
@@ -497,13 +503,13 @@ pub fn read(
 /// with for the older ones.
 pub fn invocations(
     reach: Reach<'_>,
-    workspace: &str,
+    workspace: Option<&str>,
     limit: Option<u32>,
     cursor: Option<&str>,
 ) -> ExitCode {
     run(async {
         let client = open(reach).await?;
-        let workspace = client.workspace_id(workspace).await?;
+        let workspace = required_workspace_of(&client, workspace).await?;
         let read = client
             .read(Some(&workspace), "tilo.invocations/workspace", None)
             .await?;
@@ -618,13 +624,13 @@ fn invocations_text(listed: &Value) -> String {
 /// resource, as `tilo_view` reads it, and a picture of it when asked.
 pub fn view(
     reach: Reach<'_>,
-    workspace: &str,
+    workspace: Option<&str>,
     path: &str,
     picture: Option<&std::path::Path>,
 ) -> ExitCode {
     run(async {
         let client = open(reach).await?;
-        let workspace = client.workspace_id(workspace).await?;
+        let workspace = required_workspace_of(&client, workspace).await?;
         let view = client
             .view(&workspace, path.trim(), picture.is_some())
             .await?;
@@ -644,12 +650,12 @@ pub fn view(
 
 /// `tilo run <file.tl> -w <workspace>`: the program as one task, one step
 /// for undo.
-pub fn program(reach: Reach<'_>, workspace: &str, file: &Path) -> ExitCode {
+pub fn program(reach: Reach<'_>, workspace: Option<&str>, file: &Path) -> ExitCode {
     run(async {
         let client = open(reach).await?;
         let source =
             std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-        let workspace = client.workspace_id(workspace).await?;
+        let workspace = required_workspace_of(&client, workspace).await?;
         let title = format!("tilo run {}", file.display());
         let answer = client.run_program(&workspace, &source, &title).await?;
         Ok(show(reach.json, &answer, &program_text(&answer)))
@@ -748,10 +754,10 @@ async fn read_surfaces(client: &Calls, workspace: &str) -> Result<Vec<crate::sdk
 }
 
 /// `tilo files …`.
-pub fn files(reach: Reach<'_>, workspace: &str, cmd: FilesCmd) -> ExitCode {
+pub fn files(reach: Reach<'_>, workspace: Option<&str>, cmd: FilesCmd) -> ExitCode {
     run(async {
         let client = open(reach).await?;
-        let workspace = client.workspace_id(workspace).await?;
+        let workspace = required_workspace_of(&client, workspace).await?;
         match cmd {
             FilesCmd::Put { paths, to, store } => {
                 put_files(

@@ -104,13 +104,7 @@
       "icon": "trash"
     }
   ],
-  "commands": [
-    {
-      "action": "calculate",
-      "label": "Calculate",
-      "key": "Ctrl+n"
-    }
-  ],
+  "commands": [],
   "windows_personal": false,
   "window_documents": false,
   "listed": true,

@@ -2409,7 +2409,7 @@ view project_page(p: Project) {
                         ui.Avatar(name: person.name)
                         ui.Text(person.name)
                         ui.Text(person.role, secondary: true)
-                        ui.Button("Remove", icon: .user_minus) {
+                        ui.Button("Remove", icon: .user_minus, role: .destructive) {
                             on press: remove_person(p, person)
                         }
                     }

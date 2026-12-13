@@ -19,24 +19,81 @@ use std::rc::Rc;
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
-use ui::composition::page::PageAction;
 use wasm_bindgen::prelude::*;
 
 pub mod files;
-mod fonts;
 pub mod playground;
-pub mod window;
+pub mod web_bridge;
 
 use files::{Failure, Tree};
 use tilolang_window::{OpenedFile, Packages};
-use window::{AppPage, Staging};
+use web_bridge::{Staging, WebUiPage};
 
 /// The most a page opens an app with: a file it holds whole in memory before any app reads it.
 const MAX_OPENED_BYTES: usize = 512 * 1024 * 1024;
 
 thread_local! {
-    static PAGES: RefCell<BTreeMap<u32, AppPage>> = const { RefCell::new(BTreeMap::new()) };
+    static WEB_PAGES: RefCell<BTreeMap<u32, WebUiPage>> = const { RefCell::new(BTreeMap::new()) };
     static NEXT: RefCell<u32> = const { RefCell::new(1) };
+    static FILES_CACHE: RefCell<Option<BTreeMap<String, String>>> = const { RefCell::new(None) };
+    static COMPILED_CACHE: RefCell<BTreeMap<String, (Vec<tilolang::source::BuiltPackage>, Vec<tilolang::meta::PackageMeta>)>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Cache the workspace's `.tl` package tree once so subsequent `open_app("", root, options)` calls
+/// skip re-parsing the multi-megabyte `apps.json` and reuse compiled packages.
+#[wasm_bindgen]
+pub fn set_files(files_json: &str) -> String {
+    match parse_files(files_json) {
+        Ok(files) => {
+            let count = files.len();
+            FILES_CACHE.with(|cache| *cache.borrow_mut() = Some(files));
+            COMPILED_CACHE.with(|cache| cache.borrow_mut().clear());
+            json!({ "ok": true, "files": count }).to_string()
+        }
+        Err(failure) => failed(&failure),
+    }
+}
+
+/// Incrementally merge per-app `.tl` files into the cached package tree so the browser can
+/// lazy-load individual apps (`apps/<slug>.json`) on demand instead of fetching all 72 apps upfront.
+#[wasm_bindgen]
+pub fn merge_files(files_json: &str) -> String {
+    match parse_files(files_json) {
+        Ok(files) => {
+            let added = files.len();
+            let touched_prefixes: Vec<String> = files
+                .keys()
+                .filter_map(|path| path.rsplit_once('/').map(|(dir, _)| dir.to_owned()))
+                .collect();
+            let total = FILES_CACHE.with(|cache| {
+                let mut guard = cache.borrow_mut();
+                let map = guard.get_or_insert_with(BTreeMap::new);
+                map.extend(files);
+                map.len()
+            });
+            // Invalidate cached builds whose directory was updated by the merge.
+            if !touched_prefixes.is_empty() {
+                COMPILED_CACHE.with(|cache| {
+                    cache.borrow_mut().retain(|root, _| {
+                        !touched_prefixes
+                            .iter()
+                            .any(|dir| root == dir || dir.starts_with(&format!("{root}/")))
+                    });
+                });
+            }
+            json!({ "ok": true, "added": added, "files": total }).to_string()
+        }
+        Err(failure) => failed(&failure),
+    }
+}
+
+fn next_handle() -> u32 {
+    NEXT.with(|next| {
+        let mut guard = next.borrow_mut();
+        let handle = *guard;
+        *guard = handle.wrapping_add(1).max(1);
+        handle
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -54,7 +111,23 @@ fn start() {
     std::panic::set_hook(Box::new(|info| error(&format!("tilolang-web: {info}"))));
 }
 
-pub use fonts::{add_font, fonts_ready, startup_fonts};
+/// Browser uses native CSS/system fonts directly; no WASM font blob loading required.
+#[wasm_bindgen]
+pub fn startup_fonts() -> String {
+    "[]".to_owned()
+}
+
+/// Kept for ABI compatibility; browser renders text with its own native font engine.
+#[wasm_bindgen]
+pub fn add_font(_bytes: &[u8]) -> String {
+    json!({ "ok": true }).to_string()
+}
+
+/// Fonts are always ready in the browser's native DOM text engine.
+#[wasm_bindgen]
+pub fn fonts_ready() -> bool {
+    true
+}
 
 /// The files a page hands over: `{ "apps/tl/tasks/app.tl": "…", … }`.
 fn parse_files(files_json: &str) -> Result<BTreeMap<String, String>, Failure> {
@@ -221,198 +294,455 @@ struct Options {
     /// The link the app is opened with: its `open-link` shows what it names.
     #[serde(default)]
     link: Option<String>,
+    /// Optional BCP-47 locale tag (e.g. `"en-US"`, `"de-DE"`).
+    #[serde(default)]
+    locale: Option<String>,
+    /// Optional signed-in person id and display name for `invoker.principal()`.
+    #[serde(default, alias = "viewerId")]
+    viewer_id: Option<String>,
+    #[serde(default, alias = "viewerName")]
+    viewer_name: Option<String>,
 }
 
-/// Compile the package in `root` of `files_json` and what it uses, run its app over a scenario
-/// and lay its window out as a page.
-///
-/// Answers `{ok: true, handle, app, packages, scenario, css, body, gaps, hosted}`, where `body` is
-/// the page's HTML and `css` its stylesheet, or `{ok: false, message, diagnostics}`. `hosted`
-/// names the app when it has no window of its own and the page draws its first view as a host
-/// does ([`host_of`]); `app` is then that host.
-#[wasm_bindgen]
-pub fn open_app(files_json: &str, root: &str, options_json: &str) -> String {
-    let options: Options = if options_json.trim().is_empty() {
+struct PreparedAppOpen {
+    built: Vec<tilolang::source::BuiltPackage>,
+    packages: Rc<Packages>,
+    app: tilolang::meta::PackageMeta,
+    hosted: Option<String>,
+    scenario: Option<String>,
+    opened: Option<(String, String, Vec<u8>)>,
+    options: Options,
+    viewport: (u32, u32),
+}
+
+fn prepare_app_open(
+    files_json: &str,
+    root: &str,
+    options_json: &str,
+    default_viewport: (u32, u32),
+    require_fonts: bool,
+) -> Result<PreparedAppOpen, String> {
+    let mut options: Options = if options_json.trim().is_empty() {
         Options::default()
     } else {
-        match serde_json::from_str(options_json) {
-            Ok(options) => options,
-            Err(error) => return refused(format!("the options do not read: {error}")),
+        serde_json::from_str(options_json)
+            .map_err(|error| refused(format!("the options do not read: {error}")))?
+    };
+    if let Some(locale) = options
+        .locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        tilo_ui_base::i18n::set_person_locale(Some(locale));
+        tilo_ui_base::i18n::I18nManager::set_locale(locale);
+    }
+    let _ = require_fonts;
+    if options.open.is_some() && options.link.is_some() {
+        return Err(refused("an app opens a file or a link, never both"));
+    }
+    let opened = opened_file(options.open.take()).map_err(refused)?;
+    let use_cache = files_json.trim().is_empty();
+    let cached = if use_cache {
+        COMPILED_CACHE.with(|cache| cache.borrow().get(root).cloned())
+    } else {
+        None
+    };
+    let mut files_opt: Option<BTreeMap<String, String>> = None;
+    let load_files = |files_opt: &mut Option<BTreeMap<String, String>>| -> Result<BTreeMap<String, String>, String> {
+        if let Some(files) = files_opt {
+            return Ok(files.clone());
+        }
+        let files = if use_cache {
+            FILES_CACHE
+                .with(|cache| cache.borrow().clone())
+                .ok_or_else(|| refused("no cached files; call set_files first or pass files_json"))?
+        } else {
+            parse_files(files_json).map_err(|failure| failed(&failure))?
+        };
+        *files_opt = Some(files.clone());
+        Ok(files)
+    };
+    let compile = |files: BTreeMap<String, String>, dir: &str| {
+        Tree::read(files)
+            .and_then(|tree| tree.compile(dir))
+            .map_err(|failure| failed(&failure))
+    };
+    let (mut built, mut published) = match cached {
+        Some(hit) => hit,
+        None => {
+            let files = load_files(&mut files_opt)?;
+            let compiled = compile(files, root)?;
+            if use_cache {
+                COMPILED_CACHE.with(|cache| {
+                    cache.borrow_mut().insert(root.to_owned(), compiled.clone());
+                });
+            }
+            compiled
         }
     };
-    if let Err(why) = fonts::ready() {
-        return refused(why);
-    }
-    let files = match parse_files(files_json) {
-        Ok(files) => files,
-        Err(failure) => return failed(&failure),
-    };
-    let compile = |files: BTreeMap<String, String>, root: &str| {
-        Tree::read(files).and_then(|tree| tree.compile(root))
-    };
-    let (mut built, mut published) = match compile(files.clone(), root) {
-        Ok(compiled) => compiled,
-        Err(failure) => return failed(&failure),
-    };
     let Some(mut app) = built.last().map(|package| package.compiled.meta.clone()) else {
-        return refused(format!("{root}: no package"));
+        return Err(refused(format!("{root}: no package")));
     };
     let mut hosted = None;
     if app.roots.is_empty()
         && let Some((dir, source)) = host_of(&app, root)
     {
-        let mut with_host = files;
+        let mut with_host = load_files(&mut files_opt)?;
         with_host.insert(format!("{dir}/app.tl"), source);
-        (built, published) = match compile(with_host, &dir) {
-            Ok(compiled) => compiled,
-            Err(failure) => return failed(&failure),
-        };
+        (built, published) = compile(with_host, &dir)?;
         hosted = Some(app.app.clone());
         let Some(host) = built.last().map(|package| package.compiled.meta.clone()) else {
-            return refused(format!("{dir}: no package"));
+            return Err(refused(format!("{dir}: no package")));
         };
         app = host;
     }
-    if options.open.is_some() && options.link.is_some() {
-        return refused("an app opens a file or a link, never both");
-    }
-    let opened = match opened_file(options.open) {
-        Ok(opened) => opened,
-        Err(message) => return refused(message),
-    };
-    // An app opened with a file or a link starts empty, as a first launch does: the scenario is
-    // there for a page that shows what the app holds.
     let scenario = if opened.is_some() || options.link.is_some() {
         None
     } else {
-        match options.scenario {
+        match options.scenario.clone() {
             None => app.scenarios.first().map(|s| s.name.clone()),
             Some(named) => Some(named).filter(|name| !name.is_empty()),
         }
     };
-    // The files the packages ship under `media/`, which a view or a scenario names as `pkg:…`:
-    // installed before the window is laid out, so their addresses play from their bytes.
     install_assets(&built);
     let compiled = Rc::new(built.iter().map(|b| b.compiled.clone()).collect::<Vec<_>>());
     let packages = Rc::new(Packages::new(compiled, published));
-    let staging = Staging {
-        scenario: scenario.as_deref(),
-        root: options.root.as_deref(),
-        viewport: (options.width.unwrap_or(1024), options.height.unwrap_or(720)),
-        dark: options.dark,
-        link_home: options.link_home,
-        open: opened.as_ref().map(|(name, media, bytes)| OpenedFile {
-            name: name.as_str(),
-            media: media.as_str(),
-            bytes: bytes.as_slice(),
-        }),
-        link: options.link.as_deref(),
-    };
-    let mut page = match AppPage::open(&app.app, &packages, staging) {
-        Ok(page) => page,
-        Err(error) => return refused(error),
-    };
-    let (css, body) = (page.css(), page.render());
-    let gaps = json!(page.gaps());
-    let handle = NEXT.with(|next| {
-        let mut next = next.borrow_mut();
-        let handle = *next;
-        *next = next.wrapping_add(1);
-        handle
-    });
-    PAGES.with(|pages| pages.borrow_mut().insert(handle, page));
-    let mut out = built_json(&built);
-    if let Some(object) = out.as_object_mut() {
-        object.insert("handle".into(), handle.into());
-        object.insert("scenario".into(), scenario.into());
-        object.insert("css".into(), css.into());
-        object.insert("body".into(), body.into());
-        object.insert("gaps".into(), gaps);
-        object.insert("hosted".into(), hosted.into());
-    }
-    out.to_string()
-}
-
-fn with_page(handle: u32, f: impl FnOnce(&mut AppPage) -> Result<Json, String>) -> String {
-    PAGES.with(|pages| {
-        let mut pages = pages.borrow_mut();
-        let Some(page) = pages.get_mut(&handle) else {
-            return refused(format!("no app is open as {handle}"));
-        };
-        match f(page) {
-            Ok(Json::Object(mut answer)) => {
-                answer.insert("ok".into(), true.into());
-                Json::Object(answer).to_string()
-            }
-            Ok(other) => json!({ "ok": true, "value": other }).to_string(),
-            Err(error) => refused(error),
-        }
+    let viewport = (
+        options.width.unwrap_or(default_viewport.0),
+        options.height.unwrap_or(default_viewport.1),
+    );
+    Ok(PreparedAppOpen {
+        built,
+        packages,
+        app,
+        hosted,
+        scenario,
+        opened,
+        options,
+        viewport,
     })
 }
 
-fn patches_json(patches: &[ui::composition::page::Patch]) -> Json {
-    json!({ "patches": patches })
+/// Compile and open an app through the single unified `WebUiPage` (co-located UI web renderers).
+#[wasm_bindgen]
+pub fn open_app(files_json: &str, root: &str, options_json: &str) -> String {
+    web_open_app(files_json, root, options_json)
 }
 
-/// The open app's whole page body again, and what of it is not the browser's own elements:
-/// `{ok, body, gaps}`.
+/// The open app's whole page body again: `{ok, body, gaps}`.
 #[wasm_bindgen]
 pub fn app_render(handle: u32) -> String {
-    with_page(handle, |page| {
-        Ok(json!({ "body": page.render(), "gaps": page.gaps() }))
+    with_web_page(handle, |page| {
+        Ok(json!({ "body": page.render(), "gaps": [] }))
     })
 }
 
-/// What the person did on the element numbered `id` (its `data-p`) at `target` (its `data-t`):
-/// `"activate"`, `"toggle"`, `"focus"`, `"increment"`, `"decrement"`, `{"value": text}` or
-/// `{"select": {anchor, focus}}`, as the element's `data-a` asks, or `{"resize": {width,
-/// height}}`. Answers `{ok, patches}`: in order, each element replaced (`{replace: {id, html}}`),
-/// put in (`{insert: {parent, at, html}}`) or taken out (`{remove: {id}}`), by its `data-p`.
+/// Dispatch a UI event on the open app `handle` (alias for `web_act`).
 #[wasm_bindgen]
-pub fn app_act(handle: u32, id: u32, target: Option<String>, action_json: &str) -> String {
-    let action = match page_action(action_json) {
-        Ok(action) => action,
-        Err(error) => return refused(error),
+pub fn app_act(handle: u32, _id: u32, _target: Option<String>, action_json: &str) -> String {
+    web_act(handle, action_json)
+}
+
+/// Hydrate the open app `handle` with live workspace CRDT documents.
+#[wasm_bindgen]
+pub fn app_hydrate(handle: u32, records_json: &str) -> String {
+    let parsed: Json = match serde_json::from_str(records_json) {
+        Ok(v) => v,
+        Err(error) => return refused(format!("records JSON does not read: {error}")),
     };
-    with_page(handle, move |page| {
-        page.act(id, target.as_deref(), action)
-            .map(|patches| patches_json(&patches))
+    let list = parsed
+        .get("records")
+        .and_then(Json::as_array)
+        .or_else(|| parsed.as_array());
+    let Some(list) = list else {
+        return refused("expected a JSON array or {records: [...]}");
+    };
+    let mut docs = Vec::with_capacity(list.len());
+    for entry in list {
+        let Some(hex_doc) = entry.get("document").and_then(Json::as_str) else {
+            continue;
+        };
+        let id = entry
+            .get("id")
+            .or_else(|| entry.get("record"))
+            .and_then(Json::as_str)
+            .unwrap_or("*")
+            .to_owned();
+        let bytes = match decode_hex(hex_doc) {
+            Ok(bytes) => bytes,
+            Err(error) => return refused(format!("document `{id}` hex decode failed: {error}")),
+        };
+        docs.push((id, bytes));
+    }
+    with_web_page(handle, move |page| {
+        let body = page.hydrate_documents(docs)?;
+        Ok(json!({ "body": body }))
     })
 }
 
-/// The system's copy link to the resource `resource` of the app open as `handle`: `{ok,
-/// value: {url}}`, or `{ok: false, message}` where no page stands behind the window or the
-/// resource is not the app's. A page's copy-link control asks this, and the link is minted by
-/// the same code a native window's palette reaches.
+/// Drain every typed workspace action pressed in `handle` since the last check: `{ok, pressed}`.
+#[wasm_bindgen]
+pub fn app_take_pressed(handle: u32) -> String {
+    web_take_pressed(handle)
+}
+
+/// Stage a live platform-service reading into the open app `handle`.
+#[wasm_bindgen]
+pub fn app_set_reading(handle: u32, resource: &str, reading_json: &str) -> String {
+    web_set_reading(handle, resource, reading_json)
+}
+
+/// Switch the active UI locale (BCP-47 tag, e.g. `"de-DE"`, `"en-US"`) on this thread.
+#[wasm_bindgen]
+pub fn set_locale(locale: &str) -> String {
+    let trimmed = locale.trim();
+    if trimmed.is_empty() {
+        return refused("locale must not be empty");
+    }
+    tilo_ui_base::i18n::set_person_locale(Some(trimmed));
+    tilo_ui_base::i18n::I18nManager::set_locale(trimmed);
+    json!({ "ok": true, "locale": tilo_ui_base::i18n::I18nManager::current_locale() }).to_string()
+}
+
+fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
+    let bytes = s.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return Err("odd hex length".into());
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+fn hex_nibble(b: u8) -> Result<u8, String> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(format!("invalid hex byte 0x{b:02x}")),
+    }
+}
+
+/// Mint a share link for `resource` on the open app `handle`.
 #[wasm_bindgen]
 pub fn app_share(handle: u32, resource: &str) -> String {
-    with_page(handle, |page| page.share_link(resource))
+    with_web_page(handle, |page| page.share_link(resource))
 }
 
-/// The open app's window laid out at `width` × `height`: `{ok, patches}`.
+/// Hand the open app `handle` the live `(provider, action)` pairs offered by the daemon's catalogue.
+#[wasm_bindgen]
+pub fn app_set_catalogue_actions(handle: u32, actions_json: &str) -> String {
+    with_web_page(handle, |page| {
+        let offered: Vec<(String, String)> = serde_json::from_str(actions_json)
+            .map_err(|error| format!("bad catalogue actions: {error}"))?;
+        let body = page.set_catalogue_actions(offered);
+        Ok(json!({ "body": body, "patches": [] }))
+    })
+}
+
+/// Resize the open app's window at `width` × `height`.
 #[wasm_bindgen]
 pub fn app_resize(handle: u32, width: u32, height: u32) -> String {
-    with_page(handle, |page| {
-        page.resize((width, height))
-            .map(|patches| patches_json(&patches))
-    })
+    web_resize(handle, width, height)
 }
 
 /// Close the open app `handle`; whether one was open.
 #[wasm_bindgen]
 pub fn app_close(handle: u32) -> bool {
-    PAGES.with(|pages| pages.borrow_mut().remove(&handle).is_some())
+    web_close_app(handle)
 }
 
-/// What a page sends for an element's `data-a` ([`PageAction`]): its JSON, or the bare word of
-/// an action that carries nothing (`activate`).
-fn page_action(action_json: &str) -> Result<PageAction, String> {
-    serde_json::from_str(action_json)
-        .or_else(|_| serde_json::from_value(Json::String(action_json.to_owned())))
-        .map_err(|error| {
-            format!(
-                "`{action_json}` is no page action: activate, toggle, focus, increment, \
-                 decrement, {{value}}, {{select}} or {{resize}} ({error})"
-            )
-        })
+/// Switch the open app `handle` between dark and light theme: `{ok: true, css}`.
+#[wasm_bindgen]
+pub fn app_set_theme(handle: u32, dark: bool) -> String {
+    web_set_theme(handle, dark)
+}
+
+// ── Direct `tilo_render_protocol::patch::Node -> Semantic Web HTML` exports ──
+
+fn with_web_page(handle: u32, f: impl FnOnce(&mut WebUiPage) -> Result<Json, String>) -> String {
+    WEB_PAGES.with(|pages| {
+        let Ok(mut pages) = pages.try_borrow_mut() else {
+            return refused("web page busy (re-entrant call)".to_owned());
+        };
+        let Some(page) = pages.get_mut(&handle) else {
+            return refused(format!("no open web app with handle {handle}"));
+        };
+        match f(page) {
+            Ok(Json::Object(mut map)) => {
+                map.insert("ok".to_owned(), Json::Bool(true));
+                Json::Object(map).to_string()
+            }
+            Ok(other) => json!({ "ok": true, "value": other }).to_string(),
+            Err(message) => refused(message),
+        }
+    })
+}
+
+/// Compile and open an app directly over the component patch protocol (`WebUiPage`):
+/// ZERO native `AppWindow`, ZERO Taffy pixel layout, ZERO Vello PNGs, ZERO `AccessNode` scraping.
+#[wasm_bindgen]
+pub fn web_open_app(files_json: &str, root: &str, options_json: &str) -> String {
+    let prepared = match prepare_app_open(files_json, root, options_json, (1280, 800), false) {
+        Ok(p) => p,
+        Err(err_json) => return err_json,
+    };
+    let staging = Staging {
+        scenario: prepared.scenario.as_deref(),
+        root: prepared.options.root.as_deref(),
+        viewport: prepared.viewport,
+        dark: prepared.options.dark,
+        link_home: prepared.options.link_home,
+        open: prepared
+            .opened
+            .as_ref()
+            .map(|(name, media, bytes)| OpenedFile {
+                name: name.as_str(),
+                media: media.as_str(),
+                bytes: bytes.as_slice(),
+            }),
+        link: prepared.options.link.as_deref(),
+        viewer_id: prepared.options.viewer_id.as_deref(),
+        viewer_name: prepared.options.viewer_name.as_deref(),
+    };
+    let page = match WebUiPage::open(&prepared.app.app, &prepared.packages, staging) {
+        Ok(p) => p,
+        Err(message) => return refused(message),
+    };
+    let css = page.css();
+    let body = page.render();
+    let handle = next_handle();
+    WEB_PAGES.with(|pages| {
+        pages.borrow_mut().insert(handle, page);
+    });
+    let packages_json: Vec<Json> = prepared
+        .built
+        .iter()
+        .map(|p| json!({ "app": p.compiled.meta.app, "title": p.compiled.meta.title }))
+        .collect();
+    json!({
+        "ok": true,
+        "handle": handle,
+        "app": { "app": prepared.app.app, "title": prepared.app.title },
+        "packages": packages_json,
+        "scenario": prepared.scenario,
+        "hosted": prepared.hosted,
+        "css": css,
+        "body": body,
+    })
+    .to_string()
+}
+
+/// Dispatch a semantic web UI event (`fire`, `toggle`, `edit`, `open`, `back`, `menu_toggle`,
+/// `menu_close`, `form_edit`, `form_submit`, `form_cancel`, `undo`, `redo`, `answer`) and return
+/// `{ok, body, pressed}`.
+#[wasm_bindgen]
+pub fn web_act(handle: u32, cmd_json: &str) -> String {
+    let cmd: Json = match serde_json::from_str(cmd_json) {
+        Ok(v) => v,
+        Err(error) => return refused(format!("bad command JSON: {error}")),
+    };
+    with_web_page(handle, |page| {
+        let body = page.act(&cmd)?;
+        let pressed = page.take_pressed();
+        Ok(json!({ "body": body, "pressed": pressed }))
+    })
+}
+
+/// Resize the web app viewport and return `{ok, body}`.
+#[wasm_bindgen]
+pub fn web_resize(handle: u32, width: u32, height: u32) -> String {
+    with_web_page(handle, |page| {
+        let body = page.resize(width, height);
+        Ok(json!({ "body": body }))
+    })
+}
+
+/// Switch dark/light theme and return `{ok, css}`.
+#[wasm_bindgen]
+pub fn web_set_theme(handle: u32, dark: bool) -> String {
+    with_web_page(handle, |page| {
+        let css = page.set_theme(dark);
+        Ok(json!({ "css": css }))
+    })
+}
+
+/// Switch locale (e.g. `"de-DE"`, `"en-US"`) and return `{ok, body}`.
+#[wasm_bindgen]
+pub fn web_set_locale(handle: u32, locale: &str) -> String {
+    with_web_page(handle, |page| {
+        let body = page.set_locale(locale);
+        Ok(json!({ "body": body }))
+    })
+}
+
+/// Switch root view (e.g. `"web"` on `so.tilo.shell`) and return `{ok, body}`.
+#[wasm_bindgen]
+pub fn web_show_view(handle: u32, view: &str) -> String {
+    with_web_page(handle, |page| {
+        let body = page.show_view(view)?;
+        Ok(json!({ "body": body }))
+    })
+}
+
+/// Hydrate live workspace CRDT documents (`[[docId, hexBytes], ...]`) and return `{ok, body}`.
+#[wasm_bindgen]
+pub fn web_hydrate(handle: u32, docs_json: &str) -> String {
+    with_web_page(handle, |page| {
+        let entries: Vec<(String, String)> = serde_json::from_str(docs_json)
+            .map_err(|error| format!("bad hydrate docs: {error}"))?;
+        let mut docs = Vec::with_capacity(entries.len());
+        for (id, hex) in entries {
+            docs.push((id, decode_hex(&hex)?));
+        }
+        let body = page.hydrate_documents(docs)?;
+        Ok(json!({ "body": body }))
+    })
+}
+
+/// Stage a live platform-service reading and return `{ok, body}`.
+#[wasm_bindgen]
+pub fn web_set_reading(handle: u32, resource: &str, reading_json: &str) -> String {
+    with_web_page(handle, |page| {
+        let body = page.set_reading(resource, reading_json)?;
+        Ok(json!({ "body": body }))
+    })
+}
+
+/// Drain pressed/foreign calls from the open web app.
+#[wasm_bindgen]
+pub fn web_take_pressed(handle: u32) -> String {
+    with_web_page(handle, |page| {
+        let pressed = page.take_pressed();
+        Ok(json!({ "pressed": pressed }))
+    })
+}
+
+/// Resume a pending foreign action call (`Invoked::Pending(call_id)`) with the daemon's
+/// result `{ok: true, output: ...}` or `{ok: false, error: "..."}` and return `{ok, body, pressed}`.
+#[wasm_bindgen]
+pub fn web_answer_call(handle: u32, call_id: &str, result_json: &str) -> String {
+    let parsed: Json = match serde_json::from_str(result_json) {
+        Ok(v) => v,
+        Err(error) => return refused(format!("bad call result JSON: {error}")),
+    };
+    let ok = parsed.get("ok").and_then(Json::as_bool).unwrap_or(true);
+    let output = parsed.get("output").cloned();
+    let error = parsed.get("error").and_then(Json::as_str);
+    with_web_page(handle, |page| {
+        let body = page.answer_call(call_id, ok, output, error)?;
+        let pressed = page.take_pressed();
+        Ok(json!({ "body": body, "pressed": pressed }))
+    })
+}
+
+/// Close an open web app handle.
+#[wasm_bindgen]
+pub fn web_close_app(handle: u32) -> bool {
+    WEB_PAGES.with(|pages| pages.borrow_mut().remove(&handle).is_some())
 }

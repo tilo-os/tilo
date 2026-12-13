@@ -505,6 +505,15 @@ impl BlockEditor {
             "italic" => self.toggle_mark(Mark::Italic),
             "underline" => self.toggle_mark(Mark::Underline),
             "strike" => self.toggle_mark(Mark::Strikethrough),
+            "code" => self.toggle_mark(Mark::Code),
+            "checklist" => self.toggle_block_kind(BlockKind::Checklist {
+                indent: 0,
+                done: false,
+            }),
+            "quote" => self.toggle_quote(),
+            "codeblock" => self.toggle_block_kind(BlockKind::CodeBlock { lang: None }),
+            "callout" => self.toggle_block_kind(BlockKind::Callout(crate::CalloutKind::Note)),
+            "divider" => self.insert_divider_at_caret(),
             "super" => self.set_look_mark(Mark::Superscript),
             "sub" => self.set_look_mark(Mark::Subscript),
             "size" => match argument.trim().parse::<u16>() {
@@ -573,6 +582,51 @@ impl BlockEditor {
     pub fn take_formatted(&mut self) -> bool {
         std::mem::take(&mut self.formatted)
     }
+
+    /// Toggles the focused block(s) between `target` and `BlockKind::Paragraph`.
+    fn toggle_block_kind(&mut self, target: BlockKind) -> bool {
+        let idx = self.focused.unwrap_or(0);
+        let Some(current) = self.blocks.get(idx) else {
+            return false;
+        };
+        let same_kind = std::mem::discriminant(&current.kind) == std::mem::discriminant(&target);
+        let next = if same_kind {
+            BlockKind::Paragraph
+        } else {
+            target
+        };
+        let changed = self.try_convert_to(idx, next);
+        if changed {
+            self.edit_scope.widen(EditScope::Blocks(idx..idx + 1));
+            self.structure_dirty = true;
+            self.dirty = true;
+            self.edit_pending = true;
+            self.commit_pending = true;
+        }
+        changed
+    }
+
+    /// Inserts a horizontal divider after the focused block and focuses a fresh paragraph below it.
+    fn insert_divider_at_caret(&mut self) -> bool {
+        let idx = self
+            .focused
+            .unwrap_or_else(|| self.blocks.len().saturating_sub(1));
+        if self.blocks.is_empty() {
+            return false;
+        }
+        let insert_at = (idx + 1).min(self.blocks.len());
+        self.blocks.insert(insert_at, crate::Block::divider());
+        let after = insert_at + 1;
+        if after >= self.blocks.len() || !self.blocks[after].kind.is_editable() {
+            self.blocks.insert(after, crate::Block::paragraph(""));
+        }
+        self.focus_block(after, crate::CursorPlacement::Start);
+        self.structure_dirty = true;
+        self.dirty = true;
+        self.edit_pending = true;
+        self.commit_pending = true;
+        true
+    }
 }
 
 #[cfg(test)]
@@ -605,6 +659,31 @@ mod tests {
             "a command the editor has not is no command"
         );
         assert!(!editor.format_asked(None));
+    }
+
+    #[test]
+    fn block_kind_and_code_format_asks_work_in_place() {
+        let mut editor = BlockEditor::new();
+        editor.set_blocks(vec![Block::paragraph("hello world")]);
+        editor.focus_block(0, CursorPlacement::End);
+        assert!(editor.format_asked(Some("checklist:1".into())));
+        assert!(matches!(
+            editor.blocks()[0].kind,
+            BlockKind::Checklist { done: false, .. }
+        ));
+        assert!(editor.format_asked(Some("checklist:2".into())));
+        assert!(matches!(editor.blocks()[0].kind, BlockKind::Paragraph));
+        assert!(editor.format_asked(Some("quote:3".into())));
+        assert!(matches!(editor.blocks()[0].kind, BlockKind::Quote));
+        assert!(editor.format_asked(Some("callout:4".into())));
+        assert!(matches!(editor.blocks()[0].kind, BlockKind::Callout(_)));
+        assert!(editor.format_asked(Some("codeblock:5".into())));
+        assert!(matches!(
+            editor.blocks()[0].kind,
+            BlockKind::CodeBlock { .. }
+        ));
+        assert!(editor.format_asked(Some("divider:6".into())));
+        assert!(matches!(editor.blocks()[1].kind, BlockKind::Divider));
     }
     /// A raised stretch asked for twice is plain text again, and raising one that is lowered
     /// replaces it: a run is one or the other, never both.

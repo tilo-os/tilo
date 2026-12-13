@@ -4720,8 +4720,9 @@ impl BlockEditor {
                     .get(resize.index)
                     .and_then(|rect| *rect)
                     .map_or(f64::INFINITY, |rect| rect.width() / scale);
+                let min_w = f64::from(*IMAGE_WIDTH_RANGE.start());
                 let width = (resize.start_width + (point.x - resize.start_x) / scale)
-                    .clamp(f64::from(*IMAGE_WIDTH_RANGE.start()), column.max(48.0));
+                    .clamp(min_w, column.max(min_w));
                 let width =
                     tilo_ui_base::num::u32_of_i64(tilo_ui_base::num::i64_of_f64(width.round()));
                 if width != resize.width {
@@ -11619,6 +11620,8 @@ impl Widget for BlockEditor {
                     if self.try_toggle_check(index).is_none() {
                         return false;
                     }
+                    self.dirty = true;
+                    self.edit_pending = true;
                     self.commit_pending = true;
                     let ops = self.take_edit_ops();
                     self.pending_semantic_ops.extend(ops);
@@ -11676,9 +11679,157 @@ impl Widget for BlockEditor {
                 self.focus_block(index, CursorPlacement::Byte(cursor));
             }
             self.begin_edit();
-            let handled = self.blocks[index]
-                .line
-                .perform_action(action, &[], state, path);
+            let handled = if let tilo_ui_base::a11y::Action::SetValue(value) = action {
+                let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
+                let is_multiline_kind =
+                    matches!(self.blocks[index].kind, BlockKind::CodeBlock { .. });
+                if !is_multiline_kind && normalized.contains('\n') {
+                    // Splitting a single-line block when a browser contenteditable inserts `\n`
+                    // (pressing Enter or pasting multi-line text): keep the first line in this
+                    // block and create sibling blocks for each subsequent line.
+                    let mut lines = normalized.split('\n');
+                    let first = lines.next().unwrap_or_default();
+                    let _ = self.blocks[index].line.perform_action(
+                        &tilo_ui_base::a11y::Action::SetValue(first.to_owned()),
+                        &[],
+                        state,
+                        path,
+                    );
+                    let mut cur = index;
+                    for next_line in lines {
+                        let end = self.blocks[cur].text().len();
+                        self.split_at_cursor(cur, end);
+                        cur = cur.saturating_add(1);
+                        if !next_line.is_empty()
+                            && let Some(block) = self.blocks.get_mut(cur)
+                        {
+                            let _ = block.line.perform_action(
+                                &tilo_ui_base::a11y::Action::SetValue(next_line.to_owned()),
+                                &[],
+                                state,
+                                path,
+                            );
+                        }
+                    }
+                    self.structure_dirty = true;
+                    true
+                } else {
+                    let ok = self.blocks[index]
+                        .line
+                        .perform_action(action, &[], state, path);
+                    // Promote markdown prefixes typed in a browser block (`# `, `## `, `### `, `- `, `- [ ] `, `- [x] `, `> `, `1. `, ```` ``` ````, `---`).
+                    if ok && let Some(block) = self.blocks.get(index) {
+                        let now = block.line.value();
+                        let caret = block.line.cursor_pos().min(now.len());
+                        let indent = block.indent();
+                        let shortcut = if matches!(
+                            block.kind,
+                            BlockKind::Paragraph | BlockKind::Bullet { .. }
+                        ) {
+                            if now.starts_with("### ") {
+                                Some((BlockKind::Heading(3), 4usize))
+                            } else if now.starts_with("## ") {
+                                Some((BlockKind::Heading(2), 3usize))
+                            } else if now.starts_with("# ") {
+                                Some((BlockKind::Heading(1), 2usize))
+                            } else if now.starts_with("> ") {
+                                Some((BlockKind::Quote, 2usize))
+                            } else if now.starts_with("- [ ] ") {
+                                Some((
+                                    BlockKind::Checklist {
+                                        indent,
+                                        done: false,
+                                    },
+                                    6usize,
+                                ))
+                            } else if now.starts_with("- [x] ") || now.starts_with("- [X] ") {
+                                Some((BlockKind::Checklist { indent, done: true }, 6usize))
+                            } else if matches!(block.kind, BlockKind::Bullet { .. })
+                                && now.starts_with("[ ] ")
+                            {
+                                Some((
+                                    BlockKind::Checklist {
+                                        indent,
+                                        done: false,
+                                    },
+                                    4usize,
+                                ))
+                            } else if matches!(block.kind, BlockKind::Bullet { .. })
+                                && (now.starts_with("[x] ") || now.starts_with("[X] "))
+                            {
+                                Some((BlockKind::Checklist { indent, done: true }, 4usize))
+                            } else if let Some(rest) = now.strip_prefix("```")
+                                && (rest.is_empty() || rest.starts_with(' '))
+                            {
+                                let lang = rest.trim();
+                                Some((
+                                    BlockKind::CodeBlock {
+                                        lang: (!lang.is_empty()).then(|| lang.to_owned()),
+                                    },
+                                    now.len(),
+                                ))
+                            } else if now == "---" {
+                                Some((BlockKind::Divider, 3usize))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((kind, prefix_len)) =
+                            shortcut.or_else(|| typed_list_prefix(&block.kind, indent, now, caret))
+                        {
+                            let rest = now.get(prefix_len..).unwrap_or_default().to_owned();
+                            let is_divider = matches!(kind, BlockKind::Divider);
+                            self.try_convert_to(index, kind);
+                            if is_divider {
+                                let next_idx = index + 1;
+                                if next_idx >= self.blocks.len()
+                                    || !self.blocks[next_idx].kind.is_editable()
+                                {
+                                    self.blocks.insert(next_idx, Block::paragraph(""));
+                                }
+                                self.focus_block(next_idx, CursorPlacement::Start);
+                            } else if let Some(block) = self.blocks.get_mut(index) {
+                                block.line.set_text(&rest);
+                                block.line.set_cursor_pos(rest.len());
+                            }
+                            self.structure_dirty = true;
+                        } else if !matches!(block.kind, BlockKind::CodeBlock { .. }) {
+                            // Open or filter the inline `/` slash command menu when typing `/` in a browser block.
+                            if let Some(slash_at) = now.rfind('/')
+                                && now
+                                    .get(..slash_at)
+                                    .and_then(|before| before.chars().next_back())
+                                    .is_none_or(char::is_whitespace)
+                                && !now[slash_at + 1..].contains(char::is_whitespace)
+                            {
+                                let query = &now[slash_at + 1..];
+                                if !self.slash_menu.is_visible() {
+                                    let anchor = self.fallback_popover_anchor(index);
+                                    self.slash_menu.set_anchor(anchor);
+                                    self.slash_menu.set_inline(true);
+                                    self.slash_menu.set_visible(true);
+                                    self.slash_open_at = Some(slash_at);
+                                    self.slash_anchor_caret = Some((index, slash_at));
+                                }
+                                self.slash_menu.set_filter(query);
+                                self.structure_dirty = true;
+                            } else if self.slash_menu.is_visible() && self.slash_menu.is_inline() {
+                                self.slash_menu.set_visible(false);
+                                self.slash_open_at = None;
+                                self.slash_anchor_caret = None;
+                                self.structure_dirty = true;
+                            }
+                        }
+                    }
+                    ok
+                }
+            } else {
+                self.blocks[index]
+                    .line
+                    .perform_action(action, &[], state, path)
+            };
             if handled {
                 self.dirty = true;
                 if matches!(action, tilo_ui_base::a11y::Action::SetValue(_)) {

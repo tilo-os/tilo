@@ -55,7 +55,7 @@ default view calculation for Calculation
 
 /// Works out an expression and keeps the result in the record. The result is checked here, where
 /// the log records it with the expression that made it, and the display says the same number.
-primary action calculate(
+action calculate(
     c: Calculator,
     expr: Text,
     in_degrees: Bool = false,
@@ -365,24 +365,15 @@ view calculator_face(
             .then(set(answer, value))
             .then(set(fresh, true))
     } else { set(fresh, fresh) }
-    split(side: .leading, ratio: 0.62, collapse: .stack) {
-        // A wide window gives the calculator the room its two grids stand in; a narrower one
-        // keeps the pane at a hand's width, with the history beside it rather than under it.
-        primary(min: if space.width_class == .wide { 704dp } else { 360dp }) {
-            // The face is a hand's width unless the window is wide enough for the functions to
-            // stand beside the keypad.
-            stack(
-                gap: if space.width_class == .wide { .section } else { .tight },
-                max: if space.width_class == .wide { 704dp } else { 360dp },
-            ) {
+    split(side: .leading, ratio: 0.68, collapse: .stack) {
+        primary(min: if space.width_class == .wide { 640dp } else { 340dp }) {
+            stack(gap: .group, max: if space.width_class == .wide { 820dp } else { 420dp }) {
                 display(expr, out, typed, valid, why, commit, answer)
                 keys(expr, memory, fresh, value, valid, commit)
             }
         }
         secondary(min: 16rem) {
-            if not c.calculations.is_empty() {
-                past(c, expr, fresh)
-            }
+            past(c, expr, fresh)
         }
     }
 }
@@ -399,28 +390,24 @@ view display(
     commit: Action,
     answer: Float,
 ) {
-    if space.compact {
-        ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
-            on submit: commit
-        }
-        row(gap: .tight, align: .center) {
-            ui.TextInput(
-                text: if valid { out } else { why },
-                read_only: true,
-                placeholder: "Result",
-                fill: 1.0,
-            )
-            copy_keys(out, typed, valid, answer)
-        }
-    } else {
-        ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 2) {
-            on submit: commit
-        }
-        // The result, or why there is none: what is typed that is no calculation says what the
-        // reader of it met, as the calculator that read it does.
-        ui.TextInput(text: if valid { out } else { why }, read_only: true, placeholder: "Result")
-        row(gap: .tight) {
-            copy_keys(out, typed, valid, answer)
+    ui.Card {
+        stack(gap: .tight) {
+            ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
+                on submit: commit
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                row(gap: .tight) {
+                    copy_keys(out, typed, valid, answer)
+                }
+                spacer()
+                if valid {
+                    ui.Text(out, role: .display, numeric: true)
+                } else if typed == "" {
+                    ui.Text("0", role: .display, secondary: true, numeric: true)
+                } else {
+                    ui.Text(why, role: .caption, secondary: true)
+                }
+            }
         }
     }
 }
@@ -664,6 +651,15 @@ template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Boo
         ui.Button("ans", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "ans", fresh)).then(set(fresh, false))
         }
+        ui.Button("log₂", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+            on press: set(expr, begun(expr, "log2(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("∛", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+            on press: set(expr, begun(expr, "cbrt(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("⌊x⌋", role: if quiet { .secondary } else { .key }, fill: 1.0) {
+            on press: set(expr, begun(expr, "floor(", fresh)).then(set(fresh, false))
+        }
     }
 }
 
@@ -671,13 +667,11 @@ template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Boo
 /// in the same columns as the digits.
 template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit: Action) {
     row(gap: .tight) {
-        ui.Button("AC", key: "Escape", role: .secondary, fill: 1.0) {
+        ui.Button("AC", role: .key, fill: 1.0) {
             on press: set(expr, "").then(set(fresh, false))
         }
-        stack(fill: 1.0, align: .center) {
-            ui.Button("Delete", icon: .delete, icon_only: true, role: .secondary) {
-                on press: set(expr, backspace(expr)).then(set(fresh, false))
-            }
+        ui.Button("Delete", icon: .delete, icon_only: true, role: .key, fill: 1.0) {
+            on press: set(expr, backspace(expr)).then(set(fresh, false))
         }
         ui.Button("%", role: .key, fill: 1.0) {
             on press: set(expr, expr + "%").then(set(fresh, false))
@@ -753,20 +747,27 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
 /// The calculations before this one, newest first; pressing one puts its expression back on the
 /// display to work on again.
 view past(c: Calculator, expr: State<Text>, fresh: State<Bool>) {
-    ui.Section("Earlier") {
-        ui.VirtualList(in_column: false) {
-            // A past calculation goes back on the display, to work on again here.
-            on activate(x: Calculation): set(expr, x.expr).then(set(fresh, false))
-            for x in c.calculations.sort_by(x -> created(x)?.at, desc) {
-                ui.ListItem(item: x) {
-                    // The row's own way out of the record, beside the one its menu offers for
-                    // every action of the calculation.
-                    menu: {
-                        ui.MenuItem("Delete", icon: .trash, destructive: true) {
-                            on choose: forget(x)
+    stack(gap: .group) {
+        ui.Text("Earlier", role: .heading)
+        if c.calculations.is_empty() {
+            ui.Text("Past calculations appear here.", role: .caption, secondary: true)
+        } else {
+            ui.Card {
+                ui.VirtualList(in_column: false) {
+                    // A past calculation goes back on the display, to work on again here.
+                    on activate(x: Calculation): set(expr, x.expr).then(set(fresh, false))
+                    for x in c.calculations.sort_by(x -> created(x)?.at, desc) {
+                        ui.ListItem(item: x) {
+                            // The row's own way out of the record, beside the one its menu offers for
+                            // every action of the calculation.
+                            menu: {
+                                ui.MenuItem("Delete", icon: .trash, destructive: true) {
+                                    on choose: forget(x)
+                                }
+                            }
+                            ui.ListRow(x.expr, value: x.result)
                         }
                     }
-                    ui.ListRow(x.expr, value: x.result)
                 }
             }
         }

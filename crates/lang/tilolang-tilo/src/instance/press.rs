@@ -112,11 +112,14 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
                 .unwrap_or_else(|| crate::naming::resource_id(app, &document))
         })
     };
-    let resource = match aref.args.first() {
-        Some(Value::Ref(on)) => {
-            published_root(&on.target).unwrap_or_else(|| crate::call::address_of(app, &on.target))
+    let resource = if meta.target_of(&declared.params).is_some() {
+        match aref.args.first() {
+            Some(Value::Ref(on)) => published_root(&on.target)
+                .unwrap_or_else(|| crate::call::address_of(app, &on.target)),
+            _ => crate::naming::package_resource_id(app),
         }
-        _ => crate::naming::package_resource_id(app),
+    } else {
+        crate::naming::package_resource_id(app)
     };
     Some(ActionAddress::new(resource, name))
 }
@@ -160,7 +163,8 @@ pub(crate) fn arguments(
             .ok_or_else(|| format!("no package of {other} is loaded"))
     };
     let mut slots = Vec::new();
-    for (at, param) in declared.params.iter().enumerate().skip(1) {
+    let skip = usize::from(meta.target_of(&declared.params).is_some());
+    for (at, param) in declared.params.iter().enumerate().skip(skip) {
         if let Some(field) = fields.iter().find(|field| field.at == at) {
             // A case that carries values is no single text a field shows.
             match parse_ty(&param.ty, &meta.app) {
@@ -238,11 +242,23 @@ pub(super) fn begin(
     aref: &ActionRef,
 ) -> Option<(InvocationId, ActionAddress, InvokeArgument)> {
     let calls = calls?;
-    let address = address(host, app, aref)?;
+    let owner = if address(host, app, aref).is_some() {
+        app.to_owned()
+    } else {
+        host.find_in_packages(|package| {
+            package
+                .meta
+                .actions
+                .iter()
+                .any(|action| action.id == aref.action)
+                .then(|| package.meta.app.clone())
+        })?
+    };
+    let address = address(host, &owner, aref)?;
     calls
         // The press the window said the control's event came with.
         .begin(&address, tilo_actions::remote::press_points::current())
-        .map(|invocation| (invocation, address, argument(host, app, aref)))
+        .map(|invocation| (invocation, address, argument(host, &owner, aref)))
 }
 
 /// The call a press of `aref` is on the dispatch, when it is `app`'s own action on one of its own

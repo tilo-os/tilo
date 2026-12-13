@@ -199,7 +199,7 @@ view storage_pane() {
             icon: .trash,
         ) {
             trailing: {
-                ui.Button("Clear the cache", role: .destructive, size: .small) {
+                ui.Button("Clear the cache", icon: .trash, role: .destructive, size: .small) {
                     on press: device.clear_cache(device.storage)
                 }
             }
@@ -241,7 +241,7 @@ view storage_pane() {
             icon: .hard_drive,
         ) {
             trailing: {
-                ui.Button("Open Disks", size: .small) {
+                ui.Button("Open Disks", icon: .hard_drive, size: .small) {
                     on press: session.open_app(app: "so.tilo.disks")
                 }
             }

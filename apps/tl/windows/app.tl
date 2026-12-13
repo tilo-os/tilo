@@ -893,12 +893,12 @@ view manage_row(
         ui.Section("Manage the installation") {
             row(gap: .tight, wrap: true) {
                 if program.can_publish_vm_candidate {
-                    ui.Button("Add to Windows Apps", role: .secondary) {
+                    ui.Button("Add to Windows Apps", icon: .plus, role: .secondary) {
                         on press: add_to_windows_apps(program.id)
                     }
                 }
                 if program.can_retry_install {
-                    ui.Button("Run the setup again", role: .secondary) {
+                    ui.Button("Run the setup again", icon: .refresh, role: .secondary) {
                         on press: run_setup_again(program.capsule)
                     }
                 }
@@ -909,7 +909,7 @@ view manage_row(
                     }
                 }
                 if program.can_remove_launcher {
-                    ui.Button("Remove the launcher", role: .secondary) {
+                    ui.Button("Remove the launcher", icon: .trash, role: .destructive) {
                         on press: remove_launcher(program.id)
                     }
                 }

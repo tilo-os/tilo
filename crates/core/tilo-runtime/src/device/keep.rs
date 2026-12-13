@@ -484,6 +484,10 @@ fn web_config(
             host: host.clone(),
         },
     };
+    let plain_listen = std::env::var("TILO_WEB_PLAIN_LISTEN")
+        .ok()
+        .and_then(|s| s.parse::<SocketAddr>().ok())
+        .filter(|addr| addr.ip().is_loopback());
     WebConfig {
         listen,
         tls,
@@ -491,7 +495,7 @@ fn web_config(
             cfg.web_entry.as_deref(),
             std::env::var(ALLOWED_ORIGINS_ENV).ok().as_deref(),
         ),
-        plain_listen: None,
+        plain_listen,
         fetch_proxy: None,
         site: cfg.web_entry.clone(),
     }

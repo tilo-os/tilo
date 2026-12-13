@@ -44,6 +44,7 @@ import {chooseWorkspace, chosenDisplayName, chosenWorkspace, entryWorkspace, ent
 import {initial, shownName} from './person.mjs';
 import {hex} from './hex.mjs';
 import {memberText} from './json-text.mjs';
+import {mountWebShell} from './shell/host.mjs';
 
 /** Set for the one reload that joins an embed's visiting page as the person. */
 const JOIN_NOW = 'tilo-embed-join';
@@ -92,6 +93,8 @@ function card(text, choices, name) {
   return new Promise(resolve => {
     const form = document.createElement('form');
     form.className = 'tilo-entry-card';
+    form.setAttribute('role', 'dialog');
+    form.setAttribute('aria-modal', 'true');
     if (name) form.dataset.card = name;
     const message = document.createElement('p');
     message.textContent = text;
@@ -99,16 +102,19 @@ function card(text, choices, name) {
     // longer list (accounts, machines) is a list of equal options.
     const actions = document.createElement('div');
     actions.className = choices.length <= 2 ? 'tilo-entry-actions' : 'tilo-entry-options';
+    let firstBtn = null;
     choices.forEach(([label, value], index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
       if (choices.length <= 2 && index === 0) button.className = 'tilo-entry-primary';
+      if (index === 0) firstBtn = button;
       button.addEventListener('click', () => { form.remove(); resolve(value); });
       actions.append(button);
     });
     form.append(message, actions);
     document.body.append(form);
+    firstBtn?.focus?.();
   });
 }
 
@@ -131,7 +137,7 @@ function readableOn(background) {
     .map(channel => channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
   const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
   // Where black and white read alike (contrast 4.58:1 each way).
-  return luminance > 0.179 ? '#101114' : '#ffffff';
+  return Number.isFinite(luminance) && luminance > 0.179 ? '#101114' : '#ffffff';
 }
 
 const element = (tag, className, text) => {
@@ -173,6 +179,7 @@ function invitationCard(offer, inviterColour) {
     const form = element('form', 'tilo-entry-card tilo-invite');
     form.dataset.card = 'invite';
     form.setAttribute('role', 'dialog');
+    form.setAttribute('aria-modal', 'true');
     form.setAttribute('aria-labelledby', 'tilo-invite-workspace');
     // One sentence, read top to bottom: who asked, then the workspace as
     // the card's heading.
@@ -214,8 +221,20 @@ function invitationCard(offer, inviterColour) {
         element('p', 'tilo-invite-role-words', ROLE_WORDS[role]));
       form.append(panel);
     }
-    form.append(answers(form, resolve, 'Join'));
+    const finish = value => {
+      form.remove();
+      resolve(value);
+    };
+    form.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(false);
+      }
+    });
+    const actionRow = answers(form, finish, 'Join');
+    form.append(actionRow);
     document.body.append(form);
+    actionRow.querySelector('button')?.focus?.();
   });
 }
 
@@ -422,7 +441,7 @@ export async function startEntryPage({mode}) {
   const status = document.getElementById('status');
   const query = new URLSearchParams(location.search);
   const embed = query.get('embed') === '1';
-  const loading = status.textContent;
+  const loading = status?.textContent ?? '';
   // The step of getting in the page shows (`data-arrival` on the root, see
   // index.html): `load`ing Tilo, `join`ing through a host's entry, `open`ing
   // the workspace's page, `stopped` when it cannot go on. Each step says itself in the
@@ -441,7 +460,7 @@ export async function startEntryPage({mode}) {
     // first screen says so rather than wait.
     if (step === 'stopped') firstScreen?.unavailable({code: 'stopped'});
     root.arrival = step;
-    if (notes[step] && [loading, opening].includes(status.textContent)) status.textContent = notes[step];
+    if (status && notes[step] && [loading, opening].includes(status.textContent)) status.textContent = notes[step];
   };
   // The arrival screen's line and bar follow those steps (arrival.mjs).
   startArrival();
@@ -510,7 +529,7 @@ export async function startEntryPage({mode}) {
   /** Said while one of the person's devices decides on this one. */
   const showPairingCode = code => {
     document.documentElement.dataset.pairingCode = code;
-    status.textContent = pairingStatus(code);
+    if (status) status.textContent = pairingStatus(code);
   };
   // A browser an earlier page paired to its own person is its own person
   // again before anything asks who it is here (`unmarkOwnPairing`). Asked now
@@ -545,13 +564,12 @@ export async function startEntryPage({mode}) {
     if (embed || !bareEntry() || !signedInByPasskey()) return false;
     void (async () => {
       const own = page.peer ? await askOwnWorkspace(page.peer) : null;
-      if (!own) {
-        globalThis.location.assign(page.url);
-        return;
-      }
+      if (!own) return;
       remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
       rememberPageWorkspace({workspace: own.id, name: own.name});
-      globalThis.location.assign(`${page.entry.base}w/${own.id}`);
+      if (page.peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
+        mountWebShell({peer: page.peer, route: page.route ?? null, entry: page.entry ?? null});
+      }
     })();
     return true;
   }
@@ -588,10 +606,10 @@ export async function startEntryPage({mode}) {
         // workspace from now on rather than the site's home.
         remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
         rememberPageWorkspace({workspace: own.id, name: own.name});
-        globalThis.location.assign(`${page.entry.base}w/${own.id}`);
-        return;
       }
-      globalThis.location.assign(page.url);
+      if (peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
+        mountWebShell({peer, route: page.route ?? null, entry: page.entry ?? null});
+      }
     });
     return true;
   }
@@ -631,7 +649,8 @@ export async function startEntryPage({mode}) {
     // whether a workspace's own entry lets anyone in, and the wait list one
     // keeps, before anything joins.
     listings: origin => {
-      const at = new URL(origin).origin;
+      let at;
+      try { at = new URL(origin).origin; } catch { return Promise.resolve([]); }
       if (!listingsRead.has(at)) listingsRead.set(at, publicListings(at));
       return listingsRead.get(at);
     },
@@ -652,9 +671,9 @@ export async function startEntryPage({mode}) {
       if (ownFirst && peer?.workspace === ownFirst.id) workspaceName = ownFirst.name ?? workspaceName;
       letIn(peer);
       keepOwnOnMaking(peer, currentIdentity());
-      // Right after they are let in: the 24 words that are the only way back
-      // to this person, shown once before the workspace opens.
-      await showWordsOnce(currentIdentity());
+      // Progressive onboarding: never block arrival with recovery words.
+      // The shell asks whether to keep the identity after a few actions, and
+      // offers recovery words in Settings or after further use.
     },
     // The web version is the page the server renders, and the entry hands the
     // browser to it once it is a device of the workspace. It tells the page
@@ -690,7 +709,7 @@ export async function startEntryPage({mode}) {
         });
         return true;
       }
-      return passkeyHome(page) || holdFirstScreen(page);
+      return passkeyHome(page);
     },
     // An embed always shows the workspace the embedding site names.
     chosenWorkspace: () => (embed ? null : remembering(() => chosenWorkspace())),
@@ -769,7 +788,9 @@ export async function startEntryPage({mode}) {
     // (behind a NAT, through a packet relay) is dialled as the invitation says, never asked over
     // HTTP, and what it offers is read from the invitation.
     invitedServer: async (invitation, origin) => {
-      if (new URL(origin).origin !== globalThis.location.origin && !siteServer(origin)) return null;
+      let originUrl;
+      try { originUrl = new URL(origin).origin; } catch { return null; }
+      if (originUrl !== globalThis.location.origin && !siteServer(origin)) return null;
       runtime = await peerRuntime();
       let invited;
       try {
@@ -786,7 +807,7 @@ export async function startEntryPage({mode}) {
       // Asked there what the invitation offers, as a short link's is: the server
       // answers the workspace's name, its people and whether it sent the invitation off its
       // wait list, which the invitation alone does not say.
-      if (named) return named === new URL(origin).origin ? null : {origin: named, offer: null};
+      if (named) return named === originUrl ? null : {origin: named, offer: null};
       const at = invitedOrigin(invited.endpoint);
       if (!at) return null;
       nameInvitedServer(at, invited.info);
@@ -972,7 +993,14 @@ export async function startEntryPage({mode}) {
   };
 
   try {
-    await boot({mode, status, deps, onStep: arrive});
+    const admittedResult = await boot({mode, status, deps, onStep: arrive});
+    if (admittedResult?.peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
+      mountWebShell({
+        peer: admittedResult.peer,
+        route: admittedResult.route,
+        entry: admittedResult.entry,
+      });
+    }
   } catch (error) {
     // A host that did not answer before the page got in (it is starting,
     // or restarting) is asked again on the reconnect screen, with backoff,
@@ -1054,6 +1082,22 @@ export async function startEntryPage({mode}) {
     // A workspace this browser was a member of: forgotten when its origin says
     // another host holds it now, and no longer reopened on a bare entry.
     const settled = known && !local ? await settleWorkspace(known, runtime) : null;
+    // On a bare visit (`/`), if a remembered workspace or stale home membership was rejected
+    // (for example after a local daemon reset), forget the stale state and re-enter the host's
+    // live workspace once instead of stranding the person on a dead-end `no-access` screen.
+    const staleCause = error?.code === 'no-access' || settled === 'gone' || settled === 'deleted';
+    if (staleCause && bareEntry() && admitting?.entry?.base) {
+      let alreadyTried = false;
+      try { alreadyTried = sessionStorage.getItem('tilo-stale-recovery') === '1'; } catch {}
+      const staleHome = admitting.entry.home ? remembering(() => keptMembership(admitting.entry.home)) : null;
+      if (!alreadyTried && (known || staleHome)) {
+        try { sessionStorage.setItem('tilo-stale-recovery', '1'); } catch {}
+        if (admitting.entry.home) remembering(() => forgetMembership(admitting.entry.home));
+        remembering(() => chooseWorkspace(null));
+        loadPage(admitting.entry.base);
+        return;
+      }
+    }
     await showFailure({error, settled, admitted: inside, step, workspace: named ?? known?.name ?? null, messages});
     // The cause reaches the console and, once, the site's host (above):
     // thrown on, it is not reported a second time as uncaught.
@@ -1374,7 +1418,7 @@ async function otherWorkspaces({scope, entry, runtime}) {
   const link = runtime ? grammar(runtime, entry) : null;
   const choices = remembering(() => workspaceChoices({home: entry.home, homeWorkspace: homeWorkspaceOf(entry),
     entered: enteredWorkspaces(), current: scope, own: false})) ?? [];
-  return choices.filter(choice => choice.home || choice.own || link).map(choice => ({
+  const items = choices.filter(choice => choice.home || choice.own || link).map(choice => ({
     // Named as the workspace switcher names it: it is no workspace.
     label: choice.own ? 'Your desktop' : choice.name,
     own: Boolean(choice.own),
@@ -1385,6 +1429,22 @@ async function otherWorkspaces({scope, entry, runtime}) {
       loadPage(choice.own && !link ? new URL('#/me', entry.base).href : choiceUrl(choice, entry, link));
     },
   }));
+  // Never strand the person on a dead-end refusal screen when the site has a home entry:
+  // always offer a one-click reset back to the host's open home workspace.
+  if (entry?.base && entry?.home && !choices.some(choice => choice.home)) {
+    items.push({
+      label: 'Open home workspace',
+      own: false,
+      note: 'Start fresh on this host',
+      open: () => {
+        remembering(() => forgetMembership(entry.home));
+        remembering(() => chooseWorkspace(null));
+        try { sessionStorage.removeItem('tilo-stale-recovery'); } catch {}
+        loadPage(entry.base);
+      },
+    });
+  }
+  return items;
 }
 
 /** Whether this site still answers, once the page stopped: a host that does

@@ -212,16 +212,20 @@ export function attachNativeHost({
     },
   });
 
-  scope.tiloChannels = () => peer.channelDiagnostics?.() ?? '';
+  const channelsFn = () => peer.channelDiagnostics?.() ?? '';
+  scope.tiloChannels = channelsFn;
   if (root && !root.look && typeof scope.matchMedia === 'function') {
     root.look = scope.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
+  let mount;
   const dispose = async () => {
     unsubscribeStatus();
     stopRefusal();
+    if (scope.tiloMount === mount) delete scope.tiloMount;
+    if (scope.tiloChannels === channelsFn) delete scope.tiloChannels;
     await peer.dispose?.();
   };
-  const mount = {
+  mount = {
     actions(resource) {
       if (typeof resource !== 'string' || !resource) return cachedRows;
       return cachedRows.filter(row => {

@@ -1,0 +1,365 @@
+//! Co-located Web (semantic HTML) renderers for all 14 described components in
+//! `tilo-ui-input-widgets`.
+
+use std::fmt::Write as _;
+
+use tilo_ui_base::component::{WebRender, WebRenderCtx};
+use tilo_ui_base::page_css::escape;
+
+use crate::{
+    ClockProps, ColorPicker, ColorPickerProps, Countdown, CountdownProps, EnumField,
+    EnumFieldProps, Link, LinkProps, Money, MoneyProps, NumberInput, NumberInputProps, PersonField,
+    PersonFieldProps, PictureChoice, PictureChoiceProps, RadioGroup, RadioGroupProps, RelativeTime,
+    ShortcutRecorder, ShortcutRecorderProps, TimeField, TimeFieldProps, TimeProps, Timer,
+    TimerProps, WallClock,
+};
+
+impl WebRender for WallClock {
+    fn render_web(props: ClockProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let sec = if props.secondary { " secondary" } else { "" };
+        let zone = props.zone.as_deref().unwrap_or("Local");
+        let _ = write!(
+            out,
+            "<span class=\"w-clock numeric{sec}\" data-zone=\"{}\"",
+            escape(zone)
+        );
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            "><time class=\"w-clock-time\">--:--</time>{}</span>",
+            if props.facts {
+                format!("<span class=\"w-clock-zone\">{}</span>", escape(zone))
+            } else {
+                String::new()
+            }
+        );
+    }
+}
+
+impl WebRender for ColorPicker {
+    fn render_web(props: ColorPickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let current = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        out.push_str("<div class=\"w-color-picker\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        for swatch in &props.swatches {
+            let active = if swatch.eq_ignore_ascii_case(&current) {
+                " selected"
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-swatch{active}\" style=\"background:{}\" \
+                 aria-label=\"{}\" data-a=\"edit\" data-k=\"{}\" data-val=\"{}\"></button>",
+                escape(swatch),
+                escape(swatch),
+                escape(ctx.key()),
+                escape(swatch)
+            );
+        }
+        let _ = write!(
+            out,
+            "<input type=\"color\" class=\"w-color-input\" value=\"{}\" data-a=\"edit\" data-k=\"{}\">",
+            escape(if current.starts_with('#') {
+                &current
+            } else {
+                "#4c6ef5"
+            }),
+            escape(ctx.key())
+        );
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for Countdown {
+    fn render_web(props: CountdownProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let label = props.label.as_deref().unwrap_or("");
+        let total = props.total.unwrap_or(0.0).max(0.0);
+        let secs = total.round() as u64;
+        let formatted = tilo_ui_base::format::timecode(secs);
+        let circ = 2.0 * std::f64::consts::PI * 34.0;
+        let _ = write!(
+            out,
+            "<div class=\"w-countdown\" role=\"timer\" data-at=\"{}\" data-total=\"{total:.1}\"",
+            props.at.0
+        );
+        ctx.write_key_attr(out);
+        out.push('>');
+        if total > 0.0 {
+            let _ = write!(
+                out,
+                "<svg class=\"w-countdown-ring\" viewBox=\"0 0 80 80\" width=\"80\" height=\"80\" aria-hidden=\"true\">\
+                 <circle cx=\"40\" cy=\"40\" r=\"34\" fill=\"none\" stroke=\"var(--tilo-border)\" stroke-width=\"5\"/>\
+                 <circle cx=\"40\" cy=\"40\" r=\"34\" fill=\"none\" stroke=\"var(--tilo-accent)\" stroke-width=\"5\" \
+                  stroke-dasharray=\"{circ:.2}\" stroke-dashoffset=\"0\" stroke-linecap=\"round\" transform=\"rotate(-90 40 40)\"/>\
+                 </svg>"
+            );
+        }
+        let _ = write!(
+            out,
+            "<span class=\"w-countdown-value numeric\">{}</span>",
+            escape(&formatted)
+        );
+        if !label.is_empty() {
+            let _ = write!(out, "<span class=\"w-caption\">{}</span>", escape(label));
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for EnumField {
+    fn render_web(props: EnumFieldProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let current = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        out.push_str("<select class=\"w-select\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        for opt in &props.cases {
+            let sel = if opt.name == current { " selected" } else { "" };
+            let label = if opt.label.is_empty() {
+                opt.name.as_str()
+            } else {
+                opt.label.as_str()
+            };
+            let _ = write!(
+                out,
+                "<option value=\"{}\"{sel}>{}</option>",
+                escape(&opt.name),
+                escape(label)
+            );
+        }
+        out.push_str("</select>");
+    }
+}
+
+impl WebRender for Link {
+    fn render_web(props: LinkProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let label = props.label.as_deref().unwrap_or(&props.url);
+        let safe_href = if props.url.starts_with("https://") || props.url.starts_with("http://") {
+            props.url.as_str()
+        } else {
+            "#"
+        };
+        let _ = write!(out, "<a class=\"w-link\" href=\"{}\"", escape(safe_href));
+        ctx.write_key_attr(out);
+        if ctx.has_event("activate") {
+            ctx.write_event_attrs("activate", out);
+        } else if safe_href != "#" {
+            out.push_str(" target=\"_blank\" rel=\"noopener noreferrer\"");
+        }
+        let _ = write!(out, ">{}</a>", escape(label));
+    }
+}
+
+impl WebRender for Money {
+    fn render_web(props: MoneyProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let sec = if props.secondary { " secondary" } else { "" };
+        let whole = props.micros as f64 / 1_000_000.0;
+        let _ = write!(out, "<span class=\"w-text numeric{sec}\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, ">${whole:.2}</span>");
+    }
+}
+
+impl WebRender for NumberInput {
+    fn render_web(props: NumberInputProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_float()
+            .unwrap_or_else(|| props.value.state.get());
+        let compact = if props.compact { " compact" } else { "" };
+        let _ = write!(out, "<div class=\"w-number-wrap{compact}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<input type=\"number\" class=\"w-input numeric\" data-a=\"edit\" data-k=\"{}\" value=\"{val}\"",
+            escape(ctx.key())
+        );
+        if let Some(min) = props.min {
+            let _ = write!(out, " min=\"{min}\"");
+        }
+        if let Some(max) = props.max {
+            let _ = write!(out, " max=\"{max}\"");
+        }
+        if let Some(step) = props.step {
+            let _ = write!(out, " step=\"{step}\"");
+        }
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        if !props.enabled {
+            out.push_str(" disabled");
+        }
+        out.push('>');
+        if let Some(sfx) = props.suffix.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<span class=\"w-input-suffix\">{}</span>", escape(sfx));
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for PersonField {
+    fn render_web(props: PersonFieldProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let current = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        out.push_str("<select class=\"w-select\" data-a=\"edit\"");
+        ctx.write_key_attr(out);
+        out.push_str(" aria-label=\"Person\">");
+        out.push_str("<option value=\"\">Unassigned</option>");
+        if let Some(people) = props.people.as_ref() {
+            for person in people {
+                let id = person.identity.to_string();
+                let sel = if id == current { " selected" } else { "" };
+                let _ = write!(
+                    out,
+                    "<option value=\"{}\"{sel}>{}</option>",
+                    escape(&id),
+                    escape(&person.name)
+                );
+            }
+        }
+        out.push_str("</select>");
+    }
+}
+
+impl WebRender for PictureChoice {
+    fn render_web(props: PictureChoiceProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-picture-choice\" role=\"radiogroup\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        for (i, opt) in props.options.iter().enumerate() {
+            let sel = props.selected == Some(i as i64);
+            let cls = if sel {
+                "w-pic-opt selected"
+            } else {
+                "w-pic-opt"
+            };
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"{cls}\" role=\"radio\" aria-checked=\"{sel}\" \
+                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\">{}</button>",
+                escape(ctx.key()),
+                escape(&opt.label)
+            );
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for RadioGroup {
+    fn render_web(props: RadioGroupProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-radio-group\" role=\"radiogroup\"");
+        ctx.write_key_attr(out);
+        if let Some(l) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(l));
+        }
+        out.push('>');
+        for (i, opt) in props.options.iter().enumerate() {
+            let checked = props.selected == Some(i as i64);
+            let _ = write!(
+                out,
+                "<label class=\"w-radio\"><input type=\"radio\" name=\"rg-{}\" value=\"{i}\" \
+                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\"",
+                escape(ctx.key()),
+                escape(ctx.key())
+            );
+            if checked {
+                out.push_str(" checked");
+            }
+            if !props.enabled {
+                out.push_str(" disabled");
+            }
+            let _ = write!(out, "><span>{}</span></label>", escape(&opt.label));
+        }
+        out.push_str("</div>");
+    }
+}
+
+impl WebRender for RelativeTime {
+    fn render_web(props: TimeProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let sec = if props.secondary { " secondary" } else { "" };
+        let role_cls = match props.role {
+            tilo_ui_base::tokens::TextRole::Display => " role-display",
+            tilo_ui_base::tokens::TextRole::Title => " role-title",
+            tilo_ui_base::tokens::TextRole::Heading => " role-heading",
+            tilo_ui_base::tokens::TextRole::Subheading => " role-subheading",
+            tilo_ui_base::tokens::TextRole::Caption => " role-caption",
+            tilo_ui_base::tokens::TextRole::Code => " role-code",
+            _ => "",
+        };
+        let ts = props.at.0;
+        let now = tilo_process_services::time::unix_now_ms_i64() / 1000;
+        let shown = if props.clock {
+            crate::relative_time::clock_text(ts)
+        } else {
+            let effective = if props.past && ts > now { now } else { ts };
+            crate::relative_time::relative_text(effective, now)
+        };
+        let display = if shown.is_empty() {
+            ts.to_string()
+        } else {
+            shown
+        };
+        let _ = write!(out, "<time class=\"w-text numeric{role_cls}{sec}\"");
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            " datetime=\"{ts}\">{}{}</time>",
+            escape(&props.lead),
+            escape(&display)
+        );
+    }
+}
+
+impl WebRender for ShortcutRecorder {
+    fn render_web(props: ShortcutRecorderProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let display = if val.is_empty() {
+            props.default.as_deref().unwrap_or("Record shortcut")
+        } else {
+            val.as_str()
+        };
+        let _ = write!(
+            out,
+            "<kbd class=\"w-kbd w-shortcut\" tabindex=\"0\" data-k=\"{}\">{}</kbd>",
+            escape(ctx.key()),
+            escape(display)
+        );
+    }
+}
+
+impl WebRender for TimeField {
+    fn render_web(props: TimeFieldProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let _ = write!(
+            out,
+            "<input type=\"time\" class=\"w-input\" data-a=\"edit\" data-k=\"{}\" value=\"{}\">",
+            escape(ctx.key()),
+            escape(&val)
+        );
+    }
+}
+
+impl WebRender for Timer {
+    fn render_web(_props: TimerProps, _ctx: &mut WebRenderCtx<'_>, _out: &mut String) {
+        // Timer is a non-visual tick source.
+    }
+}

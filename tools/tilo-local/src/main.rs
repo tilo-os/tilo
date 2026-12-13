@@ -9,10 +9,12 @@
 //! saying where the running thing is and how to reach it, and `--check`: a smoke test that starts
 //! it, asks it something, and stops it.
 
+mod app;
 mod check;
 mod daemon;
 mod json;
 mod session;
+mod shell;
 mod swap;
 mod web;
 
@@ -22,20 +24,19 @@ use std::process::ExitCode;
 const HELP: &str = "\
 Run Tilo from this checkout, one command each.
 
-  cargo desktop [OPTIONS]    the Tilo desktop in a window on the desktop you are using
+  cargo app <APP> [OPTIONS]  one standalone native app window (no nested shell), or `shot`
   cargo headless [OPTIONS]   the session and its apps with no window, for agents and tests
+  cargo shell [OPTIONS]      the tilolang shell headlessly, with apps seeded and screenshots
+  cargo desktop [OPTIONS]    the Tilo desktop in a window on the desktop you are using
   cargo daemon [OPTIONS]     a device daemon in the background, over a profile of its own
-  cargo web [OPTIONS]        the web entry, built and served by the local tilo.sh stack
+  cargo web [OPTIONS]        build and serve the web frontend directly on loopback
 
-Each command takes --help for its options, and --check to start it, ask it
-something, stop it and say whether it worked (a smoke test, run by CI too).
+Each command takes --help for its options, and --check (desktop, headless, daemon,
+web) to start it, ask it something, stop it and say whether it worked.
 
-Nothing here touches the session you are logged in to: the desktop and the
-headless runtime get their own runtime directory, state directory and session
-bus, and reach neither your session bus, the system bus, systemd nor logind.
-
-A single app in its own window needs none of this: cargo run --locked -p calculator
-(the package name from apps/<app>/Cargo.toml).
+Nothing here touches the session you are logged in to: every command gets its
+own runtime directory, state directory and identity, and never touches your
+live tilo-peer daemon, session bus, system bus, systemd or logind.
 ";
 
 fn main() -> ExitCode {
@@ -46,6 +47,8 @@ fn main() -> ExitCode {
     }
     let command = args.remove(0);
     let ran = match command.as_str() {
+        "app" => app::main(args),
+        "shell" => shell::main(args),
         "desktop" => session::main(session::Mode::Desktop, args),
         "headless" => session::main(session::Mode::Headless, args),
         "daemon" => daemon::main(args),
@@ -55,8 +58,8 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         other => Err(format!(
-            "no command {other}: the commands are desktop, headless, daemon and web \
-             (cargo desktop --help)"
+            "no command {other}: the commands are app, shell, desktop, headless, daemon and web \
+             (cargo local --help)"
         )),
     };
     ran.unwrap_or_else(|error| {
@@ -106,9 +109,9 @@ pub(crate) fn bash() -> std::process::Command {
 }
 
 /// The checkout this runs in: the nearest directory above the working directory holding the
-/// development session's script, else the one this launcher was built from.
+/// workspace `tilo-runtime` crate, else the one this launcher was built from.
 fn repo_root() -> Result<PathBuf, String> {
-    let marker = Path::new("dist/dev/nested-session.sh");
+    let marker = Path::new("crates/core/tilo-runtime/Cargo.toml");
     if let Ok(cwd) = std::env::current_dir() {
         for dir in cwd.ancestors() {
             if dir.join(marker).is_file() {
@@ -122,7 +125,10 @@ fn repo_root() -> Result<PathBuf, String> {
             .canonicalize()
             .map_err(|error| format!("{}: {error}", built.display()));
     }
-    Err("run this inside a Tilo checkout (no dist/dev/nested-session.sh above here)".into())
+    Err(
+        "run this inside a Tilo checkout (no crates/core/tilo-runtime/Cargo.toml above here)"
+            .into(),
+    )
 }
 
 /// Cargo's target directory for this checkout, as the build scripts pick it.
@@ -132,6 +138,25 @@ fn target_dir(repo: &Path) -> PathBuf {
         .map_or_else(|| repo.join("target"), |dir| repo.join(dir))
 }
 
+/// FNV-1a 64-bit hash of a path's encoded bytes, for short stable temp/runtime directory names.
+pub(crate) fn fnv1a_path(path: &Path) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in path.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Read the declared app id from `<dir>/app.tl` (`app <id> ...`), if present.
+pub(crate) fn read_tl_app_id(dir: &Path) -> Option<String> {
+    let source = std::fs::read_to_string(dir.join("app.tl")).ok()?;
+    source.lines().find_map(|line| {
+        let id = line.strip_prefix("app ")?.split_whitespace().next()?;
+        Some(id.to_owned())
+    })
+}
+
 /// The throwaway state a `--check` run keeps under `label`, in the temporary directory rather
 /// than the checkout's target directory. A check's target may sit on a mount handed over by a
 /// build server, and a device keeps no private state on a filesystem it cannot prove a
@@ -139,12 +164,7 @@ fn target_dir(repo: &Path) -> PathBuf {
 /// stable per checkout and label, so a developer's repeated runs reuse what they founded, and
 /// two checkouts of one person never share it.
 pub(crate) fn check_state(repo: &Path, label: &str) -> PathBuf {
-    // FNV-1a of the checkout's path, as a short stable name.
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in repo.as_os_str().as_encoded_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
+    let hash = fnv1a_path(repo);
     std::env::temp_dir().join(format!("tilo-local-{label}-{hash:016x}"))
 }
 

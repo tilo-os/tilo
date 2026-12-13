@@ -1103,7 +1103,7 @@ view own_card(board: device.People, someone: device.Person) {
                     }
                 }
                 if board.photo_remove != "" {
-                    ui.Button("Remove picture", icon: .x, size: .small, role: .plain) {
+                    ui.Button("Remove picture", icon: .x, size: .small, role: .destructive) {
                         on press: device.host_action(device.people, id: board.photo_remove)
                     }
                 }

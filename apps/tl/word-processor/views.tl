@@ -1099,7 +1099,7 @@ view page_setup(d: Document, format_ask: State<Option<Text>>, asked: State<Int>)
             row(gap: .related, align: .center) {
                 text("Check spelling in this document", role: .body)
                 spacer()
-                ui.Toggle(bind: d.spelling)
+                ui.Toggle(bind: d.spelling, accessible_name: "Check spelling in this document")
             }
             row(gap: .related, align: .center) {
                 text("Dictionary", role: .caption, secondary: true)
@@ -1272,7 +1272,7 @@ view style_sheet(d: Document, format_ask: State<Option<Text>>, asked: State<Int>
                     on press: duplicate_style(d, chosen).then(set(chosen, "{chosen} copy"))
                 }
                 if not built_in_styles().contains(chosen) {
-                    ui.Button("Delete", icon: .trash, role: .plain) {
+                    ui.Button("Delete", icon: .trash, role: .destructive) {
                         on press: delete_style(d, chosen).then(set(chosen, "Body"))
                     }
                 }

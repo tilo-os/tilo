@@ -267,7 +267,7 @@ fn cover_sample(
 
 /// A separable Gaussian of `sigma` texels over `texels`, edges clamped.
 fn blur_rows(texels: &mut [[f32; 4]], (width, height): (u32, u32), sigma: f64) {
-    if sigma < 0.3 {
+    if sigma < 0.3 || width == 0 || height == 0 {
         return;
     }
     let radius = (sigma * REACH).ceil() as i64;

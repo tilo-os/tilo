@@ -287,16 +287,20 @@ impl ImageCropEditor {
         let before = self.selection.get();
         self.selection.update(|selection| match target {
             "crop.left" => {
-                selection.left = (selection.left + delta).clamp(0.0, selection.right - 0.05);
+                selection.left =
+                    (selection.left + delta).clamp(0.0, (selection.right - 0.05).max(0.0));
             }
             "crop.top" => {
-                selection.top = (selection.top + delta).clamp(0.0, selection.bottom - 0.05);
+                selection.top =
+                    (selection.top + delta).clamp(0.0, (selection.bottom - 0.05).max(0.0));
             }
             "crop.right" => {
-                selection.right = (selection.right + delta).clamp(selection.left + 0.05, 1.0);
+                selection.right =
+                    (selection.right + delta).clamp((selection.left + 0.05).min(1.0), 1.0);
             }
             "crop.bottom" => {
-                selection.bottom = (selection.bottom + delta).clamp(selection.top + 0.05, 1.0);
+                selection.bottom =
+                    (selection.bottom + delta).clamp((selection.top + 0.05).min(1.0), 1.0);
             }
             _ => {}
         });

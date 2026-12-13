@@ -74,6 +74,22 @@ pub(crate) fn keep_surface(
     Ok(())
 }
 
+/// Keep a built-in tilolang app's compiled surface so workspaces can accept writes for its
+/// built-in records without needing an installed `.tapp` package, while still letting any
+/// installed package replace it.
+pub(crate) fn keep_built_in_surface(
+    surfaces: &collab_types::app_surface::Surfaces,
+    app: &str,
+    surface: &[u8],
+) -> Result<(), String> {
+    collab_types::surface::SurfaceFile::compiled(surface)
+        .map_err(|why| format!("the surface of {app} declares nothing: {why}"))?;
+    surfaces.register_built_in_bytes(app, surface);
+    collab_types::app_surface::register_built_in_bytes(app, surface);
+    crate::surfaces::keep(&blake3::hash(surface).to_hex(), surface);
+    Ok(())
+}
+
 impl Workspaces {
     /// The `.tapp` file this device keeps for the version of `app` the
     /// workspace has, when its governance installs one: the package every

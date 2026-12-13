@@ -351,9 +351,16 @@ impl NumberInput {
     /// re-clamped immediately.
     #[must_use]
     pub fn with_range(mut self, min: f64, max: f64) -> Self {
-        self.min = min;
-        self.max = max;
-        self.value = self.value.clamp(min, max);
+        let lo = if min.is_finite() { min } else { f64::MIN };
+        let hi = if max.is_finite() { max } else { f64::MAX };
+        let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+        self.min = lo;
+        self.max = hi;
+        self.value = if self.value.is_finite() {
+            self.value.clamp(lo, hi)
+        } else {
+            lo
+        };
         self.sync_field();
         self.publish_local_state();
         self

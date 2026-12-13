@@ -2497,6 +2497,8 @@ d-bllls2cq = Entlang eines Pfades entfernen~present
 d-7s5gijts = Bild prüfen~present
 
 d-hs75q37a = Textbereich
+    .w-enter-text = Text eingeben
+    .w-m-0-0-l-100-0 = M 0 0 L 100 0
     .w-text = Text
     .w-size = Größe
     .w-line-height = Zeilenhöhe

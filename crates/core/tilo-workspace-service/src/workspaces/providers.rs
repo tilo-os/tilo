@@ -1329,6 +1329,34 @@ impl Providers {
         let runtime = work.runtime().clone();
         runtime.spawn(async move {
             let address = &request.target.address;
+            // Providers running out-of-process (such as sandboxed tilolang-process apps) answer
+            // catalogue queries asynchronously over IPC, so `Self::action`'s synchronous
+            // `.poll_ready()` misses them. Await the target-scoped query when `declared` is None.
+            let declared = match declared {
+                Some(d) => Some(d),
+                None if judged => {
+                    let query = CatalogueQuery {
+                        provider: Some(registered.provider.to_string()),
+                        target: Some(address.clone()),
+                        max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+                        ..CatalogueQuery::default()
+                    };
+                    match asked(&*registered.answers, &caller, query).await {
+                        Some(Ok(page)) => tilo_actions::remote::expand(page.rows)
+                            .into_iter()
+                            .filter_map(|row| row.action)
+                            .find(|action| &action.address == address),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            let resource_kind = resource_kind.or_else(|| {
+                declared
+                    .as_ref()
+                    .map(|declared| declared.resource_kind.clone())
+                    .filter(|kind| !kind.is_empty())
+            });
             if judged {
                 let permitted = match permits(
                     &work,
@@ -1585,6 +1613,10 @@ impl ActionProvider for ThroughPermissions {
             Ok(governance) => governance.cancel(caller, id),
             Err(error) => Pending::ready(Err(error)),
         }
+    }
+
+    fn resource_reads(&self) -> Option<Arc<dyn tilo_actions::remote::ResourceReads>> {
+        self.governance().ok()?.resource_reads()
     }
 }
 

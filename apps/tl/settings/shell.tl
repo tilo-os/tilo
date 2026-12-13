@@ -91,7 +91,7 @@ view shell_part_page(part: Text, page: State<Text>) {
                 }
             }
         }
-        ui.Button("Bind", role: .primary) {
+        ui.Button("Bind", icon: .link, role: .primary) {
             on press: settings.bind(
                 settings.shell_views,
                 part: part,

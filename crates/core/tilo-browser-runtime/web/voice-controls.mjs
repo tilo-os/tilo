@@ -86,6 +86,7 @@ export function rostersOf(calls) {
 
 export function createVoiceControls({voice, workspace, gesture = () => globalThis.navigator?.userActivation?.isActive === true, clock = Date, wait = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
   let generation = 0;
+  let disposed = false;
   let owner;
   let inventory = '';
   let revision = 0;
@@ -145,7 +146,7 @@ export function createVoiceControls({voice, workspace, gesture = () => globalThi
         const until = clock.now() + WATCH_HOLD_MS;
         for (;;) {
           const current = status();
-          if (current.revision !== command.revision || clock.now() >= until) return current;
+          if (disposed || current.revision !== command.revision || clock.now() >= until) return current;
           await wait(WATCH_LOOK_MS);
         }
       }
@@ -154,10 +155,11 @@ export function createVoiceControls({voice, workspace, gesture = () => globalThi
       if (command.op === 'pictures') {
         if (owner !== route || !voice.call.takePictures) return stamped({...status(), state: owner === route ? status().state : 'idle'});
         const until = clock.now() + PICTURES_HOLD_MS;
+        const after = Math.max(0, Math.floor(Number(command.after) || 0));
         for (;;) {
-          const taken = voice.call.takePictures(command.after);
+          const taken = voice.call.takePictures(after);
           const live = voice.call.state.phase === 'live';
-          if (taken.pictures.length || !live || clock.now() >= until) {
+          if (disposed || taken.pictures.length || !live || clock.now() >= until) {
             const answer = {...status(), rosters: [], pictures: taken.pictures};
             if (taken.cursor) answer.pictures_cursor = taken.cursor;
             return answer;
@@ -216,7 +218,10 @@ export function createVoiceControls({voice, workspace, gesture = () => globalThi
         if (!voice.call.setVideo) throw new Error('this browser cannot show pictures');
         await voice.call.setVideo(command.op === 'set_camera' ? 'camera' : 'screen', command.on);
       } else if (command.op === 'set_volume') {
-        voice.call.setVolume?.(command.member, command.percent / 100);
+        const pct = Number(command.percent);
+        if (Number.isFinite(pct)) {
+          voice.call.setVolume?.(command.member, Math.max(0, Math.min(200, pct)) / 100);
+        }
         return stamped({...snapshot(), rosters: rosters()});
       } else if (command.op === 'show') {
         voice.call.showPictures?.(command.pictures ?? []);
@@ -229,6 +234,6 @@ export function createVoiceControls({voice, workspace, gesture = () => globalThi
     },
     snapshot,
     release(request) {if (owner === key(request)) {generation++; voice.call.leave(); owner = undefined;}},
-    dispose() {generation++; if (owner) voice.call.leave(); owner = undefined;},
+    dispose() {disposed = true; generation++; if (owner) voice.call.leave(); owner = undefined;},
   };
 }

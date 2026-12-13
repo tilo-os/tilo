@@ -18,6 +18,10 @@ mkdir -p "$out"
 container=crates/core/tilo-browser-runtime/container
 python3 -I "$container/layout.py" "$bundle" "$out/site"
 cp -a "$docs" "$out/site/docs"
+tilolang_web=${4:-${TILO_TILOLANG_WEB_DIR:-${CARGO_TARGET_DIR:-$repo_root/target}/tilolang-web}}
+if [[ -d $tilolang_web ]]; then
+  cp -a "$tilolang_web" "$out/site/tilolang-web"
+fi
 cp "$container/Containerfile" "$container/Caddyfile" "$container/entrypoint.sh" "$container/compress.sh" "$out/"
 # What `curl -fsSL https://<site> | sh` gets: the tilo command's installer.
 cp dist/install/tilo.sh "$out/install.sh"

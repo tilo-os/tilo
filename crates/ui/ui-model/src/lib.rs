@@ -95,6 +95,7 @@ extern crate self as tilo_ui_model;
 pub(crate) mod application_test_support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+mod web;
 pub mod widget;
 
 include!(concat!(env!("OUT_DIR"), "/component_registry.rs"));

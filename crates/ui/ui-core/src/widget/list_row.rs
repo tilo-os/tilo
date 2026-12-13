@@ -957,6 +957,9 @@ impl<'a> ListRowFace<'a> {
             .with_action_target(target.clone())
             .with_bounds(rect)
             .with_state(state);
+        if let Some(RowLeading::Icon(icon)) = self.leading {
+            node = node.with_icon(Some(icon));
+        }
         if let Some(item) = self.item {
             node = node.with_item(item);
         }
@@ -3674,6 +3677,7 @@ impl Widget for ListRow {
                         .checked(*checked)
                         .disabled(self.activation.state.disabled),
                 );
+            box_node.drawn = Some(tilo_ui_base::a11y::Drawn::default());
             // What the box does, as the window publishes it: the app's action for a check, on the
             // item this row shows — so a person pressing the box, a screen reader toggling it and an
             // agent naming it are the one operation, on that one item.

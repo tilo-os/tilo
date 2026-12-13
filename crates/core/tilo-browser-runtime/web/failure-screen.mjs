@@ -225,10 +225,16 @@ export function domFailureView({document = globalThis.document, messages = () =>
   let host = null;
   $('arrival-failure-retry')?.addEventListener('click', () => onRetry());
   $('arrival-failure-host')?.addEventListener('click', () => { if (host) open(host); });
+  let copyResetTimer = 0;
   $('arrival-failure-copy')?.addEventListener('click', async () => {
     try {
+      if (typeof clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
       await clipboard.writeText(details);
       set('arrival-failure-copy', say('arrival-reconnect-copied', 'Copied'));
+      clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => {
+        set('arrival-failure-copy', say('arrival-reconnect-copy', 'Copy details'));
+      }, 3000);
     } catch {
       set('arrival-failure-copy', say('arrival-reconnect-copy-failed', 'Couldn’t copy. Select the text instead.'));
     }
@@ -283,14 +289,21 @@ export function domFailureView({document = globalThis.document, messages = () =>
       set('arrival-failure-text', text);
       set('arrival-failure-copy', say('arrival-reconnect-copy', 'Copy details'));
       const detailsView = $('arrival-failure-details');
-      if (detailsView) detailsView.hidden = !text;
+      if (detailsView) {
+        detailsView.hidden = !text;
+        // Surface concrete error details immediately for unexpected/internal failures instead
+        // of hiding them behind a collapsed toggle.
+        detailsView.open = Boolean(text) && ['loading', 'desktop', 'stopped', 'host-error'].includes(screen.cause);
+      }
       // Said to screen readers once, in the page's status line too.
       set('status', `${screen.heading}. ${screen.body}`);
       root.dataset.failure = screen.cause;
-      // The keyboard goes to the action that gets the person in.
-      (host ? opener : screen.retry ? retry : null)?.focus?.();
+      // The keyboard goes to the action that gets the person in, falling back to the first alternative workspace.
+      (host ? opener : screen.retry ? retry : list?.querySelector?.('button') ?? null)?.focus?.();
     },
     hide() {
+      clearTimeout(copyResetTimer);
+      copyResetTimer = 0;
       delete root.dataset.failure;
     },
   };

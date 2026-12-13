@@ -129,6 +129,8 @@ incremental = false
 # the session with no window for agents and tests, and the web desktop on the
 # local hosting stack. `cargo local` lists them.
 [alias]
+app = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "app"]
+shell = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "shell"]
 desktop = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "desktop"]
 headless = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "headless"]
 daemon = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "daemon"]

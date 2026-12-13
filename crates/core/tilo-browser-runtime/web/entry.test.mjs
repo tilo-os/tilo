@@ -77,10 +77,10 @@ test('the catalogue is never read before admission', async () => {
     readAccounts: async () => { order.push('accounts'); return [{userPublicKey: 'ab'}]; },
     connectMember: async () => { order.push('admitted'); return peer; },
   };
-  // The page takes the browser over once admitted: no app catalogue is read here at all,
-  // and the message the link named is what that page opens first.
-  assert.equal(await boot({mode: 'app', window, deps}), null);
-  assert.deepEqual(order, ['accounts', 'admitted', 'ready', 'https://tilo.so/w/r/chat/chat.message%3A1']);
+  const opened = await boot({mode: 'app', window, deps});
+  assert.equal(opened.peer, peer);
+  assert.equal(opened.route.target.app, 'so.tilo.chat');
+  assert.deepEqual(order, ['accounts', 'admitted', 'ready']);
 });
 
 test('the home workspace opens through its host entry, and the address becomes its page', async () => {
@@ -114,15 +114,17 @@ test('the home workspace opens through its host entry, and the address becomes i
     set textContent(text) { shown.push(text); this.text = text; },
   };
   const steps = [];
-  assert.equal(await boot({mode: 'desktop', window, status, deps, onStep: step => steps.push(step)}), null);
+  const opened = await boot({mode: 'desktop', window, status, deps, onStep: step => steps.push(step)});
+  assert.equal(opened.peer, peer);
+  assert.equal(opened.route.target.scope.workspace, 'WORKSPACE');
   assert.deepEqual(entered, [home]);
-  // Progress while joining, then the loading note again, which the page takes over from.
+  // Progress while joining, then the loading note again.
   assert.ok(shown.includes('Joining…'), shown.join(' | '));
   assert.equal(status.text, 'Loading…');
   // The page hears it is joining through the entry, then opening once admitted.
   assert.deepEqual([...new Set(steps)], ['join', 'open']);
   assert.equal(steps.at(-1), 'open');
-  assert.deepEqual(replaced, ['https://workspaces.example/open/w/WORKSPACE'], 'the page takes the browser from there');
+  assert.deepEqual(replaced, []);
 });
 
 test('a first visit’s first screen holds the page, and the entry loads it only once the screen lets go', async () => {
@@ -153,7 +155,6 @@ test('a first visit’s first screen holds the page, and the entry loads it only
   };
   assert.equal(await boot({mode: 'desktop', window, deps}), null);
   assert.deepEqual(replaced, [], 'nothing is loaded under the first screen');
-  assert.deepEqual(held.map(page => page.url), ['https://workspaces.example/open/w/WORKSPACE']);
   assert.equal(held[0].workspace, 'WORKSPACE');
   assert.equal(held[0].entry.base, 'https://workspaces.example/open/', 'the page it holds opens the person’s own workspace');
 });
@@ -180,8 +181,9 @@ test('a visit whose page holds nothing is handed over as before', async () => {
     enterViaHost: async () => peer,
     holdFirstScreen: () => false,
   };
-  assert.equal(await boot({mode: 'desktop', window, deps}), null);
-  assert.deepEqual(replaced, ['https://workspaces.example/open/w/WORKSPACE'], 'the page takes the browser over');
+  const opened = await boot({mode: 'desktop', window, deps});
+  assert.equal(opened.peer, peer);
+  assert.deepEqual(replaced, []);
 });
 
 test('an invitation whose server only it names admits there, and the address names that server from then on', async () => {
@@ -215,9 +217,10 @@ test('an invitation whose server only it names admits there, and the address nam
     joinWorkspace: async options => { joined.push(options.origin); return peer; },
   };
   const page = await boot({mode: 'desktop', window, status: null, deps});
-  assert.equal(page, null);
+  assert.equal(page.peer, peer);
+  assert.equal(page.route.target.scope.host, invited);
   assert.deepEqual(joined, [invited]);
-  assert.equal(replaced.at(-1), 'https://tilo.example/w/W', 'the page takes the browser at the server it joined');
+  assert.deepEqual(replaced, []);
 });
 
 test('an address that names no server opens its workspace at the server the site names, not at the site', async () => {
@@ -247,9 +250,9 @@ test('an address that names no server opens its workspace at the server the site
     reconnect: async ({origin, workspace}) => { reconnected.push([origin, workspace]); return peer; },
   };
   const page = await boot({mode: 'desktop', window, status: null, deps});
-  assert.equal(page, null);
+  assert.equal(page.peer, peer);
   assert.deepEqual(reconnected, [[home, 'W']], 'the person comes back at the site’s server');
-  assert.equal(replaced.at(-1), `${site}/w/W`, 'and the page names the workspace there');
+  assert.equal(page.route.target.scope.workspace, 'W');
 });
 
 test('a wait-list invitation’s link opens the person’s own workspace, and the address names it from then on; a link into the workspace’s chat opens the chat', async () => {
@@ -287,11 +290,10 @@ test('a wait-list invitation’s link opens the person’s own workspace, and th
     return {page, replaced};
   };
   const own = await walk({});
-  assert.equal(own.page, null);
-  assert.equal(own.replaced.at(-1), 'https://tilo.example/w/OWN', 'the address names their own workspace');
+  assert.equal(own.page.route.target.scope.workspace, 'OWN', 'the route names their own workspace');
   const chat = await walk({app: 'so.tilo.chat'});
-  assert.equal(chat.page, null);
-  assert.equal(chat.replaced.at(-1), 'https://tilo.example/w/LOUNGE/chat', 'a link into the chat opens the chat');
+  assert.equal(chat.page.route.target.scope.workspace, 'LOUNGE');
+  assert.equal(chat.page.route.target.app, 'so.tilo.chat', 'a link into the chat opens the chat');
 });
 
 test('a link whose document id is damaged opens its workspace, and the address it names leaves the damaged part out', async () => {
@@ -317,8 +319,9 @@ test('a link whose document id is damaged opens its workspace, and the address i
     readAccounts: async () => [{userPublicKey: 'ab'}],
     connectMember: async () => peer,
   }});
-  assert.equal(page, null);
-  assert.deepEqual(replaced, ['https://tilo.sh/w/WORKSPACE'], 'the page takes the browser to the workspace, without the damaged part');
+  assert.equal(page.peer, peer);
+  assert.equal(page.route.damaged, undefined);
+  assert.equal(page.route.target.scope.workspace, 'WORKSPACE');
 });
 
 test('the page hears the peer the host let in before it hands the browser to the page, so the page can name the workspace', async () => {
@@ -343,8 +346,9 @@ test('the page hears the peer the host let in before it hands the browser to the
     enterViaHost: async () => peer,
     onAdmitted: admitted => heard.push(admitted.workspaceName),
   };
-  assert.equal(await boot({mode: 'desktop', window, status: null, deps}), null);
-  assert.deepEqual(heard, ['Kaffeeküche', 'https://workspaces.example/w/WORKSPACE']);
+  const opened = await boot({mode: 'desktop', window, status: null, deps});
+  assert.equal(opened.peer, peer);
+  assert.deepEqual(heard, ['Kaffeeküche']);
 });
 
 test('a short link asks its workspace’s host for the invitation it keeps and opens that workspace, as its own link', async () => {
@@ -384,13 +388,13 @@ test('a short link asks its workspace’s host for the invitation it keeps and o
     joinWorkspace: async options => { joined.push(options); return peer; },
   };
   const page = await boot({mode: 'desktop', window, deps});
-  assert.equal(page, null);
+  assert.equal(page.peer, peer);
   assert.deepEqual(opened, [[host, 'WORKSPACE', key]]);
   assert.deepEqual(inspected, [[host, 'OPENED']]);
   assert.deepEqual(confirmed, [offer], 'the person is shown the invitation before it is joined');
   assert.equal(joined[0].origin, host);
   assert.equal(joined[0].invitation, 'OPENED');
-  assert.equal(replaced.at(-1), `${site}/w/WORKSPACE`, 'the page takes the browser at the workspace’s own link');
+  assert.equal(page.route.target.scope.workspace, 'WORKSPACE');
 });
 
 test('a bare entry under a home workspace asks the host’s entry once the runtime says that is the way in', async () => {
@@ -417,9 +421,9 @@ test('a bare entry under a home workspace asks the host’s entry once the runti
       return peer;
     },
   };
-  assert.equal(await boot({mode: 'desktop', window, deps}), null);
-  // The page takes the browser from there.
-  assert.deepEqual(order, ['runtime', 'entry', 'https://workspaces.example/open/w/WORKSPACE']);
+  const opened = await boot({mode: 'desktop', window, deps});
+  assert.equal(opened.peer, peer);
+  assert.deepEqual(order, ['runtime', 'entry']);
 });
 
 test('any other link waits for the runtime’s grammar before admission', async () => {
@@ -459,13 +463,13 @@ test('an admitted browser is handed to the page, and one the host refuses is not
       fetch: async () => ({ok: true, json: async () => ({home})}),
       enterViaHost: async () => { order.push('entry'); return enterViaHost(); },
     };
-    void boot({mode: 'desktop', window, deps}).catch(error => order.push(error.message));
+    void boot({mode: 'desktop', window, deps})
+      .then(res => order.push(res?.route?.target?.app ?? null))
+      .catch(error => order.push(error.message));
     await new Promise(resolve => setTimeout(resolve, 10));
     return order;
   };
-  // The app the home names is the page it opens on the server; nothing of it is
-  // asked of the entry.
-  assert.deepEqual(await run(async () => ({workspace: 'r1'})), ['entry', 'https://workspaces.example/open/w/r1/chat']);
+  assert.deepEqual(await run(async () => ({workspace: 'r1'})), ['entry', 'so.tilo.chat']);
   assert.deepEqual(await run(async () => { throw new Error('closed'); }), ['entry', 'closed']);
 });
 
@@ -508,11 +512,12 @@ test('a returning person’s bare entry opens the chosen workspace through their
     connectMember: async options => { connected.push(options); return peer; },
     enterViaHost: async () => { throw new Error('the home’s entry is not asked'); },
   };
-  assert.equal(await boot({mode: 'desktop', window: page.window, deps}), null);
+  const opened = await boot({mode: 'desktop', window: page.window, deps});
+  assert.equal(opened.peer, peer);
   assert.deepEqual(connected.map(({origin, workspace}) => [origin, workspace]), [['https://acme.example', 'A']]);
   assert.deepEqual(page.calls.scopes.map(({link, ...seen}) => seen), [{scope: {kind: 'workspace', host: 'https://acme.example', workspace: 'A'}, entry: {base: 'https://tilo.example/', home}}]);
   assert.equal(typeof (await page.calls.scopes[0].link).format, 'function', 'and how its links read, once the runtime is in');
-  assert.equal(page.calls.replaces.at(-1), 'https://tilo.example/w/A', 'and the page opens the workspace it got into');
+  assert.equal(opened.route.target.scope.workspace, 'A');
 });
 
 test('a second workspace on the home’s host goes by no name or count of the home’s', async () => {
@@ -573,7 +578,8 @@ test('a page opened at an address ending in #/ goes in through its home’s entr
     fetch: async () => ({ok: true, json: async () => ({home})}),
     enterViaHost: async () => { order.push('entry'); return {workspace: 'r1'}; },
   };
-  void boot({mode: 'desktop', window, deps}).catch(error => order.push(error.message));
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.deepEqual(order.slice(0, 2), ['entry', 'https://workspaces.example/open/w/r1/chat']);
+  const opened = await boot({mode: 'desktop', window, deps});
+  assert.equal(opened.route.target.scope.workspace, 'r1');
+  assert.equal(opened.route.target.app, 'so.tilo.chat');
+  assert.deepEqual(order, ['entry']);
 });

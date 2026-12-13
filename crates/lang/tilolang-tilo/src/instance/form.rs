@@ -264,15 +264,16 @@ impl Pending {
     }
 
     /// The control whose choice answers the form at once: the quick choices of a form's one
-    /// field, so a person who picks "Tomorrow morning" is reminded without a second step.
+    /// field, so a person who picks "Tomorrow morning" or a reaction emoji acts without a second
+    /// step.
     fn quick_choice(&self) -> Vec<String> {
         let [field] = self.fields.as_slice() else {
             return Vec::new();
         };
-        matches!(
+        (matches!(
             inner(&field.field_type),
             FieldType::Time | FieldType::Duration
-        )
+        ) || is_emoji_field(field))
         .then(|| format!("{}~quick", field.key))
         .into_iter()
         .collect()
@@ -329,6 +330,22 @@ impl Pending {
             FieldType::Duration => {
                 parts.push(Self::quick_node(field, text, lengths(), optional, None));
                 parts.push(text_node(field, "~text", Some("1h 30m"), &label, false));
+            }
+            FieldType::Text if is_emoji_field(field) => {
+                parts.push(Self::quick_node(
+                    field,
+                    text,
+                    quick_emojis(),
+                    optional,
+                    None,
+                ));
+                parts.push(text_node(
+                    field,
+                    "~text",
+                    Some("Pick or type an emoji…"),
+                    &label,
+                    false,
+                ));
             }
             other => {
                 let placeholder = match other {
@@ -551,6 +568,20 @@ fn lengths() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether `field` asks for an emoji (e.g. `react(n, emoji: Text)`): offers a one-click palette
+/// of common reactions above the text input instead of a bare blank box.
+fn is_emoji_field(field: &Field) -> bool {
+    matches!(inner(&field.field_type), FieldType::Text) && field.name == "emoji"
+}
+
+/// Common reaction emojis offered as one-click quick choices on emoji fields.
+fn quick_emojis() -> Vec<(String, String)> {
+    ["👍", "❤️", "😂", "🎉", "🔥", "👀", "🚀", "✅"]
+        .into_iter()
+        .map(|e| (e.to_owned(), e.to_owned()))
+        .collect()
+}
+
 /// The moments a form offers a moment's field, resolved against the person's clock and zone:
 /// the value is the instant, so what the field reads after a choice is the moment itself.
 fn moments(host: &Host) -> Vec<(String, String)> {
@@ -591,6 +622,9 @@ fn field_parts(field: &Field, text: &str, value: &str) -> Vec<(String, String)> 
             parts.push((format!("{}~text", field.key), text.to_owned()));
         }
         FieldType::Date | FieldType::Duration => {
+            parts.push((format!("{}~text", field.key), text.to_owned()));
+        }
+        FieldType::Text if is_emoji_field(field) => {
             parts.push((format!("{}~text", field.key), text.to_owned()));
         }
         _ => {}

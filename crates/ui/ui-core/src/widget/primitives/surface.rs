@@ -325,6 +325,10 @@ impl Widget for Surface {
     fn name(&self) -> &'static str {
         "Surface"
     }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
 }
 
 /// A region of a window laid out and drawn at another density ([`tilo_ui_base::tokens::Density`]): a

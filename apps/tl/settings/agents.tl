@@ -79,7 +79,7 @@ view agent_models_pane() {
                 secondary: true,
             )
             row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Check the sign-in", size: .small) {
+                ui.Button("Check the sign-in", icon: .refresh, size: .small) {
                     on press: {
                         let state = models.wait_sign_in(signIn: sign_in)
                         match state {
@@ -110,7 +110,7 @@ view agent_models_pane() {
         if sign_in == "" {
             if not signed_in.any(x -> x.configured) {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.Button("Sign in with ChatGPT", icon: .fingerprint) {
+                    ui.Button("Sign in with ChatGPT", icon: .openai) {
                         on press: {
                             let step = models.begin_sign_in(using: .subscription)
                             set(providers_before, models.models.providers.len())
@@ -139,7 +139,7 @@ view agent_models_pane() {
             }
             row(gap: .related, align: .center, wrap: true) {
                 ui.MenuButton("Sign in to another provider", icon: .fingerprint) {
-                    ui.MenuItem("GitHub Copilot", icon: .fingerprint) {
+                    ui.MenuItem("GitHub Copilot", icon: .github_copilot) {
                         on choose: {
                             let step = models.begin_sign_in(service: "github-copilot")
                             set(providers_before, models.models.providers.len())
@@ -206,7 +206,7 @@ view agent_models_pane() {
                             .then(set(sign_in_note, ""))
                     }
                 }
-                ui.Button("Sign in to Gemini", size: .small) {
+                ui.Button("Sign in to Gemini", icon: .gemini, size: .small) {
                     on press: {
                         let step = models.begin_sign_in(
                             service: "google-gemini",
@@ -367,7 +367,7 @@ view agent_models_pane() {
                         secret: true,
                         fill,
                     )
-                    ui.Button("Keep the key", role: .primary, size: .small) {
+                    ui.Button("Keep the key", icon: .check, role: .primary, size: .small) {
                         on press: models
                             .set_key(provider: provider.id, key: key)
                             .then(set(key, ""))
@@ -681,7 +681,7 @@ view agent_models_pane() {
                                     or model.phase.state == "ready"
                                     or model.phase.state == "installing"
                                     or model.phase.state == "downloading" {
-                                    ui.Button("Remove", size: .small) {
+                                    ui.Button("Remove", size: .small, role: .destructive) {
                                         on press: models.remove_local_model(model: model.id)
                                     }
                                 }
@@ -707,7 +707,7 @@ view agent_models_pane() {
                                     )
                                 }
                             } else {
-                                ui.Button("Remove", size: .small) {
+                                ui.Button("Remove", size: .small, role: .destructive) {
                                     on press: models.remove_local_model(model: model.id)
                                 }
                             }

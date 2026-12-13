@@ -2937,6 +2937,8 @@ mod tests;
 mod component;
 pub use component::{DeclaredVideo, PLAYBACK_RATES, VideoPlayerProps};
 
+mod web;
+
 include!(concat!(env!("OUT_DIR"), "/component_registry.rs"));
 
 /// The video player, which a window builds by name beside the toolkit's

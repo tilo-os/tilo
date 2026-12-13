@@ -9,5 +9,6 @@ export function transactionComplete(transaction) {
 }
 /** Resolves with what the IndexedDB `request` answered; rejects with its error. */
 export const requestResult=request=>new Promise((resolve,reject)=>{
-  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error ?? Error('IndexedDB request failed'));
 });

@@ -2765,7 +2765,7 @@ view thread_item(t: Thread) {
         ui.Button("Archive", icon: .archive, icon_only: true) {
             on press: archive(t)
         }
-        ui.Button("Delete", icon: .trash, icon_only: true) {
+        ui.Button("Delete", icon: .trash, icon_only: true, role: .destructive) {
             on press: delete(t)
         }
         if let m = t.messages.last() {

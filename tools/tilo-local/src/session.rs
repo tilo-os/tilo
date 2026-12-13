@@ -228,6 +228,9 @@ fn parse(mode: Mode, args: Vec<String>) -> Result<Option<Options>, String> {
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     options.state = cwd.join(&options.state);
+    if let Some(ready) = options.ready.as_mut() {
+        *ready = cwd.join(&*ready);
+    }
     Ok(Some(options))
 }
 
@@ -357,9 +360,9 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
                         }
                     }
                 }
-                std::fs::write(&ready, &text).map_err(|error| error.to_string())?;
+                write_atomic(&ready, &text)?;
                 if let Some(asked) = &options.ready {
-                    std::fs::write(asked, &text).map_err(|error| error.to_string())?;
+                    write_atomic(asked, &text)?;
                 }
                 eprint!("{}", reach(options, &text, began.elapsed()));
             }
@@ -391,6 +394,23 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     }
 }
 
+/// Write `text` to `path` via a sibling temp file and atomic rename so concurrent readers
+/// never observe a half-written readiness file.
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|error| format!("{}: {error}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {error}", path.display())
+    })
+}
+
 /// What `app`, as `--apps` names it, is opened by: the id the app declares (`files` under
 /// `apps/tl` is `so.tilo.file-explorer`, and a package named by its path, `examples/rust-tally`,
 /// is `so.tilo.example.rust-tally`), else its own name.
@@ -402,15 +422,7 @@ fn opened_as(repo: &Path, app: &str) -> String {
     } else {
         repo.join("apps").join(app)
     };
-    std::fs::read_to_string(dir.join("app.tl"))
-        .ok()
-        .and_then(|source| {
-            source.lines().find_map(|line| {
-                let id = line.strip_prefix("app ")?.split_whitespace().next()?;
-                Some(id.to_owned())
-            })
-        })
-        .unwrap_or_else(|| app.to_owned())
+    crate::read_tl_app_id(&dir).unwrap_or_else(|| app.to_owned())
 }
 
 /// The longest an app asked for at the start has to open and draw: an app that has not drawn by

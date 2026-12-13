@@ -110,6 +110,24 @@ pub fn paint(
     let theme = paint.theme;
     let ink = tone.ink_on(theme, theme.tokens.colors.surfaces.content);
     let style = theme.text(TextRole::Caption);
+    let rule_y = band.center().y;
+    if label.is_empty() {
+        let lead = tilo_ui_base::surface::separator_rect(leading, trailing, rule_y, 0.0);
+        if let Some(rule) = lead {
+            paint.scene.fill(
+                vello::peniko::Fill::NonZero,
+                paint.transform,
+                ink.rule,
+                None,
+                &rule,
+            );
+        }
+        return DividerParts {
+            lead,
+            trail: None,
+            label: Rect::new(band.center().x, band.y0, band.center().x, band.y1),
+        };
+    }
     let gap = f64::from(theme.tokens.spacing.s3);
     let spare = tilo_ui_base::num::f32_of_f64((trailing - leading).max(0.0));
     // A label wider than the band (a long date at 1.5× in a narrow window) is elided rather than
@@ -119,7 +137,6 @@ pub fn paint(
     let centre = band.center().x;
     let left_edge = centre - width / 2.0 - gap;
     let right_edge = centre + width / 2.0 + gap;
-    let rule_y = band.center().y;
     let lead = tilo_ui_base::surface::separator_rect(leading, left_edge, rule_y, 0.0);
     let trail = tilo_ui_base::surface::separator_rect(right_edge, trailing, rule_y, 0.0);
     // The rule is the ink the tone derived against the ground it lands on, painted as it comes:
@@ -135,16 +152,14 @@ pub fn paint(
         );
     }
     let words = Rect::new(centre - width / 2.0, band.y0, centre + width / 2.0, band.y1);
-    if !label.is_empty() {
-        paint.text_role_in_band(
-            &shown,
-            TextRole::Caption,
-            ink.label,
-            centre - width / 2.0,
-            band,
-            None,
-        );
-    }
+    paint.text_role_in_band(
+        &shown,
+        TextRole::Caption,
+        ink.label,
+        centre - width / 2.0,
+        band,
+        None,
+    );
     DividerParts {
         lead,
         trail,

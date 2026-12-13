@@ -149,6 +149,7 @@ impl<'a> EmptyStateContent<'a> {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
         let mut node = AccessNode::new(Role::Group)
             .with_name(self.title)
+            .with_icon(self.icon)
             .with_bounds(rect);
         let said_hint = self.hint.filter(|_| !self.hint_action);
         if let Some(described) = described(self.message, said_hint, self.quote()) {
@@ -2238,7 +2239,12 @@ impl Widget for EmptyState {
                 )
             },
         );
-        let mut node = AccessNode::new(Role::Group).with_name(title.clone());
+        let icon = waiting
+            .as_ref()
+            .map_or(self.icon, |waiting| Some(waiting.icon));
+        let mut node = AccessNode::new(Role::Group)
+            .with_name(title.clone())
+            .with_icon(icon);
         let said_hint = self.hint_resolved.as_deref().filter(|_| !self.hint_acts());
         if let Some(described) = described(
             message.map(String::as_str),

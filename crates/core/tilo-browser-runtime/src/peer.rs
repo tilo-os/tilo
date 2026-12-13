@@ -29,6 +29,7 @@ use key_group::VAULT_SECRET_APP as CHANNEL_VAULT_APP;
 use serde::{Deserialize, Serialize};
 use tilo_device_identity::login::{Approved, Asked};
 use tilo_live::live::Track;
+use tilo_live::share::{Control, Said};
 use tilo_server_client::https::{HttpClient, HttpFuture};
 use tilo_server_client::{Answer, AnswerFuture};
 use tilo_server_client::{DeviceSigner, ServerAddress, SignError, SignFuture};
@@ -36,7 +37,7 @@ use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::live::{LiveAnchor, LiveFrame, LiveResource, OpsFrame, PreviewOp};
 use tilo_server_protocol::web::{PageHost, PageHostAddress};
 use tilo_session_client::device::{Device, DeviceRefusal};
-use tilo_session_client::{Cmd, Event, InCall, Outbox};
+use tilo_session_client::{Cmd, Event, InCall, Outbox, PageShown};
 use tilo_session_client::{Events, FailureKind, Link, LocalState};
 use tilo_session_client::{PeerConfig, PeerFiles};
 use tilo_user_identity::{DeviceCert, RevocationEntry, RevocationList, RevocationReason};
@@ -45,6 +46,60 @@ use wasm_bindgen_futures::JsFuture;
 
 use crate::peer_sync::{due, hear, members, release, say, set_label};
 use crate::presence_value::JsPresence;
+
+fn is_window_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::LiveSession {
+            track: Track::Window(..) | Track::Share,
+            ..
+        }
+    )
+}
+
+fn window_host(device: &str) -> Result<[u8; 32], JsError> {
+    hex::decode(device)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| js_error("device must be 32 bytes of hex"))
+}
+
+/// Preserve the peer salt in a tab id when it exceeds JavaScript's safe integer range.
+fn window_integer(value: u64) -> JsValue {
+    if value < 1_u64 << 53 {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "checked JavaScript safe integer range"
+        )]
+        return JsValue::from_f64(value as f64);
+    }
+    js_sys::BigInt::from(value).into()
+}
+
+fn window_json(value: serde_json::Value) -> JsValue {
+    use serde_json::Value;
+    match value {
+        Value::Null => JsValue::NULL,
+        Value::Bool(value) => value.into(),
+        Value::Number(value) => value.as_u64().map_or_else(
+            || value.as_f64().expect("finite JSON number").into(),
+            window_integer,
+        ),
+        Value::String(value) => value.into(),
+        Value::Array(items) => items
+            .into_iter()
+            .map(window_json)
+            .collect::<js_sys::Array>()
+            .into(),
+        Value::Object(fields) => {
+            let object = js_sys::Object::new();
+            for (key, value) in fields {
+                let _ = Reflect::set(&object, &key.into(), &window_json(value));
+            }
+            object.into()
+        }
+    }
+}
 
 pub(crate) fn js_error(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
@@ -1170,6 +1225,7 @@ pub struct WasmPeer {
     durable_events: Events,
     live_events: Events,
     voice_events: Events,
+    window_events: Events,
     /// Joined workspaces by workspace, to name them in call events.
     voice_workspaces: RefCell<std::collections::HashMap<WorkspaceId, String>>,
     listeners: Rc<RefCell<Vec<Function>>>,
@@ -1411,8 +1467,9 @@ impl WasmPeer {
             signer: kept_signer,
             own_cert: reporter_cert,
             durable_events: handle.events_where(is_durable),
-            live_events: handle.events_where(is_live),
+            live_events: handle.events_where(|event| is_live(event) && !is_window_event(event)),
             voice_events: handle.events_where(is_voice),
+            window_events: handle.events_where(is_window_event),
             voice_workspaces: RefCell::default(),
             handle,
             device,
@@ -1970,6 +2027,123 @@ impl WasmPeer {
         self.handle.live_note()
     }
 
+    /// The windows this page shows, as JSON `[{device, tabs}]`. The omitted
+    /// windows are unsubscribed. Each device is a hex key and each tab a u64.
+    ///
+    /// # Errors
+    ///
+    /// Throws for a malformed workspace or window list, or a closed session.
+    #[wasm_bindgen(js_name = showWindows)]
+    pub fn show_windows(&self, workspace: &str, shown_json: &str) -> Result<(), JsValue> {
+        #[derive(Deserialize)]
+        struct Shown {
+            device: String,
+            tabs: Vec<u64>,
+        }
+
+        let shown: Vec<Shown> = serde_json::from_str(shown_json).map_err(js_error)?;
+        let shown = shown
+            .into_iter()
+            .map(|entry| {
+                Ok(PageShown {
+                    device: window_host(&entry.device)?,
+                    tabs: entry.tabs,
+                })
+            })
+            .collect::<Result<Vec<_>, JsError>>()?;
+        self.handle
+            .send(Cmd::ShowPages(workspace_id(workspace)?, shown))
+            .map_err(|error| js_error(error).into())
+    }
+
+    /// Send a viewer's share control to the device hosting the window.
+    ///
+    /// # Errors
+    ///
+    /// Throws for an invalid workspace, device key or viewer control, or a closed session.
+    #[wasm_bindgen(js_name = shareControl)]
+    pub fn share_control(
+        &self,
+        workspace: &str,
+        host_hex: &str,
+        control_json: &str,
+    ) -> Result<(), JsValue> {
+        let to = window_host(host_hex)?;
+        let control: Control = serde_json::from_str(control_json).map_err(js_error)?;
+        if !control.to_host() || !control.within_bounds() {
+            return Err(js_error("invalid share control for a window host").into());
+        }
+        self.handle
+            .send(Cmd::Share(
+                workspace_id(workspace)?,
+                vec![Said { to, control }],
+            ))
+            .map_err(|error| js_error(error).into())
+    }
+
+    /// Incoming window pictures and addressed share controls. Each object has
+    /// `from`, `track` (`"window"` or `"share"`), `tab`, `sequence` and `body`.
+    /// The body is a tilo-video/1 byte array or a decoded tilo-share/1 control.
+    /// Tab ids outside the safe integer range are JavaScript bigints.
+    #[wasm_bindgen(js_name = takeWindowEvents)]
+    pub fn take_window_events(&self) -> JsValue {
+        let out = js_sys::Array::new();
+        for event in self.window_events.drain() {
+            let Event::LiveSession {
+                from,
+                track,
+                sequence,
+                body,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if from == self.device_key {
+                continue;
+            }
+            let (name, tab, body) = match track {
+                Track::Window(tab, _) => (
+                    "window",
+                    Some(tab),
+                    Uint8Array::from(body.as_slice()).into(),
+                ),
+                Track::Share => {
+                    let Some(Said { to, control }) = Said::decode(&body) else {
+                        continue;
+                    };
+                    if to != self.device_key {
+                        continue;
+                    }
+                    let Ok(body) = serde_json::to_value(&control) else {
+                        continue;
+                    };
+                    let tab = match control {
+                        Control::Page { tab, .. }
+                        | Control::Ended { tab }
+                        | Control::Input { tab, .. }
+                        | Control::Keyframe { tab, .. } => Some(tab),
+                        Control::View { .. } => None,
+                    };
+                    ("share", tab, window_json(body))
+                }
+                _ => continue,
+            };
+            let entry = js_sys::Object::new();
+            for (key, value) in [
+                ("from", hex::encode(from).into()),
+                ("track", name.into()),
+                ("tab", tab.map_or(JsValue::NULL, window_integer)),
+                ("sequence", sequence.into()),
+                ("body", body),
+            ] {
+                let _ = Reflect::set(&entry, &key.into(), &value);
+            }
+            out.push(&entry);
+        }
+        out.into()
+    }
+
     /// The members' ephemeral previews of their records since the last call,
     /// as a JSON array (`{kind: 'preview'|'previewEnd', publisher, record,
     /// seq?, ops?}`, `publisher` the publishing device's key in hex). Their
@@ -2076,6 +2250,15 @@ impl WasmPeer {
                     correlation,
                     result: api
                         .content_link(link)
+                        .await
+                        .ok_or_else(|| js_error("the answer was abandoned"))?,
+                }),
+                Msg::ResourceRead {
+                    correlation, read, ..
+                } => Some(Msg::ResourceReading {
+                    correlation,
+                    result: api
+                        .read_record(read)
                         .await
                         .ok_or_else(|| js_error("the answer was abandoned"))?,
                 }),

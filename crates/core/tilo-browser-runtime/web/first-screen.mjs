@@ -1223,8 +1223,9 @@ export function domView(document) {
   const state = (name, mode) => { root.dataset.firstScreen = name; if (mode) $('first-screen').dataset.mode = mode; };
   const button = (id, ok) => {
     const target = $(id);
+    if (!target) return;
     target.textContent = ok ? 'Copied' : 'Copy';
-    if (ok) setTimeout(() => { target.textContent = 'Copy'; }, 1500);
+    if (ok) setTimeout(() => { if (target.textContent === 'Copied') target.textContent = 'Copy'; }, 1500);
   };
   const notes = {setup: 'first-screen-offer-note', signIn: 'first-screen-sign-in-note'};
   return {
@@ -1485,6 +1486,7 @@ export function openSignIn(document = globalThis.document, {onBack = () => {}, p
 }
 
 let shownController = null;
+let wireAbort = null;
 const watchedDocs = new WeakSet();
 let watchedGlobal = false;
 function watchFirstScreenPage(document) {
@@ -1517,7 +1519,9 @@ function wireFirstScreenScreen(document, storage, {held = false, signInOnly = fa
   const before = shownController;
   shownController = screen;
   if (before !== screen) before?.retire?.();
-  const on = (id, handler) => document.getElementById(id)?.addEventListener('click', handler);
+  wireAbort?.abort();
+  wireAbort = new AbortController();
+  const on = (id, handler) => document.getElementById(id)?.addEventListener('click', handler, {signal: wireAbort.signal});
   const text = id => document.getElementById(id).textContent;
   on('first-screen-agent', () => screen.copy());
   on('first-screen-agent-sign-in', () => screen.signInWithAgent());

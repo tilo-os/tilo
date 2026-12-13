@@ -194,7 +194,7 @@ view vpn_paste_page(service: Text, page: State<Text>) {
             ui.Dropdown(bind: kind, options: ["WireGuard", "OpenVPN"], placeholder: "Kind")
         }
         ui.TextInput(bind: text, placeholder: "The configuration", lines: 8)
-        ui.Button("Set it up", role: .primary) {
+        ui.Button("Set it up", icon: .check, role: .primary) {
             on press: device.import_vpn(
                 device.vpn,
                 kind: vpn_kind_key(service, kind),
@@ -312,7 +312,7 @@ view vpn_profile_page(chosen: State<Text>, page: State<Text>) {
             }
             if not p.addresses.is_empty() {
                 ui.PropertyList {
-                    ui.Property("This device's address", p.addresses.join(", "))
+                    ui.Property("This device's address", p.addresses.join(", "), copyable: true)
                 }
             }
         }
@@ -381,7 +381,7 @@ view vpn_profile_page(chosen: State<Text>, page: State<Text>) {
             }
             ui.PropertyList {
                 if let key = p.peer_public_key {
-                    ui.Property("Server's public key", key)
+                    ui.Property("Server's public key", key, copyable: true)
                 }
                 if let m = p.mtu {
                     ui.Property("Largest packet", "{m} bytes")
@@ -407,7 +407,7 @@ view vpn_profile_page(chosen: State<Text>, page: State<Text>) {
                 ui.Button("Route it", size: .small) {
                     on press: p.edit(allowed_ips: with_entry(p.allowed_ips, route))
                 }
-                ui.Button("Stop routing it", size: .small) {
+                ui.Button("Stop routing it", icon: .square, size: .small) {
                     on press: p.edit(allowed_ips: without_entry(p.allowed_ips, route))
                 }
             }

@@ -77,7 +77,7 @@ view content_pane() {
                 )
             }
             row(gap: .related, align: .center) {
-                ui.Button("Save limits", role: .primary) {
+                ui.Button("Save limits", icon: .check, role: .primary) {
                     on press: workspace
                         .set_policy(
                             workspace.content,

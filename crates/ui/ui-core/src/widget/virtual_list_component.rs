@@ -1278,9 +1278,11 @@ fn row_of(
     build: RowBuild,
 ) -> Element {
     match bare_row(rows, key, feel, tree, build) {
-        Some((row, swipe, attached, actions)) => {
-            tilo_ui_base::widget::EventActions::around(attach(row, swipe, attached), key, actions)
-        }
+        Some((row, swipe, attached, actions)) => tilo_ui_base::widget::EventActions::around(
+            attach(row, swipe, attached, true),
+            key,
+            actions,
+        ),
         None => Box::new(ListRow::new(key.to_owned(), "")),
     }
 }
@@ -1546,8 +1548,15 @@ fn with_mark(row: Element, mark: Option<tilo_ui_controls::widget::Chip>, align: 
 }
 
 /// `row` with the swipe and the hover toolbar its item has: the view's own swipe each way, the
-/// item's (`swipe`) from the trailing edge when the view gives none there.
-fn attach(row: Element, swipe: Option<SwipeActionProps>, attached: Attachments) -> Element {
+/// item's (`swipe`) from the trailing edge when the view gives none there. List rows keep their
+/// hover toolbar inline inside the row (`inline = true`) so it never overflows neighboring rows;
+/// chat transcripts float theirs on the message's top edge (`inline = false`).
+fn attach(
+    row: Element,
+    swipe: Option<SwipeActionProps>,
+    attached: Attachments,
+    inline: bool,
+) -> Element {
     let Attachments {
         toolbar,
         swipe: swiped,
@@ -1556,6 +1565,8 @@ fn attach(row: Element, swipe: Option<SwipeActionProps>, attached: Attachments) 
     let trailing = swiped.trailing.or(swipe);
     let row = if toolbar.is_empty() {
         row
+    } else if inline {
+        Box::new(crate::widget::HoverToolbar::inline_trailing(row, toolbar)) as Element
     } else {
         Box::new(crate::widget::HoverToolbar::new(row, toolbar)) as Element
     };
@@ -1664,7 +1675,7 @@ fn message_of(
         message.push(read_faces(key, read_by))
     };
     let message = tilo_ui_base::widget::EventActions::around(
-        attach(Box::new(message), swipe, attached),
+        attach(Box::new(message), swipe, attached, false),
         key,
         actions,
     );

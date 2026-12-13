@@ -46,6 +46,11 @@ pub struct Composed {
     /// where that paint is nothing: a page never shows an image of nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// Local client HTML + CSS projection of a hosted browser's paint stream (`tilo-paint-stream::html`),
+    /// so every web viewer renders the authoritative VM browser state locally with native CSS and
+    /// selectable text instead of a rasterized bitmap.
+    #[serde(skip)]
+    pub paint_html: Option<std::sync::Arc<str>>,
     /// The live picture it shows, by its address in the window's live pictures
     /// ([`crate::live_pictures`]): a host that decodes it draws it in the widget's place, and
     /// no picture of its paint is made for it.
@@ -55,6 +60,12 @@ pub struct Composed {
     /// (`clock`): a host with no paint draws it from the same sources a native host strokes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    /// The button's semantic role (`"primary"`, `"secondary"`, `"plain"`, `"destructive"`, `"bar"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button_role: Option<&'static str>,
+    /// The surface level (`"ground"`, `"window"`, `"region"`, `"raised"`, `"floating"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_level: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Composed>,
 }
@@ -87,11 +98,29 @@ impl Composed {
             flows: false,
             appears_from: None,
             picture: None,
+            paint_html: None,
             live: None,
             glyph: None,
+            button_role: None,
+            surface_level: None,
             children: Vec::new(),
         }
     }
+}
+
+/// One peer's caret or selection mark over the window, in logical viewport coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ComposedPresence {
+    /// Stable identifier for the peer (member id).
+    pub id: String,
+    /// Display label shown on the peer's caret pill (display name or active action).
+    pub name: String,
+    /// Peer's RGB colour from the shared presence palette.
+    pub color: [u8; 3],
+    /// `[x, y, width, height]` in logical viewport pixels.
+    pub rect: [f64; 4],
+    /// `true` for a selection highlight band, `false` for a caret bar with name pill.
+    pub selection: bool,
 }
 
 /// A window's whole composition.
@@ -104,6 +133,9 @@ pub struct Composition {
     /// What sits over the window (an open menu, the palette), in order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<Composed>,
+    /// Live peer carets and selection washes painted over the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presence: Vec<ComposedPresence>,
 }
 
 impl Composition {

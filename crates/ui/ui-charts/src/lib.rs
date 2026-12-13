@@ -64,6 +64,7 @@
 #![doc = include_str!("../CHARTS.md")]
 
 pub mod chart;
+mod web;
 pub use {
     chart::Chart, chart::ChartStyle, chart::RollingSeries, chart::Series, chart::Sparkline,
     chart::TrendCurve, chart::TrendFill, chart::TrendMarks, chart::TrendRange, chart::TrendStyle,

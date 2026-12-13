@@ -227,7 +227,12 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
                                         )
                                     }
                                 }
-                                ui.Button("Remove morning source", icon: .x, icon_only: true) {
+                                ui.Button(
+                                    "Remove morning source",
+                                    icon: .x,
+                                    icon_only: true,
+                                    role: .destructive,
+                                ) {
                                     on press: history.source(
                                         history.history,
                                         key: source.key,
@@ -389,7 +394,7 @@ view brief_card(
         }
         if let from = brief.entries.first() {
             if let to = brief.entries.last() {
-                ui.Button("Open in History", size: .small, role: .plain) {
+                ui.Button("Open in History", icon: .history, size: .small, role: .plain) {
                     on press: set(place, "history").then(set(first, from)).then(set(last, to))
                 }
             }

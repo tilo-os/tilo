@@ -57,7 +57,7 @@ view mobile_page() {
                         ui.Text(pin_retries(m.retries.pin), role: .caption, secondary: true)
                         row(gap: .related, align: .center, wrap: true) {
                             ui.TextInput(bind: pin, placeholder: "PIN", fill)
-                            ui.Button("Unlock", role: .primary) {
+                            ui.Button("Unlock", icon: .lock, role: .primary) {
                                 on press: device
                                     .unlock_sim(
                                         device.modem,
@@ -215,7 +215,7 @@ view mobile_page() {
                             placeholder: "The access point name, such as internet.telekom",
                             fill,
                         )
-                        ui.Button("Save", role: .primary, size: .small) {
+                        ui.Button("Save", icon: .check, role: .primary, size: .small) {
                             on press: device
                                 .set_mobile_apn(
                                     device.network,

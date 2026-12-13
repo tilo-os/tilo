@@ -50,13 +50,6 @@
 # Only the app itself may frame it, and the one site that embeds it as a live
 # preview, if any (an embed reports its state to that site alone):
 #   TILO_WEB_EMBEDDER   that site's https:// origin (unset: none)
-# Where a workspace's app as a web page (/w/…) is rendered (the Caddyfile):
-# the server serving this site. It is the server the home workspace is hosted
-# on, the one `entry.json` names, unless the deployment reaches it by another
-# name or port and names that. With no home workspace and nothing named, the
-# site renders no such page.
-#   TILO_WEB_SERVER     a server's address as Caddy reaches it, e.g.
-#                       https://eu1.example (unset: the home host)
 # Where the tilo command's releases are kept, which the site serves at
 # /releases/<latest|vX.Y.Z>/<file> for its installer (the Caddyfile): the base
 # URL the release tooling (tools/ci/publish/cli-release.sh) publishes under,
@@ -187,23 +180,6 @@ case "$releases" in
 esac
 case "$releases" in
   */ | *[!A-Za-z0-9._~:/%-]*) echo "TILO_RELEASES_ORIGIN must be a plain URL not ending in /: $releases" >&2; exit 2 ;;
-esac
-# A workspace's page under /w/ is the server's to render (the Caddyfile): the
-# one the home workspace is hosted on, which `entry.json` names, unless the
-# deployment reaches it by another name or port and says so.
-server=${TILO_WEB_SERVER:-}
-if [ -z "$server" ] && [ -n "$host" ]; then
-  server="$scheme://$host"
-  export TILO_WEB_SERVER="$server"
-fi
-case "$server" in
-  '' | https://*) ;;
-  *) here "$server" || { echo "TILO_WEB_SERVER must be an https:// address, or http:// on this machine: $server" >&2; exit 2; } ;;
-esac
-# An address Caddy proxies to, not a path on it: the request's own path is put
-# in front of what the server serves.
-case "${server#*://}" in
-  */*) echo "TILO_WEB_SERVER names a host and port, not a path: $server" >&2; exit 2 ;;
 esac
 # Caddy proxies to a scheme and host, and puts the path in front of the request's.
 rest=${releases#*://}

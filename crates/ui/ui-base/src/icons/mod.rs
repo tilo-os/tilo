@@ -132,7 +132,7 @@ pub fn glyph_svg(icon: Icon) -> String {
     if icon.is_brand() {
         format!(
             "<svg class=\"tilo-glyph\" viewBox=\"0 0 24 24\" fill=\"currentColor\" \
-             aria-hidden=\"true\">{paths}</svg>"
+             fill-rule=\"evenodd\" aria-hidden=\"true\">{paths}</svg>"
         )
     } else {
         format!(

@@ -1342,13 +1342,6 @@ impl std::fmt::Debug for ServerProtocol {
 }
 
 impl ServerProtocol {
-    /// What shows its workspaces' apps as web pages, where the apps it serves
-    /// do ([`crate::app_serving::AppActionServer::pages`]).
-    #[must_use]
-    pub fn pages(&self) -> Option<&dyn crate::app_serving::AppPages> {
-        self.app_serving.as_deref()?.pages()
-    }
-
     /// The direct links of the workspaces this server hosts, when it hosts
     /// any: what a device's link to them is served by
     /// ([`tilo_peer_state::direct::Serving::serve_link`]) over the browser's

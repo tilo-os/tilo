@@ -17,7 +17,7 @@ view drives_pane() {
                                 on press: device.unmount(device.drives, drive: drive.id)
                             }
                         } else {
-                            ui.Button("Open", size: .small, role: .primary) {
+                            ui.Button("Open", icon: .folder_open, size: .small, role: .primary) {
                                 on press: device.mount(
                                     device.drives,
                                     drive: drive.id,
@@ -25,7 +25,7 @@ view drives_pane() {
                                     remember: false,
                                 )
                             }
-                            ui.Button("Open safely", size: .small) {
+                            ui.Button("Open safely", icon: .shield, size: .small) {
                                 on press: device.mount(
                                     device.drives,
                                     drive: drive.id,

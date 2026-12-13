@@ -383,7 +383,31 @@ pub fn check(options: &Options) -> Result<Report, String> {
                 .any(|scenario| scenario.name == only)
         })
     {
-        return Err(format!("no scenario is named `{only}`"));
+        let mut available: Vec<&str> = apps
+            .iter()
+            .flat_map(|app| app.meta.scenarios.iter().map(|s| s.name.as_str()))
+            .collect();
+        available.sort_unstable();
+        available.dedup();
+        if available.is_empty() {
+            return Err(format!(
+                "no scenario is named `{only}` (this package declares none)"
+            ));
+        }
+        let preview: Vec<String> = available
+            .iter()
+            .take(12)
+            .map(|name| format!("`{name}`"))
+            .collect();
+        let more = if available.len() > 12 {
+            format!(" (+{} more)", available.len() - 12)
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "no scenario is named `{only}`; declared scenarios: {}{more}",
+            preview.join(", ")
+        ));
     }
     let scenes = scenes_of(&apps, options.scenario.as_deref());
     // A run that checks one scenario of an app is narrowed even when it names no scenario: the

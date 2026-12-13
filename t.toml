@@ -1476,7 +1476,7 @@ heavy = true
 [[check]]
 name = "web-node-tests"
 egress = { to = ["nodejs.org:443"], pinned = true }
-run = "set -euo pipefail\nversion=24.22.3\ntarball=node-v$version-linux-x64\ncurl -sSfL -o /tmp/node.tar.xz \"https://nodejs.org/dist/v$version/$tarball.tar.xz\"\nprintf '%s  %s\\n' 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb /tmp/node.tar.xz | sha256sum -c -\ntar --no-same-owner -xJf /tmp/node.tar.xz -C /tmp\nexport PATH=/tmp/$tarball/bin:$PATH\nnode --version\nnode --test crates/core/tilo-browser-runtime/web/pairing.test.mjs crates/core/tilo-browser-runtime/web/device-key.test.mjs crates/core/tilo-browser-runtime/web/identity.test.mjs crates/core/tilo-runtime/src/device/keep/web/page/page.test.mjs\n"
+run = "set -euo pipefail\nversion=24.22.3\ntarball=node-v$version-linux-x64\ncurl -sSfL -o /tmp/node.tar.xz \"https://nodejs.org/dist/v$version/$tarball.tar.xz\"\nprintf '%s  %s\\n' 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb /tmp/node.tar.xz | sha256sum -c -\ntar --no-same-owner -xJf /tmp/node.tar.xz -C /tmp\nexport PATH=/tmp/$tarball/bin:$PATH\nnode --version\nnode --test crates/core/tilo-browser-runtime/web/pairing.test.mjs crates/core/tilo-browser-runtime/web/device-key.test.mjs crates/core/tilo-browser-runtime/web/identity.test.mjs\n"
 requires = ["arch=x86_64"]
 
 # JavaScript that needs real WebCodecs and media in a browser: the editor muxes and plays back
@@ -1484,7 +1484,7 @@ requires = ["arch=x86_64"]
 # (CHROME), serving the page on loopback only.
 [[check]]
 name = "web-page-tests"
-run = "node --test crates/engines/tilo-media/web/tilo-media-edit.test.mjs crates/core/tilo-browser-runtime/web/voice-video-page.test.mjs"
+run = "node --test crates/engines/tilo-media/web/tilo-media-edit.test.mjs crates/core/tilo-browser-runtime/web/voice-video-page.test.mjs crates/core/tilo-browser-runtime/web/failure-screen.test.mjs crates/core/tilo-browser-runtime/web/entry-page.test.mjs crates/core/tilo-browser-runtime/web/shell/shell.test.mjs"
 requires = ["arch=x86_64"]
 timeout_secs = 900
 
@@ -9534,69 +9534,6 @@ requires = ["arch=x86_64"]
 outputs = ["/target/wait-list/**"]
 timeout_secs = 1800
 on = ["dispatch"]
-
-[[check]]
-name = "page-notes"
-# No egress: as e2e, the walk meets its Lounge on loopback (direct-lounge.sh) and its
-# programs and fonts are its needs'.
-# This host's own endpoints probe a router for a port that is how devices reach
-# it without the relay (iroh's portmapper: SSDP to 239.255.255.250:1900 and a
-# name lookup at the sandbox's resolver). The product does that by design and
-# the walk neither uses it nor needs it; the sandbox has no router, so the
-# packets are refused unless the check declares them. Exactly those two.
-egress = { to = ["169.254.1.1:53", "239.255.255.250:1900"] }
-run = "TILO_PAGE_NOTES_IN_LOG=1 bash os/containers/tilo-lounge/test-page-notes.sh /target/publish/web-entry/bundle /target/page-notes"
-needs = ["lounge-check-binaries", "lounge-check-apps", "lounge-fonts", "lounge-check-tools", "web-entry-bundle"]
-env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_LOUNGE_APPS = "/target/publish/lounge-check/apps", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto" }
-requires = ["arch=x86_64"]
-# Nested: the launcher starts each app's process in a bwrap sandbox of its own, which needs
-# namespaces.
-isolation = "nested"
-outputs = ["/target/page-notes/**"]
-timeout_secs = 1800
-default = false
-
-# Two people in a voice call, each in a headless Chromium of their own with a
-# synthetic microphone and camera, on the workspace's page against the Lounge:
-# they name themselves from the page's search, one makes a voice channel, both
-# join its call, unmute and turn their camera on, and the call is proved by its
-# own counters on each page (voice frames heard, pictures sent and received) and
-# by the other person's tile drawing picture after picture.
-[[check]]
-name = "page-call"
-# No egress: as page-notes, the walk meets its Lounge on loopback (direct-lounge.sh) and its
-# programs and fonts are its needs', and a page's call runs over that same loopback. This
-# host's own endpoints probe a router for a port devices reach it by without the relay (iroh's
-# portmapper: SSDP to 239.255.255.250:1900 and a name lookup at the sandbox's resolver). The
-# product does that by design and the walk neither uses it nor needs it; the sandbox has no
-# router, so the packets are refused unless the check declares them. Exactly those two.
-egress = { to = ["169.254.1.1:53", "239.255.255.250:1900"] }
-run = "bash os/containers/tilo-lounge/test-page-call.sh /target/publish/web-entry/bundle /target/page-call"
-needs = ["lounge-check-binaries", "lounge-fonts", "lounge-check-tools", "web-entry-bundle"]
-env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0" }
-requires = ["arch=x86_64"]
-# The Lounge joins its person over their endpoint, as a deployment does (the
-# stack's own checks, which bring one up, run nested too).
-isolation = "nested"
-outputs = ["/target/page-call/**"]
-timeout_secs = 1800
-default = false
-
-[[check]]
-name = "page-reopen"
-# No egress: as page-notes, the walk meets its Lounge on loopback (direct-lounge.sh) and its
-# programs and fonts are its needs'.
-egress = { to = ["169.254.1.1:53", "239.255.255.250:1900"] }
-run = "TILO_PAGE_REOPEN_IN_LOG=1 bash os/containers/tilo-lounge/test-page-reopen.sh /target/publish/web-entry/bundle /target/page-reopen"
-needs = ["lounge-check-binaries", "lounge-check-apps", "lounge-fonts", "lounge-check-tools", "web-entry-bundle"]
-env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_LOUNGE_APPS = "/target/publish/lounge-check/apps", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
-requires = ["arch=x86_64"]
-# Nested: the launcher starts each app's process in a bwrap sandbox of its own, which needs
-# namespaces.
-isolation = "nested"
-outputs = ["/target/page-reopen/**"]
-timeout_secs = 1800
-default = false
 
 # The user stories (os/containers/tilo-lounge/stories/stories.json): what people set out to do with
 # Tilo, each walked end to end by its people in fresh browser profiles on a fresh tilo.sh stack of

@@ -202,7 +202,7 @@ view accessibility_pane() {
             }
         }
         row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Forget what I copied", icon: .trash, size: .small) {
+            ui.Button("Forget what I copied", icon: .trash, size: .small, role: .destructive) {
                 on press: device.clear(device.clipboard)
             }
         }

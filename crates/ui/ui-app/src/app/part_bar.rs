@@ -170,6 +170,11 @@ pub(super) struct PartBar {
     /// Which of the window's own controls the bar carries: all three where the app draws the
     /// window's frame, none where the desktop draws them.
     controls: crate::widget::window_header::FurnitureControls,
+    /// Last pointer position in logical pixels, used to detect presses on empty ground of the
+    /// app's merged header bar (`self.held`).
+    pointer: vello::kurbo::Point,
+    /// Last left-click on empty ground of the app's merged header bar, for double-click maximize.
+    last_header_click: Option<(std::time::Instant, vello::kurbo::Point)>,
 }
 
 impl PartBar {
@@ -180,6 +185,8 @@ impl PartBar {
             close: false,
             held: None,
             controls: crate::widget::window_header::FurnitureControls::Desktop,
+            pointer: vello::kurbo::Point::ORIGIN,
+            last_header_click: None,
         }
     }
 
@@ -452,6 +459,10 @@ impl PartBar {
         window: &dyn BarWindow,
         event: &WindowEvent,
     ) -> bool {
+        if let WindowEvent::CursorMoved { position, .. } = event {
+            let scale = window.scale_factor().max(f64::EPSILON);
+            self.pointer = vello::kurbo::Point::new(position.x / scale, position.y / scale);
+        }
         if !self.row.is_shown() && self.held.is_none() {
             return false;
         }
@@ -472,6 +483,48 @@ impl PartBar {
             window.request_redraw();
         }
         took
+    }
+
+    /// Handle an unhandled pointer event that fell through the app's own widgets onto empty
+    /// ground in its merged header bar (`self.held`): left-press drags the window, and a quick
+    /// double-click toggles maximize — matching native titlebar ergonomics for every app.
+    pub(super) fn route_unhandled_header(
+        &mut self,
+        window: &dyn BarWindow,
+        event: &WindowEvent,
+    ) -> bool {
+        if self.row.is_shown() {
+            return false;
+        }
+        let Some(part) = self.held else {
+            return false;
+        };
+        if !matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button: winit::event::MouseButton::Left,
+                ..
+            }
+        ) {
+            return false;
+        }
+        if !part.row.contains(self.pointer) {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let is_double = self.last_header_click.is_some_and(|(at, pos)| {
+            now.duration_since(at) <= std::time::Duration::from_millis(400)
+                && pos.distance(self.pointer) <= 6.0
+        });
+        if is_double {
+            self.last_header_click = None;
+            window.act(WindowAction::ToggleMaximize);
+        } else {
+            self.last_header_click = Some((now, self.pointer));
+            window.act(WindowAction::Move);
+        }
+        true
     }
 
     /// The row as one toolbar of the window's accessibility tree, named for
@@ -874,5 +927,50 @@ mod tests {
             let _ = bar.route(&mut app, &window, &event);
         }
         assert_eq!(*window.acted.borrow(), [WindowAction::Minimize]);
+    }
+
+    #[test]
+    fn dragging_and_double_clicking_empty_header_bar_moves_and_maximizes() {
+        use crate::testing::TestLeaf;
+        let shell = tilo_ui_nav::NavShell::new()
+            .sidebar(TestLeaf::fill("sidebar").boxed().0)
+            .content(TestLeaf::fill("content").boxed().0)
+            .sidebar_header("Notes", Vec::new())
+            .content_header("Roadmap", Vec::new());
+        let mut app = App::new(crate::State::new(), Box::new(shell));
+        let window = OwnFrame {
+            acted: std::cell::RefCell::default(),
+        };
+        let mut bar = PartBar::new();
+        let _ = bar.refresh(&mut app, &window);
+        lay_out(&mut app);
+        bar.rehold(&app);
+        let _ = bar.refresh(&mut app, &window);
+        let held = bar.held.expect("the row holding the bar");
+
+        // Pressing empty ground inside the header row starts a window drag.
+        let empty_header = vello::kurbo::Point::new(held.row.center().x, held.row.center().y);
+        let move_ev = tilo_ui_base::synthetic_input::cursor_moved(empty_header.x, empty_header.y);
+        let press_ev = tilo_ui_base::synthetic_input::mouse_press();
+        assert!(!bar.route(&mut app, &window, &move_ev));
+        assert!(!bar.route(&mut app, &window, &press_ev));
+        assert!(bar.route_unhandled_header(&window, &press_ev));
+        assert_eq!(*window.acted.borrow(), [WindowAction::Move]);
+
+        // A second quick press at the same spot toggles maximize.
+        assert!(bar.route_unhandled_header(&window, &press_ev));
+        assert_eq!(
+            *window.acted.borrow(),
+            [WindowAction::Move, WindowAction::ToggleMaximize]
+        );
+
+        // Pressing below the header row does not drag the window.
+        let below = tilo_ui_base::synthetic_input::cursor_moved(empty_header.x, held.row.y1 + 40.0);
+        let _ = bar.route(&mut app, &window, &below);
+        assert!(!bar.route_unhandled_header(&window, &press_ev));
+        assert_eq!(
+            *window.acted.borrow(),
+            [WindowAction::Move, WindowAction::ToggleMaximize]
+        );
     }
 }

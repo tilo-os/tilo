@@ -101,6 +101,7 @@ pub mod testing;
 pub mod text_assistance;
 
 pub mod focus_navigation;
+mod web;
 
 include!(concat!(env!("OUT_DIR"), "/component_registry.rs"));
 

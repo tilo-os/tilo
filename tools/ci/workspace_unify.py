@@ -497,7 +497,7 @@ def main() -> int:
     # of that architecture can write again.
     with tempfile.TemporaryDirectory(prefix="workspace-unify-") as scratch:
         copy = Path(scratch) / "tree"
-        shutil.copytree(ROOT, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "target"))
+        shutil.copytree(ROOT, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "target", ".claude"))
         want = manifest(copy, have)
         # The tables name libraries the workspace builds, never new members: a member's own
         # dev-dependencies resolve in every build of the workspace, so a member added here would

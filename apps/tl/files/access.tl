@@ -48,7 +48,12 @@ template view access_list(
                                     }
                                 }
                                 if entry.can_revoke {
-                                    ui.Button("Take back", role: .destructive, size: .small) {
+                                    ui.Button(
+                                        "Take back",
+                                        icon: .x,
+                                        role: .destructive,
+                                        size: .small,
+                                    ) {
                                         on press: workspace.access.revoke(id: entry.id)
                                     }
                                 }

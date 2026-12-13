@@ -280,7 +280,72 @@ enum Shows {
 /// it, shows on a page as a picture of its paint: what its words cannot say.
 #[must_use]
 pub fn shows_paint(semantics: Option<&AccessNode>, rect: [f64; 4]) -> bool {
-    rect[2] > 0.0 && rect[3] > 0.0 && shows(semantics, Some(rect[2])) == Shows::Paint
+    shows_paint_widget("", semantics, rect)
+}
+
+/// Whether `widget` (a leaf with no child widgets laid out under it), described by `semantics` at
+/// `rect`, shows on a page as a 2x-DPI picture of its Vello paint with interactive overlays.
+#[must_use]
+pub fn shows_paint_widget(widget: &str, semantics: Option<&AccessNode>, rect: [f64; 4]) -> bool {
+    if matches!(
+        widget,
+        "EmptyState"
+            | "ToggleGroup"
+            | "Toolbar"
+            | "ColorSwatchPicker"
+            | "Slider"
+            | "Rule"
+            | "SectionDivider"
+    ) {
+        return false;
+    }
+    // Icon-only buttons and glyph widgets render as crisp inline vector SVGs (`<svg class="tilo-glyph">`)
+    // that inherit `currentColor` and switch Light/Dark themes instantaneously without raster PNGs.
+    if matches!(
+        widget,
+        "Button" | "MenuButton" | "SearchButton" | "IconWidget"
+    ) && semantics.is_some_and(|s| s.icon.is_some())
+    {
+        return false;
+    }
+    rect[2] > 0.0
+        && rect[3] > 0.0
+        && (is_painted_widget(widget, rect)
+            || semantics.is_some_and(has_2d_bounds)
+            || shows(semantics, Some(rect[2])) == Shows::Paint)
+}
+
+/// Leaf widgets whose own Vello paint is a rich 2D visual (calendar grids, mini-calendars, charts,
+/// maps, timelines, drawings) that cannot be flattened into a vertical text list.
+fn is_painted_widget(widget: &str, rect: [f64; 4]) -> bool {
+    match widget {
+        // Inline calendar grids (`height >= 120px`) paint their 2D month grid; compact date-picker
+        // trigger buttons render as semantic HTML with `<time datetime="...">`.
+        "DatePicker" => rect[3] >= 120.0,
+        "Timeline" | "TrackTimeline" | "TimePicker" | "Chart" | "Plot" | "Histogram"
+        | "Drawing" | "HexGrid" | "DiffGrid" | "Map" | "StatTile" | "Sparkline" | "WebView" => true,
+        _ => false,
+    }
+}
+
+/// Whether a `Role::Group` leaf publishes children laid out across multiple columns in 2D space
+/// (such as a month calendar grid or timed week columns): flattening those children into a vertical
+/// HTML column destroys the visual grid.
+fn has_2d_bounds(node: &AccessNode) -> bool {
+    if node.role != Role::Group || node.children.len() < 2 {
+        return false;
+    }
+    let mut first_x: Option<f64> = None;
+    for child in &node.children {
+        if let Some(bounds) = child.bounds {
+            match first_x {
+                None => first_x = Some(bounds.x0),
+                Some(x) if (bounds.x0 - x).abs() > 2.0 => return true,
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// How the node `semantics` describes shows, for a widget `width` wide (`None` for a node with no
@@ -314,9 +379,12 @@ fn shows(semantics: Option<&AccessNode>, width: Option<f64>) -> Shows {
         return Shows::Paint;
     }
     match node.role {
-        Role::TextInput | Role::MultilineTextInput | Role::SpinButton if !node.state.read_only => {
+        Role::TextInput | Role::MultilineTextInput | Role::SpinButton | Role::Slider
+            if !node.state.read_only =>
+        {
             Shows::Field
         }
+        Role::Separator => Shows::Words,
         Role::StaticText
         | Role::Label
         | Role::Heading { .. }
@@ -355,7 +423,12 @@ fn shows(semantics: Option<&AccessNode>, width: Option<f64>) -> Shows {
         | Role::Group
         | Role::Window
         | Role::Generic => {
-            if structured || width.is_none() {
+            if structured
+                || width.is_none()
+                || (node.role == Role::Group
+                    && node.live == Some(tilo_ui_base::a11y::Politeness::Assertive)
+                    && words.is_some())
+            {
                 Shows::Structure
             } else {
                 Shows::Paint
@@ -382,7 +455,6 @@ fn shows(semantics: Option<&AccessNode>, width: Option<f64>) -> Shows {
         | Role::RadioButton
         | Role::Switch
         | Role::Slider
-        | Role::Separator
         | Role::ProgressBar
         | Role::Spinner
         | Role::Image
@@ -476,9 +548,17 @@ struct Words {
 
 fn node_words(node: &AccessNode) -> Option<Words> {
     let shown = match node.role {
-        Role::StaticText | Role::Label | Role::Heading { .. } | Role::Paragraph => {
-            node.value.as_ref().or(node.name.as_ref())
-        }
+        Role::StaticText
+        | Role::Label
+        | Role::Heading { .. }
+        | Role::Paragraph
+        | Role::TextInput
+        | Role::MultilineTextInput
+        | Role::SpinButton => node
+            .value
+            .as_ref()
+            .filter(|v| !v.trim().is_empty())
+            .or(node.name.as_ref()),
         Role::ComboBox => node.value.as_ref().or(node.name.as_ref()),
         _ => node.name.as_ref().or(node.value.as_ref()),
     }?;
@@ -643,6 +723,47 @@ impl Page {
                 .push(self.node(layer, Place::Over, Context::Plain));
             body.children.push(over);
         }
+        if !composition.presence.is_empty() {
+            let mut layer = Element::new("div");
+            layer.id = Some(self.id("#presence"));
+            layer.attr("class", "tilo-presence-layer");
+            layer.attr("aria-hidden", "true");
+            for (index, mark) in composition.presence.iter().enumerate() {
+                let [x, y, w, h] = mark.rect;
+                let [r, g, b] = mark.color;
+                let mut item = Element::new("div");
+                item.id = Some(self.id(&format!(
+                    "#presence:{}:{}:{index}",
+                    if mark.selection { "sel" } else { "caret" },
+                    mark.id
+                )));
+                if mark.selection {
+                    item.attr("class", "tilo-presence-sel");
+                    item.attr(
+                        "style",
+                        &format!(
+                            "left:{x:.1}px;top:{y:.1}px;width:{w:.1}px;height:{h:.1}px;--peer:rgb({r},{g},{b});"
+                        ),
+                    );
+                } else {
+                    item.attr("class", "tilo-presence-caret");
+                    item.attr(
+                        "style",
+                        &format!(
+                            "left:{x:.1}px;top:{y:.1}px;height:{h:.1}px;--peer:rgb({r},{g},{b});"
+                        ),
+                    );
+                    if !mark.name.is_empty() {
+                        let mut pill = Element::new("span");
+                        pill.attr("class", "tilo-presence-pill");
+                        pill.own.push_str(&escape(&mark.name));
+                        item.children.push(pill);
+                    }
+                }
+                layer.children.push(item);
+            }
+            body.children.push(layer);
+        }
         if let Some(focus) = &composition.focus {
             let id = self.id(focus);
             body.attr("data-focus", &id.to_string());
@@ -660,10 +781,17 @@ impl Page {
             // never a still of it.
             Shows::Call
         } else if leaf {
-            if node.picture.is_some() {
+            if node.paint_html.is_some() || node.picture.is_some() {
                 Shows::Paint
             } else {
                 match shows(semantics, Some(node.rect[2])) {
+                    // An icon-only button or glyph widget renders as an inline vector SVG rather
+                    // than a raster PNG, so it stays `Shows::Paint` even without `node.picture`.
+                    Shows::Paint
+                        if node.glyph.is_some() || semantics.is_some_and(|s| s.icon.is_some()) =>
+                    {
+                        Shows::Paint
+                    }
                     // A widget the walk did not picture (one with no area) shows nothing.
                     Shows::Paint => Shows::Structure,
                     other => other,
@@ -686,15 +814,42 @@ impl Page {
         };
         element.id = Some(self.id(&node.path));
         element.attr("data-w", &node.widget);
+        if let Some(role) = node.button_role {
+            element.attr("data-role", role);
+        }
+        if let Some(level) = node.surface_level {
+            element.attr("data-surface", level);
+        }
         let mut css = String::new();
         if let Some(layout) = &node.layout {
             if leaf {
-                css.push_str(&sizing(layout));
+                let text_sized = shows == Shows::Words
+                    && !matches!(node.widget.as_str(), "Spacer")
+                    && !(semantics.is_some_and(|s| s.icon.is_some())
+                        && matches!(
+                            semantics.map(|s| s.role),
+                            Some(Role::Button | Role::ToggleButton)
+                        )
+                        && node.rect[2] > 0.0
+                        && node.rect[2] <= 48.0);
+                css.push_str(&sizing(layout, text_sized));
             } else {
                 css.push_str(layout);
             }
         } else if !leaf {
             css.push_str("display:flex;flex-direction:column;");
+        }
+        if let Some(access) = semantics
+            && access.role == Role::Slider
+            && let Some([min, max, _, val]) = access.numeric_range
+        {
+            let span = (max - min).abs();
+            let pct = if span > 0.0 {
+                (((val - min) / span) * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let _ = write!(css, "--tilo-slider-pct:{pct:.2}%;");
         }
         css.push_str("min-width:0;");
         match place {
@@ -759,9 +914,21 @@ impl Page {
         // A field that publishes nodes of its own (an autocomplete's open list, the chips that
         // narrow it) holds them after its input, which holds nothing: a box stands where the field
         // does, its input as tall as the field is laid out, and the rest flows under it.
+        // A field's default submit action (`SUBMIT_TARGET`) is drawn nowhere: Enter runs it, never
+        // a visible button underneath the field.
+        let is_submit = |child: &AccessNode| {
+            child.action_target.as_deref() == Some(tilo_ui_base::accesskit_bridge::SUBMIT_TARGET)
+        };
+        if shows == Shows::Field
+            && matches!(element.tag, "input" | "textarea")
+            && semantics.is_some_and(|access| access.children.iter().any(is_submit))
+        {
+            element.attr("data-submit", tilo_ui_base::accesskit_bridge::SUBMIT_TARGET);
+        }
         let parts = shows == Shows::Field
             && matches!(element.tag, "input" | "textarea")
-            && semantics.is_some_and(|access| !access.children.is_empty());
+            && semantics
+                .is_some_and(|access| access.children.iter().any(|child| !is_submit(child)));
         let holder = parts.then(|| {
             let mut holder = Element::new("div");
             holder.id = Some(self.id(&format!("{}#parts", node.path)));
@@ -801,21 +968,39 @@ impl Page {
                 }
             }
             (Shows::Words, Some(access)) => {
-                words_into(&mut element, access);
-                // A labelled button that opens a menu ends in its down chevron, as the app paints
-                // it: it reads as a choice, not an action.
-                if access.role == Role::Button && access.state.expanded.is_some() {
-                    // Marked on the button: its words are a text node, which no selector sees, so
-                    // the chevron cannot be told from an icon-only button's glyph by its place.
-                    element.flag("data-chevron");
-                    element.own.push_str(&tilo_ui_base::icons::glyph_svg(
-                        tilo_ui_base::icons::Icon::ChevronDown,
-                    ));
+                let compact_icon_btn = access.icon.is_some()
+                    && matches!(access.role, Role::Button | Role::ToggleButton)
+                    && node.rect[2] > 0.0
+                    && node.rect[2] <= 48.0;
+                if let Some(icon) = access.icon {
+                    element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                }
+                if compact_icon_btn {
+                    element.flag("data-icon-only");
+                    if let Some(name) = access.name.as_deref().filter(|s| !s.is_empty()) {
+                        element.attr("aria-label", name);
+                        element.attr("title", name);
+                    }
+                } else {
+                    words_into(&mut element, access);
+                    // A labelled button that opens a menu ends in its down chevron, as the app paints
+                    // it: it reads as a choice, not an action.
+                    if access.role == Role::Button && access.state.expanded.is_some() {
+                        // Marked on the button: its words are a text node, which no selector sees, so
+                        // the chevron cannot be told from an icon-only button's glyph by its place.
+                        element.flag("data-chevron");
+                        element.own.push_str(&tilo_ui_base::icons::glyph_svg(
+                            tilo_ui_base::icons::Icon::ChevronDown,
+                        ));
+                    }
                 }
             }
             (Shows::Call, _) => call_into(&mut element, node),
             (Shows::Paint, _) => {
-                if let Some(data) = node
+                let mut rendered_semantic_controls = false;
+                if let Some(html) = node.paint_html.as_deref() {
+                    element.own.push_str(html);
+                } else if let Some(data) = node
                     .picture
                     .as_ref()
                     .and_then(|picture| picture.data.clone())
@@ -824,35 +1009,101 @@ impl Page {
                     picture.attr("class", "tilo-paint");
                     picture.attr("src", &data);
                     picture.attr("alt", "");
+                    if node.rect[2] > 0.0 && node.rect[3] > 0.0 {
+                        picture.attr("width", &format!("{}", node.rect[2].round() as u32));
+                        picture.attr("height", &format!("{}", node.rect[3].round() as u32));
+                    }
                     element.children.push(picture);
-                } else if let Some(glyph) = node.glyph.as_deref() {
+                    if let Some(access) = semantics
+                        && let Some(datetime) = time_of(access)
+                    {
+                        let mut time = Element::new("time");
+                        time.attr("datetime", datetime);
+                        if let Some(words) = node_words(access) {
+                            time.own.push_str(&escape(&words.title));
+                        }
+                        element.children.push(time);
+                    }
+                } else if node.widget != "EmptyState"
+                    && let Some(icon) = node
+                        .glyph
+                        .as_deref()
+                        .and_then(tilo_ui_base::icons::Icon::from_name)
+                        .or_else(|| semantics.and_then(|s| s.icon))
+                {
                     // A glyph is a vector: stroked from the icon set's own sources where the host
                     // drew no picture of it.
-                    if let Some(icon) = tilo_ui_base::icons::Icon::from_name(glyph) {
-                        element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                    element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                } else if let Some(access) = semantics
+                    && matches!(
+                        node.widget.as_str(),
+                        "ToggleGroup" | "Toolbar" | "ColorSwatchPicker"
+                    )
+                    && !access.children.is_empty()
+                {
+                    // Without a Vello paint bitmap, segmented controls, toolbars and swatch pickers
+                    // render their child controls as real visible HTML buttons rather than invisible
+                    // overlays over a caption.
+                    for (index, child) in access.children.iter().enumerate() {
+                        let key = format!("{}#{}", node.path, synthetic_key(child, index));
+                        element.children.push(self.synthetic(&key, child, context));
                     }
+                    rendered_semantic_controls = true;
                 } else if let Some(access) = semantics {
                     // Nothing drew its paint: what it says of itself is what the page shows.
-                    caption_into(&mut element, access);
+                    caption_into(&mut element, access, node.widget == "EmptyState");
                 }
                 // What acts in what it paints stands over the picture where it is.
-                if let Some(access) = semantics {
+                if !rendered_semantic_controls && let Some(access) = semantics {
                     let corner = [node.rect[0], node.rect[1]];
                     let mut index = 0;
                     self.overlays(&mut element, &node.path, access, corner, &mut index);
                 }
             }
-            (Shows::Structure, Some(access)) if leaf => {
+            (Shows::Structure, Some(access)) if leaf || access.role == Role::Document => {
                 // What its paint says above what it publishes, its words say on the page.
-                caption_into(&mut element, access);
-                for (index, child) in access.children.iter().enumerate() {
-                    let key = format!("{}#{}", node.path, synthetic_key(child, index));
-                    element.children.push(self.synthetic(&key, child, context));
+                // A `Role::Document` (e.g. `BlockEditor`) publishes its editable blocks as
+                // synthetic `AccessNode` children even when it holds internal layout spacers.
+                // Segmented controls, toolbars and swatch pickers carry their label in `aria-label`
+                // rather than an inner visible `<header>`.
+                if !matches!(
+                    node.widget.as_str(),
+                    "ToggleGroup" | "Toolbar" | "ColorSwatchPicker"
+                ) {
+                    caption_into(&mut element, access, node.widget == "EmptyState");
+                }
+                if matches!(access.role, Role::ListItem | Role::TreeItem)
+                    && node_words(access).is_some()
+                    && access.children.iter().any(|c| c.role == Role::Checkbox)
+                {
+                    // A `ListRow` with synthetic controls (e.g. a leading `Checkbox` in Tasks,
+                    // or trailing action buttons) puts its leading checkbox first, then its own
+                    // title/detail, then any trailing controls.
+                    for (index, child) in access.children.iter().enumerate() {
+                        if child.role == Role::Checkbox {
+                            let key = format!("{}#{}", node.path, synthetic_key(child, index));
+                            element.children.push(self.synthetic(&key, child, context));
+                        }
+                    }
+                    let mut label_slot = Element::new("span");
+                    row_label_into(&mut label_slot, access);
+                    element.children.push(label_slot);
+                    for (index, child) in access.children.iter().enumerate() {
+                        if child.role != Role::Checkbox {
+                            let key = format!("{}#{}", node.path, synthetic_key(child, index));
+                            element.children.push(self.synthetic(&key, child, context));
+                        }
+                    }
+                } else {
+                    for (index, child) in access.children.iter().enumerate() {
+                        let key = format!("{}#{}", node.path, synthetic_key(child, index));
+                        element.children.push(self.synthetic(&key, child, context));
+                    }
                 }
             }
             _ => {}
         }
-        if !leaf {
+        if !leaf && !semantics.is_some_and(|access| access.role == Role::Document) {
             let flows = node.flows;
             let mut corner = [node.rect[0], node.rect[1]];
             if let Some([offset, _, _]) = node.scroll {
@@ -870,11 +1121,54 @@ impl Page {
                 };
                 element.children.push(self.node(child, place, context));
             }
+            // A `ListRow` with trailing controls (e.g. Settings rows) reserves an anonymous
+            // leading band slot for its natively-painted title and secondary copy; populate that
+            // slot from the row's semantics so the label and description always show on web.
+            if node.widget == "ListRow"
+                && let Some(access) = semantics
+                && node.children.first().is_some_and(|first| {
+                    first.widget.is_empty()
+                        && first.semantics.is_none()
+                        && first.children.is_empty()
+                })
+                && let Some(slot) = element.children.first_mut()
+            {
+                row_label_into(slot, access);
+            }
+            // A `Field` whose label `Text` called `.naming_its_control()` hides that `Text` from
+            // assistive technology so screen readers don't announce it twice; recover the visible
+            // label from the control's accessible name inside `FieldBody`.
+            if node.widget == "Field"
+                && node
+                    .children
+                    .first()
+                    .is_some_and(|first| first.widget == "FieldLabel")
+                && let Some(body) = node
+                    .children
+                    .get(1)
+                    .filter(|second| second.widget == "FieldBody")
+                && let Some(label_text) = element
+                    .children
+                    .first_mut()
+                    .and_then(|label| label.children.first_mut())
+                && label_text.own.is_empty()
+                && label_text.children.is_empty()
+                && let Some(name) = first_semantic_name(body)
+            {
+                let _ = write!(
+                    label_text.own,
+                    "<span class=\"tilo-title\">{}</span>",
+                    escape(name)
+                );
+            }
         }
         match (holder, semantics) {
             (Some(mut holder), Some(access)) => {
                 holder.children.push(element);
                 for (index, child) in access.children.iter().enumerate() {
+                    if is_submit(child) {
+                        continue;
+                    }
                     let key = format!("{}#{}", node.path, synthetic_key(child, index));
                     holder.children.push(self.synthetic(&key, child, context));
                 }
@@ -887,6 +1181,42 @@ impl Page {
     /// A node a widget publishes with no widget of its own (a list's row, a document's block), at
     /// `key` under the widget's path, as the element its role names.
     fn synthetic(&mut self, key: &str, node: &AccessNode, context: Context) -> Element {
+        if node
+            .action_target
+            .as_deref()
+            .is_some_and(|target| target.starts_with("swatch:"))
+            && let Some(color) = node.value.as_deref().filter(|value| {
+                value.starts_with('#') || value.starts_with("rgba(") || *value == "transparent"
+            })
+        {
+            let mut swatch = Element::new("button");
+            swatch.id = Some(match &node.action_target {
+                Some(target) => self.id_targeted(key, target),
+                None => self.id(key),
+            });
+            swatch.attr("type", "button");
+            swatch.attr("role", "radio");
+            swatch.attr("data-color", color);
+            if color != "transparent" {
+                swatch.attr("style", &format!("background:{color};"));
+            }
+            let selected = node.state.selected || node.state.checked == Some(true);
+            swatch.attr("aria-checked", if selected { "true" } else { "false" });
+            if selected {
+                swatch.attr("aria-selected", "true");
+            }
+            if let Some(name) = node.name.as_deref().filter(|name| !name.trim().is_empty()) {
+                swatch.attr("aria-label", name);
+                swatch.attr("title", name);
+            }
+            if node.state.disabled {
+                swatch.attr("aria-disabled", "true");
+            } else {
+                act(&mut swatch, "activate", node.action_target.as_deref());
+                pressed_call(&mut swatch, node);
+            }
+            return swatch;
+        }
         let shows = shows(Some(node), None);
         let context = if node.role == Role::Document {
             Context::Document
@@ -922,16 +1252,30 @@ impl Page {
             if let Some(drawn) = &node.drawn {
                 drawn_into(&mut element, node, drawn);
             } else {
+                let compact_icon_btn = matches!(element.tag, "button" | "a")
+                    && node.icon.is_some()
+                    && node.bounds.is_some_and(|b| {
+                        let w = b.x1 - b.x0;
+                        w > 0.0 && w <= 48.0
+                    });
                 if let Some(icon) = node.icon {
                     // Its glyph stands before its words, as the app paints the row.
                     element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
                 }
-                words_into(&mut element, node);
+                if compact_icon_btn {
+                    element.flag("data-icon-only");
+                    if let Some(name) = node.name.as_deref().filter(|s| !s.is_empty()) {
+                        element.attr("aria-label", name);
+                        element.attr("title", name);
+                    }
+                } else {
+                    words_into(&mut element, node);
+                }
             }
         }
         if !matches!(element.tag, "button" | "a" | "input" | "textarea") {
             if !node.children.is_empty() {
-                caption_into(&mut element, node);
+                caption_into(&mut element, node, false);
             }
             for (index, child) in node.children.iter().enumerate() {
                 let key = format!("{key}/{}", synthetic_key(child, index));
@@ -1117,6 +1461,21 @@ fn synthetic_key(node: &AccessNode, index: usize) -> String {
 /// The editable field a text node is: an `<input>`, a `<textarea>`, or in a document a block a
 /// person edits in place.
 fn field(access: &AccessNode, context: Context) -> Element {
+    if access.role == Role::Slider {
+        let mut slider = Element::new("input");
+        slider.attr("type", "range");
+        slider.attr("class", "tilo-slider");
+        slider.attr("data-a", "value");
+        let [min, max, step, val] = access.numeric_range.unwrap_or([0.0, 1.0, 0.01, 0.5]);
+        slider.attr("min", &format!("{min}"));
+        slider.attr("max", &format!("{max}"));
+        slider.attr("step", &format!("{step}"));
+        slider.attr("value", &format!("{val}"));
+        if let Some(name) = &access.name {
+            slider.attr("aria-label", name);
+        }
+        return slider;
+    }
     let value = access.value.clone().unwrap_or_default();
     let multiline = access.state.multiline || access.role == Role::MultilineTextInput;
     if context == Context::Document && !access.state.protected {
@@ -1223,9 +1582,16 @@ fn words_into(element: &mut Element, access: &AccessNode) {
         );
     }
     let time = time_of(access);
-    let detail = words
-        .detail
-        .filter(|_| !matches!(element.tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"));
+    let detail = if element.tag == "button" && access.state.disabled {
+        if let Some(reason) = &words.detail {
+            element.attr("title", reason);
+        }
+        None
+    } else {
+        words
+            .detail
+            .filter(|_| !matches!(element.tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"))
+    };
     // The time a node stands for is told on the words that say it: what it says after its title
     // (an event's hours), or its title (a day).
     let (title, detail) = match detail {
@@ -1233,6 +1599,14 @@ fn words_into(element: &mut Element, access: &AccessNode) {
         None => (timed(&words.title, time), None),
     };
     match detail {
+        Some(detail)
+            if access.icon.is_some() && matches!(access.role, Role::ListItem | Role::TreeItem) =>
+        {
+            let _ = write!(
+                element.own,
+                "<span class=\"tilo-stack\"><span class=\"tilo-title\">{title}</span><span class=\"tilo-detail\">{detail}</span></span>"
+            );
+        }
         Some(detail) => {
             let _ = write!(
                 element.own,
@@ -1249,27 +1623,55 @@ fn words_into(element: &mut Element, access: &AccessNode) {
 /// What a row draws ([`AccessNode::drawn`]): its label as shown and its trailing text, with what
 /// it is called and what it says told to assistive technology alone, never drawn.
 fn drawn_into(element: &mut Element, access: &AccessNode, drawn: &tilo_ui_base::a11y::Drawn) {
-    // Its leading column, as the app paints the row: a toggle's check when it is on (its state,
-    // not its glyph), its glyph, or nothing, kept so its label starts with the menu's others.
-    let lead = match access.state.checked {
-        Some(on) => on.then_some(tilo_ui_base::icons::Icon::Check),
-        None => access.icon,
-    };
-    match lead {
-        Some(icon) => element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon)),
-        None if drawn.gutter => element
-            .own
-            .push_str("<span class=\"tilo-glyph\" aria-hidden=\"true\"></span>"),
-        None => {}
+    if matches!(
+        access.role,
+        Role::Checkbox | Role::Switch | Role::RadioButton
+    ) && element.tag == "label"
+    {
+        let _ = write!(
+            element.own,
+            "<input type=\"{}\"{}{} tabindex=\"-1\" aria-hidden=\"true\">",
+            if access.role == Role::RadioButton {
+                "radio"
+            } else {
+                "checkbox"
+            },
+            if access.role == Role::Switch {
+                " role=\"switch\""
+            } else {
+                ""
+            },
+            if access.state.checked == Some(true) {
+                " checked"
+            } else {
+                ""
+            },
+        );
+    } else {
+        // Its leading column, as the app paints the row: a toggle's check when it is on (its state,
+        // not its glyph), its glyph, or nothing, kept so its label starts with the menu's others.
+        let lead = match access.state.checked {
+            Some(on) => on.then_some(tilo_ui_base::icons::Icon::Check),
+            None => access.icon,
+        };
+        match lead {
+            Some(icon) => element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon)),
+            None if drawn.gutter => element
+                .own
+                .push_str("<span class=\"tilo-glyph\" aria-hidden=\"true\"></span>"),
+            None => {}
+        }
     }
     if drawn.danger {
         element.attr("data-danger", "");
     }
-    let _ = write!(
-        element.own,
-        "<span class=\"tilo-title\">{}</span>",
-        escape(&drawn.label)
-    );
+    if !drawn.label.is_empty() {
+        let _ = write!(
+            element.own,
+            "<span class=\"tilo-title\">{}</span>",
+            escape(&drawn.label)
+        );
+    }
     // A row that opens a nested menu ends in its chevron, in place of its trailing text.
     if access.state.expanded.is_some() {
         element.own.push_str(&tilo_ui_base::icons::glyph_svg(
@@ -1376,9 +1778,9 @@ fn is_iso_instant(value: &str) -> bool {
     dated && timed
 }
 
-/// The words of a named section or dialog, said above what it holds: its heading and what it
-/// says after it, as the widget that publishes it paints them.
-fn caption_into(element: &mut Element, access: &AccessNode) {
+/// The words of a named section or dialog, said above what it holds: its icon, heading and
+/// what it says after it, as the widget that publishes it paints them.
+fn caption_into(element: &mut Element, access: &AccessNode, empty_state: bool) {
     if !matches!(access.role, Role::Group | Role::Dialog) {
         return;
     }
@@ -1386,9 +1788,21 @@ fn caption_into(element: &mut Element, access: &AccessNode) {
         return;
     };
     let time = time_of(access);
+    element.own.push_str("<header class=\"tilo-caption\">");
+    if let Some(icon) = access.icon {
+        if empty_state {
+            element
+                .own
+                .push_str("<span class=\"tilo-empty-icon\" aria-hidden=\"true\">");
+            element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+            element.own.push_str("</span>");
+        } else {
+            element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+        }
+    }
     let _ = write!(
         element.own,
-        "<header class=\"tilo-caption\"><span class=\"tilo-title\">{}</span>",
+        "<span class=\"tilo-title\">{}</span>",
         timed(&words.title, time.filter(|_| words.detail.is_none()))
     );
     if let Some(detail) = &words.detail {
@@ -1399,6 +1813,45 @@ fn caption_into(element: &mut Element, access: &AccessNode) {
         );
     }
     element.own.push_str("</header>");
+}
+
+/// Populate a `ListRow`'s anonymous leading band slot with its title, secondary description and
+/// optional leading glyph.
+fn row_label_into(element: &mut Element, access: &AccessNode) {
+    let Some(words) = node_words(access) else {
+        return;
+    };
+    element.attr("class", "tilo-row-label");
+    if let Some(icon) = access.icon {
+        element.own.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+    }
+    let time = time_of(access);
+    element.own.push_str("<span class=\"tilo-stack\">");
+    let _ = write!(
+        element.own,
+        "<span class=\"tilo-title\">{}</span>",
+        timed(&words.title, time.filter(|_| words.detail.is_none()))
+    );
+    if let Some(detail) = &words.detail {
+        let _ = write!(
+            element.own,
+            "<span class=\"tilo-detail\">{}</span>",
+            timed(detail, time)
+        );
+    }
+    element.own.push_str("</span>");
+}
+
+fn first_semantic_name(node: &Composed) -> Option<&str> {
+    if let Some(name) = node
+        .semantics
+        .as_ref()
+        .and_then(|access| access.name.as_deref())
+        .filter(|name| !name.trim().is_empty())
+    {
+        return Some(name);
+    }
+    node.children.iter().find_map(first_semantic_name)
 }
 
 /// Whether a node publishes something under it that acts where it stands.
@@ -1460,6 +1913,11 @@ fn act(element: &mut Element, action: &str, target: Option<&str>) {
 
 /// The element a node is.
 fn tag_of(access: &AccessNode, shows: Shows, leaf: bool) -> &'static str {
+    if shows == Shows::Paint && acts_within(access) {
+        // HTML5 forbids nested <button> elements; a painted surface with clickable overlays
+        // (such as DatePicker or a calendar grid) must be a <div> container.
+        return "div";
+    }
     match (access.role, shows) {
         (Role::Heading { level }, Shows::Words) => match level {
             0 | 1 => "h1",
@@ -1553,11 +2011,14 @@ fn grown(css: &str) -> String {
         .collect()
 }
 
-fn sizing(layout: &str) -> String {
+fn sizing(layout: &str, omit_fixed_px_width: bool) -> String {
     layout
         .split(';')
         .filter(|declaration| {
-            let name = declaration.split(':').next().unwrap_or_default();
+            let (name, value) = declaration.split_once(':').unwrap_or((declaration, ""));
+            if omit_fixed_px_width && name == "width" && value.trim().ends_with("px") {
+                return false;
+            }
             matches!(
                 name,
                 "width"

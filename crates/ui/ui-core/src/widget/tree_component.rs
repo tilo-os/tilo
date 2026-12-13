@@ -740,7 +740,7 @@ impl ListModel for Nodes {
     }
 
     fn accepts_children(&self, index: usize) -> bool {
-        self.has_subtasks(index)
+        !self.moves.into.is_none() || self.has_subtasks(index)
     }
 
     fn has_subtasks(&self, index: usize) -> bool {
@@ -893,12 +893,28 @@ impl Remote {
         }
     }
 
-    /// The rows read so far changed: those named are read again as the list mounts them.
+    /// The rows read so far changed: those named (and their cached parents, whose `branch`
+    /// disclosure state may have changed if a child moved away) are read again as the list mounts
+    /// them.
     fn forget(&self, keys: &[String]) {
         let mut read = self.read.borrow_mut();
+        let mut parents = Vec::new();
         for key in keys {
-            read.remove(key);
+            if let Some(Some(node)) = read.remove(key)
+                && let Some(parent) = &node.parent
+            {
+                parents.push(parent.clone());
+            }
         }
+        for parent in parents {
+            read.remove(&parent);
+        }
+    }
+
+    /// Drop cached visible row metadata when structural inserts/removes/moves occur so parent
+    /// `branch` disclosure chevrons always stay in sync with the underlying tree.
+    fn forget_cached_rows(&self) {
+        self.read.borrow_mut().clear();
     }
 
     /// The resource the row `key` stands for, for a row not read: what the rows that named it
@@ -1097,13 +1113,13 @@ impl TreeRows {
     }
 
     /// Whether `source` may land at `target`: not on itself, not inside its own subtree, and
-    /// inside only a row that takes subtasks. A row the list has not built says nothing of its
-    /// own, so what lands in it is the owner's to refuse.
+    /// inside any node when the tree accepts drops inside (`into`), or only a branch otherwise.
     fn can_reorder(&self, source: &String, target: &DropTarget<String>) -> bool {
         if target.key == *source || self.value_of(source).is_none() {
             return false;
         }
         if matches!(target.placement, DropPlacement::Inside)
+            && self.into().is_none()
             && self.node(&target.key).is_some_and(|node| !node.branch)
         {
             return false;
@@ -1237,8 +1253,12 @@ impl ListModel for TreeRows {
                 tilo_ui_base::collection_transition::ListModelChange::RowsChanged { keys } => {
                     remote.forget(keys);
                 }
+                tilo_ui_base::collection_transition::ListModelChange::RowsInserted { .. }
+                | tilo_ui_base::collection_transition::ListModelChange::RowsRemoved { .. }
+                | tilo_ui_base::collection_transition::ListModelChange::RowsMoved { .. } => {
+                    remote.forget_cached_rows();
+                }
                 tilo_ui_base::collection_transition::ListModelChange::Reset => remote.clear(),
-                _ => {}
             }
         }
         changes
@@ -1281,7 +1301,10 @@ impl ListModel for TreeRows {
     }
 
     fn accepts_children(&self, index: usize) -> bool {
-        self.has_subtasks(index)
+        if self.removed_at(index).is_some() {
+            return false;
+        }
+        !self.into().is_none() || self.has_subtasks(index)
     }
 
     fn has_subtasks(&self, index: usize) -> bool {
@@ -1401,7 +1424,7 @@ pub fn row_of(
                 Box::new(button) as Element
             })
             .collect();
-        Box::new(HoverToolbar::new(row, toolbar))
+        Box::new(HoverToolbar::inline_trailing(row, toolbar))
     }
 }
 

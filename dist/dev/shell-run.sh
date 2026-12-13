@@ -48,15 +48,18 @@
 #   --agent-key FILE  start the session with this agent key (`tilo-session --agent-key FILE`, made
 #                 there when FILE is empty or absent): an MCP client presenting it
 #                 (`TILO_AGENT_KEY=FILE`) is admitted as the person's agent without the sheet
+#   --ready FILE  write {control, runtime, bin, mcp, pid} to FILE as JSON once the shell answers
 #
 # Drive it from another terminal with the commands it prints:
-#   TILO_TEST_CONTROL=... target/debug/tilo-control snapshot /tmp/shot.png
+#   TILO_TEST_CONTROL=... target/debug/tilo-control screenshot /tmp/shot.png
+#   TILO_TEST_CONTROL=... XDG_RUNTIME_DIR=... target/debug/tilo action list
 #
 # The tilolang runtime the apps run on: this tree's thin-app build
 # (`dist/dev/tilolang-runtime-build.sh`, or `dist/dev/nested-session-build.sh`), baked into a
 # signed runtime bundle of its own. The Tilo runtime it runs on is this tree's too, baked of
 # `target/thin-dev` beside it.
 set -euo pipefail
+export LC_NUMERIC=C
 
 repo_root=$(cd "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 say() { printf '==> %s\n' "$*" >&2; }
@@ -79,6 +82,7 @@ scale=
 apps=(--seed-apps)
 window=0
 agent_key=
+ready_out=
 profile=debug
 while (($#)); do
     case $1 in
@@ -89,6 +93,7 @@ while (($#)); do
         --scale) scale=${2:?--scale needs a number}; shift 2 ;;
         --window) window=1; shift ;;
         --agent-key) agent_key=$(realpath -m "${2:?--agent-key needs FILE}"); shift 2 ;;
+        --ready) ready_out=$(realpath -m "${2:?--ready needs FILE}"); shift 2 ;;
         -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p' "$0"; exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
@@ -560,12 +565,26 @@ until grep -q "^TILO_MCP_SERVER=$runtime/" "$log"; do
 done
 socket=$(sed -n "s|^TILO_MCP_SERVER=\($runtime/.*\)\$|\1|p" "$log" | tail -1)
 
+if [[ -n $ready_out ]]; then
+    mkdir -p "$(dirname "$ready_out")"
+    python3 - "$ready_out" "$control" "$runtime" "$bin" "${socket:-}" "$$" <<'PY'
+import json, os, sys
+out, control, runtime, bin_dir, mcp, pid = sys.argv[1:7]
+tmp = out + ".partial"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"control": control, "runtime": runtime, "bin": bin_dir, "mcp": mcp, "pid": int(pid)}, fh)
+    fh.write("\n")
+os.replace(tmp, out)
+PY
+fi
+
 [[ -n $socket ]] && echo "TILO_MCP_SERVER=$socket"
 cat <<EOF
 TILO_TEST_CONTROL=$control
 XDG_RUNTIME_DIR=$runtime
 The session runs (pid $session_pid). From another terminal:
-  a screenshot:  TILO_TEST_CONTROL=$control $bin/tilo-control snapshot /tmp/shot.png
+  a screenshot:  TILO_TEST_CONTROL=$control $bin/tilo-control screenshot /tmp/shot.png
+  actions:       TILO_TEST_CONTROL=$control XDG_RUNTIME_DIR=$runtime $bin/tilo action list
   the REPL:      XDG_RUNTIME_DIR=$runtime $bin/tilolang repl
 Stop it with Ctrl+C (or SIGTERM to pid $$); everything it started goes with it.
 EOF

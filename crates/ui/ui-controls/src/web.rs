@@ -1,0 +1,870 @@
+//! Co-located Web (semantic HTML/SVG) and Android (`PlatformNode` IR) renderers for every
+//! described component in `tilo-ui-controls`.
+//!
+//! Auto-discovered by `tilo-component-scan` and wired onto `COMPONENTS` alongside Native
+//! (`impl Described for W`), consuming the exact same typed `W::Props`.
+
+use std::fmt::Write as _;
+
+use tilo_ui_base::a11y::Politeness;
+use tilo_ui_base::component::{
+    AndroidRender, PlatformNode, PlatformProp, PlatformRenderCtx, WebRender, WebRenderCtx,
+};
+use tilo_ui_base::page_css::escape;
+use tilo_ui_base::text_render::ParagraphAlign;
+use tilo_ui_base::tokens::TextRole;
+use tilo_ui_base::widget::Tone;
+
+use crate::widget::{
+    Autocomplete, AutocompleteProps, Badge, BadgeProps, BarGauge, BarGaugeProps, Button,
+    ButtonProps, ButtonRole, Checkbox, CheckboxProps, Chip, ChipProps, CodeEditor, CodeEditorProps,
+    ControlSize, InState, InStateProps, MenuButton, MenuButtonProps, ProgressBar, ProgressBarProps,
+    ProgressRing, ProgressRingProps, ProgressRingSize, Spinner, SpinnerProps, Text, TextInput,
+    TextInputProps, TextProps,
+};
+
+fn tone_class(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Presence(_) => "tone-accent",
+        Tone::Success => "tone-success",
+        Tone::Warning => "tone-warning",
+        Tone::Danger => "tone-danger",
+        Tone::Info => "tone-info",
+        Tone::Neutral => "tone-neutral",
+    }
+}
+
+fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str {
+    match role {
+        Some(ButtonRole::Primary) => "primary",
+        Some(ButtonRole::Secondary) => "secondary",
+        Some(ButtonRole::Destructive) => "destructive",
+        Some(ButtonRole::Plain | ButtonRole::Bar) => "plain",
+        Some(ButtonRole::Key) => "secondary",
+        None if icon_only => "plain",
+        None => "secondary",
+    }
+}
+
+fn size_class(size: ControlSize) -> &'static str {
+    match size {
+        ControlSize::Small => " small",
+        ControlSize::Large => " large",
+        ControlSize::Regular => "",
+    }
+}
+
+fn live_attr(live: Option<Politeness>, out: &mut String) {
+    match live {
+        Some(Politeness::Polite) => out.push_str(" aria-live=\"polite\""),
+        Some(Politeness::Assertive) => out.push_str(" aria-live=\"assertive\""),
+        None => {}
+    }
+}
+
+fn render_faces(faces: &[tilo_ui_base::component::Person], out: &mut String) {
+    if faces.is_empty() {
+        return;
+    }
+    out.push_str("<span class=\"w-faces\">");
+    for person in faces.iter().take(3) {
+        let initial: String = person
+            .name
+            .split_whitespace()
+            .filter_map(|w| w.chars().next())
+            .take(2)
+            .collect();
+        let _ = write!(
+            out,
+            "<span class=\"w-face\" title=\"{}\">{}</span>",
+            escape(&person.name),
+            escape(&initial.to_uppercase())
+        );
+    }
+    if faces.len() > 3 {
+        let _ = write!(out, "<span class=\"w-face\">+{}</span>", faces.len() - 3);
+    }
+    out.push_str("</span>");
+}
+
+// ── Button ──────────────────────────────────────────────────────────────────
+
+impl WebRender for Button {
+    fn render_web(props: ButtonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let role = button_role_class(props.role, props.icon_only || !props.faces.is_empty());
+        let size = size_class(props.size);
+        let toggled = if props.toggled == Some(true) {
+            " toggled"
+        } else {
+            ""
+        };
+        let icon_only_cls = if props.icon_only && props.icon.is_some() {
+            " icon-only"
+        } else {
+            ""
+        };
+        let enabled = props.enabled && ctx.has_event("press");
+        let disabled_attr = if !enabled { " disabled" } else { "" };
+
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"w-btn {role}{size}{toggled}{icon_only_cls}\"{disabled_attr}"
+        );
+        ctx.write_key_attr(out);
+        if enabled {
+            ctx.write_event_attrs("press", out);
+        }
+        if let Some(on) = props.toggled {
+            let _ = write!(out, " aria-pressed=\"{on}\"");
+        }
+        let a11y_label = props
+            .accessible_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| props.icon_only.then_some(props.label.as_str()));
+        if let Some(name) = a11y_label
+            && !name.is_empty()
+        {
+            let _ = write!(out, " aria-label=\"{}\"", escape(name));
+        }
+        if let Some(desc) = props
+            .description
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let _ = write!(out, " title=\"{}\"", escape(desc));
+        } else if props.icon_only && !props.label.is_empty() {
+            let _ = write!(out, " title=\"{}\"", escape(&props.label));
+        }
+        live_attr(props.live, out);
+        out.push('>');
+
+        if !props.faces.is_empty() {
+            render_faces(&props.faces, out);
+        } else if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        if !props.icon_only && props.faces.is_empty() && !props.label.is_empty() {
+            let _ = write!(out, "<span>{}</span>", escape(&props.label));
+        }
+        if let Some(count) = props.count
+            && count > 0
+        {
+            let badge_cls = if props.alert {
+                "w-badge tone-warning"
+            } else {
+                "w-badge tone-accent"
+            };
+            let display = if count > 99 {
+                "99+".to_owned()
+            } else {
+                count.to_string()
+            };
+            let _ = write!(out, "<span class=\"{badge_cls}\">{display}</span>");
+        } else if props.dot {
+            let dot_cls = if props.alert {
+                "w-dot tone-warning"
+            } else {
+                "w-dot tone-accent"
+            };
+            let _ = write!(out, "<span class=\"{dot_cls}\"></span>");
+        }
+        if !props.icon_only
+            && let Some(shortcut) = props.key.as_deref().filter(|s| !s.trim().is_empty())
+        {
+            let _ = write!(out, "<kbd class=\"w-kbd\">{}</kbd>", escape(shortcut));
+        }
+        out.push_str("</button>");
+    }
+}
+
+impl AndroidRender for Button {
+    fn render_android(props: ButtonProps, ctx: &mut PlatformRenderCtx<'_>) -> PlatformNode {
+        let mut node = PlatformNode::new("tilo.android.Button", ctx.key())
+            .text("label", props.label.clone())
+            .text(
+                "role",
+                button_role_class(props.role, props.icon_only || !props.faces.is_empty()),
+            )
+            .flag("enabled", props.enabled && ctx.has_event("press"))
+            .flag("iconOnly", props.icon_only)
+            .semantics(
+                "Button",
+                props.accessible_name.or_else(|| Some(props.label)),
+            );
+        if let Some(icon) = props.icon {
+            node = node.prop("icon", PlatformProp::Icon(icon.name().to_owned()));
+        }
+        if let Some(toggled) = props.toggled {
+            node = node.flag("toggled", toggled);
+        }
+        if ctx.has_event("press") {
+            node = node.event("press");
+        }
+        node
+    }
+}
+
+// ── Text ────────────────────────────────────────────────────────────────────
+
+impl WebRender for Text {
+    fn render_web(props: TextProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let (tag, role_cls) = match props.role {
+            TextRole::Display => ("h1", "role-display"),
+            TextRole::LargeTitle => ("h1", "role-title-large"),
+            TextRole::Title => ("h2", "role-title"),
+            TextRole::Heading => ("h3", "role-heading"),
+            TextRole::Subheading => ("h4", "role-subheading"),
+            TextRole::Body => ("span", "role-body"),
+            TextRole::Label => ("span", "role-label"),
+            TextRole::Caption => ("span", "role-caption"),
+            TextRole::Reading => ("p", "role-reading"),
+            TextRole::Code => ("code", "role-code"),
+        };
+        let mut cls = format!("w-text {role_cls}");
+        if props.secondary {
+            cls.push_str(" secondary");
+        }
+        if props.numeric {
+            cls.push_str(" numeric");
+        }
+        if props.truncate {
+            cls.push_str(" truncate");
+        }
+        let mut style = String::new();
+        match props.align {
+            ParagraphAlign::Center => style.push_str("text-align:center;"),
+            ParagraphAlign::End => style.push_str("text-align:end;"),
+            ParagraphAlign::Justified => style.push_str("text-align:justify;"),
+            ParagraphAlign::Start => {}
+        }
+        if let Some(lines) = props.lines
+            && lines > 0
+        {
+            let _ = write!(
+                style,
+                "display:-webkit-box;-webkit-line-clamp:{lines};-webkit-box-orient:vertical;overflow:hidden;"
+            );
+        }
+        let _ = write!(out, "<{tag} class=\"{cls}\"");
+        ctx.write_key_attr(out);
+        if !style.is_empty() {
+            let _ = write!(out, " style=\"{style}\"");
+        }
+        live_attr(props.live, out);
+        out.push('>');
+        if props.secret {
+            let dots = "•".repeat(props.value.chars().count().clamp(6, 16));
+            out.push_str(&dots);
+        } else {
+            out.push_str(&escape(&props.value));
+        }
+        let _ = write!(out, "</{tag}>");
+    }
+}
+
+impl AndroidRender for Text {
+    fn render_android(props: TextProps, ctx: &mut PlatformRenderCtx<'_>) -> PlatformNode {
+        PlatformNode::new("tilo.android.Text", ctx.key())
+            .text("value", props.value.clone())
+            .flag("secondary", props.secondary)
+            .flag("numeric", props.numeric)
+            .flag("truncate", props.truncate)
+            .semantics("Label", Some(props.value))
+    }
+}
+
+// ── TextInput ───────────────────────────────────────────────────────────────
+
+impl WebRender for TextInput {
+    fn render_web(props: TextInputProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = props
+            .text
+            .clone()
+            .or_else(|| ctx.binding_text())
+            .unwrap_or_else(|| props.value.state.get());
+        let read_only = props.read_only || (props.text.is_some() && !ctx.has_binding());
+        let multiline = props.lines.is_some_and(|n| n > 1);
+        let mut cls = String::from("w-input");
+        if props.title {
+            cls.push_str(" title");
+        }
+        if props.invalid {
+            cls.push_str(" invalid");
+        }
+        if props.verbatim {
+            cls.push_str(" mono");
+        }
+        if props.caret {
+            cls.push_str(" caret");
+        }
+        let has_wrap = props.message.is_some();
+        if has_wrap {
+            out.push_str("<div class=\"w-field-wrap\">");
+        }
+        if multiline {
+            let rows = props.lines.unwrap_or(3).clamp(2, 24);
+            let _ = write!(out, "<textarea class=\"{cls}\" rows=\"{rows}\"");
+            ctx.write_key_attr(out);
+            out.push_str(" data-a=\"edit\"");
+            if ctx.has_event("submit") {
+                out.push_str(" data-submit=\"1\"");
+            }
+            if let Some(ph) = props.placeholder.as_deref() {
+                let _ = write!(out, " placeholder=\"{}\"", escape(ph));
+            }
+            if let Some(name) = props.name.as_deref().or(props.placeholder.as_deref()) {
+                let _ = write!(out, " aria-label=\"{}\"", escape(name));
+            }
+            if read_only {
+                out.push_str(" readonly");
+            }
+            if !props.enabled {
+                out.push_str(" disabled");
+            }
+            if props.autofocus {
+                out.push_str(" autofocus");
+            }
+            let _ = write!(out, ">{}</textarea>", escape(&val));
+        } else {
+            let input_type = if props.secret { "password" } else { "text" };
+            let _ = write!(out, "<input type=\"{input_type}\" class=\"{cls}\"");
+            ctx.write_key_attr(out);
+            out.push_str(" data-a=\"edit\"");
+            if ctx.has_event("submit") {
+                out.push_str(" data-submit=\"1\"");
+            }
+            let _ = write!(out, " value=\"{}\"", escape(&val));
+            if let Some(ph) = props.placeholder.as_deref() {
+                let _ = write!(out, " placeholder=\"{}\"", escape(ph));
+            }
+            if let Some(name) = props.name.as_deref().or(props.placeholder.as_deref()) {
+                let _ = write!(out, " aria-label=\"{}\"", escape(name));
+            }
+            if read_only {
+                out.push_str(" readonly");
+            }
+            if !props.enabled {
+                out.push_str(" disabled");
+            }
+            if props.autofocus {
+                out.push_str(" autofocus");
+            }
+            out.push('>');
+        }
+        if let Some(msg) = props.message.as_deref() {
+            let tone = match props.message_tone {
+                Some(crate::widget::MessageTone::Error) => " tone-danger",
+                _ => "",
+            };
+            let _ = write!(
+                out,
+                "<div class=\"w-field-msg{tone}\">{}</div>",
+                escape(msg)
+            );
+            out.push_str("</div>");
+        }
+    }
+}
+
+// ── Badge ───────────────────────────────────────────────────────────────────
+
+impl WebRender for Badge {
+    fn render_web(props: BadgeProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let tone = props
+            .tone
+            .map(tone_class)
+            .unwrap_or(if props.dot || props.count.is_some() {
+                "tone-accent"
+            } else {
+                "tone-neutral"
+            });
+        if props.modified {
+            out.push_str("<span class=\"w-dot tone-neutral\"");
+            ctx.write_key_attr(out);
+            out.push_str(" aria-label=\"Modified\"></span>");
+            return;
+        }
+        if props.dot {
+            let _ = write!(out, "<span class=\"w-dot {tone}\"");
+            ctx.write_key_attr(out);
+            out.push_str("></span>");
+            return;
+        }
+        let text = if let Some(count) = props.count {
+            if count <= 0 {
+                return;
+            }
+            if count > 99 {
+                "99+".to_owned()
+            } else {
+                count.to_string()
+            }
+        } else {
+            props.text.unwrap_or_default()
+        };
+        if text.is_empty() {
+            return;
+        }
+        let _ = write!(out, "<span class=\"w-badge {tone}\"");
+        ctx.write_key_attr(out);
+        let _ = write!(out, ">{}</span>", escape(&text));
+    }
+}
+
+// ── Chip ────────────────────────────────────────────────────────────────────
+
+impl WebRender for Chip {
+    fn render_web(props: ChipProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let tone = tone_class(props.tone);
+        let selected = if props.selected == Some(true) {
+            " selected"
+        } else {
+            ""
+        };
+        let interactive = props.enabled && ctx.has_event("press");
+        let tag = if interactive { "button" } else { "span" };
+        let _ = write!(out, "<{tag}");
+        if interactive {
+            out.push_str(" type=\"button\"");
+        }
+        let _ = write!(out, " class=\"w-chip {tone}{selected}\"");
+        ctx.write_key_attr(out);
+        if interactive {
+            ctx.write_event_attrs("press", out);
+        }
+        if let Some(on) = props.selected {
+            let _ = write!(out, " aria-pressed=\"{on}\"");
+        }
+        if let Some(desc) = props
+            .description
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let _ = write!(out, " title=\"{}\"", escape(desc));
+        }
+        live_attr(props.live, out);
+        out.push('>');
+        if !props.faces.is_empty() {
+            render_faces(&props.faces, out);
+        } else if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        let _ = write!(out, "<span>{}</span>", escape(&props.label));
+        if ctx.has_event("remove") && props.enabled {
+            let _ = write!(
+                out,
+                "<span class=\"w-chip-rm\" role=\"button\" tabindex=\"0\" aria-label=\"Remove {}\" data-a=\"fire\" data-ev=\"remove\" data-k=\"{}\">×</span>",
+                escape(&props.label),
+                escape(ctx.key())
+            );
+        }
+        let _ = write!(out, "</{tag}>");
+    }
+}
+
+// ── Checkbox ────────────────────────────────────────────────────────────────
+
+impl WebRender for Checkbox {
+    fn render_web(props: CheckboxProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let checked = ctx
+            .binding_bool()
+            .unwrap_or_else(|| props.value.state.get());
+        let disabled = if !props.enabled { " disabled" } else { "" };
+        out.push_str("<label class=\"w-checkbox\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        out.push_str("<input type=\"checkbox\"");
+        ctx.write_key_attr(out);
+        if ctx.has_event("check") {
+            ctx.write_event_attrs("check", out);
+        } else {
+            out.push_str(" data-a=\"toggle\"");
+        }
+        if checked {
+            out.push_str(" checked");
+        }
+        if props.indeterminate {
+            out.push_str(" aria-checked=\"mixed\"");
+        }
+        out.push_str(disabled);
+        out.push('>');
+        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<span>{}</span>", escape(label));
+        }
+        out.push_str("</label>");
+    }
+}
+
+// ── ProgressBar ─────────────────────────────────────────────────────────────
+
+impl WebRender for ProgressBar {
+    fn render_web(props: ProgressBarProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let pct = props.value.map(|v| v.clamp(0.0, 1.0) * 100.0);
+        let fill_cls = if let Some(tone) = props.tone {
+            tone_class(tone)
+        } else if props.level {
+            let v = props.value.unwrap_or(0.0);
+            let warn = props.warning.unwrap_or(0.6);
+            let danger = props.danger.unwrap_or(0.85);
+            if v >= danger {
+                "tone-danger"
+            } else if v >= warn {
+                "tone-warning"
+            } else {
+                "tone-accent"
+            }
+        } else {
+            "tone-accent"
+        };
+        out.push_str("<div class=\"w-progress\" role=\"progressbar\"");
+        ctx.write_key_attr(out);
+        if let Some(p) = pct {
+            let _ = write!(
+                out,
+                " aria-valuenow=\"{:.0}\" aria-valuemin=\"0\" aria-valuemax=\"100\"",
+                p
+            );
+        }
+        if let Some(name) = props
+            .label
+            .as_deref()
+            .or(props.accessible_name.as_deref())
+            .filter(|s| !s.is_empty())
+        {
+            let _ = write!(out, " aria-label=\"{}\"", escape(name));
+        }
+        out.push('>');
+        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<div class=\"w-progress-label\">{}</div>",
+                escape(label)
+            );
+        }
+        out.push_str("<div class=\"w-progress-track\">");
+        match pct {
+            Some(p) => {
+                let _ = write!(
+                    out,
+                    "<div class=\"w-progress-fill {fill_cls}\" style=\"width:{p:.1}%\"></div>"
+                );
+            }
+            None => {
+                let _ = write!(
+                    out,
+                    "<div class=\"w-progress-fill indeterminate {fill_cls}\"></div>"
+                );
+            }
+        }
+        out.push_str("</div></div>");
+    }
+}
+
+// ── ProgressRing ────────────────────────────────────────────────────────────
+
+impl WebRender for ProgressRing {
+    fn render_web(props: ProgressRingProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let frac = props.value.clamp(0.0, 1.0);
+        let (dim, stroke) = match props.size.unwrap_or_default() {
+            ProgressRingSize::Small => (24.0_f64, 3.0_f64),
+            ProgressRingSize::Regular => (64.0, 5.0),
+            ProgressRingSize::Large => (112.0, 7.0),
+        };
+        let r = (dim - stroke) / 2.0;
+        let circ = 2.0 * std::f64::consts::PI * r;
+        let dash = circ * frac;
+        let color = match props.tone {
+            Some(Tone::Danger) => "var(--tilo-danger, #ef4444)",
+            Some(Tone::Warning) => "#f59e0b",
+            Some(Tone::Success) => "#22c55e",
+            _ if props.level && frac >= 0.85 => "var(--tilo-danger, #ef4444)",
+            _ if props.level && frac >= 0.6 => "#f59e0b",
+            _ => "var(--tilo-accent)",
+        };
+        out.push_str("<div class=\"w-ring\" role=\"progressbar\"");
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            " aria-valuenow=\"{:.0}\" aria-valuemin=\"0\" aria-valuemax=\"100\">",
+            frac * 100.0
+        );
+        let cx = dim / 2.0;
+        let _ = write!(
+            out,
+            "<svg width=\"{dim}\" height=\"{dim}\" viewBox=\"0 0 {dim} {dim}\">\
+             <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"var(--tilo-border)\" stroke-width=\"{stroke}\"/>\
+             <circle cx=\"{cx}\" cy=\"{cx}\" r=\"{r:.2}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" \
+              stroke-dasharray=\"{dash:.2} {circ:.2}\" transform=\"rotate(-90 {cx} {cx})\"/></svg>"
+        );
+        if props.size != Some(ProgressRingSize::Small) {
+            let readout = props
+                .readout
+                .unwrap_or_else(|| format!("{:.0}%", frac * 100.0));
+            let _ = write!(
+                out,
+                "<div class=\"w-ring-center\"><span class=\"w-ring-val\">{}</span>",
+                escape(&readout)
+            );
+            if let Some(cap) = props.caption.as_deref().filter(|s| !s.is_empty()) {
+                let _ = write!(out, "<span class=\"w-ring-cap\">{}</span>", escape(cap));
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── BarGauge ────────────────────────────────────────────────────────────────
+
+impl WebRender for BarGauge {
+    fn render_web(props: BarGaugeProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let frac = props.value.clamp(0.0, 1.0);
+        let pct = frac * 100.0;
+        let cls = if props.neutral {
+            "tone-neutral"
+        } else if frac >= props.danger.unwrap_or(0.85) {
+            "tone-danger"
+        } else if frac >= props.warning.unwrap_or(0.6) {
+            "tone-warning"
+        } else {
+            "tone-accent"
+        };
+        let compact = if props.compact { " compact" } else { "" };
+        let _ = write!(out, "<div class=\"w-gauge{compact}\" role=\"progressbar\"");
+        ctx.write_key_attr(out);
+        let _ = write!(
+            out,
+            " aria-valuenow=\"{pct:.0}\" aria-valuemin=\"0\" aria-valuemax=\"100\">"
+        );
+        if props.label.is_some() || props.readout.is_some() {
+            out.push_str("<div class=\"w-gauge-head\">");
+            if let Some(l) = props.label.as_deref() {
+                let _ = write!(out, "<span class=\"w-gauge-label\">{}</span>", escape(l));
+            }
+            if let Some(r) = props.readout.as_deref() {
+                let _ = write!(out, "<span class=\"w-gauge-readout\">{}</span>", escape(r));
+            }
+            out.push_str("</div>");
+        }
+        let _ = write!(
+            out,
+            "<div class=\"w-progress-track\"><div class=\"w-progress-fill {cls}\" style=\"width:{pct:.1}%\"></div></div></div>"
+        );
+    }
+}
+
+// ── Spinner ─────────────────────────────────────────────────────────────────
+
+impl WebRender for Spinner {
+    fn render_web(props: SpinnerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let inline = if props.beside.is_some() {
+            " inline"
+        } else {
+            ""
+        };
+        let _ = write!(out, "<span class=\"w-spinner{inline}\" role=\"status\"");
+        ctx.write_key_attr(out);
+        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, " aria-label=\"{}\"", escape(label));
+        }
+        out.push_str("><span class=\"w-spinner-ring\"></span></span>");
+    }
+}
+
+// ── MenuButton ──────────────────────────────────────────────────────────────
+
+impl WebRender for MenuButton {
+    fn render_web(props: MenuButtonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let key = ctx.key().to_owned();
+        let open = ctx.is_menu_open(&key);
+        let role = button_role_class(props.role, props.icon_only || !props.faces.is_empty());
+        let size = size_class(props.size);
+        let icon_only_cls = if props.icon_only && props.icon.is_some() {
+            " icon-only"
+        } else {
+            ""
+        };
+        let open_cls = if open { " open" } else { "" };
+        let _ = write!(out, "<div class=\"w-menu-wrap{open_cls}\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"w-btn {role}{size}{icon_only_cls}\" data-a=\"menu_toggle\" data-k=\"{}\" aria-haspopup=\"menu\" aria-expanded=\"{open}\"",
+            escape(&key)
+        );
+        if props.icon_only || !props.faces.is_empty() {
+            let _ = write!(
+                out,
+                " aria-label=\"{}\" title=\"{}\"",
+                escape(&props.label),
+                escape(&props.label)
+            );
+        }
+        out.push('>');
+        if !props.faces.is_empty() {
+            render_faces(&props.faces, out);
+        } else if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        if !props.icon_only && props.faces.is_empty() && !props.label.is_empty() {
+            let _ = write!(out, "<span>{}</span>", escape(&props.label));
+        }
+        out.push_str("</button>");
+        if open {
+            out.push_str("<div class=\"w-menu-popup\" role=\"menu\">");
+            if ctx.has_part("items") || ctx.has_part("") {
+                ctx.render_part("items", out);
+            } else {
+                for item in &props.items {
+                    if item.label.is_empty() {
+                        out.push_str("<div class=\"w-menu-sep\" role=\"separator\"></div>");
+                    } else {
+                        let _ = write!(
+                            out,
+                            "<button type=\"button\" class=\"w-menu-item\" role=\"menuitem\"><span>{}</span></button>",
+                            escape(&item.label)
+                        );
+                    }
+                }
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── Autocomplete ────────────────────────────────────────────────────────────
+
+impl WebRender for Autocomplete {
+    fn render_web(props: AutocompleteProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let val = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        out.push_str("<div class=\"w-autocomplete\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        let _ = write!(
+            out,
+            "<input type=\"text\" class=\"w-input\" role=\"combobox\" data-a=\"edit\" data-k=\"{}\" value=\"{}\"",
+            escape(ctx.key()),
+            escape(&val)
+        );
+        if let Some(ph) = props.placeholder.as_deref() {
+            let _ = write!(
+                out,
+                " placeholder=\"{}\" aria-label=\"{}\"",
+                escape(ph),
+                escape(ph)
+            );
+        }
+        if !props.enabled {
+            out.push_str(" disabled");
+        }
+        if props.autofocus {
+            out.push_str(" autofocus");
+        }
+        out.push('>');
+        if !props.kinds.is_empty() {
+            out.push_str("<div class=\"w-ac-kinds\">");
+            for kind in &props.kinds {
+                let active = if props.chosen.contains(kind) {
+                    " selected"
+                } else {
+                    ""
+                };
+                let _ = write!(
+                    out,
+                    "<button type=\"button\" class=\"w-chip tone-neutral{active}\" data-a=\"fire\" data-ev=\"filter_kind\" data-k=\"{}\" data-val=\"{}\">{}</button>",
+                    escape(ctx.key()),
+                    escape(kind),
+                    escape(kind)
+                );
+            }
+            out.push_str("</div>");
+        }
+        if props.open_list || !val.is_empty() {
+            if !props.suggestions.is_empty() {
+                out.push_str("<div class=\"w-ac-list\" role=\"listbox\">");
+                for sug in &props.suggestions {
+                    let label = sug.label.as_deref().unwrap_or(&sug.value);
+                    if sug.header {
+                        let _ = write!(out, "<div class=\"w-ac-heading\">{}</div>", escape(label));
+                    } else {
+                        let sel = if props.selected.as_deref() == Some(sug.value.as_str()) {
+                            " selected"
+                        } else {
+                            ""
+                        };
+                        let _ = write!(
+                            out,
+                            "<button type=\"button\" class=\"w-ac-item{sel}\" role=\"option\" data-a=\"fire\" data-ev=\"accept\" data-k=\"{}\" data-val=\"{}\">",
+                            escape(ctx.key()),
+                            escape(&sug.value)
+                        );
+                        if let Some(icon) = sug.icon {
+                            out.push_str(&ctx.icon_svg(icon));
+                        }
+                        let _ = write!(out, "<span class=\"w-ac-label\">{}</span>", escape(label));
+                        if let Some(sub) = sug.subtitle.as_deref() {
+                            let _ = write!(out, "<span class=\"w-ac-sub\">{}</span>", escape(sub));
+                        }
+                        if let Some(det) = sug.detail.as_deref() {
+                            let _ = write!(out, "<span class=\"w-ac-det\">{}</span>", escape(det));
+                        }
+                        out.push_str("</button>");
+                    }
+                }
+                out.push_str("</div>");
+            } else if let Some(status) = props.status.as_deref() {
+                let _ = write!(out, "<div class=\"w-ac-status\">{}</div>", escape(status));
+            }
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── CodeEditor ──────────────────────────────────────────────────────────────
+
+impl WebRender for CodeEditor {
+    fn render_web(props: CodeEditorProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let code = ctx
+            .binding_text()
+            .unwrap_or_else(|| props.value.state.get());
+        let rows = props
+            .min_lines
+            .unwrap_or_else(|| code.lines().count().clamp(4, 24) as i64);
+        out.push_str("<div class=\"w-code-editor\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        if props.read_only {
+            out.push_str("<pre class=\"w-code-pre\"><code>");
+            out.push_str(&escape(&code));
+            out.push_str("</code></pre>");
+        } else {
+            let _ = write!(
+                out,
+                "<textarea class=\"w-input mono w-code-textarea\" rows=\"{rows}\" spellcheck=\"false\" data-a=\"edit\" data-k=\"{}\"",
+                escape(ctx.key())
+            );
+            if let Some(ph) = props.placeholder.as_deref() {
+                let _ = write!(out, " placeholder=\"{}\"", escape(ph));
+            }
+            let _ = write!(out, ">{}</textarea>", escape(&code));
+        }
+        out.push_str("</div>");
+    }
+}
+
+// ── InState ─────────────────────────────────────────────────────────────────
+
+impl WebRender for InState {
+    fn render_web(_props: InStateProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str("<div class=\"w-in-state\" aria-hidden=\"true\"");
+        ctx.write_key_attr(out);
+        out.push('>');
+        ctx.render_part("content", out);
+        out.push_str("</div>");
+    }
+}

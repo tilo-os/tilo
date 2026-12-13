@@ -100,7 +100,7 @@ view network_first(page: State<Text>, chosen: State<Text>) {
                         icon: .external_link,
                     ) {
                         trailing: {
-                            ui.Button("Open sign-in page", role: .primary) {
+                            ui.Button("Open sign-in page", icon: .external_link, role: .primary) {
                                 on press: device.open_link(device.invite, link: uri)
                             }
                         }
@@ -313,7 +313,7 @@ view network_rows(
         if password_for == n.name {
             row(gap: .related, align: .center, wrap: true) {
                 ui.TextInput(bind: password, placeholder: "Password", fill)
-                ui.Button("Join", role: .primary, size: .small) {
+                ui.Button("Join", icon: .wifi, role: .primary, size: .small) {
                     on press: device
                         .connect_wifi(device.network, n.name, password)
                         .then(set(password_for, ""))
@@ -758,7 +758,7 @@ view wired_page(page: State<Text>) {
                     ui.Property("Speed", speed)
                 }
                 if let address = wired.ipv4 {
-                    ui.Property("IPv4", address)
+                    ui.Property("IPv4", address, copyable: true)
                 }
             }
             ui.Button(
@@ -922,10 +922,10 @@ view advanced_page(s: Settings) {
                     ui.Property("Device", found.device)
                 }
                 if found.address != "" {
-                    ui.Property("Address", found.address)
+                    ui.Property("Address", found.address, copyable: true)
                 }
                 if found.gateway != "" {
-                    ui.Property("Gateway", found.gateway)
+                    ui.Property("Gateway", found.gateway, copyable: true)
                 }
                 ui.Property(
                     "DNS",

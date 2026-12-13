@@ -974,7 +974,7 @@ view devices_section() {
             if let c = mine.connection {
                 ui.ListRow(connection_title(c), secondary: connection_line(c), icon: .signal) {
                     trailing: {
-                        ui.Button("Stop", size: .small, role: .plain) {
+                        ui.Button("Stop", icon: .square, size: .small, role: .plain) {
                             on press: device.stop_connection(device.devices)
                         }
                     }
@@ -993,7 +993,7 @@ view devices_section() {
                     } else if r.kind == "scanner" { .scan_line } else { .gamepad_2 },
                 ) {
                     trailing: {
-                        ui.Button("Stop", size: .small, role: .plain) {
+                        ui.Button("Stop", icon: .square, size: .small, role: .plain) {
                             on press: device.stop_remote(device.devices, id: r.id)
                         }
                     }
@@ -1173,7 +1173,7 @@ view devices_section() {
                         icon: if t.incoming { .download } else { .upload },
                     ) {
                         trailing: {
-                            ui.Button("Stop", size: .small, role: .plain) {
+                            ui.Button("Stop", icon: .square, size: .small, role: .plain) {
                                 on press: device.cancel(device.nearby_send, transfer: t.handle)
                             }
                         }
@@ -1396,7 +1396,7 @@ view controls_editor() {
                 }
             }
             row(fill, distribute: .end) {
-                ui.Button("Reset the panel", size: .small, role: .plain) {
+                ui.Button("Reset the panel", icon: .rotate_ccw, size: .small, role: .destructive) {
                     on press: device.reset_controls(device.quick_settings)
                 }
             }

@@ -992,7 +992,13 @@ template view comment_card(w: Workbook, c: Comment, area: State<Text>) {
                 ui.Button("Edit", icon: .pencil, icon_only: true, size: .small) {
                     on press: set(draft, c.text).then(set(editing, true))
                 }
-                ui.Button("Delete", icon: .trash, icon_only: true, size: .small) {
+                ui.Button(
+                    "Delete",
+                    icon: .trash,
+                    icon_only: true,
+                    size: .small,
+                    role: .destructive,
+                ) {
                     on press: delete_comment(w, c)
                 }
             }
@@ -1108,7 +1114,7 @@ template view chart_card(w: Workbook, s: Sheet, c: Chart, area: State<Text>, boo
                     on choose: delete_chart(s, c)
                 }
             }
-            ui.Button("Delete", icon: .trash, icon_only: true, size: .small) {
+            ui.Button("Delete", icon: .trash, icon_only: true, size: .small, role: .destructive) {
                 on press: delete_chart(s, c)
             }
         }

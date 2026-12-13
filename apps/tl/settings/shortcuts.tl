@@ -35,7 +35,7 @@ view shortcuts_pane() {
         )
         ui.ShortcutRecorder(bind: chord, label: "The keys it stands on")
         row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Put it on these keys", role: .primary) {
+            ui.Button("Put it on these keys", icon: .check, role: .primary) {
                 on press: settings.rebind(
                     settings.shortcuts,
                     shortcut: shortcut_id(table.bindings, shortcut),
@@ -94,7 +94,7 @@ view shortcuts_pane() {
         )
         ui.ShortcutRecorder(bind: command_chord, label: "The keys it stands on")
         row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Put it on these keys", role: .primary) {
+            ui.Button("Put it on these keys", icon: .check, role: .primary) {
                 on press: settings.rebind_command(
                     settings.shortcuts,
                     app: command_app,

@@ -4553,6 +4553,11 @@ impl ActionProvider for Governing {
     fn cancel(&self, caller: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
         self.of(None, caller).cancel(caller, id)
     }
+
+    fn resource_reads(&self) -> Option<Arc<dyn tilo_actions::remote::ResourceReads>> {
+        let workspaces = self.0.shared.workspaces.get()?.upgrade()?;
+        Some(workspaces.resource_reads())
+    }
 }
 
 /// The longest a live follow here waits before it reads again.
@@ -4844,10 +4849,6 @@ impl AppActionServer for HostActionServer {
         self.apps
             .as_ref()
             .is_some_and(|apps| apps.answers_for_host(workspace_id, from, to))
-    }
-
-    fn pages(&self) -> Option<&dyn crate::app_serving::AppPages> {
-        self.apps.as_deref()?.pages()
     }
 }
 

@@ -1174,7 +1174,7 @@ view run_sheet(b: Backups, p: plans.Plan, r: plans.RunRow) {
                         on act: look_inside(b, p)
                     }
                 } else if p.listing.is_empty() {
-                    ui.EmptyState("The run holds no records or files", inline: true)
+                    ui.EmptyState("The run holds no records or files", icon: .archive, inline: true)
                 } else {
                     ui.VirtualList(in_column: true, name: "What the run holds") {
                         for entry in listing_of(b, p) {

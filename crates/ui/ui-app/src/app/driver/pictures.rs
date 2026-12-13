@@ -43,9 +43,11 @@ impl Driver {
         // What paints nothing, by the path of its part: a region that holds no child to draw, a
         // control resting between its own paints.
         let mut blank = HashSet::new();
-        for (path, rect) in wanted {
+        for (path, rect, is_slider) in wanted {
+            let bleed_x = if is_slider { 12.0 } else { 0.0 };
+            let paint_rect = [rect[0] - bleed_x, rect[1], rect[2] + bleed_x * 2.0, rect[3]];
             let Some((scene, [_, _, width, height], of_its_own)) =
-                self.scene_of(&path, rect, &mut targets)
+                self.scene_of(&path, paint_rect, &mut targets)
             else {
                 blank.insert(path);
                 continue;
@@ -161,9 +163,9 @@ fn scene_version(scene: &Scene, width: f64, height: f64) -> u64 {
 }
 
 /// Every widget under `node` that shows as a picture, with where it stands.
-fn painted_parts(node: &Composed, out: &mut Vec<(String, [f64; 4])>) {
+fn painted_parts(node: &Composed, out: &mut Vec<(String, [f64; 4], bool)>) {
     if node.picture.is_some() {
-        out.push((node.path.clone(), node.rect));
+        out.push((node.path.clone(), node.rect, node.widget == "Slider"));
     }
     for child in &node.children {
         painted_parts(child, out);

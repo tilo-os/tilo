@@ -1,0 +1,809 @@
+//! Thin WASM bridge connecting [`tilolang_window::ProtocolWindow`] to the unified
+//! [`tilo_app_window::web_window::WebWindow`].
+//!
+//! Contains ZERO UI component rendering logic: every `ui.<Name>` component is rendered by its
+//! co-located `impl WebRender for W` inside `crates/ui/*` through the single shared
+//! `tilo_ui_base::component::Registry`.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use serde_json::Value as Json;
+use tilo_app_window::web_window::WebWindow;
+use tilo_render_protocol::patch::{
+    self as wire, Answer, Level, ResourceRef, ToApp, ToUi, Transport as _, Value as WireVal,
+};
+use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
+use tilolang_runtime::value::Value as RtVal;
+use tilolang_tilo::call::Callees;
+use tilolang_tilo::task::Answered;
+use tilolang_window::{EXCHANGES, OpenedFile, Opening, Packages, ProtocolWindow};
+
+/// How a web app's window is staged.
+pub struct Staging<'a> {
+    /// The scenario that fills its workspace first; `None` opens it empty, as a first launch does.
+    pub scenario: Option<&'a str>,
+    /// The layer a package with more than one root shows (`Shell`, `Layout`).
+    pub root: Option<&'a str>,
+    /// The size the window is laid out at, in logical pixels.
+    pub viewport: (u32, u32),
+    pub dark: bool,
+    /// Where the workspace's resources open on the web, when the page stands behind one.
+    pub link_home: Option<tilolang_tilo::share::LinkHome>,
+    /// The file the page opened the app with.
+    pub open: Option<OpenedFile<'a>>,
+    /// The link the page opened the app with.
+    pub link: Option<&'a str>,
+    /// The signed-in person's id and display name (`invoker.principal()` in the view).
+    pub viewer_id: Option<&'a str>,
+    pub viewer_name: Option<&'a str>,
+}
+
+struct WebForeignInvoker {
+    callees: Rc<Callees>,
+    calls: Rc<RefCell<Vec<Json>>>,
+    pending: Rc<RefCell<BTreeMap<String, Invocation>>>,
+    next_call: Rc<Cell<u64>>,
+}
+
+impl WebForeignInvoker {
+    fn alloc_call_id(&self) -> String {
+        let id = self.next_call.get().wrapping_add(1).max(1);
+        self.next_call.set(id);
+        format!("web-call-{id}")
+    }
+}
+
+fn parse_wire_str(s: &str) -> WireVal {
+    if let Ok(i) = s.parse::<i64>() {
+        WireVal::Int(i)
+    } else if let Ok(f) = s.parse::<f64>() {
+        WireVal::Float(f)
+    } else {
+        WireVal::Text(s.to_owned())
+    }
+}
+
+fn json_to_wire(v: &Json) -> WireVal {
+    match v {
+        Json::Null => WireVal::Text(String::new()),
+        Json::Bool(b) => WireVal::Bool(*b),
+        Json::Number(n) => n
+            .as_i64()
+            .map(WireVal::Int)
+            .or_else(|| n.as_f64().map(WireVal::Float))
+            .unwrap_or(WireVal::Float(0.0)),
+        Json::String(s) => WireVal::Text(s.clone()),
+        Json::Array(items) => json_array_to_wire(items),
+        Json::Object(_) => WireVal::Text(v.to_string()),
+    }
+}
+
+fn json_array_to_wire(items: &[Json]) -> WireVal {
+    WireVal::List(items.iter().map(json_to_wire).collect())
+}
+
+fn flatten_enums(val: &mut Json) {
+    match val {
+        Json::Object(map) => {
+            if let (Some(Json::String(_)), Some(Json::String(variant))) =
+                (map.get("enum"), map.get("variant"))
+            {
+                let empty_fields = map
+                    .get("fields")
+                    .and_then(Json::as_object)
+                    .is_none_or(serde_json::Map::is_empty);
+                if empty_fields {
+                    let short = variant.rsplit('.').next().unwrap_or(variant);
+                    *val = Json::String(short.replace('_', "-"));
+                    return;
+                }
+            }
+            for child in map.values_mut() {
+                flatten_enums(child);
+            }
+        }
+        Json::Array(items) => {
+            for item in items {
+                flatten_enums(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Invoker for WebForeignInvoker {
+    fn invoke(&self, invocation: &Invocation) -> Invoked {
+        let call_id = self.alloc_call_id();
+        if let Ok(built) = self.callees.call(invocation) {
+            let app = built.get("app").and_then(Json::as_str).unwrap_or("");
+            let resource = built.get("resource").and_then(Json::as_str).unwrap_or(app);
+            let action = built.get("action").and_then(Json::as_str).unwrap_or("");
+            let mut argument = built
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            flatten_enums(&mut argument);
+            self.calls.borrow_mut().push(serde_json::json!({
+                "call_id": call_id,
+                "app": app,
+                "resource": resource,
+                "action": action,
+                "argument": argument,
+            }));
+        } else {
+            match invocation {
+                Invocation::Action {
+                    app, name, target, ..
+                } => {
+                    let resource = target
+                        .as_ref()
+                        .map(|r| r.id_string())
+                        .unwrap_or_else(|| app.to_string());
+                    let mut argument = Json::Object(invocation.api_arguments());
+                    flatten_enums(&mut argument);
+                    self.calls.borrow_mut().push(serde_json::json!({
+                        "call_id": call_id,
+                        "app": app,
+                        "resource": resource,
+                        "action": name,
+                        "argument": argument,
+                    }));
+                }
+                Invocation::Edit {
+                    app,
+                    target,
+                    field,
+                    value,
+                    ..
+                } => {
+                    let val = tilolang_runtime::value::to_argument(value).unwrap_or_default();
+                    self.calls.borrow_mut().push(serde_json::json!({
+                        "call_id": call_id,
+                        "app": app,
+                        "resource": target.id_string(),
+                        "action": format!("edit:{field}"),
+                        "argument": val,
+                    }));
+                }
+            }
+        }
+        self.pending
+            .borrow_mut()
+            .insert(call_id.clone(), invocation.clone());
+        Invoked::Pending(call_id)
+    }
+
+    fn call(&self, address: &str, arguments: &Json) -> Invoked {
+        let call_id = self.alloc_call_id();
+        let (resource, action) = address.split_once('#').unwrap_or((address, ""));
+        let app = resource.split('/').next().unwrap_or(resource);
+        self.calls.borrow_mut().push(serde_json::json!({
+            "call_id": call_id,
+            "app": app,
+            "resource": resource,
+            "action": action,
+            "address": address,
+            "argument": arguments.clone(),
+        }));
+        Invoked::Pending(call_id)
+    }
+}
+
+/// One open tilolang app rendered through the unified `crates/ui/*` WebWindow.
+pub struct WebUiPage {
+    protocol: ProtocolWindow,
+    window: WebWindow,
+    requested_lists: BTreeSet<(Level, String)>,
+    foreign_calls: Rc<RefCell<Vec<Json>>>,
+    pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
+    callees: Rc<Callees>,
+}
+
+impl WebUiPage {
+    pub fn open(app: &str, packages: &Rc<Packages>, staging: Staging<'_>) -> Result<Self, String> {
+        let theme = if staging.dark {
+            tilo_ui_base::Theme::dark()
+        } else {
+            tilo_ui_base::Theme::light()
+        };
+        let mut opening = Opening::new(staging.viewport, theme.clone());
+        if let Some(id) = staging.viewer_id.filter(|s| !s.is_empty()) {
+            let name = staging
+                .viewer_name
+                .filter(|s| !s.is_empty())
+                .unwrap_or("You");
+            opening.me = (id, name);
+        }
+        opening.root.root = staging.root.map(str::to_owned);
+        opening.scenario = staging.scenario;
+        opening.link_home = staging.link_home;
+        opening.open = staging.open;
+        opening.link = staging.link;
+
+        let mut callees = Callees::default();
+        for compiled in packages.compiled.iter() {
+            callees
+                .apps
+                .insert(compiled.meta.app.clone(), compiled.meta.clone());
+        }
+        for meta in &packages.platform {
+            callees.published.insert(meta.app.clone());
+            callees.apps.insert(meta.app.clone(), meta.clone());
+        }
+        let callees = Rc::new(callees);
+
+        let mut protocol = ProtocolWindow::open(app, packages, opening)?;
+        protocol.instance.record_press_calls();
+        let foreign_calls: Rc<RefCell<Vec<Json>>> = Default::default();
+        let pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>> = Default::default();
+        let next_call: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        if let Some(host) = protocol.instance.host() {
+            host.let_members_be_read_elsewhere();
+            let calls = Rc::clone(&foreign_calls);
+            let pending = Rc::clone(&pending_calls);
+            let next_call = Rc::clone(&next_call);
+            let inv_callees = Rc::clone(&callees);
+            host.runtime().wrap_foreign_invoker(move |_inner| {
+                Box::new(WebForeignInvoker {
+                    callees: inv_callees,
+                    calls,
+                    pending,
+                    next_call,
+                })
+            });
+        }
+
+        let mut page = Self {
+            protocol,
+            window: WebWindow::new(staging.viewport, theme),
+            requested_lists: BTreeSet::new(),
+            foreign_calls,
+            pending_calls,
+            callees,
+        };
+        page.exchange();
+        let _ = page.protocol.instance.take_pressed();
+        page.foreign_calls.borrow_mut().clear();
+        page.pending_calls.borrow_mut().clear();
+        Ok(page)
+    }
+
+    /// Resume a suspended foreign call (`Invoked::Pending(call_id)`) once the daemon answers.
+    pub fn answer_call(
+        &mut self,
+        call_id: &str,
+        ok: bool,
+        output: Option<Json>,
+        error: Option<&str>,
+    ) -> Result<String, String> {
+        let invocation = self.pending_calls.borrow_mut().remove(call_id);
+        let answered = if ok {
+            let raw = output.unwrap_or(Json::Null);
+            let wrapped = match &raw {
+                Json::Object(map) if map.contains_key("value") || map.contains_key("resources") => {
+                    raw
+                }
+                _ => serde_json::json!({ "value": raw }),
+            };
+            match invocation.as_ref() {
+                Some(inv) => self.callees.answered(inv, Answered::Done(wrapped)),
+                None => Invoked::Done(RtVal::Unit),
+            }
+        } else {
+            Invoked::Failed(error.unwrap_or("The action did not complete").to_owned())
+        };
+        let res = self.protocol.instance.answer_call(call_id, answered);
+        self.exchange();
+        res?;
+        Ok(self.render())
+    }
+
+    fn send_app(&mut self, msg: ToApp) {
+        if let Ok(bytes) = wire::encode_batch(&[msg]) {
+            let _ = self.protocol.window_end.send(bytes);
+        }
+    }
+
+    fn exchange(&mut self) {
+        for _ in 0..EXCHANGES {
+            let mut progress = self.protocol.step();
+            while let Ok(Some(bytes)) = self.protocol.window_end.recv() {
+                if let Ok(batch) = wire::decode_batch::<ToUi>(&bytes) {
+                    for msg in batch {
+                        self.window.apply(msg);
+                        progress = true;
+                    }
+                }
+            }
+            for (level, list) in self.window.virtual_list_keys() {
+                if self.requested_lists.insert((level, list.clone())) {
+                    self.send_app(ToApp::Rows {
+                        level,
+                        list,
+                        start: 0,
+                        end: 200,
+                        open: None,
+                        menu: None,
+                        store: 1,
+                    });
+                    progress = true;
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn css(&self) -> String {
+        self.window.css()
+    }
+
+    #[must_use]
+    pub fn render(&self) -> String {
+        self.window.render()
+    }
+
+    pub fn set_theme(&mut self, dark: bool) -> String {
+        let theme = if dark {
+            tilo_ui_base::Theme::dark()
+        } else {
+            tilo_ui_base::Theme::light()
+        };
+        self.window.set_theme(theme);
+        self.window.css()
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) -> String {
+        self.window.set_viewport(width, height);
+        self.render()
+    }
+
+    pub fn set_locale(&mut self, locale: &str) -> String {
+        let trimmed = locale.trim();
+        if !trimmed.is_empty() {
+            tilo_ui_base::i18n::set_person_locale(Some(trimmed));
+            tilo_ui_base::i18n::I18nManager::set_locale(trimmed);
+        }
+        self.exchange();
+        self.render()
+    }
+
+    pub fn show_view(&mut self, view: &str) -> Result<String, String> {
+        let _ = view;
+        self.exchange();
+        Ok(self.render())
+    }
+
+    pub fn hydrate_documents(&mut self, docs: Vec<(String, Vec<u8>)>) -> Result<String, String> {
+        self.protocol.hydrate_documents(docs)?;
+        self.exchange();
+        Ok(self.render())
+    }
+
+    pub fn set_reading(&mut self, resource: &str, reading_json: &str) -> Result<String, String> {
+        let normalized = normalize_platform_reading(resource, reading_json);
+        let payload = normalized.as_deref().unwrap_or(reading_json);
+        self.protocol.set_reading(resource, payload)?;
+        self.exchange();
+        Ok(self.render())
+    }
+
+    pub fn take_pressed(&mut self) -> Vec<Json> {
+        let foreign: Vec<Json> = self.foreign_calls.borrow_mut().drain(..).collect();
+        let local = self.protocol.instance.take_pressed();
+        // When an action is suspended on foreign calls (`call_id`), those foreign calls are the
+        // side effects to dispatch; returning the suspended local wrapper alongside them would
+        // double-execute it on the host.
+        if !foreign.is_empty() {
+            return foreign;
+        }
+        local
+            .into_iter()
+            .map(|pressed| {
+                let raw = serde_json::to_value(&pressed.argument).unwrap_or(Json::Null);
+                let argument = match raw {
+                    Json::Object(mut map) if map.len() == 1 && map.contains_key("Json") => {
+                        map.remove("Json").unwrap_or(Json::Null)
+                    }
+                    Json::String(s) if s == "None" => Json::Null,
+                    other => other,
+                };
+                serde_json::json!({
+                    "invocation": pressed.invocation.0.to_string(),
+                    "resource": pressed.address.resource,
+                    "action": pressed.address.action,
+                    "argument": argument,
+                })
+            })
+            .collect()
+    }
+
+    pub fn act(&mut self, cmd: &Json) -> Result<String, String> {
+        let action = cmd
+            .get("a")
+            .or_else(|| cmd.get("kind"))
+            .and_then(Json::as_str)
+            .unwrap_or("");
+        let key = cmd
+            .get("k")
+            .or_else(|| cmd.get("key"))
+            .and_then(Json::as_str)
+            .unwrap_or("");
+        let ev = cmd
+            .get("ev")
+            .or_else(|| cmd.get("event"))
+            .and_then(Json::as_str)
+            .unwrap_or("press");
+        let val_json = cmd
+            .get("val")
+            .or_else(|| cmd.get("value"))
+            .or_else(|| cmd.get("text"))
+            .or_else(|| cmd.get("answer"));
+        let val = val_json.and_then(Json::as_str);
+
+        match action {
+            "menu_toggle" => {
+                self.window.toggle_menu(key);
+                return Ok(self.render());
+            }
+            "menu_close" => {
+                self.window.close_menus();
+                return Ok(self.render());
+            }
+            "back" => {
+                self.send_app(ToApp::Back);
+            }
+            "undo" => {
+                self.send_app(ToApp::Undo);
+            }
+            "redo" => {
+                self.send_app(ToApp::Redo);
+            }
+            "open" => {
+                let id = cmd.get("open").and_then(Json::as_str).unwrap_or(key);
+                if !id.is_empty() {
+                    self.send_app(ToApp::Open {
+                        resource: ResourceRef {
+                            id: id.to_owned(),
+                            ty: String::new(),
+                        },
+                    });
+                }
+            }
+            "fire" => {
+                let level = self
+                    .window
+                    .find_node(key)
+                    .map(|(lvl, _)| lvl)
+                    .unwrap_or(Level::Root);
+                let payload = match val_json {
+                    Some(Json::Array(items)) => Some(json_array_to_wire(items)),
+                    Some(Json::Number(n)) => n
+                        .as_i64()
+                        .map(WireVal::Int)
+                        .or_else(|| n.as_f64().map(WireVal::Float)),
+                    Some(Json::Bool(b)) => Some(WireVal::Bool(*b)),
+                    Some(Json::String(s)) => Some(parse_wire_str(s)),
+                    _ => val.map(parse_wire_str),
+                };
+                self.window.close_menus();
+                self.window.clear_notices();
+                self.send_app(ToApp::Fire {
+                    level,
+                    key: key.to_owned(),
+                    event: ev.to_owned(),
+                    value: payload,
+                    gesture: None,
+                });
+            }
+            "toggle" => {
+                let level = self
+                    .window
+                    .find_node(key)
+                    .map(|(lvl, _)| lvl)
+                    .unwrap_or(Level::Root);
+                let checked = cmd
+                    .get("checked")
+                    .and_then(Json::as_bool)
+                    .unwrap_or_else(|| {
+                        !matches!(
+                            self.window.bound_value(level, key),
+                            Some(WireVal::Bool(true))
+                        )
+                    });
+                self.window
+                    .set_bound_local(level, key.to_owned(), WireVal::Bool(checked));
+                if let Some(target) = self.window.target_for(level).cloned() {
+                    self.send_app(ToApp::Toggle {
+                        level,
+                        target,
+                        key: key.to_owned(),
+                        checked,
+                    });
+                }
+            }
+            "edit" => {
+                let text = val.unwrap_or("").to_owned();
+                let (level, is_rich_widget) = self
+                    .window
+                    .find_node(key)
+                    .map(|(lvl, node)| {
+                        let rich = matches!(
+                            node.kind.as_str(),
+                            "RichInput" | "BlockEditor" | "ui.RichInput" | "ui.BlockEditor"
+                        ) || node.kind.ends_with(".RichInput")
+                            || node.kind.ends_with(".BlockEditor");
+                        (lvl, rich)
+                    })
+                    .unwrap_or((Level::Root, false));
+                let prev_rich = match self.window.bound_value(level, key) {
+                    Some(WireVal::Rich(r)) => Some(r.clone()),
+                    _ => None,
+                };
+                if is_rich_widget || prev_rich.is_some() {
+                    let base = prev_rich.unwrap_or_default();
+                    let blocks = if text.is_empty() {
+                        Vec::new()
+                    } else {
+                        text.split('\n')
+                            .map(|line| tilo_render_protocol::patch::rich::Block {
+                                kind: "paragraph".to_owned(),
+                                text: line.to_owned(),
+                                ..tilo_render_protocol::patch::rich::Block::default()
+                            })
+                            .collect()
+                    };
+                    let now = tilo_render_protocol::patch::rich::RichText {
+                        blocks,
+                        ..tilo_render_protocol::patch::rich::RichText::default()
+                    };
+                    self.window
+                        .set_bound_local(level, key.to_owned(), WireVal::Rich(now.clone()));
+                    if let Some(target) = self.window.target_for(level).cloned() {
+                        self.send_app(ToApp::EditRich {
+                            level,
+                            target,
+                            key: key.to_owned(),
+                            edits: tilo_render_protocol::patch::rich::RichEdits {
+                                base,
+                                now,
+                                record: false,
+                                accepted: false,
+                            },
+                            gesture: None,
+                            taken_at: None,
+                        });
+                    }
+                } else {
+                    self.window
+                        .set_bound_local(level, key.to_owned(), WireVal::Text(text.clone()));
+                    if let Some(target) = self.window.target_for(level).cloned() {
+                        self.send_app(ToApp::Edit {
+                            level,
+                            target,
+                            key: key.to_owned(),
+                            text,
+                            taken_at: None,
+                        });
+                    }
+                }
+            }
+            "form_edit" => {
+                if let Some(form_id) = self.window.active_form().map(|f| f.id) {
+                    let field = cmd.get("field").and_then(Json::as_str).unwrap_or(key);
+                    let text = val.unwrap_or("").to_owned();
+                    self.send_app(ToApp::FormEdit {
+                        form: form_id,
+                        field: field.to_owned(),
+                        text,
+                    });
+                }
+            }
+            "form_submit" => {
+                if let Some(form_id) = self.window.active_form().map(|f| f.id) {
+                    self.send_app(ToApp::FormSubmit { form: form_id });
+                    self.window.clear_form();
+                }
+            }
+            "form_cancel" => {
+                if let Some(form_id) = self.window.active_form().map(|f| f.id) {
+                    self.send_app(ToApp::FormCancel { form: form_id });
+                    self.window.clear_form();
+                }
+            }
+            "answer" => {
+                let ans = match val {
+                    Some("allow") => Answer::Allow,
+                    Some("always") => Answer::Always,
+                    _ => Answer::Decline,
+                };
+                self.send_app(ToApp::Answer(ans));
+                self.window.clear_ask();
+            }
+            _ => {}
+        }
+
+        self.exchange();
+        Ok(self.render())
+    }
+
+    pub fn share_link(&self, resource: &str) -> Result<Json, String> {
+        self.protocol
+            .instance
+            .share_link(resource)
+            .map(|url| serde_json::json!({ "url": url }))
+    }
+
+    pub fn set_catalogue_actions(&mut self, _offered: Vec<(String, String)>) -> String {
+        self.render()
+    }
+}
+
+/// Normalize raw workspace CRDT JSON into the exact platform reading shape `tilolang-runtime`
+/// expects (`workspace:tilo.workspace.agent` map → list). `workspace/members` passes straight
+/// through to `Host::serve_member_reading`, which reads only authoritative policy-admitted
+/// members (never synthesizing membership from the agent roster).
+fn normalize_platform_reading(resource: &str, reading_json: &str) -> Option<String> {
+    match resource {
+        "workspace:tilo.workspace.agent" => {
+            let val: Json = serde_json::from_str(reading_json).ok()?;
+            let agents_field = val.get("agents")?;
+            let items: Vec<&Json> = match agents_field {
+                Json::Array(arr) => arr.iter().collect(),
+                Json::Object(map) => map.values().collect(),
+                _ => return None,
+            };
+            let mut normalized = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                let id = obj.get("id").and_then(Json::as_str).unwrap_or("");
+                let acts_for = obj.get("acts_for").and_then(Json::as_str).unwrap_or("");
+                let state = obj.get("state").and_then(Json::as_str).unwrap_or("active");
+                normalized.push(serde_json::json!({
+                    "id": id,
+                    "name": obj.get("name").and_then(Json::as_str).unwrap_or(""),
+                    "acts_for": acts_for,
+                    "model": obj.get("model").cloned().unwrap_or(Json::Null),
+                    "mcp_client": obj.get("mcp_client").cloned().unwrap_or(Json::Null),
+                    "spend_limit_micros": obj.get("spend_limit_micros").cloned().unwrap_or(Json::Null),
+                    "spent": obj.get("spent").cloned().unwrap_or(Json::Null),
+                    "state": state,
+                    "created_at": obj.get("created_at").and_then(Json::as_i64).unwrap_or(0),
+                    "instruction": obj.get("instruction").cloned().unwrap_or(Json::Null),
+                    "sub": obj.get("sub").cloned().unwrap_or(Json::Null),
+                    "sub_depth": obj.get("sub_depth").cloned().unwrap_or(Json::Null),
+                    "sub_at_once": obj.get("sub_at_once").cloned().unwrap_or(Json::Null),
+                }));
+            }
+            serde_json::to_string(&serde_json::json!({ "agents": normalized })).ok()
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn served_web_path_never_synthesizes_ungranted_agents_and_handles_final_agent_removal() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "apps/tl/member_check/app.tl".to_owned(),
+            r#"app so.tilo.member_check "Member Check" ()
+use tilo.workspace as workspace
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    stack {
+        ui.Text("count:{workspace.members.people.count()}")
+        for m in workspace.members.people {
+            ui.Text("{m}")
+        }
+    }
+}
+"#
+            .to_owned(),
+        );
+        let files_json = serde_json::to_string(&files).unwrap();
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files_json,
+            "apps/tl/member_check",
+            r#"{"viewerId":"ada","viewerName":"Ada"}"#,
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "open failed: {opened}");
+        let handle = opened["handle"].as_u64().unwrap() as u32;
+
+        // 1. Stage workspace agents list WITHOUT any policy grant in workspace/members:
+        //    must NOT synthesize membership for the ungranted agent.
+        let agents_res: Json = serde_json::from_str(&crate::web_set_reading(
+            handle,
+            "workspace:tilo.workspace.agent",
+            r#"{"agents":[{"id":"agent-ungranted","name":"Shadow","acts_for":"ada","state":"active","created_at":1}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(agents_res["ok"], true, "{agents_res}");
+        let body = agents_res["body"].as_str().unwrap_or("");
+        assert!(
+            !body.contains("agent-ungranted") && !body.contains("Shadow"),
+            "agent entry without policy grant must not appear in membership: {body}"
+        );
+
+        // 2. Authoritative workspace/members with only Ada: still no agent.
+        let people_only: Json = serde_json::from_str(&crate::web_set_reading(
+            handle,
+            "workspace/members",
+            r#"{"people":[{"actor":{"member":{"person":"ada"}},"name":"Ada"}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(people_only["ok"], true, "{people_only}");
+        let body = people_only["body"].as_str().unwrap_or("");
+        assert!(
+            !body.contains("agent-ungranted") && !body.contains("Shadow"),
+            "people-only workspace/members must not synthesize ungranted agent: {body}"
+        );
+
+        // 3. Authoritative workspace/members admits agent-granted -> appears.
+        let admitted: Json = serde_json::from_str(&crate::web_set_reading(
+            handle,
+            "workspace/members",
+            r#"{"people":[{"actor":{"member":{"person":"ada"}},"name":"Ada"},{"actor":{"member":{"agent":{"id":"agent-granted","person":"ada"}}},"name":"Helper"}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(admitted["ok"], true, "{admitted}");
+        let body = admitted["body"].as_str().unwrap_or("");
+        assert!(
+            body.contains("agent-granted") || body.contains("Helper"),
+            "policy-admitted agent should appear in served web reading: {body}"
+        );
+
+        // 4. Absent/refused workspace/members read while the agent list is STILL populated must
+        //    clear the previously granted member list (never leaving stale membership behind).
+        let cleared: Json =
+            serde_json::from_str(&crate::web_set_reading(handle, "workspace/members", "null"))
+                .unwrap();
+        assert_eq!(cleared["ok"], true, "{cleared}");
+        let body = cleared["body"].as_str().unwrap_or("");
+        assert!(
+            !body.contains("agent-granted")
+                && !body.contains("Helper")
+                && !body.contains("agent-ungranted"),
+            "clearing/absent workspace/members must drop stale membership even with populated agent list: {body}"
+        );
+
+        // 5. Re-admit then retire final agent (empty agents + people-only workspace/members) -> cleanly removed.
+        let _ = crate::web_set_reading(
+            handle,
+            "workspace/members",
+            r#"{"people":[{"actor":{"member":{"person":"ada"}},"name":"Ada"},{"actor":{"member":{"agent":{"id":"agent-granted","person":"ada"}}},"name":"Helper"}]}"#,
+        );
+        let retired: Json = serde_json::from_str(&crate::web_set_reading(
+            handle,
+            "workspace:tilo.workspace.agent",
+            r#"{"agents":[]}"#,
+        ))
+        .unwrap();
+        assert_eq!(retired["ok"], true);
+        let removed: Json = serde_json::from_str(&crate::web_set_reading(
+            handle,
+            "workspace/members",
+            r#"{"people":[{"actor":{"member":{"person":"ada"}},"name":"Ada"}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(removed["ok"], true);
+        let body = removed["body"].as_str().unwrap_or("");
+        assert!(
+            !body.contains("agent-granted") && !body.contains("Helper"),
+            "removing the final agent must remove it from served web membership: {body}"
+        );
+        assert!(crate::web_close_app(handle));
+    }
+}

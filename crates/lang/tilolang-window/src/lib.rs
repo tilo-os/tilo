@@ -110,6 +110,9 @@ impl Opening<'_> {
 pub struct Window {
     pub instance: Instance,
     pub harness: Driver,
+    /// The in-memory store port backing `instance`, so a browser host can hydrate and merge live
+    /// workspace CRDT documents into the running app.
+    pub port: Rc<tilolang_tilo::resources::LocalPort>,
     /// The app's view fills a whole screen (`screen "Lock screen"`): it is laid at the display's
     /// full size, with no app-window frame and no window bar, as the session draws the shell.
     screen: bool,
@@ -149,13 +152,17 @@ impl Window {
             id: me.0.to_owned(),
             name: me.1.to_owned(),
         });
+        let port = Rc::new(tilolang_tilo::resources::LocalPort::in_memory().named(app));
+        let store = tilolang_tilo::resources::ResourceStore::new(
+            Rc::clone(&port) as Rc<dyn tilolang_tilo::resources::Port>
+        );
         let mut instance = Instance::new(
             Config {
                 app: app.to_owned(),
                 me: me.0.into(),
                 mode: Mode::Live,
                 device: None,
-                store: tilolang_tilo::resources::ResourceStore::in_memory(),
+                store,
                 root,
                 sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
                 link_home,
@@ -245,9 +252,43 @@ impl Window {
         Ok(Self {
             instance,
             harness,
+            port,
             screen,
             providers,
         })
+    }
+
+    /// Load whole workspace CRDT documents `(doc_id, automerge_bytes)` into this window's store,
+    /// sync the instance, and exchange frames so the view reflects the live workspace state.
+    ///
+    /// # Errors
+    /// A document does not decode as Automerge.
+    pub fn hydrate_documents(&mut self, documents: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        self.port.take_documents(documents)?;
+        self.instance.store_moved();
+        self.instance.sync();
+        self.exchange();
+        Ok(())
+    }
+
+    /// Stage a live platform-service reading (e.g. `tilo.models`, `device.apps`,
+    /// `device.devices`, `device.overlays`, `device.search`, `device.live`) into this window's
+    /// runtime and re-exchange frames so views that read it update immediately.
+    ///
+    /// # Errors
+    /// `resource` is not a declared platform root or `reading_json` does not decode for it.
+    pub fn set_reading(&mut self, resource: &str, reading_json: &str) -> Result<(), String> {
+        let target = services::reading_target(resource)
+            .ok_or_else(|| format!("`{resource}` is not a declared platform root"))?;
+        let Some(host) = self.instance.host() else {
+            return Err("window has no tilolang host".into());
+        };
+        host.runtime()
+            .set_reading(&target, reading_json)
+            .map_err(|error| format!("`{resource}` reading rejected: {error}"))?;
+        self.instance.sync();
+        self.exchange();
+        Ok(())
     }
 
     /// The view states the window was staged at (`--state`) and never read: what a check asked
@@ -311,6 +352,181 @@ impl Window {
             }
             self.harness.relayout();
         }
+    }
+}
+
+/// An app's `Instance` connected directly to the transport-agnostic `tilo_render_protocol::patch`
+/// endpoint (`window_end`), with NO native `AppWindow`, NO `Driver`, NO Taffy, and NO Vello.
+///
+/// Platform-native UI renderers (such as `tilolang-web`'s direct HTML/CSS renderer, or a future
+/// Android Compose renderer) read `ToUi` component trees and patches directly from `window_end`
+/// and send `ToApp` events back.
+pub struct ProtocolWindow {
+    pub instance: Instance,
+    pub window_end: tilo_render_protocol::patch::local::End,
+    pub port: Rc<tilolang_tilo::resources::LocalPort>,
+    pub screen: bool,
+    providers: Option<services::Providers>,
+}
+
+impl ProtocolWindow {
+    /// Open `app` of `packages` directly over the component patch protocol.
+    ///
+    /// # Errors
+    /// Same failure cases as [`Window::open`], without native widget/layout validation.
+    pub fn open(app: &str, packages: &Rc<Packages>, opening: Opening<'_>) -> Result<Self, String> {
+        let part = part_to_open(app, packages)?;
+        let Opening {
+            root,
+            scenario,
+            me,
+            link_home,
+            seed,
+            costs,
+            states,
+            open,
+            link,
+            clock,
+            ..
+        } = opening;
+        let (app_end, window_end) = pair();
+        let names = Rc::new(Me {
+            id: me.0.to_owned(),
+            name: me.1.to_owned(),
+        });
+        let port = Rc::new(tilolang_tilo::resources::LocalPort::in_memory().named(app));
+        let store = tilolang_tilo::resources::ResourceStore::new(
+            Rc::clone(&port) as Rc<dyn tilolang_tilo::resources::Port>
+        );
+        let mut instance = Instance::new(
+            Config {
+                app: app.to_owned(),
+                me: me.0.into(),
+                mode: Mode::Live,
+                device: None,
+                store,
+                root,
+                sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
+                link_home,
+            },
+            Rc::clone(packages) as Rc<dyn Platform>,
+            names,
+            Box::new(app_end),
+        );
+        hold_the_clock(&instance, clock);
+        instance.open_with_states(states.to_vec());
+        if part.is_some() {
+            instance.without_root();
+        }
+        let staged_first = scenario.is_some() && part.is_none();
+        if staged_first {
+            instance.without_window();
+        }
+        instance.sync();
+        let providers = packages.served(app)?;
+        if let (Some(providers), Some(host)) = (&providers, instance.host()) {
+            host.runtime().set_foreign_invoker(providers.clone());
+        }
+        instance.settle_pending();
+        if let Some((view, target)) = &part {
+            open_part(&mut instance, app, view, target)?;
+        }
+        if let Some(why) = instance.take_open_failure() {
+            return Err(format!("the app's window did not open: {why}"));
+        }
+        if !staged_first
+            && costs
+            && let Some(host) = instance.host()
+        {
+            host.runtime().record_costs(true);
+        }
+        fill_and_open(
+            &mut instance,
+            app,
+            packages,
+            providers.as_ref(),
+            scenario,
+            seed,
+            (part.is_none(), costs),
+            staged_first,
+        )?;
+        if let Some(opened) = open {
+            opened_file(&mut instance, app, packages, me.0, opened)?;
+        }
+        if let Some(link) = link {
+            opened_link(&mut instance, app, me.0, link)?;
+        }
+        instance.update();
+        let screen = match &part {
+            Some((view, _)) => view_is_a_screen(packages, app, view),
+            None => instance.opens_a_screen(),
+        };
+        Ok(Self {
+            instance,
+            window_end,
+            port,
+            screen,
+            providers,
+        })
+    }
+
+    /// Take in any updated provider readings and settle/update the instance.
+    pub fn step(&mut self) -> bool {
+        if let Err(why) = take_in(self.providers.as_ref(), &self.instance) {
+            eprintln!("tilolang: a provider beside the window: {why}");
+        }
+        self.instance.settle_pending();
+        self.instance.update()
+    }
+
+    /// Load whole workspace CRDT documents `(doc_id, automerge_bytes)` into this window's store.
+    pub fn hydrate_documents(&mut self, documents: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        self.port.take_documents(documents)?;
+        self.instance.store_moved();
+        self.instance.sync();
+        let _ = self.step();
+        Ok(())
+    }
+
+    /// Stage a live platform-service reading into this window's runtime.
+    /// Passing `"null"` or empty JSON clears an invalid/absent/refused reading so stale state
+    /// never persists across failed reloads.
+    pub fn set_reading(&mut self, resource: &str, reading_json: &str) -> Result<(), String> {
+        let Some(host) = self.instance.host() else {
+            return Err("window has no tilolang host".into());
+        };
+        let trimmed = reading_json.trim();
+        let clear = trimmed.is_empty() || trimmed == "null";
+        if resource == "workspace/members" {
+            if clear {
+                host.clear_member_reading();
+            } else {
+                let content: serde_json::Value = serde_json::from_str(trimmed)
+                    .map_err(|error| format!("`{resource}` reading rejected: {error}"))?;
+                if content.is_null()
+                    || content.get("absent").and_then(serde_json::Value::as_bool) == Some(true)
+                {
+                    host.clear_member_reading();
+                } else {
+                    host.serve_member_reading(&content);
+                }
+            }
+            self.instance.sync();
+            let _ = self.step();
+            return Ok(());
+        }
+        let target = services::reading_target(resource)
+            .ok_or_else(|| format!("`{resource}` is not a declared platform root"))?;
+        if clear {
+            let _ = host.runtime().set_absent(&target);
+        } else {
+            host.runtime()
+                .set_reading(&target, trimmed)
+                .map_err(|error| format!("`{resource}` reading rejected: {error}"))?;
+        }
+        self.instance.sync();
+        let _ = self.step();
+        Ok(())
     }
 }
 

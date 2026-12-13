@@ -172,6 +172,7 @@ pub mod people_photos;
 pub mod permissions;
 pub mod person_card;
 pub mod platform;
+pub mod platform_render;
 pub mod png;
 pub mod presence;
 pub mod press;

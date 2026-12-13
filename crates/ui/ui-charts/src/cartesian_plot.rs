@@ -1174,10 +1174,12 @@ impl CartesianMarks {
         let current = scaled(current);
         let base = scaled(base);
         let anchor = Self::transform(anchor, scale).unwrap_or(anchor);
-        let min_span = (base.max - base.min) * minimum.clamp(0.000_001, 1.0);
-        let span =
-            ((current.max - current.min) * factor).clamp(min_span, (base.max - base.min) * 128.0);
-        let ratio = ((anchor - current.min) / (current.max - current.min)).clamp(0.0, 1.0);
+        let base_span = (base.max - base.min).abs().max(1e-9);
+        let cur_span = (current.max - current.min).abs().max(1e-9);
+        let min_span = base_span * minimum.clamp(0.000_001, 1.0);
+        let max_span = (base_span * 128.0).max(min_span);
+        let span = (cur_span * factor).clamp(min_span, max_span);
+        let ratio = ((anchor - current.min) / cur_span).clamp(0.0, 1.0);
         Domain {
             min: Self::inverse(anchor - span * ratio, scale),
             max: Self::inverse(anchor + span * (1.0 - ratio), scale),

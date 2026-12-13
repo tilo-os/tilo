@@ -344,7 +344,7 @@ class VoiceAudioProcessor extends AudioWorkletProcessor {
   // Fill [from, to) of this block with the last played frame at a falling
   // gain, or, after a quiet frame, with its comfort noise at full level.
   conceal(publisher, output, blockStart, from, to) {
-    if (!publisher.lastFrame || publisher.lastEnd === null || to <= from) return;
+    if (!publisher.lastFrame?.length || publisher.lastEnd === null || to <= from) return;
     const frame = publisher.lastFrame;
     if (publisher.lastQuiet) {
       const limit = publisher.lastEnd + BigInt(CNG_MAX_FRAMES * this.frameSamples);

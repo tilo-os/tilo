@@ -2843,7 +2843,7 @@ impl Workspaces {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn provide_tilolang(&self, tilolang: crate::tl_records::Tilolang) -> Result<(), String> {
         for (app, bytes) in tilolang.records.surfaces() {
-            keep_surface(&self.inner.host.surfaces, &app, &bytes)?;
+            packaged_model::keep_built_in_surface(&self.inner.host.surfaces, &app, &bytes)?;
         }
         let _ = self.inner.tilolang.set(tilolang);
         Ok(())
