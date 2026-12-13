@@ -30,24 +30,6 @@ fn seeded_note(session: &Session, title: &str) -> String {
     find(&session.resources(), title).unwrap_or_else(|| panic!("the seeded note {title:?}"))
 }
 
-/// The window place and node of the field holding `value` , as assistive technology reads it: an
-/// editable text field (the shell's own places are drawn by the shell, so its window is the one
-/// that carries them).
-fn title_field(session: &Session, value: &str) -> Option<(usize, ui::accesskit::NodeId)> {
-    for (place, _, tree) in session.a11y_windows() {
-        for (id, node) in tree.nodes {
-            if matches!(
-                node.role(),
-                ui::accesskit::Role::TextInput | ui::accesskit::Role::MultilineTextInput
-            ) && node.value() == Some(value)
-            {
-                return Some((place, id));
-            }
-        }
-    }
-    None
-}
-
 /// A person places a note on the canvas and edits its title through the field the place offers:
 /// the record the notes app keeps changes, as its owner committed it, and the place draws the new
 /// title.
@@ -69,12 +51,13 @@ fn an_inline_edit_of_a_placed_record_commits() {
     });
 
     // The editor's title field, as assistive technology reads it: the one showing the title.
-    let (place, field) = title_field(&session, "Groceries").unwrap_or_else(|| {
-        panic!(
-            "the placed note's title field stands: {:?}",
-            session.accessible_labels()
-        )
-    });
+    let (place, field) = crate::common::helpers::editable_field(&session, "Groceries")
+        .unwrap_or_else(|| {
+            panic!(
+                "the placed note's title field stands: {:?}",
+                session.accessible_labels()
+            )
+        });
     let edited = "Groceries and lemons";
     assert!(
         session.a11y_perform(
