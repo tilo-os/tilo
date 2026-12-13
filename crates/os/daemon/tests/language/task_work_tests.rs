@@ -9,6 +9,8 @@ mod session_tests {
 
     use collab_types::store::wire::{Command, Reply};
     use serde_json::{Map, Value, json};
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath, WorkspacePolicy};
+    use tilo_action_types::KindSet;
     use tilo_actions::remote::{
         ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
         InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus, ResourceReads,
@@ -21,7 +23,7 @@ mod session_tests {
     use tilo_workspace_service::agent_shortcuts::TASKS;
     use tilo_workspace_service::workspaces::Workspaces;
     use tilo_workspace_service::workspaces::fixtures::{
-        TestGroupKeys, TestHost, hosting_device, test_host_holding,
+        TestGroupKeys, TestHost, hosting_device, record_grants, test_host_holding,
     };
 
     use super::super::mount;
@@ -40,7 +42,12 @@ mod session_tests {
 
     /// The person's device: its record opened over a store of its own, on a thread of its own
     /// (a host is held by one thread), each ask run as the record's published action.
-    fn device(person: String, asks: &mpsc::Receiver<Ask>, opened: &mpsc::Sender<Documents>) {
+    fn device(
+        person: String,
+        policy: WorkspacePolicy,
+        asks: &mpsc::Receiver<Ask>,
+        opened: &mpsc::Sender<Documents>,
+    ) {
         use tilolang_workspace::records::Port;
         use tilolang_workspace::records::{LocalPort, Opened, ResourceStore, built_in};
 
@@ -48,7 +55,7 @@ mod session_tests {
         let store = ResourceStore::new(Rc::clone(&port) as Rc<dyn Port>);
         let viewer = tilo_actions::Actor::Member(tilo_actions::MemberId::person(person));
         let packages = built_in(TASKS).unwrap().expect("Tasks is built in");
-        let mut record = Opened::open(store, &packages, viewer, None).unwrap();
+        let mut record = Opened::open(store, &packages, viewer, Some(Arc::new(policy))).unwrap();
         // The roots of the device's apps (its Tasks, which a new task is added to, its
         // Notebook, which a task's note is made in): made as an app makes its root, by the
         // id each is published under.
@@ -264,13 +271,34 @@ mod session_tests {
             let route = super::super::record_route(&workspace, TASKS);
             let _ = workspaces.own_route_keys(&route, true).await.unwrap();
             let person = hex::encode(cert.user_public_key);
+            // Scout is a valid assignee. The broker still decides each task write separately.
+            record_grants(
+                &workspaces,
+                &workspace,
+                &[Grant::new(
+                    "agent-member:scout",
+                    Grantee::agent("scout", person.clone()),
+                    TreePath::workspace(&workspace),
+                    KindSet::READ,
+                    Answer::Allow,
+                    Grantee::person(person.clone()),
+                )],
+            )
+            .await;
+            let policy = workspaces
+                .state(&workspace)
+                .await
+                .unwrap()
+                .governance()
+                .member_policy()
+                .unwrap();
             let (device, asks) = mpsc::channel();
             let (opened, documents) = mpsc::channel();
             std::thread::Builder::new()
                 .name("tasks-device".into())
                 .spawn({
                     let person = person.clone();
-                    move || self::device(person, &asks, &opened)
+                    move || self::device(person, policy, &asks, &opened)
                 })
                 .unwrap();
             let documents = tokio::task::spawn_blocking(move || documents.recv().unwrap())

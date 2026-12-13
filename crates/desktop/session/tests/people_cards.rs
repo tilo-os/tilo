@@ -463,7 +463,7 @@ fn a_typed_status_is_kept_when_the_card_closes() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
     open_own_card(&mut session);
-    press(&mut session, "What you're doing");
+    press(&mut session, "Set status");
     type_text(&mut session, "Reviewing the signup");
     // Nothing is kept while it is typed.
     assert_eq!(people(&session)["me"]["doing"], json!(""));
@@ -472,7 +472,7 @@ fn a_typed_status_is_kept_when_the_card_closes() {
     // A card reopening holds what was kept, and what is said again is kept again rather than
     // compared with what it first held.
     open_own_card(&mut session);
-    press(&mut session, "What you're doing");
+    press(&mut session, "Set status");
     for _ in 0..64 {
         key(&mut session, KEY_BACKSPACE);
     }
@@ -486,7 +486,7 @@ fn a_pause_after_typing_keeps_what_was_typed() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
     open_own_card(&mut session);
-    press(&mut session, "What you're doing");
+    press(&mut session, "Set status");
     type_text(&mut session, "Reviewing the signup");
     assert_eq!(
         people(&session)["me"]["doing"],
@@ -570,7 +570,7 @@ fn the_own_card_shares_what_you_are_doing_and_who_sees_where_you_are() {
     wait_for(&mut session, "the sharing they chose", |session| {
         says(session, "sharing", "manual").then_some(())
     });
-    shows(&mut session, "What you're doing");
+    shows(&mut session, "Set status");
 
     // Nothing at all: the field goes with it, since there is nothing left to share.
     press(&mut session, "Not at all");
@@ -580,11 +580,11 @@ fn the_own_card_shares_what_you_are_doing_and_who_sees_where_you_are() {
     crate::common::until(
         &mut session,
         "the field to go with the sharing",
-        |session| session.shell_control("What you're doing").is_none(),
+        |session| session.shell_control("Set status").is_none(),
     );
     never_shows(
         &session,
-        "What you're doing",
+        "Set status",
         "a person who shares nothing of what they do has no field to say it in",
     );
 

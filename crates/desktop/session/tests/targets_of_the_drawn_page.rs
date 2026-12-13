@@ -69,7 +69,7 @@ fn a_window_that_switched_page_lists_and_presses_the_page_it_drew() {
     // The person picks Alarms: the alarm page's own field stands where the timers page's
     // controls did.
     press(&device, "Alarms");
-    let field = wait_drawn(&device, "What is this alarm for?");
+    let field = wait_drawn(&device, "Enter alarm name");
     assert!(
         named(&device, "Tea")
             .into_iter()
