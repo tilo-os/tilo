@@ -2146,7 +2146,9 @@ action remember_credential(
     username: Text,
     late: Bool,
 ) {
-    if isolated(p) or late {
+    // The profile checks for imported sign-ins in the background when a
+    // window opens. Only a login the person asked for belongs on the page.
+    if isolated(p) or late or did == "sign_ins" {
         return
     }
     if did == "reset" or success and (did == "cancel" or did == "fill") {

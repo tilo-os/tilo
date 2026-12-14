@@ -465,6 +465,33 @@ pub(crate) mod cases {
     }
 
     #[test]
+    fn only_an_explicit_request_shows_a_passwords_refusal() {
+        let b = Browser::new();
+        let refused = |did| {
+            let mut answer = login_answer(
+                did,
+                "",
+                "[]",
+                "This member's role does not include Passwords",
+                false,
+            );
+            answer[1].1 = Value::Bool(false);
+            b.page("remember_credential", &answer);
+        };
+        refused("sign_ins");
+        no_site_logins(&b);
+        b.page(
+            "went_to",
+            &[("url", Value::text("https://example.org/login"))],
+        );
+        refused("list");
+        assert!(b.text(&b.opened, "login_notice").contains("Passwords"));
+        assert!(plain_button(&b.page_view(), "Fill").is_none());
+        refused("sign_ins");
+        assert!(b.text(&b.opened, "login_notice").contains("Passwords"));
+    }
+
+    #[test]
     fn login_names_and_captures_belong_only_to_the_current_document() {
         let b = Browser::new();
         b.page(
