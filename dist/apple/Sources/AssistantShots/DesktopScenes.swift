@@ -2,6 +2,7 @@
 import AppKit
 import AssistantCore
 import AssistantDrawing
+import AssistantMacContext
 import AssistantUI
 import SwiftUI
 
@@ -34,10 +35,17 @@ enum DesktopScenes {
         await disconnected.prime()
         let model = AssistantModel(source: MemorySource(content), snapshots: SnapshotCache(file: scratch.appending(path: "layer.json")))
         await model.prime()
+        let deck = LiveThing(id: "northlight", title: "Northlight review", reference: "record:so.tilo.slides:northlight", appName: "Slides")
         let scenes: [(String, DesktopPage)] = [
             ("prompt", .prompt), ("draft", .prompt), ("shortcuts", .shortcuts), ("recent", .recent),
-            ("new", .fresh), ("live", .live), ("chat", .conversation(.main)), ("offline", .prompt),
+            ("new", .fresh), ("live", .live), ("app-preview", .detail(deck)),
+            ("chat", .conversation(.main)), ("offline", .prompt),
             ("listen", .prompt), ("transcript", .prompt), ("snapshot", .prompt), ("permission", .prompt),
+            ("context", .prompt), ("context-permission", .prompt), ("context-voice", .prompt),
+            ("context-ready", .prompt), ("context-draft", .prompt), ("context-image", .prompt),
+            ("notifications", .notificationSettings),
+            ("snoozed", .snoozed(DesktopSnooze(item: "desktop-reminder", chat: .main, request: "example",
+                                              due: now.addingTimeInterval(600)))),
             ("reminder", .item("desktop-reminder", .main)),
             ("proactive", .item("desktop-brief", .main)), ("choice", .item("desktop-choice", .main)), ("quiet", .updates),
         ]
@@ -53,26 +61,54 @@ enum DesktopScenes {
             }.padding(30).frame(width: documentSize.width, height: documentSize.height)
                 .background(Color(nsColor: .textBackgroundColor))
             guard let png = await MacPicture.png(of: AnyView(document), size: documentSize, scheme: scheme) else { return false }
+            let notes = WindowContext(application: "Notes", title: "Northlight",
+                                      outline: "Heading · Weekly review\nText · October figures and the Q3 deck", primary: true)
+            let sheets = WindowContext(application: "Sheets", title: "October metrics",
+                                       outline: "Table · Active clinics\n  Row · October · 41", primary: false)
+            let samples: [(CaptureWindow, MacWindowReading)] = [
+                (CaptureWindow(id: 1, owner: 101, application: notes.application, title: notes.title,
+                               frame: .init(x: 0, y: 0, width: 660, height: 520), primary: true), .ready(notes, partial: false)),
+                (CaptureWindow(id: 2, owner: 102, application: sheets.application, title: sheets.title,
+                               frame: .init(x: 660, y: 0, width: 660, height: 520), primary: false), .ready(sheets, partial: true)),
+                (CaptureWindow(id: 3, owner: 103, application: "Calendar", title: "Today",
+                               frame: .init(x: 0, y: 520, width: 1024, height: 340), primary: false), .unavailable),
+            ]
             for (name, page) in scenes {
                 let layer = DesktopLayer(model: name == "offline" ? disconnected : model)
                 layer.page = page
                 layer.text = name == "draft" ? "What’s next today?" : ""
+                model.drafts[.main]?.files = []
+                if name == "context-draft" {
+                    model.drafts[.main] = Draft(text: "Summarize the changes.", files: [
+                        Draft.File(snapshot: png, name: "Notes window.png", windowContext: [notes, sheets]),
+                    ])
+                } else if name.hasPrefix("context") {
+                    layer.stage(WindowSnapshot(application: notes.application, title: notes.title, png: png))
+                    if name != "context-image" {
+                        layer.windowContext.showExample(samples, mode: .nearby, needsAccess: name == "context-permission")
+                    }
+                    layer.inspecting = ["context", "context-permission", "context-image"].contains(name)
+                }
                 switch name {
                 case "snapshot":
                     layer.stage(WindowSnapshot(application: "Notes", title: "Northlight", png: png))
                 case "permission": layer.captureFailure = .permission
-                case "listen", "transcript":
+                case "listen", "transcript", "context-voice":
                     layer.voice = .listening
                     layer.levels = (0..<51).map { index in
                         let phase = Double(index)
                         return abs(sin(phase * 0.87) * cos(phase / 6))
                     }
                     if name == "transcript" { layer.transcript = "Remind me to call Maya after lunch." }
+                    if name == "context-voice" { layer.transcript = "Compare the figures with my notes." }
                 default: break
                 }
                 var measured = CGSize.zero
                 let maxSize = CGSize(width: 720, height: 735)
-                let view = layer.surface(maximum: maxSize) { measured = $0 }
+                let view = layer.surface(maximum: maxSize, live: { _ in
+                    AnyView(document.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .underPageBackgroundColor)))
+                }) { measured = $0 }
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                     .shadow(color: .black.opacity(0.21), radius: 26, y: 12)
                     .frame(width: maxSize.width, height: maxSize.height)

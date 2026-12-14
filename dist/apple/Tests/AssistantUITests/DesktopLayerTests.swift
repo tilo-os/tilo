@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import AssistantCore
+import AssistantMacContext
 @testable import AssistantUI
 import SwiftUI
 import XCTest
@@ -275,12 +276,183 @@ final class DesktopLayerTests: XCTestCase {
         layer.back()
         XCTAssertEqual(layer.page, .updates)
         var scheduled: (Item.ID, Chat, TimeInterval)?
-        layer.snooze = { item, chat, interval in scheduled = (item.id, chat, interval) }
+        layer.go(.item(item.id, .main))
+        let receipt = DesktopSnooze(item: item.id, chat: .main, request: "one", due: Date().addingTimeInterval(600))
+        layer.snooze = { item, chat, interval in
+            scheduled = (item.id, chat, interval)
+            return receipt
+        }
+        var removed: DesktopSnooze?
+        layer.cancelSnooze = { removed = $0 }
         layer.remindLater(item, in: .main)
-        try await until { !layer.showing }
+        try await until { layer.page == .snoozed(receipt) }
         XCTAssertEqual(scheduled?.0, item.id)
         XCTAssertEqual(scheduled?.1, .main)
         XCTAssertEqual(scheduled?.2, 600)
+        XCTAssertTrue(layer.showing)
+        XCTAssertFalse(receipt.matches(identifier: "one", userInfo: ["snooze": "replaced"]))
+        XCTAssertFalse(receipt.matches(identifier: "other", userInfo: ["snooze": receipt.token]))
+        XCTAssertTrue(receipt.matches(identifier: "one", userInfo: ["snooze": receipt.token]))
+        layer.undoReminder(receipt)
+        try await until { removed == receipt && layer.page == .item(item.id, .main) }
+    }
+
+    func testSpotlightWaitsForColdStartOnlyWhileTheRequestIsOpen() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let (layer, _) = try await started()
+        let panel = HeldWindow.make(.init(x: 0, y: 0, width: 720, height: 735), [.borderless])
+        let drive = Drive(panel)
+        defer { layer.dismiss(); panel.contentView = nil; panel.close() }
+        let size = panel.frame.size
+        let slides = LiveThing(id: "deck", title: "Closing remarks", reference: "record:so.tilo.slides:deck")
+        let brief = Brief(title: "Figures", text: "Check October.", live: [slides])
+        let first = Item(id: "brief", at: Date(), .brief(brief))
+        var loaded = Conversation()
+        loaded.apply(.all([first]))
+        layer.model.conversations[.main] = Conversation()
+        layer.begin(.artifact, target: nil)
+        panel.contentView = NSHostingView(rootView: layer.surface(maximum: size) { _ in }
+            .frame(width: size.width, height: size.height))
+        await drive.settle()
+        XCTAssertEqual(layer.page, .emptyArtifact)
+        layer.model.conversations[.main] = loaded
+        try await until { layer.page == .detail(slides) }
+        layer.back()
+        XCTAssertEqual(layer.page, .prompt)
+
+        layer.model.openLiveTabs = []
+        layer.model.conversations[.main] = Conversation()
+        layer.perform(.artifact)
+        await drive.settle()
+        layer.perform(.live)
+        layer.model.conversations[.main] = loaded
+        await drive.settle()
+        XCTAssertEqual(layer.page, .live)
+        layer.model.conversations[.main] = Conversation()
+        layer.begin(.artifact, target: nil)
+        await drive.settle()
+        layer.dismiss()
+        layer.model.conversations[.main] = loaded
+        await drive.settle()
+        XCTAssertFalse(layer.showing)
+        XCTAssertEqual(layer.page, .prompt)
+    }
+
+    func testAskAboutThisCarriesOnlyTheChosenReferenceAndNeverSendsOnOpen() async throws {
+        let (layer, source) = try await started()
+        let first = LiveThing(id: "one", title: "Budget", reference: "record:so.tilo.slides:plan-a")
+        let second = LiveThing(id: "two", title: "Budget", reference: "record:so.tilo.slides:plan-b")
+        layer.begin(.live, target: nil)
+        layer.go(.detail(second))
+        layer.askAbout(first)
+        XCTAssertEqual(layer.page, .detail(second))
+        layer.askAbout(second)
+        XCTAssertEqual(layer.page, .conversation(.main))
+        XCTAssertEqual(layer.draft.liveTopic, second)
+        XCTAssertFalse(layer.canSubmit)
+        XCTAssertTrue(source.items().isEmpty)
+        layer.text = "Can we change the title?"
+        layer.draft.liveTopic = nil
+        XCTAssertEqual(layer.draft.textForSending, layer.text)
+        layer.back()
+        layer.askAbout(second)
+        XCTAssertEqual(layer.text, "Can we change the title?")
+        XCTAssertTrue(layer.draft.textForSending.contains(second.reference))
+        XCTAssertFalse(layer.draft.textForSending.contains(first.reference))
+        layer.submit()
+        try await until { source.items().count == 1 && layer.conversation.items.count == 1 }
+        let sent = try XCTUnwrap(source.items().first?.message)
+        XCTAssertEqual(sent.text, "Can we change the title?")
+        XCTAssertTrue(try XCTUnwrap(sent.windowReference).contains(second.reference))
+        XCTAssertNil(layer.draft.liveTopic)
+        XCTAssertFalse(OpenLink.accepts(reference: "record:so.tilo.slides:deck\nExtra words"))
+        XCTAssertTrue(OpenLink.accepts(reference: "view:m-1:thread-7"))
+        XCTAssertTrue(OpenLink.accepts(reference: "record:so.tilo.notes:" + OpenLink.primaryRecord))
+    }
+
+    func testLiveViewsOfferPreviewAndAnIndependentResizableWindow() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let (layer, _) = try await started()
+        let windows = DesktopLiveWindows(model: layer.model, make: HeldWindow.make, draw: { AnyView(Text($0.called)) })
+        layer.presentLiveWindow = windows.open
+        let slides = try XCTUnwrap(DesktopApp.all.first { $0.name == "Slides" }).primary(in: .main)
+        let notes = try XCTUnwrap(DesktopApp.all.first { $0.name == "Notes" }).primary(in: .main)
+        let panel = HeldWindow.make(.init(x: 0, y: 0, width: 720, height: 735), [.borderless])
+        let drive = Drive(panel)
+        defer { layer.dismiss(); windows.closeAll(); panel.contentView = nil; panel.close() }
+        layer.begin(.live, target: nil)
+        let size = panel.frame.size
+        panel.contentView = NSHostingView(rootView: layer.surface(maximum: size, live: { AnyView(Text($0.called)) }) { _ in }
+            .frame(width: size.width, height: size.height))
+        await drive.until("the application launcher") { drive.has("Slides", role: "AXButton") }
+        drive.press("Slides", role: "AXButton")
+        try await until { layer.page == .detail(slides) }
+        XCTAssertTrue(windows.windows.isEmpty)
+        await drive.until("the window action") { drive.nodes("Open in Window", role: "AXButton").count == 2 }
+        drive.press(drive.nodes("Open in Window", role: "AXButton").last)
+        try await until { !layer.showing }
+        let editor = try XCTUnwrap(windows.windows[slides.mountKey] as? HeldWindow)
+        XCTAssertEqual(editor.title, slides.called)
+        XCTAssertTrue(editor.styleMask.isSuperset(of: [.titled, .closable, .resizable, .miniaturizable]))
+        XCTAssertTrue(editor.collectionBehavior.contains(.fullScreenPrimary))
+        XCTAssertEqual(editor.level, .normal)
+        XCTAssertTrue(editor.asked.contains("makeKeyAndOrderFront"))
+        XCTAssertNil(layer.model.stagedLive)
+        let first = editor.contentView
+
+        layer.begin(.live, target: nil)
+        await drive.until("the direct Notes window action") { drive.has("Open Notes in Window", role: "AXButton") }
+        drive.press("Open Notes in Window", role: "AXButton")
+        try await until { !layer.showing }
+        let second = try XCTUnwrap(windows.windows[notes.mountKey])
+        XCTAssertFalse(editor === second)
+        XCTAssertEqual(windows.windows.count, 2)
+        let anotherLink = LiveThing(id: "elsewhere", title: "Slides", reference: slides.reference)
+        let before = editor.asked.count
+        layer.begin(.live, target: nil)
+        layer.chooseLiveView(anotherLink, inWindow: true)
+        XCTAssertTrue(windows.windows[slides.mountKey] === editor)
+        XCTAssertTrue(editor.contentView === first)
+        XCTAssertGreaterThan(editor.asked.count, before)
+        layer.model.retitle(mountKey: slides.mountKey, title: "Annual review")
+        try await until { editor.title == "Annual review" }
+
+        // Closing the tab in Assistant must leave the window editable.
+        var stopped: [LiveThing.ID] = []
+        layer.model.stopsLive = { stopped.append($0) }
+        layer.model.closeLiveTab(slides.id)
+        await drive.settle()
+        XCTAssertTrue(stopped.isEmpty)
+        XCTAssertTrue(windows.windows[slides.mountKey] === editor)
+        editor.close()
+        try await until { stopped == [.init(slides.mountKey)] }
+        XCTAssertNil(windows.windows[slides.mountKey])
+        XCTAssertTrue(windows.windows[notes.mountKey] === second)
+        XCTAssertTrue(windows.open(slides))
+        XCTAssertFalse(windows.windows[slides.mountKey] === editor)
+        layer.model.session = nil
+        windows.followSession()
+        XCTAssertTrue(windows.windows.isEmpty)
+        XCTAssertNil(second.contentView)
+    }
+
+    func testDocumentWindowStaysInsideVisibleFrameAndUnavailableAppKeepsPreview() async throws {
+        for visible in [CGRect(x: -1_440, y: 35, width: 1_440, height: 870),
+                        CGRect(x: 0, y: -768, width: 1_024, height: 718),
+                        CGRect(x: 0, y: 0, width: 3_840, height: 2_100)] {
+            let frame = DesktopLiveWindows.initialFrame(in: visible)
+            XCTAssertTrue(visible.contains(frame))
+            XCTAssertGreaterThan(frame.width, 800)
+            XCTAssertGreaterThan(frame.height, 590)
+        }
+        let (layer, _) = try await started()
+        let slides = try XCTUnwrap(DesktopApp.all.first { $0.name == "Slides" }).primary(in: .main)
+        layer.begin(.live, target: nil)
+        layer.chooseLiveView(slides, inWindow: false)
+        layer.openInWindow(slides)
+        XCTAssertTrue(layer.showing)
+        XCTAssertEqual(layer.page, .detail(slides))
+        XCTAssertNotNil(layer.explanation)
     }
 
     func testLiveViewsDeduplicateAndRecentArtifactsSkipMyOwnAttachments() async throws {
@@ -332,6 +504,331 @@ final class DesktopLayerTests: XCTestCase {
         XCTAssertTrue(layer.model.drafts.isEmpty)
         XCTAssertTrue(layer.fresh.isEmpty)
         XCTAssertNil(layer.target)
+    }
+    func testReadOnlyArtifactActionsFollowTheOriginalShareAndRejectStaleOffers() async throws {
+        let thing = LiveThing(id: "original", title: "Budget", reference: "record:so.tilo.sheets:sheet-7")
+        let similar = LiveThing(id: "another", title: "Budget", reference: "record:so.tilo.sheets:sheet-8")
+        let review = Offer(id: "review", title: "Review draft", isMain: true)
+        let item = Item(id: "brief", at: Date(), .brief(Brief(title: "Budget", text: "Ready", live: [thing])), offers: [review])
+        let other = Item(id: "other", at: Date(), .message(Message(.assistant, "Other", live: [similar])))
+        let (layer, source) = try await started([item, other])
+        layer.begin(.live, target: nil)
+        layer.go(.detail(thing))
+        XCTAssertEqual(layer.artifactEntry?.item.id, item.id)
+        XCTAssertNil(layer.model.stagedLive)
+        XCTAssertTrue(layer.model.openLiveTabs.contains(where: { $0.mountKey == thing.mountKey }))
+        layer.go(.detail(similar))
+        XCTAssertTrue(try XCTUnwrap(layer.artifactEntry).item.offers.isEmpty)
+        layer.back()
+        var changed = item
+        changed.offers = [Offer(id: review.id, title: "Send now")]
+        source.change(changed)
+        try await until { layer.artifactEntry?.item.offers == changed.offers }
+        layer.take(review, for: item, in: .main)
+        XCTAssertFalse(layer.busy)
+        XCTAssertTrue(source.pressed.isEmpty)
+        source.change(item)
+        try await until { layer.artifactEntry?.item.offers == item.offers }
+        layer.take(review, for: item, in: .main)
+        layer.take(review, for: item, in: .main)
+        try await until { layer.page == .conversation(.main) }
+        XCTAssertEqual(source.pressed, [.init(offer: review.id, item: item.id, chat: .main)])
+    }
+
+    func testAnAppLaunchedFromAThreadDoesNotBecomeTheLastSharedArtifact() async throws {
+        let (layer, source) = try await started()
+        let thread = try await source.newChat(title: "Weekly numbers")
+        let chat = Chat.thread(thread.id)
+        try await until { layer.model.threads[thread.id] != nil }
+        layer.begin(.live, target: nil, from: chat)
+        XCTAssertEqual(layer.originatingChat, chat)
+        let notes = try XCTUnwrap(DesktopApp.all.first { $0.name == "Notes" }).primary(in: layer.originatingChat)
+        layer.go(.detail(notes))
+        XCTAssertEqual(layer.chat, chat)
+        XCTAssertNil(layer.latestArtifact)
+        layer.back()
+        XCTAssertEqual(layer.liveViews.map(\.mountKey), [notes.mountKey])
+        layer.go(.detail(notes))
+        layer.makeRecording = { TestVoice() }
+        layer.perform(.talk)
+        try await until { layer.voice == .listening }
+        layer.finishVoice()
+        try await until { layer.voice == .off }
+        XCTAssertEqual(layer.page, .conversation(chat))
+        XCTAssertEqual(layer.model.drafts[chat]?.text, "a reply to Maya.")
+        XCTAssertNil(layer.model.drafts[.main])
+    }
+
+    func testQuietReportsAndCatchUpAreMergedOnceAndReviewKeepsUnansweredChoices() async throws {
+        let report = Item(id: "report", at: Date(), .report("Filed the invoices"))
+        let decision = Item(id: "decision", at: Date(), .question(Question(id: "deck", text: "Which deck?", choices: [])))
+        let (layer, source) = try await started([decision, report])
+        let since = SinceLeft(left: Date().addingTimeInterval(-3600),
+            waits: [.init(id: "deck", words: "Which deck?", item: decision.id)],
+            didAlone: [.init(id: "files", words: report.said, item: report.id),
+                       .init(id: "archive", words: "Sorted the inbox")],
+            cameIn: [.init(id: "gone", words: "No longer relevant", state: .takenBack)])
+        source.setSinceLeft(since)
+        try await until { layer.model.sinceLeft == since }
+        layer.begin(.updates, target: nil)
+        XCTAssertEqual(Set(layer.updates.map(\.item.id)), [report.id, decision.id])
+        XCTAssertEqual(layer.catchUp(beside: layer.updates).map(\.line.words), ["Sorted the inbox"])
+        layer.quietArrival = report.at
+        layer.finishReview(layer.updates)
+        XCTAssertFalse(layer.hasQuietArrival)
+        XCTAssertEqual(layer.updates.map(\.item.id), [decision.id])
+        XCTAssertTrue(layer.catchUp(beside: layer.updates).isEmpty)
+        let recent = Item(id: "new", at: report.at.addingTimeInterval(30), .report("Another review"))
+        source.replace([decision, report, recent])
+        try await until { layer.updates.first?.item == recent }
+        XCTAssertEqual(layer.updates.map(\.item.id), [recent.id, decision.id])
+    }
+
+    func testDeliveryControlsRespectWorkspaceHoldsAndSurviveRelaunch() throws {
+        let suite = "test.alerts.\(UUID().uuidString)"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let settings = DesktopNotifications()
+        settings.restore(from: prefs)
+        let decision = Item(id: "d", at: Date(), .question(Question(id: "yes", text: "Review?", choices: [])))
+        var notice = try XCTUnwrap(NoticePlan.notice(for: decision, in: .main))
+        XCTAssertEqual(settings.delivery(for: notice), .banner)
+        notice.pushHeld = true
+        XCTAssertEqual(settings.delivery(for: notice), .quiet)
+        settings.toggle(.decision)
+        notice.pushHeld = false
+        XCTAssertEqual(settings.delivery(for: notice), .quiet)
+        XCTAssertEqual(settings.delivery(for: .brief), .banner)
+        XCTAssertEqual(settings.delivery(for: .quiet), .quiet)
+        settings.toggle(.quiet)
+        let restored = DesktopNotifications()
+        restored.restore(from: prefs)
+        XCTAssertEqual(restored.delivery(for: notice), .quiet)
+        XCTAssertEqual(restored.delivery(for: .quiet), .inbox)
+        restored.toggle(.decision)
+        XCTAssertEqual(restored.delivery(for: notice), .banner)
+        notice.pushHeld = true
+        XCTAssertEqual(restored.delivery(for: notice), .quiet)
+    }
+
+    func testRefusedSnoozeDoesNotDismissOrPromiseAFalseReminder() async throws {
+        let item = Item(id: "call", at: Date(), .reminder("Call Maya"))
+        let (layer, _) = try await started([item])
+        layer.begin(.updates, target: nil)
+        layer.go(.item(item.id, .main))
+        layer.snooze = { _, _, _ in throw SourceProblem.refused("Notifications are disabled") }
+        layer.remindLater(item, in: .main)
+        try await until { !layer.busy }
+        XCTAssertEqual(layer.problem, "Notifications are disabled")
+        XCTAssertTrue(layer.showing)
+        XCTAssertEqual(layer.page, .item(item.id, .main))
+    }
+
+    private func notesAndMail(_ layer: DesktopLayer) -> WindowSnapshot {
+        let sources = [
+            CaptureWindow(id: 7, owner: 11, application: "Writer", title: "Outline",
+                          frame: CGRect(x: 0, y: 0, width: 500, height: 500), primary: true),
+            CaptureWindow(id: 9, owner: 12, application: "Mail", title: "Budget",
+                          frame: CGRect(x: 500, y: 0, width: 500, height: 500), primary: false),
+        ]
+        layer.windowContext.trusted = { true }
+        layer.windowContext.visible = { $0.sources }
+        layer.windowContext.read = { window in
+            .ready(WindowContext(application: window.application, title: window.title,
+                                 outline: window.primary ? "Quarterly plan" : "Ask the team for totals.",
+                                 primary: window.primary), partial: false)
+        }
+        return WindowSnapshot(application: snapshot.application, title: snapshot.title, png: snapshot.png, sources: sources)
+    }
+
+    func testAddingContextIsExplicitAndCanBeDeniedOrRestrictedToThePicturedApp() async throws {
+        let (layer, _) = try await started()
+        let image = notesAndMail(layer)
+        let context = layer.windowContext
+        let suite = "test.window.\(UUID().uuidString)"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        context.restore(from: prefs)
+        var requests = 0
+        context.request = { requests += 1 }
+        context.trusted = { false }
+        layer.begin(.ask, target: window)
+        layer.stage(image)
+        XCTAssertEqual(context.mode, .image)
+        XCTAssertTrue(context.sources.isEmpty)
+        XCTAssertFalse(context.needsAccess)
+        context.choose(.nearby)
+        XCTAssertTrue(context.needsAccess)
+        XCTAssertEqual(requests, 0)
+        XCTAssertTrue(context.selected.isEmpty)
+        context.allow()
+        XCTAssertEqual(requests, 1)
+        XCTAssertTrue(layer.canSubmit)
+        context.trusted = { true }
+        context.choose(.window)
+        try await until { !context.pending }
+        XCTAssertEqual(context.sources.map(\.application), ["Writer"])
+        XCTAssertEqual(context.selected.map(\.application), ["Writer"])
+        let restored = DesktopWindowContext()
+        restored.restore(from: prefs)
+        XCTAssertEqual(restored.mode, .window)
+        XCTAssertTrue(restored.sources.isEmpty)
+        XCTAssertTrue(restored.selected.isEmpty)
+        XCTAssertEqual(prefs.persistentDomain(forName: suite)?.count, 1)
+        context.choose(.image)
+        XCTAssertTrue(context.readings.isEmpty)
+        XCTAssertTrue(context.selected.isEmpty)
+        layer.text = "Share the screenshot"
+        layer.submit()
+        try await until { layer.conversation.items.last?.id.value.hasPrefix("local-") == false }
+        XCTAssertNil(layer.conversation.items.last?.message?.windowReference)
+    }
+
+    func testExcludingANeighborKeepsItOutOfTheNewThreadAndItsTitle() async throws {
+        let (layer, _) = try await started()
+        let image = notesAndMail(layer)
+        layer.begin(.newChat, target: window)
+        layer.text = "Compare these"
+        layer.stage(image)
+        let context = layer.windowContext
+        context.choose(.nearby)
+        try await until { !context.pending }
+        XCTAssertEqual(context.selected.map(\.application), ["Writer", "Mail"])
+        XCTAssertTrue(context.caption(for: "Writer").contains("Mail"))
+        context.toggle(image.sources[1])
+        XCTAssertNil(context.readings[9])
+        XCTAssertFalse(context.caption(for: "Writer").contains("Mail"))
+        layer.perform(.shortcuts)
+        let input = TestVoice()
+        layer.makeRecording = { input }
+        layer.perform(.talk)
+        try await until { layer.voice == .listening }
+        XCTAssertEqual(layer.page, .fresh)
+        XCTAssertNotNil(layer.snapshot)
+        layer.inspecting = true
+        layer.back()
+        XCTAssertEqual(layer.voice, .listening)
+        layer.cancelVoice()
+        layer.submit()
+        try await until { layer.model.threads.count == 1 && layer.conversation.items.last?.id.value.hasPrefix("local-") == false }
+        XCTAssertEqual(layer.model.recentThreads.first?.title, "Compare these")
+        let message = try XCTUnwrap(layer.conversation.items.last?.message)
+        XCTAssertEqual(message.text, "Compare these")
+        XCTAssertEqual(message.attachments.map(\.name), ["Writer window.png"])
+        let reference = try XCTUnwrap(message.windowReference)
+        XCTAssertTrue(reference.contains("Quarterly plan"))
+        XCTAssertFalse(reference.contains("Mail"))
+        XCTAssertFalse(reference.contains("totals"))
+        XCTAssertTrue(context.selected.isEmpty)
+        XCTAssertTrue(layer.model.conversation(.main).items.isEmpty)
+    }
+
+    func testNearbyTextTransfersIntoTheCorrectFullComposerAndCanStillBeRemoved() async throws {
+        let (layer, source) = try await started()
+        let thread = try await source.newChat(title: "Budget")
+        let chat = Chat.thread(thread.id)
+        let image = notesAndMail(layer)
+        layer.takeWindow = { _ in image }
+        layer.begin(.ask, target: window, from: chat)
+        layer.text = "What changed?"
+        layer.perform(.shortcuts)
+        layer.perform(.capture)
+        try await until { layer.snapshot != nil }
+        XCTAssertEqual(layer.page, .conversation(chat))
+        layer.windowContext.choose(.nearby)
+        try await until { !layer.windowContext.pending }
+        layer.perform(.live)
+        layer.expand()
+        XCTAssertEqual(layer.model.chat, chat)
+        XCTAssertNil(layer.model.drafts[.main])
+        let draft = try XCTUnwrap(layer.model.drafts[chat])
+        XCTAssertEqual(draft.files.count, 1)
+        XCTAssertEqual(draft.files[0].snapshot, image.png)
+        XCTAssertEqual(draft.files[0].windowContext.map(\.application), ["Writer", "Mail"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: draft.files[0].url.path))
+        XCTAssertTrue(draft.textForSending.contains("Ask the team for totals"))
+        XCTAssertNil(layer.snapshot)
+        XCTAssertTrue(layer.windowContext.selected.isEmpty)
+        layer.model.drafts[chat]?.files[0].windowContext.removeFirst()
+        let sent = try XCTUnwrap(layer.model.drafts[chat]?.textForSending)
+        XCTAssertTrue(sent.contains("Mail"))
+        XCTAssertFalse(sent.contains("Quarterly plan"))
+        XCTAssertTrue(layer.model.conversation(chat).items.isEmpty)
+    }
+
+    func testMovedWindowAndRevokedAccessCannotAddTextToTheDraft() async throws {
+        let (layer, _) = try await started()
+        let image = notesAndMail(layer)
+        let context = layer.windowContext
+        context.visible = { Array($0.sources.prefix(1)) }
+        layer.begin(.ask, target: window)
+        layer.stage(image)
+        context.choose(.nearby)
+        try await until { !context.pending }
+        XCTAssertEqual(context.readings[9], .unavailable)
+        XCTAssertEqual(context.selected.map(\.application), ["Writer"])
+        context.trusted = { false }
+        layer.expand()
+        let file = try XCTUnwrap(layer.model.drafts[.main]?.files.first)
+        XCTAssertTrue(file.windowContext.isEmpty)
+        XCTAssertEqual(file.snapshot, image.png)
+    }
+
+    func testPendingReadsBlockSubmissionAndCannotCrossDismissalOrSignOut() async throws {
+        let (layer, source) = try await started()
+        let image = notesAndMail(layer)
+        let gate = WindowGate()
+        let context = layer.windowContext
+        context.read = { window in await gate.wait(window) }
+        layer.begin(.ask, target: window)
+        layer.stage(image)
+        context.choose(.nearby)
+        try await until { gate.pending.count == 2 }
+        XCTAssertFalse(layer.canSubmit)
+        layer.expand()
+        layer.submit()
+        XCTAssertTrue(layer.showing)
+        XCTAssertTrue(layer.conversation.items.isEmpty)
+        context.toggle(image.sources[1])
+        gate.release(9)
+        try await until { gate.finished.contains(9) }
+        XCTAssertNil(context.readings[9])
+        layer.dismiss()
+        layer.begin(.newChat, target: window)
+        gate.release(7)
+        try await until { gate.finished.contains(7) }
+        XCTAssertTrue(context.selected.isEmpty)
+        XCTAssertNil(layer.snapshot)
+        XCTAssertTrue(layer.draft.files.isEmpty)
+        layer.stage(image)
+        try await until { gate.pending.count == 2 }
+        source.set(Session.signedOut)
+        try await until { layer.model.person == nil }
+        layer.followSession()
+        for id: CGWindowID in [7, 9] { gate.release(id) }
+        await Task.yield()
+        XCTAssertTrue(context.readings.isEmpty)
+        XCTAssertTrue(context.sources.isEmpty)
+        XCTAssertNil(layer.snapshot)
+        XCTAssertFalse(layer.showing)
+    }
+
+}
+
+@MainActor private final class WindowGate {
+    var pending = [CGWindowID: CheckedContinuation<MacWindowReading, Never>]()
+    var finished = Set<CGWindowID>()
+
+    func wait(_ window: CaptureWindow) async -> MacWindowReading {
+        let reading = await withCheckedContinuation { pending[window.id] = $0 }
+        finished.insert(window.id)
+        return reading
+    }
+
+    func release(_ id: CGWindowID) {
+        pending.removeValue(forKey: id)?.resume(returning:
+            .ready(WindowContext(application: "Old app", title: "Old draft", outline: "Private", primary: false),
+                   partial: false))
     }
 }
 

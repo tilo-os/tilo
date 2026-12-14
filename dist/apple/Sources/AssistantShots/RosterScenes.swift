@@ -46,6 +46,7 @@ enum RosterScenes {
             .environment(\.calendar, Drawing.calendar)
             .environment(\.rosterInspectorData, inspector)
             .environment(\.rosterPicturedWindow, pictured)
+            .environment(\.rosterDesktop, pictured ? DesktopActions { _, _ in } : nil)
             .environment(\.rosterPicturedPassword, pictured && scene == .board)
             .environment(\.rosterSampleSecrets, !pictured && scene == .board ? ["metrics": Secret(String(repeating: "•", count: 12))] : [:])
             .modifier(RosterHoverPose(scene: scene, pictured: pictured))

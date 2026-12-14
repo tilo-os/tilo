@@ -70,11 +70,18 @@ xcrun devicectl device process launch --console --device <id> so.tilo.assistant.
 Closing the main window leaves Assistant in the menu bar. Click the mark to ask or catch up on quiet updates. Right-click it for all commands. In the prompt, click the Tilo mark for shortcuts.
 
 - Tap **Option-Space** to type, or hold it to talk. Release to edit the transcript. Return sends and Shift-Return inserts a new line. Escape cancels dictation or closes the panel.
-- **Option-Shift-Space** stages the previously active window. The first capture needs Screen Recording access. Review or remove the image before sending. Escape discards an unsent capture when the panel closes.
+- **Option-Shift-Space** captures the previously active window once. The image needs Screen Recording access. Closing the panel discards the staged capture. Expanding it into Assistant moves the attachment into that chat’s draft.
+- Choose **Add context** on the screenshot to include text. **Image only** is the initial setting. **This window** adds the pictured window’s accessible text. **Nearby apps** adds text from up to three other exposed windows across displays. The Mac remembers the scope. Only the pictured window contributes an image.
+- Text capture requires Accessibility access. After granting access, return to your original window and capture again. Use **Review** to inspect the text, exclude individual windows or remove the capture. Tilo skips secure controls and known credential managers. Check the image itself for sensitive content.
+- The selected text travels with the message as quoted reference material so the assistant can use it. Other Chat clients may show the quotation in full. Until you send, the staged image and text stay in memory.
 - When either Space shortcut is taken, Assistant tries the pair with Control added. The shortcuts panel shows the active combinations and conflicts.
 - With the panel open and the editor empty, use Option with C for Assistant chat, N for a new chat, H for recent chats, L for the last artifact, J for live views or A for the main window. The switch in Shortcuts enables these across apps. Leave it off to preserve Option characters in other apps.
 - A separate chat requires the workspace's `new_chat` and `ask_in_thread` actions. Existing threads appear when the workspace publishes them on the Assistant conversation. Failed creation leaves the draft in the panel.
-- macOS delivers notifications. Open a brief or question to review it in context. Spotlight and Shortcuts can discover the app's five App Intents after macOS indexes the signed bundle.
+- In **Live views**, click an app or recent document for a preview. Choose **Open in Window** (⌘Return) to work in a large, resizable Mac window. The arrow beside a card or ⌘-click skips the preview. Opening the same document again brings its window forward. The editor follows the active window and keeps the same workspace resource. **Open in Assistant** keeps the chat alongside it. **Ask about this** adds the document name and workspace reference to a draft in its chat. Remove the chip to leave the reference out. No document text or screenshot is copied by this command.
+- The main window’s header opens recent chats, a new chat or live views. Collapse it to continue the current conversation in the panel. Both microphones use the same local speech service.
+- macOS delivers notifications. Open a brief or reminder and choose **In 10 min** to schedule a local reminder. **Undo** cancels that reminder while the confirmation is open.
+- Open **While you worked** for decisions, briefings, completed work and the workspace catch-up summary. **Notifications** controls which updates can interrupt you while Tilo runs on this Mac. Focus and lock-screen previews follow macOS. Remote notifications sent while the app is closed follow the workspace and system settings.
+- Spotlight and Shortcuts can discover the app’s five App Intents after macOS indexes the signed bundle.
 
 ### Optional on-device speech model
 
