@@ -1149,13 +1149,32 @@ mod tests {
 
     #[test]
     fn elevation_discovers_the_retained_btrfs_root_on_a_free_space_install() {
-        let basis = plan::tests::btrfs_basis();
+        let mut basis = plan::tests::btrfs_basis();
+        let mut volume = basis.linux_btrfs_volume.take().unwrap();
+        let retained = basis
+            .disk
+            .partitions
+            .iter_mut()
+            .find(|part| part.guid == volume.partition_guid)
+            .unwrap();
+        retained.type_guid = "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709".into();
+        retained.first_lba = 210_944;
+        retained.last_lba = 94_371_806;
+        volume.first_lba = retained.first_lba;
+        volume.size_bytes = 94_160_863 * 512;
+        volume.kernel_partition_bytes = volume.size_bytes;
+        volume.filesystem_bytes = volume.size_bytes & !4095;
+        volume.supported_min_bytes = 18 * GIB;
+        volume.reserve_bytes = 4 * GIB;
+        basis
+            .disk
+            .partitions
+            .retain(|part| part.guid == volume.partition_guid);
         let mut p = FakePlatform::new(basis.disk, None);
         let original = p.disk.partitions.clone();
         let w = world(&p);
         assert!(w.request.plan.shrink.is_none());
 
-        let volume = basis.linux_btrfs_volume.unwrap();
         let mut changed = volume.clone();
         changed.kernel_partition_bytes = 0;
         p.btrfs = Some(changed);

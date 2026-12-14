@@ -96,10 +96,34 @@ impl Basis {
     /// Check newly visible filesystem facts against the retained partition map
     /// without using them to choose a different placement.
     pub(crate) fn valid_retained_btrfs(&self) -> bool {
-        self.linux_btrfs_volume.is_some()
-            && Geometry::of(&self.disk)
-                .and_then(|geometry| Capacity::of(self, geometry))
-                .is_ok()
+        let Some(volume) = &self.linux_btrfs_volume else {
+            return false;
+        };
+        // Nothing on this partition will be written. Fedora can use a
+        // discoverable root type and leave part of its final block unused.
+        // Shrinking still requires all the stricter checks in Capacity::of.
+        let Ok(geometry) = Geometry::of(&self.disk) else {
+            return false;
+        };
+        self.system_volume.is_none()
+            && volume.device_id != 0
+            && volume.mount_id != 0
+            && volume.sector_bytes == geometry.sector
+            && volume.kernel_partition_bytes == volume.size_bytes
+            && (1..=volume.size_bytes).contains(&volume.filesystem_bytes)
+            && uuid::Uuid::parse_str(&volume.filesystem_uuid).is_ok_and(|id| !id.is_nil())
+            && self.disk.partitions.iter().any(|part| {
+                super::same_guid(&part.guid, &volume.partition_guid)
+                    && part.first_lba == volume.first_lba
+                    && geometry.bytes(part.extent().lbas()) == volume.size_bytes
+                    && [
+                        staging_handoff_model::gpt::LINUX_FILESYSTEM,
+                        "4f68bce3-e8cd-4db1-96e7-fbcaf984b709",
+                        "b921b045-1df0-41c3-af44-4c6f280d3fae",
+                    ]
+                    .iter()
+                    .any(|kind| super::same_guid(&part.type_guid, kind))
+            })
     }
 
     /// Only Windows reports `system_volume`: `New-Partition` cannot set a GUID there, `sfdisk`
