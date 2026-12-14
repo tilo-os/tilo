@@ -4,6 +4,7 @@
 #
 #   dist/apple/assistant-shots.sh OUT          the Mac's screens into OUT/mac, the iPhone's into OUT/phone
 #   dist/apple/assistant-shots.sh OUT mac      the Mac's alone: drawn by this Mac, in a window never put on a screen
+#   dist/apple/assistant-shots.sh OUT desktop  the desktop layer in both appearances, entirely offscreen
 #   dist/apple/assistant-shots.sh OUT roster   the native Roster demo app and its three checked scenes in both themes
 #   dist/apple/assistant-shots.sh OUT phone    the iPhone's alone: drawn in a simulator that shows no window
 #   dist/apple/assistant-shots.sh OUT told     what the system is handed outside the window, in the same
@@ -56,7 +57,7 @@ jobs=()
 
 # However a run ends, its simulator does not stay up after it.
 closing() {
-  case "$what" in mac|roster) return 0 ;; esac
+  case "$what" in mac|roster|desktop) return 0 ;; esac
   local up
   up="$(xcrun simctl list devices 2>/dev/null | sed -n "s/^ *$simulator_name (\([0-9A-F-]*\)) (Booted).*/\1/p" | head -1)"
   [ -z "$up" ] || xcrun simctl shutdown "$up" >/dev/null 2>&1 || true
@@ -81,7 +82,7 @@ mac() {
   [ -n "${TILO_APPLE_SIGNING_IDENTITY:-}" ] || die "name who signs the picture tool in TILO_APPLE_SIGNING_IDENTITY"
   (cd "$here" && xcrun swift build ${jobs[@]+"${jobs[@]}"} --scratch-path "$scratch" --product AssistantShots >&2)
   codesign --force --timestamp=none --sign "$TILO_APPLE_SIGNING_IDENTITY" "$scratch/debug/AssistantShots" >&2
-  "$scratch/debug/AssistantShots" --out "$out/mac" --fonts "$fonts"
+  "$scratch/debug/AssistantShots" --out "$out/mac" --fonts "$fonts" "$@"
 }
 
 # Package the interactive scenes separately so they can share the production views and keep
@@ -353,6 +354,7 @@ faces
 case "$what" in
   all) mac; phone; told ;;
   mac) mac ;;
+  desktop) mac --desktop; exit 0 ;;
   phone) phone ;;
   told) told ;;
   said) said ;;
@@ -360,7 +362,7 @@ case "$what" in
   typing) typing ;;
   place) place ;;
   keyboard) keyboard ;;
-  *) die "mac, roster, phone, told, said, secret, typing, place or keyboard" ;;
+  *) die "mac, desktop, roster, phone, told, said, secret, typing, place or keyboard" ;;
 esac
 if [ "$what" != mac ]; then
   xcrun simctl shutdown "$(simulator)" >/dev/null 2>&1 || true

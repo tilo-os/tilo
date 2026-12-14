@@ -61,6 +61,10 @@ if CommandLine.arguments.contains("--metrics") {
 }
 let folder = URL(fileURLWithPath: out)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+if CommandLine.arguments.contains("--desktop") {
+    let passed = try await DesktopScenes.draw(to: folder)
+    exit(passed ? 0 : 1)
+}
 if CommandLine.arguments.contains("--roster") {
     guard let scale = Int(argument("--scale") ?? "2"), [1, 2].contains(scale) else {
         FileHandle.standardError.write(Data("Choose --scale 1 or 2.\n".utf8))

@@ -47,6 +47,7 @@ dist/apple/build.sh assistant mac --check                # build, sign, and chec
 dist/apple/build.sh assistant iphone --install           # install Tilo Assistant + widget extension on iPhone
 TILO_APPLE_PUSH=1 dist/apple/build.sh assistant iphone   # include APNs push + AssistantNotice extension
 dist/apple/assistant-shots.sh DIR                        # offscreen light/dark Mac + iOS screenshots
+dist/apple/assistant-shots.sh DIR desktop                # offscreen desktop layer in light and dark
 dist/apple/assistant-shots.sh DIR roster                 # native Roster demo, light/dark renders and layout checks
 open "DIR/Roster Demo.app"                               # ⌘1 main chat, ⌘2 board update, ⌘3 usage investigation
 open "target/apple.noindex/shell/mac/Tilo Shell.app"
@@ -63,6 +64,29 @@ On a real iPhone, run headless checks via:
 ```sh
 xcrun devicectl device process launch --console --device <id> so.tilo.assistant.shell --check --quit
 ```
+
+## Tilo Everywhere on Mac
+
+Closing the main window leaves Assistant in the menu bar. Click the mark to ask or catch up on quiet updates. Right-click it for all commands. In the prompt, click the Tilo mark for shortcuts.
+
+- Tap **Option-Space** to type, or hold it to talk. Release to edit the transcript. Return sends and Shift-Return inserts a new line. Escape cancels dictation or closes the panel.
+- **Option-Shift-Space** stages the previously active window. The first capture needs Screen Recording access. Review or remove the image before sending. Escape discards an unsent capture when the panel closes.
+- When either Space shortcut is taken, Assistant tries the pair with Control added. The shortcuts panel shows the active combinations and conflicts.
+- With the panel open and the editor empty, use Option with C for Assistant chat, N for a new chat, H for recent chats, L for the last artifact, J for live views or A for the main window. The switch in Shortcuts enables these across apps. Leave it off to preserve Option characters in other apps.
+- A separate chat requires the workspace's `new_chat` and `ask_in_thread` actions. Existing threads appear when the workspace publishes them on the Assistant conversation. Failed creation leaves the draft in the panel.
+- macOS delivers notifications. Open a brief or question to review it in context. Spotlight and Shortcuts can discover the app's five App Intents after macOS indexes the signed bundle.
+
+### Optional on-device speech model
+
+With no model, the panel uses the Mac's on-device dictation. For Parakeet Ultra, point SwiftPM to a local [FluidAudio](https://github.com/FluidInference/FluidAudio) checkout (verified at `e2097ea7cca9e1457c927d16e3aea97053f0e3b0`) and the builder to the [Core ML model](https://huggingface.co/FluidInference/parakeet-ultra-coreml). Use the directory containing the four compiled models, both vocabularies and `config.json`. The app loads from its signed resources. It downloads no models at runtime.
+
+```sh
+export TILO_FLUID_AUDIO="$HOME/Models/FluidAudio"
+export TILO_PARAKEET_ULTRA="$HOME/Models/parakeet-ultra-coreml"
+dist/apple/build.sh assistant mac --check
+```
+
+With those variables set, `DesktopSpeechTests` can exercise the bundled decoder without an input device. Set `TILO_TEST_SPEECH_MODELS` to the bundle's `Contents/Resources/ParakeetUltra` directory and `TILO_TEST_SPEECH_CLIPS` to a directory of short synthetic AIFF clips. An optional matching `.words` file lists expected terms, one per line.
 
 ## Verification
 
