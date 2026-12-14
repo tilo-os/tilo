@@ -471,7 +471,7 @@ final class MacDriveTests: XCTestCase {
         XCTAssertEqual(menus.map(\.0), [W.appName, W.fileMenu.said, W.editMenu.said, W.viewMenu.said, W.windowMenu.said])
         XCTAssertEqual(menus[0].1, [W.about.said, "-", "\(W.assistantView.said)… ⌘,", W.signOut.said, "-", "\(W.hideApp.said) ⌘H", "\(W.hideOthers.said) ⌥⌘H",
                                     W.showAll.said, "-", "\(W.quit.said) ⌘Q"])
-        XCTAssertEqual(menus[1].1, ["\(W.newSubAgent.said) ⌘N", "-", "\(W.closeWindow.said) ⌘W"])
+        XCTAssertEqual(menus[1].1, ["\(W.newSubAgent.said) ⌘N", "Tilo Everywhere", "-", "\(W.closeWindow.said) ⌘W"])
         XCTAssertEqual(menus[2].1, ["\(W.undo.said) ⌘Z", "\(W.redo.said) ⇧⌘Z", "-", "\(W.cut.said) ⌘X", "\(W.copy.said) ⌘C",
                                     "\(W.paste.said) ⌘V", "\(W.selectAll.said) ⌘A"])
         XCTAssertEqual(menus[3].1, ["\(W.hideSidebar.said) ⌃⌘S", "\(W.hideTasks.said) ⌥⌘T", "-", "\(W.mainChat.said) ⌘1",
@@ -603,7 +603,7 @@ final class MacDriveTests: XCTestCase {
         }
         XCTAssertEqual(lines(), [W.openApp.said, "-", W.counted(3, one: .waitsOne, many: .waitsMany), "Find the Q3 board deck",
                                  "Reply to Maya at Northwind", "Board deck for Friday: first draft", "-", W.pauseAssistant.said, "-",
-                                 W.signOut.said, "-", "\(W.quit.said) ⌘Q"])
+                                 W.signOut.said, "-", "Tilo Everywhere", "\(W.quit.said) ⌘Q"])
         XCTAssertNil(menu.items[2].action, "how many things wait is said, not pressed")
         XCTAssertEqual(menu.items.last?.action, #selector(NSApplication.terminate(_:)))
         XCTAssertTrue(menu.items.last?.target === NSApp)
@@ -644,7 +644,7 @@ final class MacDriveTests: XCTestCase {
         typealias W = AssistantWords
         let menu = run.app.statusMenu
         menu.delegate?.menuNeedsUpdate?(menu)
-        XCTAssertEqual(menu.items.map(said), [W.openApp.said, "-", W.waitsNone.said, "-", "\(W.quit.said) ⌘Q"])
+        XCTAssertEqual(menu.items.map(said), [W.openApp.said, "-", W.waitsNone.said, "-", "Tilo Everywhere", "\(W.quit.said) ⌘Q"])
     }
 
     // MARK: The window

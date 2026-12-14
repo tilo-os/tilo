@@ -34,6 +34,20 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var windowMenu = NSMenu()
     private var statusItem: NSStatusItem?
     private var teller: Teller?
+    private lazy var desktop: DesktopPanelController = {
+        let controller = DesktopPanelController(model: model, live: liveStage ?? live)
+        controller.layer.openAssistant = { [weak self] in self?.showWindow(nil) }
+        return controller
+    }()
+
+    /// An intent can arrive while AppKit is still constructing the main window.
+    public static weak var current: MacApp?
+    private static var pendingCommand: DesktopCommand?
+
+    public static func performDesktopCommand(_ command: DesktopCommand) {
+        if let app = current, app.statusItem != nil { app.desktop.present(command) }
+        else { pendingCommand = command }
+    }
     private var askedFor: Person.ID?
     /// What the build says of being told while the app is closed; nil in a build without the push right.
     private let closed: ClosedBuild?
@@ -107,6 +121,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Typeface.registerBundled()
         let app = NSApplication.shared
         app.delegate = self
+        Self.current = self
         app.setActivationPolicy(.regular)
         app.run()
         exit(0)
@@ -121,19 +136,73 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // The system's notifications belong to an app bundle; a bare program has none.
         if Bundle.main.bundleIdentifier != nil {
             let teller = Teller(model: model)
-            teller.looksAt = { [model] chat in NSApp.isActive && NSApp.keyWindow != nil && model.place == .chat(chat) }
+            teller.looksAt = { [weak self] chat in
+                guard let self else { return false }
+                let inPanel = self.desktop.layer.showing && self.desktop.layer.page == .conversation(chat)
+                return inPanel || (self.window?.isKeyWindow == true && NSApp.isActive && self.model.place == .chat(chat))
+            }
+            teller.presentItem = { [weak self] id, chat in self?.desktop.presentItem(id, chat: chat) ?? false }
+            teller.showWindow = { [weak self] in self?.showWindow(nil) }
+            teller.listedQuietly = { [weak self] date in self?.desktop.layer.quietArrival = date }
+            desktop.layer.snooze = { [weak teller] item, chat, interval in
+                guard let teller else { throw SourceProblem.unreachable }
+                try await teller.remindLater(item, in: chat, after: interval)
+            }
             self.teller = teller
         }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = MenuBarMark.image
         item.button?.imagePosition = .imageLeading
         item.button?.setAccessibilityLabel(AssistantWords.appName)
-        item.menu = statusMenu
+        item.button?.target = self
+        item.button?.action = #selector(menuBarPressed(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+        desktop.start()
         window?.center()
         window?.setFrameAutosaveName("main")
-        showWindow(nil)
+        if let command = Self.pendingCommand {
+            Self.pendingCommand = nil
+            desktop.present(command)
+        } else {
+            showWindow(nil)
+        }
         follow()
+    }
+
+    public func applicationDidChangeScreenParameters(_ notification: Notification) {
+        desktop.screensChanged()
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        desktop.keys.remove()
+        desktop.layer.dismiss()
+        if Self.current === self { Self.current = nil }
+    }
+
+    @objc private func menuBarPressed(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+        } else if desktop.layer.showing { desktop.layer.dismiss() }
+        else { desktop.present(desktop.layer.hasQuietArrival ? .updates : .ask) }
+    }
+
+    @objc private func desktopCommand(_ sender: NSMenuItem) {
+        guard let command = DesktopCommand(rawValue: sender.tag) else { return }
+        desktop.present(command)
+    }
+
+    private func addDesktopCommands(to menu: NSMenu) {
+        let entry = add("Tilo Everywhere", nil, to: menu)
+        let commands = NSMenu(title: entry.title)
+        for command in DesktopCommand.allCases {
+            if command == .main || command == .updates { commands.addItem(.separator()) }
+            let item = add(command.title, #selector(desktopCommand(_:)), to: commands, target: self)
+            item.tag = command.rawValue
+            item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+            item.toolTip = command.hint(extraControl: desktop.layer.extraControl)
+        }
+        entry.submenu = commands
     }
 
     /// The window is never dragged smaller than its smallest, whatever its content would allow.
@@ -171,6 +240,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// with what the model holds.
     private func follow() {
         withObservationTracking {
+            desktop.layer.followSession()
             took(waiting: model.waiting, person: model.person)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
@@ -178,7 +248,9 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func took(waiting: Int, person: Person?) {
-        statusItem?.button?.title = waiting > 0 ? String(waiting) : ""
+        statusItem?.button?.title = waiting > 0 ? String(waiting) : (desktop.layer.hasQuietArrival ? "•" : "")
+        statusItem?.button?.toolTip = desktop.layer.hasQuietArrival ? "While you worked" :
+            "Ask Tilo  " + (DesktopCommand.ask.hint(extraControl: desktop.layer.extraControl) ?? "")
         teller?.setBadge(waiting)
         if let person, askedFor != person.id, let teller {
             askedFor = person.id
@@ -241,6 +313,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         let file = submenu(W.fileMenu.said)
         add(W.newSubAgent.said, #selector(newSubAgent(_:)), key: "n", to: file, target: self)
+        addDesktopCommands(to: file)
         file.addItem(.separator())
         add(W.closeWindow.said, #selector(NSWindow.performClose(_:)), key: "w", to: file)
 
@@ -302,6 +375,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             add(W.signOut.said, #selector(signOut(_:)), to: menu, target: self)
         }
         menu.addItem(.separator())
+        addDesktopCommands(to: menu)
         add(W.quit.said, #selector(NSApplication.terminate(_:)), key: "q", to: menu, target: NSApp)
     }
 
@@ -355,6 +429,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Bring the window to the front, and the app with it.
     @objc public func showWindow(_ sender: Any?) {
+        if desktop.layer.showing { desktop.layer.dismiss() }
         window?.makeKeyAndOrderFront(nil)
         // Only an app that stands in the Dock comes forward; a check never does.
         if NSApp.activationPolicy() == .regular { NSApp.activate(ignoringOtherApps: true) }

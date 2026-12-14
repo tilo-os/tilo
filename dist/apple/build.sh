@@ -44,6 +44,8 @@
 #                                cannot reach, for a build signed for development.
 #   TILO_APPLE_DEVICE            the iPhone to install on, when more than one is reachable
 #   TILO_APPLE_SIMULATOR         the simulator to ask (default: the newest iPhone installed)
+#   TILO_FLUID_AUDIO             optional local FluidAudio Swift package for Mac dictation
+#   TILO_PARAKEET_ULTRA          optional local Core ML model directory for that package
 #   TILO_SHELL_SITE              the Tilo site the build opens (default https://tilo.sh)
 #   TILO_SHELL_APP               an app Tilo Shell opens in front on the desktop (default:
 #                                none)
@@ -138,6 +140,11 @@ fi
 products() {
   local scratch="$out/swiftpm-$1" flags=(-c release)
   case "$1" in
+    mac)
+      # Assistant needs Swift Build's extracted App Intents constants even in
+      # toolchains where SwiftPM still defaults to the native build engine.
+      if [ "$app" = assistant ]; then flags+=(--build-system swiftbuild); fi
+      ;;
     iphone)
       flags+=(--triple "arm64-apple-ios$minimum" --sdk "$(xcrun --sdk iphoneos --show-sdk-path)")
       ;;
@@ -599,6 +606,44 @@ faces() {
   [ ! -f "$catalogue/LICENSES/Tilo-Sans-OFL.txt" ] || cp "$catalogue/LICENSES/Tilo-Sans-OFL.txt" "$1/"
 }
 
+# SwiftPM builds an executable here. Its App Intents metadata belongs in the
+# hand-assembled .app's Resources, where Spotlight and Shortcuts look for it.
+assistant_intents() {
+  local resources="$1" sdk toolchain version values inputs="$made/mac/intents" arch
+  arch="$(uname -m)"
+  sdk="$(xcrun --sdk macosx --show-sdk-path)"
+  toolchain="$(cd "$(dirname "$(xcrun --find swiftc)")/../.." && pwd)"
+  version="$(xcrun xcodebuild -version | awk '/Build version/{print $3}')"
+  mkdir -p "$inputs"
+  values="$out/swiftpm-mac/out/Intermediates.noindex/TiloShell.build/Release/AssistantMac-p.build/Objects-normal/$arch"
+  # A whole-module release build emits one file, an incremental build one per source.
+  find "$values" -name '*.swiftconstvalues' -type f | LC_ALL=C sort > "$inputs/constants"
+  [ -s "$inputs/constants" ] || die "the Mac build produced no App Intents constants"
+  printf '%s\n' "$here"/Sources/AssistantMac/*.swift > "$inputs/sources"
+  xcrun appintentsmetadataprocessor --toolchain-dir "$toolchain" --module-name AssistantMac \
+    --sdk-root "$sdk" --xcode-version "$version" --platform-family macOS --deployment-target "$minimum" \
+    --bundle-identifier "$id" --target-triple "$arch-apple-macos$minimum" --output "$resources" \
+    --source-file-list "$inputs/sources" --swift-const-vals-list "$inputs/constants"
+  [ -s "$resources/Metadata.appintents/extract.actionsdata" ] || die "missing Spotlight actions"
+}
+
+assistant_voice() {
+  local resources="$1" component
+  [ -n "${TILO_PARAKEET_ULTRA:-}" ] || return 0
+  [ -n "${TILO_FLUID_AUDIO:-}" ] && [ -f "$TILO_FLUID_AUDIO/LICENSE" ] \
+    || die "set TILO_FLUID_AUDIO to the local FluidAudio checkout"
+  # Copy only the inference files. The source folder may also hold a checkout
+  # or download cache that does not belong in the signed app.
+  mkdir -p "$resources/ParakeetUltra"
+  for component in Encoder.mlmodelc Decoder.mlmodelc JointDecisionv3.mlmodelc Preprocessor.mlmodelc \
+      parakeet_v3_vocab.json parakeet_vocab.json config.json; do
+    [ -e "$TILO_PARAKEET_ULTRA/$component" ] || die "voice model is missing $component"
+    ditto "$TILO_PARAKEET_ULTRA/$component" "$resources/ParakeetUltra/$component"
+  done
+  cp "$TILO_FLUID_AUDIO/LICENSE" "$resources/FluidAudio-LICENSE.txt"
+  cp "$assistant/VoiceCredits.txt" "$resources/"
+}
+
 build_assistant_mac() {
   local bin app="$made/mac/$name.app" size
   ! running "$app" || die "$app is open: quit it first, or it would be replaced under whoever uses it"
@@ -614,6 +659,8 @@ build_assistant_mac() {
   transport "$contents/Info.plist"
   cp -R "$assistant/en.lproj" "$contents/Resources/"
   faces "$contents/Resources/Fonts"
+  assistant_intents "$contents/Resources"
+  assistant_voice "$contents/Resources"
   for size in 16 32 128 256 512; do
     draw "$icons/icon_${size}x${size}.png" "$size"
     draw "$icons/icon_${size}x${size}@2x.png" "$((size * 2))"

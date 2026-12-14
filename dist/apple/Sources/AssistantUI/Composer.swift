@@ -694,6 +694,7 @@ struct MarkdownField: NSViewRepresentable {
     let registerCancelStepping: ((@MainActor () -> Bool)?) -> Void
     var focusChanged: (Bool) -> Void = { _ in }
     let onSend: () -> Void
+    var desktopPrompt = false
     @Environment(\.colorScheme) private var scheme
 
     static let tallest: CGFloat = 220
@@ -772,6 +773,9 @@ struct MarkdownField: NSViewRepresentable {
               let storage = view.textStorage
         else { return nil }
         let height = FieldStyle.height(of: storage, width: width, scheme: scheme)
+        if desktopPrompt {
+            return CGSize(width: width, height: min(max(height, 28), 140))
+        }
         return CGSize(width: width, height: min(max(height, 22), Self.tallest))
     }
 
@@ -883,6 +887,25 @@ struct MarkdownField: NSViewRepresentable {
         func style(_ view: NSTextView, _ scheme: ColorScheme, writing: Bool? = nil) {
             // While a letter is being put together, the system owns how it looks.
             guard !view.hasMarkedText(), let storage = view.textStorage else { return }
+            if parent.desktopPrompt {
+                let font = NSFont.systemFont(ofSize: 21)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.minimumLineHeight = 28
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: font, .kern: -0.35, .paragraphStyle: paragraph,
+                    .foregroundColor: RosterColor.ink.fieldColor(scheme),
+                ]
+                if storage.length > 0 && !storage.attributes(at: 0, effectiveRange: nil).isEmpty {
+                    if storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont != font ||
+                       storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor != attributes[.foregroundColor] as? NSColor {
+                        storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+                    }
+                }
+                view.typingAttributes = attributes
+                // An empty prompt contains no drawn or static caret next to the placeholder.
+                view.insertionPointColor = storage.length == 0 ? .clear : RosterColor.ink.fieldColor(scheme)
+                return
+            }
             let writing = writing ?? (view.window?.firstResponder === view)
             FieldStyle.apply(to: storage, selection: writing ? view.selectedRange() : nil, scheme: scheme)
             view.typingAttributes = FieldStyle.base(scheme)

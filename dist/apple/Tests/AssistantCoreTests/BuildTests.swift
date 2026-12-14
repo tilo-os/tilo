@@ -22,8 +22,11 @@ final class BuildTests: XCTestCase {
     set -euo pipefail
     script="$1"; work="$2"; what="$3"
     source "$script" assistant
-    made="$work/made"; team=TESTTEAM00; identity="A Made Up Signer"
+    made="$work/made"; out="$work/out"; team=TESTTEAM00; identity="A Made Up Signer"
     mkdir -p "$work/bin"
+    constants="$out/swiftpm-mac/out/Intermediates.noindex/TiloShell.build/Release/AssistantMac-p.build/Objects-normal/$(uname -m)"
+    mkdir -p "$constants"
+    printf '[]' > "$constants/AssistantMac-primary.swiftconstvalues"
     for one in AssistantMac AssistantPhone AssistantWidgets AssistantNotice; do printf '%s' "$one" > "$work/bin/$one"; done
     products() { printf '%s\n' "$work/bin"; }
     running() { return 1; }
@@ -31,7 +34,29 @@ final class BuildTests: XCTestCase {
     draw() { printf picture > "$1"; }
     sips() { while [ $# -gt 1 ]; do [ "$1" != --out ] || printf picture > "$2"; shift; done; }
     iconutil() { printf icons > "$5"; }
-    xcrun() { printf '26.4\n'; }
+    xcrun() {
+      case "$1" in
+        --find) printf '%s/bin/swiftc\n' "$work" ;;
+        xcodebuild) printf 'Xcode 26.4\nBuild version TEST\n' ;;
+        appintentsmetadataprocessor)
+          local dest="" sources="" values=""
+          shift
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --output) dest="$2" ;;
+              --source-file-list) sources="$2" ;;
+              --swift-const-vals-list) values="$2" ;;
+            esac
+            shift 2
+          done
+          [ -s "$values" ] && [ -s "$(head -n1 "$values")" ] || return 1
+          grep -q '/DesktopIntents.swift$' "$sources" || return 1
+          mkdir -p "$dest/Metadata.appintents"
+          printf '{"actions":{}}' > "$dest/Metadata.appintents/extract.actionsdata"
+          ;;
+        *) printf '26.4\n' ;;
+      esac
+    }
     security() { cat "$4"; }
     codesign() { printf '%s\n' "$*" >> "$work/signed.txt"; }
     git() {
@@ -182,6 +207,7 @@ final class BuildTests: XCTestCase {
     private static let macFiles = [
         "Contents/Info.plist", "Contents/MacOS/TiloAssistant", "Contents/Resources/AppIcon.icns",
         "Contents/Resources/Fonts/face", "Contents/Resources/en.lproj/Localizable.strings",
+        "Contents/Resources/Metadata.appintents/extract.actionsdata",
     ].sorted()
     private static var macRights: NSDictionary {
         [

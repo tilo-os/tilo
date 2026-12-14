@@ -12,6 +12,10 @@ import UserNotifications
 public final class Teller: NSObject {
     /// Whether the person is looking at this conversation right now: what they see is not told again.
     public var looksAt: (Chat) -> Bool = { _ in false }
+    /// A desktop notification may open its live detail without bringing up the main window.
+    public var presentItem: ((Item.ID, Chat) -> Bool)?
+    public var showWindow: (() -> Void)?
+    public var listedQuietly: ((Date) -> Void)?
 
     private let center = UNUserNotificationCenter.current()
     private let model: AssistantModel
@@ -47,6 +51,7 @@ public final class Teller: NSObject {
             if notice.kind != .quiet { model.saw(item.id, in: chat) }
             return
         }
+        if !notice.interrupts { listedQuietly?(item.at) }
         hand(notice, of: item, quietly: false)
     }
 
@@ -65,6 +70,12 @@ public final class Teller: NSObject {
     }
 
     private func hand(_ notice: Notice, of item: Item, quietly: Bool) {
+        let content = content(for: notice, of: item, quietly: quietly)
+        center.add(UNNotificationRequest(identifier: Teller.request(item), content: content, trigger: nil),
+                   withCompletionHandler: nil)
+    }
+
+    private func content(for notice: Notice, of item: Item, quietly: Bool) -> UNNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         if let subtitle = notice.subtitle { content.subtitle = subtitle }
@@ -88,11 +99,29 @@ public final class Teller: NSObject {
             register(content.categoryIdentifier, answer: answer.title)
         }
         content.userInfo = fields
-        center.add(UNNotificationRequest(identifier: Teller.request(item), content: content, trigger: nil),
-                   withCompletionHandler: nil)
+        return content
     }
 
+    #if os(macOS)
+    func remindLater(_ item: Item, in chat: Chat, after delay: TimeInterval) async throws {
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            throw SourceProblem.refused("Allow Tilo notifications in System Settings to be reminded later.")
+        }
+        guard let current = model.conversation(chat).items.first(where: { $0.id == item.id }),
+              let notice = NoticePlan.notice(for: current, in: chat), notice.kind != .quiet else {
+            throw SourceProblem.refused("This update is no longer waiting.")
+        }
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+        let id = Self.request(current)
+        try await center.add(UNNotificationRequest(identifier: id, content: content(for: notice, of: current, quietly: false),
+                                                   trigger: trigger))
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+    }
+    #endif
+
     public func withdraw(_ item: Item) {
+        center.removePendingNotificationRequests(withIdentifiers: [Teller.request(item)])
         center.removeDeliveredNotifications(withIdentifiers: [Teller.request(item)])
     }
 
@@ -164,8 +193,13 @@ public final class Teller: NSObject {
         guard let resolved = route.resolve(conversations: model.conversations.mapValues(\.items), tasks: model.tasks) else { return false }
         switch resolved {
         case .item(let item, let chat):
-            model.show(item, in: chat); model.saw(item, in: chat)
+            if presentItem?(item, chat) != true {
+                model.show(item, in: chat)
+                showWindow?()
+            }
+            model.saw(item, in: chat)
         case .task(_, let item, let state):
+            showWindow?()
             let tab: AssistantModel.PanelTab = state == .upNext ? .upNext : state == .resolved ? .resolved : .active
             if let item { model.show(item, in: .main); model.saw(item, in: .main) } else { model.open(.main) }
             model.showTasks(tab)

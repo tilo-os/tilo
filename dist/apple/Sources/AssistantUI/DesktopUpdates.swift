@@ -1,0 +1,198 @@
+#if os(macOS)
+import AppKit
+import AssistantCore
+import SwiftUI
+
+/// The system owns the banner. This view appears only after the person opens it.
+/// The source item is re-resolved for every update, including on another device.
+struct DesktopNotice: View {
+    let layer: DesktopLayer
+    let id: Item.ID
+    let chat: Chat
+
+    private func context(_ item: Item) -> String {
+        switch item.content {
+        case .brief(let brief):
+            if let date = brief.begins { return (item.task?.title ?? "Brief") + "  ·  " + date.formatted(date: .omitted, time: .shortened) }
+            return item.task?.title ?? "Brief"
+        case .reminder:
+            let when = abs(item.at.timeIntervalSinceNow) < 60 ? "Now" :
+                item.at.formatted(date: Calendar.current.isDateInToday(item.at) ? .omitted : .abbreviated, time: .shortened)
+            return "Reminder  ·  " + when
+        case .question: return item.task?.title ?? "Needs your input"
+        case .event: return "Schedule"
+        default: return item.task?.title ?? layer.title(of: chat)
+        }
+    }
+
+    private func deciding(_ item: Item) -> Bool {
+        guard case .question(let question) = item.content else { return false }
+        return question.waits && !question.choices.isEmpty && item.offers.isEmpty
+    }
+
+    private func reminder(_ item: Item) -> Bool {
+        if case .reminder = item.content { return true }
+        return false
+    }
+
+    var body: some View {
+        if let item = layer.notice(id, in: chat) {
+            DesktopHeader(layer: layer, title: context(item), back: false, compact: true)
+            VStack(alignment: .leading, spacing: 7) {
+                switch item.content {
+                case .brief(let brief):
+                    Text(brief.title).desktopType(19, .semibold).lineSpacing(2).frame(minHeight: 25)
+                    RosterParagraph(words: brief.text).desktopType(15, color: RosterColor.ink2)
+                        .lineSpacing(3).frame(minHeight: 22)
+                case .reminder(let words):
+                    let title = item.notice ?? item.said
+                    Text(title).desktopType(19, .semibold).frame(minHeight: 25)
+                    if title != item.said {
+                        RosterParagraph(words: words).desktopType(15, color: RosterColor.ink2).frame(minHeight: 22)
+                    }
+                case .question(let question):
+                    let lines = question.text.split(maxSplits: 1, whereSeparator: \.isNewline)
+                    Text(lines.first.map { Markdown.plain(String($0)) } ?? item.said)
+                        .desktopType(19, .semibold).frame(minHeight: 25)
+                    if lines.count > 1 {
+                        RosterParagraph(words: String(lines[1])).desktopType(15, color: RosterColor.ink2).frame(minHeight: 22)
+                    }
+                    if question.waits && !question.choices.isEmpty {
+                        DesktopChoices(layer: layer, chat: chat, item: item, question: question)
+                    } else if let choice = question.choices.first(where: { $0.id == question.answer }) {
+                        Label(choice.title, systemImage: "checkmark").desktopType(15, .medium)
+                    }
+                case .secret, .connection:
+                    Text("Finish this request in Assistant.").desktopType(17, .medium)
+                case .message:
+                    Text(item.said).desktopType(16).lineSpacing(3)
+                case .event(let event):
+                    Text(item.said).desktopType(17, .medium)
+                    if event.answer == nil && event.settled == nil {
+                        ForEach(event.choices) { choice in
+                            DesktopRow(icon: "calendar", title: choice.title, detail: "") {
+                                layer.performAsync {
+                                    try await layer.model.source.answer(event.question, with: choice.id)
+                                    try Task.checkCancellation()
+                                    layer.go(.conversation(chat))
+                                }
+                            }.disabled(layer.busy)
+                        }
+                    }
+                default: Text(item.said).desktopType(18, .medium).lineSpacing(3)
+                }
+                DesktopResources(layer: layer, item: item, chat: chat)
+                if item.offers.count > 1 {
+                    ForEach(item.offers.dropFirst()) { offer in
+                        DesktopRow(icon: "arrow-up-right", title: offer.title, detail: offer.by ?? "") {
+                            layer.take(offer, for: item, in: chat)
+                        }.disabled(layer.busy)
+                    }
+                }
+            }.fixedSize(horizontal: false, vertical: true).desktopStretch()
+                .padding(.horizontal, 21).padding(.top, 4).padding(.bottom, 17)
+            if deciding(item) {
+                HStack {
+                    DesktopButton("Decide later", action: layer.dismiss)
+                    Spacer(minLength: 0)
+                    if layer.busy { ProgressView().controlSize(.small) }
+                }
+                .padding(.horizontal, 14).padding(.bottom, 12).disabled(layer.busy)
+            } else {
+                if !reminder(item) { DesktopLine() }
+                HStack(spacing: 6) {
+                    if layer.busy { ProgressView().controlSize(.small) }
+                    Spacer(minLength: 0)
+                    if let notice = NoticePlan.notice(for: item, in: chat),
+                       notice.kind == .brief || notice.kind == .reminder {
+                        DesktopButton("In 10 min") { layer.remindLater(item, in: chat) }
+                    }
+                    if let first = item.offers.first {
+                        DesktopButton(first.title, .primary) { layer.take(first, for: item, in: chat) }
+                    } else if reminder(item) {
+                        DesktopButton("Done", .primary) {
+                            layer.model.saw(item.id, in: chat)
+                            layer.dismiss()
+                        }
+                    } else {
+                        DesktopButton("Open Assistant", .secondary, action: layer.expand)
+                    }
+                }.disabled(layer.busy).padding(.horizontal, 15).frame(height: reminder(item) ? 54 : 62)
+            }
+        } else {
+            DesktopHeader(layer: layer, title: "Tilo", back: false, compact: true)
+            DesktopEmpty(title: "This update is no longer available.", detail: "Open Assistant to see what’s current.")
+            DesktopButton("Open Assistant", .primary, action: layer.expand).padding(.bottom, 18)
+        }
+    }
+}
+
+extension DesktopEntry {
+    var headline: String {
+        switch item.content {
+        case .brief(let brief): return brief.title
+        case .question(let question):
+            return question.text.split(whereSeparator: \.isNewline).first.map { Markdown.plain(String($0)) } ?? item.said
+        default: return item.notice ?? item.said
+        }
+    }
+
+    var symbol: String {
+        switch item.content {
+        case .reminder: "bell"
+        case .brief: "doc.text"
+        case .event: "calendar"
+        default: item.waits ? "bubble.left" : "check"
+        }
+    }
+}
+
+struct DesktopUpdates: View {
+    let layer: DesktopLayer
+
+    var body: some View {
+        let items = layer.updates
+        DesktopHeader(layer: layer, title: "While you worked", back: false, compact: true)
+        if items.isEmpty {
+            DesktopEmpty(title: "You’re caught up", detail: "Briefs, reminders and quiet updates will appear here.")
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(items) { entry in
+                        let item = entry.item
+                        Button {
+                            layer.model.saw(item.id, in: entry.chat)
+                            layer.go(.item(item.id, entry.chat))
+                        } label: {
+                            HStack(alignment: .top, spacing: 11) {
+                                DesktopIcon(entry.symbol, 16).padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(entry.headline).desktopType(15, .medium).lineLimit(1)
+                                    Text(item.keptQuiet ?? item.task?.title ?? (item.waits ? "Waiting for you" : layer.title(of: entry.chat)))
+                                        .desktopType(13, color: DesktopStyle.dim).lineLimit(1)
+                                }.desktopStretch()
+                                DesktopIcon("cr", 14)
+                            }.padding(.horizontal, 9).frame(minHeight: 57).contentShape(Rectangle())
+                        }.buttonStyle(DesktopPress()).help(entry.headline)
+                    }
+                }.padding(.horizontal, 12)
+            }.frame(height: min(CGFloat(items.count) * 59 - 2, 175)).padding(.bottom, 12)
+        }
+        DesktopLine()
+        HStack {
+            Button {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=so.tilo.assistant") {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                Label("Notifications", systemImage: "bell").desktopType(13, color: RosterColor.ink2).padding(7)
+            }.buttonStyle(DesktopPress())
+            Spacer()
+            DesktopButton("Done", .secondary) {
+                layer.reviewedThrough = items.first?.item.at
+                layer.dismiss()
+            }
+        }.padding(.horizontal, 15).frame(height: 56)
+    }
+}
+#endif
