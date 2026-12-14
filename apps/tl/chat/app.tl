@@ -1348,9 +1348,53 @@ action attach(d: Draft, files: List<File>) (
     d.files = [d.files, files].flat_map(x -> x)
 }
 
+/// Ensures the invoker has a private draft for `to` and attaches `files` to it, so any view over
+/// a conversation (such as Assistant) can attach files without duplicating draft creation.
+action attach_to(all: Conversations, to: TextChannel | Thread | Direct, files: List<File>) (
+    icon: .paperclip,
+    label: "Attach files",
+    did: "attached files",
+) {
+    let d = all.drafts.find(x -> x.conversation == to and writes_in(x, invoker))
+        ?? all.drafts.insert(Draft(conversation: to, body: RichText("")))
+    d.files = [d.files, files].flat_map(x -> x)
+}
+
+/// Ensures a direct conversation with `who` and attaches `files` to the invoker's draft there.
+action attach_to_person(all: Conversations, who: Actor, files: List<File>) (
+    icon: .paperclip,
+    label: "Attach files",
+    did: "attached files",
+) {
+    let conv = message_person(all, who)
+    attach_to(all, conv, files)
+}
+
 /// Takes a file off the message a person is writing, before it is sent.
 action detach(d: Draft, file: File) (icon: .x, label: "Remove the file") {
     d.files = d.files.filter(f -> f.url() != file.url())
+}
+
+/// `me`'s private draft for `to`, when one exists.
+fn draft_for(all: Conversations, to: TextChannel | Thread | Direct, me: Actor) -> Option<Draft> {
+    all.drafts.find(x -> x.conversation == to and writes_in(x, me))
+}
+
+/// Posts `body` to `to` along with any files queued on the invoker's private draft for `to`,
+/// clearing those queued files in the same change so one send is one undoable step.
+action send_with_files(
+    all: Conversations,
+    to: TextChannel | Thread | Direct,
+    body: RichText,
+    reply_to: Option<Message> = .none,
+) -> Message uses notify (icon: .send, label: "Send", did: "wrote a message") {
+    let draft = draft_for(all, to, invoker)
+    let carried = if let writing = draft { writing.files } else { [] }
+    let sent = send(to, body, reply_to: reply_to, attachments: carried)
+    if let writing = draft {
+        writing.files = []
+    }
+    sent
 }
 
 /// Opens the file a message carries in the app that opens its kind: the file reaches that app as
@@ -1386,12 +1430,23 @@ fn refusal_of(f: Attached) -> Option<workspace.Refusal> {
 
 /// Writes `body` to `who`, a person or an agent, in the one direct conversation with them: the
 /// one already open, else a new one in the sidebar. The message is sent as every message is.
-action write_to(all: Conversations, who: Actor, body: RichText) -> Message uses notify (
-    icon: .send,
-    label: "Write to",
-) {
+action write_to(
+    all: Conversations,
+    who: Actor,
+    body: RichText,
+    reply_to: Option<Message> = .none,
+    attachments: List<File> = [],
+) -> Message uses notify (icon: .send, label: "Write to") {
     let d = message_person(all, who)
-    send(d, body)
+    let draft = draft_for(all, d, invoker)
+    let carried = if let writing = draft {
+        [attachments, writing.files].flat_map(x -> x)
+    } else { attachments }
+    let sent = send(d, body, reply_to: reply_to, attachments: carried)
+    if let writing = draft {
+        writing.files = []
+    }
+    sent
 }
 
 /// Writes down what has been said in a conversation so far, replacing what was written before:
@@ -1874,6 +1929,17 @@ fn mine(t: Thread) -> Bool {
     created(t)?.mine ?? false
 }
 
+/// Renames a thread. Its starter or a moderator may.
+action rename_thread(t: Thread, name: Text) (
+    icon: .pencil,
+    label: "Rename thread",
+    did: "renamed a thread",
+) {
+    require moderates(invoker) or mine(t) "Only who started it or a moderator renames a thread"
+    require name.trim() != "" "Name the thread first"
+    t.name = name.trim()
+}
+
 /// Sets a thread aside once its talk is done, keeping everything said in it, or reopens it. Its
 /// chip says so under the message it started from; a reply in it reopens it. The person who
 /// started it or a moderator does this.
@@ -2006,6 +2072,11 @@ action report(to: TextChannel | Thread | Direct, m: Message, reason: Text = "") 
 /// Copies what a message says, as plain words, to the clipboard.
 action copy_text(m: Message) uses clipboard (icon: .copy, label: "Copy text") {
     clipboard.copy(m.body.text)
+}
+
+/// Copies a generated view's tilolang source code to the clipboard.
+action copy_view_source(m: Message) uses clipboard (icon: .copy, label: "Copy source") {
+    clipboard.copy(m.sent_view)
 }
 
 /// A conversation as a Markdown file, which the system's one Export… lists and saves where the
@@ -4149,70 +4220,7 @@ view message(
     if m.turn != "" {
         turn_steps(m)
     }
-    if not m.attachments.is_empty() {
-        stack(gap: .tight) {
-            // A picture shows as it looks, at its own shape and no wider than a reading column;
-            // its name under it opens it in the app that shows its kind. A picture the host did
-            // not keep shows no frame to fail in, and its chip below says why.
-            for f in m.attachments {
-                if f.media.starts_with("image/") and refusal_of(f) == .none {
-                    stack(gap: .tight) {
-                        ui.Image(src: f.blob, alt: f.name, fit: .contain, max: 20rem)
-                        ui.Chip(f.name, icon: .file_image) {
-                            on press: open_attachment(f)
-                        }
-                    }
-                }
-            }
-            row(gap: .tight, wrap: true) {
-                for f in m.attachments {
-                    if let _ = refusal_of(f) {
-                        ui.Chip(f.name, icon: .triangle_alert, tone: .warning) {
-                            on press: open_attachment(f)
-                        }
-                    } else if f.media.starts_with("video/") {
-                        // A recording, a problem report's above all: what the row offers is
-                        // watching what happened again.
-                        ui.Button("Replay {f.name}", icon: .play, size: .small) {
-                            on press: open_attachment(f)
-                        }
-                    } else if not f.media.starts_with("image/") {
-                        // A picture stands above as itself, with its name; what is left is a file.
-                        ui.Chip(f.name, icon: .paperclip) {
-                            on press: open_attachment(f)
-                        }
-                    }
-                }
-            }
-            for f in m.attachments {
-                if let r = refusal_of(f) {
-                    ui.StatusLine(
-                        if r.limit == "file" {
-                            "The host didn't keep {f.name}: it is larger than the {std.mib(r.allowed)} it keeps of one file."
-                        } else if r.limit == "member" {
-                            "The host didn't keep {f.name}: this person's files take more than their {std.mib(r.allowed)}."
-                        } else if r.limit == "hourly" {
-                            "The host didn't keep {f.name}: this person posted more than {std.mib(r.allowed)} this hour."
-                        } else if r.limit == "workspace" {
-                            "The host didn't keep {f.name}: the workspace keeps more than {std.mib(r.allowed)} on it."
-                        } else {
-                            "The host didn't keep {f.name}: it is more than the {std.mib(r.allowed)} this host keeps."
-                        },
-                        status: .warning,
-                    )
-                    ui.Text(
-                        if r.raise == "host" {
-                            "The host's person can raise it in the server's settings."
-                        } else {
-                            "The workspace's owners can raise it in Settings, under Content limits."
-                        },
-                        role: .caption,
-                        secondary: true,
-                    )
-                }
-            }
-        }
-    }
+    attachments(m)
     if not m.outside_emoji.is_empty() {
         row(gap: .tight, align: .center) {
             for e in m.outside_emoji {
@@ -4250,35 +4258,100 @@ view message(
     std.linked(m, compact: true, without: listed)
 }
 
+/// Shared rendering for a message's attached files, images, videos, and host content-limit notes.
+view attachments(m: Message) {
+    if not m.attachments.is_empty() {
+        stack(gap: .tight) {
+            for f in m.attachments {
+                if f.media.starts_with("image/") and refusal_of(f) == .none {
+                    stack(gap: .tight) {
+                        ui.Image(src: f.blob, alt: f.name, fit: .contain, max: 20rem)
+                        ui.Chip(f.name, icon: .file_image) {
+                            on press: open_attachment(f)
+                        }
+                    }
+                }
+            }
+            row(gap: .tight, wrap: true) {
+                for f in m.attachments {
+                    if let _ = refusal_of(f) {
+                        ui.Chip(f.name, icon: .triangle_alert, tone: .warning) {
+                            on press: open_attachment(f)
+                        }
+                    } else if f.media.starts_with("video/") {
+                        ui.Button("Replay {f.name}", icon: .play, size: .small) {
+                            on press: open_attachment(f)
+                        }
+                    } else if not f.media.starts_with("image/") {
+                        ui.Chip(f.name, icon: .paperclip) {
+                            on press: open_attachment(f)
+                        }
+                    }
+                }
+            }
+            for f in m.attachments {
+                if let r = refusal_of(f) {
+                    ui.StatusLine(
+                        if r.limit == "file" {
+                            "The host didn't keep {f.name}: it is larger than the {std.mib(r.allowed)} it keeps of one file."
+                        } else if r.limit == "member" {
+                            "The host didn't keep {f.name}: this person's files take more than their {std.mib(r.allowed)}."
+                        } else if r.limit == "hourly" {
+                            "The host didn't keep {f.name}: this person posted more than {std.mib(r.allowed)} this hour."
+                        } else if r.limit == "workspace" {
+                            "The host didn't keep {f.name}: the workspace keeps more than {std.mib(r.allowed)} on it."
+                        } else {
+                            "The host didn't keep {f.name}: it is more than the {std.mib(r.allowed)} this host keeps."
+                        },
+                        status: .warning,
+                    )
+                    ui.Text(
+                        if r.raise == "host" {
+                            "The host's person can raise it in the server's settings."
+                        } else {
+                            "The workspace's owners can raise it in Settings, under Content limits."
+                        },
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /// The agent's turn a reply is, as the invocation that wrote it stands on the system's dispatch:
 /// each step it took, what it asks the person, and what its model calls cost. Stop while it runs,
 /// which cancels the invocation; Retry once it ended, which runs it again into this message.
 view turn_steps(m: Message) {
     if let t = invoked(m.turn) {
-        // What the turn is doing stands on one line, and what it did folds under it: an answer
-        // read for its words is not run through a dozen steps, and one that is working shows
-        // them as they come. Stop and Retry stay on the line, where the turn stands.
-        ui.DisclosureRow(
-            turn_said(t),
-            dense: true,
-            expanded: if t.state == "running" or t.state == "waiting" {
-                .some(true)
-            } else { .none },
-        ) {
-            trailing: {
-                if t.state == "running" or t.state == "waiting" {
-                    button(host.cancel(t.record), icon_only: true)
-                } else if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
-                    button(host.retry(t.record), icon_only: true)
+        let active = t.state == "running" or t.state == "waiting"
+        let show = not t.calls.is_empty()
+            or t.failure != ""
+            or t.state == "failed"
+            or t.state == "cancelled"
+            or active and not m.body.is_empty()
+        if show {
+            ui.DisclosureRow(
+                turn_said(t),
+                dense: true,
+                expanded: if active or t.state == "failed" { .some(true) } else { .none },
+            ) {
+                trailing: {
+                    if active {
+                        button(host.cancel(t.record), icon_only: true)
+                    } else if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
+                        button(host.retry(t.record), icon_only: true)
+                    }
                 }
-            }
-            for c in t.calls {
-                if let s = invoked(c) {
-                    turn_step(c, s)
+                for c in t.calls {
+                    if let s = invoked(c) {
+                        turn_step(c, s)
+                    }
                 }
-            }
-            if t.failure != "" {
-                ui.Text(t.failure, role: .caption)
+                if t.failure != "" {
+                    ui.Text(t.failure, role: .caption)
+                }
             }
         }
     }
@@ -4417,14 +4490,22 @@ view turn_step(call_id: Text, s: host.Invoked) {
     }
 }
 
-/// What a step did, in a line: what it was called, else what its change did, else the app it
-/// acted in. Never the call itself, which is code rather than words.
+/// What a step did, in a line: what it was called, else what its change did, else the app and
+/// humanized verb it acted on.
 fn step_said(s: host.Invoked, place: Option<device.App>) -> Text {
     if s.title != "" {
         s.title
     } else if s.summary != "" {
         s.summary
-    } else if let a = place { "Used {a.name}" } else { "A step" }
+    } else {
+        let parts = s.action.split("#")
+        let verb = if parts.len() > 1 {
+            (parts.at(1) ?? "").replace("_", " ").replace("-", " ").trim()
+        } else { "" }
+        if let a = place {
+            if verb != "" { "{a.name} · {verb}" } else { "Used {a.name}" }
+        } else if verb != "" { verb } else { "A step" }
+    }
 }
 
 /// The installed app a step acted in, as its call names it (`<app>#<action>`): none for a step
@@ -4554,6 +4635,9 @@ view sent_view_card(m: Message) {
                         ui.Button("Save changes", icon: .check, role: .primary, size: .small) {
                             on press: rewrite_view(m, title: view_title, definition: view_source)
                                 .then(set(editing_view, false))
+                        }
+                        ui.Button("Copy source", icon: .copy, role: .plain, size: .small) {
+                            on press: copy_view_source(m)
                         }
                         ui.Button("Cancel", role: .plain, size: .small) {
                             on press: set(editing_view, false)

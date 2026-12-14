@@ -826,7 +826,10 @@ pub fn argument_json(
             owner(&key.app)?.type_named(&key.name).cloned()
         };
         let declared = found.ok_or_else(|| format!("unknown type `{}`", key.name))?;
-        Ok((declared.id == target.ty).then(|| {
+        let matches_ty = declared.id == target.ty
+            || target.ty == format!("{}#{}", key.app, declared.name)
+            || target.ty == format!("{}#{}", key.app, declared.id);
+        Ok(matches_ty.then(|| {
             serde_json::json!({
                 "app": key.app,
                 "kind": crate::surface::resource_type(key),

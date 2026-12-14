@@ -2040,14 +2040,22 @@ impl Core {
     }
 
     /// How the invocation a view waits on ended: `Some(true)` done, `Some(false)` failed or
-    /// refused, `None` while it still runs. An ended one is no longer waited on.
+    /// refused, `None` while it still runs. Does not remove the entry so every follow-up chained
+    /// on the same invocation (`a.then(b).then(c)`) observes its completion before
+    /// [`Self::forget_awaited`] clears it.
     pub(crate) fn awaited_end(&self, invocation: &str) -> Option<bool> {
+        self.awaited.borrow().get(invocation).copied().flatten()
+    }
+
+    /// Stop tracking invocations whose follow-ups have been drained.
+    pub(crate) fn forget_awaited(&self, invocations: &[RunId]) {
+        if invocations.is_empty() {
+            return;
+        }
         let mut awaited = self.awaited.borrow_mut();
-        let end = awaited.get(invocation).copied().flatten();
-        if end.is_some() {
+        for invocation in invocations {
             awaited.remove(invocation);
         }
-        end
     }
 
     /// Answer the run `journal` was a step of, if it was: its outcome is that run's next

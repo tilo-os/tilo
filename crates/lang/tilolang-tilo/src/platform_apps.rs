@@ -403,6 +403,7 @@ impl Roots {
                     // A root that keeps answering nothing is not waited on forever: past
                     // [`PENDING_WAIT`] it is said unreadable, so a view shows what could not be
                     // read instead of the defaults a device with nothing to show reads as.
+                    Seen::Pending if host.reads_in_workspace(target) => {}
                     Seen::Pending => {
                         moved |= Self::unanswered(
                             &mut self.refused,
@@ -411,9 +412,16 @@ impl Roots {
                             runtime,
                         );
                     }
-                    Seen::Reading(_) if host.reads_in_workspace(target) => {}
+                    Seen::Reading(_) if host.reads_in_workspace(target) => {
+                        let id = target.id_string();
+                        self.pending_since.remove(&id);
+                        self.refused.remove(&id);
+                    }
                     Seen::Reading(reading) => {
-                        let reading = match self.prefs_defaults.get(&target.id_string()) {
+                        let id = target.id_string();
+                        self.pending_since.remove(&id);
+                        self.refused.remove(&id);
+                        let reading = match self.prefs_defaults.get(&id) {
                             Some(defaults) => over_defaults(defaults, &reading),
                             None => reading,
                         };
@@ -628,5 +636,76 @@ mod tests {
             "the reading says why it could not be read: {reading}"
         );
         assert!(!roots.read(&host, |_| true), "and it is not said again");
+    }
+
+    /// A transient `Pending` that arrives after a root already delivered a `Reading` starts a
+    /// fresh wait rather than reusing the initial startup timestamp and immediately marking the
+    /// root unreadable.
+    #[test]
+    fn a_reading_resets_pending_wait_so_later_transient_pending_does_not_mark_unreadable() {
+        let host = Host::open(
+            ResourceStore::in_memory(),
+            Actor::from(MemberId::person("ada")),
+            None,
+            || None,
+        )
+        .expect("a host over the in-memory store");
+        host.load_builtin(
+            "app test.platform \"Roots\"\n\ntype Thing {\n    name: Text\n}\n\nroot thing: Thing\n\nview thing(t: Thing) {\n    text(t.name)\n}\n\ndefault view thing for Thing\n",
+            "",
+        )
+        .expect("the app loads over the in-memory store");
+        let target = crate::runtime::ResourceRef::root(
+            "devices/ada/test.platform/root-thing".to_owned(),
+            "test.platform#Thing".to_owned(),
+        );
+        struct Scripted(std::sync::Mutex<std::collections::VecDeque<Seen>>);
+        impl Reading for Scripted {
+            fn latest(&self) -> Option<Seen> {
+                self.0.lock().unwrap().pop_front()
+            }
+        }
+        let queue = std::sync::Arc::new(Scripted(std::sync::Mutex::new(
+            std::collections::VecDeque::from([
+                Seen::Pending,
+                Seen::Reading(r#"{"name":"ready"}"#.to_owned()),
+            ]),
+        )));
+        struct Shared(std::sync::Arc<Scripted>);
+        impl Reading for Shared {
+            fn latest(&self) -> Option<Seen> {
+                self.0.latest()
+            }
+        }
+        let mut roots = Roots {
+            followed: vec![(
+                target.clone(),
+                Box::new(Shared(std::sync::Arc::clone(&queue))),
+            )],
+            ..Roots::default()
+        };
+        assert!(roots.read(&host, |_| true), "initial reading lands");
+        assert!(
+            !roots.pending_since.contains_key(&target.id_string()),
+            "a delivered reading clears any prior pending timestamp"
+        );
+        assert!(!roots.refused.contains(&target.id_string()));
+
+        // A transient Pending much later must start a fresh wait, never mark unreadable at once.
+        queue.0.lock().unwrap().push_back(Seen::Pending);
+        assert!(
+            !roots.read(&host, |_| true),
+            "fresh pending does not mark unreadable"
+        );
+        assert!(!roots.refused.contains(&target.id_string()));
+        let (reading, _) = host
+            .runtime()
+            .reading(&target)
+            .expect("the root keeps its last reading");
+        assert_eq!(
+            reading.get("name").and_then(serde_json::Value::as_str),
+            Some("ready")
+        );
+        assert!(reading.get(UNREADABLE).is_none());
     }
 }

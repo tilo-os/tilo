@@ -795,10 +795,17 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
     open.poll_patches().expect("the draft reaches the window");
     select(&mut open, "/new-chat");
     assert_shows(&mut open, "What can I do for you?");
+    // The first thread auto-titled from its first prompt in the sidebar, while its draft and
+    // messages stay isolated from the newly opened chat.
     assert!(
         shown(&mut open)
             .iter()
-            .all(|word| !word.contains("First chat"))
+            .all(|word| !word.contains("First chat draft")),
+        "the first chat's unsent draft must not leak into a new chat"
+    );
+    assert!(
+        open.tree().of_kind("ui.ListItem").is_empty(),
+        "the newly opened chat has no messages from the first chat"
     );
 
     let input = key_of(&open, "ui.RichInput");
@@ -814,10 +821,22 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
 
     select(&mut open, &format!("/thread/{}", first.id_string()));
     assert_shows(&mut open, "First chat only");
+    let first_messages: Vec<String> = open
+        .tree()
+        .of_kind("ui.ListItem")
+        .into_iter()
+        .flat_map(nodes)
+        .filter_map(|n| match n.props.get("value") {
+            Some(Value::Rich(r)) => Some(r.written_text()),
+            Some(Value::Text(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
     assert!(
-        shown(&mut open)
+        first_messages
             .iter()
-            .all(|word| !word.contains("Second chat"))
+            .all(|word| !word.contains("Second chat")),
+        "the first chat's messages must stay isolated from the second chat: {first_messages:?}"
     );
     select(&mut open, "/chat");
     assert_shows(&mut open, "What can I do for you?");
@@ -2216,5 +2235,244 @@ fn large_conversation_renders_visible_window_in_constant_items_and_searches() {
             .iter()
             .any(|t| t.contains("Needle message quartz-7741")),
         "scrolling to middle renders needle message: {mid_text:?}"
+    );
+}
+
+/// QoL features across Assistant chats: auto-titling new threads, manual rename, archive & restore
+/// (tucked behind the Archived toggle while archived), message hover actions (Copy text, Reply,
+/// Edit message, Regenerate, Continue, Pin, Delete), file attach trigger, and Skills quick-picker.
+#[test]
+fn assistant_qol_threads_hover_actions_attachments_and_skills() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+
+    // Seed a workspace skill so the composer's Skills quick-picker appears.
+    let chat_root = ada.root(CHAT_APP);
+    let _ = ada.call(
+        CHAT_APP,
+        "new_skill",
+        vec![Value::resource(&chat_root), Value::text("Release Notes")],
+    );
+
+    let mut open = window(&ada);
+    let new_chat_row = open
+        .tree()
+        .of_kind("ui.NavItem")
+        .into_iter()
+        .find(|n| n.props.get("key") == Some(&Value::text("/new-chat")))
+        .expect("/new-chat nav item")
+        .key
+        .clone();
+    open.fire(&new_chat_row, "select").unwrap();
+    open.poll_patches().unwrap();
+
+    // 1. First prompt auto-titles the new thread cleanly from its first line.
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(
+        &input,
+        &Value::Rich(RichValue::from_text(
+            "Plan Q4 launch roadmap\nwith milestones",
+        )),
+    )
+    .expect("composer takes text");
+    open.poll_patches().expect("draft synced");
+    open.fire(&input, "submit").expect("submit sends");
+    open.poll_patches().expect("message sent");
+
+    let threads = match ada.read(&conversation(&ada), "threads") {
+        Value::List(items) => items,
+        other => panic!("threads list: {other:?}"),
+    };
+    let thread_ref = target(threads.first().expect("thread exists"));
+    assert_eq!(
+        ada.read(&thread_ref, "name"),
+        Value::text("Plan Q4 launch roadmap"),
+        "first message auto-titles a fresh 'New chat' thread from its first line"
+    );
+
+    // 2. Rename chat via typed action, archive it (tucked under Archived (1)), and restore it.
+    let assistant_root = ada.root(ASSISTANT_APP);
+    invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "rename_chat",
+        vec![
+            Value::resource(&assistant_root),
+            Value::resource(&thread_ref),
+            Value::text("Q4 Launch"),
+        ],
+    )
+    .expect("rename_chat succeeds on own assistant thread");
+    assert_eq!(ada.read(&thread_ref, "name"), Value::text("Q4 Launch"));
+
+    invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "archive_chat",
+        vec![
+            Value::resource(&assistant_root),
+            Value::resource(&thread_ref),
+            Value::Bool(true),
+        ],
+    )
+    .expect("archive_chat archives thread");
+    open.poll_patches().expect("archived state synced");
+    assert_shows(&mut open, "Archived (1)");
+    assert!(
+        shown(&mut open).iter().all(|w| w != "Q4 Launch"),
+        "archived chat stays tucked under Archived (1) until expanded"
+    );
+
+    invoke_as_ada(
+        &ada,
+        ASSISTANT_APP,
+        "archive_chat",
+        vec![
+            Value::resource(&assistant_root),
+            Value::resource(&thread_ref),
+            Value::Bool(false),
+        ],
+    )
+    .expect("archive_chat restores thread");
+    open.poll_patches().expect("restored state synced");
+    assert_shows(&mut open, "Q4 Launch");
+
+    // 3. Open the thread, post an assistant reply, and verify all composer + hover QoL controls.
+    let thread_path = format!("/thread/{}", thread_ref.id_string());
+    let row = open
+        .tree()
+        .of_kind("ui.NavItem")
+        .into_iter()
+        .find(|n| n.props.get("key") == Some(&Value::text(&thread_path)))
+        .expect("Q4 Launch nav item")
+        .key
+        .clone();
+    open.fire(&row, "select").unwrap();
+    open.poll_patches().unwrap();
+
+    let send_id = ada
+        .host
+        .package(CHAT_APP)
+        .unwrap()
+        .meta
+        .actions
+        .iter()
+        .find(|a| a.name == "send")
+        .unwrap()
+        .id
+        .clone();
+    answering.store(true, Ordering::Relaxed);
+    let answered = ada.host.runtime().invoke_action(
+        &assistant(),
+        (
+            send_id.as_str(),
+            vec![
+                Value::resource(&thread_ref),
+                Value::Rich(RichValue::from_text("Here is the Q4 launch plan.")),
+                Value::none(),
+                Value::List(Vec::new()),
+                Value::text("turn-qol"),
+            ],
+        ),
+    );
+    answering.store(false, Ordering::Relaxed);
+    assert!(
+        matches!(answered, Ok(InvokeOutcome::Done(_))),
+        "assistant reply in thread succeeded: {answered:?}"
+    );
+    ada.host.runtime().set_invoked(
+        "turn-qol",
+        Some(&Invoked {
+            provider: "openai".to_owned(),
+            model: "gpt-5.4".to_owned(),
+            ..invoked(
+                "turn-qol",
+                "ended",
+                "agents.agent:assistant#answer",
+                "",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().expect("reply reaches thread window");
+
+    let list_key = key_of(&open, "ui.VirtualList");
+    assert_eq!(
+        open.list_len(&list_key).expect("thread has 2 messages"),
+        2,
+        "thread contains both the user prompt and the assistant reply"
+    );
+    let reply_row = open
+        .row(&list_key, 1)
+        .expect("assistant reply row renders")
+        .expect("row 1 exists")
+        .clone();
+
+    let mut labels: Vec<String> = open
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .chain(open.tree().of_kind("ui.PopoverButton"))
+        .chain(open.tree().of_kind("ui.MenuButton"))
+        .chain(open.tree().of_kind("ui.MenuItem"))
+        .chain(
+            nodes(&reply_row)
+                .into_iter()
+                .filter(|n| n.kind == "ui.Button"),
+        )
+        .filter_map(|n| {
+            n.props
+                .get("label")
+                .and_then(Value::as_text)
+                .map(str::to_owned)
+        })
+        .collect();
+    labels.sort();
+    labels.dedup();
+    for expected in [
+        "New chat",
+        "Chat actions",
+        "Export markdown",
+        "Attach files",
+        "Skills",
+        "Copy text",
+        "Reply",
+        "Edit message",
+        "Regenerate",
+        "Continue",
+        "Pin",
+        "Delete",
+    ] {
+        assert!(
+            labels.iter().any(|l| l == expected),
+            "expected QoL control '{expected}' in Assistant thread view, got {labels:?}"
+        );
+    }
+
+    // 4. Exercise real QoL interactions: Pin marks the message pinned, Reply opens the reply
+    //    banner, and switching to another chat never leaks the reply banner across threads.
+    let pin_key = button_in(&mut open, "Pin");
+    open.fire(&pin_key, "press").expect("pin presses");
+    open.poll_patches().expect("pinned state syncs");
+    assert_shows(&mut open, "Pinned");
+
+    let reply_btn = button_in(&mut open, "Reply");
+    open.fire(&reply_btn, "press").expect("reply presses");
+    open.poll_patches().expect("reply banner appears");
+    assert_shows(&mut open, "Plan Q4 launch roadmap");
+
+    select(&mut open, "Ask a question");
+    assert_shows(&mut open, "What can I do for you?");
+    assert!(
+        open.tree()
+            .of_kind("ui.Icon")
+            .iter()
+            .all(|n| { !matches!(n.props.get("name").and_then(Value::as_text), Some("reply")) })
+            && shown(&mut open)
+                .iter()
+                .all(|w| !w.contains("Plan Q4 launch roadmap")),
+        "switching chats must not leak the reply banner from another thread"
     );
 }

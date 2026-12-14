@@ -273,7 +273,6 @@ d-5rkfnkg4 = Seitenleiste
 d-ymtess4x = Kanal
     .w-welcome-to = Willkommen in #{ $name }
     .w-this-is-the-start-of = Das ist der Anfang von #{ $name }.
-    .w-replay = { $name } erneut abspielen
     .w-about = Über { $name }
     .w-members = Mitglieder
     .w-rename-channel = Kanal umbenennen
@@ -291,13 +290,6 @@ d-ymtess4x = Kanal
     .w-edit-message = Nachricht bearbeiten
     .w-cancel = Abbrechen
     .w-save = Speichern
-    .w-the-host-didn-t-keep-it = Der Host behält { $name } nicht: Die Datei ist größer als die { $mib }, die er je Datei behält.
-    .w-the-host-didn-t-keep-this = Der Host behält { $name } nicht: Die Dateien dieser Person nehmen mehr als ihre { $mib } ein.
-    .w-the-host-didn-t-keep-this-2 = Der Host behält { $name } nicht: Diese Person hat in dieser Stunde mehr als { $mib } gepostet.
-    .w-the-host-didn-t-keep-the = Der Host behält { $name } nicht: Der Arbeitsbereich hält mehr als { $mib } auf ihm.
-    .w-the-host-didn-t-keep-it-2 = Der Host behält { $name } nicht: Sie ist mehr, als dieser Host behält ({ $mib }).
-    .w-the-host-s-person-can-raise = Die Person des Hosts kann sie in den Einstellungen des Servers erhöhen.
-    .w-the-workspace-s-owners-can-raise = Die Eigentümer des Arbeitsbereichs können sie in den Einstellungen unter Inhaltsgrenzen erhöhen.
     .w-reply = Antworten
     .w-edit = Bearbeiten
     .w-threads = { $len } Threads
@@ -328,7 +320,6 @@ d-27cntb22 = Mitglieder des Kanals
     .w-add = Hinzufügen
 
 d-jbezqvlc = Direkt
-    .w-replay = { $name } erneut abspielen
     .w-about = Über { $name }
     .w-message = Nachricht an { $name }
     .w-message-2 = Nachricht an { $name }
@@ -339,13 +330,6 @@ d-jbezqvlc = Direkt
     .w-edit-message = Nachricht bearbeiten
     .w-cancel = Abbrechen
     .w-save = Speichern
-    .w-the-host-didn-t-keep-it = Der Host behält { $name } nicht: Die Datei ist größer als die { $mib }, die er je Datei behält.
-    .w-the-host-didn-t-keep-this = Der Host behält { $name } nicht: Die Dateien dieser Person nehmen mehr als ihre { $mib } ein.
-    .w-the-host-didn-t-keep-this-2 = Der Host behält { $name } nicht: Diese Person hat in dieser Stunde mehr als { $mib } gepostet.
-    .w-the-host-didn-t-keep-the = Der Host behält { $name } nicht: Der Arbeitsbereich hält mehr als { $mib } auf ihm.
-    .w-the-host-didn-t-keep-it-2 = Der Host behält { $name } nicht: Sie ist mehr, als dieser Host behält ({ $mib }).
-    .w-the-host-s-person-can-raise = Die Person des Hosts kann sie in den Einstellungen des Servers erhöhen.
-    .w-the-workspace-s-owners-can-raise = Die Eigentümer des Arbeitsbereichs können sie in den Einstellungen unter Inhaltsgrenzen erhöhen.
     .w-reply = Antworten
     .w-edit = Bearbeiten
     .w-bold = Fett
@@ -363,7 +347,6 @@ d-oqg63mfd = Kategorieübersicht
 d-hrbsxhor = Fähigkeitszeile
 
 d-enkgjyn7 = Thread
-    .w-replay = { $name } erneut abspielen
     .w-about = Über { $name }
     .w-message = Nachricht an { $name }
     .w-attach = Anhängen
@@ -375,13 +358,6 @@ d-enkgjyn7 = Thread
     .w-save = Speichern
     .w-reply = Antworten
     .w-edit = Bearbeiten
-    .w-the-host-didn-t-keep-it = Der Host behielt { $name } nicht: es ist größer als die { $mib }, die er von einer Datei behält.
-    .w-the-host-didn-t-keep-this = Der Host behielt { $name } nicht: die Dateien dieser Person brauchen mehr als ihre { $mib }.
-    .w-the-host-didn-t-keep-this-2 = Der Host behielt { $name } nicht: diese Person hat in dieser Stunde mehr als { $mib } eingestellt.
-    .w-the-host-didn-t-keep-the = Der Host behielt { $name } nicht: der Arbeitsbereich braucht mehr als { $mib } auf ihm.
-    .w-the-host-didn-t-keep-it-2 = Der Host behielt { $name } nicht: es ist mehr als die { $mib }, die dieser Host behält.
-    .w-the-host-s-person-can-raise = Die Person des Hosts kann es in den Einstellungen des Servers erhöhen.
-    .w-the-workspace-s-owners-can-raise = Die Eigentümer des Arbeitsbereichs können es in den Einstellungen unter Inhaltsgrenzen erhöhen.
     .w-this-thread-is-archived-a-reply = Dieser Thread ist archiviert. Eine Antwort öffnet ihn wieder.
     .w-reopen-thread = Thread wieder öffnen
     .w-archive-thread = Thread archivieren
@@ -1580,6 +1556,7 @@ d-py7b72gl = Gesendete Ansicht
     .w-view-title = Titel der Ansicht
     .w-view-my-view = view meine_ansicht() {"{"} ... {"}"}
     .w-save-changes = Änderungen speichern
+    .w-copy-source = Quelltext kopieren
     .w-cancel = Abbrechen
     .w-saved = Gespeichert
     .w-save-to-views = In Ansichten speichern
@@ -1587,3 +1564,56 @@ d-py7b72gl = Gesendete Ansicht
     .w-close-editor = Editor schließen
     .w-edit = Bearbeiten
     .w-open-beside = Daneben öffnen
+
+d-usgzjfq6 = Dateien anhängen
+    .doc = Stellt sicher, dass die aufrufende Person einen privaten Entwurf für `to` hat, und hängt `files` an.
+    .did = Dateien angehängt
+
+d-usgzjfq6-to = An
+
+d-usgzjfq6-files = Dateien
+
+d-hudkkofi = Dateien anhängen
+    .doc = Stellt eine Direktunterhaltung mit `who` sicher und hängt `files` an den Entwurf an.
+    .did = Dateien angehängt
+
+d-hudkkofi-who = Wer
+
+d-hudkkofi-files = Dateien
+
+d-h7enb6bw = Senden
+    .doc = Sendet `body` an `to` zusammen mit den im Entwurf vorgemerkten Dateien.
+    .did = schrieb eine Nachricht
+
+d-h7enb6bw-to = An
+
+d-h7enb6bw-body = Nachricht
+
+d-h7enb6bw-reply_to = Antwort auf
+
+d-kn2iqm4w-reply_to = Antwort auf
+
+d-kn2iqm4w-attachments = Anhänge
+
+d-6zsuzdyv = Thread umbenennen
+    .doc = Benennt einen Thread um.
+    .did = benannte einen Thread um
+    .w-only-who-started-it-or-a = Nur wer ihn gestartet hat oder ein Moderator benennt einen Thread um
+    .w-name-the-thread-first = Gib zuerst einen Namen für den Thread ein
+
+d-6zsuzdyv-name = Name
+
+d-p6ilmyor = Thread umbenennen
+
+d-rvphsei2 = Quelltext kopieren
+    .doc = Kopiert den tilolang-Quelltext einer generierten Ansicht in die Zwischenablage.
+
+d-al76i7if = Anhänge
+    .w-replay = { $name } erneut abspielen
+    .w-the-host-didn-t-keep-it = Der Host behält { $name } nicht: Die Datei ist größer als die { $mib }, die er je Datei behält.
+    .w-the-host-didn-t-keep-this = Der Host behält { $name } nicht: Die Dateien dieser Person nehmen mehr als ihre { $mib } ein.
+    .w-the-host-didn-t-keep-this-2 = Der Host behält { $name } nicht: Diese Person hat in dieser Stunde mehr als { $mib } gepostet.
+    .w-the-host-didn-t-keep-the = Der Host behält { $name } nicht: Der Arbeitsbereich hält mehr als { $mib } auf ihm.
+    .w-the-host-didn-t-keep-it-2 = Der Host behält { $name } nicht: Sie ist mehr, als dieser Host behält ({ $mib }).
+    .w-the-host-s-person-can-raise = Die Person des Hosts kann sie in den Einstellungen des Servers erhöhen.
+    .w-the-workspace-s-owners-can-raise = Die Eigentümer des Arbeitsbereichs können sie in den Einstellungen unter Inhaltsgrenzen erhöhen.

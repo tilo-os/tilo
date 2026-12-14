@@ -447,15 +447,18 @@ impl ViewInstance {
         let ended: Vec<(bool, ActionRef, Option<String>)> = {
             let mut waiting = self.then_waiting.borrow_mut();
             let mut ended = Vec::new();
+            let mut finished = Vec::new();
             waiting.retain(
                 |(invocation, next, gesture)| match self.core.awaited_end(invocation) {
                     Some(done) => {
                         ended.push((done, next.clone(), gesture.clone()));
+                        finished.push(invocation.clone());
                         false
                     }
                     None => true,
                 },
             );
+            self.core.forget_awaited(&finished);
             ended
         };
         let mut ran = false;
@@ -1681,20 +1684,57 @@ impl ViewInstance {
                 None => Ok(None),
             };
         }
-        let pending_then = {
+        let pending_thens: Vec<(ActionRef, Option<String>)> = {
             let mut waiting = self.then_waiting.borrow_mut();
-            waiting
-                .iter()
-                .position(|(id, ..)| id == call_id)
-                .map(|idx| waiting.remove(idx))
-        };
-        if let Some((_, next, gesture)) = pending_then {
-            return match answer {
-                Some(_) if self.applies_here(&next) => {
-                    self.run_in(&next, gesture.as_deref()).map(Some)
+            let mut matched = Vec::new();
+            let mut idx = 0;
+            while idx < waiting.len() {
+                if waiting[idx].0 == call_id {
+                    let (_, next, gesture) = waiting.remove(idx);
+                    matched.push((next, gesture));
+                } else {
+                    idx += 1;
                 }
-                _ => Ok(None),
-            };
+            }
+            matched
+        };
+        if !pending_thens.is_empty() {
+            if answer.is_none() {
+                return Ok(None);
+            }
+            let mut last = None;
+            let mut iter = pending_thens.into_iter();
+            while let Some((next, gesture)) = iter.next() {
+                if !self.applies_here(&next) {
+                    continue;
+                }
+                let outcome = self.run_in(&next, gesture.as_deref())?;
+                match outcome {
+                    InvokeOutcome::Done(_) => last = Some(outcome),
+                    InvokeOutcome::Waits { run, call } => {
+                        for (rem, rem_gesture) in iter {
+                            self.then_after(&run, &rem, rem_gesture.as_deref())?;
+                        }
+                        return Ok(Some(InvokeOutcome::Waits { run, call }));
+                    }
+                    InvokeOutcome::WaitsJob { run, job } => {
+                        for (rem, rem_gesture) in iter {
+                            self.then_after(&run, &rem, rem_gesture.as_deref())?;
+                        }
+                        return Ok(Some(InvokeOutcome::WaitsJob { run, job }));
+                    }
+                    InvokeOutcome::Asked(next_call) => {
+                        self.core.await_call(&next_call);
+                        let mut waiting = self.then_waiting.borrow_mut();
+                        for (rem, rem_gesture) in iter {
+                            waiting.push((next_call.clone(), rem, rem_gesture));
+                        }
+                        return Ok(Some(InvokeOutcome::Asked(next_call)));
+                    }
+                    InvokeOutcome::Denied => return Ok(Some(InvokeOutcome::Denied)),
+                }
+            }
+            return Ok(last);
         }
         Ok(None)
     }

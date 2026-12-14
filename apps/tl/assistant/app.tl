@@ -28,12 +28,15 @@ default view window for Assistant
 /// The first message opens that conversation; the assistant answers nothing, so the window stays
 /// on it. The person invoking it is who writes, so the message names them, and no caller names
 /// anyone.
-action ask(a: Assistant, body: RichText) (icon: .send, label: "Ask the assistant") {
+action ask(a: Assistant, body: RichText, reply_to: Option<chat.Message> = .none) (
+    icon: .send,
+    label: "Ask the assistant",
+) {
     require not body.is_empty() "Type a message first"
     require chat.assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require chat.assistant_member(workspace.agents) != .none "Your assistant is unavailable"
     if let member = chat.assistant_member(workspace.agents) {
-        chat.write_to(chat.conversations, member, body)
+        chat.write_to(chat.conversations, member, body, reply_to: reply_to)
     }
 }
 
@@ -41,6 +44,7 @@ action ask(a: Assistant, body: RichText) (icon: .send, label: "Ask the assistant
 action new_chat(a: Assistant, title: Text = std.say("New chat")) -> chat.Thread (
     icon: .plus,
     label: "New chat",
+    key: "Ctrl+N",
 ) {
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
@@ -48,22 +52,42 @@ action new_chat(a: Assistant, title: Text = std.say("New chat")) -> chat.Thread 
     chat.new_direct_thread(chat.conversations, who, name: title)
 }
 
-action ask_in_thread(a: Assistant, thread: chat.Thread, body: RichText) (
-    icon: .send,
-    label: "Ask in chat",
-) {
+action ask_in_thread(
+    a: Assistant,
+    thread: chat.Thread,
+    body: RichText,
+    reply_to: Option<chat.Message> = .none,
+) (icon: .send, label: "Ask in chat") {
     require not body.is_empty() "Type a message first"
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
     require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
-    chat.send(thread, body)
+    if thread.messages.is_empty() and thread.name == std.say("New chat") {
+        let titled = auto_thread_title(body.text)
+        if titled != "" { chat.rename_thread(thread, titled) }
+    }
+    chat.send_with_files(chat.conversations, thread, body, reply_to: reply_to)
 }
 
-action archive_chat(a: Assistant, thread: chat.Thread) (icon: .archive, label: "Archive chat") {
+action rename_chat(a: Assistant, thread: chat.Thread, name: Text) (
+    icon: .pencil,
+    label: "Rename chat",
+) {
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
     require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
-    chat.archive_thread(thread, archived: true)
+    require name.trim() != "" "Name the chat first"
+    chat.rename_thread(thread, name)
+}
+
+action archive_chat(a: Assistant, thread: chat.Thread, archived: Bool = true) (
+    icon: .archive,
+    label: "Archive chat",
+) {
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant_member() != .none "Your assistant is unavailable"
+    require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
+    chat.archive_thread(thread, archived: archived)
 }
 
 /// Writes `body` to a sub-agent identified by `agent_id`, in that sub-agent's own direct
@@ -281,6 +305,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     state main_draft: RichText = RichText("")
     state thread_draft: RichText = RichText("")
     state draft_thread: Text = ""
+    state renaming_thread: Option<chat.Thread> = .none
+    state rename_draft: Text = ""
+    state show_archived: Bool = false
     on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
     on show sub_agents "Sub-agents": set(place, "/sub-agents")
@@ -293,10 +320,11 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     let active_subs = subs.filter(s -> is_sub_active(s)).count()
     let skill_count = chat.conversations.skills.count()
     let direct = conversation_with(invoker.principal(), who)
-    let threads: List<chat.Thread> = if let d = direct {
-        d.threads.filter(t -> not t.archived)
-    } else { [] }
+    let all_threads: List<chat.Thread> = if let d = direct { d.threads } else { [] }
+    let threads: List<chat.Thread> = all_threads.filter(t -> not t.archived)
+    let archived_threads: List<chat.Thread> = all_threads.filter(t -> t.archived)
     let thread = threads.find(t -> place == "/thread/{t.id()}")
+    let in_chat = place == "/chat" or thread != .none
     ui.NavShell(
         content_kind: .document,
         title: if place == "/work" {
@@ -315,8 +343,54 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         sidebar_title: std.say("Assistant"),
     ) {
         actions: {
-            if place == "/chat" {
-                ui.Button("Open the model settings", icon: .settings, icon_only: true) {
+            if in_chat {
+                ui.Button("New chat", icon: .plus, icon_only: true, role: .plain, key: "Ctrl+N") {
+                    on press: {
+                        let t = new_chat(a)
+                        let path = "/thread/{t.id()}"
+                        set(thread_draft, RichText(""))
+                            .then(set(draft_thread, path))
+                            .then(set(renaming_thread, .none))
+                            .then(set(place, path))
+                    }
+                }
+                if let t = thread {
+                    ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
+                        ui.MenuItem("Rename chat", icon: .pencil) {
+                            on choose: set(rename_draft, t.name)
+                                .then(
+                                    set(renaming_thread, .some(t)),
+                                )
+                        }
+                        if not t.messages.is_empty() {
+                            ui.MenuItem("Export markdown", icon: .download) {
+                                on choose: chat.export_markdown(t)
+                            }
+                        }
+                        ui.MenuItem("Archive chat", icon: .archive) {
+                            on choose: archive_chat(a, t)
+                                .then(set(renaming_thread, .none))
+                                .then(set(place, "/chat"))
+                        }
+                    }
+                } else if let d = direct {
+                    if not d.messages.is_empty() {
+                        ui.Button(
+                            "Export markdown",
+                            icon: .download,
+                            icon_only: true,
+                            role: .plain,
+                        ) {
+                            on press: chat.export_markdown(d)
+                        }
+                    }
+                }
+                ui.Button(
+                    "Open the model settings",
+                    icon: .settings,
+                    icon_only: true,
+                    role: .plain,
+                ) {
                     on press: open_model_settings(a)
                 }
             }
@@ -338,23 +412,45 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         icon: .sparkles,
                         secondary: if ag.state == .paused { std.say("Paused") } else { "" },
                     ) {
-                        on select: set(place, "/chat")
+                        on select: set(renaming_thread, .none).then(set(place, "/chat"))
                     }
                     for t in threads {
                         let path = "/thread/{t.id()}"
-                        ui.NavItem(path, t.name, icon: .message_circle, item: t) {
+                        let t_working = active_turn(t.messages) != .none
+                        ui.NavItem(
+                            path,
+                            t.name,
+                            icon: .message_circle,
+                            item: t,
+                            secondary: if t_working { std.say("Working…") } else { "" },
+                        ) {
                             on select: if draft_thread == path {
-                                set(place, path)
+                                set(renaming_thread, .none).then(set(place, path))
                             } else {
                                 set(thread_draft, RichText(""))
                                     .then(
                                         set(draft_thread, path),
                                     )
+                                    .then(
+                                        set(renaming_thread, .none),
+                                    )
                                     .then(set(place, path))
                             }
                             menu: {
+                                ui.MenuItem("Rename chat", icon: .pencil) {
+                                    on choose: set(rename_draft, t.name)
+                                        .then(
+                                            set(renaming_thread, .some(t)),
+                                        )
+                                        .then(
+                                            set(place, path),
+                                        )
+                                }
                                 ui.MenuItem("Archive chat", icon: .archive) {
                                     on choose: archive_chat(a, t)
+                                        .then(
+                                            set(renaming_thread, .none),
+                                        )
                                         .then(
                                             set(place, if place == path { "/chat" } else { place }),
                                         )
@@ -368,7 +464,46 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                             let path = "/thread/{t.id()}"
                             set(thread_draft, RichText(""))
                                 .then(set(draft_thread, path))
+                                .then(set(renaming_thread, .none))
                                 .then(set(place, path))
+                        }
+                    }
+                }
+                if not archived_threads.is_empty() {
+                    ui.NavItem(
+                        "/toggle-archived",
+                        if show_archived {
+                            std.say("Hide archived")
+                        } else {
+                            std.say("Archived ({archived_threads.count()})")
+                        },
+                        icon: .archive,
+                    ) {
+                        on select: set(show_archived, not show_archived)
+                    }
+                    if show_archived {
+                        for t in archived_threads {
+                            let path = "/archived/{t.id()}"
+                            ui.NavItem(path, t.name, icon: .archive, item: t) {
+                                on select: archive_chat(a, t, archived: false)
+                                    .then(
+                                        set(show_archived, false),
+                                    )
+                                    .then(
+                                        set(place, "/thread/{t.id()}"),
+                                    )
+                                menu: {
+                                    ui.MenuItem("Restore chat", icon: .rotate_ccw) {
+                                        on choose: archive_chat(a, t, archived: false)
+                                            .then(
+                                                set(show_archived, false),
+                                            )
+                                            .then(
+                                                set(place, "/thread/{t.id()}"),
+                                            )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -444,12 +579,45 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                 let sub_id = place.replace("/sub/", "")
                 match subs.find(s -> s.id == sub_id) {
                     .some(sub_ag) => sub_agent_pane(a, sub_ag, place),
-                    .none => conversation(a, ag, who, direct, .none, subs, place, main_draft),
+                    .none => conversation(
+                        a,
+                        ag,
+                        who,
+                        direct,
+                        .none,
+                        subs,
+                        place,
+                        main_draft,
+                        renaming_thread,
+                        rename_draft,
+                    ),
                 }
             } else if let t = thread {
-                conversation(a, ag, who, direct, .some(t), subs, place, thread_draft)
+                conversation(
+                    a,
+                    ag,
+                    who,
+                    direct,
+                    .some(t),
+                    subs,
+                    place,
+                    thread_draft,
+                    renaming_thread,
+                    rename_draft,
+                )
             } else {
-                conversation(a, ag, who, direct, .none, subs, place, main_draft)
+                conversation(
+                    a,
+                    ag,
+                    who,
+                    direct,
+                    .none,
+                    subs,
+                    place,
+                    main_draft,
+                    renaming_thread,
+                    rename_draft,
+                )
             }
         }
     }
@@ -514,6 +682,35 @@ view sub_agents_panel(
     }
 }
 
+/// Shared status badge for a sub-agent's standing.
+view sub_badge(sub: workspace.Sub) {
+    ui.Badge(
+        chat.standing(sub),
+        tone: if sub.stands == .working {
+            .info
+        } else if sub.stands == .needs_person {
+            .warning
+        } else if sub.stands == .failed {
+            .danger
+        } else if sub.stands == .done { .success } else { .neutral },
+    )
+}
+
+/// Shared output badges/links produced by a sub-agent.
+view produced_items(items: List<workspace.Produced>) {
+    if not items.is_empty() {
+        row(gap: .tight, wrap: true, align: .center) {
+            for item in items {
+                if let url = item.url {
+                    ui.Link(url, label: item.label)
+                } else {
+                    ui.Badge(item.label, tone: .neutral)
+                }
+            }
+        }
+    }
+}
+
 /// One sub-agent summary card with live status, role, current step, produced outputs, inspect, and
 /// stop controls.
 view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place: State<Text>) {
@@ -521,16 +718,7 @@ view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place:
     ui.Card(item: s, title: sub.job) {
         stack(gap: .tight) {
             row(gap: .tight, align: .center, wrap: true) {
-                ui.Badge(
-                    sub_status_label(sub),
-                    tone: if sub.stands == .working {
-                        .info
-                    } else if sub.stands == .needs_person {
-                        .warning
-                    } else if sub.stands == .failed {
-                        .danger
-                    } else if sub.stands == .done { .success } else { .neutral },
-                )
+                sub_badge(sub)
                 ui.Text(s.name, role: .caption)
                 if sub.role.trim() != "" {
                     ui.Badge(sub.role, tone: .neutral)
@@ -542,17 +730,7 @@ view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place:
             if sub.line.trim() != "" {
                 ui.Text(sub.line, role: .caption, secondary: true)
             }
-            if not sub.produced.is_empty() {
-                row(gap: .tight, wrap: true, align: .center) {
-                    for item in sub.produced {
-                        if let url = item.url {
-                            ui.Link(url, label: item.label)
-                        } else {
-                            ui.Badge(item.label, tone: .neutral)
-                        }
-                    }
-                }
-            }
+            produced_items(sub.produced)
             row(gap: .tight, align: .center) {
                 ui.Button("Inspect", icon: .arrow_up_right, size: .small, role: .plain) {
                     on press: set(place, "/sub/{s.id}")
@@ -589,28 +767,24 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
                 ui.EmptyState(trouble, icon: .triangle_alert, error: true, inline: true)
             }
             ui.TextInput(bind: job, lines: 3, placeholder: "Describe the task", autofocus: true) {
-                on submit: {
-                    if job.trim() == "" {
+                on submit: if job.trim() == "" {
+                    set(trouble, "Say what the job is first")
+                } else {
+                    start_sub_agent(a, job: job)
+                        .then(set(trouble, ""))
+                        .then(set(job, ""))
+                        .then(set(place, "/chat"))
+                }
+            }
+            row(gap: .related, align: .center) {
+                ui.Button("Start", icon: .plus, role: .primary) {
+                    on press: if job.trim() == "" {
                         set(trouble, "Say what the job is first")
                     } else {
                         start_sub_agent(a, job: job)
                             .then(set(trouble, ""))
                             .then(set(job, ""))
                             .then(set(place, "/chat"))
-                    }
-                }
-            }
-            row(gap: .related, align: .center) {
-                ui.Button("Start", icon: .plus, role: .primary) {
-                    on press: {
-                        if job.trim() == "" {
-                            set(trouble, "Say what the job is first")
-                        } else {
-                            start_sub_agent(a, job: job)
-                                .then(set(trouble, ""))
-                                .then(set(job, ""))
-                                .then(set(place, "/chat"))
-                        }
                     }
                 }
                 ui.Button("Cancel", role: .plain) {
@@ -622,41 +796,63 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
 }
 
 /// One sub-agent's own view: its job, role, live status, current step, stop control, and direct
-/// conversation with full action traces.
+/// conversation reusing the shared transcript and composer bar.
 view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
     state typed: RichText = RichText("")
+    state replying: Option<chat.Message> = .none
+    state reply_scope: Text = ""
+    state editing: Option<chat.Message> = .none
+    state edit_scope: Text = ""
+    state revised: RichText = RichText("")
+    let scope: Text = place
+    let active_reply: Option<chat.Message> = if reply_scope == scope { replying } else { .none }
+    let active_edit: Option<chat.Message> = if edit_scope == scope { editing } else { .none }
     let member = chat.agent_member(s)
     let held = if let who = member {
         conversation_with(invoker.principal(), who)
     } else { .none }
     let said: List<chat.Message> = if let d = held { d.messages } else { [] }
+    let unseen = if let d = held { first_unseen(d) } else { .none }
     let turn = active_turn(said)
     let cost = recent_cost(said)
     let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
     ui.Docked {
         foot: {
             if let who = member {
-                stack(gap: .tight) {
-                    working(said.last(), turn, who)
-                    std.composer(
-                        typed,
-                        "Message {s.name}",
-                        if let d = held {
-                            chat.send(d, typed)
-                        } else {
-                            chat.write_to(chat.conversations, who, typed)
-                        },
-                        speakers: [who],
-                        stop: stop,
-                    )
-                    row(gap: .tight, align: .center, wrap: true) {
-                        model_controls(s, place)
-                        spacer()
-                        if cost > 0.0 {
-                            ui.Text("${cost.round(4)}", role: .caption, secondary: true)
-                        }
-                    }
-                }
+                composer_bar(
+                    s,
+                    who,
+                    held,
+                    .none,
+                    typed,
+                    "Message {s.name}",
+                    if let d = held {
+                        chat
+                            .send_with_files(
+                                chat.conversations,
+                                d,
+                                typed,
+                                reply_to: active_reply,
+                            )
+                            .then(set(replying, .none))
+                    } else {
+                        chat
+                            .write_to(
+                                chat.conversations,
+                                who,
+                                typed,
+                                reply_to: active_reply,
+                            )
+                            .then(set(replying, .none))
+                    },
+                    stop,
+                    said.last(),
+                    turn,
+                    cost,
+                    place,
+                    active_reply,
+                    replying,
+                )
             }
         }
         stack(gap: .related, fill) {
@@ -668,16 +864,7 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                             on press: set(place, "/sub-agents")
                         }
                         spacer()
-                        ui.Badge(
-                            sub_status_label(sub),
-                            tone: if sub.stands == .working {
-                                .info
-                            } else if sub.stands == .needs_person {
-                                .warning
-                            } else if sub.stands == .failed {
-                                .danger
-                            } else if sub.stands == .done { .success } else { .neutral },
-                        )
+                        sub_badge(sub)
                         if active {
                             ui.Button("Stop", icon: .square, role: .destructive, size: .small) {
                                 on press: stop_sub_agent(a, agent_id: s.id)
@@ -691,17 +878,7 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                     if sub.line.trim() != "" {
                         ui.Text(sub.line, role: .caption, secondary: true)
                     }
-                    if not sub.produced.is_empty() {
-                        row(gap: .tight, wrap: true, align: .center) {
-                            for item in sub.produced {
-                                if let url = item.url {
-                                    ui.Link(url, label: item.label)
-                                } else {
-                                    ui.Badge(item.label, tone: .neutral)
-                                }
-                            }
-                        }
-                    }
+                    produced_items(sub.produced)
                     ui.Text(
                         "It cannot read the main chat. Its conversation here is its own.",
                         role: .caption,
@@ -715,18 +892,21 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                     icon: .users,
                     message: "Send a message below to steer or check in on this sub-agent.",
                 )
-            } else if let d = held {
-                ui.VirtualList(follow_end: true, page_column: true, unseen_from: first_unseen(d)) {
-                    for m in said {
-                        let made = created(m)
-                        let prev_model = previous_assistant_model(said, m)
-                        let same_prev = is_same_turn_prev(said, m)
-                        let same_next = is_same_turn_next(said, m)
-                        ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
-                            answer(m, prev_model, same_prev, same_next)
-                        }
-                    }
-                }
+            } else if let who = member {
+                transcript(
+                    held,
+                    .none,
+                    said,
+                    unseen,
+                    who,
+                    scope,
+                    replying,
+                    reply_scope,
+                    active_edit,
+                    editing,
+                    edit_scope,
+                    revised,
+                )
             }
         }
     }
@@ -801,23 +981,10 @@ view supervision_pane(
             }
             ui.Card(title: if paused { "{ag.name} is paused" } else { "{ag.name} is on" }) {
                 stack(gap: .related) {
-                    row(gap: .related, align: .center, wrap: true) {
-                        stack(gap: .tight, fill: 1.0) {
-                            ui.Text("Model", role: .label)
-                            ui.Text(
-                                match ag.model {
-                                    .none => "Chosen in Settings",
-                                    .some(model) => model,
-                                },
-                            )
-                        }
-                        ui.Button(
-                            "Change in Settings",
-                            icon: .settings,
-                            role: .plain,
-                            size: .small,
-                        ) {
-                            on press: open_model_settings(a)
+                    stack(gap: .tight) {
+                        ui.Text("Model & reasoning", role: .label)
+                        row(gap: .tight, align: .center, wrap: true) {
+                            model_controls(ag, place)
                         }
                     }
                     stack(gap: .tight) {
@@ -886,16 +1053,9 @@ view supervision_pane(
                             }
                         }
                     } else {
-                        if let instr = ag.instruction {
-                            if instr.trim() != "" {
-                                ui.Text(instr, role: .body, secondary: true)
-                            } else {
-                                ui.Text(
-                                    "Using default assistant instructions.",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                            }
+                        let instr = (ag.instruction ?? "").trim()
+                        if instr != "" {
+                            ui.Text(instr, role: .body, secondary: true)
                         } else {
                             ui.Text(
                                 "Using default assistant instructions.",
@@ -969,9 +1129,9 @@ view making(a: Assistant) {
     }
 }
 
-/// The conversation with the assistant `who`: messages with avatars, timestamps, model handoffs,
-/// streaming reasoning and de-slopped action traces, plus a modern prompt field with model and
-/// reasoning effort pickers at the foot.
+/// The conversation with the assistant `who`: messages with avatars, timestamps, model switches,
+/// streaming reasoning, attachments, hover quick actions, de-slopped tool traces, inline thread
+/// renaming, and a shared prompt bar with file attach, model/effort pickers, and skills.
 view conversation(
     a: Assistant,
     ag: workspace.Agent,
@@ -981,7 +1141,17 @@ view conversation(
     subs: List<workspace.Agent>,
     place: State<Text>,
     typed: State<RichText>,
+    renaming_thread: State<Option<chat.Thread>>,
+    rename_draft: State<Text>,
 ) {
+    state replying: Option<chat.Message> = .none
+    state reply_scope: Text = ""
+    state editing: Option<chat.Message> = .none
+    state edit_scope: Text = ""
+    state revised: RichText = RichText("")
+    let scope: Text = place
+    let active_reply: Option<chat.Message> = if reply_scope == scope { replying } else { .none }
+    let active_edit: Option<chat.Message> = if edit_scope == scope { editing } else { .none }
     let said: List<chat.Message> = if let t = thread {
         t.messages
     } else if let d = held { d.messages } else { [] }
@@ -1008,51 +1178,251 @@ view conversation(
                         }
                     }
                 }
-                working(said.last(), turn, who)
-                std.composer(
+                composer_bar(
+                    ag,
+                    who,
+                    held,
+                    thread,
                     typed,
                     "Ask your assistant",
                     if let t = thread {
-                        ask_in_thread(a, t, typed)
+                        ask_in_thread(a, t, typed, reply_to: active_reply)
+                            .then(set(replying, .none))
                     } else if let d = held {
-                        chat.send(d, typed)
+                        chat
+                            .send_with_files(
+                                chat.conversations,
+                                d,
+                                typed,
+                                reply_to: active_reply,
+                            )
+                            .then(set(replying, .none))
                     } else {
-                        chat.write_to(chat.conversations, who, typed)
+                        chat
+                            .write_to(
+                                chat.conversations,
+                                who,
+                                typed,
+                                reply_to: active_reply,
+                            )
+                            .then(set(replying, .none))
                     },
-                    speakers: [who],
-                    stop: stop,
+                    stop,
+                    said.last(),
+                    turn,
+                    cost,
+                    place,
+                    active_reply,
+                    replying,
                 )
-                row(gap: .tight, align: .center, wrap: true) {
-                    model_controls(ag, place)
-                    spacer()
-                    if cost > 0.0 {
-                        ui.Text("${cost.round(4)}", role: .caption, secondary: true)
-                    }
-                }
             }
         }
-        if said.is_empty() {
-            welcome(a, thread, subs, place)
-        } else {
-            ui.VirtualList(follow_end: true, page_column: true, unseen_from: unseen) {
-                for m in said {
-                    let made = created(m)
-                    let prev_model = previous_assistant_model(said, m)
-                    let same_prev = is_same_turn_prev(said, m)
-                    let same_next = is_same_turn_next(said, m)
-                    ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
-                        answer(m, prev_model, same_prev, same_next)
+        stack(gap: .none, fill) {
+            if let t = thread {
+                if renaming_thread == .some(t) {
+                    row(gap: .tight, align: .center, padding: .related) {
+                        ui.TextInput(
+                            bind: rename_draft,
+                            placeholder: "Chat title",
+                            autofocus: true,
+                            fill,
+                        ) {
+                            on submit: rename_chat(a, t, rename_draft)
+                                .then(set(renaming_thread, .none))
+                        }
+                        ui.Button("Save", icon: .check, role: .primary, size: .small) {
+                            on press: rename_chat(a, t, rename_draft)
+                                .then(set(renaming_thread, .none))
+                        }
+                        ui.Button("Cancel", role: .plain, size: .small) {
+                            on press: set(renaming_thread, .none)
+                        }
                     }
+                    ui.Rule()
                 }
+            }
+            if said.is_empty() {
+                welcome(a, thread, subs, place)
+            } else {
+                transcript(
+                    held,
+                    thread,
+                    said,
+                    unseen,
+                    who,
+                    scope,
+                    replying,
+                    reply_scope,
+                    active_edit,
+                    editing,
+                    edit_scope,
+                    revised,
+                )
             }
         }
     }
 }
 
-/// One message of the conversation: optional model handoff divider when the model changed from the
-/// previous assistant turn, live/folded reasoning, formatted Markdown body or live embedded view,
-/// calm action trace (only when tools ran or a turn failed), and linked workspace items.
-view answer(m: chat.Message, prev_model: Text, same_prev: Bool, same_next: Bool) {
+/// Shared prompt bar for both main Assistant chats and sub-agent chats: reply banner, queued
+/// attachment chips, calm pre-reply/approval hint, rich composer, file attach, model & effort
+/// pickers, quick skill launcher, and session cost.
+view composer_bar(
+    ag: workspace.Agent,
+    who: Actor,
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    typed: State<RichText>,
+    placeholder: Text,
+    send_action: Action,
+    stop: Option<Action>,
+    last_msg: Option<chat.Message>,
+    turn: Option<host.Invoked>,
+    cost: Float,
+    place: State<Text>,
+    active_reply: Option<chat.Message>,
+    replying: State<Option<chat.Message>>,
+) {
+    let draft: Option<chat.Draft> = if let t = thread {
+        chat.draft_for(chat.conversations, t, invoker)
+    } else if let d = held {
+        chat.draft_for(chat.conversations, d, invoker)
+    } else { .none }
+    let skills = chat.conversations.skills.filter(s -> s.name.trim() != "")
+    stack(gap: .tight) {
+        if let r = active_reply {
+            std.reply_banner(r, cancel: set(replying, .none))
+        }
+        if let d = draft {
+            if not d.files.is_empty() {
+                row(gap: .tight, wrap: true) {
+                    for f in d.files {
+                        ui.Chip(f.name, icon: .paperclip) {
+                            on remove: chat.detach(d, f)
+                        }
+                    }
+                }
+            }
+        }
+        working_hint(last_msg, turn)
+        std.composer(typed, placeholder, send_action, speakers: [who], stop: stop)
+        row(gap: .tight, align: .center, wrap: true) {
+            ui.Button(
+                "Attach files",
+                icon: .paperclip,
+                icon_only: true,
+                role: .plain,
+                size: .small,
+            ) {
+                on press: if let t = thread {
+                    file.choose(chat.attach_to(chat.conversations, t))
+                } else if let d = held {
+                    file.choose(chat.attach_to(chat.conversations, d))
+                } else {
+                    file.choose(chat.attach_to_person(chat.conversations, who))
+                }
+            }
+            model_controls(ag, place)
+            if not skills.is_empty() {
+                ui.PopoverButton("Skills", icon: .book_open, side: .above, trailing: true) {
+                    stack(gap: .tight) {
+                        ui.Scroll(max: 16rem) {
+                            stack(gap: .tight) {
+                                for sk in skills {
+                                    ui.ListRow(sk.name, icon: .book_open) {
+                                        on activate: {
+                                            let prefix = std.say("Use the {sk.name} skill: ")
+                                            let cur = typed.text.trim()
+                                            set(
+                                                typed,
+                                                RichText(
+                                                    if cur == "" {
+                                                        prefix
+                                                    } else { "{prefix}{cur}" },
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ui.Rule()
+                        ui.Button("Manage skills", icon: .book_open, role: .plain, size: .small) {
+                            on press: set(place, "/skills")
+                        }
+                    }
+                }
+            }
+            spacer()
+            if cost > 0.0 {
+                ui.Text("${cost.round(4)}", role: .caption, secondary: true)
+            }
+        }
+    }
+}
+
+/// Shared virtualized message list for Assistant and sub-agent conversations (O(1) per row so
+/// 100k-message conversations scroll and search smoothly).
+view transcript(
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    said: List<chat.Message>,
+    unseen: Option<chat.Message>,
+    who: Actor,
+    scope: Text,
+    replying: State<Option<chat.Message>>,
+    reply_scope: State<Text>,
+    active_edit: Option<chat.Message>,
+    editing: State<Option<chat.Message>>,
+    edit_scope: State<Text>,
+    revised: State<RichText>,
+) {
+    ui.VirtualList(follow_end: true, page_column: true, unseen_from: unseen) {
+        for m in said {
+            let made = created(m)
+            let prev_model = previous_assistant_model(said, m)
+            let same_prev = is_same_turn_prev(said, m)
+            let same_next = is_same_turn_next(said, m)
+            ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
+                answer(
+                    m,
+                    held,
+                    thread,
+                    prev_model,
+                    same_prev,
+                    same_next,
+                    who,
+                    scope,
+                    replying,
+                    reply_scope,
+                    active_edit,
+                    editing,
+                    edit_scope,
+                    revised,
+                )
+            }
+        }
+    }
+}
+
+/// One message of the conversation: optional model-switch banner, reply quote, pinned indicator,
+/// live/folded reasoning, Markdown body or inline editor, attachments, calm tool trace, linked
+/// workspace items, and hover quick actions (Copy, Reply, Edit, Regenerate, Continue, Pin, Delete).
+view answer(
+    m: chat.Message,
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    prev_model: Text,
+    same_prev: Bool,
+    same_next: Bool,
+    who: Actor,
+    scope: Text,
+    replying: State<Option<chat.Message>>,
+    reply_scope: State<Text>,
+    active_edit: Option<chat.Message>,
+    editing: State<Option<chat.Message>>,
+    edit_scope: State<Text>,
+    revised: State<RichText>,
+) {
     if m.turn != "" and not same_prev {
         if let t = invoked(m.turn) {
             let cur_key = turn_model_key(t)
@@ -1065,21 +1435,92 @@ view answer(m: chat.Message, prev_model: Text, same_prev: Bool, same_next: Bool)
             }
         }
     }
+    if let r = m.reply_to {
+        // Hide the redundant quote on the assistant's own direct reply to the preceding prompt
+        // when it is not replying to an earlier message; show quotes on explicit user/branched replies.
+        if m.turn == "" {
+            std.quote(r)
+        }
+    }
+    if m.pinned {
+        row(gap: .tight, align: .center) {
+            ui.Icon(.pin, size: .small, secondary: true)
+            ui.Text("Pinned", role: .caption, secondary: true)
+        }
+    }
     chat.reasoning(m)
-    chat.said(m)
+    if active_edit == .some(m) {
+        stack(gap: .tight) {
+            rich_input(bind: revised, placeholder: "Edit message", speakers: [who]) {
+                on submit: chat.edit(m, revised).then(set(editing, .none))
+            }
+            row(gap: .tight, align: .center) {
+                ui.Button("Save", icon: .check, role: .primary, size: .small) {
+                    on press: chat.edit(m, revised).then(set(editing, .none))
+                }
+                ui.Button("Cancel", role: .plain, size: .small) {
+                    on press: set(editing, .none)
+                }
+            }
+        }
+    } else {
+        chat.said(m)
+    }
+    chat.attachments(m)
     if m.turn != "" and not same_next {
-        turn_trace(m)
+        turn_trace(m, held, thread)
         let non_field = linked(m).filter(l -> l.how != .field)
         if not non_field.is_empty() {
             std.linked(m, compact: true)
+        }
+    }
+    let mine = created(m)?.owner == invoker
+    let ended_turn: Option<host.Invoked> = if m.turn != "" and not same_next {
+        if let t = invoked(m.turn) {
+            if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
+                .some(t)
+            } else { .none }
+        } else { .none }
+    } else { .none }
+    ui.HoverToolbar {
+        if not m.body.is_empty() {
+            button(chat.copy_text(m), icon_only: true)
+        }
+        ui.Button("Reply", icon: .reply, icon_only: true) {
+            on press: set(reply_scope, scope).then(set(replying, .some(m)))
+        }
+        if mine and not m.body.is_empty() {
+            ui.Button("Edit message", icon: .pencil, icon_only: true) {
+                on press: set(edit_scope, scope)
+                    .then(set(revised, m.body))
+                    .then(set(editing, .some(m)))
+            }
+        }
+        if let t = ended_turn {
+            ui.Button("Regenerate", icon: .refresh, icon_only: true) {
+                on press: host.retry(t.record)
+            }
+            if let th = thread {
+                button(chat.continue_answer(th, m), icon_only: true)
+            } else if let d = held {
+                button(chat.continue_answer(d, m), icon_only: true)
+            }
+        }
+        button(chat.pin(m), icon_only: true)
+        if mine {
+            if let th = thread {
+                button(chat.delete(th, m), icon_only: true)
+            } else if let d = held {
+                button(chat.delete(d, m), icon_only: true)
+            }
         }
     }
 }
 
 /// Calm, de-slopped trace of one assistant turn: nothing for plain-text replies with zero tool
 /// calls; live progress and inline approvals while active; one compact collapsible activity row
-/// with human summaries and Undo once finished.
-view turn_trace(m: chat.Message) {
+/// with human summaries, Undo, and Retry/Continue once finished.
+view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.Thread>) {
     if let t = invoked(m.turn) {
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
@@ -1141,6 +1582,11 @@ view turn_trace(m: chat.Message) {
                                 }
                                 if t.state == "failed" or t.state == "cancelled" {
                                     button(host.retry(t.record), icon_only: true)
+                                    if let th = thread {
+                                        button(chat.continue_answer(th, m), icon_only: true)
+                                    } else if let d = held {
+                                        button(chat.continue_answer(d, m), icon_only: true)
+                                    }
                                 }
                             }
                         }
@@ -1199,11 +1645,11 @@ view turn_trace(m: chat.Message) {
 /// One typed action call inside a turn trace: clean human summary, duration, clickable app chip,
 /// shared host-offer approval controls, and collapsible technical details/output.
 view step_trace_card(call_id: Text, s: host.Invoked) {
-    let place = acted_in(s)
+    let place = chat.acted_in(s)
     stack(gap: .tight) {
         row(gap: .tight, align: .center, wrap: true) {
             if s.state == "running" {
-                ui.Spinner(label: step_said(s, place), beside: .caption)
+                ui.Spinner(label: chat.step_said(s, place), beside: .caption)
                 spacer()
             } else {
                 ui.Icon(
@@ -1220,7 +1666,7 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
                     } else if s.state == "ended" { .success } else { .neutral },
                 )
                 ui.Text(
-                    step_said(s, place),
+                    chat.step_said(s, place),
                     role: .caption,
                     secondary: s.state != "waiting",
                     fill: 1.0,
@@ -1275,14 +1721,16 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
     }
 }
 
-/// Whether the assistant is working, in a line over the composer: while its turn runs, and from the
-/// person's message until its answer starts. Nothing while it waits for nobody.
-view working(last: Option<chat.Message>, turn: Option<host.Invoked>, who: Actor) {
+/// Calm status hint above the composer ONLY when the assistant is waiting for user approval or
+/// between sending a prompt and the assistant's reply appearing (never duplicating the inline
+/// reasoning/thinking spinner once the reply message is live).
+view working_hint(last: Option<chat.Message>, turn: Option<host.Invoked>) {
     if let t = turn {
         if t.state == "waiting" {
-            ui.Text("Waiting for your answer", role: .caption, secondary: true)
-        } else {
-            ui.Spinner(label: "Working…", beside: .caption)
+            row(gap: .tight, align: .center) {
+                ui.Icon(.hand, size: .small, tone: .warning)
+                ui.Text("Waiting for your answer", role: .caption, secondary: true)
+            }
         }
     } else if let m = last {
         if m.turn == "" and created(m)?.who == invoker.principal() {
@@ -1311,7 +1759,7 @@ view welcome(
         stack(gap: .tight, align: .center, max: 28rem) {
             for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
                 if let sub = s.sub {
-                    ui.Button("Review {sub.job}", icon: .hand, size: .small, fill) {
+                    ui.Button("Review {sub.job}", icon: .hand, size: .small) {
                         on press: set(place, "/sub/{s.id}")
                     }
                 }
@@ -1334,7 +1782,7 @@ view welcome(
 }
 
 view suggestion(a: Assistant, thread: Option<chat.Thread>, prompt: Text) {
-    ui.Button(prompt, icon: .sparkles, size: .small, fill) {
+    ui.Button(prompt, icon: .sparkles, size: .small) {
         on press: if let t = thread {
             ask_in_thread(a, t, RichText(prompt))
         } else { ask(a, RichText(prompt)) }
@@ -1961,15 +2409,10 @@ fn is_sub_active(s: workspace.Agent) -> Bool {
     }
 }
 
-/// Short badge label for a sub-agent's standing.
-fn sub_status_label(sub: workspace.Sub) -> Text {
-    if sub.stands == .working {
-        std.say("Working")
-    } else if sub.stands == .needs_person {
-        std.say("Needs you")
-    } else if sub.stands == .failed {
-        std.say("Failed")
-    } else if sub.stands == .stopped { std.say("Stopped") } else { std.say("Done") }
+/// Concise automatic title derived from the first prompt of a fresh chat thread.
+fn auto_thread_title(raw: Text) -> Text {
+    let first_line = (raw.split("\n").first() ?? raw).trim()
+    if first_line.len() > 48 { "{first_line.slice(0, 47).trim()}…" } else { first_line }
 }
 
 /// Whether a step invocation id has finished.
@@ -2062,26 +2505,4 @@ fn human_failure(code: Text) -> Text {
     } else if code == "timeout" {
         std.say("This step timed out before answering.")
     } else { code }
-}
-
-/// What a step did, in a line: what it was called, else what its change did, else the app it
-/// acted in.
-fn step_said(s: host.Invoked, place: Option<device.App>) -> Text {
-    if s.title != "" {
-        s.title
-    } else if s.summary != "" {
-        s.summary
-    } else if let a = place { "Used {a.name}" } else { "A step" }
-}
-
-/// The installed app a step acted in, as its call names it (`<app>#<action>`): none for a step
-/// of no app this device has.
-fn acted_in(s: host.Invoked) -> Option<device.App> {
-    let named = s.action.split("#").first() ?? ""
-    let key = if named.starts_with("tl.") { named.slice(3, named.len()) } else { named }
-    if key == "" {
-        .none
-    } else {
-        device.apps.installed.find(a -> a.key == key)
-    }
 }

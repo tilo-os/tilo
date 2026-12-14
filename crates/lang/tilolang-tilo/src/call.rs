@@ -1034,4 +1034,87 @@ mod tests {
         assert_eq!(built["action"], "send");
         assert_eq!(built["arguments"], json!({"body": "Buy milk"}));
     }
+
+    /// A foreign app holds foreign records with qualified type keys (`<app>#<Type>`, such as
+    /// `so.tilo.chat#Direct` or `so.tilo.chat#Message`). Passing them as non-target parameters
+    /// (union or optional record) to a foreign action must still marshal cleanly.
+    #[test]
+    fn a_foreign_action_marshals_qualified_foreign_resource_arguments() {
+        let chat = tilolang::compile_package(
+            r#"
+            app so.tilo.chat "Chat"
+            type Conversations { name: Text }
+            type TextChannel { name: Text }
+            type Direct { topic: Text }
+            type Message { text: Text }
+            action send_with_files(
+                all: Conversations,
+                to: TextChannel | Direct,
+                body: Text,
+                reply_to: Option<Message> = .none,
+            ) {}
+            "#,
+            &tilolang::IdsLock::default(),
+            &[],
+        )
+        .expect("chat compiles");
+        let send_with_files = chat
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == "send_with_files")
+            .expect("send_with_files action")
+            .id
+            .clone();
+        let conv = ResourceRef::root(
+            "root-conv".to_owned(),
+            "so.tilo.chat#Conversations".to_owned(),
+        );
+        let direct = ResourceRef {
+            doc: "root-conv".to_owned(),
+            item: Some("d-1".to_owned()),
+            ty: "so.tilo.chat#Direct".to_owned(),
+        };
+        let msg = ResourceRef {
+            doc: "root-conv".to_owned(),
+            item: Some("m-1".to_owned()),
+            ty: "so.tilo.chat#Message".to_owned(),
+        };
+        let callees = Callees {
+            apps: HashMap::from([("so.tilo.chat".to_owned(), chat.meta)]),
+            ..Callees::default()
+        };
+        let invocation = Invocation::Action {
+            app: "so.tilo.chat".into(),
+            action: send_with_files,
+            name: "send_with_files".into(),
+            args: vec![
+                ("all".into(), Value::resource(&conv)),
+                ("to".into(), Value::resource(&direct)),
+                ("body".into(), Value::text("Buy milk")),
+                ("reply_to".into(), Value::some(Value::resource(&msg))),
+            ],
+            class: EffectClass::Undoable,
+            contract: tilolang_runtime::authority::Contract::default(),
+            author: None,
+            target: Some(conv),
+            from: None,
+            asks: false,
+            shows: Vec::new(),
+        };
+        let built = callees
+            .call(&invocation)
+            .expect("foreign resource arguments marshal");
+        assert_eq!(built["app"], "so.tilo.chat");
+        assert_eq!(built["resource"], "tl:so.tilo.chat:root-conv");
+        assert_eq!(built["action"], "send_with_files");
+        assert_eq!(built["arguments"]["to"]["kind"], "tl.so.tilo.chat.Direct");
+        assert_eq!(built["arguments"]["to"]["id"], "root-conv/d-1");
+        assert_eq!(
+            built["arguments"]["reply_to"]["kind"],
+            "tl.so.tilo.chat.Message"
+        );
+        assert_eq!(built["arguments"]["reply_to"]["id"], "root-conv/m-1");
+        assert_eq!(built["arguments"]["body"], "Buy milk");
+    }
 }

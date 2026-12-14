@@ -19,6 +19,8 @@ d-dfa355zv = Den Assistenten fragen
 
 d-dfa355zv-body = Text
 
+d-dfa355zv-reply_to = Antwort auf
+
 d-4klzdsem = Unterassistenten fragen
     .doc = Schreibt `body` an den durch `agent_id` benannten Unterassistenten in seiner eigenen Direktunterhaltung.
     .w-choose-a-sub-agent-first = Zuerst einen Unterassistenten wählen
@@ -68,13 +70,6 @@ d-aiozyv63 = Ideen
     .w-what-changed-in-the-workspace-lately = Was hat sich im Arbeitsbereich zuletzt geändert?
     .w-summarize-my-unread-mail-and-messages = Fasse meine ungelesenen Mails und Nachrichten zusammen
 
-d-4jarpeex = Status des Unterassistenten
-    .w-working = Arbeitet
-    .w-needs-you = Braucht dich
-    .w-failed = Fehlgeschlagen
-    .w-stopped = Angehalten
-    .w-done = Fertig
-
 d-usrn4eqr = Durchlauf-Kopfzeile
     .w-failed = Fehlgeschlagen
     .w-stopped = Angehalten
@@ -107,10 +102,6 @@ d-iyttr7wy = Fehlermeldung
     .w-the-workspace-s-permissions-did-not = Die Berechtigungen des Arbeitsbereichs haben diese Aktion nicht erlaubt.
     .w-this-step-was-stopped-before-it = Dieser Schritt wurde vor dem Abschluss angehalten.
     .w-this-step-timed-out-before-answering = Dieser Schritt hat das Zeitlimit vor einer Antwort überschritten.
-
-d-pf4fiiif = Schrittbeschreibung
-    .w-used = { $name } verwendet
-    .w-a-step = Ein Schritt
 
 d-6nibwphv = Fragen
 
@@ -154,6 +145,8 @@ d-krslqnkk = Zugewiesene Aufgaben
 d-qwsxr3mv = Zugewiesene Aufgaben
 
 d-t6uhjun5 = Arbeitsbereich
+    .w-chat-actions = Chat-Aktionen
+    .w-export-markdown = Als Markdown exportieren
     .w-open-the-model-settings = Modelleinstellungen öffnen
     .w-assigned-work = Zugewiesene Aufgaben
     .w-ask-a-question = Frage stellen
@@ -186,8 +179,7 @@ d-t6uhjun5 = Arbeitsbereich
     .w-is-paused = { $name } ist pausiert
     .w-is-on = { $name } ist aktiv
     .w-model = Modell
-    .w-chosen-in-settings = In den Einstellungen gewählt
-    .w-change-in-settings = In den Einstellungen ändern
+    .w-model-reasoning = Modell und Denktiefe
     .w-spent-today = Heute ausgegeben
     .w-capabilities-and-grants = Fähigkeiten und Freigaben
     .w-the-assistant-acts-within-your-workspace = Der Assistent handelt im Rahmen deiner Arbeitsbereichs-Berechtigungen und fragt vor Aktionen nach, die eine Freigabe erfordern.
@@ -218,13 +210,28 @@ d-t6uhjun5 = Arbeitsbereich
     .w-ask-a-question-draft-a-note = Stell eine Frage, entwirf eine Notiz, ordne Aufgaben oder delegiere Arbeit an einen Unterassistenten.
     .w-models-keys = Modelle und Schlüssel
     .w-chats = Chats
+    .w-working = Arbeitet…
+    .w-rename-chat = Chat umbenennen
     .w-archive-chat = Chat archivieren
+    .w-hide-archived = Archivierte ausblenden
+    .w-archived = Archiviert ({ $count })
+    .w-restore-chat = Chat wiederherstellen
     .w-new-chat = Neuer Chat
+    .w-chat-title = Titel des Chats
+    .w-save = Speichern
+    .w-attach-files = Dateien anhängen
+    .w-manage-skills = Fähigkeiten verwalten
+    .w-switched-to = Gewechselt zu { $cur_label }
+    .w-pinned = Angepinnt
+    .w-edit-message = Nachricht bearbeiten
+    .w-reply = Antworten
+    .w-regenerate = Neu generieren
     .w-models-api-keys = Modelle und API-Schlüssel
     .w-effort = Denktiefe: { $current }
     .w-review = { $job } prüfen
     .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
     .w-use-the-skill = Nutze die Fähigkeit { $name }
+    .w-use-the-skill-2 = Nutze die Fähigkeit { $name }
 
 d-7l6dljrc = Hauptchat
 
@@ -243,9 +250,6 @@ d-zdupooaz = Einrichten
     .w-your-assistant-isn-t-set-up = Dein Assistent ist nicht eingerichtet
     .w-try-again = Erneut versuchen
 
-d-qb53gml6 = Antwort
-    .w-switched-to = Gewechselt zu { $cur_label }
-
 d-sjvcshki = Durchlauf-Protokoll
     .w-of-steps = { $finished } von { $total } Schritten
     .w-turn-output = Ausgabe des Durchlaufs
@@ -261,9 +265,12 @@ d-5bgkdcjd = Schritt-Karte
     .w-failed = Fehlgeschlagen
     .w-details = Details
 
-d-inu65gie = Arbeitet
+d-ulgil2l5 = Status-Abzeichen
+
+d-udrhls6f = Ergebnisse
+
+d-mvm5t6pp = Arbeitshinweis
     .w-waiting-for-your-answer = Wartet auf deine Antwort
-    .w-working = Arbeitet…
     .w-thinking = Denkt nach…
 
 d-byxs7gw6 = Neuer Chat
@@ -279,6 +286,7 @@ d-es6ow2lg = Vorschlag
 d-hvjkch3s = Neuer Chat
 
 d-b7madbju = Im Chat fragen
+    .w-new-chat = Neuer Chat
     .w-type-a-message-first = Schreib zuerst eine Nachricht
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
     .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
@@ -290,6 +298,20 @@ d-b7madbju-thread = Chat
 
 d-b7madbju-body = Nachricht
 
+d-b7madbju-reply_to = Antwort auf
+
+d-nf3ae7yt = Chat umbenennen
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
+    .w-that-chat-doesn-t-belong-to = Dieser Chat gehört nicht zu deiner Unterhaltung mit dem Assistenten
+    .w-name-the-chat-first = Gib zuerst einen Namen für den Chat ein
+
+d-64j4vrtv = Chat umbenennen
+
+d-nf3ae7yt-thread = Chat
+
+d-nf3ae7yt-name = Name
+
 d-7nrkvmei = Chat archivieren
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
     .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
@@ -298,6 +320,8 @@ d-7nrkvmei = Chat archivieren
 d-7m7odx6o = Chat archivieren
 
 d-7nrkvmei-thread = Chat
+
+d-7nrkvmei-archived = Archiviert
 
 d-jfl3emlm = Modelle und Schlüssel
 
