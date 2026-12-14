@@ -88,7 +88,7 @@ for name in "${scenarios[@]}"; do
       "$repo/os/dev/test-internal-install-cycle.sh" \
         --fedora-url "$FEDORA_URL" --fedora-sha256 "$FEDORA_SHA256" \
         --bundle-dir "$export_dir" --imager "$imager" --release-tag "$tag" \
-        --scenario "$name" --out "$out/$name"; then
+        --scenario "$name" --graphics software --out "$out/$name"; then
     failed+=("$name")
   fi
 done
