@@ -5,7 +5,7 @@ use vello::kurbo::Point;
 
 use super::TextActionRequest;
 use crate::widget::context_menu::{ContextMenu, MenuItem};
-use tilo_ui_base::{text_selection::clipboard_paste, text_selection::word_boundaries};
+use tilo_ui_base::text_selection::{clipboard_available, clipboard_paste, word_boundaries};
 
 /// `MenuItem` callbacks are `Arc<dyn Fn>` and can't mutate the widget, so
 /// clicks dispatch through this parallel list by `item_at` index instead.
@@ -43,7 +43,11 @@ impl super::TextInput {
         }
 
         let can_share = self.shareable_selection().is_some();
-        let can_paste = !self.read_only && clipboard_paste().is_some_and(|s| !s.is_empty());
+        // A host may offer the clipboard only during an authorized key
+        // press. Do not read it or advertise those operations from a menu
+        // when the menu has no such access.
+        let clipboard = clipboard_available();
+        let can_paste = clipboard && !self.read_only && clipboard_paste().is_some();
 
         let mut menu = ContextMenu::new();
         let mut actions: Vec<Option<CtxAction>> = Vec::new();
@@ -102,7 +106,7 @@ impl super::TextInput {
             menu.push(MenuItem::separator());
             actions.push(None);
         }
-        if can_share {
+        if can_share && clipboard {
             if !self.read_only {
                 menu.push(MenuItem::action("Cut", || {}));
                 actions.push(Some(CtxAction::Cut));

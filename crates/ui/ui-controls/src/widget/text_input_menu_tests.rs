@@ -28,6 +28,19 @@ tilo_test_env::scenario! {
         let services = tilo_process_services::process::ProcessServices::null();
         let _host = tilo_process_services::process::enter(&services);
 
+        // A host with shortcut-only clipboard access cannot use a menu
+        // choice as a press of a clipboard shortcut.
+        {
+            let restricted = services.with_clipboard(tilo_process_services::clipboard::unavailable());
+            let _restricted = tilo_process_services::process::enter(&restricted);
+            let mut input = menu_field("source");
+            input.select_all();
+            input.open_text_menu_at([20.0, 20.0]);
+            let labels = input.context_menu_labels();
+            assert!(labels.iter().any(|label| label == "Select All"));
+            assert!(!labels.iter().any(|label| matches!(label.as_str(), "Copy" | "Cut" | "Paste")));
+        }
+
         // A menu opened while the field was editable cannot edit once the field is read-only.
         {
             tilo_ui_base::text_selection::clipboard_copy("clipboard");
