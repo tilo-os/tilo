@@ -42,6 +42,9 @@ export TILO_PROFILE_ENCODER="$encoder"
 export TILO_PROFILE_ENCODER_SHA256="$(sha256sum "$encoder" | awk '{print $1}')"
 
 export TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM="${TILO_MEM:-8192}"
+# The nested ARM guest can take longer than the interactive two-minute
+# startup limit to open a cold target. Keep the boot and login checks intact.
+export TILO_QEMU_START_SECS="${TILO_QEMU_START_SECS:-600}"
 export TILO_BOOT_WAIT_SECS="${TILO_BOOT_WAIT_SECS:-1800}"
 export TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS="${TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS:-3600}"
 export TILO_INSTALLER_CYCLE_STORAGE="$storage"
@@ -49,14 +52,18 @@ export TILO_VM_CYCLE="installer-release-cycle-${T_COMMIT:0:12}"
 
 cycle() {
   local mode=$1 verdict=$2
+  local cycle_id="installer-release-cycle-${T_COMMIT:0:12}-$mode"
   shift 2
   printf '=== %s\n' "$mode"
-  TILO_VM_CYCLE="installer-release-cycle-${T_COMMIT:0:12}-$mode" \
+  TILO_VM_CYCLE="$cycle_id" \
     bash os/dev/test-installer-cycle.sh "$medium/disk.qcow2" \
       --graphics software "$@" --out "$out/$mode" \
     || die "the $mode installation cycle failed"
   test "$(cat "$out/$mode/verdict.txt")" = "$verdict" \
     || die "the $mode cycle ended '$(cat "$out/$mode/verdict.txt" 2>/dev/null)', not $verdict"
+  # The stopped VM's evidence is under out. Its encrypted disk and
+  # overlays would otherwise compete with the next mode for scratch space.
+  rm -rf -- "$storage/vm-cycles/$cycle_id"
 }
 cycle erase PASS
 cycle prepared-alongside PASS --prepared-alongside
