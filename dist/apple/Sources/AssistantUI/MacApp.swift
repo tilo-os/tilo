@@ -6,8 +6,8 @@ import Observation
 import SwiftUI
 import UserNotifications
 
-/// Tilo Assistant on the Mac: one window as drawn, its menus and keys, and an item in the menu
-/// bar that keeps it running when the window is closed, so it can still tell the person.
+/// The main Assistant window, document windows, menus and desktop shortcuts.
+/// The menu bar item stays available when the windows are closed.
 ///
 /// The window holds the assistant's SwiftUI views. The window itself, the menus and the
 /// menu-bar item's menu are AppKit's, made here: so made, each is a thing a check can hold and
@@ -18,7 +18,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     public static let smallest = NSSize(width: 880, height: 560)
 
     public let model: AssistantModel
-    /// The one window, once `build()` made it.
+    /// The main Assistant window, once `build()` made it.
     public private(set) var window: NSWindow?
     /// The menus of the menu bar.
     public private(set) var mainMenu = NSMenu()
@@ -34,9 +34,11 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var windowMenu = NSMenu()
     private var statusItem: NSStatusItem?
     private var teller: Teller?
+    private(set) lazy var liveWindows = DesktopLiveWindows(model: model, make: makeWindow, draw: liveStage ?? live)
     private lazy var desktop: DesktopPanelController = {
         let controller = DesktopPanelController(model: model, live: liveStage ?? live)
         controller.layer.openAssistant = { [weak self] in self?.showWindow(nil) }
+        controller.layer.presentLiveWindow = { [weak self] thing in self?.liveWindows.open(thing) == true }
         return controller
     }()
 
@@ -99,10 +101,18 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // The system keeps nothing of the window for its next start: what it shows comes from the
         // person's Tilo, and what stands in a field (a secret, too) is nobody's to write down.
         made.isRestorable = false
+        let actions = DesktopActions(openWindow: { [weak self] thing in
+            _ = self?.liveWindows.open(thing)
+        }) { [weak self] command, chat in
+            guard let self else { return }
+            if command == .ask { self.window?.orderOut(nil) }
+            self.desktop.present(command, from: chat)
+        }
         let root = AssistantRoot(model: model, engine: engine) { MacWindow() }
             .environment(\.liveThingView, live)
             .environment(\.liveStageView, liveStage ?? live)
             .environment(\.liveStageGroupView, liveStageGroup)
+            .environment(\.rosterDesktop, actions)
         let hosting = NSHostingView(rootView: root)
         // The window's sizes are the window's: its smallest is said above.
         hosting.sizingOptions = []
@@ -143,10 +153,19 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
             teller.presentItem = { [weak self] id, chat in self?.desktop.presentItem(id, chat: chat) ?? false }
             teller.showWindow = { [weak self] in self?.showWindow(nil) }
-            teller.listedQuietly = { [weak self] date in self?.desktop.layer.quietArrival = date }
+            teller.listedQuietly = { [weak self] date in
+                guard let layer = self?.desktop.layer else { return }
+                layer.quietArrival = max(date, layer.quietArrival ?? .distantPast)
+            }
+            teller.preferences = desktop.layer.notifications
+            desktop.layer.notifications.status = { [weak teller] in await teller?.status() }
             desktop.layer.snooze = { [weak teller] item, chat, interval in
                 guard let teller else { throw SourceProblem.unreachable }
-                try await teller.remindLater(item, in: chat, after: interval)
+                return try await teller.remindLater(item, in: chat, after: interval)
+            }
+            desktop.layer.cancelSnooze = { [weak teller] receipt in
+                guard let teller else { throw SourceProblem.unreachable }
+                try await teller.cancelReminder(receipt)
             }
             self.teller = teller
         }
@@ -175,6 +194,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        liveWindows.closeAll()
         desktop.keys.remove()
         desktop.layer.dismiss()
         if Self.current === self { Self.current = nil }
@@ -184,7 +204,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
             statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
         } else if desktop.layer.showing { desktop.layer.dismiss() }
-        else { desktop.present(desktop.layer.hasQuietArrival ? .updates : .ask) }
+        else { desktop.present(desktop.layer.hasQuietArrival || model.waiting > 0 ? .updates : .ask) }
     }
 
     @objc private func desktopCommand(_ sender: NSMenuItem) {
@@ -241,6 +261,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private func follow() {
         withObservationTracking {
             desktop.layer.followSession()
+            liveWindows.followSession()
             took(waiting: model.waiting, person: model.person)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
@@ -249,7 +270,7 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private func took(waiting: Int, person: Person?) {
         statusItem?.button?.title = waiting > 0 ? String(waiting) : (desktop.layer.hasQuietArrival ? "•" : "")
-        statusItem?.button?.toolTip = desktop.layer.hasQuietArrival ? "While you worked" :
+        statusItem?.button?.toolTip = desktop.layer.hasQuietArrival || waiting > 0 ? "While you worked" :
             "Ask Tilo  " + (DesktopCommand.ask.hint(extraControl: desktop.layer.extraControl) ?? "")
         teller?.setBadge(waiting)
         if let person, askedFor != person.id, let teller {

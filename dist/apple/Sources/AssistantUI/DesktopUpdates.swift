@@ -37,7 +37,7 @@ struct DesktopNotice: View {
 
     var body: some View {
         if let item = layer.notice(id, in: chat) {
-            DesktopHeader(layer: layer, title: context(item), back: false, compact: true)
+            DesktopHeader(layer: layer, title: context(item), back: layer.canGoBack, compact: true)
             VStack(alignment: .leading, spacing: 7) {
                 switch item.content {
                 case .brief(let brief):
@@ -152,47 +152,68 @@ struct DesktopUpdates: View {
 
     var body: some View {
         let items = layer.updates
-        DesktopHeader(layer: layer, title: "While you worked", back: false, compact: true)
-        if items.isEmpty {
+        let summary = layer.catchUp(beside: items)
+        let waiting = layer.model.waiting
+        let count = items.count + summary.count + (waiting > 0 ? 1 : 0)
+        DesktopHeader(layer: layer, title: "While you worked", back: layer.canGoBack, compact: true)
+        if count == 0 {
             DesktopEmpty(title: "You’re caught up", detail: "Briefs, reminders and quiet updates will appear here.")
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    if waiting > 0 {
+                        row("checklist", waiting == 1 ? "One item needs you" : "\(waiting) items need you",
+                            "Open tasks in Assistant") {
+                            layer.model.showTasks(.active)
+                            layer.dismiss()
+                            layer.openAssistant()
+                        }
+                    }
+                    ForEach(summary) { entry in
+                        row("bubble.left", entry.line.words, entry.detail) {
+                            if let id = entry.line.item, layer.notice(id, in: .main) != nil {
+                                layer.model.saw(id, in: .main)
+                                layer.go(.item(id, .main))
+                            } else {
+                                layer.model.putAwayStage()
+                                layer.model.open(.main)
+                                layer.dismiss()
+                                layer.openAssistant()
+                            }
+                        }
+                    }
                     ForEach(items) { entry in
                         let item = entry.item
-                        Button {
+                        let note = item.keptQuiet ?? item.task?.title ?? (item.waits ? "Waiting for you" : layer.title(of: entry.chat))
+                        row(entry.symbol, entry.headline, note) {
                             layer.model.saw(item.id, in: entry.chat)
                             layer.go(.item(item.id, entry.chat))
-                        } label: {
-                            HStack(alignment: .top, spacing: 11) {
-                                DesktopIcon(entry.symbol, 16).padding(.top, 2)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.headline).desktopType(15, .medium).lineLimit(1)
-                                    Text(item.keptQuiet ?? item.task?.title ?? (item.waits ? "Waiting for you" : layer.title(of: entry.chat)))
-                                        .desktopType(13, color: DesktopStyle.dim).lineLimit(1)
-                                }.desktopStretch()
-                                DesktopIcon("cr", 14)
-                            }.padding(.horizontal, 9).frame(minHeight: 57).contentShape(Rectangle())
-                        }.buttonStyle(DesktopPress()).help(entry.headline)
+                        }
                     }
                 }.padding(.horizontal, 12)
-            }.frame(height: min(CGFloat(items.count) * 59 - 2, 175)).padding(.bottom, 12)
+            }.frame(height: min(CGFloat(count) * 59 - 2, 175)).padding(.bottom, 12)
         }
         DesktopLine()
         HStack {
-            Button {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=so.tilo.assistant") {
-                    NSWorkspace.shared.open(url)
-                }
-            } label: {
+            Button { layer.go(.notificationSettings) } label: {
                 Label("Notifications", systemImage: "bell").desktopType(13, color: RosterColor.ink2).padding(7)
             }.buttonStyle(DesktopPress())
             Spacer()
-            DesktopButton("Done", .secondary) {
-                layer.reviewedThrough = items.first?.item.at
-                layer.dismiss()
-            }
+            DesktopButton("Done", .secondary) { layer.finishReview(items) }
         }.padding(.horizontal, 15).frame(height: 56)
+    }
+
+    private func row(_ symbol: String, _ title: String, _ detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 11) {
+                DesktopIcon(symbol, 16).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title).desktopType(15, .medium).lineLimit(1)
+                    Text(verbatim: detail).desktopType(13, color: DesktopStyle.dim).lineLimit(1)
+                }.desktopStretch()
+                DesktopIcon("cr", 14)
+            }.padding(.horizontal, 9).frame(minHeight: 57).contentShape(Rectangle())
+        }.buttonStyle(DesktopPress()).help(title)
     }
 }
 #endif

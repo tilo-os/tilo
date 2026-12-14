@@ -17,6 +17,9 @@ public final class Teller: NSObject {
     public var showWindow: (() -> Void)?
     public var listedQuietly: ((Date) -> Void)?
 
+    #if os(macOS)
+    var preferences: DesktopNotifications?
+    #endif
     private let center = UNUserNotificationCenter.current()
     private let model: AssistantModel
     private var categories: [String: UNNotificationCategory] = [:]
@@ -44,14 +47,25 @@ public final class Teller: NSObject {
     }
 
     public func tell(_ item: Item, in chat: Chat) {
-        guard let notice = NoticePlan.notice(for: item, in: chat) else { return }
+        guard let notice = NoticePlan.notice(for: item, in: chat) else {
+            #if os(macOS)
+            if case .report = item.content, !looksAt(chat) { listedQuietly?(item.at) }
+            #endif
+            return
+        }
         // What the person sees arrive is not told again, and their Tilo hears that they saw it.
         // Why something did not notify is not listed for what they are looking at either.
         if looksAt(chat) {
             if notice.kind != .quiet { model.saw(item.id, in: chat) }
             return
         }
+        #if os(macOS)
+        let delivery = preferences?.delivery(for: notice) ?? (notice.interrupts ? .banner : .quiet)
+        if delivery != .banner { listedQuietly?(item.at) }
+        guard delivery != .inbox else { return }
+        #else
         if !notice.interrupts { listedQuietly?(item.at) }
+        #endif
         hand(notice, of: item, quietly: false)
     }
 
@@ -75,13 +89,17 @@ public final class Teller: NSObject {
                    withCompletionHandler: nil)
     }
 
-    private func content(for notice: Notice, of item: Item, quietly: Bool) -> UNNotificationContent {
+    private func content(for notice: Notice, of item: Item, quietly: Bool) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         if let subtitle = notice.subtitle { content.subtitle = subtitle }
         content.body = notice.words
         // What did not interrupt is listed without a sound and without lighting the screen.
+        #if os(macOS)
+        let sounds = notice.interrupts && !quietly && preferences?.delivery(for: notice) != .quiet
+        #else
         let sounds = notice.interrupts && !quietly
+        #endif
         content.interruptionLevel = sounds ? .active : .passive
         content.sound = sounds ? .default : nil
         content.threadIdentifier = Teller.name(notice.chat)
@@ -103,20 +121,43 @@ public final class Teller: NSObject {
     }
 
     #if os(macOS)
-    func remindLater(_ item: Item, in chat: Chat, after delay: TimeInterval) async throws {
+    func status() async -> DesktopNotifications.Status {
+        await DesktopNotifications.Status(center.notificationSettings())
+    }
+
+    func remindLater(_ item: Item, in chat: Chat, after delay: TimeInterval) async throws -> DesktopSnooze {
+        let owner = model.person
         let settings = await center.notificationSettings()
+        try Task.checkCancellation()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             throw SourceProblem.refused("Allow Tilo notifications in System Settings to be reminded later.")
         }
-        guard let current = model.conversation(chat).items.first(where: { $0.id == item.id }),
-              let notice = NoticePlan.notice(for: current, in: chat), notice.kind != .quiet else {
+        guard owner?.continuesSession(with: model.person) == true,
+              let current = model.conversation(chat).items.first(where: { $0.id == item.id }),
+              let notice = NoticePlan.notice(for: current, in: chat),
+              notice.kind == .brief || notice.kind == .reminder else {
             throw SourceProblem.refused("This update is no longer waiting.")
         }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
-        let id = Self.request(current)
-        try await center.add(UNNotificationRequest(identifier: id, content: content(for: notice, of: current, quietly: false),
-                                                   trigger: trigger))
-        center.removeDeliveredNotifications(withIdentifiers: [id])
+        let receipt = DesktopSnooze(item: current.id, chat: chat, request: Self.request(current),
+                                    due: Date().addingTimeInterval(delay))
+        let content = content(for: notice, of: current, quietly: false)
+        content.userInfo["snooze"] = receipt.token
+        try await center.add(UNNotificationRequest(identifier: receipt.request, content: content, trigger: trigger))
+        guard owner?.continuesSession(with: model.person) == true else {
+            try? await cancelReminder(receipt)
+            throw CancellationError()
+        }
+        center.removeDeliveredNotifications(withIdentifiers: [receipt.request])
+        return receipt
+    }
+
+    func cancelReminder(_ receipt: DesktopSnooze) async throws {
+        let pending = await center.pendingNotificationRequests()
+        guard pending.contains(where: { receipt.matches(identifier: $0.identifier, userInfo: $0.content.userInfo) }) else {
+            throw SourceProblem.refused("This reminder is no longer scheduled.")
+        }
+        center.removePendingNotificationRequests(withIdentifiers: [receipt.request])
     }
     #endif
 

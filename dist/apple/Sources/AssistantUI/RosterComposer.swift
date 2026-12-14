@@ -11,6 +11,7 @@ struct RosterComposer: View {
     let attach: () -> Void
     let remove: (Draft.File) -> Void
     @Environment(AssistantModel.self) private var model
+    @Environment(\.rosterDesktop) private var desktop
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var focused = false
 
@@ -24,6 +25,7 @@ struct RosterComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             field
+            WindowDraftReview(draft: Binding(get: { draft }, set: { model.drafts[chat] = $0 }))
             controls
             if let problem = listening.problem {
                 Text(problem)
@@ -128,7 +130,10 @@ struct RosterComposer: View {
     @ViewBuilder private var toolbarButtons: some View {
         tool("i-plus", label: AssistantWords.attach.said, action: attach)
         tool("i-mic", label: (listening.isOn ? AssistantWords.stopDictating : AssistantWords.dictate).said,
-             active: listening.isOn) { listening.toggle(into: $text) }
+             active: listening.isOn) {
+            if let desktop { desktop(.talk, chat) }
+            else { listening.toggle(into: $text) }
+        }
     }
 
     private func tool(_ icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {

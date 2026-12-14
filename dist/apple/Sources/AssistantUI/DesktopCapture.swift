@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import AssistantMacContext
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -72,10 +73,15 @@ package struct WindowSnapshot: Equatable, Sendable {
     let title: String
     let png: Data
 
-    package init(application: String, title: String, png: Data) {
+    let sources: [CaptureWindow]
+    let displays: [CGRect]
+
+    package init(application: String, title: String, png: Data, sources: [CaptureWindow] = [], displays: [CGRect] = []) {
         self.application = application
         self.title = title
         self.png = png
+        self.sources = sources
+        self.displays = displays
     }
 
     package enum Failure: Error, Equatable { case permission, unavailable, capture }
@@ -90,6 +96,12 @@ package struct WindowSnapshot: Equatable, Sendable {
             $0.windowID == target.number && $0.owningApplication?.processID == target.owner &&
             $0.isOnScreen && $0.windowLayer == 0
         }), window.frame.width > 0, window.frame.height > 0 else { throw Failure.unavailable }
+        let title = window.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let primary = CaptureWindow(id: target.number, owner: target.owner, application: target.application, title: title,
+                                bundle: window.owningApplication?.bundleIdentifier ?? "", frame: window.frame, primary: true)
+        let displays = content.displays.map(\.frame)
+        let candidates = await CaptureWindow.visible(around: primary, displays: displays)
+        try Task.checkCancellation()
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
         let factor = min(CGFloat(filter.pointPixelScale), 2_560 / max(window.frame.width, window.frame.height))
@@ -105,9 +117,9 @@ package struct WindowSnapshot: Equatable, Sendable {
         }
         CGImageDestinationAddImage(dest, image, nil)
         guard CGImageDestinationFinalize(dest), bytes.length > 0 else { throw Failure.capture }
-        let title = window.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return WindowSnapshot(application: target.application,
-                              title: title.isEmpty ? "\(target.application) window" : title, png: bytes as Data)
+                              title: title.isEmpty ? "\(target.application) window" : title, png: bytes as Data,
+                              sources: candidates, displays: displays)
     }
 }
 #endif

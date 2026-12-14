@@ -73,6 +73,8 @@ struct RosterChatSummary {
 }
 
 struct RosterConversationHeader: View {
+    @Environment(\.rosterDesktop) private var desktop
+    @State private var compact = false
     @Environment(AssistantModel.self) private var model
     @Environment(\.wording) private var wording
 
@@ -107,6 +109,25 @@ struct RosterConversationHeader: View {
             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if model.place == .assistantView { WorkingTasksPill() }
             HStack(spacing: 2) {
+                if let desktop {
+                    if compact {
+                        Menu {
+                            Button("Recent chats") { desktop(.recent, model.chat) }
+                            Button("New chat") { desktop(.newChat, model.chat) }
+                            Button("Live views") { desktop(.live, model.chat) }
+                        } label: { DesktopIcon("ellipsis", 17).frame(width: 28, height: 28) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Chats and live views").help("Chats and live views")
+                    } else {
+                        RosterToolbarButton("i-history", label: "Recent chats") { desktop(.recent, model.chat) }
+                        DesktopTool(label: "New chat", icon: "plus.bubble", side: 28, size: 16) {
+                            desktop(.newChat, model.chat)
+                        }
+                        RosterToolbarButton("i-layout-grid", label: "Live views") { desktop(.live, model.chat) }
+                    }
+                    DesktopTool(label: "Collapse to Ask Tilo", icon: "arrow.down.right.and.arrow.up.left",
+                                side: 28, size: 16) { desktop(.ask, model.chat) }
+                }
                 RosterToolbarButton("i-pen", label: AssistantWords.newSubAgent.said) { model.asksForJob = true }
                 if model.chat != nil {
                     RosterToolbarButton("i-pr", label: (model.showsPanel ? AssistantWords.hideTasks : AssistantWords.showTasks).said,
@@ -124,6 +145,7 @@ struct RosterConversationHeader: View {
         }
         .padding(.leading, model.showsSidebar ? 28 : 90).padding(.trailing, 12)
         .frame(height: 51).padding(.bottom, 1)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 405 } action: { compact = $0 }
         .background { Rectangle().fill(RosterColor.ground).contentShape(Rectangle()).gesture(WindowDragGesture()) }
         .overlay(alignment: .bottom) { RosterColor.hairline.frame(height: 1) }
     }

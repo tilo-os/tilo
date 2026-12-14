@@ -45,6 +45,53 @@ struct DesktopShortcuts: View {
     }
 }
 
+/// Spotlight can arrive before the first conversation. Only the waiting
+/// surface follows that request. Leaving it cancels any future navigation.
+struct DesktopLastArtifact: View {
+    let layer: DesktopLayer
+    @State private var opened = false
+
+    var body: some View {
+        let model = layer.model
+        let latest = model.person == nil ? nil : layer.latestArtifact
+        DesktopHeader(layer: layer, title: "Last artifact")
+        VStack(alignment: .leading, spacing: 0) {
+            if let latest {
+                DesktopEmpty(title: latest.title, detail: latest.caption)
+            } else if layer.offline {
+                DesktopEmpty(title: "You’re offline", detail: "Reconnect to load recent work.")
+            } else if model.session != nil && model.person == nil {
+                DesktopEmpty(title: "Connect your workspace", detail: "Open Assistant to finish setting up this Mac.")
+            } else if model.session == nil || !model.conversation(.main).isLoaded {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for the latest artifact…").desktopType(15, color: RosterColor.ink2)
+                }.padding(.horizontal, 22).frame(height: 62)
+            } else {
+                DesktopEmpty(title: "No artifacts yet", detail: "When Tilo shares a file or live view, you can reopen it here.")
+            }
+            HStack {
+                DesktopButton("Ask Tilo") { layer.perform(.ask) }
+                Spacer()
+                if let latest {
+                    DesktopButton("Open", .secondary) { layer.open(latest, remembering: false) }.disabled(layer.busy)
+                } else if layer.offline {
+                    DesktopButton("Try again", .secondary) { model.retryConnection() }
+                } else if model.session != nil && model.person == nil {
+                    DesktopButton("Open Assistant", .secondary, action: layer.expand)
+                } else {
+                    DesktopButton("Live views", .secondary) { layer.perform(.live) }
+                }
+            }.padding(.horizontal, 16).frame(height: 58)
+        }
+        .onChange(of: latest, initial: true) { _, artifact in
+            guard let artifact, !opened, layer.showing, layer.page == .emptyArtifact, !layer.busy else { return }
+            opened = true
+            layer.open(artifact, remembering: false)
+        }
+    }
+}
+
 struct DesktopRecent: View {
     let layer: DesktopLayer
 
@@ -132,47 +179,65 @@ struct DesktopLiveViews: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 12) {
                     ForEach(views, id: \.mountKey) { thing in
-                        Button { layer.go(.detail(thing)) } label: {
-                            VStack(alignment: .leading, spacing: 7) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Button { choose(thing) } label: {
                                 DesktopPreview(layer: layer, thing: thing).frame(height: 88)
-                                HStack(spacing: 7) {
-                                    DesktopIcon("file", 14)
-                                    Text(thing.called).desktopType(13, .medium).lineLimit(1)
-                                }.padding(.horizontal, 4)
-                            }.frame(width: 174).padding(7)
-                                .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 11))
-                        }.buttonStyle(DesktopPress(radius: 11))
+                            }
+                            .buttonStyle(DesktopPress()).accessibilityLabel("Preview \(thing.called)")
+                            HStack(spacing: 4) {
+                                Button { choose(thing) } label: {
+                                    HStack(spacing: 6) {
+                                        DesktopIcon("file", 14)
+                                        Text(thing.called).desktopType(13, .medium).lineLimit(1)
+                                    }.desktopStretch().frame(height: 28)
+                                }.buttonStyle(DesktopPress())
+                                OpenLiveWindowButton(layer: layer, thing: thing)
+                            }.padding(.leading, 4)
+                        }.frame(width: 174).padding(7)
+                            .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 11))
                     }
                 }.padding(.horizontal, 18)
             }.frame(height: 148)
         }
-        Text("All apps").desktopType(13, .medium, color: DesktopStyle.dim)
-            .desktopStretch().padding(.horizontal, 24).frame(height: 34)
+        HStack(spacing: 8) {
+            Text("All apps").desktopType(13, .medium, color: DesktopStyle.dim)
+            Spacer()
+            Text("⌘-click to open in a window").desktopType(12, color: DesktopStyle.dim)
+        }
+        .padding(.horizontal, 24).frame(height: 34)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 4) {
             ForEach(DesktopApp.all) { app in
-                appButton(app.name, symbol: app.symbol) {
-                    let existing = views.first { $0.reference.hasPrefix("record:\(app.id):") }
-                    layer.go(.detail(existing ?? app.primary(in: .main)))
-                }
+                appButton(app.name, symbol: app.symbol, thing: app.primary(in: layer.originatingChat))
             }
-            appButton("Custom view", symbol: "square.dashed") {
-                if let view = views.first(where: { $0.reference.hasPrefix("view:") }) { layer.go(.detail(view)) }
+            appButton("Custom view", symbol: "square.dashed",
+                      thing: views.first(where: { $0.reference.hasPrefix("view:") }))
+        }.padding(.horizontal, 15).padding(.bottom, 18)
+    }
+
+    private func choose(_ thing: LiveThing) {
+        layer.chooseLiveView(thing, inWindow: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
+    }
+
+    private func appButton(_ name: String, symbol: String, thing: LiveThing?) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                if let thing { choose(thing) }
                 else {
                     layer.go(.fresh)
                     if layer.text.isEmpty { layer.text = "Create a live view of " }
                 }
+            } label: {
+                HStack(spacing: 10) {
+                    DesktopIcon(symbol, 18).foregroundStyle(RosterColor.ink2)
+                    Text(name).desktopType(14, .medium).lineLimit(1)
+                    Spacer(minLength: 0)
+                }.padding(.leading, 10).frame(height: 39).contentShape(Rectangle())
             }
-        }.padding(.horizontal, 15).padding(.bottom, 18)
-    }
-
-    private func appButton(_ name: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                DesktopIcon(symbol, 18).foregroundStyle(RosterColor.ink2)
-                Text(name).desktopType(14, .medium).lineLimit(1)
-                Spacer(minLength: 0)
-            }.padding(.horizontal, 10).frame(height: 39).contentShape(Rectangle())
-        }.buttonStyle(DesktopPress())
+            .buttonStyle(DesktopPress())
+            .help(thing == nil ? "Create a custom view" : "Preview \(name)")
+            if let thing { OpenLiveWindowButton(layer: layer, thing: thing) }
+        }
+        .padding(.trailing, 4)
     }
 }
 
@@ -195,10 +260,14 @@ struct DesktopLiveDetail: View {
         } else {
             DesktopEmpty(title: "Open in Assistant", detail: "Continue with this live view in the full window.")
         }
+        DesktopArtifactActions(layer: layer)
         HStack {
-            DesktopButton("Back to chat") { layer.go(.conversation(thing.chat)) }
-            Spacer()
-            DesktopButton("Open Assistant", .secondary, action: layer.expand)
+            DesktopButton("Ask about this") { layer.askAbout(thing) }
+            Spacer(minLength: 0)
+            DesktopButton("Open in Assistant", action: layer.expand)
+            DesktopButton("Open in Window", .primary) { layer.openInWindow(thing) }
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Open this live view in a resizable window (⌘↩)")
         }.padding(.horizontal, 16).frame(height: 60)
     }
 }

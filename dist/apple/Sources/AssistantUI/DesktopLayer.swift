@@ -43,6 +43,7 @@ public enum DesktopCommand: Int, CaseIterable, Sendable {
 
 package enum DesktopPage: Equatable {
     case prompt, fresh, shortcuts, recent, live, updates, emptyArtifact
+    case notificationSettings, snoozed(DesktopSnooze)
     case conversation(Chat)
     case detail(LiveThing)
     case preview(Attachment, URL, Chat)
@@ -53,6 +54,7 @@ package enum DesktopPage: Equatable {
         case .prompt: .main
         case .conversation(let chat), .item(_, let chat): chat
         case .detail(let thing): thing.chat
+        case .snoozed(let receipt): receipt.chat
         case .preview(_, _, let chat): chat
         default: nil
         }
@@ -66,7 +68,7 @@ package enum DesktopPage: Equatable {
     }
 }
 
-struct DesktopEntry: Identifiable {
+struct DesktopEntry: Identifiable, Equatable {
     let chat: Chat
     let item: Item
     var id: String { chat.routeName + "/" + item.id.value }
@@ -79,9 +81,11 @@ package final class DesktopLayer {
     package var page: DesktopPage = .prompt
     var showing = false
     var target: WindowTarget?
+    package let windowContext = DesktopWindowContext()
+    let notifications = DesktopNotifications()
     var snapshot: WindowSnapshot?
     private var snapshotOwner: Chat?
-    var inspecting = false
+    package var inspecting = false
     package var captureFailure: WindowSnapshot.Failure?
     var capturing = false
     var busy = false
@@ -94,13 +98,16 @@ package final class DesktopLayer {
     var unavailable: Set<DesktopCommand> = []
     var reviewedThrough: Date?
     var quietArrival: Date?
+    var reviewedSummary: (left: Date, ids: Set<String>)?
     var hasQuietArrival: Bool { (quietArrival ?? .distantPast) > (reviewedThrough ?? .distantPast) }
     var voiceOnly = false
     var openLetterKeys = false
     var extraControl = false
     @ObservationIgnored var dismissPanel: @MainActor () -> Void = {}
     @ObservationIgnored var openAssistant: @MainActor () -> Void = {}
-    @ObservationIgnored var snooze: (@MainActor (Item, Chat, TimeInterval) async throws -> Void)?
+    @ObservationIgnored var presentLiveWindow: @MainActor (LiveThing) -> Bool = { _ in false }
+    @ObservationIgnored var snooze: (@MainActor (Item, Chat, TimeInterval) async throws -> DesktopSnooze)?
+    @ObservationIgnored var cancelSnooze: (@MainActor (DesktopSnooze) async throws -> Void)?
     @ObservationIgnored var adjustLetterKeys: @MainActor (Bool) -> Void = { _ in }
     @ObservationIgnored var makeRecording: @MainActor () -> any DesktopRecording = DesktopSpeech.make
     @ObservationIgnored var takeWindow: (WindowTarget) async throws -> WindowSnapshot = WindowSnapshot.capture
@@ -129,12 +136,21 @@ package final class DesktopLayer {
         set { draft.text = newValue; explanation = nil }
     }
 
+    var canGoBack: Bool { !path.isEmpty }
     var canSubmit: Bool {
         page.hasField && !inspecting && captureFailure == nil && (!draft.isEmpty || snapshot != nil)
-            && !capturing && !busy && voice == .off
+            && !capturing && !windowContext.pending && !busy && voice == .off
     }
     var chat: Chat { page.chat ?? .main }
     var conversation: Conversation { model.conversation(chat) }
+    var originatingChat: Chat {
+        if let thread = page.chat { return thread }
+        for previous in path.reversed() {
+            if previous == .fresh { return .main }
+            if let thread = previous.chat { return thread }
+        }
+        return .main
+    }
     var responding: Bool { conversation.isAnswering || (model.waitsForTurn(chat) && !model.isNotTakenUp(chat)) }
     var setupRequired: Bool { model.person == nil || model.showsSetupFunnel }
     var offline: Bool { model.reach == .unreachable }
@@ -147,37 +163,55 @@ package final class DesktopLayer {
             fresh = Draft(text: "")
             reviewedThrough = nil
             quietArrival = nil
+            reviewedSummary = nil
         }
         owner = next
     }
 
-    func begin(_ command: DesktopCommand, target: WindowTarget?) {
+    func begin(_ command: DesktopCommand, target: WindowTarget?, from origin: Chat? = nil) {
         followSession()
         if !showing { self.target = target }
         showing = true
         path = []
+        if let origin {
+            go(origin == .main && command == .ask ? .prompt : .conversation(origin), remembering: false)
+            if command == .ask { return }
+        }
         perform(command)
     }
 
     func perform(_ command: DesktopCommand) {
         switch command {
         case .ask: go(.prompt, remembering: false)
-        case .talk:
-            if !page.hasField { go(.prompt, remembering: false) }
-            startVoice()
+        case .talk: startVoice()
         case .capture:
-            if !page.hasField { go(.prompt, remembering: false) }
+            returnToDraft()
             capture()
         case .main: go(.conversation(.main))
         case .newChat: go(.fresh)
         case .recent: go(.recent)
         case .live: go(.live)
         case .artifact:
-            if let artifact = latestArtifact { open(artifact) }
+            if model.person != nil, let artifact = latestArtifact { open(artifact, remembering: page != .emptyArtifact) }
             else { go(.emptyArtifact) }
         case .shortcuts: go(.shortcuts)
         case .updates: go(.updates)
         case .assistant: expand()
+        }
+    }
+
+    /// Picker pages don't own a draft. Continue the conversation that opened
+    /// them, including a not-yet-created chat with an attached window.
+    private func returnToDraft() {
+        guard !page.hasField else { return }
+        if let chat = page.chat {
+            go(.conversation(chat))
+        } else if let index = path.lastIndex(where: \.hasField) {
+            let origin = path[index]
+            path.removeSubrange(index...)
+            go(origin, remembering: false)
+        } else {
+            go(.prompt, remembering: false)
         }
     }
 
@@ -198,11 +232,12 @@ package final class DesktopLayer {
         captureFailure = nil
         page = destination
         if case .conversation(let chat) = destination { model.listen(chat) }
+        if case .detail(let thing) = destination { model.openedOnDesktop(thing) }
         if page.hasField { focusRequest += 1 }
     }
 
     func back() {
-        if voice != .off { cancelVoice(); return }
+        if voice != .off && !inspecting { cancelVoice(); return }
         if inspecting || captureFailure != nil {
             inspecting = false
             captureFailure = nil
@@ -232,8 +267,23 @@ package final class DesktopLayer {
         dismissPanel()
     }
 
-    func expand() {
+    func chooseLiveView(_ thing: LiveThing, inWindow: Bool) {
+        if inWindow { openInWindow(thing) }
+        else { go(.detail(thing)) }
+    }
+
+    func openInWindow(_ thing: LiveThing) {
         guard !busy else { return }
+        guard presentLiveWindow(thing) else {
+            explanation = model.person == nil ? "Connect your workspace to open this app." : "This view can’t open in a window."
+            return
+        }
+        dismiss()
+    }
+
+    func expand() {
+        guard !busy, !capturing, !windowContext.pending else { return }
+        if showing, !page.hasField, page.chat == nil, path.contains(where: \.hasField) { returnToDraft() }
         if page == .fresh && !setupRequired && !offline {
             createThread(sendFirst: false)
             return
@@ -288,9 +338,10 @@ package final class DesktopLayer {
         if let snapshot, page.chat == snapshotOwner {
             var sending = model.drafts[chat] ?? Draft(text: "")
             let name = snapshot.application.replacingOccurrences(of: "/", with: "-")
-            sending.files.append(.init(snapshot: snapshot.png, name: "\(name) window.png"))
+            sending.files.append(.init(snapshot: snapshot.png, name: "\(name) window.png",
+                                       windowContext: windowContext.takeSelection()))
             model.drafts[chat] = sending
-        }
+        } else { windowContext.clear() }
         snapshot = nil
         snapshotOwner = nil
     }
@@ -342,6 +393,7 @@ package final class DesktopLayer {
     package func stage(_ image: WindowSnapshot) {
         snapshotOwner = page.chat
         snapshot = image
+        windowContext.attach(image)
         focusRequest += 1
     }
 
@@ -351,7 +403,7 @@ package final class DesktopLayer {
         capturing = false
         captureFailure = nil
         inspecting = false
-        if clear { snapshot = nil; snapshotOwner = nil }
+        if clear { windowContext.clear(); snapshot = nil; snapshotOwner = nil }
     }
 
     func allowWindow() {
@@ -364,7 +416,7 @@ package final class DesktopLayer {
 
     func startVoice() {
         guard voice == .off, !busy else { return }
-        if !page.hasField { go(.prompt) }
+        returnToDraft()
         explanation = nil
         voice = .starting
         transcript = ""
@@ -392,7 +444,11 @@ package final class DesktopLayer {
     }
 
     func finishVoice() {
-        if voice == .starting { cancelVoice(); return }
+        if voice == .starting {
+            cancelVoice()
+            explanation = "Hold the shortcut until the microphone is ready, then speak."
+            return
+        }
         guard voice == .listening, let recorder else { return }
         voice = .finishing
         voiceTask = Task { [weak self] in

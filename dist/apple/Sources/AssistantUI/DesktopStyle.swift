@@ -100,16 +100,17 @@ struct DesktopTool: View {
     var size: CGFloat = 18
     var tone: Tone = .quiet
     let action: () -> Void
-    enum Tone { case quiet, muted, primary }
+    enum Tone { case quiet, muted, primary, secondary }
 
     var body: some View {
         Button(action: action) {
             DesktopIcon(icon, size)
-                .foregroundStyle(tone == .primary ? RosterColor.ground : tone == .muted ? RosterColor.ink2 : RosterColor.ink)
+                .foregroundStyle(tone == .secondary ? DesktopStyle.dim :
+                                    tone == .primary ? RosterColor.ground : tone == .muted ? RosterColor.ink2 : RosterColor.ink)
                 .frame(width: side, height: side)
                 .background(tone == .primary ? RosterColor.ink : tone == .muted ? DesktopStyle.wash : .clear, in: Circle())
         }
-        .buttonStyle(DesktopPress(radius: tone == .quiet ? 8 : side / 2))
+        .buttonStyle(DesktopPress(radius: tone == .quiet || tone == .secondary ? 8 : side / 2))
         .accessibilityLabel(label)
         .help(label)
     }
@@ -155,7 +156,14 @@ struct DesktopHeader: View {
             if layer.page == .recent {
                 DesktopTool(label: "New chat", icon: "pen", side: 34, size: 16) { layer.perform(.newChat) }
             }
-            if expands { DesktopTool(label: "Open Assistant", icon: "max", side: 34, size: 16, action: layer.expand) }
+            if expands {
+                if case .detail(let thing) = layer.page {
+                    DesktopTool(label: "Open in Window", icon: "max", side: 34, size: 16) { layer.openInWindow(thing) }
+                } else {
+                    DesktopTool(label: "Open Assistant", icon: "max", side: 34, size: 16, action: layer.expand)
+                        .disabled(layer.capturing || layer.windowContext.pending || layer.busy)
+                }
+            }
             DesktopTool(label: "Dismiss", icon: "x", side: 28, size: 15, tone: .muted, action: layer.dismiss)
         }
         .padding(.leading, 12).padding(.trailing, 14).padding(.top, compact ? 2 : 4)

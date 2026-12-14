@@ -26,19 +26,20 @@ extension DesktopLayer {
 
     var nearMenu: Bool {
         switch page {
-        case .item, .updates: true
+        case .item, .updates, .notificationSettings, .snoozed: true
         default: false
         }
     }
 
     package var preferredWidth: CGFloat {
-        if voice != .off { return 456 }
+        if voice != .off && snapshot == nil { return 456 }
         if captureFailure != nil || inspecting { return 568 }
         switch page {
         case .shortcuts: return 454
         case .live: return 626
         case .detail, .preview: return 612
-        case .updates: return 408
+        case .updates, .notificationSettings: return 408
+        case .snoozed: return 370
         case .item(let id, let chat):
             if let item = notice(id, in: chat), case .reminder = item.content { return 370 }
             return 408
@@ -74,15 +75,10 @@ struct DesktopContent: View {
                 case .preview(let file, let url, let chat):
                     DesktopFilePreview(layer: layer, file: file, url: url, chat: chat, availableHeight: availableHeight)
                 case .updates: DesktopUpdates(layer: layer)
+                case .notificationSettings: DesktopNotificationSettings(layer: layer)
+                case .snoozed(let receipt): DesktopSnoozed(layer: layer, receipt: receipt)
                 case .item(let id, let chat): DesktopNotice(layer: layer, id: id, chat: chat)
-                case .emptyArtifact:
-                    DesktopHeader(layer: layer, title: "Last artifact")
-                    DesktopEmpty(title: "No artifacts yet", detail: "When Tilo shares a file or live view, you can reopen it here.")
-                    HStack {
-                        DesktopButton("Ask Tilo") { layer.perform(.ask) }
-                        Spacer()
-                        DesktopButton("Live views", .secondary) { layer.perform(.live) }
-                    }.padding(.horizontal, 16).frame(height: 58)
+                case .emptyArtifact: DesktopLastArtifact(layer: layer)
                 }
             }
         }
@@ -147,6 +143,10 @@ private final class AccessoryPanel: NSPanel {
             if flags == .command {
                 let key = event.charactersIgnoringModifiers?.lowercased()
                 if key == "w" { layer.dismiss(); return }
+                if !composing, event.keyCode == 36 || event.keyCode == 76, case .detail(let thing) = layer.page {
+                    if !event.isARepeat { layer.openInWindow(thing) }
+                    return
+                }
                 if let text = firstResponder as? NSTextView {
                     switch key {
                     case "a": text.selectAll(nil); return
@@ -195,14 +195,16 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
     }
 
     func start() {
+        layer.windowContext.restore(from: .standard)
+        layer.notifications.restore(from: .standard)
         layer.openLetterKeys = UserDefaults.standard.bool(forKey: DesktopKeys.preference)
         keys.install(for: layer)
     }
 
-    func present(_ command: DesktopCommand) {
+    func present(_ command: DesktopCommand, from origin: Chat? = nil) {
         if command == .assistant { layer.expand(); return }
         if layer.showing { layer.perform(command) }
-        else { layer.begin(command, target: WindowTarget.frontmost()) }
+        else { layer.begin(command, target: WindowTarget.frontmost(), from: origin) }
         show()
     }
 

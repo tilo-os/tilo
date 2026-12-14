@@ -35,6 +35,24 @@ struct DesktopResources: View {
     }
 }
 
+struct DesktopArtifactActions: View {
+    let layer: DesktopLayer
+
+    var body: some View {
+        if let entry = layer.artifactEntry, !entry.item.offers.isEmpty {
+            VStack(spacing: 4) {
+                ForEach(entry.item.offers) { offer in
+                    DesktopRow(icon: "arrow-up-right", title: offer.title, detail: offer.by ?? "",
+                               minimumHeight: 40) {
+                        layer.take(offer, for: entry.item, in: entry.chat)
+                    }
+                }
+            }
+            .disabled(layer.busy).padding(.horizontal, 16).padding(.top, 10)
+        }
+    }
+}
+
 /// Keep Quick Look in the panel. Opening a separate preview panel would resign
 /// the key window and remove the view that owns the preview.
 struct DesktopFilePreview: View {
@@ -51,6 +69,7 @@ struct DesktopFilePreview: View {
             .frame(height: min(475, max(180, availableHeight - 185)))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal, 16)
+        DesktopArtifactActions(layer: layer)
         HStack {
             DesktopButton("Back to chat") { layer.go(.conversation(chat)) }
             Spacer()

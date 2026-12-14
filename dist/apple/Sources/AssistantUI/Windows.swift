@@ -380,6 +380,8 @@ private struct RosterTextRenderer: TextRenderer {
 }
 
 struct SplitStudioStage: View {
+    @Environment(\.rosterDesktop) private var desktop
+    private var openWindow: (@MainActor (LiveThing) -> Void)? { desktop?.openWindow }
     let staged: LiveThing; let chat: Chat
     @Environment(AssistantModel.self) private var model; @Environment(\.liveStageView) private var drawStage
     @Environment(\.liveStageGroupView) private var drawStageGroup; @Environment(\.liveThingView) private var drawInline
@@ -406,6 +408,11 @@ struct SplitStudioStage: View {
             } label: {
                 Glyph(.plus, side: 13, grows: false).foregroundStyle(Token.ink2).frame(width: 28, height: 28).background(Token.content, in: RoundedRectangle(cornerRadius: 7))
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(AssistantWords.openLiveView.said).tip(AssistantWords.openLiveView.said)
+            if let openWindow {
+                DesktopTool(label: "Open in Window", icon: "arrow.up.right.square", side: 28, size: 16) {
+                    openWindow(staged)
+                }
+            }
             Button { if model.cancelFieldStepping?() != true { model.putAwayStage() } } label: {
                 Text("×").font(.tilo(16, .medium)).foregroundStyle(Token.ink2).frame(width: 28, height: 28).background(Token.content, in: RoundedRectangle(cornerRadius: 7))
             }.buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel(AssistantWords.closeStage.said).tip(AssistantWords.closeStage.said)
@@ -429,6 +436,7 @@ struct SplitStudioStage: View {
         .background(inSplit ? Token.content : Token.clear, in: RoundedRectangle(cornerRadius: 7))
         .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(inSplit ? Token.asst : Token.line, lineWidth: selected ? 1.25 : 1) }
         .contextMenu {
+            if let openWindow { Button("Open in Window") { openWindow(item) } }
             if !inSplit && canSplit { Button(AssistantWords.openSideBySide.said) { model.splitIntoStage(item) } }
             Button(AssistantWords.closeStage.said) { model.closeLiveTab(LiveThing.ID(item.mountKey)) }
         }

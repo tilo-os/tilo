@@ -8,6 +8,7 @@ struct DesktopComposer: View {
 
     private var placeholder: String {
         if layer.snapshot != nil { return "Ask about this window…" }
+        if let topic = layer.draft.liveTopic { return "Ask about " + String(topic.called.prefix(28)) + "…" }
         if layer.page == .fresh { return "Start a new chat…" }
         if case .conversation = layer.page { return "Ask a follow-up…" }
         return "Ask Tilo…"
@@ -15,12 +16,15 @@ struct DesktopComposer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let snapshot = layer.snapshot { attachment(snapshot) }
+            if let snapshot = layer.snapshot { DesktopWindowTile(layer: layer, image: snapshot) }
             if let answer = layer.draft.answers {
                 AnsweredLine(answered: answer, drop: { layer.draft.answers = nil })
                     .padding(.horizontal, 16).padding(.top, 12)
             }
             if !layer.draft.files.isEmpty { files }
+            if layer.draft.liveTopic != nil || layer.draft.files.contains(where: { !$0.windowContext.isEmpty }) {
+                WindowDraftReview(draft: $layer.draft).desktopStretch().padding(.horizontal, 17)
+            }
             VStack(spacing: 4) {
                 HStack(spacing: 10) {
                     DesktopTool(label: "Shortcuts", icon: "tilo", side: 36, size: 32) { layer.perform(.shortcuts) }
@@ -53,6 +57,7 @@ struct DesktopComposer: View {
                     DesktopTool(label: "Recent chats", icon: "history") { layer.perform(.recent) }
                     DesktopTool(label: "Live views", icon: "layout-grid") { layer.perform(.live) }
                     DesktopTool(label: "Open Assistant", icon: "max", action: layer.expand)
+                        .disabled(layer.capturing || layer.windowContext.pending || layer.busy)
                 }
                 .frame(height: 34)
             }
@@ -108,31 +113,6 @@ struct DesktopComposer: View {
         .buttonStyle(DesktopPress(radius: 16)).help(title)
     }
 
-    private func attachment(_ image: WindowSnapshot) -> some View {
-        HStack(spacing: 12) {
-            Button { layer.inspecting = true } label: {
-                HStack(spacing: 13) {
-                    if let picture = NSImage(data: image.png) {
-                        Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill)
-                            .frame(width: 86, height: 52).clipShape(RoundedRectangle(cornerRadius: 7))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(image.title).desktopType(15, .medium).lineLimit(1)
-                        Text("\(image.application)  ·  This window only")
-                            .desktopType(13, color: DesktopStyle.dim).lineLimit(1)
-                    }.desktopStretch()
-                }
-            }.buttonStyle(DesktopPress()).accessibilityLabel("Inspect \(image.application) window")
-            DesktopTool(label: "Remove window", icon: "x", side: 28, size: 15, tone: .muted) {
-                layer.cancelCapture(clear: true)
-                layer.focusRequest += 1
-            }
-        }
-        .padding(8).frame(height: 68)
-        .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 14).padding(.top, 14)
-    }
-
     private var files: some View {
         ScrollView(.horizontal) {
             HStack {
@@ -153,7 +133,10 @@ struct DesktopVoiceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !layer.transcript.isEmpty {
+            if let snapshot = layer.snapshot, !layer.inspecting {
+                DesktopWindowTile(layer: layer, image: snapshot)
+            }
+            if !layer.transcript.isEmpty, !layer.inspecting {
                 Text(layer.transcript).desktopType(23).lineSpacing(3).lineLimit(3).truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 21)
             }
@@ -180,7 +163,11 @@ struct DesktopVoiceView: View {
                 DesktopTool(label: "Finish dictation", icon: "check", side: 36, size: 19, tone: .primary,
                             action: layer.finishVoice).disabled(layer.voice != .listening)
             }
-            .frame(height: 80).padding(.horizontal, 18)
+            .frame(height: layer.inspecting ? 60 : 80).padding(.horizontal, 18)
+            if let snapshot = layer.snapshot, layer.inspecting {
+                DesktopLine()
+                DesktopWindowReview(layer: layer, image: snapshot)
+            }
         }
     }
 }
@@ -201,22 +188,7 @@ struct DesktopCaptureView: View {
                 if denied { DesktopButton("Allow access…", .primary, action: layer.allowWindow) }
             }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
         } else if let snapshot = layer.snapshot {
-            DesktopHeader(layer: layer, title: "\(snapshot.application) window")
-            if let picture = NSImage(data: snapshot.png) {
-                Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: 310)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .padding(.horizontal, 18)
-            }
-            HStack(spacing: 7) {
-                DesktopIcon("lock", 14)
-                Text("Only this window will be shared with Tilo.").desktopType(14, color: RosterColor.ink2)
-            }.desktopStretch().padding(.horizontal, 20).frame(height: 50)
-            HStack(spacing: 8) {
-                Spacer()
-                DesktopButton("Remove") { layer.cancelCapture(clear: true); layer.focusRequest += 1 }
-                DesktopButton("Keep window", .primary, action: layer.back)
-            }.padding(.horizontal, 18).padding(.bottom, 16)
+            DesktopWindowReview(layer: layer, image: snapshot)
         }
     }
 }
