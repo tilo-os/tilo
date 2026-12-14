@@ -14,7 +14,7 @@ import WebKit
 /// model the window's views read and call, and nothing on screen. It is never the app in front
 /// and has no icon in the Dock.
 ///
-///   AssistantMac --drive --site ORIGIN --store UUID [--main-chat CONVERSATION]
+///   AssistantMac --drive --site ORIGIN (--store UUID | --temporary) [--main-chat CONVERSATION]
 ///                [--device-name NAME] [--code-file FILE]
 ///   AssistantMac --drive --store UUID --forget
 ///
@@ -50,10 +50,13 @@ import WebKit
 ///                                                    for, its mount's frames and the names it says; with "picture"
 ///                                                    the web view's own snapshot of itself (FILE.snapshot.png, said
 ///                                                    in a line of its own when it comes)
+///   {"do": "connection"}                             check the live page against the signed-in person and the open route
 ///   {"do": "models"}   {"do": "state"}   {"do": "quit"}
 /// Of each reply that grew it says, once its writing has ended, when it drew the first change
 /// of its words and when the last, in milliseconds, and how many it drew ("grew"): what a
 /// person at the window would have seen, counted where no window is.
+/// The driver uses its own snapshots and never collects the Mac's accounts. With --temporary
+/// the web view keeps nothing across launches and the driver discards its cache on exit.
 /// It prints no link, no code and no secret, and ends when its standard input ends. With
 /// --forget it removes the store, and with it the device's key, and what it kept beside it.
 @MainActor
@@ -63,6 +66,7 @@ final class AssistantDrive {
     private let source: TiloSource
     private let model: AssistantModel
     private let codeFile: String?
+    private let temporaryStore: UUID?
     private let began = Date()
     private var said: [String: String] = [:]
     private var pieces: [Item.ID: String] = [:]
@@ -72,10 +76,12 @@ final class AssistantDrive {
     private var growth = ReplyGrowth()
     private var sent: Date?
 
-    private init(source: TiloSource, codeFile: String?) {
+    private init(source: TiloSource, codeFile: String?, store: UUID, temporary: Bool) {
         self.source = source
         self.codeFile = codeFile
-        model = AssistantModel(source: source)
+        temporaryStore = temporary ? store : nil
+        let snapshots = SnapshotCache(file: Self.cache(store).appending(path: "snapshot.json"))
+        model = AssistantModel(source: source, snapshots: snapshots)
     }
 
     private static func argument(_ name: String) -> String? {
@@ -91,19 +97,43 @@ final class AssistantDrive {
 
     private static func suite(_ store: UUID) -> String { "so.tilo.assistant.drive.\(store.uuidString.lowercased())" }
 
+    private static func cache(_ store: UUID) -> URL {
+        URL.cachesDirectory.appending(path: suite(store), directoryHint: .isDirectory)
+    }
+
+    private static func forgetLocalData(_ store: UUID) {
+        UserDefaults.standard.removePersistentDomain(forName: suite(store))
+        UserDefaults.standard.synchronize()
+        if let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(at: library.appendingPathComponent("Preferences/\(suite(store)).plist"))
+        }
+        try? FileManager.default.removeItem(at: cache(store))
+    }
+
+    private func finish() -> Never {
+        if let temporaryStore { Self.forgetLocalData(temporaryStore) }
+        exit(0)
+    }
+
     static func run() -> Never {
         let app = NSApplication.shared
         // Never the app in front, no icon in the Dock, no window.
         app.setActivationPolicy(.prohibited)
-        guard let store = argument("--store").flatMap(UUID.init(uuidString:)) else { stop("--store is a UUID") }
+        let temporary = CommandLine.arguments.contains("--temporary")
+        let store: UUID
+        if temporary {
+            guard !CommandLine.arguments.contains("--store"), !CommandLine.arguments.contains("--forget") else {
+                stop("--temporary takes no --store or --forget")
+            }
+            store = UUID()
+        } else {
+            guard let named = argument("--store").flatMap(UUID.init(uuidString:)) else { stop("--store is a UUID") }
+            store = named
+        }
         if CommandLine.arguments.contains("--forget") {
             Task { @MainActor in
                 // What the app kept beside the store, and the file the system kept it in.
-                UserDefaults.standard.removePersistentDomain(forName: suite(store))
-                UserDefaults.standard.synchronize()
-                if let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
-                    try? FileManager.default.removeItem(at: library.appendingPathComponent("Preferences/\(suite(store)).plist"))
-                }
+                forgetLocalData(store)
                 do {
                     try await WKWebsiteDataStore.remove(forIdentifier: store)
                     say(["forgot": true])
@@ -119,9 +149,10 @@ final class AssistantDrive {
         guard let defaults = UserDefaults(suiteName: suite(store)) else { stop("no place to keep what the app keeps") }
         // Without a conversation the app finds its person's assistant by itself, and makes it where they keep none.
         let chat: TiloSource.MainChat = argument("--main-chat").map { .conversation(id: $0, name: $0) } ?? .assistant
-        let source = TiloSource(settings: settings, store: store, mainChat: chat, defaults: defaults,
-                                deviceName: argument("--device-name") ?? "")
-        let drive = AssistantDrive(source: source, codeFile: argument("--code-file"))
+        let name = argument("--device-name") ?? ""
+        let engine = TiloEngine(settings: settings, store: temporary ? .keepsNothing : .kept(store), deviceName: name)
+        let source = TiloSource(engine: engine, mainChat: chat, livesInOwn: true, defaults: defaults, deviceName: name)
+        let drive = AssistantDrive(source: source, codeFile: argument("--code-file"), store: store, temporary: temporary)
         drive.start()
         // Steps arrive on a thread of their own. When whoever drives is gone, so is the program.
         Thread.detachNewThread {
@@ -130,10 +161,10 @@ final class AssistantDrive {
                 if step.isEmpty { continue }
                 Task { @MainActor in await drive.take(step) }
             }
-            exit(0)
+            Task { @MainActor in drive.finish() }
         }
         app.run()
-        exit(0)
+        drive.finish()
     }
 
     private func start() {
@@ -649,11 +680,25 @@ final class AssistantDrive {
             } catch {
                 AssistantDrive.say(["stoppedSharing": ["offered": true, "taken": false, "why": "unreachable"]])
             }
+        case "connection":
+            // The window can still show its last session while a new workspace loads.
+            // Ask the current page, and discard its answer if the route changed meanwhile.
+            guard case .open(let route) = source.engine.state,
+                  let device = try? await source.engine.whose(),
+                  source.engine.state == .open(route: route), model.reach == .reachable,
+                  case .signedIn(let person) = model.session, device.person == person.id.value,
+                  EngineAddress.workspace(of: route)?.split(separator: "/").last.map(String.init) == device.workspace
+            else {
+                AssistantDrive.say(["connection": .null])
+                return
+            }
+            AssistantDrive.say(["connection": ["workspace": .string(String(device.workspace.prefix(8))),
+                                                "person": .string(String(device.person.prefix(6)))]])
         case "state":
             report(everything: true)
         case "quit":
             AssistantDrive.say(["end": true])
-            exit(0)
+            finish()
         default:
             AssistantDrive.say(["error": .string("no step \(what)")])
         }

@@ -260,8 +260,8 @@ public final class TiloSource: AssistantSource {
     }
 
     /// On an engine that is there already: for a check that keeps nothing.
-    init(engine: TiloEngine, mainChat: MainChat, livesInOwn: Bool, defaults: UserDefaults, deviceName: String = "",
-         closedKeys: (any ClosedKeyStore)? = nil, enableMacContext: Bool = false) {
+    package init(engine: TiloEngine, mainChat: MainChat, livesInOwn: Bool, defaults: UserDefaults, deviceName: String = "",
+                 closedKeys: (any ClosedKeyStore)? = nil, enableMacContext: Bool = false) {
         self.engine = engine
         self.closedKeys = closedKeys
         self.deviceName = deviceName

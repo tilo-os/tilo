@@ -96,6 +96,34 @@ dist/apple/build.sh assistant mac --check
 
 With those variables set, `DesktopSpeechTests` can exercise the bundled decoder without an input device. Set `TILO_TEST_SPEECH_MODELS` to the bundle's `Contents/Resources/ParakeetUltra` directory and `TILO_TEST_SPEECH_CLIPS` to a directory of short synthetic AIFF clips. An optional matching `.words` file lists expected terms, one per line.
 
+## Checking Assistant pairing from the terminal
+
+Use a disposable identity on a test site and keep standard input open. Build the
+app with `TILO_SHELL_SITE` set to the same origin for local HTTP.
+
+```sh
+umask 077
+scratch=$(mktemp -d)
+"target/apple.noindex/assistant/mac/Tilo Assistant.app/Contents/MacOS/TiloAssistant" \
+  --drive --temporary --site http://tilo.localhost:24120 --code-file "$scratch/code"
+```
+
+Send one JSON command per line. Start with `{"do":"pair","file":"/path/to/private-link"}`.
+When the session reports `asked`, check the named person and site. Respond with
+`{"do":"add-device"}` or `{"do":"stop-pairing"}`. Approve on the other device only if
+its code matches the file. Wait for `signedIn` and `reachable`, then send
+`{"do":"connection"}`. While the workspace is loading, the answer is `null`.
+Once the live page matches the session and route, the answer contains the same
+short identifiers as the session and workspace events. End with `{"do":"quit"}`.
+Remove the private files when done. The driver can print conversation content,
+so keep its output private.
+
+The temporary driver uses a nonpersistent WebKit store and discards its own
+preferences and snapshots on normal exit. For a restart test, use `--store UUID`
+instead of `--temporary`. Release that test profile with `--drive --store UUID --forget`
+after the app exits. Neither mode reads the regular Assistant snapshot or collects
+the Mac's accounts.
+
 ## Verification
 
 - **Unit & headless tests (`build.sh test`)**: `ShellCoreTests` (settings, site policy, passkeys, RFC 8291 & host `SealedPush.json` fixture, widget snapshots, `ThumbnailStore`), `ShellWebTests` (bridge, entry page, one-app policy), `AssistantCoreTests` (models, wording, markdown, `BuildTests`), `AssistantClosedTests` (key naming, push decoding, routing), `AssistantMacContextTests`, `AssistantUITests` (flows, onboarding, offscreen macOS window/menu/keyboard/accessibility via `Drive.swift`), and `TiloLiveTests` (mock page protocol, live layout/reconcile, file transfer, reset/gone flows).
