@@ -946,7 +946,7 @@ impl AtRoot {
             ));
         }
         let (certificate, agent) = agent_of(caller, context)?;
-        signed_by_the_agent(request, &certificate)?;
+        signed_by_the_agent(&workspaces, request, &certificate)?;
         // Taken up again after this device started again, its approve is not carried: what it
         // founded before is answered, and nothing is founded without the yes in hand.
         let approval = request.approval();
@@ -1149,6 +1149,7 @@ fn is_member(summary: &WorkspaceSummary, person: [u8; 32]) -> bool {
 /// it asked it, whoever carried it here: a site that kept it carries the ask and never makes one
 /// up. Checked as of when the agent signed it, since the person answers it later.
 fn signed_by_the_agent(
+    workspaces: &Workspaces,
     request: &InvokeRequest,
     certificate: &DeviceCert,
 ) -> Result<(), ActionCallError> {
@@ -1157,17 +1158,25 @@ fn signed_by_the_agent(
     })?;
     let revocations = tilo_user_identity::RevocationList::new();
     let issued = signed.statement().issued_at_ns;
-    // A session signs a named create in the person's own workspace. Never
-    // use the scope supplied by the message as the expected workspace.
-    let agent = if request.target.address.action == CREATE_WORKSPACE
-        && !signed.statement().workspace.is_empty()
-    {
-        tilo_server_protocol::invocation::verify_invocation(
-            &person_workspace_id(&certificate.user_public_key),
-            request,
-            &revocations,
-            issued,
-        )
+    // A host action can come from a session in Work, even though the person's
+    // own workspace carries the question. Check the session against the local
+    // membership before accepting its signature. The grant to create is still
+    // decided in the person's own workspace.
+    let scope = &signed.statement().workspace;
+    let agent = if request.target.address.action == CREATE_WORKSPACE && !scope.is_empty() {
+        let person = certificate.user_public_key;
+        if scope != &person_workspace_id(&person) {
+            let member = workspaces.read_now(scope, |peer| {
+                peer.permissions(certificate.device_public_key, tilo_clock::wall())
+                    .is_ok_and(|access| access.person_id() == Some(hex::encode(person).as_str()))
+            });
+            if !member.is_some_and(|(_, allowed)| allowed) {
+                return Err(refused(
+                    "the signing device is not a member of that workspace",
+                ));
+            }
+        }
+        tilo_server_protocol::invocation::verify_invocation(scope, request, &revocations, issued)
     } else {
         tilo_server_protocol::invocation::verify_host_invocation(request, &revocations, issued)
     }
