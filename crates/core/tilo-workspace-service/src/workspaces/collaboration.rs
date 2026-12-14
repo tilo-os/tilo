@@ -1447,6 +1447,10 @@ impl Workspaces {
             generation
         };
         self.settle(workspace).await?;
+        // The change may have named another owner: the index follows it.
+        let owner = workspace.peer().governance().owner_user_public_key();
+        self.follow_owner(workspace.workspace(), owner)
+            .map_err(CollaborationError::new)?;
         Ok(GovernanceCompletion { generation })
     }
 

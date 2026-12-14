@@ -4741,6 +4741,9 @@ impl Workspaces {
         }
         let removed = removed.into_inner();
         workspace.keep_out_removed(&removed, author_person, tilo_clock::unix_now_ns())?;
+        // The change may have named another owner: the index follows it.
+        let owner = workspace.peer().governance().owner_user_public_key();
+        self.follow_owner(workspace.workspace(), owner)?;
         let mut staged = Vec::new();
         let settled = self.settle_staged(&mut workspace, &mut staged).await;
         drop(workspace);

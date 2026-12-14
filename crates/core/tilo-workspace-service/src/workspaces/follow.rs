@@ -763,6 +763,10 @@ impl Workspaces {
         // The instance this workspace is served with, which a workspace served already keeps:
         // the devices attached to it are on the stream this host publishes on, and stay there.
         let link = self.inner.direct.serve(link)?;
+        // A change of hands this host took in while the workspace was not open names a new owner
+        // from its first serve on.
+        let owner = workspace.peer().governance().owner_user_public_key();
+        self.follow_owner(workspace.workspace(), owner)?;
         // The devices that keep no store read the apps the workspace runs from the link.
         self.tell_apps(workspace);
         self.follow_link(workspace, &link);

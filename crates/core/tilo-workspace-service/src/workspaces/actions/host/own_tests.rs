@@ -3450,8 +3450,8 @@ async fn given_away(site: &Site, heir: &SigningKey) -> (String, DeviceCert) {
     (workspace, giver)
 }
 
-/// A person who gave a workspace of their own away deletes it no more, though it is still listed
-/// to them: only the owner its governance names now may delete it.
+/// A person who gave a workspace of their own away deletes it no more: only the owner its
+/// governance names now may delete it, and it is no longer listed as theirs.
 #[tokio::test]
 async fn a_former_owner_who_is_not_the_sites_person_deletes_no_more() {
     let site = Site::new().await;
@@ -3459,7 +3459,7 @@ async fn a_former_owner_who_is_not_the_sites_person_deletes_no_more() {
     let heir = SigningKey::from_bytes(&rand::random());
     let (workspace, giver) = given_away(&site, &heir).await;
     assert!(
-        workspaces.owns(&giver.user_public_key, &workspace),
+        !workspaces.owns(&giver.user_public_key, &workspace),
         "the workspace is still listed as the giver's own"
     );
 
@@ -4420,4 +4420,53 @@ async fn a_member_let_in_at_the_entry_is_offered_the_hosts_own_actions_on_a_page
         labels.iter().any(|label| label == "Set your name"),
         "the page offers the host's own actions: {labels:?}"
     );
+}
+
+/// A workspace handed to another person through its governance is that person's own here, not
+/// the giver's: what it keeps counts against the person who owns it, and what its machine runs
+/// unattended is theirs to set.
+#[tokio::test]
+async fn a_workspace_handed_on_is_no_more_the_givers_own() {
+    let site = Site::new().await;
+    let (workspaces, _, _, _) = site.parts();
+    let heir = SigningKey::from_bytes(&rand::random());
+    let heir_person = heir.verifying_key().to_bytes();
+    let (workspace, giver) = given_away(&site, &heir).await;
+
+    assert!(
+        !workspaces.owns(&giver.user_public_key, &workspace),
+        "the person who gave the workspace away still has it as one of their own"
+    );
+    assert!(
+        workspaces.owns(&heir_person, &workspace),
+        "the person it was handed to does not have it as one of their own"
+    );
+    let givers = workspaces
+        .own_account(&giver.user_public_key)
+        .expect("the giver still has an account here");
+    let charged = givers
+        .subscription
+        .expect("the giver's account has a subscription")
+        .usage
+        .workspaces
+        .into_iter()
+        .find(|usage| usage.workspace == workspace);
+    assert!(
+        charged.is_none(),
+        "the workspace still counts against the person who gave it away: {charged:?}"
+    );
+    let theirs = workspaces
+        .own_account(&heir_person)
+        .expect("the person it was handed to has an account here");
+    assert!(
+        theirs
+            .subscription
+            .expect("the heir's account has a subscription")
+            .usage
+            .workspaces
+            .into_iter()
+            .any(|usage| usage.workspace == workspace),
+        "the workspace does not count against the person it was handed to"
+    );
+    site.server.shutdown().await;
 }

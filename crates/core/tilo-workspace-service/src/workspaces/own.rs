@@ -82,7 +82,7 @@ pub(super) struct OwnWorkspaces {
     offer: OwnWorkspaceOffer,
     path: PathBuf,
     /// The person (hex root) whose own each workspace (its UUID) is: the
-    /// workspaces they made, in that order.
+    /// workspaces of theirs, in the order they made or were handed them.
     by_person: std::sync::Mutex<BTreeMap<String, Vec<String>>>,
     /// Whose own each workspace is, by its UUID: the same index read the
     /// other way, so a change to a workspace finds its person without
@@ -191,7 +191,7 @@ impl OwnWorkspaces {
     }
 
     /// The person whose own `workspace` is, if anyone's, as this index names them: who made it
-    /// theirs, which a change of hands in its governance does not move.
+    /// theirs, or whoever its governance handed it to since.
     pub(super) fn person_of(&self, workspace: &str) -> Option<[u8; 32]> {
         let person = self.owners.lock_recover().get(workspace)?.clone();
         let mut key = [0; 32];
@@ -216,6 +216,31 @@ impl OwnWorkspaces {
         self.owners
             .lock_recover()
             .insert(workspace.to_owned(), hex::encode(person));
+        drop(index);
+        Ok(())
+    }
+
+    /// Record `workspace` as `person`'s own in place of whoever it was recorded under: what its
+    /// governance changing hands does, so what it keeps counts against the person who owns it and
+    /// the control of its machine is theirs. Durably.
+    pub(super) fn hand_over(&self, person: [u8; 32], workspace: &str) -> Result<(), String> {
+        let mut index = self.by_person.lock_recover();
+        let mut next = index.clone();
+        for mine in next.values_mut() {
+            mine.retain(|own| own != workspace);
+        }
+        next.retain(|_, mine| !mine.is_empty());
+        let person = hex::encode(person);
+        let mine = next.entry(person.clone()).or_default();
+        if !mine.iter().any(|own| own == workspace) {
+            mine.push(workspace.to_owned());
+        }
+        let bytes = serde_json::to_vec(&next).map_err(|error| error.to_string())?;
+        tilo_files::native::atomic::write(&self.path, &bytes).map_err(|error| error.to_string())?;
+        *index = next;
+        self.owners
+            .lock_recover()
+            .insert(workspace.to_owned(), person);
         drop(index);
         Ok(())
     }
@@ -725,6 +750,19 @@ impl Workspaces {
             return false;
         }
         own.record(person, workspace).is_ok()
+    }
+
+    /// The index of whose own `workspace` is follows the owner its governance names: one it
+    /// changed hands to is named from now on, so what the workspace keeps counts against them and
+    /// the control of its machine is theirs.
+    pub(super) fn follow_owner(&self, workspace: &str, owner: [u8; 32]) -> Result<(), String> {
+        let Some(own) = self.own() else {
+            return Ok(());
+        };
+        match own.person_of(workspace) {
+            Some(whose) if whose != owner => own.hand_over(owner, workspace),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Whether `workspace` is one of `person`'s own here.
