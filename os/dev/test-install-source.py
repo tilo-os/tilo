@@ -2,6 +2,8 @@
 """Guard where the encrypted install takes its image from, and in what order."""
 
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 
@@ -21,6 +23,40 @@ class InstallSourceTest(unittest.TestCase):
         self.assertLess(source, install)
         selection = INSTALL.split('select_install_source() {', 1)[1].split('\n}', 1)[0]
         self.assertIn('validate_disk_identity', selection)
+
+    def test_untrusted_media_stop_before_the_first_disk_change(self):
+        # Run the backend through its first disk boundary in an isolated tree.
+        start = INSTALL.index("OFFLINE_TARGET=0")
+        stop = INSTALL.index('GUIDED_RESULT="$(')
+        before = INSTALL[start:stop].split("validate_disk_identity\n", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "unverified-vm-install"
+            target = root / "target-oci"
+            source = before.replace("/usr/share/tilo/unverified-vm-install", str(marker))
+            source = source.replace("/var/lib/tilo-installer/target-oci", str(target))
+            source = source.replace("/dev/virtio-ports/org.tilo.vm-install-proof", str(root / "absent"))
+            source = source.replace("/usr/libexec/tilo-installer-offline-target", "offline_target")
+            script = """set -eu
+phase() { :; }
+die() { echo "$*" >&2; exit 1; }
+offline_target() { return 1; }
+""" + source + "echo disk-boundary"
+            def check():
+                return subprocess.run(["bash", "-c", script], text=True, capture_output=True)
+
+            self.assertEqual(check().stdout.strip(), "disk-boundary")
+            marker.touch()
+            refused = check()
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("signed installer", refused.stderr)
+            self.assertNotIn("disk-boundary", refused.stdout)
+            marker.unlink()
+            target.symlink_to(root / "missing")
+            refused = check()
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("failed verification", refused.stderr)
+            self.assertNotIn("disk-boundary", refused.stdout)
 
     def test_the_booted_image_is_copied_from_its_own_repository(self):
         selection = INSTALL.split('select_install_source() {', 1)[1].split('\n}', 1)[0]

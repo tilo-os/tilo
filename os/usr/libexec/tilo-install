@@ -1120,6 +1120,46 @@ if [ "$WANT_PIN" -eq 1 ]; then
     || die "$POLICY_ERROR"
 fi
 
+# A separately signed target is optional. Its metadata, OCI manifest, Cosign
+# signature and CI provenance must be checked before any target-disk mutation.
+# Absence retains the development self-install path; a partial or invalid
+# offline target fails closed instead of falling back to the booted overlay.
+OFFLINE_TARGET=0
+OFFLINE_DEV_KEY=0
+if [ -e /var/lib/tilo-installer/target-oci ] \
+    || [ -L /var/lib/tilo-installer/target-oci ]; then
+  phase verify-target
+  /usr/libexec/tilo-installer-offline-target verify >/dev/null \
+    || die "preloaded signed target failed verification"
+  offline_facts="$(/usr/libexec/tilo-installer-offline-target receipt)" \
+    || die "preloaded signed target has no verified receipt"
+  # The live medium may be generic so it can boot QEMU virt, while the signed
+  # installed image is Lenovo-specific. The helper authenticates this origin
+  # against target SLSA and the target image's embedded hardware profile.
+  TILO_TARGET_IMGREF="$(printf '%s\n' "$offline_facts" | sed -n 's/^UPDATE_ORIGIN=//p')"
+  OFFLINE_TARGET=1
+  if [ "$(printf '%s\n' "$offline_facts" | sed -n 's/^DEVELOPMENT=//p')" = 1 ]; then
+    OFFLINE_TARGET=2
+  fi
+  # The development server channel, which the medium's development key verified.
+  [ "$(printf '%s\n' "$offline_facts" | sed -n 's/^DEV_KEY=//p')" != 1 ] || OFFLINE_DEV_KEY=1
+fi
+
+development_vm_install() {
+  [ -f /usr/share/tilo/unverified-vm-install ] \
+     && [ "${REQUIRE_TPM_PREDICTION:-0}" -eq 0 ] \
+     && [ -c /dev/virtio-ports/org.tilo.vm-install-proof ] \
+     && systemd-detect-virt --vm --quiet
+}
+
+# A VM-only self-install has no authority-signed boot prediction. Reject it
+# before creating partitions or opening the target for formatting. A separate
+# offline image has its own verified receipt and boot bundle.
+if [ "$OFFLINE_TARGET" -eq 0 ] && [ -f /usr/share/tilo/unverified-vm-install ] \
+    && ! development_vm_install; then
+  die "This test image needs a Tilo installation test VM. Use a signed installer for this computer. No partitions were changed."
+fi
+
 # Bind the reviewed disk immediately before guided GPT mutation.
 validate_disk_identity
 
@@ -1280,10 +1320,7 @@ promote_target_uki() {
   # its passphrase-only self-install solely inside the disposable scenario VM
   # with the named proof port. A physical install and every offline signed
   # target still require the exact authority/prediction preflight.
-  if [ -f /usr/share/tilo/unverified-vm-install ] \
-     && [ "${REQUIRE_TPM_PREDICTION:-0}" -eq 0 ] \
-     && [ -c /dev/virtio-ports/org.tilo.vm-install-proof ] \
-     && systemd-detect-virt --vm --quiet; then
+  if development_vm_install; then
     log "development VM: unverified target boot bundle permitted for passphrase install"
   else
     TILO_PREFLIGHT_ROOT="$esp/tilo-target" \
@@ -1391,31 +1428,6 @@ unmount_installed_image() {
   rmdir -- "$INSTALLED_IMAGE_ROOT"
   INSTALLED_IMAGE_ROOT=""
 }
-
-# A separately signed target is optional. Its metadata, OCI manifest, Cosign
-# signature and CI provenance must be checked before any target-disk mutation.
-# Absence retains the development self-install path; a partial or invalid
-# offline target fails closed instead of falling back to the booted overlay.
-OFFLINE_TARGET=0
-OFFLINE_DEV_KEY=0
-if [ -e /var/lib/tilo-installer/target-oci ] \
-    || [ -L /var/lib/tilo-installer/target-oci ]; then
-  phase verify-target
-  /usr/libexec/tilo-installer-offline-target verify >/dev/null \
-    || die "preloaded signed target failed verification"
-  offline_facts="$(/usr/libexec/tilo-installer-offline-target receipt)" \
-    || die "preloaded signed target has no verified receipt"
-  # The live medium may be generic so it can boot QEMU virt, while the signed
-  # installed image is Lenovo-specific. The helper authenticates this origin
-  # against target SLSA and the target image's embedded hardware profile.
-  TILO_TARGET_IMGREF="$(printf '%s\n' "$offline_facts" | sed -n 's/^UPDATE_ORIGIN=//p')"
-  OFFLINE_TARGET=1
-  if [ "$(printf '%s\n' "$offline_facts" | sed -n 's/^DEVELOPMENT=//p')" = 1 ]; then
-    OFFLINE_TARGET=2
-  fi
-  # The development server channel, which the medium's development key verified.
-  [ "$(printf '%s\n' "$offline_facts" | sed -n 's/^DEV_KEY=//p')" != 1 ] || OFFLINE_DEV_KEY=1
-fi
 
 # Recheck the selected disk before preparing the encrypted target. The source
 # copy now follows preparation so its scratch cannot fill the live staging root.
