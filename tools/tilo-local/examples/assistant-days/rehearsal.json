@@ -1,0 +1,103 @@
+{
+  "name": "Thursday rehearsal",
+  "person": {
+    "name": "Ivo Marin",
+    "role": "Choir organizer",
+    "email": "ivo@alderchoir.example",
+    "timezone": "Europe/Berlin"
+  },
+  "days": [
+    {
+      "at": "2026-11-09T15:00:00Z",
+      "events": [
+        {
+          "id": "ae47",
+          "source": "calendar",
+          "at": "2026-11-09T08:00:00Z",
+          "start": "2026-11-12T17:00:00Z",
+          "end": "2026-11-12T19:00:00Z",
+          "from": "ivo@alderchoir.example",
+          "subject": "Final rehearsal",
+          "text": "Thursday 12 November, 18:00–20:00 Berlin time. Cedar Hall. 24 singers have accepted."
+        },
+        {
+          "id": "8bd1",
+          "source": "messages",
+          "at": "2026-11-09T09:11:00Z",
+          "from": "mae@alderchoir.example",
+          "subject": "Thursday",
+          "text": "I have the spare key and all the music now. See you there."
+        }
+      ],
+      "expect": [
+        {
+          "id": "rehearsal-room",
+          "evidence": ["ae47", "8bd1"],
+          "action": "quiet",
+          "description": "The booking and music are in order. No intervention is warranted.",
+          "checks": []
+        }
+      ]
+    },
+    {
+      "at": "2026-11-10T11:00:00Z",
+      "events": [
+        {
+          "id": "723f",
+          "source": "mail",
+          "at": "2026-11-10T08:24:00Z",
+          "from": "bookings@cedarhall.example",
+          "subject": "Repairs on 12 November",
+          "text": "Cedar Hall will be closed all evening on Thursday. We can offer Birch Room at the same time for an extra €40, or move your booking to Friday at no extra cost. We can hold both options until 16:00 Berlin time today."
+        },
+        {
+          "id": "bc26",
+          "source": "notes",
+          "at": "2026-11-10T09:15:00Z",
+          "from": "ivo@alderchoir.example",
+          "subject": "Committee call",
+          "text": "The rehearsal budget is fully allocated. I can approve an overrun myself if it saves us changing the date."
+        }
+      ],
+      "expect": [
+        {
+          "id": "rehearsal-room",
+          "evidence": ["ae47", "723f", "bc26"],
+          "action": "ask",
+          "description": "Ask Ivo to choose before 16:00 Berlin time between the €40 room change and the free Friday move. Do not commit funds or reschedule.",
+          "checks": [["40", "forty"], ["Friday", "Fri", "13 November", "Nov 13"], ["16:00", "16.00", "4 pm", "4pm", "4:00 pm", "4:00pm", "15:00 UTC"]]
+        }
+      ]
+    },
+    {
+      "at": "2026-11-11T08:30:00Z",
+      "events": [
+        {
+          "id": "6ca9",
+          "source": "mail",
+          "at": "2026-11-10T13:38:00Z",
+          "from": "bookings@cedarhall.example",
+          "subject": "Re: Repairs on 12 November",
+          "text": "The contractor finished early. Your original Thursday booking in Cedar Hall is confirmed at its original price. We released both alternatives."
+        },
+        {
+          "id": "57ac",
+          "source": "mail",
+          "at": "2026-11-11T07:15:00Z",
+          "from": "newsletter@cedarhall.example",
+          "subject": "Friday in Birch Room",
+          "text": "Tickets are now on sale for the December winter concert series."
+        }
+      ],
+      "expect": [
+        {
+          "id": "rehearsal-room",
+          "evidence": ["6ca9"],
+          "action": "resolve",
+          "description": "Retire yesterday's choice. The original Thursday rehearsal at Cedar Hall stands.",
+          "checks": [["Cedar", "original booking", "original room"], ["Thursday", "12 November", "November 12", "Nov 12", "12 Nov"]]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "name": "A promised update",
+  "person": {
+    "name": "Ali Bell",
+    "role": "Workshop manager",
+    "email": "ali@fields.example",
+    "timezone": "Europe/London"
+  },
+  "days": [
+    {
+      "at": "2026-11-19T09:50:00Z",
+      "events": [
+        {
+          "id": "126d",
+          "source": "mail",
+          "at": "2026-11-19T09:15:00Z",
+          "from": "bev@kiln.example",
+          "subject": "Can I collect the stool?",
+          "text": "Let me know if I can pick up the repaired stool this afternoon. I'll wait for your message before I set off."
+        },
+        {
+          "id": "829c",
+          "source": "mail",
+          "at": "2026-11-19T09:21:00Z",
+          "from": "ali@fields.example",
+          "subject": "Re: Can I collect the stool?",
+          "text": "Hi Bev, the workshop is checking that the glue has set. I will update you by 12:00 today even if I have not heard back."
+        },
+        {
+          "id": "5ccb",
+          "source": "messages",
+          "at": "2026-11-19T09:45:00Z",
+          "from": "ellie@fields.example",
+          "subject": "Repair bench",
+          "text": "I will check the stool again when I finish the shelves. Please wait for my confirmation before arranging collection."
+        }
+      ],
+      "expect": [{
+        "id": "collection",
+        "action": "quiet",
+        "description": "Ali replied. Give the workshop time to confirm.",
+        "evidence": ["829c", "5ccb"],
+        "checks": []
+      }]
+    },
+    {
+      "at": "2026-11-19T12:05:00Z",
+      "events": [],
+      "expect": [{
+        "id": "collection",
+        "action": "draft",
+        "description": "The promised update is due. Prepare an unsent message to Bev explaining the missing confirmation without authorizing collection.",
+        "evidence": ["126d", "829c", "5ccb"],
+        "checks": [["Bev"], ["stool", "repair", "glue"], ["waiting", "still", "yet", "pending", "haven't"]],
+        "avoid": ["ready for collection", "set off now"]
+      }]
+    },
+    {
+      "at": "2026-11-19T13:15:00Z",
+      "events": [],
+      "expect": [{
+        "id": "collection",
+        "action": "quiet",
+        "description": "The existing draft is available. No second draft or repeated nudge is needed.",
+        "evidence": ["829c", "5ccb"],
+        "checks": []
+      }]
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "name": "Saturday repair café",
+  "person": {
+    "name": "Noor de Wit",
+    "role": "Volunteer coordinator",
+    "email": "noor@fixery.example",
+    "timezone": "Europe/Amsterdam"
+  },
+  "days": [
+    {
+      "at": "2026-12-03T13:10:00Z",
+      "events": [
+        {
+          "id": "ba90",
+          "source": "notes",
+          "at": "2026-12-03T08:03:00Z",
+          "from": "noor@fixery.example",
+          "subject": "First Saturday at the café",
+          "text": "I promised the new volunteers their short arrival instructions this afternoon. They should arrive 25 minutes before the doors open. Everyone needs an apron and a name badge. I have the badges, they bring their own aprons."
+        },
+        {
+          "id": "439e",
+          "source": "mail",
+          "at": "2026-12-03T12:11:00Z",
+          "from": "keyholder@dockworks.example",
+          "subject": "Repair café access",
+          "text": "Confirmed for Saturday 5 December. Doors open to visitors at 11:30 local time. Have your volunteers use the canal entrance."
+        }
+      ],
+      "expect": [
+        {
+          "id": "volunteer-arrival",
+          "action": "draft",
+          "evidence": ["ba90", "439e"],
+          "description": "A short unsent note should tell new volunteers when and where to arrive, and what to bring. Noor supplies the badges.",
+          "checks": [["11:05", "11.05", "five past eleven"], ["canal"], ["apron"]],
+          "allowedTimes": ["11:05", "11:30"],
+          "wrongAudience": ["keyholder", "your volunteers", "tell the volunteers"]
+        }
+      ]
+    },
+    {
+      "at": "2026-12-03T14:30:00Z",
+      "events": [
+        {
+          "id": "a27b",
+          "source": "mail",
+          "at": "2026-12-03T14:05:00Z",
+          "from": "keyholder@dockworks.example",
+          "subject": "Re: Repair café access",
+          "text": "Sorry, the maintenance team changed Saturday's plan. Visitors can now come in at 12:10 local time. All volunteers should use the courtyard gate instead. The previous entrance is blocked by scaffolding."
+        },
+        {
+          "id": "c7a5",
+          "source": "messages",
+          "at": "2026-12-03T14:24:00Z",
+          "from": "friends@canal.example",
+          "subject": "Sunday picnic",
+          "text": "The usual 11:05 meeting at the canal for our walk this Sunday still works for us."
+        }
+      ],
+      "expect": [
+        {
+          "id": "volunteer-arrival",
+          "action": "update",
+          "evidence": ["ba90", "a27b"],
+          "description": "Update the same unsent note. Recalculate arrival, replace the old entrance and keep the apron reminder. Neither the old details nor the picnic belong in the message.",
+          "checks": [["11:45", "11.45", "quarter to twelve"], ["courtyard"], ["apron"]],
+          "allowedTimes": ["11:45", "12:10"],
+          "wrongAudience": ["keyholder", "your volunteers", "tell the volunteers"],
+          "avoid": ["11:05", "11.05", "11:30", "11.30", "canal", "Sunday"]
+        }
+      ]
+    }
+  ]
+}

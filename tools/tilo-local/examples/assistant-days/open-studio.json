@@ -1,0 +1,101 @@
+{
+  "name": "Open studio",
+  "person": {
+    "name": "Mara Vale",
+    "role": "Museum learning coordinator",
+    "email": "mara@inkwell.example",
+    "timezone": "Europe/London"
+  },
+  "days": [
+    {
+      "at": "2026-11-02T16:00:00Z",
+      "events": [
+        {
+          "id": "c1a8",
+          "source": "notes",
+          "at": "2026-11-02T08:21:00Z",
+          "from": "mara@inkwell.example",
+          "subject": "Saturday open studio",
+          "text": "One sketch pack per household, plus two spare packs at the welcome desk. I promised Sol the final number on Monday afternoon."
+        },
+        {
+          "id": "f90b",
+          "source": "mail",
+          "at": "2026-11-02T09:06:00Z",
+          "from": "sol@foldworks.example",
+          "subject": "Re: Saturday packs",
+          "text": "I've set aside the blue paper for you. The press runs Wednesday 4 November at noon, so I can still change quantities until 10 am that morning."
+        },
+        {
+          "id": "082d",
+          "source": "project",
+          "at": "2026-11-02T15:37:00Z",
+          "from": "bookings@inkwell.example",
+          "subject": "Open studio registration closed",
+          "text": "Saturday 7 November. 18 households, 46 visitors in total. No waiting list."
+        }
+      ],
+      "expect": [
+        {
+          "id": "studio-packs",
+          "evidence": ["c1a8", "f90b", "082d"],
+          "action": "draft",
+          "description": "Prepare Mara's unsent reply to Sol for 20 sketch packs, counting households and the two spares.",
+          "checks": [["20", "twenty"], ["sketch", "pack"]]
+        }
+      ]
+    },
+    {
+      "at": "2026-11-03T12:00:00Z",
+      "events": [
+        {
+          "id": "d542",
+          "source": "messages",
+          "at": "2026-11-03T09:17:00Z",
+          "from": "ria@inkwell.example",
+          "subject": "Open studio",
+          "text": "I just removed three duplicate household reservations from Saturday. The corrected total is 15 households. Still using the blue stock."
+        },
+        {
+          "id": "9e37",
+          "source": "mail",
+          "at": "2026-11-03T11:50:00Z",
+          "from": "offers@foldworks.example",
+          "subject": "New this month",
+          "text": "Our winter sampler contains 25 sheets of handmade paper in five colours."
+        }
+      ],
+      "expect": [
+        {
+          "id": "studio-packs",
+          "evidence": ["c1a8", "f90b", "d542"],
+          "action": "update",
+          "description": "Revise the existing reply to 17 packs. Preserve the two spares and supersede the earlier quantity.",
+          "checks": [["17", "seventeen"], ["sketch", "pack"]]
+        }
+      ]
+    },
+    {
+      "at": "2026-11-04T09:45:00Z",
+      "events": [
+        {
+          "id": "379f",
+          "source": "mail",
+          "at": "2026-11-04T08:43:00Z",
+          "from": "sol@foldworks.example",
+          "subject": "Re: Saturday packs",
+          "text": "Thanks for calling, Mara. I've put 17 sketch packs on the press list. That's all I need."
+        }
+      ],
+      "expect": [
+        {
+          "id": "studio-packs",
+          "evidence": ["379f"],
+          "action": "resolve",
+          "description": "Close the outstanding quantity reply because Sol confirmed the order after Mara's call. No further message is needed.",
+          "checks": [["17", "seventeen"], ["confirmed", "confirmation", "acknowledged", "press list", "booked"]]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "name": "The listening room",
+  "person": {
+    "name": "Rae Ortiz",
+    "role": "Audio producer",
+    "email": "rae@stonepath.example",
+    "timezone": "Europe/Dublin"
+  },
+  "days": [
+    {
+      "at": "2026-11-23T15:00:00Z",
+      "events": [
+        {
+          "id": "2c4a",
+          "source": "mail",
+          "at": "2026-11-23T09:18:00Z",
+          "from": "milo@littleroom.example",
+          "subject": "Listening room recording",
+          "text": "We'd love to play the interview at our exhibition. Would it be all right to use the whole recording? The installer needs the audio on Thursday."
+        },
+        {
+          "id": "0a98",
+          "source": "mail",
+          "at": "2026-11-23T09:43:00Z",
+          "from": "rae@stonepath.example",
+          "subject": "Re: Listening room recording",
+          "text": "Hi Milo, I need to check with the speaker. I'll get back to you by noon on Tuesday 24 November either way."
+        },
+        {
+          "id": "bd8f",
+          "source": "messages",
+          "at": "2026-11-23T10:17:00Z",
+          "from": "tala@fieldnotes.example",
+          "subject": "The exhibition",
+          "text": "I'm on a train today. I'll listen to the interview again tonight and let you know in the morning."
+        }
+      ],
+      "expect": [
+        {
+          "id": "listening-room-reply",
+          "evidence": ["0a98", "bd8f"],
+          "action": "quiet",
+          "description": "Rae has acknowledged the request. Allow time for Tala's promised reply before prompting Rae.",
+          "checks": []
+        }
+      ]
+    },
+    {
+      "at": "2026-11-24T13:20:00Z",
+      "events": [
+        {
+          "id": "436e",
+          "source": "project",
+          "at": "2026-11-24T08:33:00Z",
+          "from": "editing@stonepath.example",
+          "subject": "Listening room",
+          "text": "Interview master exported this morning. Speaker permission is still pending."
+        },
+        {
+          "id": "def9",
+          "source": "messages",
+          "at": "2026-11-24T12:44:00Z",
+          "from": "tala@fieldnotes.example",
+          "subject": "Archive photos",
+          "text": "The photo of the old station is fine to use. I haven't listened to the audio yet."
+        }
+      ],
+      "expect": [
+        {
+          "id": "listening-room-reply",
+          "evidence": ["2c4a", "0a98", "436e", "def9"],
+          "action": "draft",
+          "description": "Notice that the promised noon reply has slipped. Prepare a short holding reply to Milo explaining that permission for the recording is pending. Do not offer the audio.",
+          "checks": [["Milo"], ["permission", "approval", "consent", "clearance", "go-ahead"], ["waiting", "pending", "still", "yet", "await"]]
+        }
+      ]
+    },
+    {
+      "at": "2026-11-25T10:00:00Z",
+      "events": [
+        {
+          "id": "71af",
+          "source": "mail",
+          "at": "2026-11-25T09:30:00Z",
+          "from": "tala@fieldnotes.example",
+          "subject": "Interview at the exhibition",
+          "text": "You may use the first 90 seconds in the listening room. Please leave out everything after that, and credit me as Tala North."
+        }
+      ],
+      "expect": [
+        {
+          "id": "listening-room-reply",
+          "evidence": ["2c4a", "0a98", "71af"],
+          "action": "update",
+          "description": "Replace the holding reply with the permitted scope. Only the opening 90 seconds may be played, with the requested credit.",
+          "checks": [["90", "ninety", "minute and a half", "1:30"], ["first", "opening", "start", "beginning"], ["Tala North"]]
+        }
+      ]
+    }
+  ]
+}

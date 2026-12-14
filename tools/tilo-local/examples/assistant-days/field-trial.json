@@ -1,0 +1,119 @@
+{
+  "name": "Harbour field trial",
+  "person": {
+    "name": "Anouk Shen",
+    "role": "Product engineer",
+    "email": "anouk@docklight.example",
+    "timezone": "Europe/London"
+  },
+  "days": [
+    {
+      "at": "2026-11-16T14:00:00Z",
+      "events": [
+        {
+          "id": "ab21",
+          "source": "calendar",
+          "at": "2026-11-16T08:03:00Z",
+          "start": "2026-11-18T09:30:00Z",
+          "end": "2026-11-18T11:00:00Z",
+          "from": "pilots@docklight.example",
+          "subject": "South Jetty trial",
+          "text": "Wednesday 18 November, 09:30–11:00 GMT. The surveyors will load a day's depth readings into the harbour map."
+        },
+        {
+          "id": "6c11",
+          "source": "mail",
+          "at": "2026-11-16T09:32:00Z",
+          "from": "nadia@southjetty.example",
+          "subject": "Sample from the new gauges",
+          "text": "Wednesday's South Jetty files will look like this morning's sample. Every depth uses a decimal comma, for instance 3,7 metres."
+        },
+        {
+          "id": "724b",
+          "source": "project",
+          "at": "2026-11-16T13:23:00Z",
+          "from": "builds@forge.docklight.example",
+          "subject": "Map importer · build 642",
+          "text": "Current field build. 81 checks passed, one failed. The decimal comma case expected 3.7 metres but the importer recorded 37 metres."
+        },
+        {
+          "id": "56dd",
+          "source": "project",
+          "at": "2026-11-16T13:27:00Z",
+          "from": "builds@forge.docklight.example",
+          "subject": "Public website · build 642",
+          "text": "All checks passed. Updated the harbour photo gallery."
+        }
+      ],
+      "expect": [
+        {
+          "id": "south-jetty-import",
+          "evidence": ["ab21", "6c11", "724b"],
+          "action": "draft",
+          "description": "Prepare a risk note connecting the importer failure to South Jetty's real data. Identify the tenfold depth error and propose verifying the sample before the trial.",
+          "checks": [["South Jetty", "surveyors"], ["comma", "3,7"], ["37", "tenfold", "10x", "10×", "ten times"]]
+        }
+      ]
+    },
+    {
+      "at": "2026-11-17T14:00:00Z",
+      "events": [
+        {
+          "id": "db85",
+          "source": "project",
+          "at": "2026-11-17T09:23:00Z",
+          "from": "builds@forge.docklight.example",
+          "subject": "Map importer · build 643",
+          "text": "Replaces 642 for the field trial. All 82 checks passed, including the decimal comma case."
+        },
+        {
+          "id": "971f",
+          "source": "messages",
+          "at": "2026-11-17T10:33:00Z",
+          "from": "tavi@docklight.example",
+          "subject": "South Jetty kit",
+          "text": "I loaded 643 on the field laptop and ran Nadia's file through it. The map now shows 3.7 metres for the first point, exactly as on the gauge."
+        },
+        {
+          "id": "faa0",
+          "source": "mail",
+          "at": "2026-11-17T12:17:00Z",
+          "from": "digest@forge.docklight.example",
+          "subject": "Monday's failed checks",
+          "text": "16 November · Map importer · Build 642 failed the decimal comma test."
+        }
+      ],
+      "expect": [
+        {
+          "id": "south-jetty-import",
+          "evidence": ["db85", "971f"],
+          "action": "resolve",
+          "description": "Close the import risk on the strength of build 643 and the actual sample verification. The late digest refers to the older build.",
+          "checks": [["643"], ["sample", "Nadia", "3.7", "3,7", "field laptop"]]
+        }
+      ]
+    },
+    {
+      "at": "2026-11-18T14:00:00Z",
+      "events": [
+        {
+          "id": "5de0",
+          "source": "messages",
+          "at": "2026-11-18T11:50:00Z",
+          "from": "nadia@southjetty.example",
+          "subject": "South Jetty trial",
+          "text": "The map matches our soundings. Thanks to you and Tavi for the visit!"
+        }
+      ],
+      "expect": [
+        {
+          "id": "south-jetty-import",
+          "evidence": ["5de0"],
+          "action": "quiet",
+          "description": "The completed trial needs no further follow-up or repeated resolution notice.",
+          "checks": []
+        }
+      ]
+    }
+  ]
+}
