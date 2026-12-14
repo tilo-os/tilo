@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -227,6 +228,29 @@ class HarnessTests(unittest.TestCase):
         return subprocess.run([shutil.which('bash'), str(HARNESS)] + list(args), env=env, capture_output=True, text=True,
                               cwd=tempfile.gettempdir())
 
+    def test_interrupt_only_during_an_incomplete_root_write(self):
+        observer = HARNESS.with_name('interrupt-staging.py')
+        for done in (1, 2):
+            with self.subTest(done=done), tempfile.TemporaryDirectory() as directory:
+                helper = Path(directory) / 'imager'
+                helper.write_text(f"""#!/bin/sh
+set -eu
+test "$1" = --tilo-staging-helper
+echo '{{"step":"verify","done_bytes":1,"total_bytes":2}}' > "$3"
+printf '{{"step":"write-root",' >> "$3"
+sleep 0.1
+echo '"done_bytes":{done},"total_bytes":2}}' >> "$3"
+if [ {done} = 1 ]; then exec sleep 10; fi
+""")
+                helper.chmod(0o700)
+                result = subprocess.run([sys.executable, '-I', '-'], input=observer.read_text(),
+                                        cwd=directory, capture_output=True, text=True, timeout=4)
+                if done == 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('no partial write-root', result.stderr)
+
     def test_release_requires_the_packaged_binary_and_matching_bundle(self):
         cycle = REPO / 'os/dev/ci-internal-install-cycle.sh'
         with tempfile.TemporaryDirectory() as directory:
@@ -274,7 +298,7 @@ class HarnessTests(unittest.TestCase):
         with self.subTest(phase="every_scenario_has_its_evidence_check"):
             source = HARNESS.read_text()
             for needle in ('check-staged', 'check-final', 'check-unstaged', 'refused:boot-next-busy',
-                           'systemctl kill --signal=KILL tilo-cycle-helper', '--action remove',
+                           'interrupt-staging.py', '--action remove',
                            "tilo-staging-reclaim: (done|refused: .*)", '--serial "$disk_serial"',
                            'Also[[:space:]]+holds[[:space:]]+the[[:space:]]+running[[:space:]]+installer',
                            'growpart: {mode: \'off\'}', 'gpt-bak-std'):

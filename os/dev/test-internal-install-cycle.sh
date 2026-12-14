@@ -12,7 +12,7 @@
 # system runs the real `imager --tilo-staging-request` (unprivileged) and
 # `sudo imager --tilo-staging-helper`, reboots, and the firmware's one-shot
 # BootNext starts the staged live installer from that same disk. The installer
-# is driven only with QEMU keyboard/pointer events and observed with OCR, like
+# is driven through its published actions and checked on screen, like
 # os/dev/test-installer-cycle.sh. The installed Tilo then boots once (BootNext
 # set by the installer), completes its first login, and reclaims the staging
 # partitions; a final cold boot without BootNext must start the retained
@@ -338,7 +338,7 @@ guest "cd $guest_dir && sha256sum imager bundle/*" > "$evidence/03-copied.sha256
 missing_libs="$(guest "ldd $guest_dir/imager | grep 'not found' || true")"
 [ -z "$missing_libs" ] || die "the imager cannot run on the retained Fedora: $missing_libs"
 jq -n --arg hostname cycle-tilo --arg username "$TILO_USER" \
-  '{schema:1,hostname:$hostname,username:$username,full_name:"Cycle User",locale:"en_US.UTF-8",
+  '{schema:1,purpose:"computer",hostname:$hostname,username:$username,full_name:"Cycle User",locale:"en_US.UTF-8",
     keyboard:"us",timezone:"UTC",filesystem:"btrfs"}' > "$storage/profile.json"
 guest_copy "$storage/profile.json" "$guest_dir/profile.json"
 record_step 03-copy-in ok evidence/03-copied.sha256
@@ -398,40 +398,11 @@ case "$scenario" in
     phase=interrupt
     request 04-request || die "staging request refused (see evidence/04-request-summary.json)"
     operation="$(json_field "$evidence/04-request-summary.json" operation_id)"
-    # Keep the whole process group killable while preserving the real calling
-    # user through sudo, just as on the normal and resumed calls.
-    guest "sudo systemd-run --quiet --collect --unit=tilo-cycle-helper --uid=cycle -p Type=exec \
-      -p WorkingDirectory=$guest_dir /usr/bin/sudo -n $guest_dir/imager --tilo-staging-helper \
-      $guest_dir/04-request.json $guest_dir/04-progress-killed.jsonl"
-    killed=0
-    for _ in $(seq 1 1200); do
-      if guest "cat $guest_dir/04-progress-killed.jsonl 2>/dev/null" | python3 -c '
-import json, sys
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    item = json.loads(line)
-    if "ok" in item:
-        sys.exit(2)
-    if item.get("step") == "write-root" and 0 < item.get("done_bytes", 0) < item.get("total_bytes", 0):
-        sys.exit(0)
-sys.exit(1)'; then
-        guest "sudo systemctl kill --signal=KILL tilo-cycle-helper"
-        killed=1
-        break
-      elif [ "$?" -eq 2 ]; then
-        die "the helper finished before write-root could be interrupted"
-      fi
-      guest "systemctl is-active --quiet tilo-cycle-helper" || {
-        guest "sudo journalctl --no-pager -u tilo-cycle-helper -n 20" > "$evidence/04-interrupt-helper.log" || true
-        die "the helper stopped before write-root could be interrupted"
-      }
-      sleep 0.5
-    done
-    [ "$killed" -eq 1 ] || die "write-root never started"
-    sleep 2
-    guest "! systemctl is-active --quiet tilo-cycle-helper" || die "the killed helper is still running"
+    # Observe locally inside Fedora. Repeated SSH reads of an ever-growing
+    # file can miss the entire write on fast disks. sudo preserves SUDO_UID
+    # for the same request ownership check as the normal and resumed calls.
+    guest "cd $guest_dir && sudo -n python3 -I -" < "$dev_dir/interrupt-staging.py" \
+      || die "could not interrupt the staging helper during write-root"
     guest "cat $guest_dir/04-progress-killed.jsonl" > "$evidence/04-progress-killed.jsonl"
     [ "$(helper_outcome "$evidence/04-progress-killed.jsonl")" = none ] || die "the killed helper wrote an outcome"
     guest "sudo cat /var/lib/tilo-imager/staging/$operation.json" > "$evidence/08-record-after-kill.json"
@@ -471,7 +442,8 @@ stage
 summary="$evidence/04-request-summary.json"
 target_sectors="$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["target_extent"]; print(t["last_lba"]-t["first_lba"]+1)' "$summary")"
 target_gib=$(( target_sectors * 512 >> 30 ))
-root_gib=$(( (target_sectors * 512 - (2 << 30)) >> 30 ))
+source "$dev_dir/../usr/share/tilo/install-sizes"
+root_gib=$(( (target_sectors * 512 - TILO_ESP_BYTES - TILO_BOOT_BYTES) >> 30 ))
 
 # --- 5. firmware BootNext -> staged live installer -------------------------------
 copy_serial fedora-staging
@@ -484,22 +456,30 @@ ocr_flat "$out/05-disk.txt" | grep -Eqi 'setup[[:space:]]+choices[[:space:]]+are
 ocr_flat "$out/05-disk.txt" | grep -Eqi 'installed[[:space:]]+alongside[[:space:]]+Linux[[:space:]]+in[[:space:]]+the[[:space:]]+space[[:space:]]+Tilo[[:space:]]+Imager[[:space:]]+prepared' \
   || die "the Disk step did not preselect the staged plan"
 record_step 05-staged-installer ok 05-disk.txt
-click_text Next 05-click-next || die "could not find the Disk step's Next button"
-wait_screen 06-account 'Create[[:space:]]+your[[:space:]]+account' 60 3 \
-  || die "the staged disk was not accepted as the destination"
-grep -Fqi -- "$TILO_USER" "$out/06-account.txt" || die "the handoff username did not reach the account screen"
-"$vm" keys tab
-"$vm" type "$TILO_PASS"
-"$vm" keys tab
-"$vm" type "$TILO_PASS"
-"$vm" keys tab tab ret
-wait_screen 07-review 'Review[[:space:]]+your[[:space:]]+choices' 60 3 || die "installer rejected the startup secret"
+console="$("$vm" console)"
+ic() { python3 "$dev_dir/installer-console.py" --socket "$console" "$@"; }
+field() { python3 "$dev_dir/installer-console.py" field "$@"; }
+ic invoke next@installer || die "installer rejected the staged disk"
+ic wait-step account --save "$evidence/06-account.json" || die "installer did not reach Account"
+[ "$(field "$evidence/06-account.json" /account/username)" = "$TILO_USER" ] \
+  || die "the handoff username did not reach the account screen"
+ic invoke set-passphrase@installer --secret passphrase=TILO_PASS --secret confirmation=TILO_PASS \
+  || die "installer rejected the startup secret"
+ic invoke next@installer || die "installer refused to continue from Account"
+ic wait-step media --save "$evidence/06-media.json" || die "installer skipped media consent"
+[ "$(field "$evidence/06-media.json" /media/codecs)" = false ] || die "codecs were preselected"
+ic invoke next@installer || die "installer refused to skip codecs"
+ic wait-step review --save "$evidence/07-plan.json" || die "installer did not reach Review"
+[ "$(field "$evidence/07-plan.json" /storage/method)" = alongside ] || die "expected an alongside installation"
+[ "$(field "$evidence/07-plan.json" /storage/confirmation_target)" = /dev/vda ] \
+  || die "review selected a different disk"
+wait_screen 07-review 'Review[[:space:]]+your[[:space:]]+choices' 60 3 || die "installer did not draw Review"
 review="$(ocr_flat "$out/07-review.txt")"
 grep -Eqi 'Also[[:space:]]+holds[[:space:]]+the[[:space:]]+running[[:space:]]+installer' <<<"$review" \
   || die "Review does not state that the disk also holds the running installer"
 grep -Eqi 'Linux[[:space:]]+stays[[:space:]]+untouched' <<<"$review" \
   || die "Review does not state that the existing system stays untouched"
-grep -Eqi "${root_gib}[[:space:]]+GiB[[:space:]]+Tilo[[:space:]]+root[[:space:]]+in[[:space:]]+${target_gib}[[:space:]]+GiB" <<<"$review" \
+grep -Eqi "(^|[^0-9])${root_gib}([.,]0+)?[[:space:]]*GiB of encrypted storage for Tilo, using ${target_gib}([.,]0+)?[[:space:]]*GiB" <<<"$review" \
   || die "Review's partition plan is not the staged ${target_gib} GiB extent"
 grep -Eqi 'cycle.?tilo' <<<"$review" || die "Review did not show the handoff hostname"
 jq -n --argjson target_gib "$target_gib" --argjson root_gib "$root_gib" \
@@ -508,13 +488,13 @@ jq -n --argjson target_gib "$target_gib" --argjson root_gib "$root_gib" \
 record_step 07-review pass evidence/07-review.json
 # Guided alongside confirms with the whole-disk name; the staged live system
 # runs from the single virtual disk.
-"$vm" type /dev/vda
-"$vm" keys tab spc tab tab ret
-wait_private_screen 'Tilo[[:space:]]+is[[:space:]]+installed|Installation[[:space:]]+complete' \
-  "$(( ${TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS:-3600} / 5 ))" 5 \
+ic invoke set-recovery-promise@installer '{"acknowledged":true}' || die "installer refused the recovery promise"
+ic invoke begin@installer.review --phrase /dev/vda || die "installer refused the reviewed disk"
+ic wait-install --timeout "${TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS:-3600}" --save "$evidence/07-install.json" \
   || die "installer did not reach its Finish screen"
-# Copy key -> acknowledge -> Power off (the same route as test-installer-cycle.sh).
-"$vm" keys ret tab spc tab tab ret
+[ "$(field "$evidence/07-install.json" /recovery_key/available)" = true ] || die "missing recovery key"
+ic invoke confirm-recovery-saved@installer '{"saved":true}' || die "installer refused the saved-key acknowledgement"
+ic invoke power-off@installer || true
 wait_stopped 120 || die "graphical Finish action did not power off"
 copy_serial installer
 "$vm" stop >/dev/null 2>&1 || true
