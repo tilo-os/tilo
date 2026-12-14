@@ -105,6 +105,52 @@ fn status(ada: &Replica, task: &Value) -> String {
     case_name(ada, &read(ada, task, "status"))
 }
 
+fn worker(ada: &Replica) -> Value {
+    use tilolang_runtime::members::Member;
+    crate::fixtures::stage_members(
+        &ada.host,
+        vec![
+            Member::person("ada", tilo_actions::policy::Role::Owner),
+            Member::agent("helper", "ada"),
+        ],
+        None,
+    );
+    some(Value::Actor(Actor::from(MemberId::agent("helper", "ada"))))
+}
+
+fn work_value(ada: &Replica, task: &Value, name: &str) -> Value {
+    let Value::Opt(Some(work)) = read(ada, task, "work") else {
+        panic!("the task keeps its work")
+    };
+    field(ada, &work, "Work", name).unwrap_or_else(|| panic!("no Work.{name}"))
+}
+
+fn piece(ada: &Replica, parent: &Value, name: &str) -> Value {
+    call(ada, "add_subtask", vec![parent.clone(), Value::text(name)])
+}
+
+fn wait_for(ada: &Replica, task: &Value, kind: &str, what: &str, until: Value, event: &str) {
+    call(
+        ada,
+        "wait",
+        vec![
+            task.clone(),
+            Value::text(what),
+            until,
+            case(ada, "WaitKind", kind),
+            Value::text(event),
+        ],
+    );
+}
+
+/// Advance the host and the clock its actions read together, with no window open.
+fn reach_deadline(ada: &Replica, at: &'static str) {
+    ada.host.set_clock(move || at.to_owned());
+    ada.host
+        .run_triggers(tilolang::calendar::instant(at).unwrap());
+    ada.commit();
+}
+
 #[test]
 fn a_task_has_a_number_a_status_and_moves_between_columns() {
     let (ada, root) = workspace();
@@ -690,6 +736,302 @@ fn work_on_the_pieces_resumes_the_task_once_they_are_all_through() {
     );
 }
 
+#[test]
+fn the_last_review_or_stop_releases_only_one_turn_for_the_parent() {
+    for stop_last in [false, true] {
+        let (ada, root) = workspace();
+        let mut args = create(&root, "Compare two independent findings");
+        args[5] = worker(&ada);
+        let parent = call(&ada, "new_task", args);
+        let initial = read(&ada, &parent, "assignment_generation");
+        assert!(matches!(&initial, Value::Opt(Some(id)) if !id.as_text().unwrap().is_empty()));
+        let one = piece(&ada, &parent, "Check the assumptions");
+        let two = piece(&ada, &parent, "Reproduce the numbers");
+        wait_for(&ada, &parent, "pieces", "the reviewers", none(), "");
+        ada.commit();
+
+        let review = || {
+            call(
+                &ada,
+                "set_status",
+                vec![one.clone(), case(&ada, "Status", "in_review")],
+            );
+        };
+        let stop = || {
+            call(
+                &ada,
+                "stop",
+                vec![
+                    two.clone(),
+                    case(&ada, "StoppedWhy", "failed"),
+                    Value::text("The source was unavailable"),
+                ],
+            );
+        };
+        if stop_last {
+            review()
+        } else {
+            stop()
+        }
+        ada.commit();
+        assert_eq!(read(&ada, &parent, "assignment_generation"), initial);
+        assert_eq!(
+            read(&ada, &parent, "waiting_for"),
+            Value::text("the reviewers")
+        );
+        if stop_last {
+            stop()
+        } else {
+            review()
+        }
+        ada.commit();
+        let woke = read(&ada, &parent, "assignment_generation");
+        assert_ne!(woke, initial, "a new wake even on the same clock tick");
+        assert_eq!(read(&ada, &parent, "waiting_for"), Value::text(""));
+        assert_eq!(work_value(&ada, &parent, "waits"), Value::List(vec![]));
+        call(&ada, "check", vec![one]);
+        ada.commit();
+        assert_eq!(read(&ada, &parent, "assignment_generation"), woke);
+    }
+}
+
+#[test]
+fn a_batch_of_reviews_keeps_the_other_wait_and_its_own_deadline() {
+    let (ada, root) = workspace();
+    let parent = task(&ada, &root, "Finish the agreement");
+    call(&ada, "assign", vec![parent.clone(), worker(&ada)]);
+    let initial = read(&ada, &parent, "assignment_generation");
+    let one = piece(&ada, &parent, "Redline");
+    let two = piece(&ada, &parent, "Proofread");
+    let deadline = some(Value::text("2026-11-01T10:00:00Z"));
+    wait_for(
+        &ada,
+        &parent,
+        "pieces",
+        "the reviewers",
+        some(Value::text("2026-12-01T10:00:00Z")),
+        "review",
+    );
+    wait_for(
+        &ada,
+        &parent,
+        "reply",
+        "the client",
+        deadline.clone(),
+        "mail",
+    );
+    ada.commit();
+    call(
+        &ada,
+        "set_status_many",
+        vec![
+            Value::List(vec![one.clone(), two]),
+            case(&ada, "Status", "in_review"),
+        ],
+    );
+    ada.commit();
+    assert_eq!(
+        read(&ada, &parent, "waiting_for"),
+        Value::text("the client")
+    );
+    assert_eq!(read(&ada, &parent, "waiting_on"), Value::text("mail"));
+    assert_eq!(read(&ada, &parent, "waiting_until"), deadline);
+    assert_eq!(work_value(&ada, &parent, "until"), deadline);
+    let Value::List(waits) = work_value(&ada, &parent, "waits") else {
+        panic!("the task's pending waits")
+    };
+    assert_eq!(waits.len(), 1);
+    assert_eq!(
+        field(&ada, &waits[0], "Wait", "what"),
+        Some(Value::text("the client"))
+    );
+    call(&ada, "check", vec![one]);
+    assert_eq!(
+        read(&ada, &parent, "waiting_for"),
+        Value::text("the client")
+    );
+    assert_eq!(read(&ada, &parent, "assignment_generation"), initial);
+    call(
+        &ada,
+        "resume",
+        vec![parent.clone(), Value::text("client replied")],
+    );
+    assert_ne!(read(&ada, &parent, "assignment_generation"), initial);
+}
+
+#[test]
+fn a_piece_already_in_review_does_not_leave_its_parent_waiting() {
+    let (ada, root) = workspace();
+    let parent = task(&ada, &root, "Review the changes");
+    let child = piece(&ada, &parent, "Numbers");
+    call(
+        &ada,
+        "set_status",
+        vec![child, case(&ada, "Status", "in_review")],
+    );
+    ada.commit();
+    wait_for(&ada, &parent, "pieces", "the numbers", none(), "");
+    assert_eq!(read(&ada, &parent, "waiting_for"), Value::text(""));
+    assert_eq!(read(&ada, &parent, "assignment_generation"), none());
+}
+
+#[test]
+fn each_deadline_expires_only_its_own_wait() {
+    let (ada, root) = workspace();
+    let one = task(&ada, &root, "Research");
+    call(&ada, "assign", vec![one.clone(), worker(&ada)]);
+    let initial = read(&ada, &one, "assignment_generation");
+    let early = "2026-10-29T10:05:00Z";
+    let later = "2026-10-29T10:10:00Z";
+    wait_for(&ada, &one, "reply", "approval", none(), "approval-event");
+    wait_for(&ada, &one, "time", "later", some(Value::text(later)), "");
+    wait_for(&ada, &one, "time", "earlier", some(Value::text(early)), "");
+    ada.commit();
+    assert_eq!(read(&ada, &one, "waiting_until"), some(Value::text(early)));
+    reach_deadline(&ada, early);
+    assert_eq!(read(&ada, &one, "waiting_until"), some(Value::text(later)));
+    assert_eq!(read(&ada, &one, "waiting_for"), Value::text("later"));
+    assert_eq!(read(&ada, &one, "assignment_generation"), initial);
+    reach_deadline(&ada, later);
+    assert_eq!(read(&ada, &one, "waiting_for"), Value::text("approval"));
+    assert_eq!(
+        read(&ada, &one, "waiting_on"),
+        Value::text("approval-event")
+    );
+    assert_eq!(read(&ada, &one, "waiting_until"), none());
+    assert_eq!(read(&ada, &one, "assignment_generation"), initial);
+}
+
+#[test]
+fn a_deadline_wakes_only_active_waiters_and_only_once() {
+    let (ada, root) = workspace();
+    let active = task(&ada, &root, "Continue later");
+    let paused = task(&ada, &root, "Do not continue");
+    let both = Value::List(vec![active.clone(), paused.clone()]);
+    call(&ada, "assign_many", vec![both, worker(&ada)]);
+    let initial = read(&ada, &active, "assignment_generation");
+    let kept = read(&ada, &paused, "assignment_generation");
+    assert_ne!(initial, kept);
+    let deadline = "2026-10-29T11:00:00Z";
+    for task in [&active, &paused] {
+        wait_for(
+            &ada,
+            task,
+            "time",
+            "this morning",
+            some(Value::text(deadline)),
+            "",
+        );
+    }
+    call(
+        &ada,
+        "stop",
+        vec![
+            paused.clone(),
+            case(&ada, "StoppedWhy", "person"),
+            Value::text("Stop"),
+        ],
+    );
+    ada.commit();
+    reach_deadline(&ada, deadline);
+    let resumed = read(&ada, &active, "assignment_generation");
+    assert_ne!(resumed, initial);
+    assert_eq!(read(&ada, &active, "waiting_for"), Value::text(""));
+    assert_eq!(read(&ada, &paused, "assignment_generation"), kept);
+    assert_ne!(work_value(&ada, &paused, "stopped"), none());
+    reach_deadline(&ada, deadline);
+    assert_eq!(read(&ada, &active, "assignment_generation"), resumed);
+    assert_eq!(read(&ada, &paused, "assignment_generation"), kept);
+}
+
+#[test]
+fn resuming_stopped_work_releases_a_new_assignment_and_clears_the_stop() {
+    let (ada, root) = workspace();
+    let one = task(&ada, &root, "Review");
+    let helper = worker(&ada);
+    call(&ada, "assign", vec![one.clone(), helper.clone()]);
+    let first = read(&ada, &one, "assignment_generation");
+    call(&ada, "session_began", vec![one.clone()]);
+    call(
+        &ada,
+        "stop",
+        vec![
+            one.clone(),
+            case(&ada, "StoppedWhy", "person"),
+            Value::text("Pause"),
+        ],
+    );
+    ada.commit();
+    assert_eq!(read(&ada, &one, "assignment_generation"), first);
+    call(&ada, "resume", vec![one.clone(), Value::text("Proceed")]);
+    let second = read(&ada, &one, "assignment_generation");
+    assert_ne!(first, second);
+    assert_eq!(work_value(&ada, &one, "stopped"), none());
+    assert_eq!(work_value(&ada, &one, "lost"), int(0));
+    assert!(refused(&ada, "resume", vec![one.clone()]));
+    assert_eq!(read(&ada, &one, "assignment_generation"), second);
+    call(&ada, "assign", vec![one.clone(), none()]);
+    call(
+        &ada,
+        "assign_many",
+        vec![Value::List(vec![one.clone()]), helper],
+    );
+    assert_ne!(read(&ada, &one, "assignment_generation"), second);
+}
+
+#[test]
+fn duplicating_an_assignment_keeps_the_task_but_not_any_agent_session() {
+    let (ada, root) = workspace();
+    let source = task(&ada, &root, "Research");
+    let child = piece(&ada, &source, "Sources");
+    call(
+        &ada,
+        "assign_many",
+        vec![Value::List(vec![source.clone(), child]), worker(&ada)],
+    );
+    call(
+        &ada,
+        "set_place",
+        vec![
+            source.clone(),
+            Value::text("old work"),
+            Value::text("old note"),
+        ],
+    );
+    call(&ada, "session_began", vec![source.clone()]);
+    wait_for(&ada, &source, "reply", "approval", none(), "decision");
+    ada.commit();
+    let copy = call(&ada, "duplicate", vec![source.clone()]);
+    ada.commit();
+    let child_copy = items(&ada)
+        .into_iter()
+        .find(|item| target(&read(&ada, item, "parent")) == target(&copy))
+        .unwrap();
+    assert_eq!(read(&ada, &copy, "title"), Value::text("Research"));
+    assert_eq!(status(&ada, &copy), "backlog");
+    for item in [&copy, &child_copy] {
+        for name in [
+            "work",
+            "assignee",
+            "assigned_by",
+            "assigned_at",
+            "assignment_generation",
+            "waiting_until",
+        ] {
+            assert_eq!(read(&ada, item, name), none(), "the copy has no {name}");
+        }
+        for name in ["waiting_for", "waiting_on"] {
+            assert_eq!(
+                read(&ada, item, name),
+                Value::text(""),
+                "the copy has no {name}"
+            );
+        }
+    }
+    assert_eq!(read(&ada, &source, "waiting_on"), Value::text("decision"));
+    assert_eq!(work_value(&ada, &source, "folder"), Value::text("old work"));
+}
+
 /// A task that lets one piece be in work at once takes no second piece given to an agent while
 /// the first is worked.
 #[test]
@@ -729,6 +1071,19 @@ fn a_piece_beyond_what_its_task_allows_is_not_given_to_an_agent() {
         refused(&ada, "assign", give(&two)),
         "the second piece waits while the first is in work"
     );
+    assert!(
+        refused(
+            &ada,
+            "assign_many",
+            vec![
+                Value::List(vec![two.clone()]),
+                some(Value::Actor(Actor::from(helper.clone())))
+            ],
+        ),
+        "a group assignment must obey the same limit"
+    );
+    assert!(refused(&ada, "session_began", vec![two.clone()]));
+    assert_eq!(read(&ada, &two, "work"), none());
     call(&ada, "check", vec![one]);
     ada.commit();
     call(&ada, "assign", give(&two));

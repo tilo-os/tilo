@@ -88,6 +88,202 @@ d-ys7neba6 = Um
 
 d-3bdn2bkx-filter-at = Um
 
+d-7kbdf33s = Übergabe
+    .doc = Die für diese Aufgabe ausdrücklich freigegebenen Inhalte.
+    .noun = { $count ->
+        [one] Übergabe
+       *[other] Übergaben
+    }
+
+d-ii265vy5 = Auftrag erteilt von
+
+d-cuexsqf5 = Vorbereitet für
+    .doc = Für wen der Assistent den ersten Entwurf erstellt hat.
+
+d-ihv5k52n = Kennung der Anfrage
+    .doc = Die Kennung für einen erneuten Versuch gilt nur für diesen Auftraggeber in diesem Arbeitsbereich.
+
+d-ekvm2bym = Zweitmeinung zu
+    .doc = Der Bezug zur ursprünglichen Aufgabe bleibt erhalten, auch wenn sich die Gliederung ändert.
+
+d-2pdth5m3 = Ziel
+    .doc = Das ursprüngliche Ziel und der Empfänger bleiben erhalten, auch wenn die Aufgabe umbenannt oder neu zugewiesen wird.
+
+d-nfbaycrr = Empfänger
+
+d-ma4sjhf3 = Quelle
+
+d-qrkx35xn = Quellversion
+
+d-m2aa6umo = Stelle in der Quelle
+
+d-bx73bunb = Gespeicherte Auswahl
+
+d-yoyuje6k = Unabhängig
+    .doc = Beim Erstellen eines Entwurfs kann der Agent weder Werkzeuge verwenden noch das Original ändern.
+
+d-aiowjcey = Sekunden
+    .doc = Wie viel Zeit für den ersten Durchlauf vorgesehen war.
+
+d-7kbdf33s-filter-requester = Auftrag erteilt von
+
+d-7kbdf33s-filter-prepared_for = Vorbereitet für
+
+d-7kbdf33s-filter-recipient = Empfänger
+
+d-7kbdf33s-filter-independent = Unabhängig
+
+d-7kbdf33s-filter-seconds = Sekunden
+
+d-t3be62cr = Abgelehnter Auftrag
+    .doc = Zwischen Zuweisung und Annahme wurde ein Limit gesenkt.
+    .noun = { $count ->
+        [one] Abgelehnter Auftrag
+       *[other] Abgelehnte Aufträge
+    }
+
+d-sxwqhe7b = Grund der Ablehnung
+
+d-3gcx6e5j = Auftragsgrundlage
+    .doc = Was der Agent bei der Übernahme des Auftrags benötigt.
+    .noun = { $count ->
+        [one] Auftragsgrundlage
+       *[other] Auftragsgrundlagen
+    }
+
+d-drlioy5v = Titel
+
+d-gjwj3eau = Notizen
+
+d-36pvgd3p = Arbeit
+
+d-kq2uuru2 = Übergabe
+
+d-q3kjdtpf = Beantwortete Rückfragen
+
+d-4utv4zy6 = Persönlich
+
+d-wyffoxzg = Bisheriger Entwurf
+
+d-3gcx6e5j-filter-work = Arbeit
+
+d-3gcx6e5j-filter-handoff = Übergabe
+
+d-3gcx6e5j-filter-personal = Persönlich
+
+d-3gcx6e5j-filter-previous = Bisheriger Entwurf
+
+d-oikimssw = Rückfrage
+    .doc = Bei späteren Durchläufen erhält der Agent nur beantwortete Rückfragen aus seinem eigenen Auftrag.
+    .noun = { $count ->
+        [one] Rückfrage
+       *[other] Rückfragen
+    }
+
+d-23uqwx23 = Frage
+
+d-kz3n45en = Antwort
+
+d-ldcbucla = Bearbeitungsstand
+    .doc = Du kannst die Aufgabe unabhängig von der aktuellen Unterhaltung wieder öffnen, ohne sie zu übernehmen oder die Inhalte erneut zu senden.
+    .noun = { $count ->
+        [one] Bearbeitungsstand
+       *[other] Bearbeitungsstände
+    }
+
+d-ujfr4c4l = Aufgabe
+
+d-frhebpch = Quelle
+
+d-suziljve = Quellversion
+
+d-h7amjxrz = Stelle in der Quelle
+
+d-lkrhph3t = Status
+
+d-ja7yokn2 = Kennung der Zuweisung
+
+d-r4qypcqw = Durchlauf
+
+d-bllgbuj7 = Zuständiger Agent
+
+d-kophdbyx = Frage
+
+d-kfniimfi = Ergebnis
+
+d-x2ba3ox5 = Angehalten
+
+d-btkdu5tv = Arbeitszeit in ms
+
+d-dujimshl = Zeitlimit in ms
+
+d-spvjza7p = Benötigt mehr Zeit
+
+d-ldcbucla-filter-worker = Zuständiger Agent
+
+d-ldcbucla-filter-worked_ms = Arbeitszeit in ms
+
+d-ldcbucla-filter-limit_ms = Zeitlimit in ms
+
+d-ldcbucla-filter-needs_time = Benötigt mehr Zeit
+
+d-bxrhyupq = Versuch
+    .doc = Hält fest, welcher Agent den Auftrag übernommen hat und wie der Versuch ausgegangen ist.
+    .noun = { $count ->
+        [one] Versuch
+       *[other] Versuche
+    }
+
+d-6vs2nddf = Kennung der Zuweisung
+
+d-w2lh4vl4 = Durchlauf
+
+d-2sjgufvo = Zuständiger Agent
+
+d-hvjjdd43 = Angenommen am
+
+d-dawisgau = Frühere Quellversion
+    .doc = Die ursprünglichen Angaben bleiben auch bei späteren Änderungen an der Übergabe erhalten.
+
+d-tjkvv22s = Früheres Ziel
+
+d-epd32e3d = Frühere Auswahl
+
+d-7g5fn65m = Beendet am
+
+d-vam62kw6 = Ergebnis
+
+d-hylwf7kb = Frage
+
+d-cwircppm = Antwort
+
+d-5mxw2hik = Beantwortet von
+
+d-tb25lw6x = Angehalten
+
+d-ludqrngu = Ausgegeben in Millionstel
+
+d-vxmadowt = Arbeitszeit in ms
+
+d-blpuqu7r = Gemeldete Token
+    .doc = Bleibt leer, wenn der Modellanbieter keinen Verbrauch angegeben hat.
+
+d-bxrhyupq-filter-worker = Zuständiger Agent
+
+d-bxrhyupq-filter-accepted = Angenommen am
+
+d-bxrhyupq-filter-finished = Beendet am
+
+d-bxrhyupq-filter-answered_by = Beantwortet von
+
+d-bxrhyupq-filter-stopped = Angehalten
+
+d-bxrhyupq-filter-spent_micros = Ausgegeben in Millionstel
+
+d-bxrhyupq-filter-worked_ms = Arbeitszeit in ms
+
+d-bxrhyupq-filter-reported_tokens = Gemeldete Token
+
 d-pwfklw2l = Arbeit
     .doc = Was eine Aufgabe behält, während ein Agent über viele Sitzungen an ihr arbeitet: wo ihr Arbeitsmaterial liegt, worauf sie wartet, was sie kosten darf und wie lange gearbeitet wurde.
     .noun = { $count ->
@@ -238,6 +434,12 @@ d-ptyivutv = Zugewiesen von
 d-r5bd6ss3 = Zugewiesen am
     .doc = Wann sie diesem Agenten gegeben wurde.
 
+d-cxs2orpp = Kennung der Zuweisung
+    .doc = Die Kennung ändert sich nur, wenn ein Agent einen Auftrag erhält oder ihn fortsetzen soll.
+
+d-4z35u4ka = Nach dem Durchlauf fortsetzen
+    .doc = Die Wartezeit endete, bevor der Agent den Verbrauch melden konnte.
+
 d-tj32pwsz = Etiketten
     .doc = Die Wörter, nach denen Menschen sie über Projekte hinweg sortieren, etwa "Bug" oder "Besorgung".
 
@@ -264,11 +466,17 @@ d-o6ijslz7 = Adresse
 d-3uvt7tnr = Arbeit
     .doc = Was sie behält, während ein Agent an ihr arbeitet.
 
+d-f6xwklxu = Übergabe
+    .doc = Die vom Auftraggeber ausdrücklich für diese Aufgabe ausgewählten Inhalte.
+
+d-lcblrrgo = Versuche
+    .doc = Wer den Auftrag jeweils übernommen hat und mit welchem Ergebnis.
+
 d-uxlestrl = Wartet auf
-    .doc = Worauf sie wartet, in wenigen Worten: leer, solange sie auf nichts wartet.
+    .doc = Die Wartezeit mit der frühesten Frist. Gibt es keine Frist, gilt die erste offene Wartezeit.
 
 d-m6raucmj = Wartet höchstens bis
-    .doc = Der späteste Zeitpunkt, an dem ihr Warten endet; es endet, wenn er kommt.
+    .doc = Beim Ablauf der ersten Frist wird die Aufgabe erneut geprüft.
 
 d-vtgi2fsa = Warten endet mit
     .doc = Die Automatisierung, die ihr Warten vorzeitig beendet, wenn eine es tut.
@@ -326,6 +534,25 @@ d-auinwnh3 = Nummernstand
     .doc = Die höchste bisher vergebene Nummer: die nächste Aufgabe bekommt die nächste.
 
 d-fjqi4yze-filter-numbers = Nummernstand
+
+d-r4rvympa = Letzter Auftrag
+    .doc = Du findest deine letzten Aufträge auch über einen Kurzbefehl oder auf einem zweiten Gerät, selbst wenn der ursprüngliche Editor geschlossen ist.
+    .noun = { $count ->
+        [one] Letzter Auftrag
+       *[other] Letzte Aufträge
+    }
+
+d-drrr2wuk = Aufgabe
+
+d-djx44icc = Quelle
+
+d-vhi4ag5l = Quellversion
+
+d-eyce24ff = Stelle in der Quelle
+
+d-wch757wm = Status
+
+d-eny4whs4 = Zweitmeinung zu
 
 d-q6rs4dka = Priorität
     .doc = Wie wichtig eine Aufgabe ist, das Dringendste zuletzt.
@@ -396,6 +623,207 @@ d-3xiu65sl = Keine Zeit mehr
 d-jipsu7zw = Unterbrochen
 
 d-odjzaby6 = Von einer Person gestoppt
+
+d-tvyuu4sn = Über Vorschlag entscheiden
+    .doc = Du kannst nur über die ursprünglich vorgeschlagene Aufgabe entscheiden, solange noch niemand damit begonnen hat.
+    .w-the-proposal-came-from-another-agent = Der Vorschlag stammt von einem anderen Agenten
+    .w-only-a-person-can-accept-a = Nur eine Person kann einen Vorschlag annehmen
+    .w-the-proposed-task-has-changed = Die vorgeschlagene Aufgabe hat sich geändert
+    .w-the-task-has-already-been-assigned = Die Aufgabe wurde bereits zugewiesen
+    .w-this-task-is-no-longer-waiting = Für diese Aufgabe steht keine Entscheidung mehr aus
+
+d-tvyuu4sn-proposer = Vorgeschlagen von
+
+d-tvyuu4sn-title = Titel
+
+d-tvyuu4sn-notes = Notizen
+
+d-tvyuu4sn-accept = Annehmen
+
+d-rrftybjk = Auftrag erteilen
+    .doc = Übergibt die ausgewählten Inhalte zusammen mit dem Auftrag.
+    .w-identify-the-submission = Gib eine Kennung für die Anfrage an
+    .w-use-a-time-limit-of-at = Lege ein Zeitlimit von höchstens einem Tag fest
+    .w-prepare-a-private-draft-within-ten = Erstelle innerhalb von zehn Minuten einen privaten Entwurf
+    .w-this-submission-already-identifies-different-work = Diese Kennung gehört bereits zu einem anderen Auftrag
+
+d-rrftybjk-submission = Kennung der Anfrage
+
+d-rrftybjk-who = Wer
+
+d-rrftybjk-source = Quelle
+
+d-rrftybjk-revision = Quellversion
+
+d-rrftybjk-snapshot = Gespeicherte Auswahl
+
+d-rrftybjk-goal = Ziel
+
+d-rrftybjk-anchor = Stelle in der Quelle
+
+d-rrftybjk-independent = Unabhängig
+
+d-rrftybjk-seconds = Sekunden
+
+d-lxrfjr5q = Aufgabe übergeben
+    .doc = Übergibt dem Agenten die bestehende Aufgabe und den ausgewählten Ausschnitt in seiner aktuellen Fassung.
+    .w-the-task-already-has-work-or = Die Aufgabe ist bereits in Bearbeitung oder abgeschlossen
+    .w-the-pieces-in-work-already-fill = Das Limit für gleichzeitig bearbeitete Teilaufgaben ist erreicht
+
+d-lxrfjr5q-who = Wer
+
+d-lxrfjr5q-source = Quelle
+
+d-lxrfjr5q-revision = Quellversion
+
+d-lxrfjr5q-snapshot = Gespeicherte Auswahl
+
+d-lxrfjr5q-anchor = Stelle in der Quelle
+
+d-lxrfjr5q-independent = Unabhängig
+
+d-np5byol3 = Zweitmeinung einholen
+    .doc = Lässt dieselben Inhalte unabhängig beurteilen.
+    .w-this-task-is-closed = Diese Aufgabe ist abgeschlossen
+    .w-choose-a-reviewer-in-this-workspace = Wähle für die Zweitmeinung einen Agenten aus diesem Arbeitsbereich
+    .w-give-the-reviewer-a-question-of = Stelle dem Agenten eine Frage mit höchstens 2.048 Zeichen
+    .w-this-task-has-no-frozen-input = Für diese Aufgabe ist keine Auswahl gespeichert
+    .w-only-the-requester-or-assigned-worker = Nur der Auftraggeber oder der zuständige Agent kann eine Zweitmeinung einholen
+    .w-identify-the-review-submission = Gib eine Kennung für die Zweitmeinung an
+    .w-this-submission-already-identifies-a-different = Diese Kennung gehört bereits zu einer anderen Zweitmeinung
+    .w-the-pieces-in-work-already-fill = Das Limit für gleichzeitig bearbeitete Teilaufgaben ist erreicht
+
+d-np5byol3-who = Wer
+
+d-np5byol3-question = Frage
+
+d-np5byol3-submission = Kennung der Anfrage
+
+d-4xcxffgk = Auftrag übernehmen
+    .doc = Mit der Übernahme des Auftrags erhält der Agent die ausgewählten Inhalte.
+    .w-this-assignment-belongs-to-a-different = Dieser Auftrag ist einem anderen Agenten zugewiesen
+    .w-this-assignment-has-changed = Dieser Auftrag hat sich geändert
+    .w-name-the-invocation = Gib die Kennung des Durchlaufs an
+    .w-this-task-is-waiting-or-stopped = Diese Aufgabe wartet oder wurde angehalten
+    .w-this-invocation-has-already-taken-the = Der Auftrag wurde in diesem Durchlauf bereits übernommen
+    .w-this-assignment-has-already-been-taken = Der Auftrag wurde bereits übernommen
+    .w-it-is-done-already = Die Aufgabe ist bereits erledigt
+
+d-4xcxffgk-generation = Kennung der Zuweisung
+
+d-4xcxffgk-run = Durchlauf
+
+d-lnzrsehs = Auftrag neu starten
+    .doc = Nach einer Unterbrechung kannst du einen neuen Durchlauf starten, ohne die Aufgabe neu zuzuweisen.
+    .w-only-the-requester-can-restart-interrupted = Nur wer den Auftrag erteilt hat, kann die unterbrochene Arbeit neu starten
+    .w-this-task-is-closed-or-waiting = Diese Aufgabe ist abgeschlossen oder wartet
+    .w-only-extend-a-task-paused-at = Du kannst die Zeit nur verlängern, wenn die Aufgabe wegen Zeitablaufs angehalten wurde
+    .w-raise-the-task-limit-before-resuming = Erhöhe das Limit der Aufgabe, um fortzufahren
+    .w-this-assignment-has-changed = Dieser Auftrag hat sich geändert
+    .w-this-invocation-is-no-longer-active = Dieser Durchlauf ist nicht mehr aktiv
+    .w-explain-why-the-work-should-restart = Gib an, warum die Arbeit neu beginnen soll
+
+d-lnzrsehs-generation = Kennung der Zuweisung
+
+d-lnzrsehs-run = Durchlauf
+
+d-lnzrsehs-cause = Grund
+
+d-lnzrsehs-extra_seconds = Zusätzliche Sekunden
+
+d-gziwyibi = Auftrag abschließen
+    .doc = Hält das Ergebnis des Agenten für diesen Versuch fest.
+    .w-this-assignment-belongs-to-a-different = Dieser Auftrag ist einem anderen Agenten zugewiesen
+    .w-this-assignment-has-changed = Dieser Auftrag hat sich geändert
+    .w-this-work-has-already-stopped = Die Arbeit wurde bereits angehalten
+    .w-this-invocation-is-no-longer-active = Dieser Durchlauf ist nicht mehr aktiv
+    .w-this-invocation-has-already-ended = Dieser Durchlauf ist bereits beendet
+    .w-usage-must-be-nonnegative = Die Verbrauchswerte dürfen nicht negativ sein
+    .w-include-the-result-or-why-the = Gib das Ergebnis an oder erkläre, warum die Arbeit angehalten wurde
+    .w-a-question-needs-an-active-independent = Rückfragen sind nur bei einem laufenden unabhängigen Auftrag möglich
+
+d-gziwyibi-generation = Kennung der Zuweisung
+
+d-gziwyibi-run = Durchlauf
+
+d-gziwyibi-finding = Ergebnis
+
+d-gziwyibi-clarification = Rückfrage
+
+d-gziwyibi-stopped = Angehalten
+
+d-gziwyibi-spent_micros = Ausgegeben in Millionstel
+
+d-gziwyibi-worked_ms = Arbeitszeit in ms
+
+d-gziwyibi-reported_tokens = Gemeldete Token
+
+d-npcauk7c = Letzte Aufträge
+    .w-only-a-person-can-ask-for = Nur eine Person kann ihre letzten Aufträge abrufen
+    .w-ask-for-one-to-fifty-references = Fordere 1 bis 50 Verweise an
+
+d-npcauk7c-limit = Höchstzahl
+
+d-npcauk7c-results_only = Nur Ergebnisse
+
+d-jakyii46 = Bearbeitungsstand
+    .doc = Liefert das Ergebnis in Kurzform mit der genauen Version der Quelle.
+    .w-this-task-has-no-handoff = Für diese Aufgabe gibt es keine Übergabe
+
+d-y2ji43ux = Rückfrage beantworten
+    .doc = Die Antwort gilt der ausgewählten offenen Frage, unabhängig von der zuletzt geführten Unterhaltung.
+    .w-only-the-requester-can-answer-this = Nur wer den Auftrag erteilt hat, kann diese Frage beantworten
+    .w-this-question-no-longer-needs-an = Für diese Frage ist keine Antwort mehr nötig
+    .w-give-an-answer-of-up-to = Antworte mit höchstens 4.096 Zeichen
+
+d-y2ji43ux-generation = Kennung der Zuweisung
+
+d-y2ji43ux-run = Durchlauf
+
+d-y2ji43ux-answer = Antwort
+
+d-73bpjtht = Auftrag fortsetzen
+    .doc = Setzt die Arbeit an dem Entwurf fort, den du gelesen hast.
+    .w-only-the-requester-can-continue-this = Nur wer den Auftrag erteilt hat, kann diesen Entwurf fortsetzen
+    .w-this-draft-has-changed = Dieser Entwurf hat sich geändert
+    .w-say-what-to-change-in-up = Beschreibe in höchstens 4.096 Zeichen, was sich ändern soll
+    .w-raise-the-task-limit-before-resuming = Erhöhe das Limit der Aufgabe, um fortzufahren
+    .w-the-pieces-in-work-already-fill = Das Limit für gleichzeitig bearbeitete Teilaufgaben ist erreicht
+
+d-73bpjtht-generation = Kennung der Zuweisung
+
+d-73bpjtht-run = Durchlauf
+
+d-73bpjtht-instruction = Anweisung
+
+d-jguge742 = Auftrag zurückziehen
+    .doc = Die Quelle meldet, dass die Aufgabe erledigt ist.
+    .w-only-the-assistant-that-started-this = Nur der Assistent, der den Entwurf begonnen hat, kann ihn zurückziehen
+    .w-the-draft-belongs-to-another-observation = Der Entwurf beruht auf anderen Angaben
+
+d-jguge742-submission = Kennung der Anfrage
+
+d-jguge742-anchor = Stelle in der Quelle
+
+d-jguge742-revision = Quellversion
+
+d-dolcwp3x = Auftrag aktualisieren
+    .doc = Der Assistent überarbeitet seinen Entwurf, wenn sich die Quelle ändert.
+    .w-only-the-assistant-that-started-this = Nur der Assistent, der den Entwurf begonnen hat, kann ihn aktualisieren
+    .w-this-draft-belongs-to-another-source = Dieser Entwurf gehört zu einer anderen Quelle
+    .w-choose-a-valid-source-revision-goal = Gib eine gültige Quellversion, ein Ziel und eine Auswahl an
+    .w-the-draft-has-moved-to-a = Der Entwurf bezieht sich inzwischen auf eine andere Quellversion
+    .w-this-revision-already-identifies-different-material = Diese Quellversion gehört bereits zu anderen Inhalten
+
+d-dolcwp3x-anchor = Stelle in der Quelle
+
+d-dolcwp3x-previous_revision = Vorherige Quellversion
+
+d-dolcwp3x-revision = Quellversion
+
+d-dolcwp3x-snapshot = Gespeicherte Auswahl
+
+d-dolcwp3x-goal = Ziel
 
 d-rs3ubifz = Neue Aufgabe
     .doc = Legt eine Aufgabe im Eingang oder in `p` an, in der Liste `s` seines Boards: der Eintrag am Ende einer Liste füllt `title` mit den Worten, die sonst niemand dort aufnimmt, dazu den Tag, den Zeitpunkt und die Person, die er nennt, sodass „Vermieter fr 10 Uhr anrufen @Bo“ eine Aufgabe ist, fällig Freitag um zehn, für Bo.
@@ -517,6 +945,7 @@ d-khy6tj7s = Ausrücken
 
 d-o3lvuj36 = Status
     .doc = Stellt eine Aufgabe in eine Spalte des Boards, an die Stelle `at` unter den Aufgaben, die schon dort stehen: was das Ziehen einer Karte benennt. In der eigenen Spalte verschiebt sie das Ablegen nur unter deren Aufgaben.
+    .w-a-person-signs-off-on-a = Nur eine Person kann eine übergebene Aufgabe als erledigt markieren
 
 d-o3lvuj36-status = Status
 
@@ -730,10 +1159,18 @@ d-3ncicl2v-kind = Art
 
 d-3ncicl2v-on = An
 
+d-kez6blfe = Wartezeiten prüfen
+    .doc = Der Timer beendet nur Wartezeiten, deren Frist abgelaufen ist.
+
+d-kez6blfe-pieces = Teilaufgaben
+
 d-ab4v7pl5 = Nicht mehr warten
     .doc = Beendet jedes Warten einer Aufgabe: das Erwartete kam, was `cause` in wenigen Worten sagt, und wer sie macht, macht weiter.
     .did = weitergearbeitet
+    .w-it-is-done-already = Die Aufgabe ist bereits erledigt
     .w-it-waits-for-nothing-and-none = Sie wartet auf nichts, und keine ihrer Sitzungen ging verloren
+    .w-answer-this-handoff-s-question-to = Beantworte die Rückfrage zu diesem Auftrag, um fortzufahren
+    .w-only-the-requester-can-restart-this = Nur wer den Auftrag erteilt hat, kann die Arbeit neu starten
 
 d-ab4v7pl5-cause = Ursache
 
@@ -748,6 +1185,7 @@ d-tji6xijt-note = Notiz
 d-l7p7vczl = Budget
     .doc = Setzt, was die Arbeit einer Aufgabe ausgeben darf und wie lange sie arbeiten darf, und wessen Budget sie belastet.
     .did = ein Budget gesetzt
+    .w-only-the-requester-can-change-this = Nur wer den Auftrag erteilt hat, kann dieses Budget ändern
 
 d-l7p7vczl-micros = Millionstel
 
@@ -758,12 +1196,16 @@ d-l7p7vczl-by = Für
 d-bx72tblu = Teile gleichzeitig
     .doc = Wie viele Teile einer Aufgabe gleichzeitig in Arbeit sein dürfen.
     .did = die Teile gleichzeitig gesetzt
+    .w-only-the-requester-can-change-this = Nur wer den Auftrag erteilt hat, kann dieses Limit ändern
 
 d-bx72tblu-pieces = Teile
 
 d-6k5mm32z = Sitzung begonnen
     .doc = Sagt, dass eine Sitzung an einer Aufgabe begann: gezählt, und ihr Beginn festgehalten für die Dauer der Arbeit.
     .did = Arbeit begonnen
+    .w-take-the-current-assignment-first = Übernimm zuerst den aktuellen Auftrag
+    .w-it-is-done-already = Die Aufgabe ist bereits erledigt
+    .w-the-pieces-in-work-already-fill = Das Limit für gleichzeitig bearbeitete Teilaufgaben ist erreicht
     .w-i-stopped-the-working-time-this = Ich habe angehalten: die Arbeitszeit, die diese Aufgabe bekam, ist aufgebraucht. Gib ihr mehr Zeit, damit ich weitermachen kann.
     .w-i-stopped-this-task-s-budget = Ich habe angehalten: das Budget dieser Aufgabe ist aufgebraucht. Erhöhe es, damit ich weitermachen kann.
     .w-i-stopped-my-work-on-this = Ich habe angehalten: meine Arbeit daran wurde zu oft hintereinander unterbrochen. Sag, dass ich weitermachen soll, und ich beginne wieder bei seinen Notizen.
@@ -771,6 +1213,8 @@ d-6k5mm32z = Sitzung begonnen
 d-lvgvolrt = Sitzung beendet
     .doc = Sagt, dass eine Sitzung an einer Aufgabe endete: was sie ausgab und wie lange sie arbeitete, wird der Aufgabe zugerechnet.
     .did = Arbeit beendet
+    .w-finish-the-current-assignment-instead = Schließe den aktuellen Auftrag ab
+    .w-usage-must-be-nonnegative = Die Verbrauchswerte dürfen nicht negativ sein
 
 d-lvgvolrt-spent_micros = Ausgegeben in Millionstel
 
@@ -802,6 +1246,14 @@ d-5ohbulhj = Teilen mit
 
 d-5ohbulhj-from = Von
 
+d-4vwssso2 = Ungültige Auftragsdaten
+    .w-choose-an-agent-in-this-workspace = Wähle einen Agenten aus diesem Arbeitsbereich
+    .w-include-a-goal-of-up-to = Beschreibe das Ziel in höchstens 2.048 Zeichen
+    .w-name-the-source = Gib die Quelle an
+    .w-identify-the-source-version = Gib die Version der Quelle an
+    .w-the-selection-reference-is-too-long = Der Verweis auf die Auswahl ist zu lang
+    .w-include-a-selection-of-up-to = Wähle höchstens 32.768 Zeichen aus
+
 d-cfituto7 = fügt Aufgaben hinzu
 
 d-vzdj67kf = fügt eine Aufgabe hinzu
@@ -813,6 +1265,8 @@ d-da66j22u = fügt jemanden hinzu
 d-ym2iynlv = benennt um
 
 d-mg3c777a = Verschieben nach~present
+
+d-yh6k4jjp = ändert den Status
 
 d-2vvqvs5e = setzt den Status mehrerer
 
@@ -856,7 +1310,15 @@ d-tk5t43h6 = importiert einen Vorgang
 
 d-fnc6zwh7 = wartet
 
+d-3vkwmfoz = setzt die Arbeit fort
+
+d-6y44ewlp = legt das Budget fest
+
+d-qod4rcoa = legt die Anzahl gleichzeitiger Teilaufgaben fest
+
 d-pgzbwzsm = beginnt eine Sitzung
+
+d-tdlza7ai = beendet eine Sitzung
 
 d-tpvjqy5m = Erledigte löschen~present
 
@@ -869,6 +1331,32 @@ d-m4774i4j = Statuswort
     .w-in-review = In Prüfung
     .w-done = Erledigt
     .w-cancelled = Verworfen
+
+d-plfyddic = entscheidet über einen Vorschlag
+
+d-k37u66va = erteilt einen Auftrag
+
+d-jveg7gzp = übergibt eine Aufgabe
+
+d-cd4kzstc = holt eine Zweitmeinung ein
+
+d-5wk3wamn = übernimmt einen Auftrag
+
+d-zwaptxs3 = startet einen Auftrag neu
+
+d-zg3sluuh = schließt einen Auftrag ab
+
+d-l7xu7pmt = ruft die letzten Aufträge ab
+
+d-qpylvfbx = ruft den Bearbeitungsstand ab
+
+d-wlrbkywz = beantwortet eine Rückfrage
+
+d-slwlt5tw = setzt einen Auftrag fort
+
+d-zljshki6 = zieht einen Auftrag zurück
+
+d-mohbywgd = aktualisiert einen Auftrag
 
 d-i2mhsb3h = Startseite
     .w-no-projects-or-areas-yet = Noch keine Projekte oder Bereiche.
@@ -941,7 +1429,7 @@ d-gu3twlv2 = Projektboard
     .w-new-task = Neue Aufgabe
 
 d-hc5ndp4x = Aufgabenkarte
-    .w-move-to = Verschieben nach { $name }
+    .w-move-to = Verschieben nach { $label }
 
 d-w63ba6ad = Aufgabenzeile
 

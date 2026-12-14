@@ -142,6 +142,97 @@ type Resumed {
     at: Time
 }
 
+/// Material explicitly shared into a task. A snapshot is evidence, not permission to
+/// access the live source. Keep the source, revision and selection together across retries.
+/// Optional text values, unlike the title of a task, have no direct text editing action.
+type Handoff {
+    requester: Actor
+    /// The person to bring the first draft back to when their assistant started it.
+    prepared_for: Option<Actor> = .none
+    /// A caller-generated retry key belongs to a single requester and workspace.
+    submission: Option<Text> = .none
+    /// The originating task is stable if someone reorganizes their outline.
+    review_of: Option<Text> = .none
+    /// Original intent and recipient stay pinned even if the task is later renamed or reassigned.
+    goal: Option<Text> = .none
+    recipient: Option<Actor> = .none
+    source: Option<Text>
+    revision: Option<Text>
+    anchor: Option<Text>
+    snapshot: Option<Text>
+    /// Drafts cannot call tools or edit the original. An independent second
+    /// opinion also excludes the person's background context and other results.
+    independent: Option<Bool>
+    /// Initial limit on a first pass. Raising the task's budget doesn't change a retry.
+    seconds: Option<Int> = .none
+}
+
+/// A limit tightened between assignment and acceptance. No attempt began.
+type AssignmentRefusal {
+    refused: Text
+}
+
+/// What the worker needs at claim time. In particular, use the current budget,
+/// not the earlier one that happened to be in the assignment notification.
+type AssignmentInput {
+    title: Text
+    notes: Text
+    work: Work
+    handoff: Option<Handoff>
+    clarifications: List<Clarification>
+    personal: Bool
+    previous: Option<Clarification>
+}
+
+/// Only answered questions from this worker's own assignment travel into a later run.
+type Clarification {
+    question: Text
+    answer: Text
+}
+
+/// A client can reopen a particular task without resending its material, taking work
+/// or relying on which conversation is currently active. The selection stays in Tasks.
+type AssignmentStatus {
+    task: Text
+    source: Text
+    revision: Text
+    anchor: Text
+    state: Text
+    generation: Option<Text>
+    run: Option<Text>
+    worker: Option<Actor>
+    question: Option<Text>
+    finding: Option<Text>
+    stopped: Option<Text>
+    worked_ms: Int
+    limit_ms: Option<Int>
+    needs_time: Bool
+}
+
+/// One worker's receipt. A wake gets a different generation, and a retry of a lost
+/// worker gets a new run. The receipt remains attributable after reassignment.
+type Attempt {
+    generation: Option<Text>
+    run: Option<Text>
+    worker: Actor
+    accepted: Time
+    /// Freeze the old values, never a reference to the task's changing handoff.
+    /// The source and anchor are invariant across all revisions.
+    archived_revision: Option<Text> = .none
+    archived_goal: Option<Text> = .none
+    archived_snapshot: Option<Text> = .none
+    finished: Option<Time> = .none
+    finding: Option<Text> = .none
+    question: Option<Text> = .none
+    answer: Option<Text> = .none
+    answered_by: Option<Actor> = .none
+    stopped: Option<StoppedWhy> = .none
+    spent_micros: Option<Int> = .none
+    worked_ms: Option<Int> = .none
+    /// Absent if the model provider did not report usage.
+    reported_tokens: Option<Int> = .none
+}
+
 /// What a task keeps while an agent works it over many sessions: where its working material is,
 /// what it waits for, what it may cost, and how long it worked.
 type Work {
@@ -225,6 +316,12 @@ type Task {
     assigned_by: Option<Actor> = .none
     /// When it was given to that agent.
     assigned_at: Option<Time> = .none
+    /// A fresh token only when an agent is given work or told to resume it. Two assignments
+    /// on the same clock tick stay distinct and replaying either keeps its original token.
+    assignment_generation: Option<Text> = .none
+    /// A wait ended before its worker could finish reporting usage. Rotate
+    /// the generation as part of settling that run, never underneath it.
+    resume_after_run: Option<Text> = .none
     /// The words people sort it by across projects, such as "bug" or "errand".
     labels: Set<Text>
     /// The project it belongs to; none while it waits in the inbox.
@@ -242,10 +339,14 @@ type Task {
     url: Option<Text> = .none
     /// What it keeps while an agent works it.
     work: Option<Work> = .none
-    /// What it waits for, in a few words: empty while it waits for nothing. The first of its
-    /// work's waits, kept here so a place finds it without reading every task's work.
+    /// The selected material the requester explicitly contributed to this task.
+    handoff: Option<Handoff> = .none
+    /// A receipt for each worker that took the assignment and what it returned.
+    attempts: Collection<Attempt>
+    /// The next wait with a deadline, otherwise the first outstanding wait. Kept here so a
+    /// place finds it without reading every task's work.
     waiting_for: Text = ""
-    /// The latest moment its wait ends, so its wait ends when it comes.
+    /// The next deadline, so the trigger wakes at the first wait that can expire.
     waiting_until: Option<Time> = .none
     /// The automation that ends its wait early, when one does.
     waiting_on: Text = ""
@@ -287,10 +388,14 @@ type Task {
         hide remind
         hide assigned_by
         hide assigned_at
+        hide assignment_generation
+        hide resume_after_run
         hide estimate
         hide origin
         hide url
         hide work
+        hide handoff
+        hide attempts
         hide waiting_until
         hide waiting_on
         hide contact
@@ -336,6 +441,779 @@ row view task_summary for Task
 
 place view to_do for Tasks
 
+/// Settle a proposal only on the unstarted task its author filed. The decision and these
+/// checks run in the same Tasks action, including when a delayed reply arrives after someone
+/// else has already changed or taken the task.
+agents action decide_proposal(
+    t: Task,
+    proposer: Actor,
+    title: Text,
+    notes: Text,
+    accept: Bool,
+) uses time, random {
+    require proposer.kind() == .agent and created(t)?.who == proposer "The proposal came from another agent"
+    require invoker.kind() == .person or not accept and invoker == proposer "Only a person can accept a proposal"
+    require not history(t).any(v -> v.kind != "created") "The proposed task has changed"
+    require t.title == title
+        and t.notes.text == notes
+        and t.notes.markdown == RichText(notes).markdown "The proposed task has changed"
+    require t.assignee == .none and t.contact == .none and t.assignment_generation == .none "The task has already been assigned"
+    require t.status == .backlog and t.work == .none and t.waiting_for == "" "This task is no longer waiting for a decision"
+    require t.attachments.is_empty()
+        and t.parent == .none
+        and tasks.items.descendants(t, .parent).is_empty() "The proposed task has changed"
+    if accept { assign(t, who: .some(proposer)) } else { set_status(t, .cancelled) }
+}
+
+/// Check input before writing anything. The same rules apply to a newly submitted task
+/// and to a selection attached to an existing task.
+fn assignment_input_problem(
+    who: Actor,
+    me: Actor,
+    goal: Text,
+    source: Text,
+    version: Text,
+    anchor: Text,
+    selection: Text,
+) -> Text {
+    if who.kind() != .agent or not in_workspace(who, me) {
+        return "Choose an agent in this workspace"
+    }
+    if goal.trim().is_empty() or goal.len() > 2048 {
+        return "Include a goal of up to 2048 characters"
+    }
+    if source.trim().is_empty() or source.len() > 1024 {
+        return "Name the source"
+    }
+    if version.trim().is_empty() or version.len() > 256 {
+        return "Identify the source version"
+    }
+    if anchor.len() > 1024 {
+        return "The selection reference is too long"
+    }
+    if selection.trim().is_empty() or selection.len() > 32768 {
+        return "Include a selection of up to 32768 characters"
+    }
+    ""
+}
+
+/// A retry of the original submission can arrive after the assistant has revised it.
+fn submitted_material(t: Task, goal: Text, revision: Text, snapshot: Text) -> Bool {
+    if let first = t.attempts.filter(a -> a.archived_revision != .none).first() {
+        return first.archived_goal == goal
+            and first.archived_revision == revision
+            and first.archived_snapshot == snapshot
+    }
+    t.handoff?.goal == goal and t.handoff?.revision == revision and t.handoff?.snapshot == snapshot
+}
+
+/// Submit the selected material and its assignment as one change. Retry a lost reply
+/// with the same submission key. A new intention always gets a new key, even on the same input.
+agents action submit_assignment(
+    tasks: Tasks,
+    submission: Text,
+    who: Actor,
+    source: Text,
+    revision: Text,
+    snapshot: Text,
+    goal: Text = "Check this work for mistakes, then finish the next step. Return the corrected work or the completed draft.",
+    anchor: Text = "",
+    independent: Bool = true,
+    seconds: Int = 0,
+) -> Task uses time, random {
+    require not submission.trim().is_empty() and submission.len() <= 128 "Identify the submission"
+    require seconds >= 0 and seconds <= 86400 "Use a time limit of at most one day"
+    require invoker.kind() != .agent or invoker != who or independent and seconds <= 600 "Prepare a private draft within ten minutes"
+    require not tasks.items.any(
+        x -> x.handoff?.review_of == .none
+            and x.handoff?.requester == invoker.principal()
+            and x.handoff?.submission == submission
+            and (x.handoff?.recipient != who
+                or not submitted_material(x, goal, revision, snapshot)
+                or x.handoff?.source != source
+                or x.handoff?.anchor != anchor
+                or (x.handoff?.seconds ?? 0) != seconds
+                or x.handoff?.independent != independent),
+    ) "This submission already identifies different work"
+    require assignment_input_problem(who, invoker, goal, source, revision, anchor, snapshot)
+        .is_empty() "{assignment_input_problem(who, invoker, goal, source, revision, anchor, snapshot)}"
+    let requester = invoker.principal()
+    let self_started = invoker.kind() == .agent and invoker == who
+    let allotted = if self_started and seconds == 0 { 90 } else { seconds }
+    let people = workspace.members.people.filter(p -> p.kind() == .person)
+    let personal_draft = self_started and people.len() == 1
+    let h = Handoff(
+        requester: requester,
+        prepared_for: if personal_draft { people.first() } else { .none },
+        submission: .some(submission),
+        recipient: .some(who),
+        goal: .some(goal),
+        source: .some(source),
+        revision: .some(revision),
+        anchor: .some(anchor),
+        snapshot: .some(snapshot),
+        independent: .some(independent),
+        seconds: if seconds > 0 { .some(seconds) } else { .none },
+    )
+    if let prior = tasks.items
+            .filter(
+                x -> x.handoff?.review_of == .none
+                    and x.handoff?.requester == requester
+                    and x.handoff?.submission == submission,
+            )
+            .first() {
+        return prior
+    }
+    tasks.numbers += 1
+    tasks.items.insert(
+        Task(
+            number: tasks.numbers,
+            title: goal,
+            assignee: .some(who),
+            assigned_by: .some(invoker),
+            assigned_at: .some(now),
+            assignment_generation: .some(random.id()),
+            work: if allotted > 0 {
+                .some(Work(waits: [], budget_ms: .some(allotted * 1000)))
+            } else { .none },
+            handoff: .some(h),
+        ),
+    )
+}
+
+/// Give the existing task and a frozen excerpt to a worker in one change. Nothing from
+/// the caller's chat, other drafts or personal profile is attached implicitly.
+agents action hand_off(
+    t: Task,
+    who: Actor,
+    source: Text,
+    revision: Text,
+    snapshot: Text,
+    anchor: Text = "",
+    independent: Bool = true,
+) uses time, random {
+    require t.handoff == .none
+        and t.assignee == .none
+        and t.contact == .none
+        and not closed(t.status)
+        and work_of(t).sessions == 0
+        and t.work?.stopped == .none
+        and t.waiting_for == ""
+        and work_of(t).waits.is_empty() "The task already has work or is closed"
+    require assignment_input_problem(who, invoker, t.title, source, revision, anchor, snapshot)
+        .is_empty() "{assignment_input_problem(who, invoker, t.title, source, revision, anchor, snapshot)}"
+    require not assignment_full(t) "The pieces in work already fill what this task lets work at once"
+    let h = Handoff(
+        requester: invoker.principal(),
+        recipient: .some(who),
+        goal: .some(t.title),
+        source: .some(source),
+        revision: .some(revision),
+        anchor: .some(anchor),
+        snapshot: .some(snapshot),
+        independent: .some(independent),
+    )
+    // Nested actions commit separately. Do not publish an assignment before its evidence.
+    t.handoff = .some(h)
+    t.assignee = .some(who)
+    t.assigned_by = .some(invoker)
+    t.assigned_at = .some(now)
+    t.assignment_generation = .some(random.id())
+}
+
+/// A human can return to a draft their own assistant started for them.
+/// Keep the actual requester on the task for retries and history.
+fn assignment_requester(t: Task) -> Option<Actor> {
+    if let who = t.handoff?.requester {
+        if who.kind() == .person {
+            return .some(who)
+        }
+        if t.handoff?.recipient == who {
+            return t.handoff?.prepared_for
+        }
+    }
+    .none
+}
+
+/// Commission a separate conclusion about exactly the same input. Each reviewer gets
+/// its own receipt and result, without access to another worker's notes or findings.
+agents action request_review(
+    t: Task,
+    who: Actor,
+    question: Text,
+    submission: Text = "",
+) -> Task uses time, random {
+    require not closed(t.status) "This task is closed"
+    require who.kind() == .agent and in_workspace(who, invoker) "Choose a reviewer in this workspace"
+    require not question.trim().is_empty() and question.len() <= 2048 "Give the reviewer a question of up to 2048 characters"
+    require t.handoff != .none "This task has no frozen input"
+    require assignment_requester(t) == invoker
+        or t.handoff?.requester == invoker.principal()
+        or t.assignee == invoker.principal() "Only the requester or assigned worker can delegate this review"
+    require submission == "" or not submission.trim().is_empty() and submission.len() <= 128 "Identify the review submission"
+    require submission == ""
+        or not tasks.items.any(
+            x -> x.handoff?.review_of == t.id()
+                and x.handoff?.submission == submission
+                and (x.handoff?.recipient != who or x.handoff?.goal != question),
+        ) "This submission already identifies a different review"
+    require not pieces_full(t, .none, true)
+        or submission != ""
+            and tasks.items.any(
+                x -> x.handoff?.review_of == t.id() and x.handoff?.submission == submission,
+            ) "The pieces in work already fill what this task lets work at once"
+    if submission != "" {
+        if let prior = tasks.items
+                .filter(
+                    x -> x.handoff?.review_of == t.id() and x.handoff?.submission == submission,
+                )
+                .first() {
+            return prior
+        }
+    }
+    let h = Handoff(
+        requester: assignment_requester(t) ?? t.handoff?.requester ?? invoker.principal(),
+        review_of: .some(t.id()),
+        submission: if submission == "" { .none } else { .some(submission) },
+        recipient: .some(who),
+        goal: .some(question),
+        source: t.handoff?.source,
+        revision: t.handoff?.revision,
+        anchor: t.handoff?.anchor,
+        snapshot: t.handoff?.snapshot,
+        independent: .some(true),
+    )
+    tasks.numbers += 1
+    let child = tasks.items.insert(
+        Task(
+            number: tasks.numbers,
+            title: question,
+            parent: t,
+            project: t.project,
+            status: .todo,
+            assignee: .some(who),
+            assigned_by: .some(invoker),
+            assigned_at: .some(now),
+            assignment_generation: .some(random.id()),
+            handoff: .some(h),
+        ),
+    )
+    let last = tasks.items.filter(x -> x.parent == t and x != child).last() ?? t
+    tasks.items.move(child, after: last)
+    child
+}
+
+/// A worker acknowledges an assignment in the same operation that obtains the
+/// selected input. An interrupted attempt needs an explicit new assignment to continue.
+agents action take_assignment(t: Task, generation: Text, run: Text) -> Text uses time {
+    require invoker.kind() == .agent and t.assignee == invoker "This assignment belongs to a different worker"
+    require not generation.is_empty() and t.assignment_generation == generation "This assignment has changed"
+    require not run.is_empty() and run.len() <= 128 "Name the invocation"
+    require t.waiting_for == "" and t.work?.stopped == .none "This task is waiting or stopped"
+    require not t.attempts.any(x -> x.run == run) "This invocation has already taken the assignment"
+    require t.attempts.last()?.generation != generation "This assignment has already been taken"
+    require not closed(t.status) "It is done already"
+    let problem = session_problem(t)
+    if not problem.is_empty() {
+        let why = if time_used(t) {
+            StoppedWhy.time
+        } else if money_used(t) {
+            StoppedWhy.budget
+        } else if lost_too_often(t) { StoppedWhy.lost_worker } else { StoppedWhy.failed }
+        t.work = counted_work(work_of(t), 0, 0, .some(Stopped(why: why, words: problem, at: now)))
+        return json.encode(AssignmentRefusal(refused: problem))
+    }
+    let w = work_of(t)
+    let drafts = t.attempts.filter(a -> a.worker == invoker and a.finding != .none)
+    let last_draft = drafts.filter(a -> a.answer != .none or a.archived_revision != .none).last()
+    let instruction = drafts.filter(a -> a.answer != .none).last()?.answer
+    let input = json.encode(
+        AssignmentInput(
+            title: t.handoff?.goal ?? t.title,
+            notes: if t.handoff?.independent == true { "" } else { t.notes.text },
+            work: w,
+            handoff: t.handoff,
+            personal: t.handoff?.submission != .none
+                and t.handoff?.review_of == .none
+                and t.handoff?.recipient == invoker
+                and assignment_requester(t) != .none,
+            previous: if let d = last_draft {
+                .some(Clarification(question: d.finding ?? "", answer: instruction ?? ""))
+            } else { .none },
+            clarifications: t.attempts
+                .filter(
+                    a -> a.worker == invoker and a.question != .none and a.answer != .none,
+                )
+                .map(
+                    a -> Clarification(question: a.question ?? "", answer: a.answer ?? ""),
+                ),
+        ),
+    )
+    if let prior = t.attempts.last() {
+        if prior.finished == .none {
+            prior.stopped = .some(.lost_worker)
+            prior.finished = .some(now)
+        }
+    }
+    t.work = starting_work(w, now)
+    t.status = .in_progress
+    t.done = false
+    t.attempts.insert(
+        Attempt(generation: .some(generation), run: .some(run), worker: invoker, accepted: now),
+    )
+    input
+}
+
+/// A person can explicitly replace an interrupted worker without unassigning
+/// and reassigning the task. An old acknowledgment cannot replace a newer run.
+agents action recover_assignment(
+    t: Task,
+    generation: Text,
+    run: Text,
+    cause: Text,
+    extra_seconds: Int = 0,
+) uses time, random {
+    require invoker.kind() == .person and (t.handoff == .none or assignment_requester(t) == invoker) "Only the requester can restart interrupted work"
+    require not closed(t.status) and t.waiting_for == "" "This task is closed or waiting"
+    require extra_seconds == 0
+        or extra_seconds > 0
+            and extra_seconds <= 86400
+            and t.work?.stopped?.why == .time
+            and time_used(t) "Only extend a task paused at its time limit"
+    require not money_used(t) and (not time_used(t) or extra_seconds > 0) "Raise the task limit before resuming it"
+    require t.assignment_generation == generation and t.attempts.last()?.generation == generation "This assignment has changed"
+    require t.attempts.last()?.worker == t.assignee
+        and t.attempts.last()?.run == run
+        and (t.attempts.last()?.finished == .none or t.work?.stopped != .none) "This invocation is no longer active"
+    require not cause.trim().is_empty() and cause.len() <= 2048 "Explain why the work should restart"
+    if let prior = t.attempts.last() {
+        if prior.finished == .none {
+            prior.stopped = .some(.lost_worker)
+            prior.finished = .some(now)
+        }
+    }
+    t.resume_after_run = .none
+    t.work = resumed_work(work_of(t), cause, now, extra_seconds)
+    t.assignment_generation = .some(random.id())
+}
+
+/// Settle the worker's own receipt with its result. A stale completion cannot finish a
+/// newer session, close another worker's wait, or overwrite an earlier conclusion.
+agents action finish_assignment(
+    t: Task,
+    generation: Text,
+    run: Text,
+    finding: Text,
+    clarification: Bool = false,
+    stopped: Option<StoppedWhy> = .none,
+    spent_micros: Int = 0,
+    worked_ms: Int = 0,
+    reported_tokens: Option<Int> = .none,
+) -> Text uses time, random {
+    require invoker.kind() == .agent and t.assignee == invoker "This assignment belongs to a different worker"
+    require t.assignment_generation == generation "This assignment has changed"
+    require not closed(t.status) and t.work?.stopped == .none "This work has already stopped"
+    require t.attempts.last()?.run == run "This invocation is no longer active"
+    require t.attempts.last()?.worker == invoker
+        and t.attempts.last()?.generation == generation
+        and t.attempts.last()?.finished == .none "This invocation has already ended"
+    require spent_micros >= 0 and worked_ms >= 0 "Usage must be nonnegative"
+    require not (reported_tokens ?? 0) < 0 "Usage must be nonnegative"
+    require not finding.trim().is_empty() "Include the result or why the work stopped"
+    require not clarification
+        or t.handoff?.independent == true
+            and stopped == .none
+            and t.waiting_for == ""
+            and work_of(t).waits.is_empty()
+            and finding.len() <= 1024 "A question needs an active independent handoff"
+    if let receipt = t.attempts.last() {
+        receipt.finished = .some(now)
+        receipt.stopped = stopped
+        if spent_micros > 0 {
+            receipt.spent_micros = .some(spent_micros)
+        }
+        receipt.worked_ms = .some(worked_ms)
+        receipt.reported_tokens = reported_tokens
+        if stopped == .none and (t.resume_after_run == run or t.waiting_for != "") {
+            t.work = counted_work(work_of(t), spent_micros, worked_ms, .none)
+            if t.resume_after_run == run {
+                t.resume_after_run = .none
+                t.assignment_generation = .some(random.id())
+            }
+            return "waiting"
+        }
+        if clarification {
+            receipt.question = .some(finding)
+        } else if stopped == .none {
+            receipt.finding = .some(finding)
+        }
+        let ended: Option<Stopped> = if let why = stopped {
+            .some(Stopped(why: why, words: finding, at: now))
+        } else { .none }
+        let counted = counted_work(work_of(t), spent_micros, worked_ms, ended)
+        if clarification {
+            t.work = waiting_work(counted, [Wait(kind: .answer, what: finding)], now)
+            t.waiting_for = finding
+            t.waiting_until = .none
+            t.waiting_on = ""
+            return "needs_answer"
+        }
+        t.work = counted
+        if stopped == .none
+            and t.handoff != .none
+            and t.waiting_for == ""
+            and t.status == .in_progress {
+            t.status = .in_review
+        }
+        if through(t) and t.parent != .none {
+            for p in tasks.items.ancestors(t, .parent) {
+                if p.waiting_for != "" { settle_waits(p, pieces: true) }
+            }
+        }
+    }
+    if stopped != .none { "stopped" } else { "recorded" }
+}
+
+/// The latest attempt belongs to the active assignment only until the next
+/// generation. A question from an old worker must never authorize a new one.
+fn current_attempt(t: Task) -> Option<Attempt> {
+    if let receipt = t.attempts.last() {
+        if receipt.generation == t.assignment_generation and t.assignee == receipt.worker {
+            return .some(receipt)
+        }
+    }
+    .none
+}
+
+fn awaits_answer(t: Task) -> Bool {
+    if let a = current_attempt(t) {
+        a.question != .none
+            and a.answer == .none
+            and t.work?.stopped == .none
+            and work_of(t).waits.any(x -> x.kind == .answer and a.question == x.what)
+            and not closed(t.status)
+    } else { false }
+}
+
+fn assignment_phase(t: Task) -> Text {
+    if t.status == .cancelled {
+        return "cancelled"
+    }
+    if t.status == .done {
+        return "done"
+    }
+    if t.work?.stopped != .none {
+        return "stopped"
+    }
+    if awaits_answer(t) {
+        return "needs_answer"
+    }
+    if t.waiting_for != "" {
+        return "waiting"
+    }
+    if let a = current_attempt(t) {
+        // The task and its receipt are read separately. A reader can have the
+        // task from before the claim or settlement and the newer receipt.
+        // Wait for that session's accounting, even if it took zero milliseconds.
+        let w = work_of(t)
+        if a.finished == .none or w.session_since != .none or w.sessions < t.attempts.len() {
+            return "working"
+        }
+        if a.finding != .none {
+            return "in_review"
+        }
+        return "stopped"
+    }
+    if t.assignee?.kind() == .agent { "offered" } else { "unassigned" }
+}
+
+/// A shortcut or a second device can find this person's recent handoffs without
+/// having the originating editor open. Return only references and state. Reading
+/// an excerpt or a finding is a separate request against the particular task.
+type RecentAssignment {
+    task: Text
+    source: Text
+    revision: Text
+    anchor: Text
+    state: Text
+    review_of: Option<Text>
+}
+
+agents action recent_assignments(
+    tasks: Tasks,
+    limit: Int = 12,
+    results_only: Bool = false,
+) -> Text {
+    require invoker.kind() == .person "Only a person can ask for their recent handoffs"
+    require limit >= 1 and limit <= 50 "Ask for one to fifty references"
+    let mine = tasks.items.filter(
+        x -> assignment_requester(x) == invoker
+            and (not results_only
+                or x.status != .cancelled
+                    and current_attempt(x)?.finding != .none
+                    and assignment_phase(x) != "working"),
+    )
+    let ordered = mine.sort_by(x -> latest(x.assigned_at, current_attempt(x)?.finished), desc)
+    json.encode(
+        ordered
+            .take(limit)
+            .map(
+                x -> RecentAssignment(
+                    task: x.id(),
+                    source: x.handoff?.source ?? "",
+                    revision: x.handoff?.revision ?? "",
+                    anchor: x.handoff?.anchor ?? "",
+                    state: assignment_phase(x),
+                    review_of: x.handoff?.review_of,
+                ),
+            ),
+    )
+}
+
+/// Return a small result with its exact source version. This reads only the named
+/// task and never starts a new run or returns another reviewer's conclusion.
+agents action assignment_status(t: Task) -> Text {
+    require t.handoff != .none "This task has no handoff"
+    let current = current_attempt(t)
+    let phase = assignment_phase(t)
+    json.encode(
+        AssignmentStatus(
+            task: t.id(),
+            source: t.handoff?.source ?? "",
+            revision: t.handoff?.revision ?? "",
+            anchor: t.handoff?.anchor ?? "",
+            state: phase,
+            generation: t.assignment_generation,
+            run: current?.run,
+            worker: t.assignee,
+            question: if awaits_answer(t) { current?.question } else { .none },
+            finding: if phase == "working" { .none } else { current?.finding },
+            stopped: t.work?.stopped?.words,
+            worked_ms: work_of(t).worked_ms,
+            limit_ms: work_of(t).budget_ms,
+            needs_time: t.work?.stopped?.why == .time and time_used(t),
+        ),
+    )
+}
+
+/// Answer a particular outstanding question, never the most recent conversation.
+/// An answer resumes this worker only. It grants no access and approves no outside action.
+agents action answer_assignment(
+    t: Task,
+    generation: Text,
+    run: Text,
+    answer: Text,
+) uses time, random {
+    require invoker.kind() == .person and assignment_requester(t) == invoker "Only the requester can answer this question"
+    require awaits_answer(t)
+        and t.assignment_generation == generation
+        and current_attempt(t)?.run == run "This question no longer needs an answer"
+    require not answer.trim().is_empty() and answer.len() <= 4096 "Give an answer of up to 4096 characters"
+    if let receipt = current_attempt(t) {
+        receipt.answer = .some(answer.trim())
+        receipt.answered_by = .some(invoker)
+        let w = work_of(t)
+        let left = w.waits.filter(x -> x.kind != .answer or receipt.question != x.what)
+        if let first = next_wait(left) {
+            t.work = waiting_work(w, left, now)
+            t.waiting_for = first.what
+            t.waiting_until = first.until
+            t.waiting_on = first.event
+        } else {
+            t.work = resumed_work(w, answer.trim(), now, 0)
+            t.waiting_for = ""
+            t.waiting_until = .none
+            t.waiting_on = ""
+            t.assignment_generation = .some(random.id())
+        }
+    }
+}
+
+/// Keep writing from a result the person actually read. This does not publish,
+/// send or grant new permissions. The earlier version stays on its attempt.
+agents action continue_assignment(
+    t: Task,
+    generation: Text,
+    run: Text,
+    instruction: Text,
+) uses time, random {
+    require invoker.kind() == .person and assignment_requester(t) == invoker "Only the requester can continue this draft"
+    require t.handoff?.independent == true
+        and assignment_phase(t) == "in_review"
+        and t.assignment_generation == generation
+        and current_attempt(t)?.run == run "This draft has changed"
+    require not instruction.trim().is_empty() and instruction.len() <= 4096 "Say what to change in up to 4096 characters"
+    require not time_used(t) and not money_used(t) "Raise the task limit before resuming it"
+    require not held_back(t) "The pieces in work already fill what this task lets work at once"
+    if let prior = current_attempt(t) {
+        prior.answer = .some(instruction.trim())
+        prior.answered_by = .some(invoker)
+        t.work = resumed_work(work_of(t), instruction.trim(), now, 0)
+        t.status = .todo
+        t.assignment_generation = .some(random.id())
+    }
+}
+
+fn owns_context_draft(t: Task, who: Actor) -> Bool {
+    who.kind() == .agent
+        and created(t)?.who == who
+        and t.handoff?.requester == who
+        and t.handoff?.recipient == who
+        and t.assignee == who
+        and t.assigned_by == who
+        and t.handoff?.independent == true
+        and t.handoff?.submission != .none
+        and t.handoff?.review_of == .none
+        and t.handoff?.source == "assistant.context"
+}
+
+/// A person can change a draft through the same assistant, even putting it
+/// back as it was. Only an uninterrupted history of automatic work permits
+/// another observation to revise or withdraw it.
+fn context_draft_phase(t: Task, who: Actor) -> Text {
+    let versions = history(t)
+    if t.resume_after_run != .none
+        or t.waiting_until != .none
+        or t.waiting_on != ""
+        or t.attempts.any(a -> a.worker != who or a.answered_by != .none or a.answer != .none)
+        or versions.is_empty()
+        or versions.any(
+            v -> v.who != who
+                or not (v.is(submit_assignment)
+                    or v.is(take_assignment)
+                    or v.is(finish_assignment)
+                    or v.is(refresh_assignment)),
+        )
+        or t.handoff?.goal != t.title
+        or t.notes.text != ""
+        or not t.attachments.is_empty()
+        or t.parent != .none
+        or tasks.items.any(x -> x.handoff?.review_of == t.id())
+        or not tasks.items.descendants(t, .parent).is_empty() {
+        return "kept"
+    }
+    let phase = assignment_phase(t)
+    let w = work_of(t)
+    if (phase == "offered" or phase == "working")
+        and t.assignment_generation != .none
+        and w.waits.is_empty()
+        and session_problem(t).is_empty() {
+        return "busy"
+    }
+    if current_attempt(t)?.finished != .none {
+        if phase == "in_review" and t.status == .in_review and w.waits.is_empty() {
+            return phase
+        }
+        if phase == "needs_answer" and t.status == .in_progress and w.waits.len() == 1 {
+            return phase
+        }
+    }
+    "kept"
+}
+
+/// The source reports completion. Withdraw only the assistant's own unattended
+/// draft. Cancelling a parent would also close another worker's task.
+agents action retire_assignment(
+    t: Task,
+    submission: Text,
+    anchor: Text,
+    revision: Text,
+) -> Text uses time {
+    require owns_context_draft(t, invoker) "Only the assistant that started this draft can withdraw it"
+    require t.handoff?.submission == submission
+        and not anchor.trim().is_empty()
+        and t.handoff?.anchor == anchor
+        and t.handoff?.revision == revision "The draft belongs to another observation"
+    if closed(t.status) {
+        return "closed"
+    }
+    let phase = context_draft_phase(t, invoker)
+    if phase == "busy" or phase == "kept" {
+        return phase
+    }
+    if phase == "needs_answer" {
+        // The original question stays on its receipt. Clearing the wait here
+        // never answers it, assigns another generation or wakes a worker.
+        t.work = waiting_work(work_of(t), [], now)
+        t.waiting_for = ""
+    }
+    set_status(t, .cancelled)
+    "retired"
+}
+
+/// Revise the assistant's own draft when its source changes. Recheck the version
+/// and the last worker's receipt together before offering another turn.
+agents action refresh_assignment(
+    t: Task,
+    anchor: Text,
+    previous_revision: Text,
+    revision: Text,
+    snapshot: Text,
+    goal: Text,
+) -> Text uses time, random {
+    require owns_context_draft(t, invoker) "Only the assistant that started this draft can update it"
+    require not anchor.trim().is_empty() and t.handoff?.anchor == anchor "This draft belongs to another source"
+    require assignment_input_problem(
+            invoker,
+            invoker,
+            goal,
+            "assistant.context",
+            revision,
+            anchor,
+            snapshot,
+        )
+        .is_empty() "Choose a valid source revision, goal and selection"
+    require closed(t.status)
+        or t.handoff?.revision == previous_revision
+        or t.handoff?.revision == revision "The draft has moved to a different revision"
+    require closed(t.status)
+        or t.handoff?.revision != revision
+        or t.handoff?.snapshot == snapshot and t.handoff?.goal == goal "This revision already identifies different material"
+    if closed(t.status) {
+        return "closed"
+    }
+    let phase = context_draft_phase(t, invoker)
+    if phase == "busy" {
+        return phase
+    }
+    if phase != "in_review" {
+        return "waiting"
+    }
+    if t.handoff?.revision == revision {
+        return "current"
+    }
+    if time_used(t) or money_used(t) or assignment_full(t) {
+        return "waiting"
+    }
+    if let prior = current_attempt(t) {
+        prior.archived_revision = t.handoff?.revision
+        prior.archived_goal = t.handoff?.goal
+        prior.archived_snapshot = t.handoff?.snapshot
+        t.handoff = .some(
+            Handoff(
+                requester: invoker,
+                prepared_for: t.handoff?.prepared_for,
+                submission: t.handoff?.submission,
+                recipient: .some(invoker),
+                goal: .some(goal),
+                source: .some("assistant.context"),
+                revision: .some(revision),
+                anchor: .some(anchor),
+                snapshot: .some(snapshot),
+                independent: .some(true),
+                seconds: t.handoff?.seconds,
+            ),
+        )
+        t.title = t.handoff?.goal ?? t.title
+        t.work = resumed_work(work_of(t), "Source revised", now, 0)
+        t.status = .todo
+        t.assigned_at = .some(now)
+        t.assignment_generation = .some(random.id())
+        return "updated"
+    }
+    "waiting"
+}
+
 /// Adds a task to the inbox or to `p` at `status`: the entry at a list's end fills `title` with
 /// the words nothing else there takes, and the day, moment and person they name, so "Call the
 /// landlord fri 10am @Bo" is a task due Friday at ten, for Bo.
@@ -349,7 +1227,7 @@ primary action new_task(
     title: Text = "",
     remind: Option<Time> = .none,
     notes: RichText = RichText(""),
-) -> Task uses time (icon: .plus, label: "New task") {
+) -> Task uses time, random (icon: .plus, label: "New task") {
     require may_take(assignee, invoker) "{assignee?.name() ?? ""} is not in this workspace"
     tasks.numbers += 1
     // A task made for an agent is given to it as `assign` gives one: who gave it, and when, are
@@ -366,6 +1244,7 @@ primary action new_task(
             assignee: assignee,
             assigned_by: if to_agent { .some(invoker) } else { .none },
             assigned_at: if to_agent { .some(now) } else { .none },
+            assignment_generation: if to_agent { .some(random.id()) } else { .none },
             project: p,
             status: status ?? .backlog,
             done: closed(status ?? .backlog),
@@ -581,16 +1460,37 @@ action set_status(t: Task, status: Status, at: Int = 0) uses time (
     label: "Status",
     settles: t.status,
 ) {
+    require status != .done
+        or invoker.kind() == .person
+        or t.handoff == .none
+            and not tasks.items
+                .descendants(t, .parent)
+                .any(x -> x.handoff != .none and not closed(x.status)) "A person signs off on a handoff"
     t.status = status
     t.done = closed(status)
     // A place counts among the column's other tasks: the moved one stands in it already.
     tasks.items.move(t, to: at, among: tasks.items.filter(x -> x.status == status))
     if closed(status) {
-        // A column of finished work opens nothing: the task goes on as over it.
+        // Closing a task invalidates any work still running, even if the task
+        // is reopened before the worker next reports back.
+        if let running = t.attempts.last() {
+            if running.finished == .none {
+                running.finished = .some(now)
+                running.stopped = .some(.person)
+                t.work = counted_work(work_of(t), 0, 0, .none)
+            }
+        }
         for x in tasks.items.descendants(t, .parent) {
             if not closed(x.status) {
                 x.status = status
                 x.done = true
+                if let running = x.attempts.last() {
+                    if running.finished == .none {
+                        running.finished = .some(now)
+                        running.stopped = .some(.person)
+                        x.work = counted_work(work_of(x), 0, 0, .none)
+                    }
+                }
             }
         }
         for a in tasks.items.ancestors(t, .parent) {
@@ -607,9 +1507,9 @@ action set_status(t: Task, status: Status, at: Int = 0) uses time (
             }
         }
     }
-    if closed(status) {
-        if let p = t.parent {
-            if p.waiting_for != "" and pieces_through(p) { resume(p, "the pieces are through") }
+    if through(t) and t.parent != .none {
+        for p in tasks.items.ancestors(t, .parent) {
+            if p.waiting_for != "" { settle_waits(p, pieces: true) }
         }
     }
 }
@@ -653,25 +1553,36 @@ fn pieces_through(t: Task) -> Bool {
 
 /// Whether the task's pieces already fill the number of them its task lets be in work at once.
 fn held_back(t: Task) -> Bool {
-    if let p = t.parent {
-        if let at_once = p.work?.pieces_at_once {
-            tasks.items.filter(x -> x.parent == p and x != t).count(x -> in_work(x)) >= at_once
-        } else { false }
+    if let p = t.parent { pieces_full(p, .some(t), false) } else { false }
+}
+
+fn assignment_full(t: Task) -> Bool {
+    if let p = t.parent { pieces_full(p, .some(t), true) } else { false }
+}
+
+fn reserved(x: Task) -> Bool {
+    in_work(x)
+        or x.assignee?.kind() == .agent and x.assignment_generation != .none and not through(x)
+}
+
+fn pieces_full(p: Task, except: Option<Task>, include_offers: Bool) -> Bool {
+    if let at_once = p.work?.pieces_at_once {
+        tasks.items
+            .filter(x -> x.parent == p and except != x)
+            .count(x -> if include_offers { reserved(x) } else { in_work(x) })
+            >= at_once
     } else { false }
 }
 
 /// Puts every chosen task in one column (or project) at once, as one change.
-action set_status_many(chosen: List<Task>, status: Status, at: Int = 0) (
+action set_status_many(chosen: List<Task>, status: Status, at: Int = 0) uses time (
     icon: .columns_2,
     label: "Move to",
     did: "moved tasks",
 ) {
     require not chosen.is_empty() "Choose the tasks to move"
     for t in chosen {
-        if not closed(t.status) {
-            t.status = status
-            t.done = closed(status)
-        }
+        if not closed(t.status) { set_status(t, status, at) }
     }
 }
 
@@ -892,16 +1803,38 @@ action assign(
     t: Task,
     who: Option<Actor> = .none,
     contact: Option<contacts.Contact> = .none,
-) uses time (label: "Assign", icon: .user, settles: t.assignee) {
+) uses time, random (label: "Assign", icon: .user, settles: t.assignee) {
     require not (who != .none and contact != .none) "A task is a member's or a contact's, not both"
     require may_take(who, invoker) "{who?.name() ?? ""} is not in this workspace"
-    require not (who?.kind() == .agent and held_back(t)) "The pieces in work already fill what this task lets work at once"
+    require not (who?.kind() == .agent and assignment_full(t)) "The pieces in work already fill what this task lets work at once"
     require not (t.assignee == who and t.contact == contact) "It is theirs already"
+    // The previous worker's unresolved clarification is addressed to that
+    // exact run. Retain the receipt but never strand its replacement on it.
+    if awaits_answer(t) {
+        let w = work_of(t)
+        let question = current_attempt(t)?.question
+        let pending = w.waits.filter(x -> x.kind != .answer or question != x.what)
+        let first = next_wait(pending)
+        t.work = waiting_work(w, pending, now)
+        t.waiting_for = first?.what ?? ""
+        t.waiting_until = first?.until
+        t.waiting_on = first?.event ?? ""
+    }
+    if let prior = t.attempts.last() {
+        if prior.finished == .none {
+            prior.stopped = .some(.lost_worker)
+            prior.finished = .some(now)
+        }
+    }
+    t.resume_after_run = .none
     t.assignee = who
     t.contact = contact
     let to_agent = if let w = who { w.kind() == .agent } else { false }
     t.assigned_by = if to_agent { .some(invoker) } else { .none }
     t.assigned_at = if to_agent { .some(now) } else { .none }
+    if to_agent {
+        t.assignment_generation = .some(random.id())
+    }
 }
 
 /// Gives every chosen task to one person (or nobody), as one change.
@@ -913,13 +1846,7 @@ action assign_many(chosen: List<Task>, who: Option<Actor>) uses time (
     require not chosen.is_empty() "Choose the tasks to assign"
     require may_take(who, invoker) "{who?.name() ?? ""} is not in this workspace"
     for t in chosen {
-        if t.assignee != who or t.contact != .none {
-            t.assignee = who
-            t.contact = .none
-            let to_agent = if let w = who { w.kind() == .agent } else { false }
-            t.assigned_by = if to_agent { .some(invoker) } else { .none }
-            t.assigned_at = if to_agent { .some(now) } else { .none }
-        }
+        if t.assignee != who or t.contact != .none { assign(t, who) }
     }
 }
 
@@ -1107,32 +2034,15 @@ action wait(
     require not what.trim().is_empty() "Say what it waits for"
     require to_come(until, now) "The wait ends in the past"
     let one = Wait(kind: kind, what: what.trim(), until: until, event: on)
-    let waits: List<Wait> = if let w = t.work { [w.waits, [one]].flat_map(x -> x) } else { [one] }
-    t.work = if let w = t.work {
-        Work(
-            folder: w.folder,
-            note: w.note,
-            waits: [w.waits, [one]].flat_map(x -> x),
-            until: latest(until, w.until),
-            since: w.since ?? now,
-            budget_micros: w.budget_micros,
-            budget_ms: w.budget_ms,
-            budget_by: w.budget_by,
-            spent_micros: w.spent_micros,
-            worked_ms: w.worked_ms,
-            sessions: w.sessions,
-            session_since: w.session_since,
-            lost: w.lost,
-            stopped: w.stopped,
-            resumed: w.resumed,
-            pieces_at_once: w.pieces_at_once,
-        )
-    } else {
-        Work(waits: waits, until: until, since: .some(now))
-    }
-    t.waiting_for = what.trim()
-    t.waiting_until = latest(until, t.work?.until)
-    t.waiting_on = on
+    let w = work_of(t)
+    let waits = [w.waits, [one]].flat_map(x -> x)
+    t.work = waiting_work(w, waits, now)
+    let first = next_wait(waits) ?? one
+    t.waiting_for = first.what
+    t.waiting_until = first.until
+    t.waiting_on = first.event
+    // A short piece can finish before its parent registers the wait.
+    if kind == .pieces { settle_waits(t, pieces: true) }
 }
 
 /// Whether the moment `until` is still to come at `at`, or none was named.
@@ -1147,44 +2057,129 @@ fn latest(a: Option<Time>, b: Option<Time>) -> Option<Time> {
     } else { b }
 }
 
+/// The deadline belongs to the waits that remain. A finished piece can have been the last
+/// deadline, or the only wait with a deadline at all.
+fn waiting_work(w: Work, waits: List<Wait>, at: Time) -> Work {
+    let until: Option<Time> = .none
+    for pending in waits {
+        until = latest(until, pending.until)
+    }
+    Work(
+        folder: w.folder,
+        note: w.note,
+        waits: waits,
+        until: until,
+        since: w.since ?? at,
+        budget_micros: w.budget_micros,
+        budget_ms: w.budget_ms,
+        budget_by: w.budget_by,
+        spent_micros: w.spent_micros,
+        worked_ms: w.worked_ms,
+        sessions: w.sessions,
+        session_since: w.session_since,
+        lost: w.lost,
+        stopped: w.stopped,
+        resumed: w.resumed,
+        pieces_at_once: w.pieces_at_once,
+    )
+}
+
+/// The soonest dated wait drives the trigger. A wait without a deadline is never timed out.
+fn next_wait(waits: List<Wait>) -> Option<Wait> {
+    if let due = waits.filter(x -> x.until != .none).sort_by(.until).first() {
+        .some(due)
+    } else { waits.first() }
+}
+
+/// A timer settles only elapsed waits. Finishing all the pieces settles only waits for those
+/// pieces. Neither starts a new turn if the task still has other obligations or is stopped.
+agents action settle_waits(t: Task, pieces: Bool = false) uses time {
+    if let w = t.work {
+        if closed(t.status) or w.stopped != .none {
+            return
+        }
+        if pieces and (not w.waits.any(x -> x.kind == .pieces) or not pieces_through(t)) {
+            return
+        }
+        let at = now
+        let left = if pieces {
+            w.waits.filter(x -> x.kind != .pieces)
+        } else {
+            w.waits.filter(x -> if let deadline = x.until { deadline > at } else { true })
+        }
+        if left.len() == w.waits.len() {
+            return
+        }
+        if let first = next_wait(left) {
+            t.work = waiting_work(w, left, at)
+            t.waiting_for = first.what
+            t.waiting_until = first.until
+            t.waiting_on = first.event
+        } else {
+            resume(t, if pieces { "the pieces are through" } else { "" })
+        }
+    }
+}
+
 /// Ends every wait a task is on: what it waited for came, which `cause` says in a few words, and
 /// whoever is doing it goes on with it. It is also how a person starts its work over after its
 /// sessions were lost too often: the losses no longer stand in a row, and a session may begin.
-action resume(t: Task, cause: Text = "") uses time (
+action resume(t: Task, cause: Text = "") uses time, random (
     label: "Stop waiting",
     icon: .play,
     did: "went on with",
     group: "Plan",
 ) {
-    applies t.waiting_for != "" or t.waiting_until != .none or lost_too_often(t) "It waits for nothing, and none of its sessions was lost"
+    require not awaits_answer(t) "Answer this handoff's question to continue"
+    require t.handoff == .none or t.work?.stopped == .none or assignment_requester(t) == invoker "Only the requester can restart this work"
+    applies not closed(t.status) "It is done already"
+    applies t.waiting_for != ""
+        or t.waiting_until != .none
+        or lost_too_often(t)
+        or t.work?.stopped != .none "It waits for nothing, and none of its sessions was lost"
     if let w = t.work {
-        t.work = Work(
-            folder: w.folder,
-            note: w.note,
-            waits: [],
-            until: .none,
-            since: .none,
-            budget_micros: w.budget_micros,
-            budget_ms: w.budget_ms,
-            budget_by: w.budget_by,
-            spent_micros: w.spent_micros,
-            worked_ms: w.worked_ms,
-            sessions: w.sessions,
-            session_since: w.session_since,
-            lost: 0,
-            stopped: w.stopped,
-            resumed: .some(Resumed(cause: cause, at: now)),
-            pieces_at_once: w.pieces_at_once,
-        )
-        // Its person said go on: the sessions lost before that no longer stand in a row.
+        t.work = resumed_work(w, cause, now, 0)
     }
     t.waiting_for = ""
     t.waiting_until = .none
     t.waiting_on = ""
+    if t.assignee?.kind() == .agent {
+        if let active = current_attempt(t) {
+            if active.finished == .none {
+                t.resume_after_run = active.run
+                return
+            }
+        }
+        t.resume_after_run = .none
+        t.assignment_generation = .some(random.id())
+    }
 }
 
-/// Ends a task's wait when its moment comes, once for the whole workspace, window or not.
-trigger wait_ends(t: Task) at t.waiting_until: resume(t)
+fn resumed_work(w: Work, cause: Text, at: Time, extra_seconds: Int) -> Work {
+    Work(
+        folder: w.folder,
+        note: w.note,
+        waits: [],
+        until: .none,
+        since: .none,
+        budget_micros: w.budget_micros,
+        budget_ms: if extra_seconds > 0 {
+            .some(w.worked_ms + extra_seconds * 1000)
+        } else { w.budget_ms },
+        budget_by: w.budget_by,
+        spent_micros: w.spent_micros,
+        worked_ms: w.worked_ms,
+        sessions: w.sessions,
+        session_since: w.session_since,
+        lost: 0,
+        stopped: .none,
+        resumed: .some(Resumed(cause: cause, at: at)),
+        pieces_at_once: w.pieces_at_once,
+    )
+}
+
+/// Advances the task's waits when their time comes, once for the whole workspace.
+trigger wait_ends(t: Task) at t.waiting_until: settle_waits(t)
 
 /// Sets where a task's working material is: the folder of its work, and the note its sessions
 /// write.
@@ -1221,6 +2216,7 @@ action set_budget(
     millis: Option<Int> = .none,
     by: BudgetBy = .person,
 ) (label: "Budget", icon: .gauge, did: "set a budget") {
+    require t.handoff == .none or assignment_requester(t) == invoker "Only the requester can change this budget"
     let w = work_of(t)
     t.work = Work(
         folder: w.folder,
@@ -1248,6 +2244,7 @@ action set_pieces_at_once(t: Task, pieces: Option<Int>) (
     icon: .git_branch,
     did: "set the pieces at once",
 ) {
+    require t.handoff == .none or assignment_requester(t) == invoker "Only the requester can change this limit"
     let w = work_of(t)
     t.work = Work(
         folder: w.folder,
@@ -1276,11 +2273,38 @@ fn work_of(t: Task) -> Work {
 
 /// Says a session on a task began: counted, and its start kept for how long it works.
 action session_began(t: Task) uses time (label: "Session began", did: "began work") {
+    require t.handoff == .none and t.attempts.is_empty() "Take the current assignment first"
+    require not closed(t.status) "It is done already"
+    require not held_back(t) "The pieces in work already fill what this task lets work at once"
     require not time_used(t) "I stopped: the working time this task was given is used up. Give it more time to let me go on."
     require not money_used(t) "I stopped: this task's budget is spent. Raise it to let me go on."
     require not lost_too_often(t) "I stopped: my work on this was interrupted too often in a row. Tell me to go on and I start again from its notes."
-    let w = work_of(t)
-    t.work = Work(
+    t.work = starting_work(work_of(t), now)
+    t.status = .in_progress
+    t.done = false
+}
+
+fn session_problem(t: Task) -> Text {
+    if closed(t.status) {
+        return "It is done already"
+    }
+    if held_back(t) {
+        return "The pieces in work already fill what this task lets work at once"
+    }
+    if time_used(t) {
+        return "I stopped: the working time this task was given is used up. Give it more time to let me go on."
+    }
+    if money_used(t) {
+        return "I stopped: this task's budget is spent. Raise it to let me go on."
+    }
+    if lost_too_often(t) {
+        return "I stopped: my work on this was interrupted too often in a row. Tell me to go on and I start again from its notes."
+    }
+    ""
+}
+
+fn starting_work(w: Work, at: Time) -> Work {
+    Work(
         folder: w.folder,
         note: w.note,
         waits: w.waits,
@@ -1292,14 +2316,12 @@ action session_began(t: Task) uses time (label: "Session began", did: "began wor
         spent_micros: w.spent_micros,
         worked_ms: w.worked_ms,
         sessions: w.sessions + 1,
-        session_since: .some(now),
+        session_since: .some(at),
         lost: w.lost,
-        stopped: w.stopped,
+        stopped: .none,
         resumed: .none,
         pieces_at_once: w.pieces_at_once,
     )
-    t.status = .in_progress
-    t.done = false
 }
 
 /// Says a session on a task ended: what it spent and how long it worked are added to the task.
@@ -1307,8 +2329,14 @@ action session_ended(t: Task, spent_micros: Int = 0, worked_ms: Int = 0) uses ti
     label: "Session ended",
     did: "ended work",
 ) {
+    require t.handoff == .none and t.attempts.is_empty() "Finish the current assignment instead"
+    require spent_micros >= 0 and worked_ms >= 0 "Usage must be nonnegative"
     let w = work_of(t)
-    t.work = Work(
+    t.work = counted_work(w, spent_micros, worked_ms, w.stopped)
+}
+
+fn counted_work(w: Work, spent_micros: Int, worked_ms: Int, stopped: Option<Stopped>) -> Work {
+    Work(
         folder: w.folder,
         note: w.note,
         waits: w.waits,
@@ -1321,13 +2349,11 @@ action session_ended(t: Task, spent_micros: Int = 0, worked_ms: Int = 0) uses ti
         worked_ms: w.worked_ms + worked_ms,
         sessions: w.sessions,
         session_since: .none,
-        lost: 0,
-        stopped: w.stopped,
+        lost: if stopped == .none { 0 } else { w.lost + 1 },
+        stopped: stopped,
         resumed: w.resumed,
         pieces_at_once: w.pieces_at_once,
     )
-    // A session that ended finished its work: what was lost before it no longer stands in a
-    // row with anything.
 }
 
 /// Says a task's work stopped, and why, in the words its person reads.
@@ -1338,25 +2364,19 @@ action stop(t: Task, why: StoppedWhy, words: Text = "") uses time (
 ) {
     require not closed(t.status) "It is finished already"
     require not words.trim().is_empty() "Say why it stopped"
-    let w = work_of(t)
-    t.work = Work(
-        folder: w.folder,
-        note: w.note,
-        waits: w.waits,
-        until: w.until,
-        since: w.since,
-        budget_micros: w.budget_micros,
-        budget_ms: w.budget_ms,
-        budget_by: w.budget_by,
-        spent_micros: w.spent_micros,
-        worked_ms: w.worked_ms,
-        sessions: w.sessions,
-        session_since: .none,
-        lost: w.lost + 1,
-        stopped: .some(Stopped(why: why, words: words, at: now)),
-        resumed: w.resumed,
-        pieces_at_once: w.pieces_at_once,
-    )
+    t.resume_after_run = .none
+    if let running = t.attempts.last() {
+        if running.finished == .none {
+            running.finished = .some(now)
+            running.stopped = .some(why)
+        }
+    }
+    t.work = counted_work(work_of(t), 0, 0, .some(Stopped(why: why, words: words, at: now)))
+    if t.parent != .none {
+        for p in tasks.items.ancestors(t, .parent) {
+            if p.waiting_for != "" { settle_waits(p, pieces: true) }
+        }
+    }
 }
 
 /// Copies a task, with every task under it, just after the one it copies.
@@ -1411,25 +2431,17 @@ fn copied(t: Task, parent: Option<Task>) -> Task {
         number: tasks.numbers,
         title: t.title,
         notes: t.notes,
-        status: t.status,
+        status: if t.work != .none and not closed(t.status) { .backlog } else { t.status },
         done: t.done,
         due: t.due,
         at: t.at,
         remind: t.remind,
-        assignee: t.assignee,
-        contact: t.contact,
-        assigned_by: t.assigned_by,
-        assigned_at: t.assigned_at,
         project: t.project,
         priority: t.priority,
         estimate: t.estimate,
         parent: parent,
         origin: t.origin,
         url: t.url,
-        work: t.work,
-        waiting_for: t.waiting_for,
-        waiting_until: t.waiting_until,
-        waiting_on: t.waiting_on,
     )
     copy
 }

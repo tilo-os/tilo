@@ -214,8 +214,17 @@ fn an_agents_field_edit_of_the_status_is_set_status() {
 /// page's assignee chip leaves it, since the chip assigns as `assign` does.
 #[test]
 fn agent_work_lists_the_tasks_agents_are_given() {
+    use tilolang_runtime::members::Member;
     use tilolang_tilo::runtime::ids::{MemberId, actor_text};
     let (ada, root) = workspace();
+    crate::fixtures::stage_members(
+        &ada.host,
+        vec![
+            Member::person("ada", tilo_actions::policy::Role::Owner),
+            Member::agent("scout", "ada"),
+        ],
+        None,
+    );
     let scout = Value::Actor(Actor::from(MemberId::agent("scout", "ada")));
     let me = Actor::from(MemberId::person("ada"));
     let mut args = create(&root, "Sort the inbox");
