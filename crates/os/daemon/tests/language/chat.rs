@@ -439,6 +439,97 @@ fn the_chats_api_posts_are_held_in_the_workspaces_records() {
     });
 }
 
+/// A signed program sends only its uploaded file to a Direct. Images have a pixel
+/// width and height on the client, so the byte count comes from the workspace.
+#[test]
+fn files_without_a_caption_in_a_private_conversation() {
+    use crate::language::files_support::{Session, put, unbase64};
+    use tilo_actions::{ActionAddress, InvocationUpdate};
+
+    async fn call(member: &host::Member, resource: &str, action: &str, args: &Value) -> Value {
+        match member
+            .call(CHAT, ActionAddress::new(resource, action), args)
+            .await
+        {
+            Ok(InvocationUpdate::Succeeded { output, .. }) => output.value.expect("Chat's answer"),
+            other => panic!("Chat {action} on {resource}: {other:?}"),
+        }
+    }
+
+    // The native bridge calls the installed workspace actions without a Chat window.
+    host::run(|host| async move {
+        let me = host.member("Ada's phone", host.workspace()).await;
+        let (grace, recipient) = host.other_person("Grace", host.workspace()).await;
+        let (other, _) = host.other_person("Bo", host.workspace()).await;
+        let direct = call(
+            &me,
+            CHAT_RESOURCE,
+            "message_person",
+            &json!({"who": {"person": hex::encode(recipient)}}),
+        )
+        .await;
+        let address = |item: &Value| {
+            format!(
+                "{CHAT_RESOURCE}:{}",
+                item["id"].as_str().expect("Chat resource")
+            )
+        };
+        let to = address(&direct);
+        let send = ActionAddress::new(&to, "send");
+        for attachments in [
+            json!([]),
+            json!([{"name": "broken.png", "content": "tilo.content:broken"}]),
+        ] {
+            let rejected = me
+                .call(
+                    CHAT,
+                    send.clone(),
+                    &json!({"body": "", "attachments": attachments}),
+                )
+                .await;
+            assert!(
+                matches!(rejected, Ok(InvocationUpdate::Failed { .. })),
+                "{rejected:?}"
+            );
+        }
+
+        let agent = host.agent();
+        let session = Session::Agent(&agent);
+        let png = unbase64(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        );
+        for (name, bytes, media) in [
+            ("route.png", png.as_slice(), "image/png"),
+            ("agenda.txt", b"Coffee at noon.".as_slice(), "text/plain"),
+        ] {
+            let content = put(&session, host.workspace(), bytes).await;
+            let mut file = json!({"name": name, "content": content});
+            if media == "text/plain" {
+                file["size"] = json!(bytes.len());
+            }
+            let args = json!({"body": "", "attachments": [file]});
+            let denied = other.call(CHAT, send.clone(), &args).await;
+            assert!(
+                matches!(denied, Ok(InvocationUpdate::Failed { .. })),
+                "{denied:?}"
+            );
+            let sent = call(&me, &to, "send", &args).await;
+            let read = call(&grace, &address(&sent), "read", &json!({})).await;
+            let fields = &read["fields"];
+            assert_eq!(fields["body"], "", "{read}");
+            assert_eq!(fields["attachments"]["count"], 1, "{read}");
+            let attached = &fields["attachments"]["items"][0]["fields"];
+            assert_eq!(attached["name"], name);
+            assert_eq!(attached["media"], media);
+            assert_eq!(attached["size"], bytes.len());
+            let hash = tilo_actions::content_hash(&content).expect("an uploaded file");
+            assert_eq!(attached["blob"], format!("tilo-blob://{hash}"));
+        }
+        let read = call(&me, &to, "read", &json!({"field": "messages"})).await;
+        assert_eq!(read["fields"]["messages"]["count"], 2, "{read}");
+    });
+}
+
 /// Two distinct workspace identities create a named channel, read its visible name and both
 /// members' names, and immediately send the first message and reply against the returned channel
 /// address over the real daemon link.

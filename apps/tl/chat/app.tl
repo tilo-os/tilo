@@ -1286,7 +1286,7 @@ agents action send(
     did: "wrote a message",
     did_many: "wrote {count} messages",
 ) {
-    require turn != "" or not empty_writing(draft, body) "Type a message first"
+    require turn != "" or not attachments.is_empty() or not empty_writing(draft, body) "Type a message first"
     // An open conversation can outlive an agent's grant.
     require match to {
         d: Direct => d.people
