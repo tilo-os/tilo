@@ -37,6 +37,14 @@ extension AssistantModel {
         } else { openTabStore.append(thing) }
     }
 
+    #if os(macOS)
+    /// Reuse the regular list of open resources without moving the main window
+    /// or replacing the panes a person was working in there.
+    func openedOnDesktop(_ thing: LiveThing) {
+        upsertOpenTab(thing)
+    }
+    #endif
+
     private func setStagedLive(_ thing: LiveThing?) {
         guard let thing else { activePaneKeys = []; return }
         let switched = activePaneKeys.first != thing.mountKey; upsertOpenTab(thing)
@@ -112,6 +120,22 @@ extension AssistantModel {
             if remaining.isEmpty, let replacement { remaining = [replacement] }
             activePaneKeys = remaining
         }
-        if let stops = stopsLive { let key = LiveThing.ID(closed.mountKey); Task { await stops(key) } }
+        stopIfUnused(closed.mountKey)
+    }
+
+    /// The Assistant stage and a native document window can own the same
+    /// mount. Close it only when the last editor lets go of it.
+    func stopIfUnused(_ key: String) {
+        guard let stops = stopsLive, !openTabStore.contains(where: { $0.mountKey == key }) else { return }
+        #if os(macOS)
+        if hasLiveWindow?(key) == true { return }
+        #endif
+        Task { [weak self] in
+            guard let self, !openTabStore.contains(where: { $0.mountKey == key }) else { return }
+            #if os(macOS)
+            if hasLiveWindow?(key) == true { return }
+            #endif
+            await stops(LiveThing.ID(key))
+        }
     }
 }

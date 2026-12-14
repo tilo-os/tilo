@@ -95,6 +95,9 @@ public final class AssistantModel {
     @ObservationIgnored public var pasteboard = UIPasteboard.general
     #endif
     @ObservationIgnored public var stopsLive: (@MainActor (LiveThing.ID) async -> Void)?
+    #if os(macOS)
+    @ObservationIgnored var hasLiveWindow: (@MainActor (String) -> Bool)?
+    #endif
     public var shownItem: Item.ID?
     public internal(set) var fieldCalls = 0
     public internal(set) var openReplies: [Item.ID: [Item]] = [:]
