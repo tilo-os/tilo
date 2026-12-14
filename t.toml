@@ -306,6 +306,10 @@ on = ["dispatch"]
 # command in a VM) are KVM and stay in os/containers/tilo-sh/check.sh.
 [[check]]
 name = "flows/{flow}"
+# These shell checks build the daemon and its apps outside the Cargo families.
+# Give them the same pinned fonts even when the forge is unavailable.
+needs = ["font-seed"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 on = ["idle:120m", "stable"]
 # `t test flows/<flow> --test <name>` runs one test of the flow instead of all of them: each
 # command reads the names in T_TESTS and runs only those (tools/ci/test_selection.py).
