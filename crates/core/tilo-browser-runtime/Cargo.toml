@@ -62,7 +62,7 @@ key-group = { package = "tilo-key-group", version = "0.1.0", path = "../key-grou
 # The picture sources and layers a call of the page encodes and shows.
 tilo-live = { version = "0.1.0", path = "../tilo-live", features = ["live_session"] }
 # A watched Browser window is its display list, decoded just as on the native desktop.
-tilo-paint-stream = { version = "0.1.0", path = "../../engines/paint-stream" }
+tilo-paint-stream = { version = "0.1.0", path = "../../platform/paint-stream" }
 tilo-server-protocol = { version = "0.1.0", path = "../tilo-server-protocol" }
 # Also the 24 words that restore a person's root (`recovery_words`): the
 # identity store's one recovery format, so the page encodes and reads the
@@ -100,7 +100,7 @@ serde_json.workspace = true
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
 # Another device's window, as its live session brings it.
 tilo-live = { version = "0.1.0", path = "../tilo-live" }
-tilo-paint-stream = { version = "0.1.0", path = "../../engines/paint-stream" }
+tilo-paint-stream = { version = "0.1.0", path = "../../platform/paint-stream" }
 tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
 postcard = { workspace = true, features = ["use-std"] }
 # The device list's keys as text, as the page's own module writes them.

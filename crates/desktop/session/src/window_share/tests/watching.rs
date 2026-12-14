@@ -16,7 +16,7 @@ use super::*;
 
 /// The engine's page: a snapshot with a header, a sidebar and a button.
 const TOP: &str =
-    include_str!("../../../../../engines/paint-stream/tests/fixtures/layers.top.json");
+    include_str!("../../../../../platform/paint-stream/tests/fixtures/layers.top.json");
 
 /// How long a page may take to go out once its app handed it over, on a machine busy with the
 /// rest of the suite.

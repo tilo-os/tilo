@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // package of this crate carries neither it nor the tests that read it (they include that
     // crate's other fixtures too), so it is decoded only where it is.
     println!("cargo::rerun-if-changed=build.rs");
-    let paint_stream = "../../engines/paint-stream/tests/fixtures/layers.top.png.hex";
+    let paint_stream = "../../platform/paint-stream/tests/fixtures/layers.top.png.hex";
     if let Ok(hex) = std::fs::read_to_string(paint_stream) {
         println!("cargo::rerun-if-changed={paint_stream}");
         emit_hex_fixture(&hex, "layers.top.png")?;

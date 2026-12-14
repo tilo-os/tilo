@@ -135,7 +135,7 @@ class UiBuildInputs(BuildInputs, unittest.TestCase):
 class UiWebviewBuildInputs(BuildInputs, unittest.TestCase):
     SOURCE = ROOT / "crates/ui/ui-webview"
     FIXTURES = {
-        "../../engines/paint-stream/tests/fixtures/layers.top.png.hex": "layers.top.png",
+        "../../platform/paint-stream/tests/fixtures/layers.top.png.hex": "layers.top.png",
     }
 
 

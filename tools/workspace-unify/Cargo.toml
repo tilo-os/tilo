@@ -1213,7 +1213,7 @@ doc = false
 "tilo-os-search" = { path = "../../crates/integrations/os-search", default-features = false, features = [] }
 "tilo-package-store" = { path = "../../crates/core/package-store", default-features = false, features = ["default", "dev-overrides", "lease", "store"] }
 "tilo-page-engine" = { path = "../../crates/engines/page-engine", default-features = false, features = [] }
-"tilo-paint-stream" = { path = "../../crates/engines/paint-stream", default-features = false, features = ["svg"] }
+"tilo-paint-stream" = { path = "../../crates/platform/paint-stream", default-features = false, features = ["svg"] }
 "tilo-paint-strokes" = { path = "../../crates/engines/paint-strokes", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
 "tilo-pc-keyboard-geometry" = { path = "../../crates/desktop/pc-keyboard-geometry", default-features = false, features = [] }
@@ -3717,7 +3717,7 @@ doc = false
 "tilo-os-search" = { path = "../../crates/integrations/os-search", default-features = false, features = [] }
 "tilo-package-store" = { path = "../../crates/core/package-store", default-features = false, features = ["default", "dev-overrides", "lease", "store"] }
 "tilo-page-engine" = { path = "../../crates/engines/page-engine", default-features = false, features = [] }
-"tilo-paint-stream" = { path = "../../crates/engines/paint-stream", default-features = false, features = ["svg"] }
+"tilo-paint-stream" = { path = "../../crates/platform/paint-stream", default-features = false, features = ["svg"] }
 "tilo-paint-strokes" = { path = "../../crates/engines/paint-strokes", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
 "tilo-pc-keyboard-geometry" = { path = "../../crates/desktop/pc-keyboard-geometry", default-features = false, features = [] }
@@ -5515,7 +5515,7 @@ doc = false
 "tilo-net" = { path = "../../crates/platform/tilo-net", default-features = false, features = ["default", "http", "json", "webtransport"] }
 "tilo-notify" = { path = "../../crates/platform/tilo-notify", default-features = false, features = [] }
 "tilo-page-engine" = { path = "../../crates/engines/page-engine", default-features = false, features = [] }
-"tilo-paint-stream" = { path = "../../crates/engines/paint-stream", default-features = false, features = [] }
+"tilo-paint-stream" = { path = "../../crates/platform/paint-stream", default-features = false, features = [] }
 "tilo-paint-strokes" = { path = "../../crates/engines/paint-strokes", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
 "tilo-peer-state" = { path = "../../crates/core/tilo-peer-state", default-features = false, features = [] }

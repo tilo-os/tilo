@@ -339,7 +339,7 @@ action the person did not allow is never counted.
 
 On a verified workspace device the presenter chooses **Share live with workspace**
 and each authorized viewer chooses **Watch live**. While someone watches, the session publishes
-the masked display list from `crates/engines/paint-stream` on the window's
+the masked display list from `crates/platform/paint-stream` on the window's
 page track. The viewer draws that page locally. Leaving or losing the
 grant clears its contents, including accessible text. A viewer cannot send
 input through this stream. The agent's actions still follow the separate

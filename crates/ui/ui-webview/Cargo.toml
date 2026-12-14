@@ -30,7 +30,7 @@ tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
 tilo-webview = { version = "0.1.0", path = "../../engines/tilo-webview" }
 tilo-page-engine = { version = "0.1.0", path = "../../engines/page-engine" }
-tilo-paint-stream = { version = "0.1.0", path = "../../engines/paint-stream" }
+tilo-paint-stream = { version = "0.1.0", path = "../../platform/paint-stream" }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 base64.workspace = true
 blake3.workspace = true

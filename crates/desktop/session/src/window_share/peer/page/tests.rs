@@ -55,7 +55,7 @@ fn object(sequence: u64, payload: &Payload) -> PageObject {
 
 fn recorded(state: &str, seq: u64) -> Frame {
     let path = format!(
-        "{}/../../engines/paint-stream/tests/fixtures/layers.{state}.json",
+        "{}/../../platform/paint-stream/tests/fixtures/layers.{state}.json",
         env!("CARGO_MANIFEST_DIR")
     );
     let json = std::fs::read_to_string(path).expect("recorded page");

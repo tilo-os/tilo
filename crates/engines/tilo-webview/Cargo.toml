@@ -47,7 +47,7 @@ tilo-app-id.workspace = true
 tilo-rt.workspace = true
 media = { version = "0.1.0", package = "tilo-media", path = "../tilo-media" }
 # A page as a display list an engine can report instead of pixels.
-tilo-paint-stream = { version = "0.1.0", path = "../paint-stream" }
+tilo-paint-stream = { version = "0.1.0", path = "../../platform/paint-stream" }
 # The actors a page action names.
 tilo-actions = { version = "0.1.0", path = "../../core/actions" }
 # The page's URLs, and the lock an engine profile takes on its files.

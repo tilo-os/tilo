@@ -5,7 +5,7 @@ use super::{ASKED, LINK, Payload, StreamState, Two, page_objects_of, unwatch, wa
 use tilo_ui_webview::paint::stream::Frame;
 
 const SCROLLED: &str =
-    include_str!("../../../../../../engines/paint-stream/tests/fixtures/layers.scrolled.json");
+    include_str!("../../../../../../platform/paint-stream/tests/fixtures/layers.scrolled.json");
 
 fn key(objects: &[(bool, Vec<u8>)]) -> Frame {
     let (_, key) = objects.iter().find(|(whole, _)| *whole).expect("keyframe");

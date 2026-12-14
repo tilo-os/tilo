@@ -702,7 +702,7 @@ inputs = [
   # The history feed's actions and records, which the toolkit binds to the activity's published
   # surface.
   "crates/desktop/session-core/workspace-activity-surface.json",
-  "crates/engines/paint-stream/tests/fixtures/",
+  "crates/platform/paint-stream/tests/fixtures/",
   # The theme bundle's test loads a theme written only against the theme SDK.
   "crates/ui/themes/bauhaus/theme.json",
   "tools/test-assets.py",
@@ -740,7 +740,7 @@ readers = ["crates/ui/ui-chrome/src/widget/tabs_new_tab_tests.rs"]
 [[cargo]]
 package = "tilo-ui-webview"
 # The painter's tests draw the paint stream's recorded layers, controls and screenshot.
-inputs = ["crates/engines/paint-stream/tests/fixtures/"]
+inputs = ["crates/platform/paint-stream/tests/fixtures/"]
 readers = ["crates/ui/ui-webview/src/paint.rs"]
 
 
@@ -1849,8 +1849,8 @@ inputs = [
   "crates/desktop/settings/locales/en-US.ftl",
   "crates/desktop/settings/locales/de-DE.ftl",
   # The page the page-track tests' engine shows: a snapshot the paint stream's own tests keep.
-  "crates/engines/paint-stream/tests/fixtures/layers.top.json",
-  "crates/engines/paint-stream/tests/fixtures/layers.scrolled.json",
+  "crates/platform/paint-stream/tests/fixtures/layers.top.json",
+  "crates/platform/paint-stream/tests/fixtures/layers.scrolled.json",
   # The settings sections' committed surface, which the session's own API types their
   # setters by.
   "crates/desktop/settings-sections/published.json",

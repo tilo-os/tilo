@@ -1,6 +1,6 @@
 // Record DOMSnapshot fixtures for the converter's tests from a real engine.
 //
-//   node crates/engines/paint-stream/tools/record-fixture.mjs [chrome-binary] [page]
+//   node crates/platform/paint-stream/tools/record-fixture.mjs [chrome-binary] [page]
 //
 // Loads each page of tests/fixtures (`layers.html`, `form.html`) at 800x600
 // and saves, per state, the raw `DOMSnapshot.captureSnapshot` result

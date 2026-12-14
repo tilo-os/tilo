@@ -197,7 +197,7 @@ toolkit_reaches = [
     "tilo-model-client",                # crates/sdk/model-client
     "tilo-net",                         # crates/platform/tilo-net
     "tilo-notify",                      # crates/platform/tilo-notify
-    "tilo-paint-stream",                # crates/engines/paint-stream
+    "tilo-paint-stream",                # crates/platform/paint-stream
     "tilo-paint-strokes",               # crates/engines/paint-strokes
     "tilo-paths",                       # crates/platform/tilo-paths
     "tilo-platform-caps",               # crates/platform/tilo-platform-caps
