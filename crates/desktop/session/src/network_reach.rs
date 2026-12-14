@@ -94,11 +94,16 @@ impl crate::Shared {
                 }
                 continue;
             }
+            if matches!(reached, Reached::Answered) {
+                apps.start_reached(&first);
+                continue;
+            }
             let Some(workspace) = WorkspaceId::parse(&first.workspace) else {
                 apps.start_reached(&first);
                 continue;
             };
             let grants = grants(&first, &self.person);
+            let page = crate::apps::window_is_its_page(&first.app);
             let app = crate::app_names::claimant(&first.app);
             let held = Rc::new(Cell::new(Some(first)));
             let start = {
@@ -162,7 +167,7 @@ impl crate::Shared {
                 )
             };
             // Refused at once, or nothing to write: the app starts as the workspace stands.
-            match crate::governance::govern(&at, workspace, edit, landed) {
+            match crate::governance::govern_for_launch(&at, workspace, edit, landed, page) {
                 Ok(true) => {}
                 Ok(false) => start(),
                 Err(refusal) => {

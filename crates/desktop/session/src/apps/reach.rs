@@ -27,8 +27,11 @@ pub(super) struct Reach {
 
 /// What became of the question a launch waited on.
 pub(crate) enum Reached {
-    /// The person allowed it, or someone in the workspace answered meanwhile: what waited starts.
+    /// The person explicitly allowed the app's request here.
     Allowed,
+    /// The workspace answered meanwhile, possibly with a restriction. Start
+    /// under that decision without writing a new grant.
+    Answered,
     /// The person declined it: what waited does not start, and says why where they look.
     Declined,
 }
@@ -164,12 +167,12 @@ impl Apps {
             match std::pin::Pin::new(&mut asked).poll(&mut context) {
                 std::task::Poll::Ready(Some(_)) => answered.push((Reached::Allowed, first)),
                 std::task::Poll::Ready(None) if answered_elsewhere() => {
-                    answered.push((Reached::Allowed, first));
+                    answered.push((Reached::Answered, first));
                 }
                 std::task::Poll::Ready(None) => answered.push((Reached::Declined, first)),
                 std::task::Poll::Pending if answered_elsewhere() => {
                     drop(asked);
-                    answered.push((Reached::Allowed, first));
+                    answered.push((Reached::Answered, first));
                 }
                 std::task::Poll::Pending => self.reach.waiting.borrow_mut().push((asked, first)),
             }

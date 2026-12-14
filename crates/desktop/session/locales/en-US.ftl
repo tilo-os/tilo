@@ -1313,6 +1313,7 @@ app-network-declined = You didn't let it use the internet here.
 app-network-not-here-title = { $app } did not open
 app-network-not-here = This computer isn't in that workspace.
 app-network-not-kept-title = { $app } can't use the internet
+app-network-not-confirmed = This device hasn’t received the network permission yet. Reopen the app when the workspace is connected.
 agent-answers-not-kept-title = What { $agent } may do wasn't kept
 
 ## A package's native part

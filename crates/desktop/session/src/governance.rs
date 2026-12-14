@@ -54,6 +54,25 @@ pub(crate) fn govern(
     > + 'static,
     landed: impl FnOnce(Result<(), String>) + 'static,
 ) -> Result<bool, tilo_action_policy::Refusal> {
+    govern_for_launch(at, workspace_id, edit, landed, false)
+}
+
+/// A page engine's sandbox is fixed when its process starts. The workspace
+/// can acknowledge a write before this device receives the updated list.
+/// If a launch needs that list, wait off the UI thread for the exact grants.
+pub(crate) fn govern_for_launch(
+    at: &Governing<'_>,
+    workspace_id: WorkspaceId,
+    edit: impl Fn(
+        &mut Workspace,
+        &str,
+    ) -> Result<
+        tilo_session_core::desktop::workspace_settings::PolicyEdit,
+        tilo_action_policy::Refusal,
+    > + 'static,
+    landed: impl FnOnce(Result<(), String>) + 'static,
+    await_grants: bool,
+) -> Result<bool, tilo_action_policy::Refusal> {
     let mut tree = at.handle.read(Clone::clone);
     let Some(workspace) = tree
         .workspaces
@@ -71,11 +90,16 @@ pub(crate) fn govern(
         return Ok(true);
     };
     let workspace = workspace.clone();
+    let confirming = await_grants.then(|| view.clone());
     let written = crate::landing::off_loop(async move {
         held(&view, workspace_id).await?;
         let membership = crate::membership::Membership::of(&*view, workspace_id);
         let writes = membership.changes(&workspace, &changed);
-        membership.write(&writes).await
+        membership.write(&writes).await?;
+        if await_grants {
+            wait_for_grants(&view, workspace_id, &changed.sandbox_granted).await?;
+        }
+        Ok(())
     });
     let (handle, person) = (at.handle.clone(), at.person.to_owned());
     at.landings.then(written, move |written| {
@@ -89,14 +113,51 @@ pub(crate) fn govern(
                 .workspaces
                 .iter_mut()
                 .find(|workspace| workspace.id() == workspace_id)
-                && edit(workspace, &person).is_ok_and(|changed| !changed.is_empty())
             {
-                handle.replace_tree(tree);
+                // Use the current published list, including subsequent revocations.
+                // Replaying a grant here would assign a second id to it.
+                let changed = if let Some(view) = confirming {
+                    view.reading(workspace_id, |reading| reading.sandbox.clone())
+                        .flatten()
+                        .is_some_and(|listed| project_sandbox(workspace, listed))
+                } else {
+                    edit(workspace, &person).is_ok_and(|changed| !changed.is_empty())
+                };
+                if changed {
+                    handle.replace_tree(tree);
+                }
             }
         }
         landed(written);
     });
     Ok(true)
+}
+
+async fn wait_for_grants(
+    view: &crate::workspace_view::WorkspaceView,
+    workspace: WorkspaceId,
+    ids: &[String],
+) -> Result<(), String> {
+    let confirmed = |view: &crate::workspace_view::WorkspaceView| {
+        view.reading(workspace, |reading| {
+            reading
+                .sandbox
+                .as_ref()
+                .is_some_and(|listed| ids.iter().all(|id| listed.iter().any(|cap| &cap.id == id)))
+        })
+    };
+    let settled = view.until(|view| confirmed(view) != Some(false));
+    if tokio::time::timeout(std::time::Duration::from_secs(10), settled)
+        .await
+        .is_err()
+    {
+        return Err(crate::i18n::t("app-network-not-confirmed"));
+    }
+    match confirmed(view) {
+        Some(true) => Ok(()),
+        Some(false) => Err(crate::i18n::t("app-network-not-confirmed")),
+        None => Err(NOT_HELD.to_owned()),
+    }
 }
 
 impl crate::Shared {
@@ -405,6 +466,51 @@ mod waiting {
         assert!(
             granted(&handle, id),
             "the shell takes what the workspace took"
+        );
+    }
+
+    /// A host can acknowledge the edit while this device still sees the old
+    /// sandbox. Another grant, even for the same host, is no acknowledgment.
+    #[tokio::test]
+    async fn a_launch_waits_for_its_network_grant_in_the_devices_reading() {
+        use std::future::Future as _;
+        use std::task::{Context, Waker};
+
+        let id = WorkspaceId::new();
+        let (_, view, _) = just_started(id);
+        let publish = |sandbox| {
+            let reading = WorkspaceReading {
+                id: id.to_string(),
+                owner: Some(hex::encode(PERSON)),
+                policy: Some(WorkspacePolicy::new(id.to_string(), hex::encode(PERSON))),
+                sandbox: Some(sandbox),
+                ..WorkspaceReading::default()
+            };
+            let standing = serde_json::to_string(&reading).unwrap();
+            view.apply(&resource(&id.to_string()), Some(&standing))
+                .unwrap();
+        };
+        let mut grant = CapOverride::grant(
+            Grantee::person(hex::encode(PERSON)),
+            Scope::NetHost(HOST.to_owned()),
+            Access::Read,
+        )
+        .through("so.tilo.browser");
+        grant.id = "another-grant".to_owned();
+        publish(Vec::new());
+        let ids = ["approved".to_owned()];
+        let mut waiting = Box::pin(wait_for_grants(&view, id, &ids));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(waiting.as_mut().poll(&mut context).is_pending());
+        publish(vec![grant.clone()]);
+        assert!(waiting.as_mut().poll(&mut context).is_pending());
+        grant.id.clone_from(&ids[0]);
+        publish(vec![grant]);
+        assert_eq!(waiting.await, Ok(()));
+        view.apply(&resource(&id.to_string()), None).unwrap();
+        assert_eq!(
+            wait_for_grants(&view, id, &ids).await,
+            Err(NOT_HELD.to_owned())
         );
     }
 

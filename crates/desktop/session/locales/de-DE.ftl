@@ -1323,6 +1323,7 @@ app-network-declined = Du hast es hier nicht ins Internet gelassen.
 app-network-not-here-title = { $app } wurde nicht geöffnet
 app-network-not-here = Dieser Computer ist nicht in diesem Arbeitsbereich.
 app-network-not-kept-title = { $app } kann nicht ins Internet
+app-network-not-confirmed = Dieses Gerät hat die Netzwerkberechtigung noch nicht erhalten. Öffne die App erneut, sobald der Arbeitsbereich verbunden ist.
 agent-answers-not-kept-title = Was { $agent } darf, wurde nicht übernommen
 ## Der native Teil eines Pakets
 native-part-title = { $app } möchte ein eigenes natives Programm auf diesem Gerät ausführen
