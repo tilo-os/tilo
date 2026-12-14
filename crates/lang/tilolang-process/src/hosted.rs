@@ -5059,6 +5059,10 @@ impl Hosted {
         true
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles catalogue, progress, and final receipt messages from the action host"
+    )]
     fn answered(&mut self, message: &tilo_actions::remote::RemoteActionMessage) -> bool {
         use tilo_actions::remote::{ActionCallError, ReceiptStatus, RemoteActionMessage};
         if self.answered_catalogue(message) {

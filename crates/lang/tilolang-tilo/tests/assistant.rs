@@ -752,11 +752,6 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
 
 #[test]
 fn separate_chats_keep_their_messages_in_their_own_threads() {
-    let ada = workspace(Arc::new(AtomicBool::new(false)));
-    models(&ada, true);
-    agents(&ada, true);
-    let mut open = window(&ada);
-
     fn select(open: &mut ViewInstance, path: &str) {
         let row = open
             .tree()
@@ -769,6 +764,11 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
         open.fire(&row, "select").expect("the chat can be selected");
         open.poll_patches().expect("the selected chat is shown");
     }
+
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
 
     select(&mut open, "/new-chat");
     let first = match ada.read(&conversation(&ada), "threads") {
@@ -920,6 +920,10 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
 }
 
 /// Helper to invoke a named action on `app` as Ada and return the raw `Result`.
+#[allow(
+    clippy::panic_in_result_fn,
+    reason = "test helper asserts the package and action exist before returning the action outcome"
+)]
 fn invoke_as_ada(
     ada: &Replica,
     app: &str,
@@ -1082,6 +1086,8 @@ fn ask_and_thread_actions_refuse_when_assistant_membership_is_revoked() {
     );
 }
 
+type OpenedLog = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
 /// Bridges `tilo.actions#call` for `so.tilo.lang.views/views#add` and
 /// `so.tilo.session/shell#open` so tests exercise the real Save / Edit / Open beside buttons in
 /// `apps/tl/chat/app.tl`, including permission denials, reuse without duplicates, and exact
@@ -1091,10 +1097,14 @@ struct ViewActionBridge {
     callees: tilolang_tilo::call::Callees,
     deny_save: Arc<AtomicBool>,
     save_calls: Arc<std::sync::atomic::AtomicUsize>,
-    opened: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>,
+    opened: OpenedLog,
 }
 
 impl tilolang_runtime::delegate::Invoker for ViewActionBridge {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "test foreign invoker bridge routing views#add and shell#open"
+    )]
     fn invoke(
         &self,
         invocation: &tilolang_runtime::delegate::Invocation,
@@ -1248,6 +1258,10 @@ fn button_in(view: &mut ViewInstance, label: &str) -> String {
 ///   Undo reverts both sessions cleanly.
 /// - `chat#rewrite_view` updates the view in place and Undo restores the earlier version.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end Assistant integration test"
+)]
 fn generated_view_is_saved_reopened_rewritten_and_undone() {
     let answering = Arc::new(AtomicBool::new(false));
     let ada = workspace(answering.clone());
@@ -1314,7 +1328,7 @@ fn generated_view_is_saved_reopened_rewritten_and_undone() {
     // Wire the foreign invoker bridge for `actions.call` (`views#add` and `shell#open`).
     let deny_save = Arc::new(AtomicBool::new(true));
     let save_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let opened: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let opened: OpenedLog = Arc::default();
     let actions_meta = tilolang::actions_meta();
     let invocations_meta =
         tilolang_tilo::platform::platform_package("tilo.invocations").expect("invocations surface");
@@ -1495,6 +1509,10 @@ fn generated_view_is_saved_reopened_rewritten_and_undone() {
 ///   verb + plural, non-destructive), offers Always (sending `"approve_and_grant"`).
 /// - When the waiting record disappears / is revoked, approval buttons disappear with no blind Allow.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end Assistant integration test"
+)]
 fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_blind_allow() {
     let answering = Arc::new(AtomicBool::new(false));
     let ada = workspace(answering.clone());
@@ -1609,7 +1627,7 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
         .runtime()
         .set_reading(
             &listing_target,
-            &json!({ tilolang_runtime::foreign::LISTED: [vault_record.clone()] }).to_string(),
+            &json!({ tilolang_runtime::foreign::LISTED: [vault_record] }).to_string(),
         )
         .unwrap();
     open.poll_patches().unwrap();
@@ -1703,6 +1721,10 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
 /// model changes between assistant turns, live "Reasoning…" streaming that folds once the answer
 /// arrives, and zero trace-row slop on plain-text replies with no tool calls.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end Assistant integration test"
+)]
 fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_slop() {
     let answering = Arc::new(AtomicBool::new(false));
     let ada = workspace(answering.clone());
@@ -1973,6 +1995,10 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
 /// `created(m)` on foreign `chat.Message` carries author, owner, and timestamp so Assistant renders
 /// avatars, author names, message timestamps, AND live embedded custom views (`m.sent_view`).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end Assistant integration test"
+)]
 fn foreign_chat_messages_carry_created_author_time_and_render_embedded_views() {
     use tilolang_tilo::used::{UsedApp, answer as answer_used};
 
@@ -2081,7 +2107,7 @@ view show_it(p: Probe) {
     let probe_compiled = tilolang::compile_package(
         probe_src,
         &tilolang::IdsLock::default(),
-        &[chat_compiled.meta.clone()],
+        std::slice::from_ref(&chat_compiled.meta),
     )
     .unwrap_or_else(|d| panic!("{d:#?}"));
     consumer.host.load_compiled(&probe_compiled).unwrap();
@@ -2123,7 +2149,7 @@ view show_it(p: Probe) {
 }
 
 /// Large-conversation scalability: opening a conversation with thousands of messages in Assistant
-/// renders only the visible viewport window in O(visible_rows) (never scanning or materializing
+/// renders only the visible viewport window in `O(visible_rows)` (never scanning or materializing
 /// every message in `working_turn`, `answers_cost`, `previous_assistant_model`, or `answer`),
 /// scrolls smoothly to arbitrary slices, and search finds messages inside it cleanly.
 #[test]
@@ -2132,7 +2158,7 @@ fn large_conversation_renders_visible_window_in_constant_items_and_searches() {
 
     const TOTAL_MESSAGES: usize = 2_000;
     let answering = Arc::new(AtomicBool::new(false));
-    let ada = workspace(answering.clone());
+    let ada = workspace(answering);
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
@@ -2238,10 +2264,15 @@ fn large_conversation_renders_visible_window_in_constant_items_and_searches() {
     );
 }
 
-/// QoL features across Assistant chats: auto-titling new threads, manual rename, archive & restore
-/// (tucked behind the Archived toggle while archived), message hover actions (Copy text, Reply,
-/// Edit message, Regenerate, Continue, Pin, Delete), file attach trigger, and Skills quick-picker.
+/// Quality-of-life features across Assistant chats: auto-titling new threads, manual rename,
+/// archive & restore (tucked behind the Archived toggle while archived), message hover actions
+/// (Copy text, Reply, Edit message, Regenerate, Continue, Pin, Delete), file attach trigger, and
+/// Skills quick-picker.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end Assistant integration test"
+)]
 fn assistant_qol_threads_hover_actions_attachments_and_skills() {
     let answering = Arc::new(AtomicBool::new(false));
     let ada = workspace(answering.clone());

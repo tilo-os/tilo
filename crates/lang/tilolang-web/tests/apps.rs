@@ -612,7 +612,7 @@ fn unified_web_renderer_opens_real_apps_through_ui_registry() {
             css.contains("--tilo-accent"),
             "{root}: missing theme tokens in css"
         );
-        let h = answer["handle"].as_u64().expect("handle") as u32;
+        let h = u32::try_from(answer["handle"].as_u64().expect("handle")).expect("u32 handle");
         assert!(tilolang_web::web_close_app(h));
     }
 }

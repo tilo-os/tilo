@@ -139,8 +139,7 @@ impl Invoker for WebForeignInvoker {
                 } => {
                     let resource = target
                         .as_ref()
-                        .map(|r| r.id_string())
-                        .unwrap_or_else(|| app.to_string());
+                        .map_or_else(|| app.to_string(), tilolang_runtime::ResourceRef::id_string);
                     let mut argument = Json::Object(invocation.api_arguments());
                     flatten_enums(&mut argument);
                     self.calls.borrow_mut().push(serde_json::json!({
@@ -191,7 +190,7 @@ impl Invoker for WebForeignInvoker {
     }
 }
 
-/// One open tilolang app rendered through the unified `crates/ui/*` WebWindow.
+/// One open tilolang app rendered through the unified `crates/ui/*` [`WebWindow`].
 pub struct WebUiPage {
     protocol: ProtocolWindow,
     window: WebWindow,
@@ -237,8 +236,8 @@ impl WebUiPage {
 
         let mut protocol = ProtocolWindow::open(app, packages, opening)?;
         protocol.instance.record_press_calls();
-        let foreign_calls: Rc<RefCell<Vec<Json>>> = Default::default();
-        let pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>> = Default::default();
+        let foreign_calls: Rc<RefCell<Vec<Json>>> = Rc::default();
+        let pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>> = Rc::default();
         let next_call: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         if let Some(host) = protocol.instance.host() {
             host.let_members_be_read_elsewhere();
@@ -444,7 +443,7 @@ impl WebUiPage {
                     .resource
                     .strip_prefix("tl:")
                     .and_then(|rest| rest.split_once(':').map(|(app, _)| app))
-                    .unwrap_or(self.protocol.instance.app());
+                    .unwrap_or_else(|| self.protocol.instance.app());
                 let resource_params: Vec<String> = published
                     .as_ref()
                     .map(|action| {
@@ -475,14 +474,24 @@ impl WebUiPage {
                     "opens": opens,
                     "resource_params": resource_params,
                 });
-                if opens && let Some(provisional) = detail_target {
-                    entry["provisional"] = Json::String(provisional.to_owned());
+                if opens
+                    && let Some(provisional) = detail_target
+                    && let Json::Object(ref mut map) = entry
+                {
+                    map.insert(
+                        "provisional".to_owned(),
+                        Json::String(provisional.to_owned()),
+                    );
                 }
                 entry
             })
             .collect()
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches every web UI interaction command to ProtocolWindow and WebWindow"
+    )]
     pub fn act(&mut self, cmd: &Json) -> Result<String, String> {
         let action = cmd
             .get("a")
@@ -518,7 +527,7 @@ impl WebUiPage {
             "dismiss_notice" => {
                 let index = cmd.get("index").or(val_json).and_then(|v| {
                     v.as_u64()
-                        .map(|n| n as usize)
+                        .and_then(|n| usize::try_from(n).ok())
                         .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
                 });
                 return Ok(self.dismiss_notice(index));
@@ -563,8 +572,7 @@ impl WebUiPage {
                 let level = self
                     .window
                     .find_node(key)
-                    .map(|(lvl, _)| lvl)
-                    .unwrap_or(Level::Root);
+                    .map_or(Level::Root, |(lvl, _)| lvl);
                 let payload = match val_json {
                     Some(Json::Array(items)) => Some(json_array_to_wire(items)),
                     Some(Json::Number(n)) => n
@@ -589,8 +597,7 @@ impl WebUiPage {
                 let level = self
                     .window
                     .find_node(key)
-                    .map(|(lvl, _)| lvl)
-                    .unwrap_or(Level::Root);
+                    .map_or(Level::Root, |(lvl, _)| lvl);
                 let checked = cmd
                     .get("checked")
                     .and_then(Json::as_bool)
@@ -613,18 +620,17 @@ impl WebUiPage {
             }
             "edit" => {
                 let text = val.unwrap_or("").to_owned();
-                let (level, is_rich_widget) = self
-                    .window
-                    .find_node(key)
-                    .map(|(lvl, node)| {
-                        let rich = matches!(
-                            node.kind.as_str(),
-                            "RichInput" | "BlockEditor" | "ui.RichInput" | "ui.BlockEditor"
-                        ) || node.kind.ends_with(".RichInput")
-                            || node.kind.ends_with(".BlockEditor");
-                        (lvl, rich)
-                    })
-                    .unwrap_or((Level::Root, false));
+                let (level, is_rich_widget) =
+                    self.window
+                        .find_node(key)
+                        .map_or((Level::Root, false), |(lvl, node)| {
+                            let rich = matches!(
+                                node.kind.as_str(),
+                                "RichInput" | "BlockEditor" | "ui.RichInput" | "ui.BlockEditor"
+                            ) || node.kind.ends_with(".RichInput")
+                                || node.kind.ends_with(".BlockEditor");
+                            (lvl, rich)
+                        });
                 let prev_rich = match self.window.bound_value(level, key) {
                     Some(WireVal::Rich(r)) => Some(r.clone()),
                     _ => None,
@@ -824,7 +830,7 @@ view window(r: Root) {
         ))
         .unwrap();
         assert_eq!(opened["ok"], true, "open failed: {opened}");
-        let handle = opened["handle"].as_u64().unwrap() as u32;
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
 
         // 1. Stage workspace agents list WITHOUT any policy grant in workspace/members:
         //    must NOT synthesize membership for the ungranted agent.
@@ -912,6 +918,10 @@ view window(r: Root) {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end web bridge hydration and revocation test"
+    )]
     fn hydrate_and_forget_drops_revoked_documents_including_last_while_keeping_local_root() {
         use tilo_ui_base::automerge;
         use tilo_ui_base::automerge::transaction::Transactable as _;
@@ -951,7 +961,7 @@ view window(n: Notebook) {
         ))
         .unwrap();
         assert_eq!(opened["ok"], true, "open failed: {opened}");
-        let handle = opened["handle"].as_u64().unwrap() as u32;
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
 
         let make_note_doc = |id: &str, title: &str| -> String {
             let mut doc = automerge::Automerge::new();
@@ -970,7 +980,11 @@ view window(n: Notebook) {
                 Ok(())
             })
             .unwrap();
-            doc.save().iter().map(|b| format!("{b:02x}")).collect()
+            let mut hex = String::new();
+            for b in doc.save() {
+                let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+            }
+            hex
         };
         let doc_a = "reader-a/tl.so.tilo.private_notes.Note/n-1~0";
         let doc_b = "reader-a/tl.so.tilo.private_notes.Note/n-2~0";
@@ -1051,6 +1065,10 @@ view window(n: Notebook) {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end web bridge channel creation and immediate send test"
+    )]
     fn show_made_opens_returned_channel_and_routes_immediate_first_send() {
         use tilo_ui_base::automerge;
         use tilo_ui_base::automerge::transaction::Transactable as _;
@@ -1126,21 +1144,21 @@ view channel(c: TextChannel) {
         ))
         .unwrap();
         assert_eq!(opened["ok"], true, "open failed: {opened}");
-        let handle = opened["handle"].as_u64().unwrap() as u32;
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
         let initial_body = opened["body"].as_str().unwrap_or("");
         let extract_key = |html: &str, needle: &str| -> String {
             let marker = "data-k=\"";
             let pos = html
                 .find(needle)
                 .unwrap_or_else(|| panic!("missing `{needle}` in: {html}"));
-            let before = &html[..pos];
+            let before = html.get(..pos).unwrap();
             let k_start = before
                 .rfind(marker)
                 .unwrap_or_else(|| panic!("missing data-k before `{needle}` in: {html}"))
                 + marker.len();
-            let rest = &before[k_start..];
+            let rest = before.get(k_start..).unwrap();
             let k_end = rest.find('"').expect("closing quote for data-k");
-            rest[..k_end].to_owned()
+            rest.get(..k_end).unwrap().to_owned()
         };
 
         // 1. Click "New text channel": emits `new-channel` with `opens: true`.
@@ -1180,7 +1198,10 @@ view channel(c: TextChannel) {
             Ok(())
         })
         .unwrap();
-        let hex: String = doc.save().iter().map(|b| format!("{b:02x}")).collect();
+        let mut hex = String::new();
+        for b in doc.save() {
+            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+        }
         let hydrated: Json = serde_json::from_str(&crate::web_hydrate(
             handle,
             &serde_json::json!({
@@ -1216,10 +1237,11 @@ view channel(c: TextChannel) {
 
         // 4. Immediately type and press Send without reselecting or reloading.
         let input_pos = detail_body.find("<input").expect("composer input rendered");
-        let after_input = &detail_body[input_pos..];
+        let after_input = detail_body.get(input_pos..).unwrap();
         let k_start = after_input.find("data-k=\"").expect("composer data-k") + "data-k=\"".len();
-        let k_end = after_input[k_start..].find('"').unwrap();
-        let composer_key = after_input[k_start..k_start + k_end].to_owned();
+        let rest_k = after_input.get(k_start..).unwrap();
+        let k_end = rest_k.find('"').unwrap();
+        let composer_key = rest_k.get(..k_end).unwrap().to_owned();
         let send_key = extract_key(detail_body, ">Send</span>");
 
         let edited: Json = serde_json::from_str(&crate::web_act(

@@ -263,7 +263,7 @@ fn open_sub_agents(instance: &mut Instance, harness: &mut Driver) {
     instance.open_with(
         &patch::ResourceRef {
             id: root.id_string(),
-            ty: root.ty.clone(),
+            ty: root.ty,
         },
         &view_id,
     );

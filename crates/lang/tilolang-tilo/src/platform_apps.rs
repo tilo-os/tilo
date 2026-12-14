@@ -647,6 +647,19 @@ mod tests {
     /// root unreadable.
     #[test]
     fn a_reading_resets_pending_wait_so_later_transient_pending_does_not_mark_unreadable() {
+        struct Scripted(std::sync::Mutex<std::collections::VecDeque<Seen>>);
+        impl Reading for Scripted {
+            fn latest(&self) -> Option<Seen> {
+                self.0.lock().unwrap().pop_front()
+            }
+        }
+        struct Shared(std::sync::Arc<Scripted>);
+        impl Reading for Shared {
+            fn latest(&self) -> Option<Seen> {
+                self.0.latest()
+            }
+        }
+
         let host = Host::open(
             ResourceStore::in_memory(),
             Actor::from(MemberId::person("ada")),
@@ -663,24 +676,12 @@ mod tests {
             "devices/ada/test.platform/root-thing".to_owned(),
             "test.platform#Thing".to_owned(),
         );
-        struct Scripted(std::sync::Mutex<std::collections::VecDeque<Seen>>);
-        impl Reading for Scripted {
-            fn latest(&self) -> Option<Seen> {
-                self.0.lock().unwrap().pop_front()
-            }
-        }
         let queue = std::sync::Arc::new(Scripted(std::sync::Mutex::new(
             std::collections::VecDeque::from([
                 Seen::Pending,
                 Seen::Reading(r#"{"name":"ready"}"#.to_owned()),
             ]),
         )));
-        struct Shared(std::sync::Arc<Scripted>);
-        impl Reading for Shared {
-            fn latest(&self) -> Option<Seen> {
-                self.0.latest()
-            }
-        }
         let mut roots = Roots {
             followed: vec![(
                 target.clone(),

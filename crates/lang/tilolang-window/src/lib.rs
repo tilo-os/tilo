@@ -127,6 +127,10 @@ impl Window {
     /// The app declares no root to open a window on, a root the package declares could not be
     /// made, the workspace could not be seeded, a view state names nothing, the scenario failed,
     /// or the window refused what the app sent.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "wires package instance, local port, seed data, and window driver"
+    )]
     pub fn open(app: &str, packages: &Rc<Packages>, opening: Opening<'_>) -> Result<Self, String> {
         let part = part_to_open(app, packages)?;
         let Opening {
@@ -152,9 +156,9 @@ impl Window {
             id: me.0.to_owned(),
             name: me.1.to_owned(),
         });
-        let port = Rc::new(tilolang_tilo::resources::LocalPort::in_memory().named(app));
+        let local_port = Rc::new(tilolang_tilo::resources::LocalPort::in_memory().named(app));
         let store = tilolang_tilo::resources::ResourceStore::new(
-            Rc::clone(&port) as Rc<dyn tilolang_tilo::resources::Port>
+            Rc::clone(&local_port) as Rc<dyn tilolang_tilo::resources::Port>
         );
         let mut instance = Instance::new(
             Config {
@@ -252,7 +256,7 @@ impl Window {
         Ok(Self {
             instance,
             harness,
-            port,
+            port: local_port,
             screen,
             providers,
         })
@@ -427,9 +431,9 @@ impl ProtocolWindow {
             id: me.0.to_owned(),
             name: me.1.to_owned(),
         });
-        let port = Rc::new(tilolang_tilo::resources::LocalPort::in_memory().named(app));
+        let local_port = Rc::new(tilolang_tilo::resources::LocalPort::in_memory().named(app));
         let store = tilolang_tilo::resources::ResourceStore::new(
-            Rc::clone(&port) as Rc<dyn tilolang_tilo::resources::Port>
+            Rc::clone(&local_port) as Rc<dyn tilolang_tilo::resources::Port>
         );
         let mut instance = Instance::new(
             Config {
@@ -497,7 +501,7 @@ impl ProtocolWindow {
         Ok(Self {
             instance,
             window_end,
-            port,
+            port: local_port,
             screen,
             providers,
         })

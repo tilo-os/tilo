@@ -32,11 +32,16 @@ use web_bridge::{Staging, WebUiPage};
 /// The most a page opens an app with: a file it holds whole in memory before any app reads it.
 const MAX_OPENED_BYTES: usize = 512 * 1024 * 1024;
 
+type CompiledEntry = (
+    Vec<tilolang::source::BuiltPackage>,
+    Vec<tilolang::meta::PackageMeta>,
+);
+
 thread_local! {
     static WEB_PAGES: RefCell<BTreeMap<u32, WebUiPage>> = const { RefCell::new(BTreeMap::new()) };
     static NEXT: RefCell<u32> = const { RefCell::new(1) };
     static FILES_CACHE: RefCell<Option<BTreeMap<String, String>>> = const { RefCell::new(None) };
-    static COMPILED_CACHE: RefCell<BTreeMap<String, (Vec<tilolang::source::BuiltPackage>, Vec<tilolang::meta::PackageMeta>)>> = const { RefCell::new(BTreeMap::new()) };
+    static COMPILED_CACHE: RefCell<BTreeMap<String, CompiledEntry>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Cache the workspace's `.tl` package tree once so subsequent `open_app("", root, options)` calls
@@ -320,6 +325,10 @@ struct PreparedAppOpen {
     viewport: (u32, u32),
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "parses options, compiles requested and extra packages, and prepares app state"
+)]
 fn prepare_app_open(
     files_json: &str,
     root: &str,
@@ -373,18 +382,17 @@ fn prepare_app_open(
             .and_then(|tree| tree.compile(dir))
             .map_err(|failure| failed(&failure))
     };
-    let (mut built, mut published) = match cached {
-        Some(hit) => hit,
-        None => {
-            let files = load_files(&mut files_opt)?;
-            let compiled = compile(files, root)?;
-            if use_cache {
-                COMPILED_CACHE.with(|cache| {
-                    cache.borrow_mut().insert(root.to_owned(), compiled.clone());
-                });
-            }
-            compiled
+    let (mut built, mut published) = if let Some(hit) = cached {
+        hit
+    } else {
+        let files = load_files(&mut files_opt)?;
+        let compiled = compile(files, root)?;
+        if use_cache {
+            COMPILED_CACHE.with(|cache| {
+                cache.borrow_mut().insert(root.to_owned(), compiled.clone());
+            });
         }
+        compiled
     };
     let Some(mut app) = built.last().map(|package| package.compiled.meta.clone()) else {
         return Err(refused(format!("{root}: no package")));
@@ -443,19 +451,18 @@ fn prepare_app_open(
             } else {
                 None
             };
-            let extra_compiled = match extra_cached {
-                Some(hit) => Ok(hit),
-                None => {
-                    let res = compile(files.clone(), &dir);
-                    if let Ok(ref ok) = res
-                        && use_cache
-                    {
-                        COMPILED_CACHE.with(|cache| {
-                            cache.borrow_mut().insert(dir.clone(), ok.clone());
-                        });
-                    }
-                    res
+            let extra_compiled = if let Some(hit) = extra_cached {
+                Ok(hit)
+            } else {
+                let res = compile(files.clone(), &dir);
+                if let Ok(ref ok) = res
+                    && use_cache
+                {
+                    COMPILED_CACHE.with(|cache| {
+                        cache.borrow_mut().insert(dir.clone(), ok.clone());
+                    });
                 }
+                res
             };
             if let Ok((extra_built, extra_published)) = extra_compiled {
                 for pkg in extra_built {
@@ -586,8 +593,11 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
     for pair in bytes.chunks_exact(2) {
-        let hi = hex_nibble(pair[0])?;
-        let lo = hex_nibble(pair[1])?;
+        let &[b0, b1] = pair else {
+            continue;
+        };
+        let hi = hex_nibble(b0)?;
+        let lo = hex_nibble(b1)?;
         out.push((hi << 4) | lo);
     }
     Ok(out)
@@ -595,9 +605,9 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
 
 fn hex_nibble(b: u8) -> Result<u8, String> {
     match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
+        b'0'..=b'9' => Ok(b.saturating_sub(b'0')),
+        b'a'..=b'f' => Ok(b.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Ok(b.saturating_sub(b'A').saturating_add(10)),
         _ => Err(format!("invalid hex byte 0x{b:02x}")),
     }
 }
