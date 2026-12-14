@@ -13,6 +13,8 @@
 use std::cell::RefCell;
 mod keys;
 mod page;
+#[cfg(target_os = "linux")]
+mod page_clipboard;
 use keys::{
     Press, field_after_enter, field_press, focus_field, level_of, node_at, rect_of,
     shortcut_action_where, shortcut_declared, takes_typing,
@@ -482,6 +484,8 @@ pub struct AppWindow {
     /// The person's picker, which answers a page's file input: the host's chooser is the one
     /// place a person chooses a file, and a window the host gave none answers no chooser.
     page_picker: Option<std::sync::Arc<dyn PagePicker>>,
+    #[cfg(target_os = "linux")]
+    page_clipboard: Option<page_clipboard::Session>,
     /// What signs each press of the person at the window as theirs ([`Self::sign_presses`]).
     signs_presses: Option<Box<PressSigner>>,
     /// What opens the person's website accounts on profiles of their own: the host's, which
@@ -858,6 +862,8 @@ impl AppWindow {
             pip_region_told: None,
             page_asks: BTreeMap::new(),
             page_picker: None,
+            #[cfg(target_os = "linux")]
+            page_clipboard: None,
             signs_presses: None,
             page_accounts: None,
             events,
@@ -6415,7 +6421,12 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             && tilo_ui_base::PlatformConventions::default().command_modifier_down(modifiers)
             && self.declared_shortcut(event, modifiers).is_some();
         if typing && !command {
-            self.body.handle_event(event, ctx);
+            {
+                // Only the focused native field receives this key's clipboard operation.
+                #[cfg(target_os = "linux")]
+                let _selection = self.clipboard_press(event);
+                self.body.handle_event(event, ctx);
+            }
             self.end_press_once(event);
             self.settle_unplaced_into_focus(ctx);
             if *ctx.handled {

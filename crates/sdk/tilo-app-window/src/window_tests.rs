@@ -2506,6 +2506,109 @@ fn a_fields_own_keys_edit_its_text_before_any_action_declares_them() {
     );
 }
 
+/// Exercise the page window's real focused field rather than calling its
+/// clipboard provider directly. A declined cut leaves the field alone, and
+/// the answer to an old paste cannot overwrite a more recent edit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget};
+    use tilo_process_services::process;
+
+    struct Clipboard {
+        requests: mpsc::Sender<&'static str>,
+        paste: Mutex<mpsc::Receiver<String>>,
+    }
+    impl ClipboardBackend for Clipboard {
+        fn set_text(&self, _: ClipboardTarget, _: &str) -> bool {
+            self.requests.send("ordinary").unwrap();
+            false
+        }
+        fn set_secret_text(&self, _: &str) -> bool {
+            self.requests.send("private").unwrap();
+            false
+        }
+        fn text(&self, _: ClipboardTarget) -> Option<String> {
+            self.requests.send("paste").unwrap();
+            let text = self
+                .paste
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            self.requests.send("finished").unwrap();
+            Some(text)
+        }
+        fn name(&self) -> &'static str {
+            "test clipboard"
+        }
+    }
+
+    let _scope = process::enter(
+        &process::ProcessServices::null()
+            .with_clipboard(tilo_process_services::clipboard::unavailable()),
+    );
+    let (requests, observed) = mpsc::channel();
+    let (offer, paste) = mpsc::channel();
+    let clipboard = Arc::new(Clipboard {
+        requests,
+        paste: Mutex::new(paste),
+    });
+    let (mut app, mut driver) = drawn(&bound_page(
+        "ui.TextInput",
+        &[
+            ("key", Value::text("Ctrl+L")),
+            ("select_on_key", Value::Bool(true)),
+        ],
+        Value::text("Original"),
+    ));
+    let window = drawn_window(&mut driver);
+    window.set_page_clipboard(clipboard);
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(
+            tilo_webview::test_engine::TestEngine::new(),
+        ));
+    let key = |driver: &mut ui::headless::Driver, serial, letter| {
+        tilo_ui_base::press::note(serial);
+        press(driver, &["command"], letter);
+        tilo_actions::remote::press_points::pressing(None);
+        driver.relayout();
+    };
+    let heard = || {
+        observed
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+    };
+    key(&mut driver, 1, "l");
+    key(&mut driver, 2, "x");
+    assert_eq!(heard(), "ordinary");
+    assert_eq!(shown_value(&driver, "Field").as_deref(), Some("Original"));
+    key(&mut driver, 3, "v");
+    assert_eq!(heard(), "paste");
+    driver.type_text("New typing");
+    driver.relayout();
+    offer.send("Stale paste".to_owned()).unwrap();
+    assert_eq!(heard(), "finished");
+    answer_presses(&mut app, &mut driver);
+    driver.relayout();
+    assert_eq!(shown_value(&driver, "Field").as_deref(), Some("New typing"));
+    let window = drawn_window(&mut driver);
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::unavailable_private(
+            "Private engine unavailable".to_owned(),
+        ));
+    key(&mut driver, 4, "l");
+    key(&mut driver, 5, "x");
+    assert_eq!(heard(), "private");
+    assert_eq!(shown_value(&driver, "Field").as_deref(), Some("New typing"));
+    assert!(observed.try_recv().is_err());
+}
+
 /// The keys a field uses to select stay the field's: select all, then typing replaces the text.
 #[test]
 fn a_fields_select_all_stays_in_the_field() {

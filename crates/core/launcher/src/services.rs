@@ -546,8 +546,7 @@ pub fn resolve_clipboard_bind(no_services: bool) -> Option<ResolvedService> {
 }
 
 /// The session's clipboard at `path`, never this process's own.
-#[cfg(test)]
-fn resolve_clipboard_bind_at(path: &Path, no_services: bool) -> Option<ResolvedService> {
+pub(crate) fn resolve_clipboard_bind_at(path: &Path, no_services: bool) -> Option<ResolvedService> {
     if no_services {
         return None;
     }

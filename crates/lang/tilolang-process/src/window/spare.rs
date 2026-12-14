@@ -23,15 +23,21 @@ use std::os::unix::fs::FileExt as _;
 
 use runtime_portal::process_link::{Binding, Descriptor, Packet as _, ToProcess};
 
-/// Install the person's chooser the session opened for the app as what a control the toolkit
-/// draws asks for a file through, as a launched window inherits it.
-fn install_chooser(chooser: Option<Descriptor>) {
+/// Install the services that apply to the entire window once the session has bound it.
+fn install_window_services(app: &str, chooser: Option<Descriptor>) {
     if let Some(chooser) = crate::chooser_of(chooser) {
         super::hosted::bind_page_picker(super::hosted::SessionPicker(std::sync::Arc::clone(
             &chooser,
         )));
         tilo_process_services::process::install_default(
             tilo_process_services::process::current().with_files(chooser),
+        );
+    }
+    // Only a field handling a user key can borrow the session clipboard.
+    // A refused cut must leave the text intact.
+    if app == tilo_app_id::apps::BROWSER {
+        tilo_process_services::process::install_default(
+            tilo_process_services::process::current().with_clipboard(tilo_clipboard::unavailable()),
         );
     }
 }
@@ -125,7 +131,7 @@ pub fn run() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     }
     let bind_took = bind_at.elapsed();
-    install_chooser(chooser);
+    install_window_services(&app, chooser);
     // A window bound with no shell beside it is one the daemon opened on a desktop that is not
     // Tilo's: no compositor of ours says when its first frame was shown, so it says so itself.
     if shell_ui.is_none() {

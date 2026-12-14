@@ -48,6 +48,7 @@ pub struct WindowLaunch {
 pub struct WindowServices {
     pub render: Option<RawFd>,
     pub page: Option<RawFd>,
+    pub clipboard: Option<RawFd>,
 }
 
 impl WindowServices {
@@ -61,6 +62,10 @@ impl WindowServices {
             (
                 crate::services::NATIVE_SERVICE,
                 self.page.filter(|_| browser_window(app)),
+            ),
+            (
+                crate::services::CLIPBOARD_SERVICE,
+                self.clipboard.filter(|_| browser_window(app)),
             ),
         ]
         .into_iter()
@@ -211,6 +216,21 @@ pub fn bwrap_argv(
     argv
 }
 
+/// The shell vouches for the launcher on this socket. Never send a socket path,
+/// the person's own endpoint, or a connection of the app's logic process.
+fn page_connection(
+    app: Option<&crate::manifest::ManifestView>,
+    no_services: bool,
+) -> Result<Option<crate::services::ResolvedService>, LaunchError> {
+    if !browser_window(app) {
+        return Ok(None);
+    }
+    let mut service = crate::services::native_part_requirement();
+    service.requirement = tilo_app_package::manifest::Requirement::Optional;
+    let services = std::collections::BTreeMap::from([(service.protocol.clone(), service)]);
+    Ok(crate::services::resolve_service_binds(&services, no_services)?.pop())
+}
+
 /// Start the spare window `launch` on `link` and wait for it to end.
 pub fn launch_tilolang_window(
     launch: &WindowLaunch,
@@ -245,19 +265,15 @@ pub fn launch_tilolang_window(
         Some(app) => Some(crate::manifest::read_manifest(&app.manifest)?),
         None => None,
     };
-    // The shell vouches for the launcher on this socket. Never send a socket path,
-    // the person's own endpoint, or a connection of the app's logic process.
-    let page = if browser_window(manifest.as_ref()) {
-        let mut service = crate::services::native_part_requirement();
-        service.requirement = tilo_app_package::manifest::Requirement::Optional;
-        crate::services::resolve_service_binds(
-            &std::collections::BTreeMap::from([(service.protocol.clone(), service)]),
+    let page = page_connection(manifest.as_ref(), opts.no_services)?;
+    // Connect the window's controls to this session alone. A missing session
+    // or a refused service leaves no connection to a surrounding desktop.
+    let clipboard = page.as_ref().and_then(|_| {
+        crate::services::resolve_clipboard_bind_at(
+            &crate::services::socket_for(crate::services::CLIPBOARD_SERVICE),
             opts.no_services,
-        )?
-        .pop()
-    } else {
-        None
-    };
+        )
+    });
     let (share_net, seccomp) = match (&manifest, &launch.app) {
         (Some(manifest), Some(app)) => {
             let capabilities = super::resolve_capabilities(manifest, opts);
@@ -299,6 +315,7 @@ pub fn launch_tilolang_window(
         &WindowServices {
             render: render.as_ref().map(|render| render.child_fd),
             page: page.as_ref().map(|service| service.child_fd),
+            clipboard: clipboard.as_ref().map(|service| service.child_fd),
         },
         &shim,
         manifest.as_ref(),
@@ -314,12 +331,15 @@ pub fn launch_tilolang_window(
         (clone3.as_raw_fd(), CLONE3_COMPAT_FD),
         (baseline.as_raw_fd(), BASELINE_FD),
     ];
-    for service in [render.as_ref(), page.as_ref()].into_iter().flatten() {
+    for service in [render.as_ref(), page.as_ref(), clipboard.as_ref()]
+        .into_iter()
+        .flatten()
+    {
         placed.push((service.host.as_raw_fd(), service.child_fd));
     }
     crate::inherit::hand_down(&mut command, placed, false);
     let status = command.status()?;
-    drop((link, clone3, baseline, render, page));
+    drop((link, clone3, baseline, render, page, clipboard));
     Ok(status)
 }
 
@@ -349,6 +369,7 @@ mod tests {
             &WindowServices {
                 render: Some(9),
                 page: Some(17),
+                clipboard: Some(38),
             },
             Path::new("/usr/libexec/tilo-launcher"),
             None,
@@ -377,6 +398,7 @@ mod tests {
             "TILO_SVC_IDENTITY_FD",
             "TILO_SVC_COLLAB_FD",
             "TILO_SVC_NATIVE_FD",
+            "TILO_SVC_CLIPBOARD_FD",
             "WAYLAND_DISPLAY",
         ] {
             assert_eq!(set(&argv, name), None, "{name} is no spare window's");
@@ -419,12 +441,15 @@ mod tests {
             &WindowServices {
                 render: None,
                 page: Some(17),
+                clipboard: Some(38),
             },
             Path::new("/usr/libexec/tilo-launcher"),
             Some(&browser),
             true,
         );
         assert_eq!(set(&argv, "TILO_SVC_NATIVE_FD").as_deref(), Some("17"));
+        assert_eq!(set(&argv, "TILO_SVC_CLIPBOARD_FD").as_deref(), Some("38"));
+        assert!(values(&argv, "--keep-fd").iter().any(|fd| fd == "38"));
         assert!(values(&argv, "--keep-fd").iter().any(|fd| fd == "17"));
         let mut other = browser.clone();
         other.capabilities.clear();

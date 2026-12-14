@@ -1334,6 +1334,13 @@ impl HostedWindow {
                     .or_else(|| super::installed_bundle().map(|bundle| bundle.meta.app.as_str()))
                 {
                     view.set_app_id(app);
+                    #[cfg(target_os = "linux")]
+                    if app == tilo_app_id::apps::BROWSER
+                        && !self.visitor
+                        && super::bound().is_some()
+                    {
+                        view.set_page_clipboard(tilo_clipboard::system());
+                    }
                 }
                 // Only the person's windows may ask where to save a download or choose a file
                 // for an input. A visitor gets no picker, even in a process serving both.
