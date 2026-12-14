@@ -42,12 +42,23 @@ pub struct WindowLaunch {
     pub app: Option<super::AppSandbox>,
 }
 
-/// The sandbox's parts that are not bubblewrap's own: the render service's connection, its
-/// descriptor in the sandbox. What assistive technology reads of the window goes to the session
-/// over the window's shell-ui connection, never a bus of the sandbox's.
+/// Connections made by the launcher before the sandbox closes. The page window's native
+/// connection serves only the vault's page calls, under the daemon's launch record.
 #[derive(Debug, Default)]
 pub struct WindowServices {
     pub render: Option<RawFd>,
+    pub page: Option<RawFd>,
+}
+
+/// A page window is started for the signed Browser package. A spare has no app
+/// and an app's code runs in another process, neither of which gets this link.
+fn browser_window(app: Option<&crate::manifest::ManifestView>) -> bool {
+    app.is_some_and(|app| {
+        app.package_id == tilo_app_id::apps::BROWSER
+            && app.declares_capability("webview")
+            && crate::seccomp::manifest_profile(&app.sandbox, &app.package_id)
+                == SeccompProfile::TiloWebEngine
+    })
 }
 
 /// The bubblewrap arguments of a window on the verified tilolang runtime bundle `runtime_root` of
@@ -105,11 +116,16 @@ pub fn bwrap_argv(
     ] {
         argv.extend(["--setenv".to_owned(), name, value]);
     }
-    if let Some(render) = services.render {
+    let page = services.page.filter(|_| browser_window(app));
+    for (name, fd) in [
+        (tilo_render_protocol::broker::SERVICE, services.render),
+        (crate::services::NATIVE_SERVICE, page),
+    ] {
+        let Some(fd) = fd else { continue };
         argv.extend([
             "--setenv".to_owned(),
-            crate::sandbox::svc_env_var(tilo_render_protocol::broker::SERVICE),
-            render.to_string(),
+            crate::sandbox::svc_env_var(name),
+            fd.to_string(),
         ]);
     }
     // A window of no app yet may be bound to any tilolang app, and an app may draw with a
@@ -168,8 +184,8 @@ pub fn bwrap_argv(
     if !share_net {
         argv.push("--net-restricted".to_owned());
     }
-    if let Some(render) = services.render {
-        argv.extend(["--keep-fd".to_owned(), render.to_string()]);
+    for fd in [services.render, page].into_iter().flatten() {
+        argv.extend(["--keep-fd".to_owned(), fd.to_string()]);
     }
     argv.extend([
         "--".to_owned(),
@@ -215,6 +231,19 @@ pub fn launch_tilolang_window(
         Some(app) => Some(crate::manifest::read_manifest(&app.manifest)?),
         None => None,
     };
+    // The shell vouches for the launcher on this socket. Never send a socket path,
+    // the person's own endpoint, or a connection of the app's logic process.
+    let page = if browser_window(manifest.as_ref()) {
+        let mut service = crate::services::native_part_requirement();
+        service.requirement = tilo_app_package::manifest::Requirement::Optional;
+        crate::services::resolve_service_binds(
+            &std::collections::BTreeMap::from([(service.protocol.clone(), service)]),
+            opts.no_services,
+        )?
+        .pop()
+    } else {
+        None
+    };
     let (share_net, seccomp) = match (&manifest, &launch.app) {
         (Some(manifest), Some(app)) => {
             let capabilities = super::resolve_capabilities(manifest, opts);
@@ -255,6 +284,7 @@ pub fn launch_tilolang_window(
         &launch.workspace,
         &WindowServices {
             render: render.as_ref().map(|render| render.child_fd),
+            page: page.as_ref().map(|service| service.child_fd),
         },
         &shim,
         manifest.as_ref(),
@@ -270,12 +300,12 @@ pub fn launch_tilolang_window(
         (clone3.as_raw_fd(), CLONE3_COMPAT_FD),
         (baseline.as_raw_fd(), BASELINE_FD),
     ];
-    if let Some(render) = &render {
-        placed.push((render.host.as_raw_fd(), render.child_fd));
+    for service in [render.as_ref(), page.as_ref()].into_iter().flatten() {
+        placed.push((service.host.as_raw_fd(), service.child_fd));
     }
     crate::inherit::hand_down(&mut command, placed, false);
     let status = command.status()?;
-    drop((link, clone3, baseline, render));
+    drop((link, clone3, baseline, render, page));
     Ok(status)
 }
 
@@ -302,7 +332,10 @@ mod tests {
             (Path::new("/system/tilolang"), "0.1.0+tilolang"),
             (Path::new("/system/tilo-runtime"), "0.1.0"),
             "c0ffee00-0000-4000-8000-000000000001",
-            &WindowServices { render: Some(9) },
+            &WindowServices {
+                render: Some(9),
+                page: Some(17),
+            },
             Path::new("/usr/libexec/tilo-launcher"),
             None,
             false,
@@ -329,6 +362,7 @@ mod tests {
             "TILO_APP_MODULE",
             "TILO_SVC_IDENTITY_FD",
             "TILO_SVC_COLLAB_FD",
+            "TILO_SVC_NATIVE_FD",
             "WAYLAND_DISPLAY",
         ] {
             assert_eq!(set(&argv, name), None, "{name} is no spare window's");
@@ -359,6 +393,7 @@ mod tests {
              [sandbox]\nnamespaces = [\"user\", \"pid\", \"uts\", \"ipc\", \"mount\", \"net\"]\n\
              seccomp = \"tilo-web-engine\"\nlandlock = \"strict\"\n\
              [sandbox.net]\nmode = \"host\"\n\
+             [capabilities]\nrequired = [\"webview\"]\n\
              [entrypoint]\nbin = \"bin/tilolang-process\"\n",
             "00".repeat(32)
         ))
@@ -367,11 +402,22 @@ mod tests {
             (Path::new("/system/tilolang"), "0.1.0+tilolang"),
             (Path::new("/system/tilo-runtime"), "0.1.0"),
             "c0ffee00-0000-4000-8000-000000000001",
-            &WindowServices { render: None },
+            &WindowServices {
+                render: None,
+                page: Some(17),
+            },
             Path::new("/usr/libexec/tilo-launcher"),
             Some(&browser),
             true,
         );
+        assert_eq!(set(&argv, "TILO_SVC_NATIVE_FD").as_deref(), Some("17"));
+        assert!(values(&argv, "--keep-fd").iter().any(|fd| fd == "17"));
+        let mut other = browser.clone();
+        other.capabilities.clear();
+        assert!(!browser_window(Some(&other)));
+        let mut other = browser;
+        other.package_id = "com.example.reader".to_owned();
+        assert!(!browser_window(Some(&other)));
         assert!(
             argv.iter().any(|arg| arg == "--share-net"),
             "the app's host network is shared"

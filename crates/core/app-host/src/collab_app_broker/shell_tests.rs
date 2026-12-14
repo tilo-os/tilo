@@ -2470,7 +2470,7 @@ fn own_pidfd() -> std::os::fd::OwnedFd {
 /// what it was sent, so a test hears it reached the part's server.
 #[cfg(target_os = "linux")]
 fn echoed_parts(served: Arc<Mutex<Vec<(String, String)>>>) -> crate::shell::ShellNativeParts {
-    Arc::new(move |launch, stream| {
+    Arc::new(move |_, launch, stream| {
         served
             .lock()
             .unwrap()

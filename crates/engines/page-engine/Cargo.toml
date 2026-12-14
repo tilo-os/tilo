@@ -12,6 +12,7 @@ readme = "../../../docs/crates/supporting-crate.md"
 [dependencies]
 # The engine client: the page protocol's requests and answers, and the engine's events.
 tilo-webview = { version = "0.1.0", path = "../tilo-webview" }
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 serde_json.workspace = true
 # A transfer keeps its identity across a window's progress and save messages.
 uuid.workspace = true
@@ -24,6 +25,7 @@ base64.workspace = true
 workspace-hack = { version = "0.1" }
 
 [dev-dependencies]
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }
 # Its own tests drive a page without Chromium.
 tilo-webview = { version = "0.1.0", path = "../tilo-webview", features = ["test-support"] }
 

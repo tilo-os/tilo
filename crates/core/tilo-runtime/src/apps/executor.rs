@@ -119,10 +119,6 @@ struct Ticketed {
     window: Option<u64>,
     windowless: bool,
     member: Option<String>,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by what a launch is asked about in tests")
-    )]
     kind: Kind,
     process: Process,
     /// What the shell that started it said became of it.
@@ -358,6 +354,23 @@ impl Tickets {
 }
 
 impl super::Apps {
+    /// Does the exact window the shell started for this ticket still own the
+    /// connection? A native part, a task, a descendant or a replacement process
+    /// gets no page access from sharing the Browser package's name.
+    pub(crate) fn has_browser_window(&self, ticket: u64, workspace: &str, pid: u32) -> bool {
+        let held = self.tickets.decided.lock_recover();
+        let Some(launch) = held.get(&ticket) else {
+            return false;
+        };
+        launch.app == tilo_app_id::apps::BROWSER
+            && launch.workspace == workspace
+            && launch.kind == Kind::Package
+            && launch.window.is_some()
+            && !launch.windowless
+            && launch.member.is_none()
+            && matches!(launch.process, Process::Seat { pid: started, .. } if started == pid)
+    }
+
     /// Decide `ask`, the person's launch: refused before any process exists unless the app is
     /// installed, the workspace is served here and the launch's kind may start; recorded
     /// otherwise, and its ticket answered.

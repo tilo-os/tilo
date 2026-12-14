@@ -19238,6 +19238,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
+ "tilo-clock",
  "tilo-engine-loader",
  "tilo-webview",
  "uuid",

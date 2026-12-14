@@ -31,6 +31,61 @@ use super::services::Daemon;
 use super::vm_environment::HostAsks;
 use crate::apps::ProcessOf;
 
+/// Serve the page engine in a window the shell started. This socket comes
+/// from the launcher itself, before the window enters its sandbox. The
+/// signed app runs its logic in another process and never holds this line.
+pub(crate) fn serve_page_window(
+    daemon: &Arc<Daemon>,
+    ticket: u64,
+    launch: &tilo_app_host::shell::AdmittedLaunch,
+    stream: tilo_socket::Stream,
+) -> std::io::Result<()> {
+    use std::io;
+    use tilo_app_id::apps::BROWSER;
+
+    stream.set_nonblocking(false)?;
+    let held = daemon.connections().hold(&stream);
+    let refuse = |why| super::local::Frames::refusing(why);
+    #[cfg(target_os = "linux")]
+    if daemon.placing_host().is_some() || daemon.host_asks().is_some() {
+        return crate::daemon::serve_as_app(
+            stream,
+            refuse("Saved logins are unavailable in a hosted browser window."),
+            None,
+            held,
+        );
+    }
+    let peer = tilo_socket::peer::Pinned::of(&stream)?;
+    let workspace = launch.workspace.clone();
+    if launch.app != BROWSER
+        || !daemon
+            .apps()
+            .has_browser_window(ticket, &workspace, peer.pid())
+        || !daemon.apps().window_is_interpreted(BROWSER)
+        || !daemon.apps().declares(BROWSER, "webview")
+    {
+        return crate::daemon::serve_as_app(
+            stream,
+            refuse(tilo_person_services::page_logins::NOT_A_WINDOW),
+            None,
+            held,
+        );
+    }
+    let mut own = OwnProcess::new(daemon, peer.pid(), BROWSER, &workspace);
+    own.window = Some((ticket, peer));
+    let provider = Arc::new(own);
+    let frames = super::local::Frames::new(move |named| {
+        if named.is_some_and(|named| named != workspace) {
+            return Err(io::Error::other("Browser was opened in another workspace."));
+        }
+        Ok((
+            provider.clone(),
+            Caller::launched(BROWSER).in_workspace(&workspace),
+        ))
+    });
+    crate::daemon::serve_as_app(stream, frames, None, held)
+}
+
 /// `answered` as the value the call is answered with.
 fn answer_of<T: serde::Serialize>(
     answered: Result<T, ActionCallError>,
@@ -50,6 +105,8 @@ pub(crate) struct OwnProcess {
     pid: u32,
     app: String,
     workspace: String,
+    /// Only the launcher's own peer, while the shell's exact window still runs.
+    window: Option<(u64, tilo_socket::peer::Pinned)>,
     /// The process's own records ([`super::store_lane`]), kept for the connection's life: a
     /// change sent in parts is gathered there.
     store: Arc<super::store_lane::StoreLane>,
@@ -62,6 +119,7 @@ impl OwnProcess {
             pid,
             app: app.to_owned(),
             workspace: workspace.to_owned(),
+            window: None,
             store: Arc::new(super::store_lane::StoreLane::new(daemon, app, workspace)),
         }
     }
@@ -75,16 +133,26 @@ impl OwnProcess {
                 self.app
             ))
         };
+        if let Some((ticket, peer)) = &self.window
+            && (!peer.alive()
+                || !daemon
+                    .apps()
+                    .has_browser_window(*ticket, &self.workspace, self.pid))
+        {
+            return Err(gone());
+        }
         match daemon.apps().process_of(self.pid).ok_or_else(gone)? {
             ProcessOf::Started {
                 app,
                 workspace,
                 own,
-            } if app == self.app && workspace == self.workspace => Ok(if own {
-                AppProcess::OwnTilolang
-            } else {
-                AppProcess::Tilolang
-            }),
+            } if self.window.is_none() && app == self.app && workspace == self.workspace => {
+                Ok(if own {
+                    AppProcess::OwnTilolang
+                } else {
+                    AppProcess::Tilolang
+                })
+            }
             ProcessOf::Launched {
                 app,
                 workspace,
@@ -127,6 +195,13 @@ impl ActionProvider for OwnProcess {
         let workspaces = daemon.workspaces().clone();
         let (app, workspace) = (self.app.clone(), self.workspace.clone());
         let asked = workspace_vault::asked_by_app(&request.target);
+        if self.window.is_some()
+            && !asked.is_some_and(|action| workspace_vault::PAGE_LOGIN_ACTIONS.contains(&action))
+        {
+            return Pending::ready(Err(ActionCallError::refused(
+                "This connection only serves the page’s sign-ins.",
+            )));
+        }
         // Whoever made the running call of the app's action a page's login step continues: the
         // fill is decided as them as well as the app.
         let asked_by = request.on_behalf_of.and_then(|running| {
@@ -195,6 +270,9 @@ impl ActionProvider for OwnProcess {
 
     /// Only while the connection's process is still the one the daemon started for the app.
     fn store_commands(&self) -> Option<Arc<dyn tilo_actions::remote::StoreCommands>> {
+        if self.window.is_some() {
+            return None;
+        }
         let daemon = self.daemon.upgrade()?;
         Some(match self.process(&daemon) {
             Ok(_) => Arc::clone(&self.store) as Arc<dyn tilo_actions::remote::StoreCommands>,

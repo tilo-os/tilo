@@ -6124,10 +6124,13 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             (Some(save), Some(inner)) => Some(save.min(inner)),
             (save, inner) => save.or(inner),
         };
-        match (due, typing) {
-            (Some(due), Some(typing)) => Some(due.min(typing)),
-            (due, typing) => due.or(typing),
-        }
+        // A login awaiting the engine or vault must also settle if neither wakes the window.
+        let login = self
+            .page
+            .borrow()
+            .as_ref()
+            .and_then(tilo_page_engine::PageSession::login_deadline);
+        [due, typing, login].into_iter().flatten().min()
     }
 
     // The window is the publisher of the app's actions and the one that answers choosing one
@@ -6491,10 +6494,15 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         self.keeps_for_answer(event, modifiers) || self.body.keeps_input(event, modifiers)
     }
 
-    /// Letters no field took waited too long to still be meant: they are let go.
+    /// Let go of letters no field took, and answer a login left waiting for its helper or vault.
     fn serve_deadline(&mut self, now: tilo_process_services::time::Instant) -> bool {
         let let_go = self.let_go_of_unplaced_typing(now);
-        self.inner_mut().serve_deadline(now) || let_go
+        let login = self
+            .page
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|page| page.expire_logins(now));
+        self.inner_mut().serve_deadline(now) || let_go || login
     }
 
     fn take_focus_request(&mut self) -> Option<String> {

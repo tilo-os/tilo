@@ -56,7 +56,7 @@ use tilo_workspace_service::work::Turn;
 /// The name an app's asks are kept under in the store of asked records: a release of a vault
 /// item, a web call that carries its key, and any other use its own process asks for
 /// ([`Workspaces::ask_for_app`]).
-const VAULT_ASKS: &str = "vault-asks";
+pub(super) const VAULT_ASKS: &str = "vault-asks";
 
 /// What a release is written down as among the item's uses.
 const RELEASE_USE: &str = "tilo.vault/release";

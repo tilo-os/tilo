@@ -1799,7 +1799,7 @@ fn serve_app(
 /// Answer `stream` with `frames`, an app's own connection, on a thread of its own while it lasts,
 /// holding `held` until it ends: the action wire, its first line a frame, or the launch `launch`
 /// makes for the app.
-fn serve_as_app(
+pub(crate) fn serve_as_app(
     stream: Stream,
     frames: Frames,
     launch: Option<Arc<LaunchTake>>,

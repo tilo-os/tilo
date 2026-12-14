@@ -20,7 +20,7 @@ use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus, RemoteActionTarget,
 };
-use tilo_page_engine::{Answered, LoginVault, VaultLogin};
+use tilo_page_engine::{Answered, LoginInvocation, LoginVault, VaultLogin};
 use tilo_webview::ReleasedText;
 
 /// What a window the daemon did not start, or whose connection is gone, is told.
@@ -151,10 +151,10 @@ fn item_of(item: &str) -> Result<ItemRef, String> {
 }
 
 impl LoginVault for NativeVault {
-    fn logins(&self, site: &str, done: Answered<Vec<VaultLogin>>) {
+    fn logins(&self, site: &str, asked_by: LoginInvocation, done: Answered<Vec<VaultLogin>>) {
         self.call(
             (vault_target(VAULT_PAGE_LOGINS), json!({"site": site})),
-            None,
+            Some(InvocationId(asked_by)),
             move |value| done(listed(value)),
         );
     }
@@ -165,6 +165,7 @@ impl LoginVault for NativeVault {
         username: &str,
         password: ReleasedText,
         replacing: Option<&str>,
+        asked_by: LoginInvocation,
         done: Answered<()>,
     ) {
         let replacing = match replacing.map(item_of).transpose() {
@@ -182,12 +183,18 @@ impl LoginVault for NativeVault {
         });
         self.call(
             (vault_target(VAULT_KEEP_PAGE_LOGIN), argument),
-            None,
+            Some(InvocationId(asked_by)),
             move |value| done(value.map(drop)),
         );
     }
 
-    fn forget(&self, site: &str, item: &str, done: Answered<Vec<VaultLogin>>) {
+    fn forget(
+        &self,
+        site: &str,
+        item: &str,
+        asked_by: LoginInvocation,
+        done: Answered<Vec<VaultLogin>>,
+    ) {
         let item = match item_of(item) {
             Ok(item) => item,
             Err(why) => return done(Err(why)),
@@ -197,7 +204,7 @@ impl LoginVault for NativeVault {
                 vault_target(VAULT_FORGET_PAGE_LOGIN),
                 json!({"site": site, "item": item}),
             ),
-            None,
+            Some(InvocationId(asked_by)),
             move |value| done(listed(value)),
         );
     }
@@ -205,24 +212,16 @@ impl LoginVault for NativeVault {
     fn fill(
         &self,
         (site, item): (&str, &str),
-        asked_by: Option<&str>,
+        asked_by: LoginInvocation,
         done: Answered<(String, ReleasedText)>,
     ) {
         let item = match item_of(item) {
             Ok(item) => item,
             Err(why) => return done(Err(why)),
         };
-        // The running call the app's runtime named; the vault refuses a fill that names none.
-        let asked_by = match asked_by.map(|named| serde_json::from_value(json!(named))) {
-            None => None,
-            Some(Ok(running)) => Some(running),
-            Some(Err(_)) => {
-                return done(Err("The page named no call that asked for it".to_owned()));
-            }
-        };
         self.call(
             (item.target(VAULT_PAGE_FILL), json!({"site": site})),
-            asked_by,
+            Some(InvocationId(asked_by)),
             move |value| {
                 done(value.and_then(|value| {
                     #[derive(serde::Deserialize)]

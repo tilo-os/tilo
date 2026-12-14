@@ -232,9 +232,20 @@ pub(crate) fn ask_with_picker(
         // A login action names the page's document and site, which are the session's to know
         // and the app's never to see: the session asks the page for them and acts after, with
         // the engine and the workspace's vault.
-        codec::Ask::Login { origin, ask } => {
-            session_of(page, |session| session.login(&origin, ask))?;
-            Ok(Asked::Answered(codec::accepted()))
+        codec::Ask::Login {
+            origin,
+            ask,
+            asked_by,
+        } => {
+            // A vault operation must keep the initiating invocation alive while the helper
+            // identifies the document and the vault authorizes that caller.
+            session_of(page, |session| {
+                match session.login(&origin, ask, asked_by) {
+                    Ok(Some(action)) => Asked::Waiting(action),
+                    Ok(None) => Asked::Answered(codec::accepted()),
+                    Err(why) => Asked::Answered(codec::refused(why)),
+                }
+            })
         }
         // What the person types in the address, presses Enter on or leaves, and the page an
         // extension showed beside this one going: the window's session keeps the bookkeeping
@@ -323,7 +334,17 @@ pub(crate) fn ask_with_picker(
             session_of(page, |session| session.navigate(url)).map(Asked::Waiting)
         }
         codec::Ask::Command(command) => {
-            engine_of(page).send(command);
+            let engine = engine_of(page);
+            if matches!(
+                command,
+                WebViewCommand::Reload
+                    | WebViewCommand::GoBack
+                    | WebViewCommand::GoForward
+                    | WebViewCommand::NavigateToHistoryEntry { .. }
+            ) {
+                if_session(page, PageSession::reset_logins);
+            }
+            engine.send(command);
             Ok(Asked::Answered(codec::accepted()))
         }
         codec::Ask::Asks => {
@@ -646,6 +667,120 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn every_vault_action_waits_on_its_own_invocation() {
+        for action in ["list", "save", "update", "delete", "fill", "fill_field"] {
+            let caller = tilo_actions::InvocationId::new();
+            let request = serde_json::json!({
+                "op": "credential", "credential": action, "origin": "https://example.test",
+                "element": "d1e7", "form": "2", "capture": "3", "account": "vault.item:1",
+                "on_behalf_of": caller,
+            })
+            .to_string();
+            assert!(
+                matches!(codec::decode(&request), Ok(codec::Ask::Login { asked_by: Some(id), .. }) if id == caller.0)
+            );
+            let engine = TestEngine::new();
+            let mut session = PageSession::new(engine.clone());
+            session.set_vault(vault());
+            let page: Page = Rc::new(RefCell::new(Some(session)));
+            let Ok(Asked::Waiting(action)) = ask(&page, &request, None) else {
+                panic!("the initiating invocation stays open");
+            };
+            assert!(answers(&page).is_empty());
+            let Some(WebViewCommand::Credentials(check)) = engine.commands().pop() else {
+                panic!("the helper must first identify the secure document");
+            };
+            engine.push_event(WebViewEvent::CredentialResult(
+                tilo_webview::CredentialReply {
+                    request_id: check.request_id,
+                    action: "status".to_owned(),
+                    origin: check.origin,
+                    document: String::new(),
+                    success: false,
+                    message: "Secure form access unavailable".to_owned(),
+                    forms: Vec::new(),
+                    capture: None,
+                    username: None,
+                    late: false,
+                    password: None,
+                },
+            ));
+            let replies = answers(&page);
+            assert_eq!(replies.len(), 1);
+            assert_eq!(replies[0].0, action);
+            let result: serde_json::Value = serde_json::from_str(&replies[0].1).unwrap();
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["code"], "refused");
+            assert!(answers(&page).is_empty());
+            assert_eq!(notes(&page).len(), 1);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_unstamped_or_invalid_login_never_reaches_the_helper_or_vault() {
+        let engine = TestEngine::new();
+        let mut session = PageSession::new(engine.clone());
+        session.set_vault(vault());
+        let page: Page = Rc::new(RefCell::new(Some(session)));
+        for action in ["list", "save", "update", "delete", "fill", "fill_field"] {
+            for stamp in [
+                None,
+                Some("invalid"),
+                Some("00000000-0000-0000-0000-000000000000"),
+            ] {
+                let mut request = serde_json::json!({
+                    "op": "credential", "credential": action, "origin": "https://example.test",
+                    "element": "d1e7", "form": "2", "capture": "3", "account": "vault.item:1",
+                });
+                if let Some(named) = stamp {
+                    request[codec::ASKED_BY] = named.into();
+                }
+                let Ok(Asked::Answered(answer)) = ask(&page, &request.to_string(), None) else {
+                    panic!("a vault operation without a caller must stop at once");
+                };
+                let result: serde_json::Value = serde_json::from_str(&answer).unwrap();
+                assert_eq!(result["ok"], false);
+                assert_eq!(result["code"], "refused");
+                assert_eq!(notes(&page).len(), 1);
+            }
+        }
+        assert!(engine.commands().is_empty());
+        assert!(answers(&page).is_empty());
+    }
+
+    #[test]
+    fn private_and_visitor_windows_refuse_explicit_logins_immediately() {
+        for visitor in [false, true] {
+            let engine = TestEngine::new();
+            let root =
+                std::env::temp_dir().join(format!("tilo-no-login-root-{}", std::process::id()));
+            let session = if visitor {
+                PageSession::new_visitor(engine.clone(), root)
+            } else {
+                PageSession::new_private(engine.clone(), root)
+            };
+            let page: Page = Rc::new(RefCell::new(Some(session)));
+            for action in ["list", "discover", "fill", "fill_field", "save"] {
+                let request = serde_json::json!({
+                    "op": "credential", "credential": action, "origin": "https://example.test",
+                    "element": "d1e7", "form": "1", "capture": "3", "account": "vault.item:1",
+                    "on_behalf_of": "52f8c510-23d4-4a71-9a3e-375240582941",
+                });
+                let Ok(Asked::Answered(answer)) = ask(&page, &request.to_string(), None) else {
+                    panic!("a private window must refuse at once");
+                };
+                let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+                assert_eq!(answer["ok"], false);
+                assert_eq!(answer["code"], "refused");
+            }
+            assert!(engine.commands().is_empty());
+            assert!(notes(&page).is_empty());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn no_optional_transport_skips_the_startup_notice_but_reports_a_requested_login() {
         assert!(!tilo_action_line::handed::was_handed());
         let engine = TestEngine::new();
@@ -661,14 +796,13 @@ mod tests {
         assert!(notes(&page).is_empty(), "no automatic Logins banner");
 
         // A person choosing Saved logins on an eligible site still hears the failure.
-        assert!(
-            ask(
-                &page,
-                r#"{"op":"credential","credential":"list","origin":"https://example.test"}"#,
-                None,
-            )
-            .is_ok()
-        );
+        let request = serde_json::json!({
+            "op": "credential", "credential": "list", "origin": "https://example.test",
+            "on_behalf_of": tilo_actions::InvocationId::new(),
+        });
+        let Ok(Asked::Waiting(call)) = ask(&page, &request.to_string(), None) else {
+            panic!("a login request waits for the helper and vault");
+        };
         let Some(WebViewCommand::Credentials(request)) = engine.commands().pop() else {
             panic!("the engine must identify the current document");
         };
@@ -693,6 +827,12 @@ mod tests {
         assert_eq!(note["did"], "list");
         assert_eq!(note["success"], false);
         assert_eq!(note["message"], crate::page_vault::NO_DAEMON);
+        let replies = answers(&page);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].0, call);
+        let failure: serde_json::Value = serde_json::from_str(&replies[0].1).unwrap();
+        assert_eq!(failure["ok"], false);
+        assert_eq!(failure["message"], crate::page_vault::NO_DAEMON);
     }
 
     /// A window opened for an agent starts its page on a profile of its own, which holds none of

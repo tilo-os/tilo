@@ -187,8 +187,8 @@ pub(crate) fn services(
         published: Some(published),
         identity: Some(identity),
         agent_sessions: Some(agents as Arc<dyn tilo_app_host::shell::ShellAgentSessions>),
-        native_parts: Some(Arc::new(move |launch: &AdmittedLaunch, stream| {
-            parts.native_part(launch, stream)
+        native_parts: Some(Arc::new(move |ticket, launch: &AdmittedLaunch, stream| {
+            parts.native_part(ticket, launch, stream)
         })),
         api: Some(Arc::new(
             move |shell: &ShellCaller,
@@ -347,6 +347,7 @@ impl Dispatching {
     /// actions, decided with the package's grants alone.
     fn native_part(
         &self,
+        ticket: u64,
         launch: &AdmittedLaunch,
         stream: tilo_socket::Stream,
     ) -> Result<(), String> {
@@ -357,6 +358,10 @@ impl Dispatching {
         let daemon = daemon
             .upgrade()
             .ok_or("this computer's daemon is stopping")?;
+        if launch.app == tilo_app_id::apps::BROWSER && !launch.windowless {
+            return super::vault_release::serve_page_window(&daemon, ticket, launch, stream)
+                .map_err(|error| format!("Browser could not connect to Passwords: {error}"));
+        }
         crate::daemon::serve_native_part(&daemon, Some(launch), stream)
             .map_err(|error| format!("a native part's link cannot be served: {error}"))
     }

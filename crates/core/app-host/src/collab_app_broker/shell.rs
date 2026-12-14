@@ -641,7 +641,7 @@ fn serve_native_part(
         .native_parts
         .as_ref()
         .ok_or("this device serves no native part")?;
-    parts(&launch, handed_stream(connection)?)?;
+    parts(ticket, &launch, handed_stream(connection)?)?;
     Ok(ShellReply::Vouched)
 }
 

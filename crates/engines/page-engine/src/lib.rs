@@ -19,7 +19,7 @@ mod sign_ins;
 pub use accounts::{Arrived, Arriving, WebsiteAccount};
 pub use asks::{Asks, ExtensionButton, ExtensionNotice, Menu};
 pub use downloads::{PendingSave, SaveResult};
-pub use logins::{Answered, LoginAsk, LoginVault, VaultLogin};
+pub use logins::{Answered, LoginAsk, LoginInvocation, LoginVault, VaultLogin};
 pub use omnibox::Addressed;
 pub use prompts::{Prompt, PromptChange, PromptKey, PromptKind, Prompts};
 
@@ -30,9 +30,9 @@ use std::sync::mpsc;
 use logins::VaultAnswer;
 
 use tilo_webview::{
-    CredentialAction, CredentialRequest, ExtensionSidePanelChange, FileChooser, FillInto,
-    NavigationCommand, PageActor, PageFailure, PageNavigation, PageReply, PageRequest,
-    PageResourceNote, SharedEngine, WebViewCommand, WebViewEvent,
+    ExtensionSidePanelChange, FileChooser, NavigationCommand, PageActor, PageFailure,
+    PageNavigation, PageReply, PageRequest, PageResourceNote, SharedEngine, WebViewCommand,
+    WebViewEvent,
 };
 
 /// The most sign-ins loaded out of sight at once: the pages of an extension's sign-in a private
@@ -119,26 +119,16 @@ pub struct PageSession {
     extension_downloads: HashMap<u32, (String, u64)>,
     /// Transfers using the person's picker, bound to this page and its engine.
     downloads: downloads::Transfers,
-    /// The engine's number for the next credential action.
-    credential_next: u32,
     /// The engine's number for the next ask about the video the page shows.
     media_next: u64,
-    /// A login action waiting for the page's current document and site: the engine acts only on
-    /// the document the person is looking at, and the vault is asked only for the site the
-    /// engine says the page is at, so the session asks for both first.
-    login_waiting: Option<LoginAsk>,
-    /// The takes the engine was asked for, by the session's number for each: what keeping the
-    /// password it hands over is for, and the login it replaces.
-    taking: HashMap<u32, (&'static str, Option<String>)>,
+    /// Only this document's logins and pending requests, across the engine and the vault.
+    logins: logins::Logins,
     /// The workspace's vault, which keeps the page's logins: none in a private window.
     vault: Option<Rc<dyn LoginVault>>,
     /// What the vault answered, from whichever thread it answered on.
     vault_answers: (mpsc::Sender<VaultAnswer>, mpsc::Receiver<VaultAnswer>),
-    /// How many vault calls have not answered yet.
+    /// Profile-wide account and website sign-in calls still waiting on the vault.
     vault_pending: usize,
-    /// The fields the engine was asked to fill with a secret the vault released, by the
-    /// session's number for each ask: how each ended is told the app as a note, never the text.
-    fields_filling: BTreeSet<u32>,
     /// A private page's disposable root, which this session's engine started on and which goes
     /// when the session does: nothing a private window read or signed in to is kept.
     private_profile: Option<PrivateProfile>,
@@ -183,14 +173,11 @@ impl PageSession {
             again_next: 0,
             extension_downloads: HashMap::new(),
             downloads: downloads::Transfers::default(),
-            credential_next: 0,
             media_next: 0,
-            login_waiting: None,
-            taking: HashMap::new(),
+            logins: logins::Logins::default(),
             vault: None,
             vault_answers: mpsc::channel(),
             vault_pending: 0,
-            fields_filling: BTreeSet::new(),
             private_profile: None,
             panel: None,
             quiet_sign_ins: Vec::new(),
@@ -278,6 +265,7 @@ impl PageSession {
             && !self.shows_address(&address)
             && !self.navigating.values().any(|target| target == &address)
         {
+            self.reset_logins();
             self.available = false;
             self.engine.send(WebViewCommand::Navigate(address.clone()));
         }
@@ -316,6 +304,9 @@ impl PageSession {
     /// Stop waiting for `action`: whoever asked gave up, and the page must not hold the next
     /// action behind this one.
     pub fn cancel(&mut self, action: u32) {
+        if self.cancel_login(action) {
+            return;
+        }
         if self.waiting.remove(&action) {
             if self.navigating.remove(&action).is_some() {
                 self.engine
@@ -343,6 +334,7 @@ impl PageSession {
             self.answers.push((request_id, Ok(navigation_reply(url))));
             return request_id;
         }
+        self.reset_logins();
         self.navigating.insert(request_id, url.clone());
         if let Err(why) = self
             .engine
@@ -383,7 +375,11 @@ impl PageSession {
         self.poll_arriving();
         self.downloads.poll(&mut self.notes);
         let mut loaded = false;
-        for event in self.engine.drain_events() {
+        let events = self.engine.drain_events();
+        // Discard even a result queued just before a navigation in this batch. A new document
+        // can have the exact same address and form numbers as the one it replaced.
+        self.poll_logins(&events);
+        for event in events {
             match &event {
                 // A document finished loading: what video it shows is asked for once it is
                 // there, so the app can offer to float it and the window has it to hand.
@@ -397,22 +393,7 @@ impl PageSession {
                 WebViewEvent::PageResult { request_id, result } => {
                     // A field filled from the vault is this session's own ask: the app hears
                     // how it ended, and nothing of what was written.
-                    if self.fields_filling.remove(request_id) {
-                        self.waiting.remove(request_id);
-                        let (ok, message) = match result {
-                            Ok(_) => (true, "Filled from your vault"),
-                            Err(failure) => (false, failure.message.as_str()),
-                        };
-                        self.notes.push(codec::credential_note(
-                            "fill_field",
-                            ok,
-                            message,
-                            &[],
-                            &[],
-                            None,
-                            None,
-                            false,
-                        ));
+                    if self.field_answered(*request_id, result) {
                         continue;
                     }
                     // An answer to an action cancelled meanwhile is dropped: nobody waits for
@@ -604,7 +585,14 @@ impl PageSession {
                 // How the engine answered a login action: the forms it found, the capture it
                 // took, a fill, or the status the session asked to learn the page's document and
                 // site, which is not the person's to see: their own action follows with them.
-                WebViewEvent::CredentialResult(reply) => self.engine_answered(reply),
+                WebViewEvent::CredentialResult(reply) => {
+                    self.engine_answered(reply);
+                    // The vault takes a password synchronously, or nobody gets it.
+                    if let Some(password) = &reply.password {
+                        drop(password.take());
+                    }
+                    continue;
+                }
                 // A sign-in the person brought, which the profile took or did not: the window's
                 // own, never the page's event.
                 WebViewEvent::ServiceSessionResult(reply) if self.sign_in_opened(reply) => {
@@ -662,8 +650,17 @@ impl PageSession {
         // window of its own, and a popup the site sized is adopted into the window's second
         // engine and shown beside the page, as the deleted app showed one.
         while let Ok(answer) = self.vault_answers.1.try_recv() {
-            self.vault_pending = self.vault_pending.saturating_sub(1);
-            self.vault_answered(answer);
+            match answer {
+                VaultAnswer::Login(id, answer) => self.login_answered(id, answer),
+                VaultAnswer::SignIns(result) => {
+                    self.vault_pending = self.vault_pending.saturating_sub(1);
+                    self.sign_ins_answered(result);
+                }
+                VaultAnswer::Accounts(result) => {
+                    self.vault_pending = self.vault_pending.saturating_sub(1);
+                    self.notes.push(codec::accounts_note(&result));
+                }
+            }
         }
         for (url, _foreground) in self.engine.take_new_tab_requests() {
             self.notes.push(codec::open_note(&url, false));
@@ -912,7 +909,7 @@ impl PageSession {
     /// Whether `action` still waits for its answer.
     #[must_use]
     pub fn waiting_for(&self, action: u32) -> bool {
-        self.waiting.contains(&action)
+        self.waiting.contains(&action) || self.waiting_for_login(action)
     }
 
     /// What the page waits on and last reported of itself.
@@ -948,312 +945,14 @@ impl PageSession {
     /// What the page said of itself since the window last took it, oldest first, each encoded
     /// for the app (`ToApp::PagePrompt`): a download saved, the pages it can go to.
     pub fn notes(&mut self) -> Vec<String> {
+        self.notes.append(&mut self.logins.notes);
         std::mem::take(&mut self.notes)
     }
 
     /// Whether the page said anything of itself since the window last took it.
     #[must_use]
     pub fn has_notes(&self) -> bool {
-        !self.notes.is_empty()
-    }
-
-    /// Do `ask` with the page's logins. The engine acts on the document the person is looking at
-    /// and refuses one from a page they left, and the vault is asked only for the site the engine
-    /// says the page is at, so the session asks the engine for both first (`origin` is the app's
-    /// word for the site, which only starts that question). A password never crosses the action
-    /// or its answer.
-    pub fn login(&mut self, origin: &str, ask: LoginAsk) {
-        if let LoginAsk::Engine(action @ (CredentialAction::Status | CredentialAction::Cancel)) =
-            &ask
-        {
-            if matches!(action, CredentialAction::Cancel) {
-                self.login_waiting = None;
-                self.taking.clear();
-            }
-            self.send_credential(CredentialRequest {
-                request_id: 0,
-                origin: origin.to_owned(),
-                document: String::new(),
-                action: action.clone(),
-            });
-            return;
-        }
-        if !matches!(ask, LoginAsk::Engine(_)) && self.vault.is_none() {
-            let why = if self.is_private() {
-                logins::PRIVATE
-            } else {
-                logins::NO_VAULT
-            };
-            self.notes.push(codec::credential_note(
-                ask.did(),
-                false,
-                why,
-                &[],
-                &[],
-                None,
-                None,
-                false,
-            ));
-            return;
-        }
-        self.login_waiting = Some(ask);
-        self.send_credential(CredentialRequest {
-            request_id: 0,
-            origin: origin.to_owned(),
-            document: String::new(),
-            action: CredentialAction::Status,
-        });
-    }
-
-    /// The engine answered a login action.
-    fn engine_answered(&mut self, reply: &tilo_webview::CredentialReply) {
-        if reply.action == "status"
-            && let Some(ask) = self.login_waiting.take()
-        {
-            if reply.document.is_empty() || !reply.success {
-                self.notes.push(codec::credential_note(
-                    ask.did(),
-                    false,
-                    &reply.message,
-                    &[],
-                    &[],
-                    None,
-                    None,
-                    reply.late,
-                ));
-            } else {
-                self.go_on(ask, &reply.origin, &reply.document);
-            }
-            return;
-        }
-        if reply.action == "take"
-            && let Some((did, replacing)) = self.taking.remove(&reply.request_id)
-        {
-            match (&reply.password, &reply.username, &self.vault) {
-                (Some(password), Some(username), Some(vault)) if reply.success => {
-                    let site = reply.origin.clone();
-                    let sender = self.vault_answers.0.clone();
-                    self.vault_pending = self.vault_pending.saturating_add(1);
-                    vault.keep(
-                        &reply.origin,
-                        username,
-                        password.clone(),
-                        replacing.as_deref(),
-                        Box::new(move |result| {
-                            let _ = sender.send(VaultAnswer::Kept { did, site, result });
-                        }),
-                    );
-                }
-                _ => self.notes.push(codec::credential_note(
-                    did,
-                    false,
-                    &reply.message,
-                    &[],
-                    &[],
-                    None,
-                    None,
-                    reply.late,
-                )),
-            }
-            // Whatever the take handed over goes now: the vault took its own copy, or nothing did.
-            if let Some(password) = &reply.password {
-                drop(password.take());
-            }
-            return;
-        }
-        self.notes.push(codec::credential_note(
-            &reply.action,
-            reply.success,
-            &reply.message,
-            &reply.forms,
-            &[],
-            reply.capture.as_deref(),
-            reply.username.as_deref(),
-            reply.late,
-        ));
-    }
-
-    /// Do `ask` now that the engine said the page is at `site`, on its document `document`.
-    fn go_on(&mut self, ask: LoginAsk, site: &str, document: &str) {
-        let engine = |action| CredentialRequest {
-            request_id: 0,
-            origin: site.to_owned(),
-            document: document.to_owned(),
-            action,
-        };
-        let Some(vault) = self.vault.clone() else {
-            if let LoginAsk::Engine(action) = ask {
-                self.send_credential(engine(action));
-            }
-            return;
-        };
-        let sender = self.vault_answers.0.clone();
-        let listed = |did, message| -> Answered<Vec<VaultLogin>> {
-            let sender = sender.clone();
-            Box::new(move |result| {
-                let _ = sender.send(VaultAnswer::Listed {
-                    did,
-                    message,
-                    result,
-                });
-            })
-        };
-        match ask {
-            LoginAsk::Engine(action) => {
-                self.send_credential(engine(action));
-            }
-            LoginAsk::List => {
-                self.vault_pending = self.vault_pending.saturating_add(1);
-                vault.logins(site, listed("list", ""));
-            }
-            LoginAsk::Delete { item } => {
-                self.vault_pending = self.vault_pending.saturating_add(1);
-                vault.forget(site, &item, listed("delete", "Forgotten"));
-            }
-            LoginAsk::Save { capture } => {
-                let id = self.send_credential(engine(CredentialAction::Take { capture }));
-                self.taking.insert(id, ("save", None));
-            }
-            LoginAsk::Update { capture, item } => {
-                let id = self.send_credential(engine(CredentialAction::Take { capture }));
-                self.taking.insert(id, ("update", Some(item)));
-            }
-            LoginAsk::Fill {
-                form,
-                item,
-                asked_by,
-            } => {
-                let (site, document) = (site.to_owned(), document.to_owned());
-                self.vault_pending = self.vault_pending.saturating_add(1);
-                vault.fill(
-                    (&site.clone(), &item),
-                    asked_by.as_deref(),
-                    Box::new(move |result| {
-                        let _ = sender.send(VaultAnswer::Filled {
-                            form,
-                            site,
-                            document,
-                            result,
-                        });
-                    }),
-                );
-            }
-            LoginAsk::FillField {
-                element,
-                item,
-                asked_by,
-            } => {
-                let site = site.to_owned();
-                self.vault_pending = self.vault_pending.saturating_add(1);
-                vault.fill(
-                    (&site.clone(), &item),
-                    asked_by.as_deref(),
-                    Box::new(move |result| {
-                        let _ = sender.send(VaultAnswer::FieldReleased {
-                            element,
-                            site,
-                            result,
-                        });
-                    }),
-                );
-            }
-        }
-    }
-
-    /// The vault answered a call this session made.
-    fn vault_answered(&mut self, answer: VaultAnswer) {
-        let note = |did: &str, result: Result<&[VaultLogin], &str>, message: &str| match result {
-            Ok(logins) => {
-                codec::credential_note(did, true, message, &[], logins, None, None, false)
-            }
-            Err(why) => codec::credential_note(did, false, why, &[], &[], None, None, false),
-        };
-        match answer {
-            VaultAnswer::Listed {
-                did,
-                message,
-                result,
-            } => {
-                let note = note(did, result.as_deref().map_err(String::as_str), message);
-                self.notes.push(note);
-            }
-            VaultAnswer::Kept { did, site, result } => {
-                let kept = result.is_ok();
-                let said = note(
-                    did,
-                    result.as_ref().map(|()| &[][..]).map_err(String::as_str),
-                    "Saved in your vault",
-                );
-                self.notes.push(said);
-                // The site's logins as they are now, the one just kept among them.
-                if kept && let Some(vault) = self.vault.clone() {
-                    let sender = self.vault_answers.0.clone();
-                    self.vault_pending = self.vault_pending.saturating_add(1);
-                    vault.logins(
-                        &site,
-                        Box::new(move |result| {
-                            let _ = sender.send(VaultAnswer::Listed {
-                                did: "list",
-                                message: "",
-                                result,
-                            });
-                        }),
-                    );
-                }
-            }
-            VaultAnswer::Filled {
-                form,
-                site,
-                document,
-                result,
-            } => match result {
-                Ok((username, password)) => {
-                    self.send_credential(CredentialRequest {
-                        request_id: 0,
-                        origin: site,
-                        document,
-                        action: CredentialAction::Fill {
-                            form,
-                            username,
-                            password,
-                        },
-                    });
-                }
-                Err(why) => self.notes.push(note("fill", Err(&why), "")),
-            },
-            // The engine compares its own document's origin with the site the vault released
-            // the secret for in the step that writes it: a page that moved on meanwhile is
-            // written nothing.
-            VaultAnswer::FieldReleased {
-                element,
-                site,
-                result,
-            } => match result {
-                Ok((_, secret)) => {
-                    let id = self.ask(
-                        None,
-                        PageRequest::FillReleased {
-                            element,
-                            text: secret,
-                            at: site,
-                            into: FillInto::Password,
-                        },
-                    );
-                    self.fields_filling.insert(id);
-                }
-                Err(why) => self.notes.push(note("fill_field", Err(&why), "")),
-            },
-            VaultAnswer::SignIns(result) => self.sign_ins_answered(result),
-            VaultAnswer::Accounts(result) => self.notes.push(codec::accounts_note(&result)),
-        }
-    }
-
-    /// Send one credential action, named by the session's own number for it, which it answers.
-    fn send_credential(&mut self, mut request: CredentialRequest) -> u32 {
-        self.credential_next = self.credential_next.wrapping_add(1).max(1);
-        request.request_id = self.credential_next;
-        self.engine.send(WebViewCommand::Credentials(request));
-        self.credential_next
+        !self.notes.is_empty() || !self.logins.notes.is_empty()
     }
 
     /// Answer the page's file chooser `id` with exactly the paths the person picked, or with
@@ -1271,13 +970,11 @@ impl PageSession {
             || !self.events.is_empty()
             || self.prompts.changed()
             || !self.choosers.is_empty()
-            || self.login_waiting.is_some()
-            || !self.taking.is_empty()
+            || self.login_deadline().is_some()
             || self.vault_pending > 0
-            || !self.fields_filling.is_empty()
             || self.sign_ins_opening()
             || self.arriving()
-            || !self.notes.is_empty()
+            || self.has_notes()
     }
 }
 
@@ -1317,7 +1014,9 @@ fn without_fragment(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_webview::{MediaElementInfo, test_engine::TestEngine};
+    use tilo_webview::{
+        CredentialAction, CredentialRequest, FillInto, MediaElementInfo, test_engine::TestEngine,
+    };
 
     /// A document that finished loading is asked what video it shows: the answer waits in the
     /// asks for the app and its window, and the app is told the page's video changed so it reads
@@ -1457,12 +1156,16 @@ mod tests {
     #[derive(Default)]
     struct FakeVault {
         asked: std::cell::RefCell<Vec<String>>,
+        callers: std::cell::RefCell<Vec<LoginInvocation>>,
         kept: std::cell::RefCell<Vec<Kept>>,
         refuse_fill: Option<String>,
+        defer: bool,
+        held: std::cell::RefCell<Vec<Box<dyn FnOnce()>>>,
         /// The website sign-ins it keeps, by the name a window holds each by.
         sign_ins: Vec<(String, tilo_webview::sessions::SessionCookies)>,
     }
 
+    const CALLER: LoginInvocation = LoginInvocation::from_u128(1);
     const TYPED: &str = "synthetic-typed-password";
     const KEPT: &str = "synthetic-vault-password";
 
@@ -1475,10 +1178,27 @@ mod tests {
         }
     }
 
+    impl FakeVault {
+        fn answer(&self, reply: impl FnOnce() + 'static) {
+            if self.defer {
+                self.held.borrow_mut().push(Box::new(reply));
+            } else {
+                reply();
+            }
+        }
+
+        fn release(&self) {
+            for reply in self.held.take() {
+                reply();
+            }
+        }
+    }
+
     impl LoginVault for FakeVault {
-        fn logins(&self, site: &str, done: Answered<Vec<VaultLogin>>) {
+        fn logins(&self, site: &str, asked_by: LoginInvocation, done: Answered<Vec<VaultLogin>>) {
+            self.callers.borrow_mut().push(asked_by);
             self.asked.borrow_mut().push(format!("logins {site}"));
-            done(Ok(vec![login("vault.item:1", "ada")]));
+            self.answer(move || done(Ok(vec![login("vault.item:1", "ada")])));
         }
         fn keep(
             &self,
@@ -1486,8 +1206,10 @@ mod tests {
             username: &str,
             password: tilo_webview::ReleasedText,
             replacing: Option<&str>,
+            asked_by: LoginInvocation,
             done: Answered<()>,
         ) {
+            self.callers.borrow_mut().push(asked_by);
             let secret = password.take().map(|p| p.to_string()).unwrap_or_default();
             self.kept.borrow_mut().push((
                 site.to_owned(),
@@ -1495,31 +1217,37 @@ mod tests {
                 secret,
                 replacing.map(str::to_owned),
             ));
-            done(Ok(()));
+            self.answer(move || done(Ok(())));
         }
-        fn forget(&self, site: &str, item: &str, done: Answered<Vec<VaultLogin>>) {
+        fn forget(
+            &self,
+            site: &str,
+            item: &str,
+            asked_by: LoginInvocation,
+            done: Answered<Vec<VaultLogin>>,
+        ) {
+            self.callers.borrow_mut().push(asked_by);
             self.asked
                 .borrow_mut()
                 .push(format!("forget {item} {site}"));
-            done(Ok(Vec::new()));
+            self.answer(move || done(Ok(Vec::new())));
         }
         fn fill(
             &self,
             (site, item): (&str, &str),
-            asked_by: Option<&str>,
+            asked_by: LoginInvocation,
             done: Answered<(String, tilo_webview::ReleasedText)>,
         ) {
-            let by = asked_by.unwrap_or("nobody");
-            self.asked
-                .borrow_mut()
-                .push(format!("fill {item} {site} for {by}"));
-            done(match &self.refuse_fill {
+            self.callers.borrow_mut().push(asked_by);
+            self.asked.borrow_mut().push(format!("fill {item} {site}"));
+            let result = match &self.refuse_fill {
                 Some(why) => Err(why.clone()),
                 None => Ok((
                     "ada".to_owned(),
                     tilo_webview::ReleasedText::new(KEPT.to_owned()),
                 )),
-            });
+            };
+            self.answer(move || done(result));
         }
         fn website_sign_ins(
             &self,
@@ -1689,13 +1417,14 @@ mod tests {
 
     /// The engine's answer to a login action.
     fn reply(
+        test: &std::sync::Arc<TestEngine>,
         action: &str,
         success: bool,
         origin: &str,
         document: &str,
     ) -> tilo_webview::CredentialReply {
         tilo_webview::CredentialReply {
-            request_id: 1,
+            request_id: last_credential(test).request_id,
             action: action.to_owned(),
             origin: origin.to_owned(),
             document: document.to_owned(),
@@ -1764,15 +1493,19 @@ mod tests {
     #[test]
     fn a_login_action_names_the_pages_own_document_and_site() {
         let (test, mut session, vault) = with_vault(FakeVault::default());
-        session.login(
-            "https://elsewhere.example",
-            LoginAsk::Engine(CredentialAction::Discover),
-        );
+        session
+            .login(
+                "https://elsewhere.example",
+                LoginAsk::Engine(CredentialAction::Discover),
+                None,
+            )
+            .unwrap();
         assert!(matches!(
             last_credential(&test).action,
             CredentialAction::Status
         ));
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://example.org",
@@ -1790,8 +1523,12 @@ mod tests {
             "the status is not the person's to see"
         );
 
-        session.login("https://elsewhere.example", LoginAsk::List);
+        let call = session
+            .login("https://elsewhere.example", LoginAsk::List, Some(CALLER))
+            .unwrap()
+            .unwrap();
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://example.org",
@@ -1799,6 +1536,8 @@ mod tests {
         )));
         session.poll();
         assert_eq!(*vault.asked.borrow(), ["logins https://example.org"]);
+        assert_eq!(*vault.callers.borrow(), [CALLER]);
+        assert_login_completed(&mut session, call);
         let note: serde_json::Value = serde_json::from_str(&session.notes()[0]).unwrap();
         assert_eq!(note["did"], "list");
         let accounts: serde_json::Value =
@@ -1812,14 +1551,19 @@ mod tests {
     #[test]
     fn a_saved_login_goes_from_the_engine_to_the_vault_alone() {
         let (test, mut session, vault) = with_vault(FakeVault::default());
-        session.login(
-            "https://example.org",
-            LoginAsk::Update {
-                capture: "3".to_owned(),
-                item: "vault.item:1".to_owned(),
-            },
-        );
+        let call = session
+            .login(
+                "https://example.org",
+                LoginAsk::Update {
+                    capture: "3".to_owned(),
+                    item: "vault.item:1".to_owned(),
+                },
+                Some(CALLER),
+            )
+            .unwrap()
+            .unwrap();
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://example.org",
@@ -1828,23 +1572,22 @@ mod tests {
         session.poll();
         let take = last_credential(&test);
         assert!(matches!(&take.action, CredentialAction::Take { capture } if capture == "3"));
-        let mut taken = reply("take", true, "https://example.org", "4");
-        taken.request_id = take.request_id;
+        let mut taken = reply(&test, "take", true, "https://example.org", "4");
         taken.username = Some("ada".to_owned());
         taken.password = Some(tilo_webview::ReleasedText::new(TYPED.to_owned()));
         test.push_event(WebViewEvent::CredentialResult(taken));
         session.poll();
-        assert_eq!(
-            *vault.kept.borrow(),
-            [(
-                "https://example.org".to_owned(),
-                "ada".to_owned(),
-                TYPED.to_owned(),
-                Some("vault.item:1".to_owned())
-            )]
+        assert!(
+            *vault.kept.borrow()
+                == [(
+                    "https://example.org".to_owned(),
+                    "ada".to_owned(),
+                    TYPED.to_owned(),
+                    Some("vault.item:1".to_owned())
+                )]
         );
         let notes = session.notes();
-        assert!(notes.iter().all(|note| !note.contains(TYPED)), "{notes:?}");
+        assert!(notes.iter().all(|note| !note.contains(TYPED)));
         let said: Vec<serde_json::Value> = notes
             .iter()
             .map(|note| serde_json::from_str(note).unwrap())
@@ -1852,8 +1595,32 @@ mod tests {
         assert_eq!(said[0]["did"], "update");
         assert_eq!(said[0]["success"], true);
         assert_eq!(said[1]["did"], "list");
+        assert_eq!(*vault.callers.borrow(), [CALLER, CALLER]);
+        assert_login_completed(&mut session, call);
         while session.next_event().is_some() {}
         assert!(!session.busy(), "nothing waits on the engine or the vault");
+    }
+
+    fn assert_login_completed(session: &mut PageSession, call: u32) {
+        let answered = session.answers();
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].0, call);
+        let answer = answered[0]
+            .1
+            .as_ref()
+            .expect("the login operation completed");
+        assert!(answer.data.is_none() && answer.record.is_empty());
+        assert!(!codec::encode(&answered[0].1).contains(KEPT));
+        assert!(!codec::encode(&answered[0].1).contains(TYPED));
+        assert!(!session.waiting_for(call));
+    }
+
+    fn assert_login_failed(session: &mut PageSession, call: u32, code: &str) {
+        let answered = session.answers();
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].0, call);
+        assert!(matches!(&answered[0].1, Err(failure) if failure.code == code));
+        assert!(!session.waiting_for(call));
     }
 
     /// Filling asks the vault for the site the engine says the page is at, and hands the engine
@@ -1861,15 +1628,20 @@ mod tests {
     #[test]
     fn a_fill_hands_the_vaults_login_to_the_engine_or_says_why_not() {
         let (test, mut session, vault) = with_vault(FakeVault::default());
-        session.login(
-            "https://elsewhere.example",
-            LoginAsk::Fill {
-                form: "2".to_owned(),
-                item: "vault.item:1".to_owned(),
-                asked_by: Some("call-1".to_owned()),
-            },
-        );
+        let call = session
+            .login(
+                "https://elsewhere.example",
+                LoginAsk::Fill {
+                    form: "2".to_owned(),
+                    item: "vault.item:1".to_owned(),
+                },
+                Some(CALLER),
+            )
+            .unwrap()
+            .expect("the fill waits");
+        assert!(session.waiting_for(call));
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://example.org",
@@ -1878,8 +1650,9 @@ mod tests {
         session.poll();
         assert_eq!(
             *vault.asked.borrow(),
-            ["fill vault.item:1 https://example.org for call-1"]
+            ["fill vault.item:1 https://example.org"]
         );
+        assert_eq!(*vault.callers.borrow(), [CALLER]);
         let fill = last_credential(&test);
         assert_eq!(
             (fill.origin.as_str(), fill.document.as_str()),
@@ -1892,25 +1665,43 @@ mod tests {
                 password,
             } => {
                 assert_eq!((form.as_str(), username.as_str()), ("2", "ada"));
-                assert_eq!(password.take().as_deref().map(String::as_str), Some(KEPT));
+                assert!(password.take().as_deref().map(String::as_str) == Some(KEPT));
             }
             other => panic!("a fill: {other:?}"),
         }
+        assert!(
+            session.answers().is_empty(),
+            "the helper has not confirmed the fill"
+        );
+        test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
+            "fill",
+            true,
+            "https://example.org",
+            "4",
+        )));
+        session.poll();
+        assert_login_completed(&mut session, call);
         assert!(session.notes().iter().all(|note| !note.contains(KEPT)));
 
         let (test, mut session, _) = with_vault(FakeVault {
             refuse_fill: Some("Browser may not fill this login yet".to_owned()),
             ..FakeVault::default()
         });
-        session.login(
-            "https://example.org",
-            LoginAsk::Fill {
-                form: "2".to_owned(),
-                item: "vault.item:9".to_owned(),
-                asked_by: Some("call-1".to_owned()),
-            },
-        );
+        let call = session
+            .login(
+                "https://example.org",
+                LoginAsk::Fill {
+                    form: "2".to_owned(),
+                    item: "vault.item:9".to_owned(),
+                },
+                Some(CALLER),
+            )
+            .unwrap()
+            .expect("the fill waits");
+        assert!(session.waiting_for(call));
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://example.org",
@@ -1925,6 +1716,7 @@ mod tests {
         assert_eq!(note["did"], "fill");
         assert_eq!(note["success"], false);
         assert_eq!(note["message"], "Browser may not fill this login yet");
+        assert_login_failed(&mut session, call, "refused");
     }
 
     /// A field filled from a login goes from the vault to the engine alone: the vault is asked
@@ -1935,15 +1727,20 @@ mod tests {
     #[test]
     fn a_secret_field_is_filled_from_the_vault_for_the_pages_own_site_alone() {
         let (test, mut session, vault) = with_vault(FakeVault::default());
-        session.login(
-            "https://bank.example",
-            LoginAsk::FillField {
-                element: "e7".to_owned(),
-                item: "vault.item:1".to_owned(),
-                asked_by: Some("call-1".to_owned()),
-            },
-        );
+        let call = session
+            .login(
+                "https://bank.example",
+                LoginAsk::FillField {
+                    element: "e7".to_owned(),
+                    item: "vault.item:1".to_owned(),
+                },
+                Some(CALLER),
+            )
+            .unwrap()
+            .expect("the fill waits");
+        assert!(session.waiting_for(call));
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://phish.example",
@@ -1952,25 +1749,24 @@ mod tests {
         session.poll();
         assert_eq!(
             *vault.asked.borrow(),
-            ["fill vault.item:1 https://phish.example for call-1"],
+            ["fill vault.item:1 https://phish.example"],
             "the vault decides for the engine's site, not the app's word for it"
         );
+        assert_eq!(*vault.callers.borrow(), [CALLER]);
         let released = test.released_fills();
         assert_eq!(released.len(), 1, "one fill handed to the engine");
         assert_eq!(released[0].element, "e7");
         assert_eq!(released[0].at, "https://phish.example");
         assert_eq!(released[0].into, FillInto::Password);
-        assert_eq!(released[0].text.as_deref(), Some(KEPT));
+        assert!(released[0].text.as_deref() == Some(KEPT));
+        assert!(session.answers().is_empty());
         session.poll();
         let notes = session.notes();
-        assert!(notes.iter().all(|note| !note.contains(KEPT)), "{notes:?}");
+        assert!(notes.iter().all(|note| !note.contains(KEPT)));
         let said: serde_json::Value = serde_json::from_str(&notes[0]).unwrap();
         assert_eq!(said["did"], "fill_field");
         assert_eq!(said["success"], true);
-        assert!(
-            session.answers().is_empty(),
-            "the window's own ask answers nobody"
-        );
+        assert_login_completed(&mut session, call);
         while session.next_event().is_some() {}
         assert!(!session.busy(), "nothing waits on the engine or the vault");
 
@@ -1978,15 +1774,20 @@ mod tests {
             refuse_fill: Some("This login is kept for another site".to_owned()),
             ..FakeVault::default()
         });
-        session.login(
-            "https://bank.example",
-            LoginAsk::FillField {
-                element: "e7".to_owned(),
-                item: "vault.item:1".to_owned(),
-                asked_by: Some("call-1".to_owned()),
-            },
-        );
+        let call = session
+            .login(
+                "https://bank.example",
+                LoginAsk::FillField {
+                    element: "e7".to_owned(),
+                    item: "vault.item:1".to_owned(),
+                },
+                Some(CALLER),
+            )
+            .unwrap()
+            .expect("the fill waits");
+        assert!(session.waiting_for(call));
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             true,
             "https://phish.example",
@@ -1998,6 +1799,7 @@ mod tests {
         assert_eq!(note["did"], "fill_field");
         assert_eq!(note["success"], false);
         assert_eq!(note["message"], "This login is kept for another site");
+        assert_login_failed(&mut session, call, "refused");
     }
 
     /// A page the engine will not reach (not secure, or moved on) says so in the action's own
@@ -2005,9 +1807,13 @@ mod tests {
     #[test]
     fn a_login_action_the_engine_refuses_is_answered_in_its_own_words() {
         let (test, mut session, vault) = with_vault(FakeVault::default());
-        session.login("http://example.org", LoginAsk::List);
+        let call = session
+            .login("http://example.org", LoginAsk::List, Some(CALLER))
+            .unwrap()
+            .unwrap();
         let before = test.commands().len();
         test.push_event(WebViewEvent::CredentialResult(reply(
+            &test,
             "status",
             false,
             "http://example.org",
@@ -2015,6 +1821,7 @@ mod tests {
         )));
         session.poll();
         assert_eq!(test.commands().len(), before);
+        assert_login_failed(&mut session, call, "refused");
         assert!(vault.asked.borrow().is_empty());
         let note: serde_json::Value = serde_json::from_str(&session.notes()[0]).unwrap();
         assert_eq!(note["did"], "list");
@@ -2025,17 +1832,310 @@ mod tests {
         );
     }
 
+    fn field_login() -> LoginAsk {
+        LoginAsk::FillField {
+            element: "e7".to_owned(),
+            item: "vault.item:1".to_owned(),
+        }
+    }
+
+    fn secure_status(test: &std::sync::Arc<TestEngine>) -> WebViewEvent {
+        WebViewEvent::CredentialResult(reply(test, "status", true, "https://example.org", "4"))
+    }
+
+    fn assert_only_reset(session: &mut PageSession) {
+        let notes = session.notes();
+        assert_eq!(notes.len(), 1);
+        let reset: serde_json::Value = serde_json::from_str(&notes[0]).unwrap();
+        assert_eq!(reset["note"], "credential");
+        assert_eq!(reset["did"], "reset");
+        assert_eq!(reset["success"], true);
+        assert_eq!(reset["accounts"], "[]");
+        assert_eq!(reset["forms"], "[]");
+        assert_eq!(reset["capture"], "");
+    }
+
+    #[test]
+    fn out_of_order_vault_reads_and_deletes_keep_their_own_callers() {
+        let site = "https://example.org";
+        let other = LoginInvocation::from_u128(2);
+        let (test, mut session, vault) = with_vault(FakeVault {
+            defer: true,
+            ..FakeVault::default()
+        });
+        let list = session
+            .login(site, LoginAsk::List, Some(CALLER))
+            .unwrap()
+            .unwrap();
+        let listed = secure_status(&test);
+        let delete = session
+            .login(
+                site,
+                LoginAsk::Delete {
+                    item: "vault.item:1".to_owned(),
+                },
+                Some(other),
+            )
+            .unwrap()
+            .unwrap();
+        test.push_event(secure_status(&test));
+        test.push_event(listed);
+        session.poll();
+        assert_eq!(*vault.callers.borrow(), [other, CALLER]);
+        assert!(session.waiting_for(list) && session.waiting_for(delete));
+        assert!(session.answers().is_empty());
+        session.cancel(list);
+        vault.release();
+        session.poll();
+        assert_login_completed(&mut session, delete);
+        assert!(!session.waiting_for(list));
+        let notes = session.notes();
+        assert_eq!(notes.len(), 1);
+        let deleted: serde_json::Value = serde_json::from_str(&notes[0]).unwrap();
+        assert_eq!(deleted["did"], "delete");
+        assert!(session.login_deadline().is_none());
+    }
+
+    #[test]
+    fn a_save_and_its_follow_up_list_share_one_live_caller_and_deadline() {
+        let site = "https://example.org";
+        for reload in [false, true] {
+            let (test, mut session, vault) = with_vault(FakeVault {
+                defer: true,
+                ..FakeVault::default()
+            });
+            let call = session
+                .login(
+                    site,
+                    LoginAsk::Save {
+                        capture: "3".to_owned(),
+                    },
+                    Some(CALLER),
+                )
+                .unwrap()
+                .unwrap();
+            let deadline = session.login_deadline().unwrap();
+            test.push_event(secure_status(&test));
+            session.poll();
+            let mut taken = reply(&test, "take", true, site, "4");
+            taken.username = Some("ada".to_owned());
+            taken.password = Some(tilo_webview::ReleasedText::new(TYPED.to_owned()));
+            test.push_event(WebViewEvent::CredentialResult(taken));
+            session.poll();
+            assert!(session.waiting_for(call));
+            assert_eq!(*vault.callers.borrow(), [CALLER]);
+            vault.release();
+            session.poll();
+            assert!(session.waiting_for(call));
+            assert!(session.answers().is_empty());
+            assert_eq!(session.login_deadline(), Some(deadline));
+            assert_eq!(*vault.callers.borrow(), [CALLER, CALLER]);
+            if reload {
+                test.push_event(WebViewEvent::UriChanged(site.into()));
+            }
+            vault.release();
+            session.poll();
+            // The save committed before the reload. No stale list can cross that boundary.
+            assert_login_completed(&mut session, call);
+            if reload {
+                assert_only_reset(&mut session);
+            } else {
+                let notes = session.notes();
+                assert_eq!(notes.len(), 2);
+                let listed: serde_json::Value = serde_json::from_str(&notes[1]).unwrap();
+                assert_eq!(listed["did"], "list");
+            }
+            assert!(session.login_deadline().is_none());
+        }
+    }
+
+    #[test]
+    fn reloading_the_same_address_discards_every_pending_vault_reply() {
+        let site = "https://example.org";
+        for ask in [
+            LoginAsk::List,
+            LoginAsk::Delete {
+                item: "vault.item:1".to_owned(),
+            },
+            LoginAsk::Save {
+                capture: "3".to_owned(),
+            },
+            LoginAsk::Update {
+                capture: "3".to_owned(),
+                item: "vault.item:1".to_owned(),
+            },
+            LoginAsk::Fill {
+                form: "1".to_owned(),
+                item: "vault.item:1".to_owned(),
+            },
+            field_login(),
+        ] {
+            let (test, mut session, vault) = with_vault(FakeVault {
+                defer: true,
+                ..FakeVault::default()
+            });
+            test.push_event(WebViewEvent::UriChanged(site.to_owned()));
+            session.poll();
+            assert!(
+                session.notes().is_empty(),
+                "no login to reset on first load"
+            );
+            let saving = matches!(ask, LoginAsk::Save { .. } | LoginAsk::Update { .. });
+            let call = session.login(site, ask, Some(CALLER)).unwrap().unwrap();
+            test.push_event(secure_status(&test));
+            session.poll();
+            if saving {
+                let mut taken = reply(&test, "take", true, site, "4");
+                taken.username = Some("ada".to_owned());
+                taken.password = Some(tilo_webview::ReleasedText::new(TYPED.to_owned()));
+                test.push_event(WebViewEvent::CredentialResult(taken));
+                session.poll();
+            }
+            assert_eq!(vault.held.borrow().len(), 1);
+            assert!(session.answers().is_empty());
+            vault.release();
+            test.push_event(WebViewEvent::LoadFinishedAt {
+                uri: site.to_owned(),
+            });
+            session.poll();
+            assert_only_reset(&mut session);
+            assert!(test.released_fills().is_empty());
+            assert!(!test.commands().iter().any(|command| matches!(
+                command,
+                WebViewCommand::Credentials(CredentialRequest {
+                    action: CredentialAction::Fill { .. },
+                    ..
+                })
+            )));
+            assert!(
+                vault.held.borrow().is_empty(),
+                "an obsolete save does not re-list logins"
+            );
+            assert_login_failed(&mut session, call, "cancelled");
+            assert_eq!(*vault.callers.borrow(), [CALLER]);
+            assert!(session.login_deadline().is_none());
+        }
+    }
+
+    #[test]
+    fn a_new_document_drops_the_pages_previous_forms_captures_and_late_takes() {
+        let site = "https://example.org";
+        for ask in [
+            LoginAsk::Engine(CredentialAction::Discover),
+            LoginAsk::Engine(CredentialAction::Capture {
+                form: "2".to_owned(),
+            }),
+            LoginAsk::Save {
+                capture: "3".to_owned(),
+            },
+        ] {
+            let (test, mut session, vault) = with_vault(FakeVault::default());
+            session.login(site, ask, Some(CALLER)).unwrap();
+            test.push_event(secure_status(&test));
+            session.poll();
+            let requested = last_credential(&test);
+            let mut late = reply(&test, requested.action.name(), true, site, "4");
+            let password = tilo_webview::ReleasedText::new(TYPED.to_owned());
+            if matches!(requested.action, CredentialAction::Take { .. }) {
+                late.password = Some(password.clone());
+                late.username = Some("ada".to_owned());
+            }
+            test.push_event(WebViewEvent::UriChanged(format!("{site}/other")));
+            session.poll();
+            assert_only_reset(&mut session);
+            test.push_event(WebViewEvent::CredentialResult(late));
+            session.poll();
+            assert!(vault.kept.borrow().is_empty());
+            assert!(session.notes().is_empty());
+            if matches!(requested.action, CredentialAction::Take { .. }) {
+                assert!(password.held_bytes().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancelled_status_cannot_start_a_later_fill_or_receive_its_answer() {
+        let site = "https://example.org";
+        let (test, mut session, vault) = with_vault(FakeVault::default());
+        let cancelled = session
+            .login(site, field_login(), Some(CALLER))
+            .unwrap()
+            .unwrap();
+        let first = secure_status(&test);
+        session
+            .login(site, LoginAsk::Engine(CredentialAction::Cancel), None)
+            .unwrap();
+        assert_login_failed(&mut session, cancelled, "cancelled");
+        assert_only_reset(&mut session);
+        let second = session
+            .login(site, field_login(), Some(CALLER))
+            .unwrap()
+            .unwrap();
+        let current = secure_status(&test);
+        test.push_event(first);
+        session.poll();
+        assert!(vault.asked.borrow().is_empty());
+        assert!(session.waiting_for(second));
+        test.push_event(current);
+        session.poll();
+        assert_eq!(test.released_fills().len(), 1);
+        // The answer to the internal field write is already queued. Cancelling now must
+        // discard that reply too, including all the page's record data.
+        session.cancel(second);
+        session.poll();
+        assert!(!session.waiting_for(second));
+        assert!(session.answers().is_empty());
+        assert!(session.notes().is_empty());
+        assert!(
+            test.commands()
+                .iter()
+                .any(|command| matches!(command, WebViewCommand::CancelPage { .. }))
+        );
+    }
+
+    #[test]
+    fn an_unanswered_fill_expires_once_and_never_writes_a_late_secret() {
+        let (test, mut session, vault) = with_vault(FakeVault {
+            defer: true,
+            ..FakeVault::default()
+        });
+        let call = session
+            .login("https://example.org", field_login(), Some(CALLER))
+            .unwrap()
+            .unwrap();
+        let deadline = session
+            .login_deadline()
+            .expect("the idle window has a wake");
+        test.push_event(secure_status(&test));
+        session.poll();
+        assert!(session.waiting_for(call));
+        assert_eq!(session.login_deadline(), Some(deadline));
+        tilo_clock::testing::with_monotonic_time(deadline, || session.poll());
+        assert_login_failed(&mut session, call, "timeout");
+        assert!(session.login_deadline().is_none());
+        assert_eq!(session.notes().len(), 1);
+        vault.release();
+        session.poll();
+        assert!(test.released_fills().is_empty());
+        assert!(session.answers().is_empty());
+        assert!(session.notes().is_empty());
+    }
+
     /// A page with no vault to ask (a private one) is offered no logins and keeps none.
     #[test]
     fn a_page_without_a_vault_offers_and_keeps_no_logins() {
         let test = TestEngine::new();
         let mut session = PageSession::new(test.clone());
-        session.login(
-            "https://example.org",
-            LoginAsk::Save {
-                capture: "3".to_owned(),
-            },
-        );
+        let refused = session
+            .login(
+                "https://example.org",
+                LoginAsk::Save {
+                    capture: "3".to_owned(),
+                },
+                Some(CALLER),
+            )
+            .unwrap_err();
+        assert_eq!(refused, logins::NO_VAULT);
         assert!(test.commands().is_empty(), "nothing is taken from the form");
         let note: serde_json::Value = serde_json::from_str(&session.notes()[0]).unwrap();
         assert_eq!(note["did"], "save");

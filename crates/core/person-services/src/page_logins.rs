@@ -8,12 +8,12 @@
 //! and the vault alone: never through the app's actions, its records or a tilolang process.
 //!
 //! - Listing the logins a site has answers what is safe to say of each: its title, the name it
-//!   signs in with and where it belongs.
+//!   signs in with and where it belongs. A login the workspace withholds is left out.
 //! - Keeping a login the page sent writes it as the app's own, for signing in
 //!   ([`workspace_vault::SIGN_IN`]): the item is tagged with its app and purpose
 //!   ([`workspace_vault::app_tag`]), as every item an app keeps for itself is.
 //! - Filling hands one login's name and secret to the window, for that site alone. A login the app
-//!   kept itself is filled unasked. Any other is filled only where a grant of the workspace's
+//!   kept itself is filled unasked unless a rule says otherwise. Any other is filled only where a grant of the workspace's
 //!   lets the app fill that one item; with none, its person is asked once, as an asked record
 //!   whose "Approve and grant" covers exactly that item, and nothing is filled until they allow it.
 //! - Replacing or forgetting a login is held to the same rule: the app's own, or one it may fill.
@@ -24,13 +24,15 @@ use accounts::vault_items::{
     self, Allowance, ItemFacts, ItemId, NewItem, Place, SiteLogin, UsedFor,
 };
 use serde_json::Value;
-use tilo_action_policy::{Answer, Context, Grantee, TreePath, decide};
-use tilo_action_types::ActionKind;
+use tilo_action_policy::{
+    Answer, Basis, Context, GrantId, Grantee, Party, TreePath, WorkspacePolicy,
+};
+use tilo_action_types::{ActionKind, Lifetime};
 use tilo_actions::remote::asked::{AskedFacts, Fact};
 use tilo_actions::remote::{ActionCallError, Caller, InvokeRequest};
 
 use crate::person_vault::asked_of;
-use crate::vault_release::{AppProcess, device_may_not_read};
+use crate::vault_release::{AppProcess, VAULT_ASKS, device_may_not_read};
 use tilo_workspace_records::vault::{
     self as workspace_vault, ItemRef, PageFilled, PageLogin, PageLogins, VaultAction,
 };
@@ -92,14 +94,12 @@ pub fn not_its_own(app: &str) -> String {
 /// What a site the window names that is no web origin is refused with.
 const NOT_A_SITE: &str = "A page's site is its web origin, such as https://example.com";
 
-/// Where a grant that lets an app fill pages from `item` stands in `workspace`'s policy: what
-/// "Approve and grant" on an asked fill writes, the fill being addressed at the item.
-fn fill_node(workspace: &str, item: &ItemRef) -> TreePath {
+/// Where the item's own read rules stand. A grant to fill it names the action below this.
+fn login_scope(workspace: &str, item: &ItemRef) -> TreePath {
     TreePath::workspace(workspace)
         .app(workspace_vault::PROVIDER)
         .kind(workspace_vault::ITEM_KIND)
         .resource(item.to_string())
-        .action(workspace_vault::PAGE_FILL)
 }
 
 /// The site `text` names, when it is a web origin.
@@ -151,83 +151,160 @@ fn refused(error: impl std::fmt::Display) -> ActionCallError {
     ActionCallError::refused(error.to_string())
 }
 
-impl crate::PersonServices {
-    /// Whether a grant of `workspace`'s lets `app` fill pages from `item`.
-    async fn app_fills(&self, workspace: &str, app: &str, item: &ItemRef) -> bool {
-        let Some(policy) = self.policy_of(workspace).await else {
-            return false;
-        };
-        let decision = decide(
-            policy.grants.iter(),
-            &[Grantee::app(app)],
-            &fill_node(workspace, item),
-            ActionKind::Read,
-            &Context::at(tilo_clock::unix_now_ms()),
-        );
-        decision.answer == Answer::Allow && decision.grant().is_some()
+/// The people allowed to see a login include the person at the device and whoever made the
+/// running call. An agent needs a grant of its own as well. Decide them against one copy of
+/// the policy, including when the window asks for a list of many logins.
+struct Readers<'a> {
+    workspace: &'a str,
+    people: Vec<Party<'a>>,
+    agent: Option<(&'a str, Party<'a>)>,
+    app: &'a str,
+    window: Party<'a>,
+}
+
+/// A fill the people and any agent behind it may request, with what the app itself may do.
+/// Reading the names in a list spends no grant to fill a password.
+struct Fill<'a> {
+    window: Option<Answer>,
+    once: Vec<&'a GrantId>,
+}
+
+impl Fill<'_> {
+    fn allowed(&self, own: bool) -> bool {
+        self.window == Some(Answer::Allow) || (own && self.window.is_none())
     }
 
-    /// Refuse a fill of `item` that `asked_by`, whoever made the call of `app`'s action that
-    /// asked for it, holds no grant for in `workspace`'s policy: an agent needs a grant of its
-    /// person's naming it for that login, a person needs the login to be theirs to use, and the
-    /// app's own call is held to the app's grant, decided after this. Anyone else fills nothing.
-    async fn asker_may_fill(
-        &self,
+    /// Claim an approval only once the page and login match, before opening its secret.
+    async fn spend(
+        self,
+        services: &crate::PersonServices,
         workspace: &str,
-        app: &str,
-        asked_by: &Caller,
-        item: &ItemRef,
-    ) -> Result<(), ActionCallError> {
-        let acting = asked_by.acting();
-        if matches!(&acting.by, tilo_member_types::Actor::App(by) if by.as_str() == app) {
-            return Ok(());
+        own: bool,
+    ) -> Result<Option<Allowance>, ActionCallError> {
+        if self.once.is_empty() {
+            return Ok((!own).then_some(Allowance::Always));
         }
-        let who = acting
-            .agent_id()
-            .or_else(|| acting.person_id())
-            .unwrap_or("Whoever asked")
-            .to_owned();
-        let Some(policy) = self.policy_of(workspace).await else {
-            return Err(refused(not_granted(&who)));
-        };
-        let node = fill_node(workspace, item);
+        for grant in self.once {
+            services
+                .spend_once(workspace, grant)
+                .await
+                .map_err(refused)?;
+        }
+        Ok(Some(Allowance::Once))
+    }
+}
+
+impl<'a> Readers<'a> {
+    fn new(
+        policy: &'a WorkspacePolicy,
+        app: &'a str,
+        person: &str,
+        asked_by: Option<&'a Caller>,
+    ) -> Result<Self, ActionCallError> {
+        let mut people = vec![policy.party(person)];
+        let mut agent = None;
+        if let Some(caller) = asked_by {
+            let acting = caller.acting();
+            let other = if let Some((id, owner)) =
+                tilo_workspace_service::workspaces::workspace_stores::agent_of(caller)
+            {
+                agent = Some((id, policy.party_of_agent(id, owner)));
+                Some(owner)
+            } else if acting.by.app().is_some_and(|by| by.as_str() == app) {
+                caller.acting_for_person()
+            } else {
+                Some(acting.person_id().ok_or_else(|| refused(ASKED_BY_NOBODY))?)
+            };
+            if let Some(other) = other.filter(|other| *other != person) {
+                // The device's own membership was checked by `using_vault`. Someone else's
+                // running call must also be allowed to read Passwords in this workspace.
+                let party = policy.party(other);
+                let vault = collab_types::document_node(
+                    &policy.workspace,
+                    tilo_workspace_service::workspaces::vault::APP,
+                    tilo_app_id::passwords::VAULT_RECORD,
+                );
+                let cx = Context::at(tilo_clock::unix_now_ms());
+                if party.decide(&vault, ActionKind::Read, &cx).answer != Answer::Allow {
+                    return Err(refused(vault_items::ItemError::NotFound));
+                }
+                people.push(party);
+            }
+        }
+        Ok(Self {
+            workspace: &policy.workspace,
+            people,
+            agent,
+            app,
+            window: policy.party_of(Grantee::app(app)),
+        })
+    }
+
+    /// A personal denial on the item itself also hides it when a more specific grant names
+    /// the fill action. For an app, distinguish an explicit refusal from the absence of a
+    /// grant: only the latter lets it use its own login without asking.
+    fn check(&self, item: &ItemRef, action: &str) -> Result<Fill<'a>, ActionCallError> {
+        let node = login_scope(self.workspace, item);
+        let fill = node.clone().action(workspace_vault::PAGE_FILL);
         let cx = Context::at(tilo_clock::unix_now_ms());
-        let granted = if let Some((agent, person)) =
-            tilo_workspace_service::workspaces::workspace_stores::agent_of(asked_by)
-        {
-            let decision =
-                policy
-                    .party_of_agent(agent, person)
-                    .decide(&node, ActionKind::Read, &cx);
-            decision.answer == Answer::Allow && decision.grant().is_some()
-        } else if let Some(person) = acting.person_id() {
-            policy
-                .party(person)
-                .decide(&node, ActionKind::Read, &cx)
-                .answer
-                == Answer::Allow
-        } else {
-            false
+        let denied = |choice: tilo_action_policy::Decision<'_>| {
+            choice.answer == Answer::Deny && !matches!(choice.basis, Basis::NoGrant)
         };
-        if granted {
-            Ok(())
-        } else {
-            Err(refused(not_granted(&who)))
+        // A page-fill grant governs access to the entry as a read. A separate refusal of
+        // the operation itself (for example an edit) must also stand.
+        let operation = node.clone().action(action);
+        let kind = match action {
+            workspace_vault::PAGE_FILL => ActionKind::Outside,
+            workspace_vault::PAGE_LOGINS => ActionKind::Read,
+            _ => ActionKind::Undoable,
+        };
+        if self
+            .people
+            .iter()
+            .chain(self.agent.iter().map(|(_, party)| party))
+            .chain([&self.window])
+            .any(|party| denied(party.decide(&operation, kind, &cx)))
+        {
+            return Err(refused(vault_items::ItemError::NotFound));
         }
+        let mut once = Vec::new();
+        let mut check = |party: &Party<'a>| {
+            let reading = party.decide(&node, ActionKind::Read, &cx);
+            let filling = party.decide(&fill, ActionKind::Read, &cx);
+            for choice in [reading, filling] {
+                if let Some(grant) = choice.grant()
+                    && grant.lifetime == Lifetime::Once
+                    && !once.contains(&&grant.id)
+                {
+                    once.push(&grant.id);
+                }
+            }
+            (reading, filling)
+        };
+        for person in &self.people {
+            let (read, use_it) = check(person);
+            if read.answer != Answer::Allow || use_it.answer != Answer::Allow {
+                return Err(refused(vault_items::ItemError::NotFound));
+            }
+        }
+        if let Some((agent, party)) = &self.agent {
+            let (read, use_it) = check(party);
+            if denied(read) || use_it.answer != Answer::Allow || use_it.grant().is_none() {
+                return Err(refused(not_granted(agent)));
+            }
+        }
+        let (read, use_it) = check(&self.window);
+        if denied(read) || denied(use_it) {
+            return Err(refused(not_granted(self.app)));
+        }
+        Ok(Fill {
+            window: use_it.grant().map(|_| use_it.answer),
+            once,
+        })
     }
+}
 
-    /// Whether `app` may use the login `facts` describe: it kept it itself, or a grant lets it
-    /// fill pages from it.
-    async fn may_use(&self, workspace: &str, app: &str, facts: &ItemFacts) -> bool {
-        if kept_by(facts, app) {
-            return true;
-        }
-        match ItemRef::from_id(facts.id.as_str()) {
-            Some(item) => self.app_fills(workspace, app, &item).await,
-            None => false,
-        }
-    }
-
+impl crate::PersonServices {
     /// Answer `request`, one of the page login actions ([`workspace_vault::PAGE_LOGIN_ACTIONS`]), for
     /// `process`, a process of `app`'s own in `workspace` as the daemon that started it vouches
     /// for it, on its connection alone. A fill is decided as `asked_by` too: whoever made the
@@ -257,12 +334,18 @@ impl crate::PersonServices {
         self.using_vault(workspace, &device, Some(app), false)
             .await
             .map_err(|why| refused(device_may_not_read(app, &why)))?;
-        let caller = Caller::local_app(app)
-            .acting_for(hex::encode(cert.user_public_key))
-            .in_workspace(workspace);
+        if request.on_behalf_of.is_some() && asked_by.is_none() {
+            return Err(refused(ASKED_BY_NOBODY));
+        }
+        let policy = self
+            .policy_of(workspace)
+            .await
+            .ok_or_else(|| refused(ASKED_BY_NOBODY))?;
+        let readers = Readers::new(&policy, app, &hex::encode(cert.user_public_key), asked_by)?;
+        let caller = self.app_asking(app, workspace);
         match asked_of(request)? {
             VaultAction::PageLogins { site: at } => {
-                answer(&self.logins_at(workspace, app, &site(&at)?).await?)
+                answer(&self.logins_at(&readers, &site(&at)?).await?)
             }
             VaultAction::KeepPageLogin {
                 site: at,
@@ -272,7 +355,10 @@ impl crate::PersonServices {
             } => {
                 let place = site(&at)?;
                 let replacing = match &replacing {
-                    Some(item) => Some(self.usable(workspace, app, item, &place).await?.facts.id),
+                    Some(item) => Some(
+                        self.usable(&readers, item, &place, workspace_vault::KEEP_PAGE_LOGIN)
+                            .await?,
+                    ),
                     None => None,
                 };
                 let item = NewItem::new(
@@ -295,56 +381,74 @@ impl crate::PersonServices {
             }
             VaultAction::ForgetPageLogin { site: at, item } => {
                 let place = site(&at)?;
-                let id = self.usable(workspace, app, &item, &place).await?.facts.id;
+                let id = self
+                    .usable(&readers, &item, &place, workspace_vault::FORGET_PAGE_LOGIN)
+                    .await?;
                 self.changing_vault(workspace, (Some(caller.acting()), Some(request)), |items| {
                     Ok(items.remove(&id))
                 })
                 .await
                 .map_err(refused)?;
-                answer(&self.logins_at(workspace, app, &place).await?)
+                answer(&self.logins_at(&readers, &place).await?)
             }
             VaultAction::PageFill { site: at } => {
-                let item = ItemRef::addressed(&request.target, workspace_vault::PAGE_FILL)
-                    .ok_or_else(|| ActionCallError::InvalidRequest {
-                        reason:
-                            "a fill is addressed at the login it fills: vault.item:<id>#page-fill"
-                                .to_owned(),
-                    })?;
-                let place = site(&at)?;
-                let asked_by = asked_by.ok_or_else(|| refused(ASKED_BY_NOBODY))?;
-                self.asker_may_fill(workspace, app, asked_by, &item).await?;
-                let login = self.kept_login(workspace, &item, &place).await?;
-                let facts = &login.facts;
-                let own = kept_by(facts, app);
-                if !own && !self.app_fills(workspace, app, &item).await {
-                    self.ask_fill(workspace, &caller, request, &login)
-                        .map_err(refused)?;
-                    return Err(refused(asked_first(app)));
-                }
-                let what = format!("{app}'s page at {place}");
-                let released = self
-                    .changing_vault(workspace, (Some(caller.acting()), Some(request)), |items| {
-                        items.use_for(
-                            &facts.id,
-                            vault_items::ItemKind::Login,
-                            std::slice::from_ref(&place),
-                            app,
-                            UsedFor {
-                                using: PAGE_FILL_USE,
-                                what: &what,
-                                allowed: (!own).then_some(Allowance::Always),
-                            },
-                        )
-                    })
+                self.fill_page(&readers, &caller, request, site(&at)?, asked_by)
                     .await
-                    .map_err(refused)?;
-                answer(&PageFilled {
-                    username: released.username.clone(),
-                    secret: String::clone(&released.secret),
-                })
             }
             _ => Err(ActionCallError::UnknownAction),
         }
+    }
+
+    /// Inspect the addressed login only after checking who may see it, then ask or
+    /// record the use and release it to the window for its current site.
+    async fn fill_page(
+        &self,
+        readers: &Readers<'_>,
+        caller: &Caller,
+        request: &InvokeRequest,
+        place: Place,
+        asked_by: Option<&Caller>,
+    ) -> Result<Value, ActionCallError> {
+        let (workspace, app) = (readers.workspace, readers.app);
+        let item =
+            ItemRef::addressed(&request.target, workspace_vault::PAGE_FILL).ok_or_else(|| {
+                ActionCallError::InvalidRequest {
+                    reason: "a fill is addressed at the login it fills: vault.item:<id>#page-fill"
+                        .to_owned(),
+                }
+            })?;
+        let asked_by = asked_by.ok_or_else(|| refused(ASKED_BY_NOBODY))?;
+        let fill = readers.check(&item, workspace_vault::PAGE_FILL)?;
+        let login = self.kept_login(workspace, &item, &place).await?;
+        let facts = &login.facts;
+        let own = kept_by(facts, app);
+        if !fill.allowed(own) {
+            self.ask_fill(workspace, caller, request, &login, &place, asked_by)
+                .map_err(refused)?;
+            return Err(refused(asked_first(app)));
+        }
+        let allowed = fill.spend(self, workspace, own).await?;
+        let what = format!("{app}'s page at {place}");
+        let released = self
+            .changing_vault(workspace, (Some(caller.acting()), Some(request)), |items| {
+                items.use_for(
+                    &facts.id,
+                    vault_items::ItemKind::Login,
+                    std::slice::from_ref(&place),
+                    app,
+                    UsedFor {
+                        using: PAGE_FILL_USE,
+                        what: &what,
+                        allowed,
+                    },
+                )
+            })
+            .await
+            .map_err(refused)?;
+        answer(&PageFilled {
+            username: released.username.clone(),
+            secret: String::clone(&released.secret),
+        })
     }
 
     /// What `request` is answered before anything else, where it is: refused for a tilolang
@@ -422,16 +526,20 @@ impl crate::PersonServices {
     /// The logins `workspace`'s vault keeps for `site`, as `app`'s window is told them.
     async fn logins_at(
         &self,
-        workspace: &str,
-        app: &str,
+        readers: &Readers<'_>,
         site: &Place,
     ) -> Result<PageLogins, ActionCallError> {
-        let opened = self.open_vault(workspace).await.map_err(refused)?;
+        let opened = self.open_vault(readers.workspace).await.map_err(refused)?;
         let mut logins: Vec<PageLogin> = opened
             .items()
             .logins_at(site)
             .into_iter()
-            .filter_map(|facts| shown(facts, app))
+            .filter_map(|facts| shown(facts, readers.app))
+            .filter(|login| {
+                readers
+                    .check(&login.reference, workspace_vault::PAGE_LOGINS)
+                    .is_ok()
+            })
             .collect();
         // By the name each signs in with, so the page lists them the same way every time.
         logins.sort_by(|a, b| (&a.username, &a.title).cmp(&(&b.username, &b.title)));
@@ -463,19 +571,20 @@ impl crate::PersonServices {
         }
     }
 
-    /// [`Self::kept_login`] for a login `app` may change: its own, or one it may fill.
+    /// The id of a login the app may change. Approving one fill permits no change.
     async fn usable(
         &self,
-        workspace: &str,
-        app: &str,
+        readers: &Readers<'_>,
         item: &ItemRef,
         site: &Place,
-    ) -> Result<SiteLogin, ActionCallError> {
-        let login = self.kept_login(workspace, item, site).await?;
-        if !self.may_use(workspace, app, &login.facts).await {
-            return Err(refused(not_its_own(app)));
+        action: &str,
+    ) -> Result<ItemId, ActionCallError> {
+        let fill = readers.check(item, action)?;
+        let login = self.kept_login(readers.workspace, item, site).await?;
+        if !fill.once.is_empty() || !fill.allowed(kept_by(&login.facts, readers.app)) {
+            return Err(refused(not_its_own(readers.app)));
         }
-        Ok(login)
+        Ok(login.facts.id)
     }
 
     /// Ask the person `caller` acts for whether its app may fill pages from the login `facts`
@@ -487,18 +596,25 @@ impl crate::PersonServices {
         caller: &Caller,
         request: &InvokeRequest,
         SiteLogin { facts, username }: &SiteLogin,
+        place: &Place,
+        asked_by: &Caller,
     ) -> Result<(), String> {
-        let (store, records) = self
+        let (store, _) = self
             .vault_asks()
             .ok_or("This device keeps no asked records, so nobody can be asked")?;
         let app = caller.acting().app().map(ToString::to_string);
-        let target = request.target.clone();
-        let waits = store.waiting_in(workspace).into_iter().any(|waiting| {
-            waiting.caller.acting().app().map(ToString::to_string) == app
-                && store
-                    .kept_ask(&waiting.asked.record)
-                    .is_some_and(|kept| kept.request.target == target)
-        });
+        // A local question has no durable copy to look up. Match the dispatch's exact
+        // target to this person's outstanding question, including the asking app.
+        let pending = store.asked_by(VAULT_ASKS);
+        let waits = store
+            .waiting_for_caller(workspace, caller)
+            .into_iter()
+            .any(|waiting| {
+                waiting.caller.acting().app() == caller.acting().app()
+                    && pending.iter().any(|(at, target, _)| {
+                        at == &waiting.asked.record && target == &request.target
+                    })
+            });
         if waits {
             return Ok(());
         }
@@ -513,10 +629,16 @@ impl crate::PersonServices {
         if !username.is_empty() {
             shown.insert(0, Fact::new("Signs in as", username.clone()));
         }
+        if let Some(agent) = asked_by.acting().agent_id() {
+            shown.push(Fact::new(
+                "Requested by",
+                asked_by.agent_called().unwrap_or(agent),
+            ));
+        }
         let asked = AskedFacts {
             words: format!(
-                "{app} asks to fill your login {title} into a page at that site. Approve and \
-                 grant, and it fills this one login there whenever you choose it."
+                "{app} asks to fill {title} at {place}. Approve once and try again, or approve \
+                 and grant to let {app} fill this login at the listed sites in future."
             ),
             on: Some(title),
             facts: shown,
@@ -527,13 +649,10 @@ impl crate::PersonServices {
             effect: Some(tilo_actions::ActionKind::Read),
             ..AskedFacts::by(tilo_workspace_service::workspaces::asking::asked_by(caller))
         };
-        // The site the window named is the one argument kept: the ask holds no secret.
-        let request = InvokeRequest {
-            target,
-            ..request.clone()
-        };
-        records
-            .write_asked(workspace, caller, &request, &asked)
+        // The grant needs the canonical item target, and the person needs the name and
+        // site to decide. Keep the entire question on the device that showed the page.
+        store
+            .ask_here(VAULT_ASKS, workspace, caller, request, &asked)
             .map(drop)
     }
 }

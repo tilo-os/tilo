@@ -641,9 +641,10 @@ impl WritesLog {
     }
 }
 
-/// What serves `stream`, a package's native part's link, as the package of the admitted launch.
+/// What serves a native connection. A page window must still be the process of this
+/// exact ticket when the vault answers it, even if the same package starts again.
 pub type ShellNativeParts =
-    Arc<dyn Fn(&AdmittedLaunch, tilo_socket::Stream) -> Result<(), String> + Send + Sync>;
+    Arc<dyn Fn(u64, &AdmittedLaunch, tilo_socket::Stream) -> Result<(), String> + Send + Sync>;
 
 /// What the daemon's dispatch answers a person's shell with.
 #[derive(Clone)]
