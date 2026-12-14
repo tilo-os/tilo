@@ -13,6 +13,9 @@ pub enum Mode {
     /// over the default profile, or, over a profile named apart (`--profile`,
     /// `TILO_RUNTIME_PROFILE`), in an environment kept inside it: a VM host's, a test's.
     Daemon,
+    /// Serve an existing private profile while its owner reviews page sign-ins at the terminal.
+    #[cfg(target_os = "linux")]
+    PairDevices,
     Connect,
     RunApp {
         app_id: String,
@@ -138,6 +141,8 @@ pub fn parse_args(arguments: impl IntoIterator<Item = OsString>) -> io::Result<A
                 ));
             }
             Some("--connect") if mode.is_none() => mode = Some(Mode::Connect),
+            #[cfg(target_os = "linux")]
+            Some("--pair-devices") if mode.is_none() => mode = Some(Mode::PairDevices),
             Some("--run-app") if mode.is_none() => {
                 mode = Some(parse_run_app(&mut arguments)?);
                 break;
@@ -159,6 +164,12 @@ pub fn parse_args(arguments: impl IntoIterator<Item = OsString>) -> io::Result<A
         return Err(invalid("runtime profile must be absolute"));
     }
     let mode = mode.unwrap_or(Mode::Daemon);
+    #[cfg(target_os = "linux")]
+    if mode == Mode::PairDevices && !explicit_profile {
+        return Err(invalid(
+            "--pair-devices needs the server's private --profile",
+        ));
+    }
     if standalone && mode != Mode::Connect {
         return Err(invalid(
             "--standalone chooses where --connect goes: use it with --connect",

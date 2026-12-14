@@ -134,7 +134,7 @@ fn run() -> io::Result<()> {
         return tilo_dialogs::confined::run_consent_helper();
     }
     let args = daemon::parse_args(arguments)?;
-    if args.mode == daemon::Mode::Daemon {
+    if args.mode != daemon::Mode::Connect && !matches!(args.mode, daemon::Mode::RunApp { .. }) {
         if args.standalone {
             // A profile named apart keeps the daemon's environment inside it.
             daemon::validate_profile(&args.profile)?;
@@ -152,6 +152,8 @@ fn run() -> io::Result<()> {
         .try_init();
     match args.mode {
         daemon::Mode::Daemon => daemon::serve(&args.profile),
+        #[cfg(target_os = "linux")]
+        daemon::Mode::PairDevices => daemon::serve_with_device_approval(&args.profile),
         daemon::Mode::Connect => daemon::connect(
             &args.profile,
             args.standalone,

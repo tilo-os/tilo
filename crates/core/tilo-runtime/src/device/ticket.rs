@@ -13,6 +13,8 @@
 
 mod agent_key;
 mod manage;
+#[cfg(target_os = "linux")]
+pub(crate) mod pairing;
 
 pub(crate) use manage::OnThisDevice;
 

@@ -389,13 +389,35 @@ fn running(profile: &Path) -> io::Result<Status> {
 /// # Errors
 /// The daemon could not start, or it could not serve.
 pub fn serve(profile: &Path) -> io::Result<()> {
+    serving(profile)?.wait()
+}
+
+fn serving(profile: &Path) -> io::Result<Running> {
     // Heard from the daemon's first moment: before there is a person, waiting for one is all it
     // does, and a signal the caller had ignored is inherited across exec.
     let stop = crate::device::serve::Stop::default();
     let native = native_socket(profile)?;
     crate::device::serve::hear_stops(stop.clone(), crate::device::serve::STOPPED_WITHIN, native)
         .map_err(|error| io::Error::other(format!("{error:#}")))?;
-    Running::start_serving(profile, stop)?.wait()
+    Running::start_serving(profile, stop)
+}
+
+/// The same daemon, with one owner terminal for this start only. No connection to the
+/// daemon, including the CLI and agents running as the same OS account, inherits it.
+#[cfg(target_os = "linux")]
+pub(crate) fn serve_with_device_approval(profile: &Path) -> io::Result<()> {
+    use crate::device::ticket::pairing;
+
+    if serves_the_computer(profile) || crate::device::keep::config().is_none() {
+        return Err(invalid("--pair-devices needs a private server profile"));
+    }
+    let terminal = pairing::terminal()?;
+    let running = serving(profile)?;
+    let review = running
+        .services(WAITED_WITHIN)
+        .and_then(|device| pairing::review(terminal, &device, &running.stop));
+    running.stop()?;
+    review
 }
 
 /// This computer's daemon running in this process: the native endpoint the apps and `--connect`

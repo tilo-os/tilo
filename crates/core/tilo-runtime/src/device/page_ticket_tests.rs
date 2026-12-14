@@ -24,7 +24,7 @@ use super::ticket_tests::{Studio, ask_device, endpoint, enrol, no_root, root_in,
 const FOLLOW_FOR: Duration = Duration::from_secs(20);
 
 /// A tab, or a page, calling the server's ticket actions as `key` over `link`.
-async fn ask(
+pub(super) async fn ask(
     link: &TicketLink,
     key: &SigningKey,
     host: [u8; 32],
@@ -47,7 +47,7 @@ async fn ask(
 }
 
 /// A new key, as a tab makes one.
-fn new_key() -> SigningKey {
+pub(super) fn new_key() -> SigningKey {
     SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng))
 }
 
@@ -68,7 +68,7 @@ fn signed_for(root: &SigningKey, key: &SigningKey, label: &str) -> DeviceCert {
 
 /// What a tab that followed its sign-in ticket by `id` reads once it is signed in: its
 /// certificate and the server's, both as the text they were signed as.
-async fn followed(
+pub(super) async fn followed(
     link: &TicketLink,
     key: &SigningKey,
     host: [u8; 32],

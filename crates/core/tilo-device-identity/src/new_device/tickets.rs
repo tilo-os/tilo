@@ -91,6 +91,7 @@ pub enum Refusal {
     NotSignedIn,
     NotTheTab,
     Spent,
+    Declined,
 }
 
 impl Refusal {
@@ -106,6 +107,7 @@ impl Refusal {
             Self::NotSignedIn => "this ticket does not sign anything in",
             Self::NotTheTab => "this ticket was asked for by another tab",
             Self::Spent => "this ticket was used already: ask for a new one",
+            Self::Declined => "the person declined this sign-in",
         }
     }
 }
@@ -121,10 +123,16 @@ struct SignIn {
     expires_at_ns: u64,
     /// The person it is signed in for: the one the tab named, else the first whose device asked.
     person: Mutex<Option<[u8; 32]>>,
-    /// The approving device's label, once it approved.
-    by: Mutex<Option<String>>,
+    /// A decision is final, including a refusal. The approving device's name is shown to the tab.
+    decision: Mutex<Option<SignInDecision>>,
     /// The certificate the person's root signed for it, once a device of theirs approved it.
     certified: watch::Sender<Option<DeviceCert>>,
+}
+
+#[derive(Clone)]
+enum SignInDecision {
+    Allowed(String),
+    Declined,
 }
 
 impl SignIn {
@@ -133,7 +141,7 @@ impl SignIn {
     }
 
     fn spent(&self) -> bool {
-        self.certified.borrow().is_some()
+        self.decision.lock_recover().is_some()
     }
 
     /// Bind it to `person`'s device, or refuse: a ticket one person's device asked for is never
@@ -322,7 +330,7 @@ impl Tickets {
             from_page: false,
             expires_at_ns: u64::MAX,
             person: Mutex::default(),
-            by: Mutex::default(),
+            decision: Mutex::default(),
             certified,
         });
         let mut sign_ins = self.0.sign_ins.lock_recover();
@@ -382,6 +390,40 @@ impl Tickets {
             .collect()
     }
 
+    /// Commit one answer, only to the request that is still current. Another page, a device,
+    /// or a replacement request may have answered while the person was looking at it.
+    fn decide(&self, sign_in: &Arc<SignIn>, decision: SignInDecision) -> Result<(), Refusal> {
+        let requests = self.0.sign_ins.lock_recover();
+        if !requests
+            .get(&sign_in.secret())
+            .is_some_and(|now| Arc::ptr_eq(now, sign_in))
+            || sign_in.expires_at_ns <= tilo_clock::unix_now_ns()
+        {
+            return Err(Refusal::Unknown);
+        }
+        let mut answer = sign_in.decision.lock_recover();
+        if answer.is_some() {
+            return Err(Refusal::Spent);
+        }
+        *answer = Some(decision);
+        drop(answer);
+        drop(requests);
+        Ok(())
+    }
+
+    /// Refuse a page already waiting for this person. A request naming no person or a
+    /// non-page key is never claimed or denied by this review.
+    ///
+    /// # Errors
+    /// The request is no longer pending here, or does not belong to this person.
+    pub fn decline_page(&self, person: [u8; 32], secret: &str) -> Result<(), Refusal> {
+        let sign_in = self.sign_in(secret)?;
+        if !sign_in.from_page || *sign_in.person.lock_recover() != Some(person) {
+            return Err(Refusal::NotThisPerson);
+        }
+        self.decide(&sign_in, SignInDecision::Declined)
+    }
+
     /// Sign in the key the ticket whose secret is `secret` waits for, with `cert`, the
     /// certificate `person`'s root signed for exactly that key ([`Tab::certificate`]), approved by
     /// their device named `by`.
@@ -410,11 +452,12 @@ impl Tickets {
         {
             return Err("this key was revoked: it is signed in no more".to_owned());
         }
-        *sign_in.by.lock_recover() =
-            Some(by.map(str::trim).filter(|by| !by.is_empty()).map_or_else(
-                || "Your device".to_owned(),
-                |by| by.chars().take(64).collect(),
-            ));
+        let label = by.map(str::trim).filter(|by| !by.is_empty()).map_or_else(
+            || "Your device".to_owned(),
+            |by| by.chars().take(64).collect(),
+        );
+        self.decide(&sign_in, SignInDecision::Allowed(label))
+            .map_err(|why| why.message().to_owned())?;
         let answer = json!({
             "label": cert.device_label,
             "device": hex::encode(cert.device_public_key),
@@ -836,11 +879,24 @@ impl Tickets {
             from_page: true,
             expires_at_ns,
             person: Mutex::new(named),
-            by: Mutex::default(),
+            decision: Mutex::default(),
             certified: watch::Sender::new(None),
         });
         let mut sign_ins = self.0.sign_ins.lock_recover();
         sign_ins.retain(|_, kept| kept.expires_at_ns.saturating_add(KEEP_ANSWERED_NS) > now);
+        // A tab starting again replaces its old request. Never act on a previous prompt,
+        // even if the new request has the same public key, label and comparison code.
+        for previous in sign_ins.values() {
+            if previous.from_page
+                && previous.tab.device_public_key == sign_in.tab.device_public_key
+                && *previous.person.lock_recover() == named
+            {
+                previous
+                    .decision
+                    .lock_recover()
+                    .get_or_insert(SignInDecision::Declined);
+            }
+        }
         sign_ins.insert(sign_in.secret(), Arc::clone(&sign_in));
         drop(sign_ins);
         Ok(Shown::SignIn(sign_in))
@@ -929,11 +985,12 @@ impl Tickets {
                 let mut answer = Map::new();
                 let person = *sign_in.person.lock_recover();
                 if let Some(person) = person {
-                    let by = sign_in
-                        .by
-                        .lock_recover()
-                        .clone()
-                        .unwrap_or_else(|| "Your device".to_owned());
+                    let decision = sign_in.decision.lock_recover().clone();
+                    let by = match decision {
+                        Some(SignInDecision::Declined) => return Err(Refusal::Declined),
+                        Some(SignInDecision::Allowed(by)) => by,
+                        None => "Your device".to_owned(),
+                    };
                     answer.insert(
                         "claimed".to_owned(),
                         json!({ "user": hex::encode(person), "by": by }),
