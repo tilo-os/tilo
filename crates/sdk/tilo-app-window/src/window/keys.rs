@@ -56,7 +56,10 @@ pub(super) fn field_after_enter(tree: &UiNode, key: &str) -> Option<String> {
 }
 
 pub(super) enum Press {
-    Lead(String),
+    Lead {
+        field: String,
+        select: bool,
+    },
     Commit,
     /// Fire this event of this control, with the value it carries (the key pressed, for a
     /// control that hears which of its keys it was).
@@ -224,7 +227,7 @@ fn declared_within(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) ->
     })
 }
 
-pub(super) fn declares(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> bool {
+fn declares(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> bool {
     let one = matches!(
         node.props.get("key"),
         Some(Value::Text(key))
@@ -252,8 +255,10 @@ fn path_to<'a>(node: &'a UiNode, key: &str) -> Option<Vec<&'a UiNode>> {
     })
 }
 
-pub(super) fn text_field(node: &UiNode) -> bool {
-    node.kind == crate::adapter::kind("TextInput") || node.kind == crate::adapter::kind("RichInput")
+fn keyed_field(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> bool {
+    (node.kind == crate::adapter::kind("TextInput")
+        || node.kind == crate::adapter::kind("RichInput"))
+        && declares(node, pressed)
 }
 
 fn one_line(node: &UiNode) -> bool {
@@ -264,8 +269,29 @@ fn one_line(node: &UiNode) -> bool {
         )
 }
 
-pub(super) fn field_takes_a_press(node: &UiNode, key: &str) -> bool {
-    node_at(node, key).is_some_and(|field| one_line(field) && field.events.contains_key("submit"))
+/// Prefer the focused field when several declare the same key. A field can ask the shortcut
+/// to select its text each time, leaving submission to Enter.
+pub(super) fn field_press(
+    node: &UiNode,
+    focused: Option<&str>,
+    pressed: &tilo_ui_base::platform::Shortcut,
+) -> Option<Press> {
+    let field = focused
+        .and_then(|key| node_at(node, key))
+        .filter(|field| keyed_field(field, pressed))
+        .or_else(|| focus_field(node, pressed))?;
+    let select = crate::reconcile::flag(field, "select_on_key");
+    if !select
+        && focused == Some(field.key.as_str())
+        && one_line(field)
+        && field.events.contains_key("submit")
+    {
+        return Some(Press::Commit);
+    }
+    Some(Press::Lead {
+        field: field.key.clone(),
+        select,
+    })
 }
 
 pub(super) fn node_at<'a>(node: &'a UiNode, key: &str) -> Option<&'a UiNode> {
@@ -280,16 +306,16 @@ pub(super) fn takes_typing(widget: &dyn Widget) -> bool {
         || widget.children().into_iter().any(takes_typing)
 }
 
-/// The node key of the text field in `node`'s tree that declares the press `pressed`: the entry at
+/// The text field in `node`'s tree that declares the press `pressed`: the entry at
 /// the end of a list, where the app's key puts the person instead of making an empty item. It
 /// answers before any control: a header or bar button that names the same key leads the person to
 /// the entry the app wrote for it.
-pub(super) fn focus_field(
-    node: &UiNode,
+pub(super) fn focus_field<'a>(
+    node: &'a UiNode,
     pressed: &tilo_ui_base::platform::Shortcut,
-) -> Option<String> {
-    if text_field(node) && declares(node, pressed) {
-        return Some(node.key.clone());
+) -> Option<&'a UiNode> {
+    if keyed_field(node, pressed) {
+        return Some(node);
     }
     node.children
         .iter()

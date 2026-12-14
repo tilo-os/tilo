@@ -2253,6 +2253,74 @@ fn shown_value(harness: &ui::headless::Driver, name: &str) -> Option<String> {
         .and_then(|(_, node)| node.value().map(str::to_owned))
 }
 
+/// A header field that opts into selection takes a replacement from elsewhere in the window
+/// and again from the field itself. Only Enter sends the value.
+#[test]
+fn a_fields_shortcut_selects_its_text_on_first_and_repeated_focus() {
+    let mut field = named_field("location", "Location");
+    field.props.insert("key".to_owned(), Value::text("Ctrl+L"));
+    field
+        .props
+        .insert("select_on_key".to_owned(), Value::Bool(true));
+    field
+        .events
+        .insert("submit".to_owned(), wire::Event::default());
+    let (mut app, mut harness) = drawn(&[
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: shell_node(
+                "shell",
+                &[],
+                vec![
+                    ("leading", vec![field]),
+                    ("content", vec![named_field("editor", "Editor")]),
+                ],
+            ),
+            front: None,
+            capture_protected: false,
+        },
+        ToUi::Bound {
+            level: Level::Root,
+            key: "location".to_owned(),
+            value: Value::text("First location"),
+            acked: 0,
+        },
+        ToUi::Bound {
+            level: Level::Root,
+            key: "editor".to_owned(),
+            value: Value::text("My notes"),
+            acked: 0,
+        },
+    ]);
+    harness.click_named("editor").unwrap();
+    harness.relayout();
+    for replacement in ["north", "south"] {
+        press(&mut harness, &["command"], "l");
+        harness.relayout();
+        assert_eq!(
+            drawn_window(&mut harness).focused_field().as_deref(),
+            Some("location")
+        );
+        assert!(
+            fired(&mut app).is_empty(),
+            "the shortcut leaves the draft unsent"
+        );
+        type_without_a_frame(&mut harness, replacement);
+        drawn_window(&mut harness).flush();
+        harness.relayout();
+        assert_eq!(field_text(&harness, "Location"), replacement);
+        assert_eq!(field_text(&harness, "Editor"), "My notes");
+    }
+    harness.key("Enter");
+    drawn_window(&mut harness).flush();
+    assert!(matches!(
+        &fired(&mut app)[..],
+        [ToApp::Fire { key, event, value: Some(Value::Text(text)), .. }]
+            if key == "location" && event == "submit" && text == "south"
+    ));
+}
+
 /// The entry a list's next item is typed in declares the primary action's key: pressed there, the
 /// key commits what was typed through the entry's own submit, instead of making an empty item.
 #[test]

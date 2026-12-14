@@ -304,7 +304,7 @@ impl Described for NavShell {
             shell = shell.content_header(title.unwrap_or_default(), actions);
         }
         if let Some(leading) = leading {
-            shell = shell.content_header_leading(leading);
+            shell.stage_control(Some(leading));
         }
         shell.set_content_title_short(title_short.unwrap_or_default());
         if let Some(count) = count_of(count) {
@@ -426,6 +426,11 @@ pub(super) struct ActionsEdit {
 }
 
 impl NavShell {
+    fn stage_control(&mut self, control: Option<Element>) {
+        self.inputs.borrow_mut().content_control = control.is_some();
+        self.set_content_header_leading(control);
+    }
+
     fn take_header_actions(&mut self, column: Column) -> Vec<Element> {
         if let Some(Some(staged)) = self.pending.actions.get_mut(column.index()) {
             return std::mem::take(staged);
@@ -551,7 +556,7 @@ impl PartViews for NavShell {
 
     fn insert(&mut self, index: usize, view: Element) {
         if matches!(self.part_edit, Some(PartEdit::Leading)) {
-            self.set_content_header_leading(Some(view));
+            self.stage_control(Some(view));
             return;
         }
         if matches!(self.part_edit, Some(PartEdit::Band)) {
@@ -579,7 +584,7 @@ impl PartViews for NavShell {
 
     fn remove(&mut self, index: usize) {
         if matches!(self.part_edit, Some(PartEdit::Leading)) {
-            self.set_content_header_leading(None);
+            self.stage_control(None);
             return;
         }
         if matches!(self.part_edit, Some(PartEdit::Band)) {
@@ -624,7 +629,7 @@ impl PartViews for NavShell {
 
     fn replace(&mut self, index: usize, view: Element) {
         if matches!(self.part_edit, Some(PartEdit::Leading)) {
-            self.set_content_header_leading(Some(view));
+            self.stage_control(Some(view));
             return;
         }
         if matches!(self.part_edit, Some(PartEdit::Band)) {

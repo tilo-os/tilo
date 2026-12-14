@@ -6014,6 +6014,12 @@
           "data": true
         },
         {
+          "name": "select_on_key",
+          "doc": "Pressing the field's shortcut selects its text for copying or replacement. Repeating the shortcut while the field has focus selects it again. Enter still submits.",
+          "type": "bool",
+          "data": true
+        },
+        {
           "name": "submit_label",
           "doc": "What that action is called, as the person reads it (\"New item\", \"Send\"): the field's accessibility default action is labelled with it, as the on-screen keyboard's Return is.",
           "type": {

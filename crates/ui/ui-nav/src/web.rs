@@ -169,7 +169,7 @@ impl WebRender for NavShell {
             } else {
                 props.title.as_deref()
             };
-            if let Some(t) = title.filter(|s| !s.is_empty()) {
+            if let Some(t) = title.filter(|s| !has_leading && !s.is_empty()) {
                 let _ = write!(out, "<h1 class=\"w-nav-title\">{}</h1>", escape(t));
             }
             if let Some(cnt) = props.count

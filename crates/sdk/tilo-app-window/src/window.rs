@@ -14,8 +14,8 @@ use std::cell::RefCell;
 mod keys;
 mod page;
 use keys::{
-    Press, declares, field_after_enter, field_takes_a_press, focus_field, level_of, node_at,
-    rect_of, shortcut_action_where, shortcut_declared, takes_typing, text_field,
+    Press, field_after_enter, field_press, focus_field, level_of, node_at, rect_of,
+    shortcut_action_where, shortcut_declared, takes_typing,
 };
 mod moved;
 pub(crate) mod rebind;
@@ -1184,7 +1184,7 @@ impl AppWindow {
                 focus_field(built, &tilo_ui_base::platform::Shortcut::from(key.as_str()))
             })
         {
-            self.focus_request = Some(field);
+            self.focus_request = Some(field.key.clone());
             self.flush();
             return;
         }
@@ -4341,20 +4341,8 @@ impl AppWindow {
     fn press_as_declared(&self, pressed: &tilo_ui_base::platform::Shortcut) -> Option<Press> {
         let built = self.built.as_ref()?;
         let focused = self.focused_control();
-        // A key a text field declares is the field's: where the keyboard is already in it, it
-        // carries the key out there, on the item the person is on, instead of sending them to the
-        // first field of the window that names it.
-        if let Some(field) = focused.as_deref().filter(|field| {
-            node_at(built, field).is_some_and(|field| text_field(field) && declares(field, pressed))
-        }) {
-            return Some(if field_takes_a_press(built, field) {
-                Press::Commit
-            } else {
-                Press::Lead(field.to_owned())
-            });
-        }
-        if let Some(field) = focus_field(built, pressed) {
-            return Some(Press::Lead(field));
+        if let Some(press) = field_press(built, focused.as_deref(), pressed) {
+            return Some(press);
         }
         if let Some(found) = shortcut_action_where(built, focused.as_deref(), pressed) {
             return Some(Press::Run(found.0, found.1, found.2));
@@ -4374,7 +4362,7 @@ impl AppWindow {
     fn press_leads_a_field(&self, key: &str) -> Option<String> {
         let built = self.built.as_ref()?;
         let declared = shortcut_declared(built, key)?;
-        focus_field(built, &declared)
+        focus_field(built, &declared).map(|field| field.key.clone())
     }
 
     /// Send what the person typed after each press the app ran since, into the view a press opened
@@ -6461,7 +6449,16 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
                 self.enter_press(ctx);
             }
             // The keyboard goes to the field the key leads to, which takes it from there.
-            Press::Lead(field) => {
+            Press::Lead { field, select } => {
+                if select
+                    && let Some(input) =
+                        tilo_ui_base::widget::find_test_id_mut(self.body.as_mut(), &field).and_then(
+                            tilo_ui_base::widget::find_mut::<tilo_ui_controls::widget::TextInput>,
+                        )
+                    && !input.is_disabled()
+                {
+                    input.select_all();
+                }
                 self.focus_request = Some(field);
                 self.take_events();
             }

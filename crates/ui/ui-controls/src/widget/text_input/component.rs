@@ -51,6 +51,10 @@ pub struct TextInputProps {
     /// entry rather than making an empty item. Never drawn here.
     #[component(data)]
     pub key: Option<String>,
+    /// Pressing the field's shortcut selects its text for copying or replacement. Repeating
+    /// the shortcut while the field has focus selects it again. Enter still submits.
+    #[component(data)]
+    pub select_on_key: bool,
     /// Enter was pressed: what was typed is done (a list's entry), carried with it. With it,
     /// Enter ends the text rather than breaking its line; Shift+Enter still breaks a wrapping
     /// field's line.
@@ -129,6 +133,7 @@ impl Default for TextInputProps {
             previous: None,
             entry: false,
             key: None,
+            select_on_key: false,
             submit: Event::None,
             submit_label: None,
             select: Event::None,
@@ -206,6 +211,7 @@ impl Described for TextInput {
             previous,
             entry,
             key: _,
+            select_on_key: _,
             submit,
             submit_label,
             select,
@@ -318,6 +324,7 @@ impl Described for TextInput {
             previous,
             entry,
             key: _,
+            select_on_key: _,
             submit,
             submit_label,
             select,

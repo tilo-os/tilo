@@ -1032,7 +1032,12 @@ fn place_header(
         let spare = (end - start).max(0.0);
         let (lw, lh) = measure(ctx, index, Some(spare))?;
         if let Some(slot) = placed.get_mut(index) {
-            *slot = Some(centred(start, lw.min(spare), lh));
+            let width = if column == Column::Content && inputs.content_control {
+                spare
+            } else {
+                lw.min(spare)
+            };
+            *slot = Some(centred(start, width, lh));
         }
     }
     let placed_at = |index: usize| placed.get(index).copied().flatten().unwrap_or(Rect::ZERO);

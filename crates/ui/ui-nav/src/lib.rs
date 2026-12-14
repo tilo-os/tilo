@@ -594,6 +594,9 @@ struct Inputs {
     /// The app declared its own rows for the window's More: the More stands whether or not an
     /// action of the header had to fold into it.
     app_menu: bool,
+    /// The declared content control takes the title's space. The title still
+    /// names the window for the shell, switcher and accessibility.
+    content_control: bool,
     titled: [bool; 4],
     actions: [usize; 4],
     leading: [bool; 4],
@@ -681,6 +684,7 @@ impl Default for Inputs {
             titled: [false; 4],
             actions: [0; 4],
             leading: [false; 4],
+            content_control: false,
             content_back: false,
             nothing_listed: false,
             toolbar_in_bar: false,
@@ -1741,7 +1745,8 @@ impl NavShell {
                 self.filter.is_some() && !(inputs.toolbar_in_bar && self.window_search);
             for column in Column::ALL {
                 let header = at(&self.headers, column);
-                *at_mut(&mut inputs.titled, column) = header.title.is_shown();
+                let control = column == Column::Content && inputs.content_control;
+                *at_mut(&mut inputs.titled, column) = !control && header.title.is_shown();
                 *at_mut(&mut inputs.actions, column) = at(&self.pending.actions, column)
                     .as_ref()
                     .map_or(header.actions.len(), Vec::len);
