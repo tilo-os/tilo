@@ -80,6 +80,55 @@ public enum EngineScript {
         return data.flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
     }
 
+    /// The authenticated task actions share the device's status observer
+    /// with Files. This part of the bridge needs neither a page nor a window.
+    static let handoffTransport = #"""
+    // Observe the original invocation. A lost receipt is never a reason to
+    // repeat a write, or to accept an answer for a different invocation.
+    const settled = async (answer, current = () => true) => {
+      const deadline = Date.now() + 85_000;
+      let unknowns = 0;
+      while (current(answer) && answer?.invocation && typeof device.status === 'function' && Date.now() < deadline) {
+        if (['accepted', 'progress', 'item'].includes(answer.state)) {
+          unknowns = 0; const before = Date.now();
+          answer = await device.status(answer.invocation);
+          if (Date.now() - before < 100 && ['accepted', 'progress', 'item'].includes(answer?.state)) await new Promise(r => setTimeout(r, 200));
+        } else if (answer.state === 'unknown' && unknowns < 3) {
+          unknowns++; await new Promise(r => setTimeout(r, 500));
+          if (!current(answer)) break;
+          answer = await device.status(answer.invocation);
+        } else break;
+      }
+      return answer;
+    };
+    const handoffs = new Set(['submit_assignment', 'recent_assignments', 'assignment_status', 'request_review', 'answer_assignment', 'continue_assignment', 'recover_assignment']);
+    // A selection belongs to the device and workspace where it was captured.
+    // Only the person's handoff verbs are reachable, never the worker's receipt verbs.
+    const handoff = async (given, request) => {
+      const provider = 'so.tilo.tasks';
+      if (!holds(given) || !handoffs.has(request?.action)) return unknown(provider, 'handoff');
+      const {person, workspace, action, id, invocation, arguments: args} = request;
+      const here = () => device && person && workspace && device.person === person && device.workspace === workspace;
+      if (!here()) return noDevice();
+      const submitting = action === 'submit_assignment';
+      const root = submitting || action === 'recent_assignments';
+      if (!invocation || (root ? id !== null : typeof id !== 'string' || !id.startsWith('root-')) ||
+          (submitting && args?.independent !== true) ||
+          ((submitting || action === 'request_review') && (args?.who?.agent?.person !== person || args.submission !== invocation))) {
+        return unknown(provider, action);
+      }
+      const resource = root ? `tl:${provider}` : `tl:${provider}:${id}`;
+      try {
+        const current = answer => here() && answer?.invocation === invocation;
+        const answer = await settled(await device.invoke({provider, address: {resource, action}}, args, {invocation}), current);
+        if (!current(answer)) return JSON.stringify({error: {code: 'unanswered'}});
+        if (answer.state === 'cancelled') return JSON.stringify({error: {code: 'cancelled', reason: answer.message ?? ''}});
+        return JSON.stringify({ok: without({state: answer.state, error: answer.error ?? null,
+          value: answer.state === 'succeeded' ? answer.output?.value ?? null : null}, '')});
+      } catch (error) { return JSON.stringify({error: failure(error)}); }
+    };
+    """#
+
     private static let source = #"""
     (() => {
       'use strict';
@@ -442,6 +491,7 @@ public enum EngineScript {
         JSON.stringify({error: {code: 'unknown_action', reason: `no action addressed by (${provider}, ${action})`}});
       const noDevice = () =>
         JSON.stringify({error: {code: 'unavailable', reason: 'This page hands a native app no way to its person\'s own providers'}});
+      \#(handoffTransport)
       // The steps of putting one or more files into the workspace this page is in (`put` below).
       const putSteps = new Set(['offered', 'begin', 'append', 'finish', 'many']);
 
@@ -569,22 +619,12 @@ public enum EngineScript {
             return variant ? {code: variant.toLowerCase(), message: String(typeof body === 'string' ? body : (body?.reason ?? body?.message ?? variant))} : {code: 'failed', message: String(err)};
           };
           try {
-            let answer = await device.invoke({provider: `workspace:${device.workspace}`, address: {resource: 'app.so.tilo.file-explorer', action}},
-              argument && Object.keys(argument).length ? argument : null);
-            const deadline = Date.now() + 85_000;
-            let unknowns = 0;
-            while (answer?.invocation && typeof device.status === 'function' && Date.now() < deadline) {
-              if (['accepted', 'progress', 'item'].includes(answer.state)) {
-                unknowns = 0; const before = Date.now();
-                answer = await device.status(answer.invocation);
-                if (Date.now() - before < 100 && (answer?.state === 'accepted' || answer?.state === 'progress')) await new Promise(r => setTimeout(r, 200));
-              } else if (answer.state === 'unknown' && unknowns < 3) {
-                unknowns++; await new Promise(r => setTimeout(r, 500)); answer = await device.status(answer.invocation);
-              } else break;
-            }
+            const answer = await settled(await device.invoke({provider: `workspace:${device.workspace}`, address: {resource: 'app.so.tilo.file-explorer', action}},
+              argument && Object.keys(argument).length ? argument : null));
             return JSON.stringify({ok: without({state: answer?.state ?? null, value: answer?.output?.value ?? null, error: normErr(answer?.error)}, '')});
           } catch (error) { return JSON.stringify({error: failure(error)}); }
         },
+        handoff,
         // The tasks of the person's assistant are issues of the workspace's tracker, which this
         // page does not hold: it shows Chat. They are asked of the workspace's server as the
         // person on this device: the read of the tracker's issues and the action that files one,

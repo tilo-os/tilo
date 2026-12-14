@@ -12,6 +12,33 @@
 // is handed to anyone and the entry hands off to the server-rendered `/w/<workspace>` page as
 // usual.
 import {followRefusal} from './session-refusal.mjs';
+import {settledAction} from './native-actions.mjs';
+import {nativeAgentAction} from './native-agents.mjs';
+import {nativeChatAction, nativeChatRows} from './native-chat.mjs';
+import {nativeTaskAction} from './native-tasks.mjs';
+
+// The native client has two entry points. Both use the admitted peer. Only
+// an unrecognized address falls through. Never retry a refused operation.
+async function nativeInvocation(peer, target, argument, options) {
+  const person = peer.userPublicKey;
+  const workspace = peer.workspace;
+  const check = () => {
+    if (peer.userPublicKey !== person || peer.workspace !== workspace) {
+      throw Object.assign(new Error('The workspace changed.'), {code: 'unavailable'});
+    }
+  };
+  for (const serve of [nativeAgentAction, nativeChatAction, nativeTaskAction]) {
+    const answer = await serve(peer, target, argument, options);
+    check();
+    if (answer != null) return answer;
+  }
+  // New Apple clients follow their own handoff receipts. For the original
+  // personal actions a single response must include the terminal state.
+  if (target?.provider === 'so.tilo.assistant' || target?.provider === 'tilo.initiative') {
+    return settledAction(peer, target, argument, options);
+  }
+  return peer.actions.once(target, argument, options);
+}
 
 /** Whether a native host (e.g. `TiloLive`) is present in this document. */
 export function nativeHostPresent(host = globalThis.tiloNativeHost) {
@@ -45,7 +72,7 @@ export function deviceEntry({peer, ownWorkspace}, pace = {}) {
     person: peer.userPublicKey ?? null,
     workspace: peer.workspace ?? null,
     catalogue: query => actions.catalogue(query),
-    invoke: (target, argument, options) => actions.once(target, argument, options),
+    invoke: (target, argument, options) => nativeInvocation(peer, target, argument, options),
     status: invocation => actions.observe(invocation, {waitMs: 10_000}),
     ownWorkspace: () => {
       if (typeof ownWorkspace !== 'function') throw new Error('unknown_action: This page cannot ask for the person\'s own workspace');
@@ -184,12 +211,18 @@ export function attachNativeHost({
   const root = document?.documentElement?.dataset;
   const defaultApp = route?.target?.app ?? null;
   const defaultProvider = defaultApp ? `record:${defaultApp}:` : (peer.workspace ? `workspace:${peer.workspace}` : null);
-  let cachedRows = [];
+  const chatRows = defaultApp === 'so.tilo.chat' ? nativeChatRows() : [];
+  let cachedRows = chatRows;
   const refreshCatalogue = async () => {
     if (typeof peer.actions?.catalogue !== 'function') return;
     try {
-      const reply = await peer.actions.catalogue(defaultProvider ? {provider: defaultProvider} : {});
-      cachedRows = Array.isArray(reply?.actions) ? reply.actions : [];
+      const provider = defaultApp ?? defaultProvider;
+      const reply = await peer.actions.catalogue(provider ? {provider} : {});
+      const rows = Array.isArray(reply?.rows)
+        ? reply.rows.filter(row => row?.action?.address && row.provider === provider)
+          .map(row => ({...row.action, provider: row.provider}))
+        : Array.isArray(reply?.actions) ? reply.actions : [];
+      cachedRows = [...rows, ...chatRows];
     } catch { /* refreshed on next change or invoke */ }
   };
   void refreshCatalogue();
@@ -240,7 +273,7 @@ export function attachNativeHost({
       const matched = cachedRows.find(row => row?.address?.resource === resource && row?.address?.action === action);
       const provider = matched?.provider ?? defaultProvider;
       if (!provider) throw Object.assign(new Error(`no action addressed by (${resource}, ${action})`), {code: 'unknown_action'});
-      return peer.actions.once(
+      return nativeInvocation(peer,
         {provider, address: {resource, action}},
         args && Object.keys(args).length ? args : null,
         {confirmation: confirm ? {kind: 'confirmed'} : null},

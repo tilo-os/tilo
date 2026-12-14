@@ -238,7 +238,7 @@ public final class PageCheck {
       if (%LIVE% && out.link) {
         if (typeof WebTransport !== 'function') out.live = 'this web view has no WebTransport';
         else {
-          const session = new WebTransport(`${out.link}/peer/v1/link/session`,
+          const session = new WebTransport(`${out.link}/peer/v1/link/live-session`,
             pin ? {serverCertificateHashes: [{algorithm: 'sha-256', value: new Uint8Array(pin)}]} : {});
           out.live = await Promise.race([
             session.ready.then(() => 'opened', error => `refused: ${error}`),

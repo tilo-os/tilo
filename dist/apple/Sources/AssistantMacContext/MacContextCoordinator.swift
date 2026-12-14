@@ -6,6 +6,86 @@ import EventKit
 import Foundation
 import TiloLive
 
+/// The page can change while a local read is running. A new sign-in, even back into the
+/// same workspace, must not finish work from the old page. Save the approved sources
+/// separately from the onboarding flag and cached content hashes.
+struct MacContextScope: Equatable {
+    private let session = UUID()
+    private let route: TiloEngine.State
+    private let workspace: String
+    private let deviceID: String
+    private let preference: String
+    let key: String
+
+    init?(personID: String, workspaceID: String, deviceID: String, site: String, route: TiloEngine.State) {
+        let person = personID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let workspace = workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !person.isEmpty, !workspace.isEmpty, !deviceID.isEmpty else { return nil }
+        self.workspace = workspace
+        self.deviceID = deviceID
+        self.route = route
+        self.key = "\(person):\(workspace)"
+        self.preference = "TiloMacContext.\(site).\(deviceID).\(person):\(workspace)"
+    }
+
+    func matches(_ state: TiloEngine.State) -> Bool {
+        guard route == state, case .open(let path) = state, let here = EngineAddress.workspace(of: path) else { return false }
+        return here == "/me" || here.split(separator: "/").last == workspace.split(separator: "/").last
+    }
+
+    func selected(in defaults: UserDefaults) -> Set<MacContextSource> {
+        let names = defaults.stringArray(forKey: preference + ".selected") ?? defaults.stringArray(forKey: "TiloMacContextEnabledSources")
+        return names.map { Set($0.compactMap(MacContextSource.init(rawValue:))) } ?? Set(MacContextSource.allCases)
+    }
+
+    func select(_ sources: Set<MacContextSource>, in defaults: UserDefaults) {
+        defaults.set(sources.map(\.rawValue).sorted(), forKey: preference + ".selected")
+    }
+
+    private func allowBackground(_ sources: Set<MacContextSource>, in defaults: UserDefaults) {
+        defaults.set(sources.map(\.rawValue).sorted(), forKey: preference + ".scanned")
+    }
+
+    func baseHash(in defaults: UserDefaults) -> String? {
+        defaults.string(forKey: preference + ".baseHash")
+    }
+
+    /// Only a response for this device can confirm a baseline for later deltas.
+    /// A server's hash is opaque. Its storage encoding differs from the Mac's.
+    @discardableResult
+    func acknowledge(_ response: DeviceContextStatusDTO, in defaults: UserDefaults) -> Bool {
+        guard let own = response.devices.first(where: { $0.deviceId == deviceID }),
+              !own.presentSources.isEmpty, !own.contentHash.isEmpty, own.contentHash != "uploading" else {
+            revoke(nil, in: defaults)
+            return false
+        }
+        defaults.set(own.contentHash, forKey: preference + ".baseHash")
+        return true
+    }
+
+    @discardableResult
+    func recordLocalScan(_ sources: Set<MacContextSource>, response: DeviceContextStatusDTO, in defaults: UserDefaults) -> Bool {
+        guard acknowledge(response, in: defaults),
+              let own = response.devices.first(where: { $0.deviceId == deviceID }) else { return false }
+        allowBackground(sources.filter { own.enabledSources.contains($0.rawValue) }, in: defaults)
+        return true
+    }
+
+    func revoke(_ source: MacContextSource?, in defaults: UserDefaults) {
+        let allowed = defaults.stringArray(forKey: preference + ".scanned") ?? []
+        var remaining = Set(allowed.compactMap(MacContextSource.init(rawValue:)))
+        if let source { remaining.remove(source) } else { remaining.removeAll() }
+        if remaining.isEmpty { defaults.removeObject(forKey: preference + ".baseHash") }
+        allowBackground(remaining, in: defaults)
+    }
+
+    func allowsBackground(_ sources: Set<MacContextSource>, in defaults: UserDefaults) -> Bool {
+        guard baseHash(in: defaults) != nil, !sources.isEmpty,
+              let allowed = defaults.stringArray(forKey: preference + ".scanned") else { return false }
+        return sources.allSatisfy { allowed.contains($0.rawValue) }
+    }
+}
+
 /// Ongoing macOS background sync coordinator for `so.tilo.assistant/assistant.context`.
 @MainActor
 public final class MacContextCoordinator {
@@ -22,8 +102,19 @@ public final class MacContextCoordinator {
     private var listeners: [UUID: AsyncStream<MacContextState>.Continuation] = [:]
     public var onDistillationCompleted: (@MainActor () async -> Void)?
 
-    private var isSignedIn = false, pendingBWCLI = false
-    private var activeWorkspaceKey: String?
+    private var pendingBWCLI = false
+    private var session: MacContextScope?
+    private var current: MacContextScope? {
+        guard !Task.isCancelled, let session, session.matches(engine.state) else { return nil }
+        return session
+    }
+    private var backgroundScope: MacContextScope? {
+        guard let scope = current, state.hasCompletedOnboardingStep,
+              scope.allowsBackground(state.enabledSources, in: defaults) else { return nil }
+        return scope
+    }
+    private var scanTask: Task<Void, Error>?
+    private var scanID: UUID?
     private var lastSyncedHash = "", lastGitEmail = "", lastDisplayName = ""
     private var lastSyncedSectionHashes: [MacContextSource: String] = [:]
     private var lastAutoScanAt: Date?
@@ -33,7 +124,7 @@ public final class MacContextCoordinator {
     private var eventStore: EKEventStore?
     private var confirmedGrants: Set<MacContextPermissionKind> = []
 
-    private var stagedDevAuth: [String: MacMigration.LocalDevAuthCandidate] = [:]
+    private var stagedDevAuth: [String: URL] = [:]
     private var devAuthBindings: [DeviceDevAuthBindingPayload] = []
     private var stagedProjects: [String: MacProjectScanner.DiscoveredProject] = [:]
     private var projectSyncTasks: [String: Task<Void, Never>] = [:]
@@ -73,11 +164,28 @@ public final class MacContextCoordinator {
     }
 
     private func cancelBackgroundTasks() {
-        periodicTask?.cancel(); periodicTask = nil
+        stopWatchingSources()
+        cancelScan()
         distillPollTask?.cancel(); distillPollTask = nil
         mcpPollTask?.cancel(); mcpPollTask = nil
+    }
+
+    private func cancelScan() {
+        scanTask?.cancel(); scanTask = nil; scanID = nil
+        if state.isScanning { publish { $0.isScanning = false } }
+    }
+
+    private func stopWatchingSources() {
+        periodicTask?.cancel(); periodicTask = nil
         walDebounceTask?.cancel(); walDebounceTask = nil
         walWatchSources.forEach { $0.cancel() }; walWatchSources.removeAll()
+    }
+
+    private func updateSourceWatchers() {
+        stopWatchingSources()
+        guard backgroundScope != nil else { return }
+        startPeriodicLoopIfNeeded()
+        installLiveDatabaseWatchers()
     }
 
     // MARK: Stream & state helpers
@@ -95,57 +203,65 @@ public final class MacContextCoordinator {
     private func updateItem<T: Identifiable>(_ kp: WritableKeyPath<MacContextState, [T]>, id: String, _ mutate: (inout T) -> Void) where T.ID == String {
         publish { s in if let i = s[keyPath: kp].firstIndex(where: { $0.id == id }) { mutate(&s[keyPath: kp][i]) } }
     }
-    private func triggerQuietResyncIfNeeded() { if state.hasSyncedData && !state.isScanning { Task { [weak self] in try? await self?.scanAndSyncNow(forceUpload: false) } } }
+    private func triggerQuietResyncIfNeeded() {
+        guard let scope = backgroundScope, !state.isScanning else { return }
+        Task { [weak self] in
+            guard let self, self.backgroundScope == scope else { return }
+            try? await self.scan(explicit: false, forceUpload: false)
+        }
+    }
     private func resetVaultStaging() { stagedVaultRecords.removeAll(); pendingEncryptedVaultData = nil; pendingBWCLI = false }
     private static func isAwaiting(_ c: PersonConnection) -> Bool { c.needsSignIn || c.state == "needs-sign-in" || c.state == "sign-in-ran-out" }
 
     // MARK: Workspace-scoped persistence & session lifecycle
 
-    static func workspaceScopeKey(personID: String, workspaceID: String) -> String? {
-        let p = personID.trimmingCharacters(in: .whitespacesAndNewlines), w = workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        return w.isEmpty ? nil : (p.isEmpty ? w : "\(p):\(w)")
-    }
-
     private func markCurrentWorkspaceOnboarded() {
         defaults.removeObject(forKey: Self.legacyOnboardedKey)
-        guard let key = activeWorkspaceKey else { return }
+        guard let key = session?.key else { return }
         var saved = defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []
         if !saved.contains(key) { saved.append(key); defaults.set(Array(saved.suffix(64)), forKey: Self.onboardedWorkspacesKey) }
     }
 
     private func setLastSyncedHash(_ hash: String?) {
         defaults.removeObject(forKey: Self.legacyLastHashKey)
-        guard let key = activeWorkspaceKey else { return }
+        guard let key = session?.key else { return }
         var hashes = defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String] ?? [:]
         hashes[key] = hash; defaults.set(hashes, forKey: Self.lastHashesByWorkspaceKey)
     }
 
     public func handleSignedIn(personID: String = "", workspaceID: String = "") {
-        isSignedIn = true
-        let key = Self.workspaceScopeKey(personID: personID, workspaceID: workspaceID)
-        activeWorkspaceKey = key
-        lastSyncedHash = key.flatMap { (defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String])?[$0] } ?? ""
-        let onboarded = key.map { (defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []).contains($0) } ?? false
-        publish { $0.hasCompletedOnboardingStep = onboarded }
-        refreshPermissions(); startPeriodicLoopIfNeeded(); installLiveDatabaseWatchers()
+        if session != nil { handleSignedOut() }
+        guard let scope = MacContextScope(personID: personID, workspaceID: workspaceID, deviceID: deviceId,
+                                          site: engine.settings.origin, route: engine.state) else { return }
+        session = scope
+        lastSyncedHash = (defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String])?[scope.key] ?? ""
+        let onboarded = (defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []).contains(scope.key)
+        publish { $0.hasCompletedOnboardingStep = onboarded; $0.enabledSources = scope.selected(in: defaults) }
+        refreshPermissions()
+        updateSourceWatchers()
         Task { [weak self] in
-            guard let self else { return }
-            if !onboarded, let held = try? await self.engine.setDeviceOnboardingHold(true) { self.applyRemoteStatus(held) }
-            if let status = try? await self.engine.deviceContextStatus() {
-                self.applyRemoteStatus(status)
-                if !self.state.hasCompletedOnboardingStep && status.hasContext && !status.distillationPending && !status.lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.markCurrentWorkspaceOnboarded(); self.publish { $0.hasCompletedOnboardingStep = true }
-                    _ = try? await self.engine.setDeviceOnboardingHold(false)
-                } else if self.state.isAnalyzing { self.pollDistillationCompletion() }
+            guard let self, self.current == scope else { return }
+            if !self.state.hasCompletedOnboardingStep, let held = try? await self.engine.setDeviceOnboardingHold(true) {
+                guard self.current == scope else { return }
+                self.applyRemoteStatus(held)
             }
-            if self.state.hasCompletedOnboardingStep && !self.state.enabledSources.isEmpty { await self.autoScanIfDue(forceIfEmpty: !self.state.hasSyncedData) }
-            else if !self.state.hasCompletedOnboardingStep { await self.autoConnectServices() }
+            guard self.current == scope else { return }
+            if let status = try? await self.engine.deviceContextStatus(), self.current == scope {
+                self.applyRemoteStatus(status)
+                if self.state.isAnalyzing { self.pollDistillationCompletion() }
+            }
+            guard self.backgroundScope == scope else { return }
+            await self.autoScanIfDue(forceIfEmpty: self.state.lastSyncedAt == nil)
         }
     }
 
     public func handleSignedOut() {
-        isSignedIn = false; activeWorkspaceKey = nil; cancelBackgroundTasks()
-        lastSyncedHash = ""; lastSyncedSectionHashes = [:]
+        session = nil; cancelBackgroundTasks()
+        projectSyncTasks.values.forEach { $0.cancel() }
+        projectSyncTasks.removeAll(); projectBlobCaches.removeAll()
+        lastSyncedHash = ""; lastSyncedSectionHashes = [:]; lastAutoScanAt = nil
+        lastGitEmail = ""; lastDisplayName = ""
+        lastDiscoveredApps = []; lastDiscoveredDomains = []; lastDiscoveredMailDomains = []; lastMeEmails = []
         defaults.removeObject(forKey: Self.legacyOnboardedKey); defaults.removeObject(forKey: Self.legacyLastHashKey)
         stagedDevAuth.removeAll(); devAuthBindings.removeAll(); stagedProjects.removeAll()
         resetVaultStaging(); stagedBackups.removeAll(); extractedBackups.removeAll(); lastContactsLookup.removeAll()
@@ -166,12 +282,7 @@ public final class MacContextCoordinator {
         if rawOS.reminders == .denied { confirmedGrants.remove(.reminders) }
         let probed = MacContextPermissionsManager.probe(confirmedGrants: confirmedGrants)
         ensureEventStoreIfGranted(for: probed)
-        let fdaJustGranted = state.permissions.fullDiskAccess != .granted && probed.fullDiskAccess == .granted
         publish { $0.permissions = probed }
-        if probed.fullDiskAccess == .granted { Task { [weak self] in await self?.refreshDiscoveredBackups() } }
-        if fdaJustGranted && isSignedIn && state.hasCompletedOnboardingStep && !state.enabledSources.isEmpty {
-            Task { [weak self] in try? await self?.scanAndSyncNow(forceUpload: true) }
-        }
     }
 
     public func requestPermission(_ kind: MacContextPermissionKind) async {
@@ -181,26 +292,44 @@ public final class MacContextCoordinator {
     public func openSettings(_ kind: MacContextPermissionKind) { MacContextPermissionsManager.openSettings(for: kind) }
 
     public func completeOnboardingStep() {
-        markCurrentWorkspaceOnboarded(); publish { $0.hasCompletedOnboardingStep = true }; startPeriodicLoopIfNeeded()
-        if isSignedIn { Task { [weak self] in _ = try? await self?.engine.setDeviceOnboardingHold(false) } }
+        // Both Skip and Continue arrive here. Neither authorizes a read of this Mac.
+        cancelScan()
+        markCurrentWorkspaceOnboarded(); publish { $0.hasCompletedOnboardingStep = true }
+        updateSourceWatchers()
+        guard let scope = current else { return }
+        Task { [weak self] in
+            guard let self, self.current == scope else { return }
+            _ = try? await self.engine.setDeviceOnboardingHold(false)
+        }
     }
 
     public func setSource(_ source: MacContextSource, enabled: Bool) async throws {
+        guard let scope = current, state.enabledSources.contains(source) != enabled else { return }
+        cancelScan()
         var next = state.enabledSources
         if enabled { next.insert(source) } else { next.remove(source) }
-        defaults.set(next.map(\.rawValue).sorted(), forKey: Self.enabledKey)
+        scope.select(next, in: defaults)
         publish { $0.enabledSources = next; $0.lastError = nil }
-        guard isSignedIn else { return }
+        updateSourceWatchers()
         if !enabled {
-            applyRemoteStatus(try await engine.clearDeviceContext(deviceId: deviceId, source: source.rawValue))
-            lastSyncedHash = ""; lastSyncedSectionHashes = [:]; setLastSyncedHash(nil)
-        } else if state.hasCompletedOnboardingStep { try await scanAndSyncNow(forceUpload: true) }
+            try await clear(source: source)
+        }
     }
 
     public func clear(source: MacContextSource?) async throws {
-        guard isSignedIn else { return }
-        applyRemoteStatus(try await engine.clearDeviceContext(deviceId: source == nil ? nil : deviceId, source: source?.rawValue))
+        guard let scope = current else { return }
+        cancelScan()
+        scope.revoke(source, in: defaults)
+        updateSourceWatchers()
         lastSyncedHash = ""; lastSyncedSectionHashes = [:]; setLastSyncedHash(nil)
+        lastContactsLookup.removeAll()
+        extractedBackups.removeAll()
+        let status = try await engine.clearDeviceContext(deviceId: source == nil ? nil : deviceId, source: source?.rawValue)
+        guard current == scope else { return }
+        if source != nil && scope.baseHash(in: defaults) != nil {
+            scope.acknowledge(status, in: defaults)
+        }
+        applyRemoteStatus(status)
         if source == nil {
             publish { $0.itemCounts = [:]; $0.lifeSummary = ""; $0.lastSyncedAt = nil; $0.lastDistilledAt = nil; $0.distilledFactsCount = 0; $0.distillationPending = false; $0.lastError = nil }
         }
@@ -209,14 +338,38 @@ public final class MacContextCoordinator {
     // MARK: Scraping & Syncing
 
     public func scanAndSyncNow(forceUpload: Bool = true) async throws {
-        guard isSignedIn, !state.isScanning else { return }
-        let enabled = state.enabledSources
-        publish { $0.isScanning = true; $0.lastError = nil }
-        defer { publish { $0.isScanning = false } }
+        try await scan(explicit: true, forceUpload: forceUpload)
+    }
 
+    private func scan(explicit: Bool, forceUpload: Bool) async throws {
+        guard let scope = current, !state.isScanning, !state.enabledSources.isEmpty,
+              explicit || backgroundScope == scope else { return }
+        let id = UUID()
+        scanID = id
+        publish { $0.isScanning = true; $0.lastError = nil }
+        let task = Task { @MainActor in
+            try await self.performScan(in: scope, explicit: explicit, forceUpload: forceUpload)
+        }
+        scanTask = task
+        defer {
+            if scanID == id {
+                scanID = nil; scanTask = nil
+                publish { $0.isScanning = false }
+            }
+        }
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    private func performScan(in scope: MacContextScope, explicit: Bool, forceUpload: Bool) async throws {
+        guard current == scope else { return }
+        let base = scope.baseHash(in: defaults)
+        guard explicit || base != nil else { return }
+        let enabled = state.enabledSources
         let devId = deviceId, grants = confirmedGrants
         var result = await Task.detached(priority: .utility) { await MacContextScraper.scrape(deviceId: devId, enabledSources: enabled, confirmedGrants: grants) }.value
+        guard current == scope else { return }
 
+        lastContactsLookup.removeAll()
         if let contacts = result.payload.sections.contacts {
             var lookup: [String: String] = [:]
             for c in contacts where !c.name.isEmpty {
@@ -225,7 +378,10 @@ public final class MacContextCoordinator {
             }
             lastContactsLookup = lookup
         }
-        await refreshDiscoveredBackups(autoAnalyzeUnencrypted: true)
+        if explicit {
+            await refreshDiscoveredBackups()
+            guard current == scope else { return }
+        }
         if !extractedBackups.isEmpty {
             result.itemCounts = MacContextScraper.mergeBackupExtractions(Array(extractedBackups.values), enabledSources: enabled, into: &result.payload)
         }
@@ -238,26 +394,23 @@ public final class MacContextCoordinator {
         lastGitEmail = result.payload.sections.profile?.gitEmail ?? ""
         lastDisplayName = result.payload.sections.profile?.fullName ?? ""
 
-        await autoConnectServices()
-        if !devAuthBindings.isEmpty {
-            if result.payload.sections.profile == nil { result.payload.sections.profile = DeviceProfilePayload() }
+        if enabled.contains(.profile), !devAuthBindings.isEmpty {
             result.payload.sections.profile?.devAuth = devAuthBindings
         }
 
-        // Compute deterministic 180-day longitudinal arc (including AI/LLM telemetry & verified human clock),
-        // company/git-ownership/toolstack pre-signals (run even when `.files` is off so Mail/Calendar/Apps/Browsing
-        // still yield org/ritual/toolstack signals), and privacy-scrubbed 90d AI chat candidates when `.files` is on.
-        let hasSignalSources = !enabled.isDisjoint(with: [.files, .mail, .calendar, .apps, .browsing, .notes, .messages, .contacts])
-        if hasSignalSources {
+        if enabled.contains(.files) || enabled.contains(.profile) {
             let includeFiles = enabled.contains(.files)
+            // The longitudinal analyzer reads additional databases directly. Do not run it
+            // through a different enabled source when one of its inputs was deselected.
+            let longitudinalEnabled = enabled.isSuperset(of: [.profile, .mail, .messages, .apps, .files, .browsing])
             let sectionsSnapshot = result.payload.sections
             let lookupSnapshot = lastContactsLookup
             let principalEmails = Set((lastMeEmails + [lastGitEmail]).map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }.filter { !$0.isEmpty })
-            let extra = await Task.detached(priority: .utility) { () -> (String, String, [DeviceAiChatCandidatePayload]) in
+            let extra = await Task.detached(priority: .utility) { () -> (String, String, [DeviceAiChatCandidatePayload], [MacProjectScanner.DiscoveredProject]) in
                 let projects = includeFiles ? MacProjectScanner.scanProjects() : []
-                let longitudinal = MacLongitudinalAnalyzer.analyze(
+                let longitudinal = longitudinalEnabled ? MacLongitudinalAnalyzer.analyze(
                     projects: projects,
                     calendar: sectionsSnapshot.calendar,
                     apps: sectionsSnapshot.apps,
@@ -266,12 +419,12 @@ public final class MacContextCoordinator {
                     contactsLookup: lookupSnapshot,
                     authorEmails: principalEmails,
                     runGitCLI: includeFiles
-                )
-                let company = MacCompanySignalExtractor.analyze(
+                ).formattedPromptBlock : ""
+                let company = enabled.contains(.profile) ? MacCompanySignalExtractor.analyze(
                     sections: sectionsSnapshot,
                     projects: projects,
                     runGitCLI: includeFiles
-                )
+                ).formattedPromptBlock : ""
                 let aiChats: [DeviceAiChatCandidatePayload] = includeFiles
                     ? MacAIChatExtractor.extractCandidates(lookbackDays: 90, maxCandidates: 1_500).map { c in
                         DeviceAiChatCandidatePayload(
@@ -285,13 +438,14 @@ public final class MacContextCoordinator {
                     }
                     : []
                 return (
-                    String(longitudinal.formattedPromptBlock.prefix(48_000)),
-                    String(company.formattedPromptBlock.prefix(48_000)),
-                    aiChats
+                    String(longitudinal.prefix(48_000)),
+                    String(company.prefix(48_000)),
+                    aiChats, projects
                 )
             }.value
-            if !extra.0.isEmpty || !extra.1.isEmpty {
-                if result.payload.sections.profile == nil { result.payload.sections.profile = DeviceProfilePayload() }
+            guard current == scope else { return }
+            if explicit && includeFiles { rememberProjects(extra.3) }
+            if enabled.contains(.profile) {
                 result.payload.sections.profile?.longitudinalReport = extra.0
                 result.payload.sections.profile?.companySignals = extra.1
             }
@@ -303,48 +457,90 @@ public final class MacContextCoordinator {
         result.payload.contentHash = MacContextScraper.computeContentHash(sections: result.payload.sections, enabledSources: result.payload.enabledSources)
 
         publish { $0.permissions = result.permissions; $0.itemCounts = result.itemCounts }
-        if !forceUpload && result.payload.contentHash == lastSyncedHash && state.hasSyncedData { lastAutoScanAt = Date(); return }
+        if !explicit && !forceUpload && result.payload.contentHash == lastSyncedHash && state.lastSyncedAt != nil {
+            lastAutoScanAt = Date()
+            return
+        }
 
         let curHashes = MacContextScraper.computeSectionHashes(sections: result.payload.sections)
-        let uploadPayload = (!forceUpload && state.hasSyncedData && !lastSyncedSectionHashes.isEmpty)
+        var uploadPayload = (!explicit && !forceUpload && !lastSyncedSectionHashes.isEmpty)
             ? MacContextScraper.deltaPayload(from: result.payload, currentHashes: curHashes, previousHashes: lastSyncedSectionHashes) : result.payload
+        if !explicit {
+            guard backgroundScope == scope, scope.baseHash(in: defaults) == base else { return }
+            uploadPayload.baseHash = base
+            uploadPayload.clearDisabled = false
+        }
         do {
+            guard current == scope else { return }
             let status = try await engine.syncDeviceContext(uploadPayload)
+            guard current == scope else { return }
+            let confirmed = explicit
+                ? scope.recordLocalScan(enabled, response: status, in: defaults)
+                : scope.acknowledge(status, in: defaults)
+            guard confirmed else {
+                lastSyncedHash = ""; lastSyncedSectionHashes = [:]; setLastSyncedHash(nil)
+                updateSourceWatchers()
+                applyRemoteStatus(status)
+                return
+            }
             lastSyncedHash = result.payload.contentHash; lastSyncedSectionHashes = curHashes; setLastSyncedHash(lastSyncedHash); lastAutoScanAt = Date()
             applyRemoteStatus(status)
+            if explicit { updateSourceWatchers() }
             if status.distillationPending || state.isAnalyzing { pollDistillationCompletion() }
-        } catch { publish { $0.lastError = error.localizedDescription }; throw error }
+        } catch {
+            guard current == scope else { throw CancellationError() }
+            publish { $0.lastError = error.localizedDescription }; throw error
+        }
     }
 
-    // MARK: Zero-friction auto-connect
+    // MARK: Discovery requested by “Find on this Mac”
+
+    /// A discovered key contributes a label and, for encrypted keys, a location to unlock.
+    /// The original candidate may hold a plaintext secret. Never stage it in the coordinator.
+    struct DiscoveredKey: Sendable {
+        let item: MacDevAuthItem
+        let kind: String
+        let encryptedKey: URL?
+
+        init(_ candidate: MacMigration.LocalDevAuthCandidate) {
+            item = candidate.item
+            kind = candidate.secretKind
+            encryptedKey = candidate.isEncryptedSSH ? candidate.fileURL : nil
+        }
+    }
 
     public func autoConnectServices() async {
-        guard isSignedIn, !state.isAutoConnecting else { return }
+        guard let scope = current, !state.isAutoConnecting else { return }
         publish { $0.isAutoConnecting = true }
-        defer { publish { $0.isAutoConnecting = false } }
+        defer { if session == scope { publish { $0.isAutoConnecting = false } } }
 
-        let (apps, cachedDomains, mailDoms, meEmails, cachedGit, cachedName) = (lastDiscoveredApps, lastDiscoveredDomains, lastDiscoveredMailDomains, lastMeEmails, lastGitEmail, lastDisplayName)
+        let (apps, domains, mailDoms, meEmails, gitEmail, displayName) = (lastDiscoveredApps, lastDiscoveredDomains, lastDiscoveredMailDomains, lastMeEmails, lastGitEmail, lastDisplayName)
         let discovered = await Task.detached(priority: .utility) {
-            let home = FileManager.default.homeDirectoryForCurrentUser, projects = MacProjectScanner.scanProjects()
+            let projects = MacProjectScanner.scanProjects()
             let remoteHosts = projects.compactMap { $0.remoteURL.isEmpty ? nil : $0.remoteURL.split(separator: "/").first.map(String.init) }
-            let domains = cachedDomains.isEmpty ? { let b = MacContextScraper.collectBrowsing(homeDirectory: home); return b.topDomains.map(\.domain) + b.recentPages.map(\.domain) + b.bookmarks.map(\.domain) }() : cachedDomains
-            var gitEmail = cachedGit, displayName = cachedName
-            if gitEmail.isEmpty || displayName.isEmpty {
-                let p = MacContextScraper.collectProfile(homeDirectory: home, meContact: nil)
-                if gitEmail.isEmpty { gitEmail = p.gitEmail }; if displayName.isEmpty { displayName = p.fullName }
-            }
-            let devAuth = MacMigration.discoverDevAuth(gitRemoteHosts: remoteHosts)
-            let mcp = MacMigration.discoverMCPServersWithAuth(installedAppNamesAndBundles: apps, browsingDomains: domains, mailDomains: mailDoms, gitRemoteHosts: remoteHosts, projectDirectories: projects.map(\.localURL))
-            return (projects, devAuth, mcp.items, mcp.bearerTokensByAddress, MacMigration.discoverLocalEmailAccounts(meEmails: meEmails, gitEmail: gitEmail, displayName: displayName))
+            let devAuth = MacMigration.discoverDevAuth(gitRemoteHosts: remoteHosts).map(DiscoveredKey.init)
+            let mcp = MacMigration.discoverMCPServers(installedAppNamesAndBundles: apps, browsingDomains: domains, mailDomains: mailDoms, gitRemoteHosts: remoteHosts, projectDirectories: projects.map(\.localURL))
+            return (projects, devAuth, mcp, MacMigration.discoverLocalEmailAccounts(meEmails: meEmails, gitEmail: gitEmail, displayName: displayName))
         }.value
+        guard current == scope else { return }
 
+        rememberProjects(discovered.0)
+        await showDeveloperSignIns(discovered.1, scope: scope)
+        guard current == scope else { return }
+        let connections = try? await engine.connections()
+        guard current == scope else { return }
+        publish { $0.mcpConnections = Self.discoveredConnections(discovered.2, keeping: $0.mcpConnections, live: connections) }
+        await showMailAccounts(discovered.3, scope: scope)
+    }
+
+    private func rememberProjects(_ found: [MacProjectScanner.DiscoveredProject]) {
         let prev = Dictionary(uniqueKeysWithValues: state.activeProjects.map { ($0.id, ($0.status, $0.detail)) })
-        stagedProjects.removeAll()
-        let projectItems = discovered.0.map { p -> MacProjectItem in stagedProjects[p.id] = p; return makeProjectItem(p, status: prev[p.id]?.0 ?? .discovered, detail: prev[p.id]?.1) }
-        publish { $0.activeProjects = projectItems }
-        await autoConnectDevAuth(discovered.1)
-        await autoConnectMCPServers(discovered.2, localBearerTokens: discovered.3)
-        await autoStartNonStandardMail(discovered.4)
+        let projects = found.map { p -> MacProjectItem in
+            stagedProjects[p.id] = p
+            return makeProjectItem(p, status: prev[p.id]?.0 ?? .discovered, detail: prev[p.id]?.1)
+        }
+        let ids = Set(projects.map(\.id))
+        publish { $0.activeProjects.removeAll { ids.contains($0.id) }; $0.activeProjects.append(contentsOf: projects) }
     }
 
     private func makeProjectItem(_ p: MacProjectScanner.DiscoveredProject, status: MacProjectItem.MigrationStatus = .discovered, detail: String? = nil) -> MacProjectItem {
@@ -353,74 +549,67 @@ public final class MacContextCoordinator {
                        recommendedMigration: p.recommendedMigration, status: status, detail: detail)
     }
 
-    private func autoConnectDevAuth(_ candidates: [MacMigration.LocalDevAuthCandidate]) async {
+    private func showDeveloperSignIns(_ candidates: [DiscoveredKey], scope: MacContextScope) async {
         let existingVault = (try? await engine.vaultItems()) ?? []
-        var uiItems: [MacDevAuthItem] = [], bindings: [DeviceDevAuthBindingPayload] = [], newlySealed = 0
+        guard current == scope else { return }
+        var uiItems = state.devAuthItems.filter { $0.id.hasPrefix("custom-") }
         stagedDevAuth.removeAll()
         for cand in candidates {
-            stagedDevAuth[cand.item.id] = cand
             var item = cand.item
-            if let ex = existingVault.first(where: { $0.kind == cand.secretKind && cand.item.places.contains(where: $0.belongsTo.contains) }) {
+            if let ex = existingVault.first(where: { $0.kind == cand.kind && cand.item.places.contains(where: $0.belongsTo.contains) }) {
                 item.status = .connected; item.vaultRef = ex.reference
-                bindings.append(.init(kind: item.kind.rawValue, label: item.label, places: ex.belongsTo, vaultRef: ex.reference))
-            } else if cand.isEncryptedSSH { item.status = .needsPassphrase }
-            else if let secret = cand.rawSecret, !secret.isEmpty {
-                do {
-                    let kept = try await engine.keepInVault(Protected(secret), kind: cand.secretKind, belongsTo: cand.item.places, username: cand.username, sentIn: cand.sentIn)
-                    newlySealed += 1; item.status = .connected; item.vaultRef = kept.reference
-                    bindings.append(.init(kind: item.kind.rawValue, label: item.label, places: kept.belongsTo, vaultRef: kept.reference))
-                } catch { item.status = .failed; item.error = error.localizedDescription }
+            } else if let url = cand.encryptedKey {
+                stagedDevAuth[item.id] = url
+                item.status = .needsPassphrase
             }
             uiItems.append(item)
         }
-        let changed = bindings != devAuthBindings; devAuthBindings = bindings
         publish { $0.devAuthItems = uiItems }
-        if newlySealed > 0 || changed { triggerQuietResyncIfNeeded() }
     }
 
     public func unlockDevAuth(_ id: String, passphrase: Secret) async throws {
-        guard isSignedIn, let cand = stagedDevAuth[id], let keyURL = cand.fileURL else { return }
+        guard let scope = current, let keyURL = stagedDevAuth[id], let item = state.devAuthItems.first(where: { $0.id == id }) else { return }
         let passText = passphrase.handOver()
         let unlocked = try await Task.detached(priority: .userInitiated) { try MacMigration.decryptSSHKey(at: keyURL, passphrase: passText) }.value
-        let kept = try await engine.keepInVault(unlocked, kind: "ssh-key", belongsTo: cand.item.places)
-        devAuthBindings.removeAll { $0.label == cand.item.label }
-        devAuthBindings.append(.init(kind: cand.item.kind.rawValue, label: cand.item.label, places: kept.belongsTo, vaultRef: kept.reference))
+        guard current == scope, stagedDevAuth[id] == keyURL else { throw CancellationError() }
+        let kept = try await engine.keepInVault(unlocked, kind: "ssh-key", belongsTo: item.places)
+        guard current == scope else { throw CancellationError() }
+        devAuthBindings.removeAll { $0.label == item.label }
+        devAuthBindings.append(.init(kind: item.kind.rawValue, label: item.label, places: kept.belongsTo, vaultRef: kept.reference))
         updateItem(\.devAuthItems, id: id) { $0.status = .connected; $0.vaultRef = kept.reference; $0.error = nil }
     }
 
     // MARK: MCP connections
 
-    private func autoConnectMCPServers(_ candidates: [MacMCPConnectionItem], localBearerTokens: [String: String] = [:]) async {
-        let byKey = Dictionary(((try? await engine.connections()) ?? []).map { (MacIO.urlKey($0.address), $0) }, uniquingKeysWith: { _, b in b })
-        var items: [MacMCPConnectionItem] = []
-        for var item in candidates {
-            let key = MacIO.urlKey(item.address)
-            var liveConn = byKey[key]
-            if liveConn == nil {
-                do { liveConn = try await engine.addConnection(address: item.address) }
-                catch { item.status = .failed; item.error = error.localizedDescription }
-            }
-            if var conn = liveConn {
+    static func discoveredConnections(_ found: [MacMCPConnectionItem], keeping previous: [MacMCPConnectionItem],
+                                      live: [PersonConnection]?) -> [MacMCPConnectionItem] {
+        let byKey = Dictionary((live ?? []).map { (MacIO.urlKey($0.address), $0) }, uniquingKeysWith: { _, b in b })
+        var seen = Set<String>()
+        return (previous.filter { $0.connectionId != nil } + found).compactMap { candidate in
+            let key = MacIO.urlKey(candidate.address)
+            guard seen.insert(key).inserted else { return nil }
+            var item = candidate
+            if let conn = byKey[key] {
                 item.connectionId = conn.id; item.signInAt = conn.signInAt
                 if !conn.name.isEmpty { item.name = conn.name }
-                if Self.isAwaiting(conn), let tok = localBearerTokens[key], !tok.isEmpty,
-                   let updated = try? await engine.setConnectionToken(to: conn.id, token: Protected(tok)) {
-                    conn = updated; if !updated.name.isEmpty { item.name = updated.name }
-                }
-                if !Self.isAwaiting(conn) { item.status = .connected }
+                if conn.state == "ready" && !Self.isAwaiting(conn) { item.status = .connected }
+                else if !Self.isAwaiting(conn) { item.status = .failed }
                 else if item.requiresCredentials || conn.signInAt == nil { item.requiresCredentials = true; item.status = .needsToken }
                 else { item.status = .needsBrowserAuth }
+            } else if live != nil || item.connectionId == nil {
+                item.connectionId = nil; item.signInAt = nil
+                item.status = item.requiresCredentials ? .needsToken : .discovered
             }
-            items.append(item)
+            return item
         }
-        publish { $0.mcpConnections = items }
     }
 
     public func addCustomMCPServer(address rawAddress: String) async throws {
-        guard isSignedIn else { return }
+        guard let scope = current else { return }
         let t = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         let added = try await engine.addConnection(address: t.contains("://") ? t : "https://\(t)")
+        guard current == scope else { throw CancellationError() }
         let awaiting = Self.isAwaiting(added), needsCreds = awaiting && added.signInAt == nil
         let item = MacMCPConnectionItem(id: added.address, name: added.name.isEmpty ? (URL(string: added.address)?.host ?? added.address) : added.name, address: added.address, source: "Added by address", status: awaiting ? (needsCreds ? .needsToken : .needsBrowserAuth) : .connected, requiresCredentials: needsCreds, connectionId: added.id, signInAt: added.signInAt)
         let norm = MacIO.urlKey(added.address)
@@ -428,7 +617,7 @@ public final class MacContextCoordinator {
     }
 
     public func addCustomDevAuth(origin rawOrigin: String, username: String, secret: Secret) async throws {
-        guard isSignedIn else { return }
+        guard let scope = current else { return }
         guard let origin = MacMigration.normalizeOrigin(rawOrigin), origin.hasPrefix("https://") else {
             throw TiloEngine.Problem.refused(code: "invalid_origin", reason: "Enter a valid https:// service address (for example https://api.example.com).")
         }
@@ -436,6 +625,7 @@ public final class MacContextCoordinator {
         guard !raw.isEmpty else { return }
         let kind = user.isEmpty ? "key" : "login"
         let kept = try await engine.keepInVault(Protected(raw), kind: kind, belongsTo: [origin], username: user, sentIn: user.isEmpty ? "bearer" : "")
+        guard current == scope else { throw CancellationError() }
         let host = URL(string: origin)?.host ?? origin
         let item = MacDevAuthItem(id: "custom-\(kind):\(origin):\(kept.reference)", kind: user.isEmpty ? .apiKey : .gitHTTPS, label: user.isEmpty ? "API key (\(host))" : "Login (\(host))", places: kept.belongsTo, status: .connected, vaultRef: kept.reference)
         devAuthBindings.append(.init(kind: item.kind.rawValue, label: item.label, places: kept.belongsTo, vaultRef: kept.reference))
@@ -444,10 +634,11 @@ public final class MacContextCoordinator {
     }
 
     private func ensureMCPConnection(_ id: String) async throws -> (connId: String, alreadyReady: Bool)? {
-        guard isSignedIn, let initial = state.mcpConnections.first(where: { $0.id == id }) else { return nil }
+        guard let scope = current, let initial = state.mcpConnections.first(where: { $0.id == id }) else { return nil }
         updateItem(\.mcpConnections, id: id) { $0.status = .connecting; $0.error = nil }
         if let cid = initial.connectionId { return (cid, false) }
         let added = try await engine.addConnection(address: initial.address)
+        guard current == scope else { throw CancellationError() }
         let ready = !added.needsSignIn && added.state == "ready"
         updateItem(\.mcpConnections, id: id) {
             $0.connectionId = added.id; $0.signInAt = added.signInAt
@@ -458,14 +649,18 @@ public final class MacContextCoordinator {
     }
 
     private func startMCPOAuth(_ id: String, clientId: String?, clientSecret: Secret?) async throws {
+        guard let scope = current else { return }
         do {
             guard let (cid, ready) = try await ensureMCPConnection(id), !ready else { return }
+            guard current == scope else { throw CancellationError() }
             let url = try await (clientId != nil
                 ? engine.beginSignIn(to: cid, clientId: clientId!, clientSecret: clientSecret.map { Protected($0.handOver()) })
                 : engine.beginSignIn(to: cid))
+            guard current == scope else { throw CancellationError() }
             updateItem(\.mcpConnections, id: id) { $0.status = .needsBrowserAuth; $0.error = nil }
             NSWorkspace.shared.open(url); pollMCPConnectionsCompletion()
         } catch {
+            guard current == scope else { throw CancellationError() }
             let msg = error.localizedDescription
             let noDCR = clientId == nil && ["automatic OAuth registration", "clientId", "did not say how to sign in"].contains { msg.localizedCaseInsensitiveContains($0) }
             updateItem(\.mcpConnections, id: id) {
@@ -480,24 +675,37 @@ public final class MacContextCoordinator {
     public func authorizeMCP(_ id: String, clientId: String, clientSecret: Secret?) async throws { try await startMCPOAuth(id, clientId: clientId, clientSecret: clientSecret) }
 
     public func connectMCPWithToken(_ id: String, token: Secret) async throws {
+        guard let scope = current else { return }
         do {
             guard let (cid, _) = try await ensureMCPConnection(id) else { return }
+            guard current == scope else { throw CancellationError() }
             let updated = try await engine.setConnectionToken(to: cid, token: Protected(token.handOver()))
+            guard current == scope else { throw CancellationError() }
             updateItem(\.mcpConnections, id: id) { if !updated.name.isEmpty { $0.name = updated.name }; $0.status = .connected; $0.error = nil }
-        } catch { updateItem(\.mcpConnections, id: id) { $0.status = .needsToken; $0.error = error.localizedDescription }; throw error }
+        } catch {
+            guard current == scope else { throw CancellationError() }
+            updateItem(\.mcpConnections, id: id) { $0.status = .needsToken; $0.error = error.localizedDescription }
+            throw error
+        }
     }
 
     public func authorizeAllMCPs() async throws {
+        guard let scope = current else { return }
         let pending = state.mcpConnections.filter { !$0.requiresCredentials && [.needsBrowserAuth, .discovered, .failed].contains($0.status) }.map(\.id)
-        for (i, id) in pending.enumerated() { if i > 0 { try? await Task.sleep(for: .milliseconds(250)) }; try? await authorizeMCP(id) }
+        for (i, id) in pending.enumerated() {
+            if i > 0 { try? await Task.sleep(for: .milliseconds(250)) }
+            guard current == scope else { return }
+            try? await authorizeMCP(id)
+        }
     }
 
     private func pollMCPConnectionsCompletion() {
+        guard let scope = current else { return }
         mcpPollTask?.cancel()
         mcpPollTask = Task { [weak self] in
             for d in [Duration.seconds(2), .seconds(3), .seconds(5), .seconds(8), .seconds(12), .seconds(15)] {
                 try? await Task.sleep(for: d)
-                guard !Task.isCancelled, let self, self.isSignedIn else { return }
+                guard let self, self.current == scope else { return }
                 await self.refreshMCPConnectionStates()
                 if !self.state.mcpConnections.contains(where: { $0.status == .needsBrowserAuth }) { return }
             }
@@ -505,13 +713,13 @@ public final class MacContextCoordinator {
     }
 
     private func refreshMCPConnectionStates() async {
-        guard isSignedIn, !state.mcpConnections.isEmpty, let listed = try? await engine.connections() else { return }
+        guard let scope = current, !state.mcpConnections.isEmpty, let listed = try? await engine.connections(), current == scope else { return }
         let byId = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
         publish { s in
             for i in s.mcpConnections.indices {
                 guard let cid = s.mcpConnections[i].connectionId, let live = byId[cid] else { continue }
                 if !live.name.isEmpty { s.mcpConnections[i].name = live.name }
-                if !Self.isAwaiting(live) { s.mcpConnections[i].status = .connected; s.mcpConnections[i].error = nil }
+                if !Self.isAwaiting(live) { s.mcpConnections[i].status = live.state == "ready" ? .connected : .failed; s.mcpConnections[i].error = nil }
                 else if s.mcpConnections[i].status != .needsBrowserAuth { s.mcpConnections[i].status = s.mcpConnections[i].requiresCredentials ? .needsToken : .needsBrowserAuth }
             }
         }
@@ -519,8 +727,9 @@ public final class MacContextCoordinator {
 
     // MARK: Non-standard Mail & Projects
 
-    private func autoStartNonStandardMail(_ localEmails: [MacMigration.DiscoveredLocalEmail]) async {
+    private func showMailAccounts(_ localEmails: [MacMigration.DiscoveredLocalEmail], scope: MacContextScope) async {
         let existing = Dictionary(((try? await engine.mailAccounts()) ?? []).map { ($0.address.lowercased(), $0) }, uniquingKeysWith: { _, b in b })
+        guard current == scope else { return }
         var items: [MacMailConnectItem] = []
         for email in localEmails {
             let addr = email.address.lowercased()
@@ -529,38 +738,46 @@ public final class MacContextCoordinator {
             } else if MacMigration.isStandardOAuthDomain(addr) {
                 items.append(.init(id: addr, address: addr, displayName: email.displayName, status: .standardOAuth))
             } else {
-                do {
-                    let f = try await engine.discoverMailServers(address: addr)
-                    if let own = f.ownSignIn, !own.isEmpty { items.append(.init(id: addr, address: addr, displayName: email.displayName, foundHow: own, status: .standardOAuth)); continue }
-                    if existing[addr] == nil {
-                        _ = try? await engine.addMailAccount(address: addr, displayName: email.displayName, username: f.username, incomingHost: f.incomingHost, incomingPort: f.incomingPort, outgoingHost: f.outgoingHost, outgoingPort: f.outgoingPort, password: nil)
-                    }
-                    items.append(.init(id: addr, address: addr, displayName: email.displayName, username: f.username ?? addr, incomingHost: f.incomingHost, incomingPort: f.incomingPort, outgoingHost: f.outgoingHost, outgoingPort: f.outgoingPort, foundHow: f.found, status: .needsPassword))
-                } catch {
-                    if let imap = email.localIncomingHost, let smtp = email.localOutgoingHost {
-                        items.append(.init(id: addr, address: addr, displayName: email.displayName, incomingHost: imap, outgoingHost: smtp, foundHow: "Apple Mail settings", status: .needsPassword))
-                    } else { items.append(.init(id: addr, address: addr, displayName: email.displayName, status: .failed, error: error.localizedDescription)) }
-                }
+                items.append(.init(id: addr, address: addr, displayName: email.displayName,
+                                   incomingHost: email.localIncomingHost ?? "", outgoingHost: email.localOutgoingHost ?? "", status: .needsPassword))
             }
         }
         publish { $0.mailAccounts = items }
     }
 
     public func connectMail(_ address: String, password: Secret) async throws {
-        guard isSignedIn else { return }
+        guard let scope = current else { return }
         let key = address.lowercased()
-        guard let item = state.mailAccounts.first(where: { $0.id == key }) else { return }
+        guard var item = state.mailAccounts.first(where: { $0.id == key }) else { return }
         updateItem(\.mailAccounts, id: key) { $0.status = .connecting; $0.error = nil }
         do {
+            if item.incomingHost.isEmpty || item.outgoingHost.isEmpty {
+                let servers = try await engine.discoverMailServers(address: item.address)
+                guard current == scope else { throw CancellationError() }
+                if let signIn = servers.ownSignIn, !signIn.isEmpty {
+                    updateItem(\.mailAccounts, id: key) { $0.status = .standardOAuth; $0.foundHow = signIn }
+                    return
+                }
+                item.incomingHost = servers.incomingHost; item.incomingPort = servers.incomingPort
+                item.outgoingHost = servers.outgoingHost; item.outgoingPort = servers.outgoingPort
+                item.username = servers.username ?? item.address
+            }
             _ = try await engine.addMailAccount(address: item.address, displayName: item.displayName, username: item.username, incomingHost: item.incomingHost, incomingPort: item.incomingPort, outgoingHost: item.outgoingHost, outgoingPort: item.outgoingPort, password: Protected(password.handOver()))
-            updateItem(\.mailAccounts, id: key) { $0.status = .connected; $0.error = nil }
-        } catch { updateItem(\.mailAccounts, id: key) { $0.status = .needsPassword; $0.error = error.localizedDescription }; throw error }
+            guard current == scope else { throw CancellationError() }
+            updateItem(\.mailAccounts, id: key) { $0 = item; $0.status = .connected; $0.error = nil }
+        } catch {
+            guard current == scope else { throw CancellationError() }
+            updateItem(\.mailAccounts, id: key) { $0.status = .needsPassword; $0.error = error.localizedDescription }
+            throw error
+        }
     }
 
     public func addProjectFolder(_ url: URL) async throws {
+        guard let scope = current else { return }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let inspected = await Task.detached(priority: .userInitiated) { MacProjectScanner.inspectFolder(url) }.value
+        guard current == scope else { throw CancellationError() }
         stagedProjects[inspected.id] = inspected
         let item = makeProjectItem(inspected)
         publish { $0.activeProjects.removeAll { $0.id == item.id }; $0.activeProjects.insert(item, at: 0) }
@@ -572,25 +789,29 @@ public final class MacContextCoordinator {
     }
 
     public func migrateProject(_ id: String) async throws {
-        guard isSignedIn, let proj = stagedProjects[id], state.activeProjects.contains(where: { $0.id == id }) else { return }
+        guard let scope = current, let proj = stagedProjects[id], state.activeProjects.contains(where: { $0.id == id }) else { return }
         projectSyncTasks[id]?.cancel()
         updateItem(\.activeProjects, id: id) { $0.status = .migrating; $0.detail = "Preparing sync…" }
         let cache = projectBlobCaches[id] ?? [:]
         var capturedError: Error?
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.current == scope else { return }
             do {
                 let (o, nextCache) = try await MacProjectScanner.syncProjectToWorkspaceFiles(proj, through: self.engine, cachedBlobs: cache, onProgress: { [weak self] _, _, st in
-                    self?.updateItem(\.activeProjects, id: id) { $0.detail = st }
+                    guard let self, self.current == scope else { return }
+                    self.updateItem(\.activeProjects, id: id) { $0.detail = st }
                 })
+                guard self.current == scope else { return }
                 self.projectBlobCaches[id] = nextCache
                 let summary = (o.reusedFiles > 0 && o.uploadedFiles == 0) ? "\(o.workspaceFolder) · \(o.totalFiles) files up to date"
                     : o.reusedFiles > 0 ? "\(o.workspaceFolder) · +\(o.uploadedFiles) updated (\(o.totalFiles) total)"
                     : o.truncated ? "\(o.workspaceFolder) · \(o.totalFiles) files synced (cap reached)" : "\(o.workspaceFolder) · \(o.totalFiles) files synced"
                 self.updateItem(\.activeProjects, id: id) { $0.status = .migrated; $0.detail = summary }
             } catch is CancellationError {
+                guard self.current == scope else { return }
                 self.updateItem(\.activeProjects, id: id) { $0.status = .discovered; $0.detail = "Sync cancelled" }
             } catch {
+                guard self.current == scope else { return }
                 capturedError = error
                 self.updateItem(\.activeProjects, id: id) { $0.status = .failed; $0.detail = error.localizedDescription }
             }
@@ -608,7 +829,9 @@ public final class MacContextCoordinator {
     }
 
     public func loadVaultExportFile(_ url: URL) async throws {
+        guard let scope = current else { return }
         let parsed = try await Task.detached(priority: .userInitiated) { try MacMigration.parsePasswordExportFile(url) }.value
+        guard current == scope else { throw CancellationError() }
         switch parsed {
         case .ready(let label, let records):
             resetVaultStaging(); stagedVaultRecords = records
@@ -621,6 +844,7 @@ public final class MacContextCoordinator {
     public func startBitwardenCLIImport() { stageVaultPending(label: "Bitwarden CLI (`bw`)", bwCLI: true) }
 
     public func unlockVaultImport(masterPassword: Secret) async throws {
+        guard let scope = current else { return }
         let pass = masterPassword.handOver(), rawData = pendingEncryptedVaultData, useCLI = pendingBWCLI
         do {
             let records = try await Task.detached(priority: .userInitiated) {
@@ -628,34 +852,36 @@ public final class MacContextCoordinator {
                 if useCLI { return try MacMigration.unlockAndReadBitwardenCLI(masterPassword: pass) }
                 return [MacMigration.ParsedVaultRecord]()
             }.value
+            guard current == scope else { throw CancellationError() }
             resetVaultStaging(); stagedVaultRecords = records
             publish { $0.vaultImport.pendingEncryptedLabel = nil; $0.vaultImport.candidates = records.map(\.candidate); $0.vaultImport.lastError = records.isEmpty ? "Unlocked vault contained no login items." : nil }
-        } catch { publish { $0.vaultImport.lastError = error.localizedDescription }; throw error }
+        } catch {
+            guard current == scope else { throw CancellationError() }
+            publish { $0.vaultImport.lastError = error.localizedDescription }; throw error
+        }
     }
 
     public func toggleVaultCandidate(_ id: String, selected: Bool) { updateItem(\.vaultImport.candidates, id: id) { $0.selected = selected } }
 
     public func commitVaultImport() async throws {
-        guard isSignedIn else { return }
+        guard let scope = current else { return }
         let selectedIds = Set(state.vaultImport.candidates.filter(\.selected).map(\.id))
         let chosen = stagedVaultRecords.filter { selectedIds.contains($0.candidate.id) }
         guard !chosen.isEmpty else { return }
         publish { $0.vaultImport.isImporting = true; $0.vaultImport.lastError = nil }
-        defer { resetVaultStaging(); publish { $0.vaultImport.isImporting = false } }
-        var imported = 0, skipped = 0, mailPasswords: [String: String] = [:]
+        defer { if session == scope { resetVaultStaging(); publish { $0.vaultImport.isImporting = false } } }
+        var imported = 0, skipped = 0
         for rec in chosen {
+            guard current == scope else { throw CancellationError() }
             do {
                 _ = try await engine.keepInVault(Protected(rec.password), kind: rec.candidate.kind, belongsTo: [rec.candidate.origin], username: rec.candidate.username)
+                guard current == scope else { throw CancellationError() }
                 imported += 1
                 if let seed = rec.totpSeed, !seed.isEmpty { _ = try? await engine.keepInVault(Protected(seed), kind: "code-generator", belongsTo: [rec.candidate.origin], username: rec.candidate.username) }
-                let u = rec.candidate.username.lowercased()
-                if u.contains("@") && rec.candidate.kind == "login" { mailPasswords[u] = rec.password }
             } catch { skipped += 1 }
         }
+        guard current == scope else { throw CancellationError() }
         publish { $0.vaultImport.importedCount += imported; $0.vaultImport.skippedCount += skipped; $0.vaultImport.candidates = [] }
-        for mail in state.mailAccounts where mail.status == .needsPassword {
-            if let pw = mailPasswords[mail.address.lowercased()] { try? await connectMail(mail.address, password: Secret(pw)) }
-        }
     }
 
     public func clearVaultImport() {
@@ -666,20 +892,25 @@ public final class MacContextCoordinator {
     // MARK: Local iPhone / iPad Backups
 
     private func analyzeAndRecordBackup(_ bak: MacIPhoneBackup.DiscoveredBackup, password: String?, priority: TaskPriority) async throws {
+        guard let scope = current else { throw CancellationError() }
         let lookup = lastContactsLookup
         updateItem(\.localBackups, id: bak.id) { $0.status = .unlocking; $0.error = nil }
         do {
             let extracted = try await Task.detached(priority: priority) { try MacIPhoneBackup.analyzeBackup(bak, password: password, contactsByHandle: lookup) }.value
+            guard current == scope else { throw CancellationError() }
             extractedBackups[bak.id] = extracted
             updateItem(\.localBackups, id: bak.id) { $0.status = .analyzed; $0.extractedCount = extracted.totalItemCount; $0.error = nil }
         } catch {
+            guard current == scope else { throw CancellationError() }
             updateItem(\.localBackups, id: bak.id) { $0.status = bak.isEncrypted ? .needsPassword : .failed; $0.error = error.localizedDescription }
             throw error
         }
     }
 
-    private func refreshDiscoveredBackups(autoAnalyzeUnencrypted: Bool = false) async {
+    private func refreshDiscoveredBackups() async {
+        guard let scope = current else { return }
         let discovered = await Task.detached(priority: .utility) { MacIPhoneBackup.discoverBackups() }.value
+        guard current == scope else { return }
         let prevByID = Dictionary(state.localBackups.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
         stagedBackups.removeAll()
         let uiItems = discovered.map { bak -> MacLocalBackupItem in
@@ -689,27 +920,35 @@ public final class MacContextCoordinator {
             return MacLocalBackupItem(id: bak.id, deviceName: bak.deviceName, productType: bak.productType, iosVersion: bak.iosVersion, lastBackupDate: bak.lastBackupDate, isEncrypted: bak.isEncrypted, status: status, extractedCount: ex?.totalItemCount ?? 0, error: ex == nil && bak.isEncrypted ? prev?.error : nil)
         }
         publish { $0.localBackups = uiItems }
-        guard autoAnalyzeUnencrypted else { return }
         for bak in discovered where !bak.isEncrypted && extractedBackups[bak.id] == nil {
+            guard current == scope else { return }
             try? await analyzeAndRecordBackup(bak, password: nil, priority: .utility)
         }
     }
 
     public func unlockLocalBackup(_ id: String, password: Secret) async throws {
-        guard let bak = stagedBackups[id] else { return }
+        guard let scope = current, let bak = stagedBackups[id] else { return }
         try await analyzeAndRecordBackup(bak, password: password.handOver(), priority: .userInitiated)
-        if isSignedIn { try await scanAndSyncNow(forceUpload: true) }
+        guard current == scope else { throw CancellationError() }
+        try await scan(explicit: false, forceUpload: true)
     }
 
     // MARK: Remote status, polling & live observers
 
     public func refreshRemoteStatus() async {
-        guard isSignedIn, let status = try? await engine.deviceContextStatus() else { return }
+        guard let scope = current, let status = try? await engine.deviceContextStatus(), current == scope else { return }
         applyRemoteStatus(status)
     }
 
     private func applyRemoteStatus(_ status: DeviceContextStatusDTO) {
-        let own = status.devices.first { $0.deviceId == deviceId } ?? status.devices.first
+        let own = status.devices.first { $0.deviceId == deviceId }
+        if let scope = current, !state.isScanning, let base = scope.baseHash(in: defaults), own?.contentHash != base {
+            // A remote deletion or replacement must not be reversed by an
+            // automatic full upload. A new explicit scan can establish consent.
+            scope.revoke(nil, in: defaults)
+            lastSyncedHash = ""; lastSyncedSectionHashes = [:]; setLastSyncedHash(nil)
+            updateSourceWatchers()
+        }
         let counts = Dictionary(uniqueKeysWithValues: (own?.itemCounts ?? [:]).compactMap { k, v in MacContextSource(rawValue: k).map { ($0, v) } })
         publish {
             $0.distillationPending = status.distillationPending; $0.distillationStage = status.distillationStage
@@ -718,20 +957,23 @@ public final class MacContextCoordinator {
                 if own.updatedAtMs > 0 { $0.lastSyncedAt = Date(timeIntervalSince1970: Double(own.updatedAtMs) / 1000.0) }
                 $0.lastDistilledAt = own.distilledAtMs > 0 ? Date(timeIntervalSince1970: Double(own.distilledAtMs) / 1000.0) : nil
                 $0.distilledFactsCount = own.distilledFactsCount
-                if !counts.isEmpty { $0.itemCounts = counts }
+                $0.itemCounts = counts
+            } else {
+                $0.lastSyncedAt = nil; $0.lastDistilledAt = nil; $0.distilledFactsCount = 0; $0.itemCounts = [:]
             }
         }
     }
 
     private func pollDistillationCompletion() {
+        guard let scope = current else { return }
         distillPollTask?.cancel()
         distillPollTask = Task { [weak self] in
             var elapsed = 0
             while elapsed < 720 {
                 let wait = elapsed < 30 ? 3 : 5; try? await Task.sleep(for: .seconds(wait)); elapsed += wait
-                guard !Task.isCancelled, let self, self.isSignedIn else { return }
+                guard let self, self.current == scope else { return }
                 await self.refreshRemoteStatus()
-                if !self.state.isAnalyzing { await self.onDistillationCompleted?(); return }
+                if self.current == scope, !self.state.isAnalyzing { await self.onDistillationCompleted?(); return }
             }
         }
     }
@@ -742,9 +984,9 @@ public final class MacContextCoordinator {
         }
         observe(.default, NSApplication.didBecomeActiveNotification) { me in
             me.refreshPermissions(); await me.refreshMCPConnectionStates()
-            if me.isSignedIn, me.state.isAnalyzing || me.state.distillationPending {
+            if let scope = me.current, me.state.isAnalyzing || me.state.distillationPending {
                 await me.refreshRemoteStatus()
-                if !me.state.isAnalyzing { await me.onDistillationCompleted?() }
+                if me.current == scope, !me.state.isAnalyzing { await me.onDistillationCompleted?() }
             }
         }
         observe(.default, .EKEventStoreChanged) { await $0.autoScanIfDue(forceIfEmpty: false) }
@@ -753,42 +995,47 @@ public final class MacContextCoordinator {
     }
 
     private func installLiveDatabaseWatchers() {
-        walWatchSources.forEach { $0.cancel() }; walWatchSources.removeAll()
+        guard let scope = backgroundScope else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        for rel in ["Library/Messages/chat.db-wal", "Library/Messages", "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite-wal", "Library/Application Support/Wispr Flow/flow.sqlite-wal", "Library/Group Containers/group.com.apple.usernoted/db2"] {
+        var paths: [String] = []
+        if state.enabledSources.contains(.messages) {
+            paths += ["Library/Messages/chat.db-wal", "Library/Messages", "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite-wal", "Library/Group Containers/group.com.apple.usernoted/db2"]
+        }
+        if !state.enabledSources.isDisjoint(with: [.messages, .notes, .reminders]) { paths.append("Library/Application Support/Wispr Flow/flow.sqlite-wal") }
+        for rel in paths {
             let fd = open(home.appendingPathComponent(rel).path, O_EVTONLY)
             guard fd >= 0 else { continue }
             let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .attrib, .rename], queue: .main)
-            src.setEventHandler { [weak self] in self?.scheduleDebouncedWALSync() }
+            src.setEventHandler { [weak self] in if self?.backgroundScope == scope { self?.scheduleDebouncedWALSync() } }
             src.setCancelHandler { close(fd) }; src.resume(); walWatchSources.append(src)
         }
     }
 
     private func scheduleDebouncedWALSync() {
-        guard isSignedIn, state.hasCompletedOnboardingStep, !state.enabledSources.isEmpty, walDebounceTask == nil else { return }
+        guard let scope = backgroundScope, walDebounceTask == nil else { return }
         let wait = walDebounceSeconds
         walDebounceTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
-            guard !Task.isCancelled, let self else { return }
+            guard let self, self.backgroundScope == scope else { return }
             self.walDebounceTask = nil; await self.autoScanIfDue(forceIfEmpty: false)
         }
     }
 
     private func startPeriodicLoopIfNeeded() {
-        guard periodicTask == nil, isSignedIn else { return }
+        guard periodicTask == nil, let scope = backgroundScope else { return }
         periodicTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: self?.periodicInterval ?? .seconds(1800))
-                guard !Task.isCancelled, let self, self.isSignedIn else { return }
+                guard let self, self.backgroundScope == scope else { return }
                 await self.autoScanIfDue(forceIfEmpty: false)
             }
         }
     }
 
     private func autoScanIfDue(forceIfEmpty: Bool) async {
-        guard isSignedIn, state.hasCompletedOnboardingStep, !state.enabledSources.isEmpty else { return }
+        guard backgroundScope != nil else { return }
         if !forceIfEmpty, let last = lastAutoScanAt, Date().timeIntervalSince(last) < minAutoScanGap { return }
-        try? await scanAndSyncNow(forceUpload: false)
+        try? await scan(explicit: false, forceUpload: false)
     }
 }
 #endif

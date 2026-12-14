@@ -185,12 +185,94 @@ public struct DeviceContextSectionsPayload: Sendable, Equatable, Encodable {
 }
 
 public struct SyncDeviceContextPayload: Sendable, Equatable, Encodable {
+    private struct Transfer: Sendable, Equatable, Encodable {
+        let id: String
+        let index, count: UInt32
+    }
+
+    private var transfer: Transfer?
+    /// The server digest of the exact snapshot this update extends. It is
+    /// independent of the local scan's contentHash and travels on every batch.
+    public var baseHash: String?
     public var deviceId, deviceName, platform, osVersion, contentHash: String
     public var enabledSources: [String]; public var clearDisabled: Bool; public var sections: DeviceContextSectionsPayload
     public init(deviceId: String, deviceName: String, platform: String, osVersion: String,
                 contentHash: String, enabledSources: [String], clearDisabled: Bool, sections: DeviceContextSectionsPayload) {
         self.deviceId = deviceId; self.deviceName = deviceName; self.platform = platform; self.osVersion = osVersion
         self.contentHash = contentHash; self.enabledSources = enabledSources; self.clearDisabled = clearDisabled; self.sections = sections
+    }
+
+    /// Prepare the whole transfer before sending anything. Sections are indivisible because a
+    /// second copy of a section would overwrite the first on hosts that merge by section.
+    private func batches(limit: Int) throws -> [Data] {
+        let partial = "uploading"
+        guard contentHash.trimmingCharacters(in: .whitespacesAndNewlines) != partial else {
+            throw TiloEngine.Problem.refused(code: "invalid_request", reason: "The final context hash cannot be a transfer marker.")
+        }
+        let encoder = JSONEncoder()
+        let whole = try encoder.encode(self)
+        // A single section has a separate host limit (MAX_SECTION_JSON_BYTES).
+        let sectionLimit = 512 * 1024
+        if whole.count <= min(limit, sectionLimit) { return [whole] }
+        let tooLarge = TiloEngine.Problem.refused(code: "invalid_request", reason: "A context section is too large to sync.")
+        var parts: [(inout DeviceContextSectionsPayload) -> Void] = []
+        func add<T: Encodable>(_ key: WritableKeyPath<DeviceContextSectionsPayload, T?>) throws {
+            guard let value = sections[keyPath: key] else { return }
+            if whole.count > sectionLimit, try encoder.encode(value).count > sectionLimit { throw tooLarge }
+            parts.append { $0[keyPath: key] = value }
+        }
+        try add(\.profile); try add(\.contacts); try add(\.calendar); try add(\.reminders); try add(\.messages); try add(\.notes)
+        try add(\.mail); try add(\.browsing); try add(\.apps); try add(\.files); try add(\.aiChats)
+        if whole.count <= limit { return [whole] }
+        guard parts.count > 1 else { throw tooLarge }
+
+        let id = UUID().uuidString
+        func encode(_ group: DeviceContextSectionsPayload, index: Int, count: Int, final: Bool) throws -> Data {
+            var chunk = self
+            chunk.transfer = Transfer(id: id, index: UInt32(index), count: UInt32(count))
+            chunk.clearDisabled = index == 0 && clearDisabled
+            chunk.contentHash = final ? contentHash : partial
+            chunk.sections = group
+            return try encoder.encode(chunk)
+        }
+
+        // Include the header, field names and separators. The section count is an upper
+        // bound for the number of batches until we know the actual count.
+        var groups: [DeviceContextSectionsPayload] = [], current = DeviceContextSectionsPayload()
+        for (i, apply) in parts.enumerated() {
+            var next = current
+            apply(&next)
+            if try encode(next, index: groups.count, count: parts.count, final: i + 1 == parts.count).count > limit {
+                guard current != DeviceContextSectionsPayload() else { throw tooLarge }
+                groups.append(current)
+                current = DeviceContextSectionsPayload()
+                apply(&current)
+            } else {
+                current = next
+            }
+        }
+        groups.append(current)
+        return try groups.enumerated().map { i, group in
+            let data = try encode(group, index: i, count: groups.count, final: i + 1 == groups.count)
+            guard data.count <= limit else { throw tooLarge }
+            return data
+        }
+    }
+
+    /// Send in order, stopping at the first refusal or cancellation. A retry starts at
+    /// zero with a fresh identity, so a partially received upload cannot be completed by it.
+    @MainActor
+    func upload(limit: Int = 540 * 1024,
+                send: @MainActor ([String: JSON]) async throws -> DeviceContextStatusDTO) async throws -> DeviceContextStatusDTO {
+        try Task.checkCancellation()
+        let decoder = JSONDecoder()
+        var response: DeviceContextStatusDTO?
+        for batch in try batches(limit: limit) {
+            try Task.checkCancellation()
+            response = try await send(decoder.decode([String: JSON].self, from: batch))
+        }
+        guard let response else { throw TiloEngine.Problem.noAnswer }
+        return response
     }
 }
 
@@ -200,40 +282,14 @@ extension TiloEngine {
     }
 
     public func syncDeviceContext(_ payload: SyncDeviceContextPayload) async throws -> DeviceContextStatusDTO {
-        let enc = JSONEncoder(), dec = JSONDecoder(), limit = 540 * 1024
-        func send(_ data: Data) async throws -> DeviceContextStatusDTO {
-            try await ask(.assistant, "sync", of: "assistant.context", try dec.decode([String: JSON].self, from: data), as: DeviceContextStatusDTO.self)
+        let source = state
+        guard case .open = source else { throw Problem.notOpen }
+        return try await payload.upload { arguments in
+            guard state == source else { throw Problem.notOpen }
+            let status = try await ask(.assistant, "sync", of: "assistant.context", arguments, as: DeviceContextStatusDTO.self)
+            guard state == source else { throw Problem.notOpen }
+            return status
         }
-        let fullData = try enc.encode(payload)
-        if fullData.count <= limit { return try await send(fullData) }
-        let batches = Self.packContextSections(payload.sections, limit: limit, encoder: enc)
-        var lastStatus: DeviceContextStatusDTO?
-        for (idx, sectionBatch) in batches.enumerated() {
-            var chunk = payload
-            chunk.contentHash = idx + 1 == batches.count ? payload.contentHash : "uploading"
-            chunk.clearDisabled = idx == 0 && payload.clearDisabled
-            chunk.sections = sectionBatch
-            lastStatus = try await send(try enc.encode(chunk))
-        }
-        if let lastStatus { return lastStatus }
-        return try await deviceContextStatus()
-    }
-
-    private static func packContextSections(_ s: DeviceContextSectionsPayload, limit: Int, encoder: JSONEncoder) -> [DeviceContextSectionsPayload] {
-        var parts: [(Int, (inout DeviceContextSectionsPayload) -> Void)] = []
-        func add<T: Encodable>(_ val: T?, _ kp: WritableKeyPath<DeviceContextSectionsPayload, T?>) {
-            if let val { parts.append(((try? encoder.encode(val).count) ?? 0, { $0[keyPath: kp] = val })) }
-        }
-        add(s.profile, \.profile); add(s.contacts, \.contacts); add(s.calendar, \.calendar); add(s.reminders, \.reminders)
-        add(s.messages, \.messages); add(s.notes, \.notes); add(s.mail, \.mail); add(s.browsing, \.browsing); add(s.apps, \.apps); add(s.files, \.files)
-        add(s.aiChats, \.aiChats)
-        var batches: [DeviceContextSectionsPayload] = [], cur = DeviceContextSectionsPayload(), curBytes = 0
-        for (bytes, apply) in parts {
-            if curBytes > 0 && curBytes + bytes > limit { batches.append(cur); cur = DeviceContextSectionsPayload(); curBytes = 0 }
-            apply(&cur); curBytes += bytes
-        }
-        if curBytes > 0 || batches.isEmpty { batches.append(cur) }
-        return batches
     }
 
     public func clearDeviceContext(deviceId: String? = nil, source: String? = nil) async throws -> DeviceContextStatusDTO {
