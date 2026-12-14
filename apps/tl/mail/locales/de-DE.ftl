@@ -163,6 +163,9 @@ d-vxxb4sqr = Markiert
 
 d-xlejsz5j = Postfach
 
+d-g6swornp = Neu im Posteingang
+    .doc = Nur gesetzt, wenn diese ungelesene Nachricht beim ersten Abruf neu im Posteingang war.
+
 d-hgysjvfy = Original
     .doc = Der Inhaltsverweis der Nachricht, wie sie gesendet wurde, bei einer, die von außerhalb des Servers des Kontos übernommen wurde (`deliver_message`): leer bei einer, die ihr Server hält.
 
@@ -342,6 +345,16 @@ d-72f72tm7 = Allen antworten
 
 d-h5fphq56 = Antworten auf
     .doc = Beantwortet eine Nachricht der Unterhaltung an wen sie geschrieben hat und zitiert sie.
+
+d-sqljspsj = Antwort entwerfen
+    .doc = Beim Prüfen des Posteingangs im Hintergrund kann ein lokaler Antwortentwurf zur ursprünglichen Nachricht entstehen.
+    .w-only-an-agent-can-leave-a = Nur ein Agent kann eine Antwort vorschlagen
+    .w-this-message-no-longer-needs-a = Diese Nachricht braucht keine Antwort mehr
+    .w-the-account-for-this-message-is = Das Konto dieser Nachricht ist nicht verfügbar
+    .w-this-message-has-no-reply-address = Die Antwortadresse oder die Nachrichtenkennung fehlt
+    .w-include-a-reply-of-up-to = Gib eine Antwort mit höchstens 262.144 Zeichen ein
+
+d-sqljspsj-body = Nachrichtentext
 
 d-ym62maet = Allen antworten
     .doc = Beantwortet eine Nachricht der Unterhaltung an alle, an die sie ging, außer die Person, die antwortet.
@@ -545,6 +558,8 @@ d-7jf4pn3j = Kalendereinladung vorbereiten~present
 d-s2qkkueu = Nachricht zustellen~present
 
 d-vdfbsj4a = Nachrichtendatei öffnen~present
+
+d-huraxyix = Antwort entwerfen~present
 
 d-swcww42a = Anhang~present
 

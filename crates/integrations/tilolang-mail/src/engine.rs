@@ -543,6 +543,8 @@ impl MailConnector for EngineConnector {
                 account: account.to_owned(),
                 mailbox: mailbox.to_owned(),
                 messages: kept,
+                // The installer's cache is an initial import, never a new delivery.
+                reset: true,
                 ..Changes::default()
             }));
             return Some(uuid::Uuid::new_v4());

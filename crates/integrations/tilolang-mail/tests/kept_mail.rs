@@ -91,6 +91,7 @@ fn the_mail_the_installer_kept_is_taken_in_once_in_its_folders() {
         panic!("one answer of kept mail: {said:?}");
     };
     assert_eq!(changes.messages.len(), 1, "only the inbox's own");
+    assert!(changes.reset, "an import is never a new inbox delivery");
     assert_eq!(changes.messages[0].subject, "Kept plan");
     assert_eq!(changes.messages[0].mailbox, "inbox");
     assert!(!changes.messages[0].unread, "kept mail was read already");

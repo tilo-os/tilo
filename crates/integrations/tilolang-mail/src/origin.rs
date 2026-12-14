@@ -898,7 +898,9 @@ impl ImapOrigin {
             }
         }
         // A folder that started over is not news however the steps are merged.
-        held.reset |= changes.reset;
+        // Coalescing a history page or search results with a live delta loses which
+        // message came from where. Do not turn those results into inbox arrivals.
+        held.reset |= changes.reset || changes.more.is_some() || held.mailbox != changes.mailbox;
     }
 
     /// The account's mail is written: while no step of it waits, the account says nothing.
@@ -1325,6 +1327,21 @@ fn take_in_step(
                 };
                 let mut fields = message_fields(&t.message, m);
                 put(&t.message, &mut fields, "account", text(&changes.account));
+                // IMAP's first page sets reset. A page before the current window
+                // reports whether more pages exist. Only a delta is new mail.
+                if !changes.reset
+                    && changes.more.is_none()
+                    && changes.mailbox == "inbox"
+                    && m.mailbox == "inbox"
+                    && m.unread
+                {
+                    put(
+                        &t.message,
+                        &mut fields,
+                        "inbox_arrival",
+                        Value::some(Value::Bool(true)),
+                    );
+                }
                 writes.push(OriginWrite::Insert {
                     owner: thread.record.clone(),
                     field: messages_field.to_owned(),
@@ -2049,6 +2066,9 @@ impl Origin for ImapOrigin {
 fn is_not_answered(error: &RuntimeError) -> bool {
     tilolang_tilo::runtime::store::not_answered(&error.to_string())
 }
+
+#[cfg(test)]
+mod arrival_tests;
 
 #[cfg(test)]
 mod payload_tests {

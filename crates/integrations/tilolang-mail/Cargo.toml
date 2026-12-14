@@ -81,6 +81,7 @@ test-support = [
 ]
 
 [dev-dependencies]
+tilolang-tilo = { path = "../../lang/tilolang-tilo", features = ["test-support"] }
 # Turns on `test-support` for this package's own tests. The key must not be the package name.
 tilolang-mail = { path = ".", features = ["test-support"] }
 

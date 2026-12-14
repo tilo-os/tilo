@@ -127,6 +127,9 @@ type Message (origin: imap.message, title: subject) {
     unread: Bool
     flagged: Bool
     mailbox: Text
+    /// True only when the connector first received this unread message as a new inbox
+    /// arrival. Opening an account, importing mail or fetching an older page sets no marker.
+    inbox_arrival: Option<Bool> = .none
     /// The content reference of the message as it was sent, for one taken in from outside the
     /// account's server (`deliver_message`): empty for one its server holds.
     original: Text = ""
@@ -136,6 +139,15 @@ type Message (origin: imap.message, title: subject) {
     /// The pictures its sender's page names, once someone asked for them: kept in the
     /// workspace's content, by the address the message named each one by.
     pictures: Collection<Picture>
+
+    search {
+        // Preserve the implicit filters and sort while leaving the marker out of them.
+        filter received
+        filter unread
+        filter flagged
+        sort received newest
+        hide inbox_arrival
+    }
 }
 
 /// A picture a message's formatted part names, kept where the workspace's content is: what a
@@ -1285,6 +1297,23 @@ action reply_to(m: Message) -> Draft (icon: .reply) {
             conversation: conversation_of(m),
         ),
     )
+}
+
+/// A passive inbox check may leave one local draft for the original message. The
+/// conversation may have changed while the agent thought, and its account may be gone.
+/// Never choose the latest sender, use another account or put this draft in the outbox.
+agents action draft_answer(m: Message, body: Text) {
+    require invoker.kind() == .agent "Only an agent can leave a suggested reply"
+    require m.inbox_arrival == true and m.mailbox == "inbox" and m.unread "This message no longer needs a reply"
+    require has_account(root Mail, m.account) "The account for this message is unavailable"
+    require not m.from.trim().is_empty() and not m.message_id.trim().is_empty() "This message has no reply address or identifier"
+    require not body.trim().is_empty() and body.len() <= 262144 "Include a reply of up to 262144 characters"
+    let mail = root Mail
+    if mail.drafts.any(d -> d.from == m.account and d.in_reply_to == m.message_id) {
+        return
+    }
+    let draft = reply_to(m)
+    draft.body = "{body}\n{draft.body}"
 }
 
 /// Answers one message of the conversation, to everyone it went to but the person answering.
