@@ -11,7 +11,11 @@ extension LiveStage {
     func rests(in place: LivePlatformView) { self.restPlace = place; if front == nil { home() } }
 
     func stand(in place: LivePlatformView, for owner: UUID? = nil) {
-        if let owner { activePlace = owner }
+        if let owner {
+            // A delayed layout of the previous window cannot reclaim the editor.
+            if let holder = currentPlan.holder, holder != owner || currentPlan.activeGroupID != nil { return }
+            activePlace = owner
+        }
         let view = engine.view
         func snap(_ ms: Int) { if let front, states[front] == .live, activeGroupID == nil, canCaptureSnapshot { scheduleSnapshot(for: front, delay: .milliseconds(ms)) } }
         if view.superview === place {

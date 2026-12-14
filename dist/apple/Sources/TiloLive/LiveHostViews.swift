@@ -9,6 +9,38 @@ import UIKit
 struct Holder { let made: @MainActor (LivePlatformView) -> Void; let gone: @MainActor (LivePlatformView) -> Void }
 
 #if os(macOS)
+/// The editor can move between a preview, a split workspace and document
+/// windows. Observe each working surface, even while it only shows a picture.
+struct LiveWindowFocus: NSViewRepresentable {
+    let focus: @MainActor () -> Void
+
+    final class Observer: NSView {
+        var focus: (@MainActor () -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+            guard let window else { return }
+            center.addObserver(self, selector: #selector(becameKey), name: NSWindow.didBecomeKeyNotification, object: window)
+            if window.isKeyWindow { becameKey() }
+        }
+
+        @objc private func becameKey() {
+            // Let SwiftUI register the place before transferring the web view.
+            Task { @MainActor [weak self] in
+                guard let self, window?.isKeyWindow == true else { return }
+                focus?()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Observer { let view = Observer(); view.focus = focus; return view }
+    func updateNSView(_ view: Observer, context: Context) { view.focus = focus }
+    static func dismantleNSView(_ view: Observer, coordinator: ()) { view.focus = nil }
+}
+
 struct HolderView: NSViewRepresentable {
     let holder: Holder
     func makeNSView(context: Context) -> NSView { let v = NSView(); v.wantsLayer = true; v.layer?.masksToBounds = true; return v }

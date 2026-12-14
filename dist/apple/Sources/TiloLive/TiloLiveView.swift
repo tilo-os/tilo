@@ -89,11 +89,19 @@ public struct TiloLiveView: View {
         .onChange(of: thing) { _, next in stage.updatePlace(placeID, thing: next) }
         .onChange(of: autoBrings) { _, next in stage.updatePlace(placeID, autoBrings: size == .working ? true : next) }
         .onDisappear { stage.unregisterPlace(placeID) }
+        #if os(macOS)
+        .background {
+            if size == .working {
+                LiveWindowFocus { stage.focusWorkingPlaces([placeID]) }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        #endif
     }
 
     private func triggerShowLive() { if onShowLive?() != true { stage.pressPlace(placeID) } }
 
-    @ViewBuilder private func platformImage(_ picture: LivePlatformImage, in size: CGSize) -> some View {
+    @ViewBuilder fileprivate static func platformImage(_ picture: LivePlatformImage, in size: CGSize) -> some View {
         #if os(macOS)
         Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill).frame(width: size.width, height: size.height).clipped()
         #else
@@ -104,7 +112,7 @@ public struct TiloLiveView: View {
     @ViewBuilder private var livePictureView: some View {
         let hasPicture = stage.picture(of: thing) != nil
         GeometryReader { geo in
-            ZStack { if let p = stage.picture(of: thing) { platformImage(p, in: geo.size) } else { ProgressView() } }
+            ZStack { if let p = stage.picture(of: thing) { Self.platformImage(p, in: geo.size) } else { ProgressView() } }
                 .frame(width: geo.size.width, height: geo.size.height).contentShape(Rectangle())
                 .onTapGesture { triggerShowLive() }
         }
@@ -132,7 +140,7 @@ public struct TiloLiveView: View {
                 || (state == .asleep && (size == .working || stage.isShowingCachedPreview(of: thing)))
             GeometryReader { geo in
                 ZStack(alignment: pill ? .bottomTrailing : .center) {
-                    platformImage(picture, in: geo.size)
+                    Self.platformImage(picture, in: geo.size)
                     if pill {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
@@ -252,6 +260,12 @@ public struct TiloLiveGroupView: View {
                 .onAppear { containerSize = geo.size; syncPanes(in: geo.size) }
                 .onChange(of: panes) { _, _ in syncPanes(in: containerSize) }
                 .onDisappear { panePlaceIDs.values.forEach { stage.unregisterPlace($0) }; panePlaceIDs.removeAll() }
+                #if os(macOS)
+                .background {
+                    LiveWindowFocus { stage.focusWorkingPlaces(panes.compactMap { panePlaceIDs[$0.id] }) }
+                        .id(panes.map(\.id)).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                #endif
             }.accessibilityElement(children: .contain)
         }
     }
@@ -264,8 +278,12 @@ public struct TiloLiveGroupView: View {
 
     @ViewBuilder private func paneOverlay(for pane: LiveThing) -> some View {
         let state = stage.state(of: pane)
-        if state == .live {
+        if state == .live && stage.activeGroupID == groupID {
             Color.clear.allowsHitTesting(false)
+        } else if stage.activeGroupID != groupID, let picture = stage.picture(of: pane) {
+            GeometryReader { geo in
+                TiloLiveView.platformImage(picture, in: geo.size)
+            }
         } else {
             ZStack {
                 Rectangle().fill(.background.secondary)

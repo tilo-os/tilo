@@ -1,9 +1,25 @@
 #if os(macOS)
 import AppKit
 import ShellCore
+import SwiftUI
 @testable import TiloLive
 import WebKit
 import XCTest
+
+/// Regular AppKit containment, without putting a window on the user's display.
+private final class LiveTestWindow: NSWindow {
+    var key = false
+    override var isKeyWindow: Bool { key }
+    override var isVisible: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { [.visible] }
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {}
+
+    func focus(after previous: LiveTestWindow? = nil) {
+        previous?.key = false
+        key = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: self)
+    }
+}
 
 @MainActor
 final class MultiLiveArrangeTests: XCTestCase {
@@ -76,6 +92,62 @@ final class MultiLiveArrangeTests: XCTestCase {
         try await runJS(e, "location.hash = '#/w/ws-1/so.tilo.chat'; enter()")
         try await waitUntil("open") { if case .open = e.state { true } else { false } }
         return (e, s)
+    }
+
+    func testDocumentWindowsAndSplitPreviewShareOneEditableMountAcrossKeyChanges() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let (engine, stage) = try await openTestEngine()
+        let slides = makePlace("slides", working: true).thing
+        let notes = makePlace("notes", working: true).thing
+
+        func window<V: View>(_ root: V) -> LiveTestWindow {
+            let frame = CGRect(x: 0, y: 0, width: 900, height: 600)
+            let window = LiveTestWindow(contentRect: frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: root)
+            host.sizingOptions = []
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            return window
+        }
+        let preview = window(TiloLiveView(slides, on: stage, size: .working))
+        defer { preview.contentView = nil; preview.close() }
+        preview.focus()
+        try await waitUntil("initial slide preview") { engine.view.window === preview && stage.front == slides.id }
+        // A local edit must outlive a reparent, including the case where
+        // both windows show the same mount and the layout specs are identical.
+        try await runJS(engine, """
+            const field = document.createElement('textarea');
+            field.id = 'edit'; field.value = 'Q4 revision';
+            document.querySelector('[data-tilo-live="slides"]').append(field);
+            """)
+        let large = window(TiloLiveView(slides, on: stage, size: .working))
+        defer { large.contentView = nil; large.close() }
+        large.focus(after: preview)
+        try await waitUntil("slides in normal window") { engine.view.window === large && stage.front == slides.id }
+        let notebook = window(TiloLiveView(notes, on: stage, size: .working))
+        defer { notebook.contentView = nil; notebook.close() }
+        notebook.focus(after: large)
+        try await waitUntil("independent Notes editor") { engine.view.window === notebook && stage.front == notes.id }
+        large.focus(after: notebook)
+        try await waitUntil("return to earlier Slides window") { engine.view.window === large && stage.front == slides.id }
+        let group = window(TiloLiveGroupView([notes, slides], on: stage))
+        defer { group.contentView = nil; group.close() }
+        group.focus(after: large)
+        try await waitUntil("both panes back in Assistant") {
+            engine.view.window === group && stage.currentPlan.activePanes.map(\.id) == [notes.id, slides.id]
+        }
+        preview.focus(after: group)
+        try await waitUntil("single preview active again") { engine.view.window === preview && stage.front == slides.id }
+        large.focus(after: preview)
+        try await waitUntil("normal editor after preview") { engine.view.window === large && stage.front == slides.id }
+        preview.contentView = nil
+        try await waitUntil { stage.places.count == 4 }
+        let revision: String? = try await js(engine, "return document.getElementById('edit')?.value")
+        let closed: [String]? = try await js(engine, "return window.cleanedUp")
+        XCTAssertEqual(revision, "Q4 revision")
+        XCTAssertEqual(closed, [])
+        XCTAssertTrue(engine.view.window === large)
     }
 
     func testSingleFlightPicturePullAndMountRaces() async throws {

@@ -148,6 +148,18 @@ public final class LiveStage: ObservableObject {
         places[placeID] = existing; _ = applyPlanSynchronously(); scheduleReconcile()
     }
 
+    #if os(macOS)
+    /// Prioritize every pane of the key window together, including panes also
+    /// shown in another window. Changing focus never retries a failed request.
+    func focusWorkingPlaces(_ ids: [UUID]) {
+        let working = ids.filter { places[$0]?.working == true }
+        guard !working.isEmpty else { return }
+        let now = Date()
+        for id in working { places[id]?.lastPressedAt = now }
+        _ = applyPlanSynchronously(); scheduleReconcile()
+    }
+    #endif
+
     public func pressPlace(_ placeID: UUID) {
         guard var place = places[placeID] else { return }
         place.lastPressedAt = Date(); places[placeID] = place; backgroundFailedIDs.remove(place.thing.id)
