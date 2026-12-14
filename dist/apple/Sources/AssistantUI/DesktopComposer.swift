@@ -164,10 +164,6 @@ struct DesktopVoiceView: View {
                             action: layer.finishVoice).disabled(layer.voice != .listening)
             }
             .frame(height: layer.inspecting ? 60 : 80).padding(.horizontal, 18)
-            if let snapshot = layer.snapshot, layer.inspecting {
-                DesktopLine()
-                DesktopWindowReview(layer: layer, image: snapshot)
-            }
         }
     }
 }
@@ -187,8 +183,6 @@ struct DesktopCaptureView: View {
                 DesktopButton("Continue without it", denied ? .plain : .primary) { layer.back() }
                 if denied { DesktopButton("Allow access…", .primary, action: layer.allowWindow) }
             }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
-        } else if let snapshot = layer.snapshot {
-            DesktopWindowReview(layer: layer, image: snapshot)
         }
     }
 }

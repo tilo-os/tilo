@@ -33,7 +33,7 @@ extension DesktopLayer {
 
     package var preferredWidth: CGFloat {
         if voice != .off && snapshot == nil { return 456 }
-        if captureFailure != nil || inspecting { return 568 }
+        if captureFailure != nil { return 568 }
         switch page {
         case .shortcuts: return 454
         case .live: return 626
@@ -57,7 +57,7 @@ struct DesktopContent: View {
     var body: some View {
         VStack(spacing: 0) {
             if layer.voice != .off { DesktopVoiceView(layer: layer) }
-            else if layer.captureFailure != nil || layer.inspecting { DesktopCaptureView(layer: layer) }
+            else if layer.captureFailure != nil { DesktopCaptureView(layer: layer) }
             else {
                 DesktopProblem(layer: layer)
                 switch layer.page {
@@ -93,26 +93,33 @@ struct DesktopRoot: View {
     let resize: (CGSize) -> Void
     let focus: () -> Void
     @State private var contentHeight: CGFloat = 110
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
-        let width = min(maximum.width, layer.preferredWidth)
-        let height = min(maximum.height, contentHeight + 2)
+        let review = layer.inspecting ? layer.snapshot : nil
+        let size = review == nil
+            ? CGSize(width: min(maximum.width, layer.preferredWidth), height: min(maximum.height, contentHeight + 2))
+            : DesktopWindowReview.size(for: layer.reviewImage, scale: scale, maximum: maximum)
         DesktopSurface {
-            ScrollView {
-                DesktopContent(layer: layer, availableHeight: maximum.height, live: live)
-                    .frame(width: width - 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { value in
-                        if value > 0 { contentHeight = value }
-                    }
+            if let review {
+                DesktopWindowReview(layer: layer, image: review)
+            } else {
+                ScrollView {
+                    DesktopContent(layer: layer, availableHeight: maximum.height, live: live)
+                        .frame(width: size.width - 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { value in
+                            if value > 0 { contentHeight = value }
+                        }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(contentHeight > maximum.height - 2 ? .automatic : .hidden)
+                .frame(width: size.width - 2, height: max(1, size.height - 2))
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(contentHeight > maximum.height - 2 ? .automatic : .hidden)
-            .frame(width: width - 2, height: max(1, height - 2))
         }
-        .frame(width: width, height: height)
-        .onChange(of: CGSize(width: width, height: height), initial: true) { _, size in resize(size) }
-        .onChange(of: layer.nearMenu) { _, _ in resize(CGSize(width: width, height: height)) }
+        .frame(width: size.width, height: size.height)
+        .onChange(of: size, initial: true) { _, size in resize(size) }
+        .onChange(of: layer.nearMenu) { _, _ in resize(size) }
         .onChange(of: layer.focusRequest, initial: true) { _, _ in focus() }
     }
 }

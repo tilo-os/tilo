@@ -136,6 +136,101 @@ final class DesktopLayerTests: XCTestCase {
         }
     }
 
+    func testWindowReviewOpensAtActualPixelsAndOnlyExplicitZoomChangesTheImage() async throws {
+        let (layer, _) = try await started()
+        let frame = CGRect(x: 0, y: 0, width: 1240, height: 840)
+        let window = HeldWindow.make(frame, [.borderless])
+        let drive = Drive(window)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4112, pixelsHigh: 2658,
+            bitsPerSample: 8, samplesPerPixel: 1, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let pixels = try XCTUnwrap(bitmap.bitmapData)
+        memset(pixels, 255, bitmap.bytesPerRow * bitmap.pixelsHigh)
+        for y in 0..<64 {
+            for x in stride(from: 0, to: 256, by: 2) { pixels[y * bitmap.bytesPerRow + x] = 0 }
+        }
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        layer.begin(.ask, target: self.window)
+        layer.text = "Read this"
+        layer.stage(WindowSnapshot(application: "Writer", title: "Outline", png: png))
+        var size = CGSize.zero
+        let host = NSHostingView(rootView: layer.surface(maximum: frame.size) { size = $0 }
+            .frame(width: frame.width, height: frame.height))
+        window.contentView = host
+        defer { layer.dismiss(); window.contentView = nil; window.close() }
+        await drive.settle()
+        let review = try XCTUnwrap(drive.node("Review Writer window and choose text to include"))
+        XCTAssertEqual(review.frame.height, 68)
+        XCTAssertEqual(review.frame.width, size.width - 30)
+        drive.press(review)
+        await drive.settle()
+        XCTAssertEqual(size, frame.size)
+        XCTAssertFalse(drive.has("Enlarge screenshot"))
+        func viewer(in root: NSView) -> NSScrollView? {
+            if let scroll = root as? NSScrollView, scroll.documentView?.accessibilityLabel() == "Outline" { return scroll }
+            for child in root.subviews { if let found = viewer(in: child) { return found } }
+            return nil
+        }
+        let scroll = try XCTUnwrap(viewer(in: host))
+        let image = try XCTUnwrap(scroll.documentView)
+        func rendered() -> CGSize { host.convertToBacking(host.convert(image.bounds, from: image)).size }
+        let original = CGSize(width: 4112, height: 2658)
+        XCTAssertEqual(rendered(), original)
+        // Check the actual paint at 100%. A downsampled bitmap stretched back
+        // to the right document size would merge the one-pixel stripes.
+        let scale = window.backingScaleFactor
+        let strip = host.convert(CGRect(x: 0, y: 32 / scale, width: 256 / scale, height: 2), from: image)
+        let sample = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: strip))
+        host.cacheDisplay(in: strip, to: sample)
+        var pixel = [Int](repeating: 0, count: 4)
+        XCTAssertEqual(sample.pixelsWide, 256)
+        for x in 0..<sample.pixelsWide {
+            sample.getPixel(&pixel, atX: x, y: 0)
+            if x.isMultiple(of: 2) ? pixel[0] > 10 : pixel[0] < 245 {
+                XCTFail("The preview blurred a single-pixel line at column \(x)")
+                break
+            }
+        }
+        func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        image.mouseDown(with: try pointer(.leftMouseDown, 600, 300))
+        image.mouseUp(with: try pointer(.leftMouseUp, 600, 300))
+        await drive.settle()
+        XCTAssertEqual(rendered(), original)
+        XCTAssertEqual(size, frame.size)
+        XCTAssertEqual(scroll.documentVisibleRect.origin, .zero)
+        image.mouseDown(with: try pointer(.leftMouseDown, 600, 300))
+        image.mouseDragged(with: try pointer(.leftMouseDragged, 420, 400))
+        image.mouseUp(with: try pointer(.leftMouseUp, 420, 400))
+        XCTAssertEqual(scroll.documentVisibleRect.origin, CGPoint(x: 180, y: 100))
+        XCTAssertEqual(rendered(), original)
+        drive.press("Fit to window")
+        await drive.settle()
+        XCTAssertLessThan(rendered().width, original.width)
+        XCTAssertTrue(scroll.documentVisibleRect.insetBy(dx: -1, dy: -1).contains(image.bounds))
+        drive.press("Actual size")
+        await drive.settle()
+        XCTAssertEqual(rendered(), original)
+        drive.press("Zoom in")
+        await drive.settle()
+        XCTAssertGreaterThan(rendered().width, original.width)
+        XCTAssertEqual(size, frame.size)
+        drive.press("Done")
+        await drive.settle()
+        XCTAssertFalse(layer.inspecting)
+        XCTAssertNil(layer.reviewImage)
+        XCTAssertEqual(layer.snapshot?.png, png)
+        XCTAssertEqual(layer.text, "Read this")
+        XCTAssertEqual(size.width, 568)
+        drive.press("Remove window and text")
+        await drive.settle()
+        XCTAssertNil(layer.snapshot)
+        XCTAssertEqual(layer.text, "Read this")
+    }
+
     func testCaptureRequiresPermissionAndAnExplicitSendAndCanBeInspectedAndRemoved() async throws {
         let (layer, _) = try await started()
         layer.begin(.ask, target: window)

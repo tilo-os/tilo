@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import AssistantCore
+import ImageIO
 import Observation
 import SwiftUI
 
@@ -85,7 +86,19 @@ package final class DesktopLayer {
     let notifications = DesktopNotifications()
     var snapshot: WindowSnapshot?
     private var snapshotOwner: Chat?
-    package var inspecting = false
+    // Keep the full image only for the lifetime of the review. The draft always
+    // owns the original PNG, independent of scrolling or zooming.
+    private(set) var reviewImage: CGImage?
+    package var inspecting = false {
+        didSet {
+            guard inspecting, let snapshot,
+                  let source = CGImageSourceCreateWithData(snapshot.png as CFData, nil) else {
+                reviewImage = nil
+                return
+            }
+            reviewImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+    }
     package var captureFailure: WindowSnapshot.Failure?
     var capturing = false
     var busy = false
