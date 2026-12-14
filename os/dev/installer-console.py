@@ -166,7 +166,7 @@ def save(value: object, target: str | None) -> None:
             handle.write("\n")
 
 
-def poll(path: str, accept, timeout: float, interval: float = 5.0) -> dict:
+def poll(path: str, accept, timeout: float, interval: float = 5.0, *, observe=None) -> dict:
     if not math.isfinite(timeout) or timeout <= 0:
         raise TimeoutError("poll timeout must be positive and finite")
     deadline = time.monotonic() + timeout
@@ -176,10 +176,14 @@ def poll(path: str, accept, timeout: float, interval: float = 5.0) -> dict:
             raise TimeoutError
         try:
             current = state(path, min(15.0, remaining))
+        except (Unreachable, Refused) as error:
+            if observe:
+                observe(None, "unreachable" if isinstance(error, Unreachable) else "refused")
+        else:
+            if observe:
+                observe(current, "connected")
             if accept(current):
                 return current
-        except (Unreachable, Refused):
-            pass
         if time.monotonic() >= deadline:
             raise TimeoutError
         time.sleep(min(interval, max(0, deadline - time.monotonic())))
@@ -268,8 +272,28 @@ def main(argv: list[str]) -> int:
             print(json.dumps({"id": options.id, "step": (answer or {}).get("step")}))
         elif options.command == "wait-install":
             started = time.monotonic()
+            last_report = None
+            next_report = started
+
+            def progress(current, connection):
+                # Keep stdout machine-readable and never echo guest-provided text.
+                nonlocal last_report, next_report
+                install = (current or {}).get("install") or {}
+                status = install.get("state")
+                if status not in ("idle", "running", "done", "failed"):
+                    status = "unknown"
+                stages = install.get("stages")
+                count = len(stages) if isinstance(stages, list) else 0
+                report = (connection, status, count)
+                now = time.monotonic()
+                if report != last_report or now >= next_report:
+                    print(f"installer {now - started:.0f}s  console={connection} "
+                          f"state={status} stages={count}", file=sys.stderr, flush=True)
+                    last_report = report
+                    next_report = now + 60
+
             final = poll(path, lambda s: (s.get("install") or {}).get("state") in ("done", "failed"),
-                         options.timeout)
+                         options.timeout, observe=progress)
             save(final, options.save)
             print(json.dumps({"seconds": round(time.monotonic() - started)}))
             if final["install"]["state"] != "done":
