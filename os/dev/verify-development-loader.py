@@ -47,6 +47,17 @@ def command(arguments):
     return result.stdout
 
 
+def require_native_application(original_bytes, architecture):
+    """Check machine and subsystem after the Authenticode parser bounds the headers."""
+    pe = envelope.u32(original_bytes, 0x3C)
+    if envelope.u16(original_bytes, pe + 4) != MACHINES[architecture]:
+        raise ValueError('loader PE machine does not match the native architecture')
+    if envelope.u16(original_bytes, pe + 24) != 0x20B:
+        raise ValueError('native loader must use PE32+')
+    if envelope.u16(original_bytes, pe + 24 + 68) != 10:
+        raise ValueError('loader must be an EFI application')
+
+
 def verify(original, signed, certificate, certificate_sha256, architecture,
            maximum_input_bytes=8 * 1024 * 1024):
     if architecture not in MACHINES:
@@ -65,13 +76,7 @@ def verify(original, signed, certificate, certificate_sha256, architecture,
         # Parsing first bounds all subsequent PE fields, and verifies signing
         # preserved every byte outside the permitted Authenticode envelope.
         envelope.verify(str(original_copy), str(signed_copy))
-        pe = envelope.u32(original_bytes, 0x3C)
-        if envelope.u16(original_bytes, pe + 4) != MACHINES[architecture]:
-            raise ValueError('loader PE machine does not match the native architecture')
-        if envelope.u16(original_bytes, pe + 24) != 0x20B:
-            raise ValueError('native loader must use PE32+')
-        if envelope.u16(original_bytes, pe + 24 + 68) != 10:
-            raise ValueError('loader must be an EFI application')
+        require_native_application(original_bytes, architecture)
         actual_certificate = command(['/usr/local/bin/tilo-crypto', 'certificate-sha256',
                                       str(certificate_copy)]).decode().strip()
         if actual_certificate != certificate_sha256:

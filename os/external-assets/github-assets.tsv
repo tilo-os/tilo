@@ -113,3 +113,11 @@ c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83	uv-x86_64-unkno
 # bundles its client (tools/apps/runtime_packages.sh), so the release is fetched and
 # verified here like the interpreters.
 638ffb3053a7e7478c9e54a6e297f3601299ee570a41112e501af7050d086a0a	noble-hashes-2.0.1.tar.gz	https://registry.npmjs.org/@noble/hashes/-/hashes-2.0.1.tgz
+# Raspberry Pi 4B and 5 SD boot firmware and the Fedora rpi_arm64 EFI loader.
+c7283ff51f863d93a275c66e3b4cb08021a5dd4d8c1e7acc47d872fbe52d3d6b	rpi-12eeaa1-LICENCE.broadcom	https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/LICENCE.broadcom
+3484b5ddc0f655e0e562680b7e2462ec21177763cc2d884b37d31e53b800bb02	rpi-12eeaa1-start4.elf	https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/start4.elf
+c571fe712649b66409a4834b06af39dcef8dca6727e3abc10c6043f02028b5e5	rpi-12eeaa1-fixup4.dat	https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/fixup4.dat
+75761b73c284e26623e4d1624bff13e67bce2ae620880efd81d6571a3739fcfb	rpi-12eeaa1-bcm2711-rpi-4-b.dtb	https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/bcm2711-rpi-4-b.dtb
+652bb30ba94f47f17dc2e4ac5d1f63ddd72a21d3304a44be55c0caaf8e24de96	rpi-12eeaa1-bcm2712-rpi-5-b.dtb	https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/bcm2712-rpi-5-b.dtb
+8ef3da01f9afd177845c2508ce6aaa67c10e19fbbb22eedf4522424cb6dfaaf5	rpi-12eeaa1-bcm2712-d-rpi-5-b.dtb	https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/bcm2712-d-rpi-5-b.dtb
+cff927a608e83cf694ea40b32c38ca8cecf0a1873b1e6706a0b8e756d0436a3b	uboot-images-armv8-2026.04-2.fc44.noarch.rpm	https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/aarch64/os/Packages/u/uboot-images-armv8-2026.04-2.fc44.noarch.rpm

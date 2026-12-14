@@ -823,6 +823,9 @@ fi
 if [ -n "${TILO_DISK_SIZE:-}" ]; then
   disk_args+=(--size "$TILO_DISK_SIZE")
 fi
+case "$TILO_HARDWARE_PROFILE" in
+  raspberry-pi-4b|raspberry-pi-5) disk_args+=(--raspberry-pi "$TILO_HARDWARE_PROFILE") ;;
+esac
 # Rockchip boards: the mask ROM loads U-Boot from fixed LBAs in front of the
 # ESP. TILO_ROCKCHIP_LOADER names the loader directory for an image built
 # elsewhere (TILO_SKIP_BUILD); the loader is rebuilt only when its pinned

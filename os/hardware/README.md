@@ -599,10 +599,10 @@ and the modem and audio paths (which need `pd-mapper`, `rmtfs`,
 
 ## Raspberry Pi 4 and 5
 
-Two profiles register the two Broadcom boards this image's kernel describes:
-`raspberry-pi-4b` for the Raspberry Pi 4 Model B, 400 and CM4 (BCM2711,
-VideoCore VI) and `raspberry-pi-5` for the Raspberry Pi 5, 500 and CM5
-(BCM2712, VideoCore VII). They embed `broadcom/bcm2711-rpi-4-b.dtb` and
+The SD disk builder targets Raspberry Pi 4 Model B (`raspberry-pi-4b`)
+and Raspberry Pi 5 (`raspberry-pi-5`). Pi 400, Pi 500 and Compute Modules
+need their own board checks and device trees. The two profiles target
+BCM2711 and BCM2712 respectively. They embed `broadcom/bcm2711-rpi-4-b.dtb` and
 `broadcom/bcm2712-rpi-5-b.dtb`: the self-contained device trees, not the
 `-ovl-rp1` variants, because the RP1 nodes are already resolved in the image
 rather than loaded as an overlay at runtime.
@@ -641,12 +641,29 @@ with `bcm2835_wdt` in `boot_modules` and `systemd.watchdog_sec=30` on the
 command line to feed it; `lockup` is `none` because nothing on that command
 line makes a stuck CPU panic.
 
-The profiles are declarative, for the same reason the PinePhone's are. A Pi
-does not boot an EFI payload from its ESP on its own: `config.txt` on the boot
-partition tells the VideoCore firmware which kernel and device tree to load,
-and neither a U-Boot built for `rpi_arm64` nor an `edk2-rpi` firmware is in
-this image or installed by the disk step, which special-cases only the Orange
-Pi's Rockchip loader. Until that second-stage firmware exists and is sealed by
-the same release step, `TILO_HARDWARE_PROFILE=raspberry-pi-5 ./os/build.sh`
-describes the board and embeds its device tree; it does not make the result
-flashable onto one.
+### Development SD images
+
+On an ARM64 builder, select `TILO_HARDWARE_PROFILE=raspberry-pi-4b` or
+`TILO_HARDWARE_PROFILE=raspberry-pi-5` for the normal `./os/build.sh` disk
+build. Set `TILO_DISK_RAW=1` to keep the raw disk. The host needs
+`rpm2archive` and GNU tar. The shared asset cache holds the pinned
+[Raspberry Pi firmware](https://github.com/raspberrypi/firmware/tree/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot)
+and Fedora 44's `uboot-images-armv8` RPM.
+
+The disk step adds `config.txt`, the board's firmware device trees and
+Fedora's `rpi_arm64` U-Boot to the EFI system partition. Pi 4B also gets
+`start4.elf` and `fixup4.dat`. U-Boot starts the existing
+`EFI/BOOT/BOOTAA64.EFI` loader. The kernel device tree embedded in the UKI
+remains separate. The script verifies the staged files again before writing
+and refuses to replace existing firmware.
+
+Run `bash os/tests/raspberry_pi_boot.sh /path/to/systemd-bootaa64.efi` with
+mtools to exercise both firmware sets on disposable FAT32 images. The test
+also rejects damaged firmware, a conflicting configuration and a loader
+for another CPU. It needs no physical disk.
+
+These are development images. Before distribution, cover the firmware
+files in signed full-disk provenance, include the matching U-Boot source
+(`uboot-tools-2026.04-2.fc44.src.rpm`) and verify cold boot, update,
+rollback, display, networking and input on each physical board. The FAT32
+test cannot establish any of those device results.

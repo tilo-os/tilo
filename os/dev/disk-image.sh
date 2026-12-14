@@ -18,6 +18,7 @@
 #                            signed command line cannot carry rd.luks.uuid
 #     --esp 2G                ESP size
 #     --boot-gap 16M          free space before the ESP (Rockchip loader gap)
+#     --raspberry-pi PROFILE  add Pi 4B or Pi 5 firmware and ARM64 U-Boot to the ESP
 #     --rockchip-loader DIR   idbloader.img + u-boot.itb written into that gap
 #     --retain 3              rollback generations the ESP must hold (see below)
 #     --uki-budget 160M       per-generation kernel budget used by that check
@@ -129,7 +130,7 @@ root_podman() {
 
 IMAGE=""; OUTDIR=""
 COMPOSEFS=auto; BOOTLOADER=""; SIZE=""; ROOT_MIN=12G; ROOT_MAX=""; ROOTFS=btrfs; ESP_SIZE=2G
-BOOT_GAP=""; ROCKCHIP_LOADER=""
+BOOT_GAP=""; ROCKCHIP_LOADER=""; PI_PROFILE=""; PI_STAGE=""
 RETAIN="${TILO_RETAINED_GENERATIONS:-3}"; UKI_BUDGET=160M
 KARGS=(); USERSPEC=""; TARGET_IMGREF=""; SEALED_SOURCE_IMGREF=""
 FIRSTBOOT_SEED=""
@@ -152,6 +153,11 @@ while [ $# -gt 0 ]; do
     --rootfs) ROOTFS="$2"; shift ;;
     --esp) ESP_SIZE="$2"; shift ;;
     --boot-gap) BOOT_GAP="$2"; shift ;;
+    --raspberry-pi)
+      case "${2:-}" in
+        raspberry-pi-4b|raspberry-pi-5) PI_PROFILE="$2"; shift ;;
+        *) die "--raspberry-pi requires raspberry-pi-4b or raspberry-pi-5" ;;
+      esac ;;
     --rockchip-loader) ROCKCHIP_LOADER="$2"; shift ;;
     --retain) RETAIN="$2"; shift ;;
     --uki-budget) UKI_BUDGET="$2"; shift ;;
@@ -190,6 +196,10 @@ if [ "$ENCRYPT" = 1 ]; then
   [ -z "$BOOT_GAP$ROCKCHIP_LOADER" ] || die "--encrypt does not lay out a board disk with a loader gap"
   [ -z "$ROOT_MAX" ] || die "--encrypt sizes the root from the disk, not --root-max"
   [ -z "$DIRECT_BOOT_DIR" ] || die "--encrypt does not export a direct boot bundle"
+fi
+if [ -n "$PI_PROFILE" ]; then
+  [ -z "$ROCKCHIP_LOADER$BOOT_GAP" ] || die "a Raspberry Pi disk cannot use a Rockchip loader or boot gap"
+  [ "$BOOTLOADER" != none ] || die "a Raspberry Pi disk requires an ARM64 EFI bootloader"
 fi
 if [ -n "$BOOT_GAP" ]; then
   case "${BOOT_GAP^^}" in
@@ -534,9 +544,16 @@ cleanup() {
     ESP_STAGE=""
   fi
   [ -z "${SOURCE_POLICY:-}" ] || rm -f "$SOURCE_POLICY"
+  [ -z "$PI_STAGE" ] || rm -rf -- "$PI_STAGE"
   rm -rf "$DEFS" "$ESP_VERIFY"
 }
 trap cleanup EXIT
+
+if [ -n "$PI_PROFILE" ]; then
+  PI_HELPER="$(dirname "${BASH_SOURCE[0]}")/raspberry-pi-boot.py"
+  PI_STAGE="$(mktemp -d)"
+  python3 -I "$PI_HELPER" "$PI_PROFILE" "$PI_STAGE"
+fi
 
 # --- the install source --------------------------------------------------------
 # bootc installs out of root's container storage, as tilo-install does on a device:
@@ -1153,6 +1170,12 @@ if [ -n "$OFFLINE_TARGET_DIR" ]; then
       test -r "$fc"
       setfiles -F "$fc" /var/lib/tilo-installer/target-oci
     ' || die "could not apply the installer image SELinux labels to the offline target"
+fi
+
+# bootc has finished writing the EFI loader. Use the same tree for native
+# vfat and for the staged mtools path, before either is finalized.
+if [ -n "$PI_PROFILE" ]; then
+  sudo -n python3 -I "$PI_HELPER" "$PI_PROFILE" "$PI_STAGE" --install "$ESP_AT"
 fi
 
 # WSL kernels can omit vfat entirely. bootc can still finalize the boot tree in

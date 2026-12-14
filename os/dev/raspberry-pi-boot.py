@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Prepare Raspberry Pi SD boot files without privileges, then verify them on the ESP."""
+
+import argparse
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+DEV = Path(__file__).resolve().parent
+ASSETS = DEV.parent / "external-assets"
+RPM = "uboot-images-armv8-2026.04-2.fc44.noarch.rpm"
+PREFIX = "rpi-12eeaa1-"
+BOARD_FILES = {
+    "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),
+    "raspberry-pi-5": ("bcm2712-rpi-5-b.dtb", "bcm2712-d-rpi-5-b.dtb"),
+}
+# Pin the actual extracted bytes again at the privilege boundary.
+UBOOT = {
+    "u-boot.bin": ("./usr/share/uboot/rpi_arm64/u-boot.bin",
+                   "affe197d826a33a070bd3b462e06693b4d7bd1c105eb4f11404ce90c3e34d3e1"),
+    "COPYING.u-boot": ("./usr/share/licenses/uboot-images-armv8/gpl-2.0.txt",
+                       "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"),
+}
+
+
+def firmware(board):
+    return ("LICENCE.broadcom", *BOARD_FILES[board])
+
+
+def prepare(board, stage):
+    cache = Path(os.environ.get("TILO_GITHUB_ASSET_CACHE") or ASSETS / "cache")
+    subprocess.run([DEV / "cache-github-assets.sh", RPM,
+                    *(PREFIX + name for name in firmware(board))], check=True)
+    for name in firmware(board):
+        shutil.copyfile(cache / (PREFIX + name), stage / name)
+    # Stream the RPM without installing it or running package scripts.
+    with (cache / RPM).open("rb") as package:
+        with subprocess.Popen(["rpm2archive", "-n", "-"], stdin=package,
+                              stdout=subprocess.PIPE) as archive:
+            subprocess.run(["tar", "-xf", "-", *(path for path, _ in UBOOT.values())],
+                           cwd=stage, stdin=archive.stdout, check=True)
+            if archive.wait():
+                raise ValueError("could not unpack the U-Boot RPM")
+    for name, (path, _) in UBOOT.items():
+        (stage / path).rename(stage / name)
+    verified_files(board, stage)
+
+
+def verified_files(board, stage):
+    pins = {}
+    for line in (ASSETS / "github-assets.tsv").read_text().splitlines():
+        if line and not line.startswith("#"):
+            digest, asset, _ = line.split("\t")
+            pins[asset] = digest
+    expected = {name: pins[PREFIX + name] for name in firmware(board)}
+    expected.update({name: digest for name, (_, digest) in UBOOT.items()})
+    files = {}
+    for name, digest in expected.items():
+        path = stage / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"expected regular boot file {name}")
+        with path.open("rb") as source:
+            data = source.read(4 * 1024 * 1024)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"checksum mismatch for {name}")
+        files[name] = data
+    # Write the firmware's entry point last. It supplies the board DT to U-Boot.
+    files["config.txt"] = b"[all]\narm_64bit=1\nkernel=u-boot.bin\n"
+    return files
+
+
+def install(board, stage, esp):
+    files = verified_files(board, stage)
+    loader = esp / "EFI/BOOT/BOOTAA64.EFI"
+    if not loader.is_file() or loader.is_symlink() or not 0 < loader.stat().st_size <= 9 * 1024 * 1024:
+        raise ValueError("the ESP lacks the ARM64 fallback loader EFI/BOOT/BOOTAA64.EFI")
+    spec = importlib.util.spec_from_file_location("loader", DEV / "verify-development-loader.py")
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    data, _ = verifier.envelope.normalized_image(loader, require_certificate=False)
+    verifier.require_native_application(data, "aarch64")
+    existing = {entry.name.casefold() for entry in esp.iterdir()}
+    for name in files:
+        if name.casefold() in existing:
+            raise ValueError(f"refusing to replace existing ESP file {name}")
+    for name, data in files.items():
+        path = esp / name
+        with path.open("xb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if path.read_bytes() != data:
+            raise ValueError(f"ESP verification failed for {name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("board", choices=BOARD_FILES)
+    parser.add_argument("stage", type=Path)
+    parser.add_argument("--install", type=Path, metavar="ESP")
+    args = parser.parse_args()
+    if args.install is None:
+        prepare(args.board, args.stage)
+    else:
+        install(args.board, args.stage, args.install)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Raspberry Pi boot files: {error}")

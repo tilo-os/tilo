@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Exercise both SD firmware sets against a real ARM64 systemd-boot loader.
+# No mounts, sudo or block devices. The shared asset cache can be read-only.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+helper="$repo/os/dev/raspberry-pi-boot.py"
+loader="${1:?supply a systemd-bootaa64.efi file}"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for board in raspberry-pi-4b raspberry-pi-5; do
+  dir="$work/$board"
+  stage="$dir/stage"
+  esp="$dir/esp"
+  boot="$esp/EFI/BOOT/BOOTAA64.EFI"
+  mkdir -p "$stage" "$esp/EFI/BOOT" "$dir/readback"
+  python3 -I "$helper" "$board" "$stage"
+  install=(python3 -I "$helper" "$board" "$stage" --install "$esp")
+  refuse() {
+    if "${install[@]}" >"$dir/log" 2>&1; then
+      echo "unexpected success for $board with $1" >&2
+      exit 1
+    fi
+    grep -Fq "$1" "$dir/log" || { cat "$dir/log" >&2; exit 1; }
+    test ! -e "$esp/config.txt" && test ! -e "$esp/u-boot.bin"
+  }
+  refuse "lacks the ARM64 fallback loader"
+  python3 - "$loader" "$boot" <<'PY'
+from pathlib import Path
+import struct, sys
+data = bytearray(Path(sys.argv[1]).read_bytes())
+struct.pack_into("<H", data, struct.unpack_from("<I", data, 60)[0] + 4, 0x8664)
+Path(sys.argv[2]).write_bytes(data)
+PY
+  refuse "loader PE machine"
+  cp "$loader" "$boot"
+  touch "$esp/CONFIG.TXT"
+  refuse "refusing to replace"
+  rm "$esp/CONFIG.TXT"
+  cp "$stage/u-boot.bin" "$dir/good"
+  printf 'tampered' >> "$stage/u-boot.bin"
+  refuse "checksum mismatch"
+  mv "$dir/good" "$stage/u-boot.bin"
+  "${install[@]}"
+  truncate -s 96M "$dir/fat.img"
+  mformat -F -i "$dir/fat.img" ::
+  mcopy -s -i "$dir/fat.img" "$esp"/* ::/
+  mcopy -s -i "$dir/fat.img" '::/*' "$dir/readback/"
+  diff -r "$esp" "$dir/readback"
+  cmp "$loader" "$boot"
+  grep -Fxq 'kernel=u-boot.bin' "$esp/config.txt"
+  if [ "$board" = raspberry-pi-4b ]; then
+    test -s "$esp/bcm2711-rpi-4-b.dtb"
+    test -s "$esp/start4.elf"
+    test -s "$esp/fixup4.dat"
+    test ! -e "$esp/bcm2712-rpi-5-b.dtb"
+  else
+    test -s "$esp/bcm2712-rpi-5-b.dtb"
+    test -s "$esp/bcm2712-d-rpi-5-b.dtb"
+    test ! -e "$esp/start4.elf"
+  fi
+  echo "ok    $board boot files survived FAT32 readback"
+done
