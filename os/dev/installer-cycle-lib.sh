@@ -87,22 +87,10 @@ PY
   "$vm" click $coords
 }
 
-unlock_target_to_greeter() {
-  wait_screen "$2" 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 60 10 "$1"
-}
-
-# First graphical login of a fresh installed account, through trusted OOBE and
-# the desktop tour, exactly the keyboard route of test-installer-cycle.sh.
+# The installed desktop's one-time greetd session has already founded
+# the identity. Continue from the backup choice without creating another.
 complete_first_login() {
-  local password="$1" prefix="$2"
-  "$vm" login --passcode-only "$password"
-  wait_screen "$prefix-oobe-intro" 'Create[[:space:]]+your[[:space:]]+local' 120 5 \
-    || die "first graphical login did not enter Tilo identity setup"
-  "$vm" keys tab ret
-  sleep 2
-  "$vm" keys spc tab tab ret
-  wait_screen "$prefix-oobe-backup" 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 120 2 \
-    || die "OOBE did not create the local/device identity chain"
+  local prefix="$1"
   "$vm" keys tab tab tab spc tab ret
   wait_screen "$prefix-oobe-ready" 'Your[[:space:]]+identity[[:space:]]+is[[:space:]]+ready' 60 2 \
     || die "OOBE did not require and accept the backup-loss acknowledgement"

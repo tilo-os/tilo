@@ -72,6 +72,38 @@ unlock_target_to_greeter dummy-secret result
             self.assertEqual((Path(temporary) / 'typed').read_text().splitlines(), ['5'])
             self.assertNotIn('dummy-secret', result.stderr + result.stdout)
 
+    def test_interrupted_setup_authenticates_before_resuming_identity_backup(self):
+        library = Path(__file__).resolve().parents[1] / 'dev/installer-screen.sh'
+        start = SCRIPT.index('unlock_target_to_greeter "$TILO_PASS" 09-')
+        resume = SCRIPT[start:SCRIPT.index('# A fresh identity', start)]
+        script = r'''
+set -euo pipefail
+source "$1"
+run="$2"; out="$2"; vm=fixture; export TILO_PASS=dummy-secret
+die() { echo "$*" >&2; exit 1; }
+sleep() { :; }
+tesseract() { cat "$1"; }
+fixture() {
+  case "$1" in
+    status) echo running ;;
+    shot) cp "$run/display" "$run/$2.png" ;;
+    type) test "$2" = - && test "$(cat)" = "$TILO_PASS" ;;
+    keys) test "$2" = ret && echo 'Welcome back' > "$run/display" ;;
+    login)
+      test "$#" = 2 && test "$2" = --passcode-only || exit 92
+      grep -q 'Welcome back' "$run/display" || exit 93
+      printf 'Back up your\nTilo identity' > "$run/display" ;;
+  esac
+}
+echo 'Unlock Tilo' > "$run/display"
+''' + resume
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(['bash', '-c', script, 'test', str(library), temporary],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((Path(temporary) / '10-oobe-backup-resumed.png').exists())
+            self.assertNotIn('dummy-secret', result.stderr + result.stdout)
+
     def test_screen_observation_rejects_capture_ocr_and_artifact_failures(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
         with tempfile.TemporaryDirectory() as temporary:

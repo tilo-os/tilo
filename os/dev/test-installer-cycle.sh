@@ -6,7 +6,7 @@
 # port that only this VM's command line attaches (os/dev/vm.sh console;
 # crates/os/console-control), speaking action frames.
 # Its state, never including the recovery key, is the completion oracle. The
-# installed target has no such channel yet, so its unlock prompt, first-login
+# greeter reports when its input is ready. The disk unlock prompt, first-login
 # OOBE and desktop are driven with QEMU keyboard events and observed from the
 # real framebuffer with OCR. No SSH service, shot mode, backend invocation, or
 # target-disk modification is used. The default no-TPM path proves that the
@@ -787,7 +787,10 @@ if [ "$software_tpm" -eq 1 ]; then
 else
   "$vm" boot-target "$display_arg" --no-tpm
 fi
-wait_screen 10-oobe-backup-resumed 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 120 2 "$TILO_PASS" \
+unlock_target_to_greeter "$TILO_PASS" 09-resume-greeter \
+  || die "interrupted first boot did not return to the password greeter"
+"$vm" login --passcode-only
+wait_screen 10-oobe-backup-resumed 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 120 2 \
   || die "OOBE did not resume after an interrupted first boot"
 
 # A fresh identity must either save and verify its encrypted recovery material
@@ -897,12 +900,12 @@ if [ "$software_tpm" -eq 1 ]; then
 else
   "$vm" boot-target "$display_arg" --no-tpm
 fi
-wait_screen 19-reboot-greeter 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 120 2 "$TILO_PASS" \
+unlock_target_to_greeter "$TILO_PASS" 19-reboot-greeter \
   || die "second installed boot bypassed the password greeter"
 target_reboot_greeter_seen="$(date +%s)"
 printf 'cold_reboot_to_greeter_seconds=%s\n' \
   "$((target_reboot_greeter_seen - target_reboot_started))" >> "$out/boot-timing.txt"
-"$vm" login --passcode-only "$TILO_PASS"
+"$vm" login --passcode-only
 wait_screen 20-reboot-login 'cycle.?tilo' 120 2 \
   || die "password authentication did not reopen the completed account"
 

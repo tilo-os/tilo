@@ -503,10 +503,11 @@ record_step 07-installed ok
 # --- 6. BootNext -> installed Tilo, first login, reclaim -------------------------
 phase=target
 "$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm
-unlock_target_to_greeter "$TILO_PASS" 09-target-greeter \
-  || die "the installer's BootNext did not start the installed Tilo (or it did not unlock)"
-record_step 09-target-boot ok 09-target-greeter.txt
-complete_first_login "$TILO_PASS" 10
+# The first boot consumes greetd's one-time session, as on USB media.
+wait_screen 09-target-backup 'Back up your Tilo identity' 120 5 "$TILO_PASS" \
+  || die "the installed Tilo did not unlock and open identity backup"
+record_step 09-target-boot ok 09-target-backup.txt
+complete_first_login 10
 reclaim=""
 for _ in $(seq 1 "$(( ${TILO_INTERNAL_CYCLE_RECLAIM_SECONDS:-2400} / 10 ))"); do
   reclaim="$(tr -d '\000' < "$run/serial.log" | sed 's/\r//g' \

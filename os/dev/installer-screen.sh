@@ -51,3 +51,9 @@ wait_screen() {
   [ ! -f "$out/observe.txt" ] || cp -f "$out/observe.txt" "$out/$saved-timeout.txt"
   return 1
 }
+
+# A later boot must require account authentication even if first-run setup
+# was interrupted. vm.sh checks that the greeter accepts input before typing.
+unlock_target_to_greeter() {
+  wait_screen "$2" 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 120 2 "$1"
+}
