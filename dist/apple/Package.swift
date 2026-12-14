@@ -68,11 +68,17 @@ let package = Package(
             .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
         ]),
         // The views, shared by the Mac and the iPhone app. Dictation is the shell's.
-        .target(name: "AssistantUI", dependencies: ["AssistantCore", "AssistantClosed", "ShellCore", "ShellWeb"] + voiceTargets),
+        .target(name: "AssistantUI", dependencies: [
+            "AssistantCore", "AssistantClosed", "ShellCore", "ShellWeb",
+            .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
+        ] + voiceTargets),
         // The content of the window's drawing, for tests and pictures. No app links it.
         .target(name: "AssistantDrawing", dependencies: ["AssistantCore"]),
         // Draws every screen to a picture with nothing on screen.
-        .executableTarget(name: "AssistantShots", dependencies: ["AssistantCore", "AssistantUI", "AssistantDrawing"]),
+        .executableTarget(name: "AssistantShots", dependencies: [
+            "AssistantCore", "AssistantUI", "AssistantDrawing",
+            .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
+        ]),
         .executableTarget(name: "AssistantMac", dependencies: ["AssistantCore", "AssistantClosed", "AssistantUI", "AssistantTilo", "TiloLive", "ShellCore"]),
         .executableTarget(name: "AssistantPhone", dependencies: ["AssistantCore", "AssistantClosed", "AssistantUI", "AssistantTilo", "ShellCore"]),
         // The iPhone's live activity: a widget extension, which starts as the share extension does.
@@ -94,7 +100,10 @@ let package = Package(
         .testTarget(name: "AssistantCoreTests", dependencies: ["AssistantCore", "AssistantDrawing"]),
         .testTarget(name: "AssistantClosedTests", dependencies: ["AssistantClosed", "AssistantCore"]),
         .testTarget(name: "AssistantMacContextTests", dependencies: ["AssistantMacContext", "AssistantCore", "ShellCore", "TiloLive"]),
-        .testTarget(name: "AssistantUITests", dependencies: ["AssistantCore", "AssistantUI", "AssistantDrawing"]),
+        .testTarget(name: "AssistantUITests", dependencies: [
+            "AssistantCore", "AssistantUI", "AssistantDrawing",
+            .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
+        ] + voiceTargets),
         .testTarget(name: "TiloLiveTests", dependencies: ["ShellCore", "TiloLive", "AssistantCore", "AssistantClosed", "AssistantTilo"], exclude: ["Fixtures"]),
     ],
     swiftLanguageModes: [.v6]

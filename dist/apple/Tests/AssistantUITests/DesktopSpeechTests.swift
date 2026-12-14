@@ -1,5 +1,6 @@
 #if os(macOS) && canImport(FluidAudio)
 import AVFoundation
+import FluidAudio
 @testable import AssistantUI
 import XCTest
 
@@ -18,6 +19,7 @@ final class DesktopSpeechTests: XCTestCase {
         let clips = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "aiff" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         XCTAssertFalse(clips.isEmpty)
+        var extended: [Float] = []
         for clip in clips {
             let input = try AVAudioFile(forReading: clip)
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 2048))
@@ -39,8 +41,22 @@ final class DesktopSpeechTests: XCTestCase {
                     XCTAssertTrue(words.localizedCaseInsensitiveContains(String(token)), clip.lastPathComponent + " missed " + token)
                 }
             }
+            if clip.lastPathComponent.hasPrefix("en") {
+                extended.append(contentsOf: audio.snapshot())
+                extended.append(contentsOf: repeatElement(0, count: 8_000))
+            }
             audio.discard()
             XCTAssertTrue(audio.snapshot().isEmpty)
+        }
+        if !extended.isEmpty {
+            while extended.count < 16_000 * 34 { extended += extended }
+            let reuse = BatchWindowReuseContext()
+            let preview = try await DesktopDecoder.shared.text(for: Array(extended.prefix(16_000 * 27)), at: model, reuse: reuse)
+            let final = try await DesktopDecoder.shared.text(for: Array(extended.prefix(16_000 * 34)), at: model, reuse: reuse)
+            let stats = await reuse.statistics()
+            XCTAssertFalse(preview.isEmpty)
+            XCTAssertGreaterThan(final.count, preview.count)
+            XCTAssertGreaterThan(stats.hits, 0)
         }
     }
 }

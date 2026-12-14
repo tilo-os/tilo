@@ -83,7 +83,7 @@ actor DesktopDecoder {
         do { return try await loading.value } catch { model = nil; throw error }
     }
 
-    func text(for samples: [Float], at url: URL) async throws -> String {
+    func text(for samples: [Float], at url: URL, reuse: BatchWindowReuseContext? = nil) async throws -> String {
         clear?.cancel()
         defer {
             clear = Task { [weak self] in
@@ -94,7 +94,7 @@ actor DesktopDecoder {
         let manager = try await ready(at: url)
         try Task.checkCancellation()
         var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(samples, decoderState: &state)
+        let result = try await manager.transcribe(samples, decoderState: &state, reuse: reuse)
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -130,6 +130,9 @@ private final class UltraRecording: DesktopRecording {
     private let directory: URL
     private let engine = AVAudioEngine()
     private let audio = VoiceSamples()
+    // Reuse completed windows within one recording only. Previews keep
+    // progressing for the full recording, and the final pass gets all samples.
+    private let reuse = BatchWindowReuseContext()
     private var partials: Task<Void, Never>?
     private var cancelled = false
     private var installed = false
@@ -152,15 +155,15 @@ private final class UltraRecording: DesktopRecording {
         installed = true
         engine.prepare()
         do { try engine.start() } catch { cancel(); throw error }
-        partials = Task { [weak self, directory, audio] in
+        partials = Task { [weak self, directory, audio, reuse] in
             var previous = 0
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .milliseconds(520))
+                    try await Task.sleep(for: .milliseconds(previous < 16_000 * 15 ? 520 : 900))
                     let samples = audio.snapshot()
-                    guard samples.count >= previous + 6_400, samples.count <= 16_000 * 25 else { continue }
+                    guard samples.count >= previous + 6_400 else { continue }
                     previous = samples.count
-                    let words = try await DesktopDecoder.shared.text(for: samples, at: directory)
+                    let words = try await DesktopDecoder.shared.text(for: samples, at: directory, reuse: reuse)
                     guard !Task.isCancelled else { return }
                     self?.heard(words)
                 } catch { return }
@@ -192,7 +195,7 @@ private final class UltraRecording: DesktopRecording {
         await partials?.value
         try Task.checkCancellation()
         guard !cancelled, samples.count > 2_400, samples.contains(where: { abs($0) > 0.003 }) else { return "" }
-        return try await DesktopDecoder.shared.text(for: samples, at: directory)
+        return try await DesktopDecoder.shared.text(for: samples, at: directory, reuse: reuse)
     }
 
     func cancel() { cancelled = true; stop(); audio.discard() }
