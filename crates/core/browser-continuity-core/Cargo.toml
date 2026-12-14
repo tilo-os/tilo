@@ -20,6 +20,11 @@ zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tilo-sandbox-core = { version = "0.1.0", path = "../../platform/sandbox-core" }
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tilo-process = { path = "../../platform/tilo-process" }
+tilo-test-env = { path = "../../../tools/test-env" }
 
 [dev-dependencies]
 serde_json.workspace = true

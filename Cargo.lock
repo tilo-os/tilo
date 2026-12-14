@@ -16020,9 +16020,12 @@ dependencies = [
 name = "tilo-browser-continuity-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
+ "tilo-process",
  "tilo-sandbox-core",
+ "tilo-test-env",
  "workspace-hack",
  "zeroize",
 ]
