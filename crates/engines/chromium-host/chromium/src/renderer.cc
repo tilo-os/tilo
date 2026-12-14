@@ -164,7 +164,10 @@ class Renderer final : public CefApp, public CefRenderProcessHandler {
       if(main && main->IsSame(context)) InstallClipboard(frame,context);
     }
     if(!IsWebDocument(frame)) return;
-    if(frame->IsMain() && credential_context_sequence_<9007199254740991ULL) {
+    // A second context in the same frame (for example, a content script)
+    // must never replace the document whose forms the browser verified.
+    auto document=frame->IsMain()?frame->GetV8Context():nullptr;
+    if(document && document->IsSame(context) && credential_context_sequence_<9007199254740991ULL) {
       CefRefPtr<CefV8Value> forms;
       CefRefPtr<CefV8Exception> exception;
       if(context->Enter()) {

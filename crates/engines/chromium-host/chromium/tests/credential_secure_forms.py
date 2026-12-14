@@ -46,6 +46,7 @@ def main():
                                        start_new_session=True)
             report['pid'] = process.pid
             def read():
+                took = False
                 def exact(n):
                     data = bytearray()
                     while len(data) < n:
@@ -62,7 +63,18 @@ def main():
                         frame = exact(length)
                         if frame[0] == 1:
                             decoded = json.loads(frame[1:])
-                            if args.synthetic_passwords and any(value in json.dumps(decoded) for value in ('tilo-synthetic-password-one', 'tilo-synthetic-password-two')):
+                            public = decoded.copy()
+                            # The single successful take is the vault handoff asserted below.
+                            # Check its other fields, every repeat, and every other event in full.
+                            if (args.synthetic_passwords and not took
+                                    and decoded.get('event') == 'credential_result'
+                                    and decoded.get('request_id') == 13
+                                    and decoded.get('action') == 'take'
+                                    and decoded.get('success') is True
+                                    and decoded.get('password') == 'tilo-synthetic-password-one'):
+                                took = True
+                                public.pop('password')
+                            if args.synthetic_passwords and any(value in json.dumps(public) for value in ('tilo-synthetic-password-one', 'tilo-synthetic-password-two')):
                                 report['public_secret_exposed'] = True
                                 raise AssertionError('Synthetic secret exposed in public event')
                             events.put(decoded)
