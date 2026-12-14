@@ -1340,9 +1340,12 @@ impl HostedWindow {
                         && super::bound().is_some()
                     {
                         use tilo_app_window::window::PageClipboard;
+                        use ui::winit::platform::wayland::KeyEventExtWayland as _;
                         static CLIPBOARD: std::sync::LazyLock<PageClipboard> =
                             std::sync::LazyLock::new(|| {
-                                PageClipboard::new(tilo_clipboard::system())
+                                PageClipboard::new(tilo_clipboard::system(), |key| {
+                                    key.wayland_serial_time().map(|(serial, _)| serial)
+                                })
                             });
                         view.set_page_clipboard(CLIPBOARD.clone());
                     }

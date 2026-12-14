@@ -2551,10 +2551,17 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
     );
     let (requests, observed) = mpsc::channel();
     let (offer, paste) = mpsc::channel();
-    let clipboard = crate::window::PageClipboard::new(Arc::new(Clipboard {
-        requests,
-        paste: Mutex::new(paste),
-    }));
+    let clipboard = crate::window::PageClipboard::new(
+        Arc::new(Clipboard {
+            requests,
+            paste: Mutex::new(paste),
+        }),
+        |_| match tilo_ui_base::press::current() {
+            Some(8) => Some(7),
+            Some(9) => None,
+            other => other,
+        },
+    );
     let field = bound_page(
         "ui.TextInput",
         &[
@@ -2586,6 +2593,11 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
             .unwrap()
     };
     key(&mut driver, 1, "l");
+    // Neither a stamp left from the previous press nor a key without
+    // its own compositor stamp may spend the current input serial.
+    key(&mut driver, 8, "x");
+    key(&mut driver, 9, "x");
+    assert!(observed.try_recv().is_err());
     key(&mut driver, 2, "x");
     assert_eq!(heard(), "ordinary");
     assert_eq!(shown_value(&driver, "Field").as_deref(), Some("Original"));
