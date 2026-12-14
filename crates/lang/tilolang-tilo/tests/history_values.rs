@@ -331,6 +331,51 @@ fn a_change_of_fields_with_words_of_their_own_says_each_in_them() {
 }
 
 #[test]
+fn a_device_only_item_the_app_prepares_for_its_reader_marks_only_later_edits() {
+    use tilolang_runtime::Actor;
+    use tilolang_runtime::store::VersionKind;
+
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(LOCKER, "")]);
+    let locker = ada.root(APP);
+    let app = Actor::App(APP.into());
+    let write = |action: &str, args| {
+        let _acting = ada.host.store().acting_for(Some("ada".to_owned()), None);
+        let result = ada.call_as(&app, APP, action, args);
+        ada.commit();
+        result
+    };
+    let window_mark = || {
+        let view = ada.view(APP);
+        view.tree()
+            .first_of_kind("ui.NavShell")
+            .expect("the locker's document window")
+            .of_kind("ui.ChangeMark")
+            .into_iter()
+            .find(|mark| mark.props.get("window") == Some(&Value::Bool(true)))
+            .cloned()
+    };
+
+    let Value::Ref(scrap) = write("jot", vec![Value::resource(&locker), Value::text("milk")])
+    else {
+        panic!("the app made a scrap");
+    };
+    let made = ada.versions(&scrap.target).pop().expect("a saved scrap");
+    assert_eq!(made.kind, VersionKind::Created);
+    assert_eq!(made.who.as_ref(), Some(&app));
+    assert_eq!(made.whose(), Some(person("ada")));
+    assert!(window_mark().is_none(), "local setup needs no catch-up");
+
+    write("rewrite", vec![Value::Ref(scrap), Value::text("oat milk")]);
+    let mark = window_mark().expect("the app's later edit reaches the document header");
+    let Some(Value::Ref(of)) = mark.props.get("of") else {
+        panic!("the mark names the document");
+    };
+    assert_eq!(of.target.id_string(), locker.id_string());
+    assert_eq!(mark.props.get("by"), Some(&Value::Actor(app)));
+    assert_eq!(mark.props.get("kind"), Some(&Value::text("changed")));
+}
+
+#[test]
 fn a_record_kept_on_one_device_keeps_its_history_there_alone() {
     let (ada, mut packages) = Replica::new("ada", Workspace::new(), &[(LOCKER, "")]);
     let package = packages.remove(0);

@@ -646,17 +646,21 @@ impl Core {
             if let Ok(ty) = self.store.borrow().type_of(&rid) {
                 rid.ty = ty;
             }
-            // An app preparing the very item this window opened on this device
-            // is not someone else editing it. A later edit or an item made by
-            // another actor still belongs in the person's catch-up.
-            if at.item.is_some()
+            // An app preparing its own device-only item is local setup, whether
+            // the window opened the item directly or shows it in its document.
+            // Keep later edits and creations by other actors in the catch-up.
+            if rid.item.is_some()
                 && newest.kind == VersionKind::Created
                 && let Some(Actor::App(maker)) = &newest.who
+                && newest.whose().as_ref() == Some(viewer)
                 && let Ok((package, info)) = self.type_of_ref(&rid.ty)
                 && maker.as_str() == package.meta.app
                 && matches!(
                     info.readers,
-                    Some(crate::meta::ReaderRule::Author { here: true, .. })
+                    Some(crate::meta::ReaderRule::Author {
+                        here: true,
+                        until: None
+                    })
                 )
             {
                 continue;
