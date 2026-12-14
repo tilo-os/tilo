@@ -7598,11 +7598,9 @@ pub(crate) fn device_action(
     // asking card, whatever caller its connection carries.
     let confirmed =
         Tickets::listed(&request).is_some_and(|action| action.contract.requires_confirmation());
-    // A program handed over by a Tilo desktop seat waits for the person's yes on that seat's
-    // asking card; a direct local CLI call on a personal host with no Tilo desktop shell
-    // (`handing_seat().is_none()`) has no asking card to show and runs directly when this computer
-    // keeps the person's root.
-    let program = caller.handed_program().is_some() && caller.handing_seat().is_some();
+    // A process can connect directly even on a computer with a desktop. The
+    // absence of a seat proves nothing about who approved this request.
+    let program = caller.handed_program().is_some();
     let judged = if confirmed && !program {
         asked_by
     } else {

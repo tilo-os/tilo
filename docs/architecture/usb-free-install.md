@@ -164,6 +164,19 @@ the installer signs in as a device of their workspace with a ticket from
 `tilo device add` and opens the migration app (`so.tilo.migrate`), which lands
 the chosen things in the workspace through its ordinary actions.
 
+For an existing identity, open Tilo on a device that can approve the request.
+Run `tilo device add`, check which computer and program asked, then approve
+the request there. Paste the single-use ticket into the installer's sign-in
+field. Keep the issuing computer online until pairing finishes. If setup
+stops after saving the login, restart Tilo and check the identity before
+requesting another ticket.
+
+For a **new identity on a headless host**, `tilo login --new-identity --ticket device`
+issues the first ticket while creating the identity. Keep its output out of
+build logs. Later requests from command-line programs need approval on a
+signed-in device. If no device can display the request, open a Tilo session
+on the host. Creating another identity would leave the old workspaces behind.
+
 Opening this review records intent, not installability: the native host probe,
 architecture-specific internal release catalog and product release check must
 all pass before installation is offered. The review does not enable the check

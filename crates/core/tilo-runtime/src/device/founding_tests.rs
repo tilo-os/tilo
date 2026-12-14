@@ -215,7 +215,7 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
     });
     assert!(
         printed["result"]["ticket"].is_null(),
-        "a program of the person's printed a ticket itself: {printed}"
+        "a program obtained a pairing ticket before approval"
     );
 
     // The call waits in their asked record, on the device that keeps their root.
@@ -228,7 +228,7 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
         .expect("the device keeps asked records");
     let invocation = printed["invocation"]
         .as_str()
-        .unwrap_or_else(|| panic!("the waiting call names no invocation: {printed}"));
+        .unwrap_or_else(|| panic!("the waiting call names no invocation"));
     let waited = std::time::Instant::now();
     let at = loop {
         if let Some(at) = store.record(invocation) {
@@ -236,7 +236,7 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
         }
         assert!(
             waited.elapsed() < Duration::from_secs(30),
-            "the call waits in no asked record: {printed}"
+            "the call waits in no asked record"
         );
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -247,7 +247,7 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
     while !services.serves_at_root() {
         assert!(
             served.elapsed() < Duration::from_secs(60),
-            "this device keeps the root it founded and does not serve it: {printed}"
+            "this device keeps the root it founded and does not serve it"
         );
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -285,13 +285,13 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
     let followed = followed.expect("the call that waited is followed");
     assert_eq!(
         followed["status"], "ok",
-        "the call the person's yes ran did not end: {followed}"
+        "the call the person's yes ran did not end"
     );
     assert!(
         followed["result"]["ticket"]
             .as_str()
             .is_some_and(|ticket| !ticket.is_empty()),
-        "the person's yes issued no ticket: {followed}"
+        "the person's yes issued no ticket"
     );
     running.stop().unwrap();
     drop(environment);
