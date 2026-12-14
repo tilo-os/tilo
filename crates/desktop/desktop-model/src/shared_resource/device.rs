@@ -15,12 +15,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use automerge::AutoCommit;
 
-use crate::ids::{TabId, WorkspaceId};
+use crate::ids::{GroupId, StripId, TabId, WorkspaceId};
 use crate::layout::{Strip, Tab, TileContent, WindowGroup};
 use crate::ownership::SharedDesktop;
 use crate::projection::localise_tile;
 use crate::tree::Layout;
 use crate::tree::Workspace;
+use crate::window_share::{active_page, page_app};
 
 /// What every device sees of a tile: device-local handles and labels left
 /// out, and the windows that open as an app on each device alike.
@@ -92,21 +93,19 @@ pub struct Host<'a> {
 #[must_use]
 pub fn published(workspace: Workspace, host: &Host<'_>, mine: &dyn Fn(u64) -> bool) -> Workspace {
     let mut published = workspace;
-    if host.device.is_empty() {
-        return published;
-    }
     for tab in published
         .strips
         .iter_mut()
         .flat_map(|strip| &mut strip.window_groups)
         .flat_map(|group| &mut group.tabs)
     {
-        let (TileContent::Foreign { app_id, .. } | TileContent::LocalApp { app_id, .. }) =
-            &tab.tile
-        else {
-            continue;
-        };
-        if mine(tab.id) && (host.runs_here)(app_id) {
+        // A page remains a device window while its package is unavailable locally.
+        if !host.device.is_empty()
+            && let TileContent::Foreign { app_id, .. } | TileContent::LocalApp { app_id, .. } =
+                &tab.tile
+            && mine(tab.id)
+            && ((host.runs_here)(app_id) || app_fleet::page_window(app_id))
+        {
             tab.tile = TileContent::HostedWindow {
                 app_id: app_id.clone(),
                 label: tab.title.clone(),
@@ -114,8 +113,47 @@ pub fn published(workspace: Workspace, host: &Host<'_>, mine: &dyn Fn(u64) -> bo
                 host_label: host.name.to_owned(),
             };
         }
+        as_page_placeholder(tab);
     }
     published
+}
+
+/// Hide the details of all page windows in a copy of this workspace. The ids
+/// returned also identify bindings to omit from the layout and recovery records.
+pub fn page_placeholders(workspace: &mut Workspace) -> HashSet<TabId> {
+    workspace
+        .strips
+        .iter_mut()
+        .flat_map(|strip| &mut strip.window_groups)
+        .flat_map(|group| &mut group.tabs)
+        .filter_map(|tab| as_page_placeholder(tab).then_some(tab.id))
+        .collect()
+}
+
+/// Page windows participate in the layout, but their titles can be addresses, form
+/// contents or names supplied by the site. Sharing a page offers a separate, masked
+/// stream. It never makes the workspace's durable layout a browsing log. Returns
+/// whether the tab shows a page.
+fn as_page_placeholder(tab: &mut Tab) -> bool {
+    let Some(app_id) = page_app(&tab.tile) else {
+        return false;
+    };
+    let app = tilo_app_id::fleet_id(tilo_app_id::build_of(app_id));
+    tab.title =
+        tilo_app_id::apps::builtin_label_for_app_id(&app).unwrap_or_else(|| app.into_owned());
+    if let TileContent::HostedWindow { label, .. }
+    | TileContent::LocalApp { label, .. }
+    | TileContent::AppPlaceholder { label, .. }
+    | TileContent::Stub { label, .. } = &mut tab.tile
+    {
+        label.clone_from(&tab.title);
+    }
+    if let TileContent::LocalApp { note, .. } = &mut tab.tile {
+        note.clear();
+    }
+    tab.app_title = None;
+    tab.view.clear();
+    true
 }
 
 /// The record's workspace `identity`, else its first.
@@ -372,6 +410,20 @@ fn tabs_of(workspace: &Workspace) -> HashMap<TabId, &Tab> {
 /// How this device shows `record`, a window as the record holds it, given
 /// how it showed it before (`local`). `device` is this device's key.
 fn shown(record: &Tab, local: Option<&Tab>, device: &str) -> Tab {
+    // A remote placement, resize or pin should not rename the owner's page or
+    // replace its device-local view with the placeholder other devices see.
+    if let TileContent::HostedWindow { app_id, host, .. } = &record.tile
+        && host == device
+        && app_fleet::page_window(app_id)
+        && let Some(local) = local
+        && matches!(&local.tile, TileContent::Foreign { app_id: held, .. }
+            | TileContent::LocalApp { app_id: held, .. } if held == app_id)
+    {
+        return Tab {
+            pinned: record.pinned,
+            ..local.clone()
+        };
+    }
     let tile = match local {
         // The same window to every device: this device keeps its own way of
         // showing it (a live surface, a bound local instance).
@@ -429,6 +481,66 @@ impl Kept<'_> {
     };
 }
 
+/// When a group first arrives, or its selected tab has closed, prefer the page
+/// this device runs over another device's placeholder. A surviving selection,
+/// including one the person made to watch another page, always wins.
+fn initial_tab(tabs: &[Tab], first: TabId, device: &str) -> TabId {
+    if device.is_empty()
+        || !crate::window_share::pages_on_distinct_devices(tabs)
+        || tabs
+            .iter()
+            .find(|tab| tab.id == first)
+            .is_some_and(|tab| page_app(&tab.tile).is_none())
+    {
+        return first;
+    }
+    tabs.iter()
+        .find(|tab| page_here(tab, device))
+        .map_or(first, |tab| tab.id)
+}
+
+fn page_here(tab: &Tab, device: &str) -> bool {
+    page_app(&tab.tile).is_some()
+        && match &tab.tile {
+            TileContent::HostedWindow { host, .. } => host.eq_ignore_ascii_case(device),
+            TileContent::LocalApp { .. } | TileContent::Foreign { .. } => true,
+            TileContent::AppPlaceholder { .. } | TileContent::Stub { .. } => false,
+        }
+}
+
+/// On the first fold the shell can have no group selected yet. If that would
+/// start it on a remote page, show the group of its own page in the row instead.
+/// A previous selection or any other kind of window keeps its place.
+pub fn initial_page_groups(
+    workspace: &Workspace,
+    device: &str,
+    selected: &mut HashMap<StripId, GroupId, impl std::hash::BuildHasher>,
+) -> bool {
+    if device.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for strip in &workspace.strips {
+        if selected
+            .get(&strip.id)
+            .is_some_and(|id| strip.window_groups.iter().any(|group| group.id == *id))
+        {
+            continue;
+        }
+        if let Some((first, rest)) = strip.window_groups.split_first()
+            && let Some(tab) = active_page(first)
+            && matches!(&tab.tile, TileContent::HostedWindow { host, .. } if !host.eq_ignore_ascii_case(device))
+            && let Some(here) = rest
+                .iter()
+                .find(|group| active_page(group).is_some_and(|tab| page_here(tab, device)))
+        {
+            selected.insert(strip.id, here.id);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Fold the record `doc`'s layout of `workspace`'s workspace into `workspace`:
 /// strips, groups and windows are where the record says, and what this
 /// device decides alone is kept by id. `device` is this device's key; what
@@ -470,7 +582,7 @@ pub fn fold(doc: &AutoCommit, workspace: &mut Workspace, device: &str, kept: &Ke
                             let active_tab = if tabs.iter().any(|tab| tab.id == local.active_tab) {
                                 local.active_tab
                             } else {
-                                group.active_tab
+                                initial_tab(&tabs, group.active_tab, device)
                             };
                             let focus_history = local
                                 .focus_history
@@ -488,6 +600,7 @@ pub fn fold(doc: &AutoCommit, workspace: &mut Workspace, device: &str, kept: &Ke
                             }
                         }
                         None => WindowGroup {
+                            active_tab: initial_tab(&tabs, group.active_tab, device),
                             tabs,
                             ..group.clone()
                         },

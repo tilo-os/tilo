@@ -25,18 +25,20 @@
 //! ([`PageTracks::step`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use iroh::EndpointId;
 use neighbour_wire::PeerId;
 use tilo_compositor::Compositor;
-use tilo_desktop_model::window_share::mapped_window;
+use tilo_desktop_model::window_share::{grant_issuer, mapped_window, may_publish, may_watch};
 use tilo_desktop_model::{Layout, TabId};
 use tilo_live::share::{Control, Said};
 use tilo_session_core::desktop::i18n::t;
 
-use super::{Starting, WindowShares};
+use super::{GrantWrite, Starting, WindowShares};
 use crate::page_track::PageTracks;
 use crate::sync::Client;
+use crate::workspace_view::WorkspaceView;
 
 /// A window of this device whose page this session publishes for the members that show it: the
 /// app draws it, so no picture of it is captured or encoded here.
@@ -58,6 +60,34 @@ pub(super) struct Paged {
 }
 
 impl Paged {
+    /// An authenticated device must belong to a person who can read this exact window.
+    /// A daemon's membership is authoritative. A session-only workspace knows the
+    /// person through the certificate on its own live connection.
+    pub(super) fn allows(
+        &self,
+        tree: &Layout,
+        sync: &Client,
+        view: Option<&Arc<WorkspaceView>>,
+        device: EndpointId,
+    ) -> bool {
+        super::allowed_on_device(
+            tree,
+            sync,
+            view,
+            &self.workspace,
+            device,
+            |policy, person| {
+                may_watch(
+                    policy,
+                    person,
+                    &self.app_id,
+                    self.tab,
+                    tilo_clock::unix_now(),
+                )
+            },
+        )
+    }
+
     /// The announcement of this window's page, to `device`: the window travels as its page.
     fn announcement(&self, device: EndpointId) -> Said {
         Said {
@@ -116,6 +146,18 @@ impl Declared {
 }
 
 impl WindowShares {
+    /// The declaration of the app installed on this device. A fleet entry by itself cannot
+    /// authorize a local app to offer a web address to another device.
+    pub(crate) fn declares_page(&mut self, app: &str) -> bool {
+        self.declared.of(app)
+    }
+
+    /// The fleet's declaration lets a viewer offer a watch before it has the app. In either
+    /// case the host must still announce its page and the person must still ask for it.
+    pub(crate) fn page_window(&mut self, app: &str) -> bool {
+        tilo_desktop_model::window_share::page_window(app) || self.declares_page(app)
+    }
+
     /// Read from `says` whether an app's installed package declares that a window of it is its
     /// page ([`crate::apps::window_is_its_page`]). A window of such an app is known to draw its
     /// page before its app said anything, so its share waits for the page from the first pass
@@ -130,11 +172,62 @@ impl WindowShares {
     /// The windows this session shares as their page, each with the workspace it is shared
     /// with: the only ones whose page leaves the device, and only into that workspace
     /// ([`PageTracks::step`]).
-    pub(crate) fn paged(&self) -> BTreeMap<TabId, String> {
+    pub(crate) fn paged(&self, shared: &crate::Shared) -> BTreeMap<TabId, String> {
+        let Some(sync) = shared.sync.as_deref() else {
+            return BTreeMap::new();
+        };
+        let desktop = &shared.handle;
         self.pages
             .iter()
+            // The app may have asked for protection on this very pass. Do not wait
+            // for the share's removal from governance before cutting the stream.
+            .filter(|(tab, page)| {
+                !page.announced.is_empty()
+                    && !desktop.withholds_share(**tab, &page.app_id)
+                    && !self.commands.iter().any(|command| matches!(command, super::ShareCommand::Stop { tab: stopped } if stopped == *tab))
+                    && desktop.read(|tree| {
+                        mapped_window(&tree.workspaces, **tab).is_some_and(|window| {
+                            window.workspace == page.workspace && window.app_id == page.app_id
+                        })
+                            && self.page_granted(tree, **tab, &page.app_id, &page.workspace)
+                            && page.announced.values().any(|device| {
+                                page.allows(tree, sync, shared.view.as_ref(), *device)
+                            })
+                    })
+            })
             .map(|(tab, page)| (*tab, page.workspace.clone()))
             .collect()
+    }
+
+    /// A subscriber can ask the relay for any tab. Only a current grant over this exact
+    /// window lets the app send its page, including when a VM had its host sign the grant.
+    fn page_granted(&self, tree: &Layout, tab: TabId, app: &str, workspace: &str) -> bool {
+        if tilo_desktop_model::peer_salt_of(tab) != self.salt {
+            return false;
+        }
+        let through_host = matches!(
+            self.writing.borrow().get(&tab),
+            Some(GrantWrite::ThroughHost { workspace: name, app_id }) if name == workspace && app_id == app
+        );
+        tree.workspaces.iter().any(|held| {
+            held.policy.workspace == workspace
+                && may_publish(&held.policy, &self.person)
+                && grant_issuer(&held.policy, app, tab)
+                    .is_some_and(|by| through_host || by == self.person)
+        })
+    }
+
+    /// A failed grant stays visible with a reason and a Stop action, and sends nothing.
+    pub(super) fn grant_wait(&self, tree: &Layout, start: &Starting) -> Option<&'static str> {
+        match self.writing.borrow().get(&start.tab) {
+            Some(GrantWrite::Refused) => return Some("session-window-share-grant-refused"),
+            Some(GrantWrite::Pending | GrantWrite::Cancelled) => {
+                return Some("session-window-share-grant-pending");
+            }
+            Some(GrantWrite::ThroughHost { .. }) | None => {}
+        }
+        (start.page && !self.page_granted(tree, start.tab, &start.app_id, &start.workspace))
+            .then_some("session-window-share-grant-pending")
     }
 
     /// How the window `tab`, shared as a window of the app `named`, stands with its page now.
@@ -148,7 +241,7 @@ impl WindowShares {
         let awaited = [Some(named), mapped.as_deref()]
             .into_iter()
             .flatten()
-            .any(|app| pages.draws_pages(app) || self.declared.of(app));
+            .any(|app| pages.draws_pages(app) || self.page_window(app));
         if awaited {
             Drawn::Awaited
         } else {
@@ -170,6 +263,22 @@ impl WindowShares {
         sync: &Client,
         pages: &PageTracks,
     ) {
+        // Revocation can arrive independently of a local Stop. Do not restart this share
+        // automatically if another grant for the same tab appears later.
+        let revoked: Vec<TabId> = self
+            .pages
+            .iter()
+            .filter(|(tab, page)| !self.page_granted(tree, **tab, &page.app_id, &page.workspace))
+            .map(|(tab, _)| *tab)
+            .collect();
+        for tab in revoked {
+            if let Some(page) = self.pages.remove(&tab) {
+                Self::end_page(&page, sync);
+            }
+            self.writing.borrow_mut().remove(&tab);
+            self.asked.retain(|(asking, _), _| *asking != tab);
+            self.changed();
+        }
         let pictured: Vec<(TabId, String)> = self
             .hosted
             .iter()
@@ -187,7 +296,7 @@ impl WindowShares {
                 app = %hosted.app_id,
                 "a window shared as pictures is shared as its page from here on"
             );
-            self.end(&hosted, tab, sync);
+            self.end(&hosted.workspace, tab, sync);
             self.renegotiate.remove(&tab);
             self.close_seats(compositor, tab, None);
             self.starting.push(Starting {
@@ -205,7 +314,7 @@ impl WindowShares {
             let drawn = self.drawn(tree, pages, start.tab, &start.app_id);
             start.page = drawn != Drawn::Pictures;
             match sync.workspace_of(&start.workspace) {
-                Some(_) if drawn == Drawn::Offered => {
+                Some(_) if drawn == Drawn::Offered && self.grant_wait(tree, &start).is_none() => {
                     self.pages.insert(start.tab, page_of(compositor, &start));
                     self.changed();
                 }
@@ -225,17 +334,38 @@ impl WindowShares {
         self.starting.push(start);
     }
 
+    /// Only an authenticated View from a member allowed to read this window can cause a
+    /// page to be announced or published. A relay subscription by itself is not enough.
+    pub(super) fn admit_page_viewers(
+        &mut self,
+        tree: &Layout,
+        sync: &Client,
+        view: Option<&Arc<WorkspaceView>>,
+    ) {
+        let before = self.asked.len();
+        self.asked.retain(|(tab, _), asked| {
+            self.pages
+                .get(tab)
+                .is_none_or(|page| page.allows(tree, sync, view, asked.device))
+        });
+        if before != self.asked.len() {
+            self.changed();
+        }
+    }
+
     /// Announce the windows whose page this session publishes to the members showing them, and tell
     /// the ones that stopped showing it. Nothing of a page is captured or encoded here: its app
     /// draws it, and the live session carries it.
     pub(super) fn announce_pages(&mut self, sync: &Client) {
         let tabs: Vec<TabId> = self.pages.keys().copied().collect();
         for tab in tabs {
-            let viewers: BTreeMap<PeerId, EndpointId> = self
+            let viewers: BTreeMap<PeerId, (EndpointId, bool)> = self
                 .asked
-                .iter()
+                .iter_mut()
                 .filter(|((asking, _), _)| *asking == tab)
-                .map(|((_, peer), asked)| (*peer, asked.device))
+                .map(|((_, peer), asked)| {
+                    (*peer, (asked.device, std::mem::take(&mut asked.renewed)))
+                })
                 .collect();
             let Some(page) = self.pages.get(&tab) else {
                 continue;
@@ -251,8 +381,9 @@ impl WindowShares {
                 announced.remove(&peer);
                 said.push(page.end_to(device));
             }
-            for (peer, device) in &viewers {
-                if announced.insert(*peer, *device).is_none() {
+            for (peer, (device, renewed)) in &viewers {
+                // The last announcement or the viewer's earlier leave could have been lost.
+                if announced.insert(*peer, *device) != Some(*device) || *renewed {
                     said.push(page.announcement(*device));
                 }
             }

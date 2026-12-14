@@ -13,8 +13,71 @@ use std::rc::Rc;
 use tilo_action_policy::{Level, Segment, TreePath, WorkspacePolicy};
 
 use crate::ids::{TabId, device_salt_of_key, peer_salt_of};
-use crate::layout::TileContent;
+use crate::layout::{Strip, Tab, TileContent, WindowGroup};
 use crate::tree::Workspace;
+
+pub use app_fleet::page_window;
+
+/// The app drawing the page in a window, including while it opens and when the
+/// window stands for that page on another device.
+#[must_use]
+pub fn page_app(tile: &TileContent) -> Option<&str> {
+    let app: &str = match tile {
+        TileContent::Foreign { app_id, .. }
+        | TileContent::LocalApp { app_id, .. }
+        | TileContent::HostedWindow { app_id, .. } => app_id,
+        TileContent::AppPlaceholder { kind, .. } | TileContent::Stub { kind, .. } => {
+            tilo_app_id::apps::app_id_for_builtin_label(kind.as_str()).unwrap_or(kind.as_str())
+        }
+    };
+    page_window(app).then_some(app)
+}
+
+/// The same group can contain independent pages running on different devices. The
+/// person can select either tab here without changing what another device displays.
+pub(crate) fn pages_on_distinct_devices(tabs: &[Tab]) -> bool {
+    if tabs.len() < 2
+        || !tabs
+            .iter()
+            .any(|tab| matches!(tab.tile, TileContent::HostedWindow { .. }))
+    {
+        return false;
+    }
+    tabs_run_on_different_devices(tabs.iter().filter(|tab| page_app(&tab.tile).is_some()))
+}
+
+/// The page visible in this group, if the selected tab is a page.
+pub(crate) fn active_page(group: &WindowGroup) -> Option<&Tab> {
+    group
+        .tabs
+        .iter()
+        .find(|tab| tab.id == group.active_tab)
+        .filter(|tab| page_app(&tab.tile).is_some())
+}
+
+/// An independent page can open beside another group rather than as another tab.
+/// Bringing its group forward pans the row. Keep that choice local between pages
+/// while other applications in the row still follow the person's view.
+pub(crate) fn independent_page_group(strip: &Strip, group: crate::GroupId) -> bool {
+    let groups = &strip.window_groups;
+    groups.len() > 1
+        && groups
+            .iter()
+            .find(|held| held.id == group)
+            .and_then(active_page)
+            .is_some()
+        && tabs_run_on_different_devices(groups.iter().filter_map(active_page))
+}
+
+fn tabs_run_on_different_devices<'a>(tabs: impl Iterator<Item = &'a Tab>) -> bool {
+    let mut hosts = tabs.map(|tab| match &tab.tile {
+        TileContent::HostedWindow { host, .. } => Some(host),
+        _ => None,
+    });
+    hosts
+        .next()
+        .is_some_and(|first| hosts.any(|host| host != first))
+}
 
 /// Key of the workspace's member device identities, by device key.
 const PEER_IDENTITIES_KEY: &str = "peer_identities_v1";
@@ -40,19 +103,37 @@ pub fn device_salts(doc: &automerge::AutoCommit) -> BTreeMap<u16, String> {
     let Some((_, identities)) = doc.get(&ROOT, PEER_IDENTITIES_KEY).ok().flatten() else {
         return BTreeMap::new();
     };
-    let mut salts: BTreeMap<u16, Option<String>> = BTreeMap::new();
-    for key in doc.keys(&identities) {
-        let Some(device) = hex::decode(&key).ok().filter(|bytes| bytes.len() == 32) else {
-            continue;
-        };
-        salts
-            .entry(device_salt_of_key(&device))
-            .and_modify(|held| *held = None)
-            .or_insert(Some(key));
+    device_salts_of(doc.keys(&identities))
+}
+
+/// Index the device keys a desktop or web session knows in a workspace. The same device
+/// can be known from both presence and membership. A collision between two distinct keys
+/// leaves no owner for that salt.
+#[must_use]
+pub fn device_salts_of(keys: impl IntoIterator<Item = String>) -> BTreeMap<u16, String> {
+    unambiguous(keys.into_iter().filter_map(|key| {
+        let device = hex::decode(&key).ok().filter(|bytes| bytes.len() == 32)?;
+        Some((device_salt_of_key(&device), key))
+    }))
+}
+
+/// A second report of the same owner is harmless. Two different claims make the
+/// identifier unusable, even if one claim is repeated later.
+fn unambiguous<K: Ord, V: Eq>(claims: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+    let mut values: BTreeMap<K, Option<V>> = BTreeMap::new();
+    for (id, value) in claims {
+        values
+            .entry(id)
+            .and_modify(|held| {
+                if held.as_ref() != Some(&value) {
+                    *held = None;
+                }
+            })
+            .or_insert(Some(value));
     }
-    salts
+    values
         .into_iter()
-        .filter_map(|(salt, device)| Some((salt, device?)))
+        .filter_map(|(id, value)| Some((id, value?)))
         .collect()
 }
 
@@ -126,6 +207,10 @@ pub fn window_node(workspace: &str, app_id: &str, tab: TabId) -> TreePath {
 /// The window `node` names, with its app: `None` for any other node.
 #[must_use]
 pub fn window_of_node(node: &TreePath) -> Option<(String, TabId)> {
+    window_parts(node).map(|(app, tab)| (app.to_owned(), tab))
+}
+
+fn window_parts(node: &TreePath) -> Option<(&str, TabId)> {
     fn named(segment: Option<&Segment>, level: Level) -> Option<&str> {
         match segment {
             Some(Segment::Name(at, id)) if *at == level && !id.is_empty() => Some(id.as_str()),
@@ -141,7 +226,7 @@ pub fn window_of_node(node: &TreePath) -> Option<(String, TabId)> {
         return None;
     }
     let tab = tab_of_key(named(segments.get(3), Level::Resource)?)?;
-    Some((app.to_owned(), tab))
+    Some((app, tab))
 }
 
 /// One window shared with a workspace, as its governance records it.
@@ -158,34 +243,78 @@ pub struct WindowShare {
     pub host: String,
 }
 
+impl WindowShare {
+    /// An ordinary window grant must have been made by the member whose device hosts it.
+    /// A server signing for a placed VM must verify that placement separately.
+    #[must_use]
+    pub fn published_by(&self, policy: &WorkspacePolicy, person: &str) -> bool {
+        self.sharer == person && grant_issuer(policy, &self.app_id, self.tab) == Some(person)
+    }
+}
+
+/// Whether the workspace lets an admitted device's person publish a shared window or send
+/// input. A person explicitly limited to reading may only watch. This check is additional
+/// to the authenticated endpoint, workspace membership and window grant checks.
+#[must_use]
+pub fn may_publish(policy: &WorkspacePolicy, person: &str) -> bool {
+    !policy.is_blocked(person) && crate::commands::policy::writes(policy.whole_role_of(person))
+}
+
+fn window_grants(policy: &WorkspacePolicy) -> impl Iterator<Item = (TabId, &str, &str)> {
+    policy.everyone.iter().filter_map(move |entry| {
+        if entry.by.is_empty() || entry.scope.workspace_id() != Some(policy.workspace.as_str()) {
+            return None;
+        }
+        let (app, tab) = window_parts(&entry.scope)?;
+        Some((tab, app, entry.by.as_str()))
+    })
+}
+
+/// Who granted this exact window, while they may still publish it. Conflicting grants
+/// have no single issuer and are unusable at the publisher as well as on the viewer.
+#[must_use]
+pub fn grant_issuer<'a>(policy: &'a WorkspacePolicy, app: &str, tab: TabId) -> Option<&'a str> {
+    let mut grants = window_grants(policy).filter(|(id, _, _)| *id == tab);
+    let (_, named, by) = grants.next()?;
+    (named == app
+        && may_publish(policy, by)
+        && grants.all(|(_, other, issuer)| other == app && issuer == by))
+    .then_some(by)
+}
+
+/// A window shared with everyone is available to whole-workspace members. Respect a
+/// more specific denial on the window, and require its own grant even for the owner.
+#[must_use]
+pub fn may_watch(policy: &WorkspacePolicy, person: &str, app: &str, tab: TabId, now: u64) -> bool {
+    if policy.whole_role_of(person).is_none() || policy.is_blocked(person) {
+        return false;
+    }
+    let node = window_node(&policy.workspace, app, tab);
+    grant_issuer(policy, app, tab).is_some()
+        && policy.answer_at(person, &node, tilo_action_types::ActionKind::Read, now)
+            == tilo_action_policy::Answer::Allow
+}
+
 /// The windows shared with `policy`'s workspace, by tab, each running on the device whose salt
 /// its tab carries (`owners`, [`device_salts`] of the workspace). A share counts when
 /// everyone holds a role over one window's node, given by a person; a window no device of the
-/// workspace minted is nobody's to show.
+/// workspace minted is nobody's to show. A tab with conflicting apps or signers has
+/// no unambiguous grant, irrespective of the order the workspace recorded them.
 #[must_use]
 pub fn window_shares(
     policy: &WorkspacePolicy,
     owners: &BTreeMap<u16, String>,
 ) -> BTreeMap<TabId, WindowShare> {
-    let mut shares = BTreeMap::new();
-    for entry in &policy.everyone {
-        let Some((app_id, tab)) = window_of_node(&entry.scope) else {
-            continue;
-        };
-        if entry.by.is_empty() || entry.scope.workspace_id() != Some(policy.workspace.as_str()) {
-            continue;
-        }
-        let Some(host) = owners.get(&peer_salt_of(tab)) else {
-            continue;
-        };
-        shares.entry(tab).or_insert_with(|| WindowShare {
+    unambiguous(window_grants(policy).filter_map(|(tab, app_id, sharer)| {
+        let host = owners.get(&peer_salt_of(tab))?;
+        let share = WindowShare {
             tab,
-            app_id,
-            sharer: entry.by.clone(),
+            app_id: app_id.to_owned(),
+            sharer: sharer.to_owned(),
             host: host.clone(),
-        });
-    }
-    shares
+        };
+        Some((tab, share))
+    }))
 }
 
 /// Whether `policy` shares the window `tab` with everyone.
@@ -217,6 +346,62 @@ mod tests {
     use crate::ids::compose_id;
 
     const WORKSPACE: &str = "6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f";
+
+    #[test]
+    fn a_watch_needs_a_current_grant_and_whole_workspace_membership() {
+        use tilo_action_policy::{Grantee, RoleAssignment, ScopedRole};
+        let [owner, host, reader] = [1_u8, 2, 3].map(|seed| hex::encode([seed; 32]));
+        let mut policy = WorkspacePolicy::new(WORKSPACE, &owner);
+        let node = window_node(WORKSPACE, APP, NOTES);
+        policy.add_member(&host, Role::Editor);
+        policy.add_member(&reader, Role::Viewer);
+        assert!(!may_watch(&policy, &owner, APP, NOTES, 0));
+        policy.share_with_everyone(&node, Some(Role::Viewer), &host);
+        assert!(may_watch(&policy, &reader, APP, NOTES, 0));
+        assert!(may_publish(&policy, &host));
+        assert!(!may_publish(&policy, &reader));
+        assert!(!may_watch(&policy, &reader, APP, TERMINAL, 0));
+        assert!(!may_watch(&policy, &reader, "other", NOTES, 0));
+        let owners = BTreeMap::from([(ANA, "aa".to_owned())]);
+        let shares = window_shares(&policy, &owners);
+        let share = &shares[&NOTES];
+        assert!(share.published_by(&policy, &host));
+        assert!(!share.published_by(&policy, &owner));
+        let mut ambiguous = policy.clone();
+        ambiguous.share_with_everyone(
+            &window_node(WORKSPACE, "other", NOTES),
+            Some(Role::Viewer),
+            &host,
+        );
+        assert!(window_shares(&ambiguous, &owners).is_empty());
+        assert!(!may_watch(&ambiguous, &reader, APP, NOTES, 0));
+        ambiguous.everyone.reverse();
+        assert!(window_shares(&ambiguous, &owners).is_empty());
+
+        let mut blocked = policy.clone();
+        let ban = blocked.block(&reader, Grantee::person(owner.clone()));
+        blocked.grants.push(ban);
+        assert!(!may_watch(&blocked, &reader, APP, NOTES, 0));
+        blocked.members.insert(reader.clone(), Role::Editor.into());
+        assert!(!may_publish(&blocked, &reader));
+
+        let mut limited = policy.clone();
+        limited.members.insert(
+            reader.clone(),
+            RoleAssignment {
+                scopes: vec![ScopedRole {
+                    scope: TreePath::workspace(WORKSPACE).app("files").rest(),
+                    role: Role::Editor,
+                    by: owner,
+                }],
+            },
+        );
+        assert!(!may_watch(&limited, &reader, APP, NOTES, 0));
+        assert!(!may_publish(&limited, &reader));
+        assert!(policy.dismiss(&host));
+        assert!(!may_publish(&policy, &host));
+        assert!(!may_watch(&policy, &reader, APP, NOTES, 0));
+    }
 
     /// A workspace whose one window shows `tile` in `tab`.
     fn showing(tile: TileContent, tab: TabId) -> Workspace {
@@ -480,5 +665,6 @@ mod tests {
         assert_eq!(salts.len(), 2, "{salts:?}");
         assert_eq!(salts[&device_salt_of_key(&ana)], hex::encode(ana));
         assert_eq!(salts[&device_salt_of_key(&bo)], hex::encode(bo));
+        assert_eq!(device_salts_of([ana, bo, ana].map(hex::encode)), salts);
     }
 }

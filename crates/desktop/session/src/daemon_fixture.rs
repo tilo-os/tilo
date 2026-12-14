@@ -363,6 +363,7 @@ impl TestDaemon {
         let asks: Arc<std::sync::Mutex<Vec<(String, String)>>> = Arc::default();
         let actions = Arc::new(Governance {
             workspaces: workspaces.clone(),
+            changed: standing.changed(),
             asks: Arc::clone(&asks),
         });
         let online =
@@ -785,7 +786,7 @@ impl TestDaemon {
             record.shared(),
             online,
             nearby,
-            crate::person_store::SpeakersLink::attach(&self.shell(), local),
+            crate::person_store::SpeakersLink::attach(&self.shell(), local, Arc::new(|| {})),
             self.cert.clone(),
             continuity,
         ))
@@ -1427,6 +1428,8 @@ impl LauncherServices for Held {
 /// serves it, exactly as the daemon does in a running session.
 struct Governance {
     workspaces: Workspaces,
+    /// The same signal the device's shell dispatch sends after a governance call settles.
+    changed: Arc<tokio::sync::Notify>,
     /// Every ask its dispatch handed to a provider, by resource and action.
     asks: Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
@@ -1455,6 +1458,7 @@ impl ShellActions for Governance {
                 let provider: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync> =
                     Arc::new(GovernanceCall {
                         workspaces,
+                        changed: Arc::clone(&self.changed),
                         asks: asked,
                     });
                 Ok((provider, caller))
@@ -1469,6 +1473,7 @@ impl ShellActions for Governance {
 /// device's person in the workspace the call names.
 struct GovernanceCall {
     workspaces: Workspaces,
+    changed: Arc<tokio::sync::Notify>,
     /// Every call made here, by resource and action, as it was made.
     asks: Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
@@ -1536,6 +1541,9 @@ impl tilo_actions::remote::ActionProvider for GovernanceCall {
                 };
                 let (answer, pending) = tilo_actions::remote::pending();
                 let workspaces = self.workspaces.clone();
+                let changed = Arc::clone(&self.changed);
+                // The shell link matches the receipt to this invocation, as in the daemon.
+                let invocation = request.invocation;
                 drop(tilo_rt::app().spawn(async move {
                     let status = match workspaces
                         .commit_own_change(&workspace, command, None)
@@ -1548,8 +1556,11 @@ impl tilo_actions::remote::ActionProvider for GovernanceCall {
                             error: tilo_actions::remote::ActionCallError::Refused { reason },
                         },
                     };
+                    // A membership write on a member copy is not an app document write.
+                    // Wake the standing publisher before acknowledging it, as the daemon does.
+                    changed.notify_one();
                     answer.complete(Ok(tilo_actions::remote::InvocationReceipt {
-                        invocation: tilo_actions::InvocationId::new(),
+                        invocation,
                         status,
                     }));
                 }));

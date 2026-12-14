@@ -122,7 +122,11 @@ view asked_over(w: device.Window) {
     if not asked.is_empty() {
         if let q = asked.at(0) {
             if let a = q.asked {
-                if let control = a.pressed?.control {
+                // A page asks asynchronously. The control that started a
+                // transfer may have moved or gone by the time the site answers.
+                // Keep the verified window and show the sheet over its page.
+                let anchor: Option<invocations.Pressed> = if w.as_page { .none } else { a.pressed }
+                if let control = anchor?.control {
                     ui.Popover(
                         label: title_of(a),
                         open: true,
@@ -139,7 +143,7 @@ view asked_over(w: device.Window) {
                         )
                         asked_at_press(q, a, title_of(a), asked.len() - 1)
                     }
-                } else if let at = a.pressed?.at {
+                } else if let at = anchor?.at {
                     // A press the window gave no control for: its point is all it said, and the
                     // popover's answer stands under it.
                     ui.Popover(

@@ -1424,7 +1424,11 @@ impl ShellSurface for WidgetSurface {
         } else {
             self.with_reports(|host| host.poll_frame().unwrap_or(false))
         };
-        if !drew {
+        // A view patch may already have drawn its frame in `draw_changes`. In that
+        // case this poll finds a settled tree. Its pending scene still has to reach
+        // the compositor, even if the person gives this surface no further input.
+        let painted = self.host.take_painted_damage();
+        if !drew && matches!(painted, ui::headless::Painted::Nothing) {
             return false;
         }
         self.revision = self.revision.wrapping_add(1);
@@ -1441,7 +1445,7 @@ impl ShellSurface for WidgetSurface {
         // ([`ui::headless::Driver::draws_only_damage`]). A target that no frame met since the
         // last look, or one whose frame repainted the surface whole, is repainted all of.
         let size = self.frames.size();
-        let mut damage = match self.host.take_painted_damage() {
+        let mut damage = match painted {
             // Nothing of what it shows changed: there is nothing to draw.
             ui::headless::Painted::Nothing => return lifted,
             // A region of no area changes no pixel: a frame of an animation that moved nothing.
@@ -1498,6 +1502,37 @@ mod tests {
     use std::time::{Duration, Instant};
 
     const FRAME: Duration = Duration::from_micros(16_667);
+
+    #[test]
+    fn a_frame_drawn_before_the_display_poll_is_presented_once_even_on_a_quiet_tree() {
+        use super::{Placement, ShellSurface as _, WidgetSurface};
+
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut surface = WidgetSurface::new(
+            Box::new(ui::widget::WindowWell::new("7")),
+            Placement {
+                origin: (0, 0),
+                size: (160, 100),
+                scale: 1.0,
+            },
+            true,
+        );
+        assert!(surface.prepare_frame(), "the initial frame");
+        // A shell turn may draw a change immediately, before the display is due.
+        surface.set_theme(tilo_ui_base::Theme::light());
+        let ready = surface.host().frames();
+        assert!(!surface.host().frame_owed(), "no further change");
+        assert!(
+            surface.prepare_frame(),
+            "the frame made on the turn must be submitted"
+        );
+        assert_eq!(
+            surface.host().frames(),
+            ready,
+            "no second draw is necessary"
+        );
+        assert!(!surface.prepare_frame(), "the change was consumed");
+    }
 
     #[test]
     fn a_tree_with_no_display_under_it_draws_every_turn() {

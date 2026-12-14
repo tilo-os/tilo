@@ -662,18 +662,36 @@ impl AppBrokerState {
             revision,
             original_request,
             receipt_context,
+            public_context,
         } = inputs;
-        let request = serde_json::json!({
+        let mut request = serde_json::json!({
             "peer_id": peer_id, "app_id": offered.0.app_id, "document_id": offered.0.route.document_id,
             "resource": offered.1.address.resource, "action": offered.1.address.action, "argument": argument,
             "original_request": original_request,
         });
-        serde_json::json!({ "request": request,
+        // A device-only page's label, signed call, selection and approval can all contain
+        // page text. The journal binds the complete context in its existing request digest.
+        // Only the identity of the action is needed to verify a recovered effect receipt.
+        if public_context.is_some()
+            && let serde_json::Value::Object(fields) = &mut request
+        {
+            fields.insert(
+                "receipt_context".to_owned(),
+                serde_json::json!(receipt_context),
+            );
+        }
+        let mut intent = serde_json::json!({ "request": request,
             "contract": offered.1.contract, "operation_kind": offered.1.kind,
-            "context": receipt_context, "actor": actor.actor(), "app_id": offered.0.app_id,
+            "context": public_context.unwrap_or(receipt_context), "actor": actor.actor(), "app_id": offered.0.app_id,
             "document_id": offered.0.route.document_id,
             "resource": offered.1.address.resource, "resource_kind": offered.1.resource_kind,
-            "action": offered.1.address.action, "revision": revision })
+            "action": offered.1.address.action, "revision": revision });
+        if public_context.is_some()
+            && let serde_json::Value::Object(fields) = &mut intent
+        {
+            fields.insert(tilo_invocation_journal::DEVICE_ONLY.to_owned(), true.into());
+        }
+        intent
     }
     /// What `record`'s invocation is answered with when it is asked for
     /// again: its retained outcome, on a fresh local handle, with nothing
@@ -1202,6 +1220,7 @@ impl AppBrokerState {
         if !ended_by_app {
             self.publishers.streams_changed();
         }
+        self.withdraw_local_questions(peer_id);
         let unfinished: Vec<(u64, PendingInvocation)> = {
             let Ok(mut pending) = self.pending_invocations.lock() else {
                 return;
@@ -1221,7 +1240,7 @@ impl AppBrokerState {
                 peer_id,
                 id,
                 ended_by_app,
-                update = ?invocation.update,
+                update = ?(!invocation.device_only).then_some(&invocation.update),
                 "collaboration broker: an application went away holding an invocation it never answered"
             );
             self.answer_unfinished(

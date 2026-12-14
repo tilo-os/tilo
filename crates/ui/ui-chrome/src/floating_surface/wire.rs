@@ -215,6 +215,13 @@ pub enum FloatingSurfaceClientMessage {
         background: bool,
         instance: Option<u64>,
     },
+    /// The local item of this app's engine, or one to open beside it. The session
+    /// supplies the app and workspace from the connection.
+    PageItem {
+        item: String,
+        beside: bool,
+        instance: Option<u64>,
+    },
     /// Close this app tab through the shell's tab lifecycle.
     CloseTab {
         instance: Option<u64>,

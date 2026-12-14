@@ -191,6 +191,41 @@ impl AppBrokerState {
         }
     }
 
+    /// The page withdrew while the journal was writing the approval. No application
+    /// received the call, so the terminal record can be cancelled without running it.
+    fn retire_withdrawn_question(
+        &self,
+        id: u64,
+        pending: &PendingInvocation,
+    ) -> Result<(), String> {
+        let broker = self.itself.upgrade().ok_or("the broker has stopped")?;
+        let invocation = pending.update.invocation();
+        let owner = pending.completion_owner();
+        let cancelled = tilo_actions::InvocationUpdate::Cancelled {
+            invocation,
+            message: None,
+        };
+        let mut outcome = self.stage_definite_outcome(id, pending, &cancelled)?;
+        let durable = std::mem::replace(
+            &mut outcome.durable,
+            tilo_invocation_journal::Durable::settled(),
+        );
+        // This id never entered the pending registry. No expiry or disconnect can take
+        // it, and the journal's writer still orders and confirms the cancellation.
+        drop(outcome);
+        broker.when_durable(durable, move |state, result| {
+            let update = match result {
+                Ok(()) => cancelled,
+                Err(error) => {
+                    tracing::warn!(%error, "the journal did not confirm the cancelled page request");
+                    tilo_invocation_journal::unknown(invocation)
+                }
+            };
+            state.record_completion(id, owner, update);
+        });
+        Ok(())
+    }
+
     /// Hand admission `delivery`, now durable, to its application.
     fn deliver_admitted(&self, delivery: Delivery) -> Result<InvocationJob, String> {
         let Delivery {
@@ -203,6 +238,16 @@ impl AppBrokerState {
             untrusted,
         } = delivery;
         let invocation = envelope.invocation;
+        // Only the original page's pending question can raise this fence before a job
+        // is registered. Ordinary calls have a fresh fence, including an agent's calls.
+        if pending.device_only
+            && pending
+                .cancellation_fence
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.retire_withdrawn_question(id, &pending)?;
+            return Err("the page no longer waits for this answer".to_owned());
+        }
         if untrusted {
             self.untrusted_jobs
                 .lock()

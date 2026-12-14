@@ -922,6 +922,79 @@ fn a_view_the_session_cannot_write_before_it_ends_is_kept() {
     hold.open();
 }
 
+/// A desktop with an outstanding write keeps its arrangement for the next
+/// session without keeping private windows, page titles or opening targets.
+#[test]
+fn a_pending_layout_forgets_private_windows_and_page_details() {
+    let records = tilo_session_client::device_records::DeviceRecords::held();
+    let session = || {
+        let (wake, _heard) = woken();
+        Layouts::new(
+            Arc::new(crate::continuations::Continuations::default()),
+            wake,
+            "ada".into(),
+            Some(&records),
+        )
+    };
+    let workspace = WorkspaceId::new();
+    let mut layout = one_window_of_notes(workspace, 7);
+    let group = &mut layout.workspaces[0].strips[0].window_groups[0];
+    let note = group.active_tab;
+    let ordinary = tilo_desktop_model::ids::compose_id(7, 101);
+    let private = tilo_desktop_model::ids::compose_id(7, 102);
+    for id in [ordinary, private] {
+        let mut page = group.tabs[0].clone();
+        page.id = id;
+        page.title = "Receipt for Ada".into();
+        page.tile = TileContent::LocalApp {
+            app_id: "so.tilo.browser".into(),
+            label: "Receipt for Ada".into(),
+            note: "https://example.org/receipt".into(),
+        };
+        group.tabs.push(page);
+    }
+    group.active_tab = private;
+    layout.exclude_from_reopen(private);
+    let first = session();
+    first.remember(
+        &(workspace, Route::layout()),
+        &layout.workspaces[0],
+        Some(Acted {
+            context: shared_resource::step_context("ada"),
+            shows: vec![
+                (ordinary, "ordinary target".into()),
+                (private, "private target".into()),
+            ],
+            was: None,
+        }),
+        "ada",
+    );
+    let saved = records
+        .record(PENDING)
+        .read()
+        .unwrap()
+        .expect("the pending step")
+        .to_string();
+    for secret in [
+        "Receipt for Ada",
+        "example.org",
+        "ordinary target",
+        "private target",
+    ] {
+        assert!(!saved.contains(secret), "{secret} was saved");
+    }
+    assert_eq!(layout.tab(private).unwrap().title, "Receipt for Ada");
+    drop(first);
+    let mut resumed = Workspace::new(workspace, "Home");
+    assert!(session().owed(workspace, &mut resumed));
+    assert_eq!(
+        resumed.tabs().map(|tab| tab.id).collect::<Vec<_>>(),
+        [note, ordinary]
+    );
+    assert_eq!(resumed.tabs().last().unwrap().title, "Browser");
+    assert_ne!(resumed.strips[0].window_groups[0].active_tab, private);
+}
+
 /// A layout whose write does not answer before the session ends is kept for the session after,
 /// which shows it and writes it: a desktop that ends cannot wait for its last write.
 #[test]

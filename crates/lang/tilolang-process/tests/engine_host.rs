@@ -154,6 +154,66 @@ fn handed(id: &str, op: &str, needs: JobNeeds) -> EngineJob {
     }
 }
 
+/// Read the actual job packets as the daemon does. The page can still show its local progress,
+/// the final file to open or the error. No state, including a refusal before the first move,
+/// carries those details to the device's job readers or the invocation the device ends.
+#[test]
+fn private_download_details_stay_in_the_page_process() {
+    let device = device();
+    let caller = engines::Caller {
+        app: tilo_app_id::apps::BROWSER,
+        workspace: WORKSPACE,
+        invocation: "inv-1",
+        by: "person-1",
+        handlers: &Value::Null,
+    };
+    let url = "https://private.example/report.pdf";
+    let source = json!({ "url": url, "name": "report.pdf", "private_window": true });
+    let input = source.to_string();
+    let saved = json!({ "path": "/Downloads/report.pdf", "name": "report.pdf" });
+    for (state, detail) in [
+        (State::Done, saved.clone()),
+        (State::Failed, json!({ "why": url })),
+        (State::Cancelled, json!({ "name": "report.pdf" })),
+    ] {
+        let path = engines::start_loaded(&caller, "download", &input, |_, moved| {
+            moved.moved(State::Running, source.clone());
+            moved.moved(state, detail.clone());
+            Ok(())
+        })
+        .unwrap();
+        let FromProcess::EngineStart(asked) = said(&device) else {
+            panic!("the device holds the page process while it downloads");
+        };
+        assert!(asked.here);
+        assert!(asked.input.is_empty());
+        let records = moves(&device, &path, state.word());
+        assert_eq!(states(&records), ["running", state.word()]);
+        assert!(records.iter().all(|record| record["detail"] == json!({})));
+        assert_eq!(engines::job(&path).unwrap()["detail"], detail);
+    }
+    let error =
+        engines::start_loaded(&caller, "download", &input, |_, _| Err(url.into())).unwrap_err();
+    assert!(!error.contains(url));
+    let FromProcess::EngineStart(asked) = said(&device) else {
+        panic!("the device is told the job started");
+    };
+    assert!(asked.input.is_empty());
+    let records = moves(&device, &asked.job, "failed");
+    assert_eq!(records[0]["detail"], json!({}));
+
+    let ordinary = json!({ "url": "https://example.org/report.pdf", "private_window": false });
+    let path = engines::start_loaded(&caller, "download", &ordinary.to_string(), |_, moved| {
+        moved.moved(State::Done, saved.clone());
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(said(&device), FromProcess::EngineStart(_)));
+    let records = moves(&device, &path, "done");
+    drop(device);
+    assert_eq!(records[0]["detail"], saved);
+}
+
 #[test]
 fn engine_jobs_run_where_their_ops_may_run_and_say_every_move() {
     engine::register(

@@ -2225,9 +2225,9 @@ pub struct Hosted {
     /// The records other devices wrote, as the connection told since the last frame: read again
     /// once, after every event of the frame is in, so a burst of writes is one reading.
     moved_records: Vec<collab_types::store::MovedRecord>,
-    /// What the app was opened with, until the turn that published its surface runs the action its
-    /// package declares for the file's kind, or its `open-link` for a link ([`Self::opened`]).
-    opening: Option<runtime_portal::process_link::OpenRequest>,
+    /// The launch's file, URI or device-local document. Its action runs once the instance
+    /// has its workspace, its view and the device's decisions ([`Self::opened`]).
+    opening: Option<Opening>,
     /// The scenario a capture staged, until the device said what the window read: its steps are
     /// the person's, and a step is taken only once the device answered it.
     staged: Option<String>,
@@ -2675,6 +2675,22 @@ fn receipt_of(
     }
 }
 
+enum Opening {
+    File(runtime_portal::process_link::OpenedFile),
+    Uri(String),
+    Fresh,
+    Related(String),
+    Existing(String),
+    Closed,
+}
+
+/// The status of the engine serving the exact item a new window is being opened on.
+pub(crate) enum PageSource {
+    Unopened,
+    Live,
+    Closed,
+}
+
 impl Drop for Hosted {
     /// The published surface holds the host, whose runtime holds the platform that holds the
     /// surface: let go of it, or the instance and its connection outlive it, and the broker goes
@@ -2728,6 +2744,12 @@ impl Hosted {
             &connection,
         );
         let presence = Presence::new(&spec.app, &spec.person);
+        let opening = (spec.shows == Shows::View
+            && tilolang_tilo::meta::window_page(&bundle.meta).is_some())
+        .then(|| {
+            instance.defer_page();
+            Opening::Fresh
+        });
         let calls = Calls::new(&spec.person);
         let invocations = Invocations::new(&spec.workspace);
         // The shell, shown where no session runs it (a web page of the workspace's desktop),
@@ -2795,7 +2817,7 @@ impl Hosted {
             shell,
             early: Vec::new(),
             moved_records: Vec::new(),
-            opening: None,
+            opening,
             staged: None,
             stage_failed: None,
             files: kept.content.clone(),
@@ -2816,19 +2838,44 @@ impl Hosted {
     /// declares for the file's kind runs with it, as a chooser hands a file to an action, and what
     /// it made opens in the window.
     pub fn open_file(&mut self, file: runtime_portal::process_link::OpenedFile) {
-        self.opening = Some(runtime_portal::process_link::OpenRequest::File(file));
+        self.opening = Some(Opening::File(file));
     }
 
     /// Show what `link` names in the app on the turn that publishes its surface: its `open-link`
     /// runs with the link, as a shell hands a link to the app that claims its scheme, and what it
     /// made opens in the window.
     pub fn open_link(&mut self, link: String) {
-        self.opening = Some(runtime_portal::process_link::OpenRequest::Uri(link));
+        self.opening = Some(Opening::Uri(link));
+    }
+
+    /// The device-local document named by this launch, until its engine starts.
+    pub(crate) fn opening_page(&self) -> Option<&str> {
+        match self.opening.as_ref()? {
+            Opening::Existing(item) | Opening::Related(item) => Some(item),
+            _ => None,
+        }
+    }
+
+    /// A related page never becomes a fresh page, even if its source disappears while
+    /// the instance waits for its workspace or the device's decisions.
+    pub(crate) fn page_source(&mut self, source: PageSource) {
+        self.opening = match (self.opening.take(), source) {
+            (Some(Opening::Existing(item)), PageSource::Live) => Some(Opening::Related(item)),
+            (Some(Opening::Existing(_)), PageSource::Closed)
+            | (Some(Opening::Related(_)), PageSource::Closed | PageSource::Unopened) => {
+                Some(Opening::Closed)
+            }
+            (opening, _) => opening,
+        };
     }
 
     /// Show `anchor` where a person sees it: in this instance's window when it has one, as a search
     /// hit or an agent's `open` of it does, else in a window the system opens for the place.
     pub fn reveal(&mut self, anchor: String) {
+        if matches!(self.opening, Some(Opening::Fresh)) {
+            self.opening = Some(Opening::Existing(anchor));
+            return;
+        }
         if self.spec.shows == Shows::View {
             self.instance
                 .open_requests()
@@ -2994,7 +3041,7 @@ impl Hosted {
             // answers the caller what it made and leaves the window as it was, as a search hit
             // or an agent's call does.
             Ok(Ran::Done(output)) => {
-                if pressed {
+                if pressed || self.returns_page(address) {
                     self.show_what_it_opened(&output);
                 }
                 Ok(output)
@@ -3592,6 +3639,26 @@ impl Hosted {
         self.instance.take_window_said().into_iter().for_each(say);
     }
 
+    /// Raise or withdraw prompts from this window's engine as calls on the page it serves.
+    /// A prompt the device cannot take is declined on that same engine.
+    fn take_page_prompts(&mut self) -> bool {
+        let prompts = self.instance.take_page_prompts();
+        if prompts.is_empty() {
+            return false;
+        }
+        let page = self.instance.front_resource();
+        let mut changed = false;
+        for prompt in prompts {
+            changed |= self.page_prompts.take(
+                &prompt,
+                (&self.spec.workspace, &self.spec.app, page.as_deref()),
+                |request| self.connection.manager().send(request),
+                |no| deny_page_prompt(&self.instance, no),
+            );
+        }
+        changed
+    }
+
     /// One frame: what the connection delivered taken in, what the person did run (its writes
     /// sent to the store as it ran), what the broker delivered run, and the surface published.
     /// Whether anything changed.
@@ -3666,7 +3733,6 @@ impl Hosted {
         changed |= self.take_steps();
         // Where the person is, who is in a call and whether they write there, as the views now
         // stand.
-        let connection = &self.connection;
         // The steps the person took in a call, through the system's call service.
         for (target, step) in self.instance.take_call_steps() {
             self.calls.step(&target, step);
@@ -3675,18 +3741,10 @@ impl Hosted {
             self.calls
                 .say(|request| crate::daemon_line::call_media_ask(request).ok());
         }
-        // What the window's page waits on the person's yes for, raised as the app's calls of its
-        // own page actions on the page the window shows, or withdrawn.
-        let page = self.instance.front_resource();
-        for prompt in self.instance.take_page_prompts() {
-            changed |= self.page_prompts.take(
-                &prompt,
-                (&self.spec.workspace, &self.spec.app, page.as_deref()),
-                |request| connection.manager().send(request),
-            );
-        }
+        changed |= self.take_page_prompts();
         // The invocations the views read, read again while they run, and the lines the person
         // ran, run as their own steps.
+        let connection = &self.connection;
         for (target, line) in self.instance.take_line_runs() {
             self.invocations.run_line(&target, &line);
         }
@@ -4001,16 +4059,32 @@ impl Hosted {
     /// chooser hands one to an action. What the action made opens in the window, as a press of a
     /// primary action's does. Whether a file was opened.
     fn opened(&mut self) -> bool {
+        if self.opening.is_some()
+            && tilolang_tilo::meta::window_page(&self.bundle.meta).is_some()
+            && self
+                .instance
+                .view(tilo_render_protocol::patch::Level::Root)
+                .is_none()
+        {
+            return false;
+        }
         let Some(open) = self.opening.take() else {
             return false;
         };
         match open {
-            runtime_portal::process_link::OpenRequest::File(file) => self.opened_file(file),
-            runtime_portal::process_link::OpenRequest::Uri(link) => {
+            Opening::File(file) => self.opened_file(file),
+            Opening::Uri(link) => {
                 if let Err(why) = self.run_open_link(&link) {
                     self.instance.failed(why);
                 }
             }
+            Opening::Fresh => self.instance.start_page(None),
+            Opening::Related(source) => self.instance.start_page(Some(&source)),
+            Opening::Existing(anchor) => self.reveal(anchor),
+            Opening::Closed => self.instance.page_failed(),
+        }
+        if tilolang_tilo::meta::window_page(&self.bundle.meta).is_some() {
+            self.instance.show_ran();
         }
         true
     }
@@ -4526,9 +4600,7 @@ impl Hosted {
                 // no; one that goes on is followed until it moves.
                 match self.page_prompts.answered(&message) {
                     Some(crate::page_prompts::Answered::No(no)) => {
-                        if let Err(why) = self.instance.ask_page(&no) {
-                            tracing::warn!(%why, "the page was not told no");
-                        }
+                        deny_page_prompt(&self.instance, &no);
                         return true;
                     }
                     Some(crate::page_prompts::Answered::Goes(invocation)) => {
@@ -4574,6 +4646,27 @@ impl Hosted {
             context,
             role,
         })
+    }
+
+    /// A press that waited for approval gets the same result as a press that ran at once.
+    /// A page always needs its own window. For ordinary resources a script's primary
+    /// action (such as creating a task) leaves the person's current view in place.
+    fn show_delivered(
+        &mut self,
+        address: &ActionAddress,
+        asked: Option<&presses::AskedPress>,
+        pressed: bool,
+        output: &tilo_actions::ActionOutput,
+    ) {
+        let windowless = self.spec.shows == Shows::Nothing;
+        let primary = self.is_primary(address);
+        if !self.shows_asked(asked, output)
+            && (self.returns_page(address)
+                || (pressed && (windowless || !primary))
+                || (windowless && !primary))
+        {
+            self.show_what_it_opened(output);
+        }
     }
 
     /// Run the invocation the broker delivered, as the invoker it admitted: its action's code, or
@@ -4671,22 +4764,7 @@ impl Hosted {
             // work: it stays open until the check ends, and is answered then.
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => {
-                // What a call delivered from outside answered shows where a person sees it: an
-                // app with no window shows the place it opened in the window the system opens on
-                // it (setup's hand-off and a search hit's page run `open_pane` on a closed app),
-                // and the press that ran another action shows its answer in the window — the
-                // conversation a Join joined. A primary action's made item is the person's own
-                // new item, opened only for their press: an agent's or a script's new task opens
-                // no window and moves nobody's view.
-                let windowless = self.spec.shows == Shows::Nothing;
-                let primary = self.is_primary(&address);
-                // The person's own act opens what it made: their press, or the call they allowed
-                // when the window asked — the action they chose through an assistive activation
-                // is theirs once they said yes, as a press of it is.
-                let shown = self.shows_asked(asked.as_ref(), &output);
-                if !shown && ((pressed && (windowless || !primary)) || (windowless && !primary)) {
-                    self.show_what_it_opened(&output);
-                }
+                self.show_delivered(&address, asked.as_ref(), pressed, &output);
                 Some(InvocationUpdate::Succeeded { invocation, output })
             }
             // What it calls answers later: the invocation ends with the run, not now.
@@ -5641,6 +5719,18 @@ impl Hosted {
             .instance
             .host()
             .ok_or_else(|| Refused::new("action_unavailable", "the app has not started yet"))?;
+        // An action's target can be addressable without being drawn. Page operations are
+        // different: a live engine is the engine of exactly the document in this window.
+        if tilolang_tilo::meta::window_page(&self.bundle.meta).is_some()
+            && let Some(action) = host.published_action(&address.resource, &address.action)
+            && tilolang_tilo::meta::uses_window_page(&self.bundle.meta, &action)
+            && self.instance.page_resource().as_deref() != Some(address.resource.as_str())
+        {
+            return Err(Refused::new(
+                "action_unavailable",
+                "This window does not show that page",
+            ));
+        }
         // The system's Edit actions are the host's own, published as their own resource: the same
         // step the person's shortcut takes, carried out as the call's invoker, so a caller that
         // names the window's Undo takes back its own step.
@@ -6172,6 +6262,19 @@ impl Hosted {
             return Err(violations);
         }
         let mut descriptors = tilo_actions::api::survey(&resources);
+        // The broker chooses a live publisher of the exact address. A windowless instance
+        // publishes its whole library and could otherwise take an agent's call for a page
+        // that another window serves. The directory still describes the complete library.
+        if let Some(page) = tilolang_tilo::meta::window_page(&self.bundle.meta) {
+            use tilolang_tilo::meta::MetaExt as _;
+            let kind = self.bundle.meta.kind_of(&page.name);
+            let current = self.instance.page_resource();
+            descriptors.retain(|action| {
+                action.resource_kind != kind
+                    || current.as_deref() == Some(action.address.resource.as_str())
+                    || action.address.action == collab_types::app_actions::OPEN
+            });
+        }
         self.answer_what_the_window_shows(rows, &mut descriptors);
         self.apply_document_verdicts(&mut descriptors);
         if self.surveyed.len() >= SURVEYED
@@ -6527,6 +6630,19 @@ impl Hosted {
             .host()
             .and_then(|host| host.published_action(&address.resource, &address.action))
             .is_some_and(|action| tilolang_tilo::surface::is_primary(&action))
+    }
+
+    /// An action returning a window's page needs an engine, including when invoked through
+    /// the action API. Incidental inserts made during an action are not a request to open one.
+    fn returns_page(&self, address: &ActionAddress) -> bool {
+        tilolang_tilo::meta::window_page(&self.bundle.meta).is_some()
+            && self
+                .instance
+                .host()
+                .and_then(|host| host.published_action(&address.resource, &address.action))
+                .is_some_and(|action| {
+                    tilolang_tilo::meta::returns_window_page(&self.bundle.meta, &action)
+                })
     }
 
     /// Publish a change to the surface that moved only labels (a note's title typed into) as
@@ -7074,6 +7190,13 @@ impl InRun {
 impl Drop for InRun {
     fn drop(&mut self) {
         self.0.set_run(None);
+    }
+}
+
+/// A rejection, or a request that never reached the dispatch, releases the engine's prompt.
+fn deny_page_prompt(instance: &Instance, no: &str) {
+    if instance.ask_page(no).is_err() {
+        tracing::warn!("the page was not told no");
     }
 }
 

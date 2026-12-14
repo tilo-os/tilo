@@ -41,7 +41,8 @@ use tilo_session_core::surface::Scroll;
 
 use self::peer::{PeerStreamStart, WhyEnded};
 use tilo_desktop_model::window_share::{
-    mapped_window, shares_window, window_node, window_of_node, window_shares,
+    device_salts_of, mapped_window, may_publish, may_watch, shares_window, window_node,
+    window_of_node, window_shares,
 };
 use tilo_desktop_model::{
     Layout, Strip, StripId, Tab, TabId, TileContent, WindowGroup, WindowWidth, peer_salt_of,
@@ -222,11 +223,22 @@ struct Starting {
     page: bool,
 }
 
+/// The result of asking the workspace to grant a share. A VM asks its host to sign the
+/// grant and must also ask that host to withdraw it, even if its window already closed.
+enum GrantWrite {
+    Pending,
+    Cancelled,
+    Refused,
+    ThroughHost { workspace: String, app_id: String },
+}
+
 /// A member viewing a window of this device: its device, when it last asked, and what it can
 /// decode.
 struct Asked {
     device: EndpointId,
     at: Instant,
+    /// A fresh or renewed view needs an announcement on the next pass.
+    renewed: bool,
     /// The largest picture its hardware decoders take, by codec: what its stream is encoded for.
     decode: Vec<DecodeLimit>,
     /// The codecs it decodes in software.
@@ -276,6 +288,8 @@ pub(crate) struct WindowShares {
     starting: Vec<Starting>,
     asked: BTreeMap<(TabId, PeerId), Asked>,
     watching: BTreeMap<(String, TabId), Watched>,
+    /// A viewer left. Tell that host the remaining windows this pass, even when there are none.
+    withdrawals: BTreeSet<(String, EndpointId)>,
     received: BTreeMap<(PeerId, SurfaceId), Received>,
     commands: Vec<ShareCommand>,
     /// Shares whose viewers' decoders changed, so their stream is encoded again for the codecs all
@@ -330,9 +344,8 @@ pub(crate) struct WindowShares {
     /// What the loop does once a write into a workspace's governance landed: lent by the session
     /// that runs these shares ([`Self::answer_through`]).
     landings: Option<Rc<Landings>>,
-    /// The windows whose share is on its way into a workspace's governance, and whether each
-    /// ended meanwhile: a share that ends before its write landed is ended once it did.
-    writing: Rc<RefCell<BTreeMap<TabId, bool>>>,
+    /// A share that ends before its grant landed must be withdrawn once it does.
+    writing: Rc<RefCell<BTreeMap<TabId, GrantWrite>>>,
     /// The windows whose share landed in a governance after it had ended here: taken out of it
     /// again on the next pass.
     ended_early: Rc<RefCell<Vec<TabId>>>,
@@ -360,13 +373,26 @@ pub(crate) struct WindowShares {
 /// workspace's host, which checks each names a window this device minted before it writes it.
 pub(crate) trait ShareSource {
     /// Share the window `tab` of `app_id` with `workspace`'s members, or end that share.
-    fn share(&self, workspace: &str, app_id: &str, tab: TabId, shared: bool);
+    fn share(
+        &self,
+        workspace: &str,
+        app_id: &str,
+        tab: TabId,
+        shared: bool,
+    ) -> tilo_actions::remote::Pending<Result<(), String>>;
 }
 
 /// A window another member shares, as this session shows it on the shell.
 struct OthersShare {
     /// The workspace whose governance says so.
     workspace: String,
+    /// The device whose grant names this window. A tab alone is not an identity.
+    host: EndpointId,
+    /// The grant is for this app, from this person. Either changing ends the previous watch.
+    app_id: String,
+    sharer: String,
+    /// A web page is offered until this device asks for it explicitly.
+    as_page: bool,
     /// The tab of this session that pictures it: the one its sharer shows it in, or a tab this
     /// device minted where the session holds its own view of the window under that id.
     shown_in: TabId,
@@ -382,7 +408,9 @@ struct Shared {
     /// The app the window belongs to.
     app_id: String,
     /// The key of the device the window runs on.
-    host: String,
+    host: EndpointId,
+    /// The person who issued this grant.
+    sharer: String,
     /// The workspace the governance says it in.
     workspace: String,
     /// What the workspace calls the device that hosts it.
@@ -393,6 +421,12 @@ struct Shared {
 struct Watched {
     /// The device that hosts the window.
     host: EndpointId,
+    /// Whether the person chose to watch. A picture share can start automatically, but must
+    /// never turn into a subscription to a page without this choice.
+    explicit: bool,
+    /// A renewal gets another page announcement, even if the page has not changed.
+    /// A silent host must not leave a frozen page looking live.
+    last_page: Option<Instant>,
     /// When this device last asked to view it.
     asked_at: Instant,
 }
@@ -680,6 +714,8 @@ impl WindowShares {
             if !self.commands.is_empty()
                 || !self.hosted.is_empty()
                 || !self.pages.is_empty()
+                || !self.starting.is_empty()
+                || !self.watching.is_empty()
                 || !self.share.is_empty()
                 || !self.received.is_empty()
             {
@@ -692,8 +728,9 @@ impl WindowShares {
         };
         // What arrived is read first, so a share that starts this pass already knows who views it
         // and in which codec to encode.
-        self.take_received(compositor, session, sync);
+        self.take_received(compositor, session, sync, view, pages);
         self.follow_live(sync);
+        self.drop_stale_pages(session, now);
         // What was written into a governance since the last pass shows now, and a share that
         // ended while its write was under way is taken out of the governance it landed in.
         if self.landed.replace(false) {
@@ -705,7 +742,9 @@ impl WindowShares {
         }
         let tree = session.read(Clone::clone);
         self.share_environment_windows(compositor, &tree);
+        self.stop_unavailable(session, &tree);
         self.carry_out(compositor, session, &tree, sync, view, pages, now);
+        self.admit_page_viewers(&tree, sync, view);
         self.follow_opening(session, &tree, sync);
         self.follow_governance(session, sync, view, now);
         // A stream that reached this device before the session held the tab of its window is decoded
@@ -759,6 +798,34 @@ impl WindowShares {
             .min()
     }
 
+    /// Protection or a loss of publishing rights ends a running or pending share. Neither
+    /// lifting protection nor restoring the role should quietly resume it.
+    fn stop_unavailable(&mut self, session: &DesktopHandle, tree: &Layout) {
+        let starting = self
+            .starting
+            .iter()
+            .map(|s| (s.tab, &s.app_id, &s.workspace));
+        let pages = self
+            .pages
+            .iter()
+            .map(|(&tab, s)| (tab, &s.app_id, &s.workspace));
+        let pictures = self
+            .hosted
+            .iter()
+            .map(|(&tab, s)| (tab, &s.app_id, &s.workspace));
+        for (tab, app, workspace) in starting.chain(pages).chain(pictures) {
+            if session.withholds_share(tab, app) || !self.can_publish(tree, workspace) {
+                self.commands.push(ShareCommand::Stop { tab });
+            }
+        }
+    }
+
+    fn can_publish(&self, tree: &Layout, workspace: &str) -> bool {
+        tree.workspaces.iter().any(|held| {
+            held.policy.workspace == workspace && may_publish(&held.policy, &self.person)
+        })
+    }
+
     /// Carry out what the person asked: start and stop shares, let a member control one, and ask to
     /// view another member's.
     fn carry_out(
@@ -780,14 +847,29 @@ impl WindowShares {
                     app_id,
                     workspace,
                 } => {
-                    if self.hosted.contains_key(&tab) {
+                    if self.hosted.contains_key(&tab)
+                        || self.pages.contains_key(&tab)
+                        || self.starting.iter().any(|start| start.tab == tab)
+                        || self.writing.borrow().contains_key(&tab)
+                    {
                         continue;
                     }
                     let Some((window, app_id, workspace)) =
-                        share_of(compositor, tree, tab, window, app_id, workspace)
+                        share_of(compositor, tree, tab, window, app_id, workspace, |app| {
+                            session.withholds(app)
+                                || self.page_window(app)
+                                || pages.borrow().draws_pages(app)
+                                || pages.borrow().offers(tab)
+                        })
                     else {
                         continue;
                     };
+                    // Protection may have changed since the caller asked. The window the shell
+                    // actually maps decides, even for a call naming its own app or window.
+                    if withheld(session, tree, tab, &app_id) || !self.can_publish(tree, &workspace)
+                    {
+                        continue;
+                    }
                     if self.opens_everywhere(&app_id) {
                         tracing::debug!(
                             tab,
@@ -807,7 +889,6 @@ impl WindowShares {
                             "a window another device hosts is not shared from here"
                         );
                     }
-                    self.starting.retain(|start| start.tab != tab);
                     self.starting.push(Starting {
                         window,
                         tab,
@@ -819,9 +900,12 @@ impl WindowShares {
                     });
                 }
                 ShareCommand::Stop { tab } => {
+                    if let Some(start) = self.starting.iter().find(|start| start.tab == tab) {
+                        self.end(&start.workspace, tab, sync);
+                    }
                     self.starting.retain(|start| start.tab != tab);
                     if let Some(hosted) = self.hosted.remove(&tab) {
-                        self.end(&hosted, tab, sync);
+                        self.end(&hosted.workspace, tab, sync);
                     }
                     if let Some(page) = self.pages.remove(&tab) {
                         Self::end_page(&page, sync);
@@ -832,36 +916,11 @@ impl WindowShares {
                     self.close_seats(compositor, tab, None);
                     self.changed();
                 }
-                ShareCommand::AllowInput { tab, on } => {
-                    if !self.hosted.contains_key(&tab) {
-                        continue;
-                    }
-                    let viewers = self.viewers(tab);
-                    let Some(hosted) = self.hosted.get_mut(&tab) else {
-                        continue;
-                    };
-                    let allow = on.unwrap_or_else(|| {
-                        !viewers
-                            .iter()
-                            .any(|(_, device)| hosted.controlled.contains(device))
-                    });
-                    for (peer, _) in &viewers {
-                        hosted.share.set_read_only(*peer, !allow);
-                    }
-                    if allow {
-                        hosted
-                            .controlled
-                            .extend(viewers.into_iter().map(|(_, device)| device));
-                    } else {
-                        hosted.controlled.clear();
-                    }
-                    if !allow {
-                        self.close_seats(compositor, tab, None);
-                    }
-                    self.changed();
-                }
+                ShareCommand::AllowInput { tab, on } => self.allow_input(compositor, tab, on),
                 ShareCommand::Watch { tab, workspace } => self.watch(tree, tab, workspace, now),
-                ShareCommand::Unwatch { tab, workspace } => self.unwatch(tab, workspace),
+                ShareCommand::Unwatch { tab, workspace } => {
+                    self.unwatch(session, self.shared_as(tab), &workspace);
+                }
                 ShareCommand::Close { tab } => {
                     if self.opened.remove(&tab).is_some() {
                         close_tab(session, tab);
@@ -871,35 +930,115 @@ impl WindowShares {
             }
         }
         self.settle_pages(compositor, tree, sync, &pages.borrow());
-        self.start_waiting(compositor, session, sync, view, now);
+        self.start_waiting(compositor, session, tree, sync, view, now);
+    }
+
+    /// Only a picture share can accept remote input. A page never has a control seat.
+    fn allow_input(&mut self, compositor: &mut Compositor, tab: TabId, on: Option<bool>) {
+        let viewers = self.viewers(tab);
+        let Some(hosted) = self.hosted.get_mut(&tab) else {
+            return;
+        };
+        let allow = on.unwrap_or_else(|| {
+            !viewers
+                .iter()
+                .any(|(_, device)| hosted.controlled.contains(device))
+        });
+        for (peer, _) in &viewers {
+            hosted.share.set_read_only(*peer, !allow);
+        }
+        if allow {
+            hosted
+                .controlled
+                .extend(viewers.into_iter().map(|(_, device)| device));
+        } else {
+            hosted.controlled.clear();
+            self.close_seats(compositor, tab, None);
+        }
+        self.changed();
     }
 
     /// Ask the device hosting the window this session shows in its tab `tab` for it, in `workspace`.
     /// The tab is this session's; the window is asked for by the tab its sharer shows it in.
     fn watch(&mut self, tree: &Layout, tab: TabId, workspace: String, now: Instant) {
-        let Some((host, _)) = hosted_window(tree, tab) else {
-            tracing::debug!(tab, "no window of another device is shown in this tab");
+        let Some((shared, host, granted)) = self.watch_target(tree, tab, &workspace) else {
             return;
         };
-        let Some(host) = device_key(&host) else {
-            tracing::debug!(tab, %host, "a tab is hosted by no device key");
+        if self
+            .watching
+            .get(&(workspace.clone(), shared))
+            .is_some_and(|watch| watch.host == host && watch.explicit == granted)
+        {
             return;
-        };
-        let shared = self.shared_as(tab);
+        }
         self.watching.insert(
             (workspace, shared),
             Watched {
                 host,
-                asked_at: now,
+                explicit: granted,
+                last_page: None,
+                asked_at: now.checked_sub(self.view.again).unwrap_or(now),
             },
         );
         self.changed();
     }
 
-    /// Stop asking for the window this session shows in its tab `tab`.
-    fn unwatch(&mut self, tab: TabId, workspace: String) {
+    /// Check both when the action is invoked and as it lands. The tab, its published host and
+    /// the grant must still agree. Picture clients can also request a view directly, but such
+    /// a request cannot turn into permission to follow a page.
+    fn watch_target(
+        &mut self,
+        tree: &Layout,
+        tab: TabId,
+        workspace: &str,
+    ) -> Option<(TabId, EndpointId, bool)> {
         let shared = self.shared_as(tab);
-        if self.watching.remove(&(workspace, shared)).is_some() {
+        let place = self.pictured_in(shared);
+        let held = tree
+            .workspaces
+            .iter()
+            .find(|held| held.policy.workspace == workspace)?;
+        let shown = held.tabs().find(|shown| shown.id == place)?;
+        let TileContent::HostedWindow { host, app_id, .. } = &shown.tile else {
+            return None;
+        };
+        let host = device_key(host)?;
+        let offer = self.share.get(&shared);
+        if let Some(offer) = offer {
+            let scope = window_node(workspace, app_id, shared);
+            if offer.host != host
+                || offer.workspace != workspace
+                || offer.app_id != *app_id
+                || !may_watch(
+                    &held.policy,
+                    &self.person,
+                    app_id,
+                    shared,
+                    tilo_clock::unix_now(),
+                )
+                || !held
+                    .policy
+                    .everyone
+                    .iter()
+                    .any(|entry| entry.scope == scope && entry.by == offer.sharer)
+            {
+                return None;
+            }
+            return Some((shared, host, true));
+        }
+        // A call made before a page was offered cannot authorize a later share.
+        if self.page_window(app_id) {
+            return None;
+        }
+        Some((shared, host, false))
+    }
+
+    /// Drop the tile and its decoded frame immediately. The window stays available to watch
+    /// again until the sharer retracts the grant.
+    fn unwatch(&mut self, session: &DesktopHandle, tab: TabId, workspace: &str) {
+        if let Some(watch) = self.watching.remove(&(workspace.to_owned(), tab)) {
+            self.withdrawals.insert((workspace.to_owned(), watch.host));
+            self.end_tab(session, tab, WhyEnded::TabGone);
             self.changed();
         }
     }
@@ -911,21 +1050,24 @@ impl WindowShares {
     fn once_landed(
         &self,
         session: &DesktopHandle,
-        view: &Arc<WorkspaceView>,
+        view: Option<&Arc<WorkspaceView>>,
         workspace: &str,
         written: tilo_actions::remote::Pending<Result<(), String>>,
         then: impl FnOnce(Result<(), String>) + 'static,
     ) {
         let Some(landings) = &self.landings else {
             tracing::warn!(workspace, "a share's write has no loop to answer through");
+            then(Err("no session loop to receive the grant".to_owned()));
             return;
         };
-        let (session, view, workspace) = (session.clone(), Arc::clone(view), workspace.to_owned());
+        let (session, view, workspace) = (session.clone(), view.cloned(), workspace.to_owned());
         let landed = Rc::clone(&self.landed);
         landings.then(written, move |answer| {
             let answer = answer.unwrap_or_else(|| Err("no task ran the write".to_owned()));
-            if answer.is_ok() {
-                project_shares(&session, &view, &workspace);
+            if answer.is_ok()
+                && let Some(view) = &view
+            {
+                project_shares(&session, view, &workspace);
             }
             then(answer);
             landed.set(true);
@@ -951,31 +1093,49 @@ impl WindowShares {
         app_id: &str,
         workspace: &str,
     ) {
-        if let Some(share_source) = &self.share_source {
-            share_source.share(workspace, app_id, tab, true);
-            return;
-        }
         let node = window_node(workspace, app_id, tab);
-        if let Some((view, id)) = governing(view, workspace) {
+        let mut through_host = None;
+        let write = if let Some(source) = &self.share_source {
+            through_host = Some(GrantWrite::ThroughHost {
+                workspace: workspace.to_owned(),
+                app_id: app_id.to_owned(),
+            });
+            Some((None, source.share(workspace, app_id, tab, true)))
+        } else if let Some((view, id)) = governing(view, workspace) {
             // This device's signer signs the change and may answer only later: the write runs off
             // the loop, and the session reads the share on the pass after it landed.
-            self.writing.borrow_mut().insert(tab, false);
             let written = {
                 let view = Arc::clone(view);
+                let node = node.clone();
                 off_loop(async move {
                     Membership::of(&view, id)
                         .set_scoped_role(Grantee::role(Role::Viewer), node, Some(Role::Viewer))
                         .await
                 })
             };
+            Some((Some(view), written))
+        } else {
+            None
+        };
+        if let Some((view, written)) = write {
+            self.writing.borrow_mut().insert(tab, GrantWrite::Pending);
             let (writing, ended_early) = (Rc::clone(&self.writing), Rc::clone(&self.ended_early));
             self.once_landed(session, view, workspace, written, move |answer| {
+                let mut writes = writing.borrow_mut();
+                let cancelled = matches!(writes.remove(&tab), Some(GrantWrite::Cancelled));
                 if let Err(error) = answer {
                     tracing::warn!(%error, tab, "the workspace did not take the window's share");
+                    if !cancelled {
+                        writes.insert(tab, GrantWrite::Refused);
+                    }
+                    return;
+                }
+                if let Some(signed) = through_host {
+                    writes.insert(tab, signed);
                 }
                 // A share that ended while it was being written is in the governance only now:
                 // the next pass takes it out again.
-                if writing.borrow_mut().remove(&tab).unwrap_or(false) {
+                if cancelled {
                     ended_early.borrow_mut().push(tab);
                 }
             });
@@ -1007,27 +1167,30 @@ impl WindowShares {
     fn retract(&mut self, session: &DesktopHandle, view: Option<&Arc<WorkspaceView>>, tab: TabId) {
         // A share still on its way into a governance is not there to end yet: it ends once it
         // landed.
-        if let Some(ended) = self.writing.borrow_mut().get_mut(&tab) {
-            *ended = true;
-        }
-        let shares = |policy: &tilo_action_policy::WorkspacePolicy| shares_window(policy, tab);
-        if let Some(share_source) = &self.share_source {
-            let sharing: Vec<String> = session.read(|tree| {
-                tree.workspaces
-                    .iter()
-                    .filter(|workspace| shares(&workspace.policy))
-                    .map(|workspace| workspace.policy.workspace.clone())
-                    .collect()
-            });
-            if sharing.is_empty() {
+        let write = self.writing.borrow_mut().remove(&tab);
+        match write {
+            Some(GrantWrite::Pending | GrantWrite::Cancelled) => {
+                self.writing.borrow_mut().insert(tab, GrantWrite::Cancelled);
                 return;
             }
-            for workspace in sharing {
-                share_source.share(&workspace, "", tab, false);
+            Some(GrantWrite::Refused) => return,
+            Some(GrantWrite::ThroughHost { workspace, app_id }) => {
+                if let Some(source) = &self.share_source {
+                    // The app is part of the node the host signed. Preserve it even if the
+                    // window closed or Stop landed while that grant was still being written.
+                    let written = source.share(&workspace, &app_id, tab, false);
+                    self.once_landed(session, None, &workspace, written, move |answer| {
+                        if let Err(error) = answer {
+                            tracing::warn!(%error, tab, "the host did not end the window's share");
+                        }
+                    });
+                }
+                return;
             }
-            self.changed();
-            return;
+            None if self.share_source.is_some() => return,
+            None => {}
         }
+        let shares = |policy: &tilo_action_policy::WorkspacePolicy| shares_window(policy, tab);
         let mut ended = false;
         let workspaces: Vec<String> = session.read(|tree| {
             tree.workspaces
@@ -1056,7 +1219,7 @@ impl WindowShares {
                         .await
                 })
             };
-            self.once_landed(session, view, workspace, written, move |answer| {
+            self.once_landed(session, Some(view), workspace, written, move |answer| {
                 if let Err(error) = answer {
                     tracing::warn!(%error, tab, "the workspace did not end the window's share");
                 }
@@ -1083,10 +1246,8 @@ impl WindowShares {
         }
     }
 
-    /// Show what the workspaces' governance says the members share, and take away what ended: each
-    /// window another device hosts as a tab of its own at the end of the workspace's last strip,
-    /// watched so its stream comes here. A share is the workspace's, so every device shows it
-    /// without anyone naming the window there.
+    /// A workspace grant makes a window available. A watch of a web page is a choice on this
+    /// device alone, for this grant. Revoking the grant removes any such watch and its tile.
     fn follow_governance(
         &mut self,
         session: &DesktopHandle,
@@ -1096,9 +1257,16 @@ impl WindowShares {
     ) {
         let mut tree = session.read(Clone::clone);
         let shared = self.shared_in(&tree, sync, view, now);
-        let live: BTreeSet<TabId> = shared.iter().map(|shared| shared.tab).collect();
+        // The live protocol names a window by its tab. Two workspaces claiming the same
+        // tab are ambiguous, so neither inherits a watch or a decoded frame.
+        let mut live = BTreeMap::new();
+        for grant in &shared {
+            live.entry(grant.tab)
+                .and_modify(|held| *held = None)
+                .or_insert(Some(grant));
+        }
         let mut changed = self.take_ended(session, &mut tree, &live);
-        for shared in &shared {
+        for shared in live.values().copied().flatten() {
             changed |= self.show_shared(session, &mut tree, shared, now);
         }
         if changed {
@@ -1116,33 +1284,59 @@ impl WindowShares {
     ) -> Vec<Shared> {
         let mut shared = Vec::new();
         for held in &tree.workspaces {
+            if held.policy.everyone.is_empty() {
+                continue;
+            }
             let workspace = held.policy.workspace.clone();
             let devices = sync.workspace_devices(&workspace);
-            let mut owners = owners_of(self.salt, sync.publisher(), &devices);
+            let heard = || {
+                devices
+                    .iter()
+                    .map(|(device, _)| hex::encode(device.as_bytes()))
+                    .chain(std::iter::once(hex::encode(sync.publisher().as_bytes())))
+            };
+            let mut owners = device_salts_of(heard());
             // A device hosts the windows it minted whether or not it said anything of itself
             // here: the workspace's governance admits it, and that is who a share's host is read
             // from when the devices heard do not name one.
             if shares_of_unheard(&held.policy, &owners) {
-                for device in self.admitted_to(view, &workspace, now) {
-                    owners
-                        .entry(tilo_desktop_model::ids::device_salt_of_key(&device))
-                        .or_insert_with(|| hex::encode(device));
-                }
+                let admitted = self.admitted_to(view, &workspace, now);
+                owners = device_salts_of(heard().chain(admitted.iter().map(hex::encode)));
             }
             for (tab, share) in window_shares(&held.policy, &owners) {
                 if peer_salt_of(tab) == self.salt {
                     // This device's own window: it streams from here, and shows no tab of itself.
                     continue;
                 }
+                if !may_watch(
+                    &held.policy,
+                    &self.person,
+                    &share.app_id,
+                    tab,
+                    tilo_clock::unix_now(),
+                ) {
+                    continue;
+                }
+                let Some(host) = device_key(&share.host) else {
+                    continue;
+                };
+                // A member may have lost their right to publish since the grant arrived.
+                // Drop the offer and any active watch in this pass, including the last frame.
+                if !allowed_on_device(tree, sync, view, &workspace, host, |policy, person| {
+                    share.published_by(policy, person)
+                }) {
+                    continue;
+                }
                 let host_label = devices
                     .iter()
-                    .find(|(device, _)| hex::encode(device.as_bytes()) == share.host)
+                    .find(|(device, _)| *device == host)
                     .map(|(_, label)| label.clone())
                     .unwrap_or_default();
                 shared.push(Shared {
                     tab,
                     app_id: share.app_id,
-                    host: share.host,
+                    host,
+                    sharer: share.sharer,
                     workspace: workspace.clone(),
                     host_label,
                 });
@@ -1164,8 +1358,19 @@ impl WindowShares {
         {
             return devices.clone();
         }
-        let devices = match view.map(|view| view.roster_devices(workspace)) {
-            Some(Ok(devices)) => devices,
+        // The access roster omits devices that keep the workspace. The signed
+        // member list also binds a keeper's live, unrevoked certificate to its
+        // person. Use the same mapping as the web receiver, including on a
+        // device that has not heard the other person's presence yet.
+        let devices = match view.map(|view| view.members(workspace)) {
+            Some(Ok(members)) => members
+                .members
+                .iter()
+                .filter(|member| !member.removed && member.id.person_id().is_some())
+                .filter_map(|member| members.devices.get(&member.id))
+                .flatten()
+                .copied()
+                .collect(),
             Some(Err(error)) => {
                 // Said once while it stays so: the reads that follow would say the same.
                 if self
@@ -1194,13 +1399,20 @@ impl WindowShares {
         &mut self,
         session: &DesktopHandle,
         tree: &mut Layout,
-        live: &BTreeSet<TabId>,
+        live: &BTreeMap<TabId, Option<&Shared>>,
     ) -> bool {
         let ended: Vec<TabId> = self
             .share
-            .keys()
-            .copied()
-            .filter(|tab| !live.contains(tab))
+            .iter()
+            .filter_map(|(&tab, offer)| {
+                let same = live.get(&tab).copied().flatten().is_some_and(|current| {
+                    current.workspace == offer.workspace
+                        && current.host == offer.host
+                        && current.app_id == offer.app_id
+                        && current.sharer == offer.sharer
+                });
+                (!same).then_some(tab)
+            })
             .collect();
         let mut changed = false;
         let mut made_strips = Vec::new();
@@ -1208,7 +1420,9 @@ impl WindowShares {
             let Some(share) = self.share.remove(&tab) else {
                 continue;
             };
-            self.watching.remove(&(share.workspace, tab));
+            if let Some(watch) = self.watching.remove(&(share.workspace.clone(), tab)) {
+                self.withdrawals.insert((share.workspace, watch.host));
+            }
             // The tab this share put on the shell goes with it, and nothing else does: what the
             // session lists under the sharer's id is this device's own view of the window, or the
             // window itself where it runs only on its host, and goes on running when its share
@@ -1231,9 +1445,9 @@ impl WindowShares {
         changed
     }
 
-    /// Picture the window `shared` names in a tab of `tree`, and watch it from the device the
-    /// governance says hosts it. The tab is the one the session shows the window in already as one
-    /// running on its host, and otherwise a new one at the end of its workspace's last strip:
+    /// Offer the window `shared` names in a tab of `tree`. The tab is the one the session shows
+    /// the window in already as one running on its host, and otherwise a new one at the end
+    /// of its workspace's last strip:
     /// under its sharer's id where this session holds nothing under it, and under an id this device
     /// mints where the session lists the window as this device's own view of it. That view is what
     /// this device opened, and stays as it is; the shared window is what runs on the sharer's
@@ -1245,10 +1459,12 @@ impl WindowShares {
         shared: &Shared,
         now: Instant,
     ) -> bool {
-        let (tab, host, workspace) = (shared.tab, &shared.host, shared.workspace.clone());
+        let (tab, host, workspace) = (shared.tab, shared.host, shared.workspace.clone());
         let state = self.share.get(&tab).map(|share| share.shown_in);
+        let as_page = self.share.get(&tab).is_some_and(|offer| offer.as_page)
+            || self.page_window(&shared.app_id);
         let mut changed = false;
-        if state.is_none_or(|place| hosted_window(tree, place).is_none()) {
+        if state.is_none_or(|place| !hosted_for(tree, place, shared)) {
             let claimed: BTreeSet<TabId> =
                 self.share.values().map(|share| share.shown_in).collect();
             let held = tree
@@ -1285,6 +1501,10 @@ impl WindowShares {
                     tab,
                     OthersShare {
                         workspace: workspace.clone(),
+                        host,
+                        app_id: shared.app_id.clone(),
+                        sharer: shared.sharer.clone(),
+                        as_page,
                         shown_in,
                         strip,
                     },
@@ -1292,14 +1512,18 @@ impl WindowShares {
                 self.changed();
             }
         }
-        // Its stream is asked for as any watched window's is, from the device the governance says
-        // hosts it.
-        if let Some(host) = device_key(host)
+        // A new picture share starts as before. Leaving it lasts until a new grant, just as
+        // leaving a live page does. A page is never subscribed by the grant alone.
+        if state.is_none()
+            && !as_page
+            && self.share.contains_key(&tab)
             && let std::collections::btree_map::Entry::Vacant(seat) =
                 self.watching.entry((workspace, tab))
         {
             seat.insert(Watched {
                 host,
+                explicit: false,
+                last_page: None,
                 asked_at: now.checked_sub(self.view.again).unwrap_or(now),
             });
             self.changed();
@@ -1312,6 +1536,7 @@ impl WindowShares {
         &mut self,
         compositor: &mut Compositor,
         session: &DesktopHandle,
+        tree: &Layout,
         sync: &Client,
         view: Option<&Arc<WorkspaceView>>,
         now: Instant,
@@ -1337,6 +1562,15 @@ impl WindowShares {
             }
             if sync.workspace_of(&start.workspace).is_none() {
                 t("session-window-share-workspace-left").clone_into(&mut start.waiting_for);
+                self.starting.push(start);
+                continue;
+            }
+            if let Some(reason) = self.grant_wait(tree, &start) {
+                let waiting_for = t(reason);
+                if start.waiting_for != waiting_for {
+                    start.waiting_for = waiting_for;
+                    self.changed();
+                }
                 self.starting.push(start);
                 continue;
             }
@@ -1493,7 +1727,7 @@ impl WindowShares {
             .collect();
         for tab in gone.into_iter().chain(poured) {
             if let Some(hosted) = self.hosted.remove(&tab) {
-                self.end(&hosted, tab, sync);
+                self.end(&hosted.workspace, tab, sync);
             }
             if let Some(page) = self.pages.remove(&tab) {
                 Self::end_page(&page, sync);
@@ -1517,7 +1751,7 @@ impl WindowShares {
         let hosted = std::mem::take(&mut self.hosted);
         for (tab, share) in hosted {
             if let Some(sync) = sync {
-                self.end(&share, tab, sync);
+                self.end(&share.workspace, tab, sync);
             }
             self.retract(session, view, tab);
         }
@@ -1529,9 +1763,12 @@ impl WindowShares {
             self.retract(session, view, tab);
         }
         self.shown_tracks.clear();
-        self.starting.clear();
+        for start in std::mem::take(&mut self.starting) {
+            self.retract(session, view, start.tab);
+        }
         self.asked.clear();
         self.watching.clear();
+        self.withdrawals.clear();
         for ((peer, surface), stream) in std::mem::take(&mut self.received) {
             if stream.shown {
                 session.end_peer_surface(peer, surface, WhyEnded::LeftWorkspace);
@@ -1575,10 +1812,10 @@ impl WindowShares {
         self.changed();
     }
 
-    /// Tell the members that said they view `hosted`, the window of `tab`, that its share ended,
+    /// Tell the members that said they view the window of `tab` that its share ended,
     /// so each lets its tile go rather than waiting on pictures that stopped. A member that shows
     /// it because the workspace's governance names it learns it from the governance too.
-    fn end(&self, hosted: &Hosted, tab: TabId, sync: &Client) {
+    fn end(&self, workspace: &str, tab: TabId, sync: &Client) {
         let ended: Vec<Said> = self
             .asked
             .iter()
@@ -1588,7 +1825,7 @@ impl WindowShares {
                 control: Control::Ended { tab },
             })
             .collect();
-        sync.say(&hosted.workspace, &ended);
+        sync.say(workspace, &ended);
     }
 
     /// Take what the live session carried in: a member's ask to view this device's windows, their input,
@@ -1598,6 +1835,8 @@ impl WindowShares {
         compositor: &mut Compositor,
         session: &DesktopHandle,
         sync: &Client,
+        view: Option<&Arc<WorkspaceView>>,
+        pages: &Rc<RefCell<crate::page_track::PageTracks>>,
     ) {
         let arrivals = sync.take_share_objects();
         if arrivals.is_empty() {
@@ -1608,9 +1847,12 @@ impl WindowShares {
             let Ok(publisher) = EndpointId::from_bytes(&heard.sender) else {
                 continue;
             };
-            let Some(Said { control, .. }) = Said::decode(&heard.body) else {
+            let Some(Said { control, to }) = Said::decode(&heard.body) else {
                 continue;
             };
+            if to != *sync.publisher().as_bytes() {
+                continue;
+            }
             // Someone else's speaker is one of the workspace's, by a handle: what a stream came
             // from and what its input names are the same member.
             let from = neighbour_wire::peer_handle(publisher.as_bytes());
@@ -1631,17 +1873,36 @@ impl WindowShares {
                     );
                 }
                 Control::Input { tab, event } => {
-                    if may_change(session, sync, &workspace, publisher) {
+                    if self
+                        .hosted
+                        .get(&tab)
+                        .is_some_and(|host| host.workspace == workspace)
+                        && session.read(|tree| {
+                            allowed_on_device(tree, sync, view, &workspace, publisher, may_publish)
+                        })
+                    {
                         self.apply_input(compositor, from, publisher, tab, &event);
                     }
                 }
                 Control::Keyframe { tab, seq } => {
-                    if let Some(hosted) = self.hosted.get(&tab) {
+                    if let Some(hosted) = self.hosted.get(&tab)
+                        && hosted.workspace == workspace
+                    {
                         hosted.share.request_keyframe(seq, Instant::now());
+                    } else if self.pages.get(&tab).is_some_and(|page| {
+                        page.workspace == workspace
+                            && page.announced.get(&from) == Some(&publisher)
+                            && session.read(|tree| page.allows(tree, sync, view, publisher))
+                    }) {
+                        // A delta could not be applied. The same single outstanding request
+                        // and retry deadline serve a lost page and a new viewer.
+                        pages.borrow_mut().lost(tab);
                     }
                 }
-                Control::Page { tab: named, .. } => {
-                    if !may_change(session, sync, &workspace, publisher) {
+                Control::Page { .. } => {
+                    if !session.read(|tree| {
+                        allowed_on_device(tree, sync, view, &workspace, publisher, may_publish)
+                    }) {
                         tracing::debug!(
                             workspace,
                             device = %publisher,
@@ -1649,51 +1910,23 @@ impl WindowShares {
                         );
                         continue;
                     }
-                    let surface = named;
-                    // A page's announcement, with what only this desktop knows of it: who it is to
-                    // the sender, what the session calls the window, whose device it comes from, and
-                    // the tab of this session that pictures it.
-                    let place = self.pictured_in(named);
-                    let (title, sharer) = session.read(|tree| tab_title(tree, place));
-                    let Some(mut start) =
-                        PeerStreamStart::announced(&control, from, sharer, title, true)
-                    else {
-                        continue;
-                    };
-                    start.tab = place;
-                    // Whose stream it is is the device its route authenticated.
-                    start.peer = from;
-                    let page = start.codec == tilo_ui_webview::paint::stream::wire::CODEC;
-                    // A stream that is already decoded keeps its tile until its sender ends it,
-                    // which is how a restarted stream reaches this device. One announced as the
-                    // window's page over its pictures starts over in a tile of its own: a tile
-                    // that decodes pictures draws no page.
-                    let held = self.received.get(&(from, surface));
-                    let mut shown = held.is_some_and(|stream| stream.shown);
-                    if shown && held.is_some_and(|stream| stream.page != page) {
-                        session.end_peer_surface(from, surface, WhyEnded::Restarted);
-                        shown = false;
+                    self.page_announced(session, sync, publisher, &workspace, &control);
+                }
+                Control::Ended { tab } => {
+                    if self.share.get(&tab).is_some_and(|offer| {
+                        offer.as_page && offer.workspace == workspace && offer.host == publisher
+                    }) {
+                        // A page that is still starting has no stream to end, but the viewer's
+                        // request must end with this grant too.
+                        self.unwatch(session, tab, &workspace);
+                    } else if let Some(held) = self.received.get(&(from, tab))
+                        && held.host == publisher
+                        && held.workspace == workspace
+                    {
+                        self.end_tab(session, tab, WhyEnded::SenderStopped);
+                        changed = true;
                     }
-                    self.received.insert(
-                        (from, surface),
-                        Received {
-                            tab: named,
-                            host: publisher,
-                            workspace,
-                            shown,
-                            start,
-                            page,
-                            pictured: false,
-                            awaited: page::Awaited::Nothing,
-                        },
-                    );
-                    changed = true;
                 }
-                Control::Ended { tab } if self.received.remove(&(from, tab)).is_some() => {
-                    session.end_peer_surface(from, tab, WhyEnded::SenderStopped);
-                    changed = true;
-                }
-                Control::Ended { .. } => {}
             }
         }
         if changed {
@@ -1712,9 +1945,12 @@ impl WindowShares {
     /// drawn into the tile its announcement made ([`crate::page_track`]).
     fn follow_windows(&mut self, session: &DesktopHandle, sync: &Client) {
         let tree = session.read(Clone::clone);
-        let wanted = tracks_to_show(&self.received, &self.watching, |tab| {
-            shown(&tree, self.pictured_in(tab))
-        });
+        let wanted = tracks_to_show(
+            &self.received,
+            &self.watching,
+            |tab| shown(&tree, self.pictured_in(tab)),
+            |tab| self.share.get(&tab).is_some_and(|offer| offer.as_page),
+        );
         if wanted != self.shown_tracks || !wanted.is_empty() {
             let live_sessions = crate::calls::live_sessions_of(sync);
             for (workspace, hosts) in &wanted {
@@ -1747,7 +1983,7 @@ impl WindowShares {
                 continue;
             };
             match heard.track {
-                Track::Page(tab) => self.page_heard(session, from, tab, &heard.body),
+                Track::Page(tab) => self.page_heard(session, &workspace, from, tab, &heard.body),
                 Track::Window(tab, _) => {
                     self.picture_heard(session, &workspace, from, tab, &heard.body);
                 }
@@ -1784,7 +2020,9 @@ impl WindowShares {
         let key = (peer, tab);
         // A window announced as its page takes no pictures: one sent before the page took its
         // share over, and carried here after, draws nothing over the page.
-        if self.received.get(&key).is_some_and(|stream| stream.page) {
+        if self.share.get(&tab).is_some_and(|offer| offer.as_page)
+            || self.received.get(&key).is_some_and(|stream| stream.page)
+        {
             return;
         }
         if object.keyframe {
@@ -1849,42 +2087,28 @@ impl WindowShares {
         else {
             return;
         };
-        let mut shares = Vec::new();
-        for (identifier, app_id, _) in compositor.shareable_windows() {
-            let Some(app_id) = app_id else {
+        // Several windows may belong to the same app. Only the tab's own surface
+        // can identify its window, including when one of those windows is private.
+        for shown in tree.tabs() {
+            let TileContent::Foreign { app_id, surface_id } = &shown.tile else {
                 continue;
             };
-            let Some(tab) = tree
-                .workspaces
-                .iter()
-                .flat_map(|held| held.strips.iter())
-                .flat_map(|strip| strip.window_groups.iter())
-                .flat_map(|group| group.tabs.iter())
-                .find(|tab| {
-                    matches!(
-                        &tab.tile,
-                        TileContent::Foreign { app_id: tile, .. } if *tile == app_id
-                    )
-                })
-                .map(|tab| tab.id)
-            else {
-                continue;
-            };
+            let tab = shown.id;
             if self.hosted.contains_key(&tab)
                 || self.pages.contains_key(&tab)
                 || self.starting.iter().any(|start| start.tab == tab)
             {
                 continue;
             }
-            shares.push(ShareCommand::Share {
-                window: identifier,
+            let Some(window) = compositor.shareable_window_of(*surface_id) else {
+                continue;
+            };
+            self.queue(ShareCommand::Share {
+                window,
                 tab,
-                app_id,
+                app_id: app_id.clone(),
                 workspace: workspace.clone(),
             });
-        }
-        for share in shares {
-            self.queue(share);
         }
     }
 
@@ -2002,12 +2226,13 @@ impl WindowShares {
         let named: HashSet<TabId> = views
             .iter()
             .map(|view| view.tab)
-            .filter(|tab| self.hosted.contains_key(tab) || self.pages.contains_key(tab))
+            .filter(|tab| self.shared_in_workspace(*tab, workspace))
             .collect();
         for tab in &named {
             if let Some(asked) = self.asked.get_mut(&(*tab, peer)) {
                 asked.at = now;
                 asked.device = device;
+                asked.renewed = true;
                 if asked.decode != decode || asked.software != software {
                     asked.decode = decode.to_vec();
                     asked.software = software.to_vec();
@@ -2024,6 +2249,7 @@ impl WindowShares {
                     Asked {
                         device,
                         at: now,
+                        renewed: true,
                         decode: decode.to_vec(),
                         software: software.to_vec(),
                         name: name.clone(),
@@ -2032,13 +2258,26 @@ impl WindowShares {
                 changed = true;
             }
         }
-        for tab in self.hosted.keys().copied() {
-            let asked = self.asked.contains_key(&(tab, peer));
-            let wanted = named.contains(&tab);
-            if asked && !wanted {
-                self.asked.remove(&(tab, peer));
-                changed = true;
+        // A View replaces only this device's asks in this workspace. A shortened list (or an
+        // empty one) is a deliberate departure, so remove page viewers immediately too.
+        let left: Vec<TabId> = self
+            .asked
+            .iter()
+            .filter_map(|(&(tab, viewer), asked)| {
+                (viewer == peer
+                    && asked.device == device
+                    && !named.contains(&tab)
+                    && self.shared_in_workspace(tab, workspace))
+                .then_some(tab)
+            })
+            .collect();
+        for tab in left {
+            self.asked.remove(&(tab, peer));
+            // The viewer already dropped this page. A later Ended could race a new watch.
+            if let Some(page) = self.pages.get_mut(&tab) {
+                page.announced.remove(&peer);
             }
+            changed = true;
         }
         // A viewer that came or whose decoders changed has its stream encoded for what it takes.
         for tab in &named {
@@ -2073,6 +2312,20 @@ impl WindowShares {
             changed |= before != hosted.share.viewer_ids();
         }
         changed
+    }
+
+    fn shared_in_workspace(&self, tab: TabId, workspace: &str) -> bool {
+        self.hosted
+            .get(&tab)
+            .is_some_and(|host| host.workspace == workspace)
+            || self
+                .pages
+                .get(&tab)
+                .is_some_and(|page| page.workspace == workspace)
+            || self
+                .starting
+                .iter()
+                .any(|start| start.tab == tab && start.page && start.workspace == workspace)
     }
 
     /// A member's input for the window of `surface` : it reaches the window only while that member
@@ -2281,16 +2534,24 @@ impl WindowShares {
             views: Vec<TabId>,
             due: bool,
         }
-        if self.watching.is_empty() {
+        if self.watching.is_empty() && self.withdrawals.is_empty() {
             return;
         }
         let (width, height) = view_size(compositor);
         let (hardware, software) = local_decode();
         // Every window of one host in one workspace goes in a single ask: an ask says what this
         // device wants of that host, so one naming a single window would take back the others.
-        let mut asks: Vec<Ask> = Vec::new();
+        let mut asks: Vec<Ask> = std::mem::take(&mut self.withdrawals)
+            .into_iter()
+            .map(|(workspace, host)| Ask {
+                host,
+                workspace,
+                views: Vec::new(),
+                due: true,
+            })
+            .collect();
         for ((workspace, tab), watched) in &self.watching {
-            let due = now.duration_since(watched.asked_at) >= self.view.again;
+            let due = now.saturating_duration_since(watched.asked_at) >= self.view.again;
             match asks
                 .iter_mut()
                 .find(|ask| ask.host == watched.host && &ask.workspace == workspace)
@@ -2469,22 +2730,33 @@ fn may_act(
 }
 
 /// The tracks this device shows of other members' windows, by workspace and the device hosting
-/// them: of each window the session holds (`on_shell`) and watches, its page where its host announced
-/// one, and its pictures otherwise. A tab the session stopped holding, or a watch that ended, takes
-/// its track with it.
+/// them. A known page waits for its authenticated announcement. It never requests video,
+/// even while waiting for the first page or reconnecting a stale watch.
 fn tracks_to_show(
     received: &BTreeMap<(PeerId, SurfaceId), Received>,
     watching: &BTreeMap<(String, TabId), Watched>,
     on_shell: impl Fn(TabId) -> bool,
+    as_page: impl Fn(TabId) -> bool,
 ) -> BTreeMap<String, BTreeMap<EndpointId, BTreeSet<Track>>> {
     let mut wanted: BTreeMap<String, BTreeMap<EndpointId, BTreeSet<Track>>> = BTreeMap::new();
     for ((workspace, tab), watched) in watching {
         if !on_shell(*tab) {
             continue;
         }
-        let page = received
-            .values()
-            .any(|stream| stream.page && stream.tab == *tab && stream.host == watched.host);
+        let page = as_page(*tab);
+        if page
+            && !(watched.explicit
+                && received
+                    .get(&(neighbour_wire::peer_handle(watched.host.as_bytes()), *tab))
+                    .is_some_and(|stream| {
+                        stream.page
+                            && stream.workspace == *workspace
+                            && stream.tab == *tab
+                            && stream.host == watched.host
+                    }))
+        {
+            continue;
+        }
         wanted
             .entry(workspace.clone())
             .or_default()
@@ -2672,6 +2944,20 @@ fn hosted_window(tree: &Layout, tab: TabId) -> Option<(String, String)> {
     })
 }
 
+/// A layout refresh may reuse an id for a different app, host or workspace.
+fn hosted_for(tree: &Layout, place: TabId, shared: &Shared) -> bool {
+    tree.workspaces
+        .iter()
+        .filter(|held| held.policy.workspace == shared.workspace)
+        .flat_map(tilo_desktop_model::Workspace::tabs)
+        .any(|tab| {
+            tab.id == place
+                && matches!(&tab.tile,
+            TileContent::HostedWindow { host, app_id, .. }
+                if device_key(host) == Some(shared.host) && *app_id == shared.app_id)
+        })
+}
+
 /// Whether `place`, the tab that pictures the shared window `tab`, is one its share put on the
 /// session, and goes with the share: a tab this device minted for it, or the group made for it under
 /// its sharer's id ([`add_hosted_tab`]). A window the workspace's layout lists as running only on
@@ -2697,9 +2983,10 @@ fn hosted_tab_of(
     salt: u16,
     claimed: &BTreeSet<TabId>,
 ) -> Option<TabId> {
-    if hosted_window(tree, shared.tab).is_some() {
+    if hosted_for(tree, shared.tab, shared) {
         return Some(shared.tab);
     }
+    let owner = hex::encode(shared.host.as_bytes());
     tree.workspaces
         .iter()
         .filter(|held| held.policy.workspace == shared.workspace)
@@ -2710,7 +2997,7 @@ fn hosted_tab_of(
                 && matches!(
                     &tab.tile,
                     TileContent::HostedWindow { host, app_id, .. }
-                        if *host == shared.host && *app_id == shared.app_id
+                        if *host == owner && *app_id == shared.app_id
                 )
         })
         .map(|tab| tab.id)
@@ -2736,7 +3023,7 @@ fn add_hosted_tab(tree: &mut Layout, shared: &Shared, place: TabId) -> bool {
             tile: TileContent::HostedWindow {
                 app_id: shared.app_id.clone(),
                 label,
-                host: shared.host.clone(),
+                host: hex::encode(shared.host.as_bytes()),
                 host_label: shared.host_label.clone(),
             },
             app_title: None,
@@ -2766,8 +3053,9 @@ fn add_hosted_tab(tree: &mut Layout, shared: &Shared, place: TabId) -> bool {
 /// session's actions names the tab and nothing else: the identifier a window is captured under is the
 /// compositor's own, told only to the clients it trusts, so the session finds it from the window
 /// the tab shows ([`window_shown`]). The app is that window's, and the workspace the one the tab
-/// stands in. `None` , and said in the log, for an ask that leaves something out of a tab that
-/// shows no window of this device.
+/// stands in. A caller that knows a compositor identifier cannot use it to substitute a page
+/// for a different window's pictures. A page or protected app (`bound`) always needs its
+/// actual tab and workspace, even in a request that supplies every field.
 fn share_of(
     compositor: &Compositor,
     tree: &Layout,
@@ -2775,9 +3063,19 @@ fn share_of(
     window: String,
     app_id: String,
     workspace: String,
+    mut bound: impl FnMut(&str) -> bool,
 ) -> Option<(String, String, String)> {
-    if !(window.is_empty() || app_id.is_empty() || workspace.is_empty()) {
-        return Some((window, app_id, workspace));
+    if !(window.is_empty() || app_id.is_empty() || workspace.is_empty())
+        && mapped_window(&tree.workspaces, tab).is_none()
+        && !bound(&app_id)
+    {
+        // A picture-only client can name a window before it has a local tab. Verify the
+        // app at the compositor before relying on what that client says about it.
+        return compositor
+            .shareable_windows()
+            .into_iter()
+            .any(|(id, app, _)| id == window && app.as_deref() == Some(app_id.as_str()))
+            .then_some((window, app_id, workspace));
     }
     let Some((shown, shown_app, stands_in)) = window_shown(compositor, tree, tab) else {
         tracing::warn!(
@@ -2786,11 +3084,20 @@ fn share_of(
         );
         return None;
     };
-    let named = |asked: String, found: String| if asked.is_empty() { found } else { asked };
+    if (!window.is_empty() && window != shown)
+        || (!app_id.is_empty() && app_id != shown_app)
+        || (!workspace.is_empty() && workspace != stands_in && bound(&shown_app))
+    {
+        return None;
+    }
     Some((
-        named(window, shown),
-        named(app_id, shown_app),
-        named(workspace, stands_in),
+        shown,
+        shown_app,
+        if workspace.is_empty() {
+            stands_in
+        } else {
+            workspace
+        },
     ))
 }
 
@@ -2827,24 +3134,6 @@ fn device_key(host: &str) -> Option<EndpointId> {
 /// Whether the session shows the tab `tab` anywhere.
 fn shown(tree: &Layout, tab: TabId) -> bool {
     shown_tab(tree, tab).is_some()
-}
-
-/// The devices a workspace's windows are hosted on, by the salt each mints its ids under and its
-/// key: this device under `salt` , and each of `devices` (the ones heard in the workspace) under
-/// the salt its key derives. The desktop model finds a shared window's host with it.
-fn owners_of(
-    salt: u16,
-    publisher: EndpointId,
-    devices: &[(EndpointId, String)],
-) -> BTreeMap<u16, String> {
-    let mut owners = BTreeMap::from([(salt, hex::encode(publisher.as_bytes()))]);
-    for (device, _) in devices {
-        owners.insert(
-            tilo_desktop_model::ids::device_salt_of_key(device.as_bytes()),
-            hex::encode(device.as_bytes()),
-        );
-    }
-    owners
 }
 
 /// The workspaces as the device's daemon holds them, and the id it holds `workspace` under, when it holds the workspace's
@@ -2896,24 +3185,48 @@ fn shares_of_unheard(
         .any(|(_, tab)| !owners.contains_key(&peer_salt_of(tab)))
 }
 
-/// Whether the device `device` may change `workspace`: one of a member the workspace's policy lets
-/// edit, or one whose person it says nothing of (a workspace held only here, or a device it has not
-/// heard). A member narrowed to reading is streamed the windows other members share and sends
-/// nothing that would change the workspace: no window of its own, and no input into one.
-fn may_change(session: &DesktopHandle, sync: &Client, workspace: &str, device: EndpointId) -> bool {
+/// A device acts as the current, certified member behind its endpoint. The daemon's
+/// member list verifies certificates and revocations for both member and keeper
+/// devices. Presence cannot restore a revoked membership.
+fn allowed_on_device(
+    tree: &Layout,
+    sync: &Client,
+    view: Option<&Arc<WorkspaceView>>,
+    workspace: &str,
+    device: EndpointId,
+    allowed: impl FnOnce(&tilo_action_policy::WorkspacePolicy, &str) -> bool,
+) -> bool {
+    if let Some(view) = view {
+        let Some(id) = tilo_desktop_model::WorkspaceId::parse(workspace) else {
+            return false;
+        };
+        return view
+            .reading(id, |reading| {
+                let Some(policy) = &reading.policy else {
+                    return false;
+                };
+                let Some(member) = reading.members.member_of(device.as_bytes()) else {
+                    return false;
+                };
+                !member.removed
+                    && member
+                        .id
+                        .person_id()
+                        .is_some_and(|person| allowed(policy, person))
+            })
+            .unwrap_or(false);
+    }
+    // A session-only workspace knows the person by the signed device certificate.
     let Some(person) = sync
         .workspace_device(workspace, device)
         .and_then(|heard| heard.user)
     else {
-        return true;
+        return false;
     };
-    let role = session.read(|tree| {
-        tree.workspaces
-            .iter()
-            .find(|held| held.policy.workspace == workspace)
-            .and_then(|held| held.policy.role_of(&person))
-    });
-    role.is_none_or(|role| tilo_desktop_model::commands::policy::writes(Some(role)))
+    tree.workspaces
+        .iter()
+        .find(|held| held.policy.workspace == workspace)
+        .is_some_and(|held| allowed(&held.policy, &person))
 }
 
 /// A viewer's pointer, in this device's terms: the point on the picture it watches, in the layout
@@ -2935,16 +3248,27 @@ fn remote_point(
     Some((f64::from(left) + x * scale_x, f64::from(top) + y * scale_y))
 }
 
+fn withheld(desktop: &DesktopHandle, tree: &Layout, tab: TabId, app: &str) -> bool {
+    desktop.withholds_share(tab, app)
+        || mapped_window(&tree.workspaces, tab)
+            .is_some_and(|window| desktop.withholds_share(tab, window.app_id))
+}
+
 /// The session's resource: the shares as they stand, and the actions that change them.
 pub(crate) struct WindowShareService {
     shares: Rc<RefCell<WindowShares>>,
+    desktop: DesktopHandle,
     /// The revision the resource was last read at.
     seen: u64,
 }
 
 impl WindowShareService {
-    pub(crate) const fn new(shares: Rc<RefCell<WindowShares>>) -> Self {
-        Self { shares, seen: 0 }
+    pub(crate) const fn new(shares: Rc<RefCell<WindowShares>>, desktop: DesktopHandle) -> Self {
+        Self {
+            shares,
+            desktop,
+            seen: 0,
+        }
     }
 }
 
@@ -2973,6 +3297,55 @@ impl WindowShareService {
             ShareEffect::Close { tab } => shares.close_opened(tab_of_text(&tab)),
             effect => {
                 if let Some(command) = command(&effect) {
+                    if let ShareCommand::Share { tab, app_id, .. } = &command
+                        && self
+                            .desktop
+                            .read(|tree| withheld(&self.desktop, tree, *tab, app_id))
+                    {
+                        return Err(ApiError::Unavailable {
+                            code: "withheld".into(),
+                            reason: t("session-window-share-protected"),
+                        });
+                    }
+                    if let ShareCommand::Share { tab, workspace, .. } = &command
+                        && self.desktop.read(|tree| {
+                            let target = if workspace.is_empty() {
+                                mapped_window(&tree.workspaces, *tab).map(|window| window.workspace)
+                            } else {
+                                Some(workspace.as_str())
+                            };
+                            target.is_some_and(|workspace| !shares.can_publish(tree, workspace))
+                        })
+                    {
+                        return Err(ApiError::Unavailable {
+                            code: "cannot_share".into(),
+                            reason: t("session-window-share-permission"),
+                        });
+                    }
+                    if let ShareCommand::Watch { tab, workspace } = &command
+                        && self
+                            .desktop
+                            .read(|tree| shares.watch_target(tree, *tab, workspace))
+                            .is_none()
+                    {
+                        return Err(ApiError::Unavailable {
+                            code: "window_not_shared".into(),
+                            reason: t("session-window-share-unavailable"),
+                        });
+                    }
+                    if let ShareCommand::AllowInput { tab, on } = &command
+                        && *on != Some(false)
+                        && (shares.pages.contains_key(tab)
+                            || shares
+                                .starting
+                                .iter()
+                                .any(|start| start.tab == *tab && start.page))
+                    {
+                        return Err(ApiError::Unavailable {
+                            code: "read_only_page".into(),
+                            reason: t("session-window-share-page-read-only"),
+                        });
+                    }
                     shares.queue(command);
                 }
                 Ok(Started::Accepted)
@@ -3190,6 +3563,8 @@ mod window_tracks {
             (WORKSPACE.to_owned(), TAB),
             Watched {
                 host: host(5),
+                explicit: true,
+                last_page: None,
                 asked_at: Instant::now(),
             },
         );
@@ -3207,6 +3582,7 @@ mod window_tracks {
             Asked {
                 device: laptop,
                 at: Instant::now(),
+                renewed: false,
                 decode: Vec::new(),
                 software: Vec::new(),
                 name: "Laptop".to_owned(),
@@ -3254,10 +3630,10 @@ mod window_tracks {
         {
             let mut streams = BTreeMap::new();
             streams.insert(
-                (neighbour_wire::peer_handle(&[9; 32]), TAB),
+                (neighbour_wire::peer_handle(host(5).as_bytes()), TAB),
                 received(TAB, host(5)),
             );
-            let wanted = tracks_to_show(&streams, &watching(), |tab| tab == TAB);
+            let wanted = tracks_to_show(&streams, &watching(), |tab| tab == TAB, |_| true);
             assert_eq!(
                 wanted.get(WORKSPACE).and_then(|hosts| hosts.get(&host(5))),
                 Some(&BTreeSet::from([Track::Page(TAB)])),
@@ -3269,22 +3645,32 @@ mod window_tracks {
         {
             let mut streams = BTreeMap::new();
             streams.insert(
-                (neighbour_wire::peer_handle(&[9; 32]), TAB),
+                (neighbour_wire::peer_handle(host(5).as_bytes()), TAB),
                 received(TAB, host(5)),
             );
             assert!(
-                tracks_to_show(&streams, &watching(), |_| false).is_empty(),
+                tracks_to_show(&streams, &watching(), |_| false, |_| true).is_empty(),
                 "the tab left the session"
             );
             assert!(
-                tracks_to_show(&streams, &BTreeMap::new(), |tab| tab == TAB).is_empty(),
+                tracks_to_show(&streams, &BTreeMap::new(), |tab| tab == TAB, |_| true).is_empty(),
                 "nothing watches that window here"
             );
         }
 
+        phase a_page_waiting_for_its_announcement_never_asks_for_video;
+        {
+            assert!(tracks_to_show(&BTreeMap::new(), &watching(), |_| true, |_| true).is_empty());
+            let mut streams = BTreeMap::new();
+            let mut elsewhere = received(TAB, host(5));
+            elsewhere.workspace = "other".into();
+            streams.insert((neighbour_wire::peer_handle(host(5).as_bytes()), TAB), elsewhere);
+            assert!(tracks_to_show(&streams, &watching(), |_| true, |_| true).is_empty());
+        }
+
         phase a_watched_window_without_a_page_is_asked_for_by_its_pictures;
         {
-            let wanted = tracks_to_show(&BTreeMap::new(), &watching(), |tab| tab == TAB);
+            let wanted = tracks_to_show(&BTreeMap::new(), &watching(), |tab| tab == TAB, |_| false);
             assert_eq!(
                 wanted.get(WORKSPACE).and_then(|hosts| hosts.get(&host(5))),
                 Some(&BTreeSet::from([Track::Window(TAB, Layer::High)])),

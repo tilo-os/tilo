@@ -297,6 +297,17 @@ impl AppBrokerState {
             ),
             [],
         )));
+        // Decide this from the installed package and the resolved action, never from the
+        // caller's description. Keep the ordinary live envelope intact.
+        let device_only =
+            super::super::app_asks::on_this_device(&offered.0.app_id, &offered.1.resource_kind);
+        let public_context = device_only.then(|| {
+            let mut public = receipt_context.clone();
+            if let Some(resource) = &mut public.resource {
+                resource.label.clear();
+            }
+            public
+        });
         if let Some(ambient) = &context {
             receipt_context = receipt_context.enriched_by(ambient);
         }
@@ -310,6 +321,7 @@ impl AppBrokerState {
                     revision,
                     original_request,
                     receipt_context: &receipt_context,
+                    public_context: public_context.as_ref(),
                 },
             )),
             _ => None,
@@ -330,6 +342,9 @@ impl AppBrokerState {
                 return Err("invocation identity reused with different intent".into());
             }
             return Ok(self.retained_answer(&record));
+        }
+        if device_only && let Some(records) = self.invocations.get() {
+            records.keep_on_device(&offered.0.route.cluster_id, &invocation);
         }
         let confirmed = self.asks_first(
             peer_id,
@@ -396,36 +411,41 @@ impl AppBrokerState {
             None
         };
         drop(journal_guard);
+        let receipt_context = public_context.unwrap_or(receipt_context);
         let untrusted = offered.1.contract.carries_untrusted_content();
         // Admitted: an offloadable action may now run on a better-placed
         // device, which the turn asks the route about. The device that runs it
         // is sent this invocation, so it answers the invocation the person
         // made rather than a second one of its own.
-        let offload = self.offload_request(
-            (&offered.0.route.cluster_id, &offered.0.app_id),
-            &offered.1,
-            tilo_actions::remote::InvokeRequest {
-                asks: false,
-                invocation,
-                target: tilo_actions::remote::application_action_target(
-                    &offered.0.route.cluster_id,
-                    &offered.0.app_id,
-                    offered.1.address.resource.clone(),
-                    offered.1.address.action.clone(),
-                ),
-                argument: tilo_actions::remote::InvokeArgument::from_slot(argument),
-                context: context.clone(),
-                // A device that runs it answers for the confirmation the
-                // person gave here, so a confirmed action is not run there
-                // unconfirmed.
-                confirmation: original_request.and_then(|request| request.confirmation.clone()),
-                revision: revision.map(str::to_owned),
-                on_behalf_of: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            },
-        );
+        let offload = if device_only {
+            None
+        } else {
+            self.offload_request(
+                (&offered.0.route.cluster_id, &offered.0.app_id),
+                &offered.1,
+                tilo_actions::remote::InvokeRequest {
+                    asks: false,
+                    invocation,
+                    target: tilo_actions::remote::application_action_target(
+                        &offered.0.route.cluster_id,
+                        &offered.0.app_id,
+                        offered.1.address.resource.clone(),
+                        offered.1.address.action.clone(),
+                    ),
+                    argument: tilo_actions::remote::InvokeArgument::from_slot(argument),
+                    context: context.clone(),
+                    // A device that runs it answers for the confirmation the
+                    // person gave here, so a confirmed action is not run there
+                    // unconfirmed.
+                    confirmation: original_request.and_then(|request| request.confirmation.clone()),
+                    revision: revision.map(str::to_owned),
+                    on_behalf_of: None,
+                    wait_ms: None,
+                    appearance: None,
+                    signed: None,
+                },
+            )
+        };
         // What it was admitted to reach caps what its effect asks for: its
         // own reach, narrowed by what it continues unless the person
         // confirmed it.
@@ -446,6 +466,7 @@ impl AppBrokerState {
                 &offered.0,
                 &offered.1,
                 argument,
+                device_only,
             ),
             owner,
             original: OriginalInvocationData::capture(
@@ -484,10 +505,16 @@ impl AppBrokerState {
             result: offered.1.contract.result.clone(),
             operation_kind: offered.1.kind,
             cluster_id: offered.0.route.cluster_id.clone(),
+            device_only,
             context: receipt_context,
             last_activity: tilo_clock::now(),
             cancellation_requested_at: None,
-            cancellation_fence: Arc::new(AtomicBool::new(false)),
+            cancellation_fence: if device_only && confirmed {
+                self.page_approval_fence(peer_id, &invocation)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
         };
         let envelope = InvocationEnvelope {
             id,

@@ -1553,7 +1553,7 @@ impl Apps {
             // that window, and starts it in the tab, whether it is a hosted app's window or one of
             // the machine's own.
             if let Some(app) = asked.app.strip_prefix(tilo_desktop_policy::HELD_PREFIX) {
-                self.start_planned(app, asked.tab);
+                self.start_planned(app, asked.tab, asked.source);
                 continue;
             }
             // Restart pressed on an app still running from before the update.
@@ -1584,7 +1584,7 @@ impl Apps {
                 // A window of the app's own: it opens in the tab the shell made beside the one the
                 // app has, as the app's own ask for another window does, and the window the app
                 // shows is left where it is.
-                self.start_window(&launch, &workspace, true, asked.tab, None)
+                self.start_beside_page(&launch, &workspace, asked.tab, asked.source)
             } else {
                 self.start_at(&launch, &workspace, asked.tab)
             };
@@ -1649,7 +1649,7 @@ impl Apps {
     /// Start the window an app asked this session for in the tab the shell holds for it: a window of
     /// its own, beside the app's own, showing the item the app named when it named one. The tab is
     /// the window's instance ([`Self::start_window`]).
-    fn start_planned(&self, app: &str, tab: Option<u64>) {
+    fn start_planned(&self, app: &str, tab: Option<u64>, source: Option<u64>) {
         let planned = {
             let mut state = self.state.borrow_mut();
             state.planned.get_mut(app).and_then(VecDeque::pop_front)
@@ -1676,6 +1676,11 @@ impl Apps {
             None => self.workspace_of(Some(tab)),
         };
         let started = self.starting_tool(planned.tool_context.as_deref(), || {
+            if planned.new_window && planned.reveal.is_none() {
+                return self
+                    .start_beside_page(&planned.launch, &workspace, Some(tab), source)
+                    .map(|_| ());
+            }
             self.start_window(
                 &planned.launch,
                 &workspace,
@@ -1692,6 +1697,38 @@ impl Apps {
             // nothing to see and nothing to do.
             self.could_not_open(Some(tab), app, None, &error.to_string());
         }
+    }
+
+    /// A new tab of a device page starts on the item its engine is serving. The same
+    /// authenticated item address that a normal reveal uses reaches the app's host. It
+    /// can open a related document without putting a URL or a profile on the launch.
+    fn start_beside_page(
+        &self,
+        launch: &Launch,
+        workspace: &Workspace,
+        tab: Option<u64>,
+        source: Option<u64>,
+    ) -> Result<bool, ApiError> {
+        let reveal = if let (Some(source), Launch::Package { app, open: None }) = (source, launch)
+            && window_is_its_page(app)
+        {
+            let page = self
+                .desktop
+                .borrow()
+                .clone()
+                .filter(|_| {
+                    tab != Some(source) && self.workspace_of(Some(source)).id == workspace.id
+                })
+                .and_then(|desktop| desktop.with_policy(|policy| policy.device_item(app, source)))
+                .ok_or_else(|| ApiError::Unavailable {
+                    code: "action_unavailable".into(),
+                    reason: tilo_session_core::desktop::i18n::t("answer-why-page-closed"),
+                })?;
+            Some(page)
+        } else {
+            None
+        };
+        self.start_window(launch, workspace, true, tab, reveal.as_deref())
     }
 
     /// Carry the held `tab` into `workspace`, when the shell holds that workspace.
@@ -1751,7 +1788,10 @@ impl Apps {
             tool_context: None,
             sign_in: None,
         });
-        if !desktop.with_policy(|policy| policy.hold(app, anchor, (background, floated), reveal)) {
+        // A page on this device is a launch argument only. The engine reports the id
+        // back to this session once open, without writing it into the workspace layout.
+        let kept = reveal.filter(|_| !window_is_its_page(app));
+        if !desktop.with_policy(|policy| policy.hold(app, anchor, (background, floated), kept)) {
             self.give_up_planned(app);
             return false;
         }
@@ -1802,6 +1842,7 @@ impl Apps {
             sign_in,
         };
         self.plan_window(ask);
+        let reveal = reveal.filter(|_| !window_is_its_page(app));
         let held = desktop.with_policy(|policy| {
             match new_window
                 .then(|| policy.anchor_for(app))
@@ -3049,6 +3090,8 @@ fn window_opens(
     }
     Ok(tilo_app_launch::Opens {
         record: match launch {
+            #[cfg(target_os = "linux")]
+            _ if hosted && crate::hosted_browser::opens_placement(launch) => None,
             Launch::Record { record, .. } => Some(record.clone()),
             _ => None,
         },
@@ -3494,6 +3537,14 @@ fn asked_of(
         Launch::Package { app, open } => {
             let mut ask = LaunchAsk::package(app.clone(), into);
             ask.open = opened(open.as_ref());
+            ask
+        }
+        // The VM's placement opens the package's own root. Its window still has to be
+        // decided as a visitor's, including when this app has an ordinary launch ready.
+        #[cfg(target_os = "linux")]
+        Launch::Record { app, .. } if crate::hosted_browser::opens_placement(launch) => {
+            let mut ask = LaunchAsk::package(app.clone(), into);
+            ask.visitor = true;
             ask
         }
         Launch::Record {

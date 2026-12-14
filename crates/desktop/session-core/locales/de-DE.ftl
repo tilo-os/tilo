@@ -740,6 +740,7 @@ answer-restarting = Wird neu gestartet…
 answer-app-closed-after-update = { $app } wurde nach dem Update geschlossen
 answer-why-closed-after-update = Es lief noch von vor dem Update. Ungespeicherte Änderungen darin sind verloren.
 answer-why-unknown-app = Es gibt keine App, die das öffnet.
+answer-why-page-closed = Die ursprüngliche Seite ist nicht mehr geöffnet.
 answer-why-not-opened = Es endete, bevor ein Fenster erschien.
 answer-why-no-sandbox = Dieser Computer erlaubt die Sandbox nicht, in der Apps laufen. Schalte Benutzer-Namespaces ein und versuche es dann erneut.
 answer-why-not-built = Beim Öffnen ist ein Problem aufgetreten. Versuche es erneut. Wenn es sich weiterhin nicht öffnet, schließe dieses Fenster und öffne { $app } erneut.
@@ -913,14 +914,24 @@ session-window-share-live-unheard-bound = { $count ->
         [one] Ein weiteres Gerät ist in den Anrufen und geteilten Fenstern dieses Arbeitsbereichs und wird hier nicht gehört: Dieses Gerät hört { $bound } andere gleichzeitig
        *[other] { $count } weitere Geräte sind in den Anrufen und geteilten Fenstern dieses Arbeitsbereichs und werden hier nicht gehört: Dieses Gerät hört { $bound } andere gleichzeitig
     }
-session-window-share-first-page = Wartet auf die Seite des Fensters von dem Gerät, auf dem es läuft
+session-window-share-live-unreached-unnamed = Die Verbindung zu den geteilten Fenstern im Arbeitsbereich wird wiederhergestellt.
+session-window-share-live-busy-unnamed = Zu viele Geräte verbinden sich gleichzeitig. Wir versuchen es gleich noch einmal.
+session-window-share-live-refused-unnamed = Dieses Gerät konnte den Anrufen und geteilten Fenstern des Arbeitsbereichs nicht beitreten.
+session-window-share-page-reconnecting = Die Verbindung zum Gerät, das die Seite teilt, wird wiederhergestellt.
+session-window-share-grant-pending = Warten auf die Freigabe im Arbeitsbereich.
+session-window-share-grant-refused = Die Freigabe konnte nicht bestätigt werden. Beende die Freigabe und versuche es erneut.
+session-window-share-permission = Du darfst in diesem Arbeitsbereich keine Fenster teilen.
+session-window-share-first-page = Warten auf die Seite vom anderen Gerät.
 session-window-share-first-picture = Wartet auf das erste Bild des Fensters
-session-window-share-page-unsent = Wartet darauf, dass die Seite des Fensters an die Geräte geht, die es zeigen
+session-window-share-page-unsent = Die Seite wird für die Zuschauer vorbereitet.
 session-window-share-pictures-unsent = Wartet darauf, dass die Bilder des Fensters an die Geräte gehen, die es zeigen
-session-window-share-page-withheld = Die App des Fensters wurde nach dessen Seite gefragt und hat sie nicht übergeben
-session-window-share-page-overdue = Das Gerät, auf dem das Fenster läuft, wurde nach dessen Seite gefragt und hat sie nicht gesendet
-session-window-share-page-too-large = Die Seite des Fensters ist zu groß, um sie an die Geräte zu senden, die es zeigen
-session-window-share-page-unoffered = Wartet darauf, dass die App des Fensters dessen Seite anbietet: Das Fenster wird als seine Seite geteilt, nie als Bilder davon
+session-window-share-page-withheld = Die App hat die Seite noch nicht gesendet. Erneuter Versuch läuft.
+session-window-share-page-overdue = Die Seite ist noch nicht da. Das andere Gerät versucht es erneut.
+session-window-share-page-too-large = Diese Seite ist zu groß für eine Liveübertragung.
+session-window-share-page-unoffered = Warten, bis sich die Seite öffnet.
+session-window-share-protected = Dieses Fenster ist privat und kann nicht geteilt werden.
+session-window-share-unavailable = Dieses Fenster wird in diesem Arbeitsbereich nicht geteilt.
+session-window-share-page-read-only = Andere können die Seite ansehen, aber nicht bedienen.
 
 ## The on-screen readout for the hardware keys.
 desktop-actions-osd = Bildschirmanzeige

@@ -137,19 +137,96 @@ view ended_card(w: device.Window, e: device.Ended) {
     }
 }
 
-/// A window that runs on another device, while nothing of it stands here: which app's window it/// A window that runs on another device, while nothing of it stands here: which app's window it
-/// is, the device it runs on, and that it opens there. The workspace's layout lists it on every
-/// shell as its device's, so this shell says where it is rather than showing an empty well with
-/// nothing to say why.
+/// A remote page opens on an offer. The same well shows existing window shares
+/// once the session has a picture for their tab.
+/// The well belongs to this device's tab, which may differ from the tab at the source.
+/// The session owns the stream and clears the frame when its viewer leaves.
 view window_elsewhere(w: device.Window) {
-    ui.EmptyState(
-        if w.device_name != "" {
-            "{w.origin_app} on {w.device_name}"
-        } else { "{w.origin_app} on another device" },
-        message: "This window runs on that device. Open it there to see it.",
-        icon: .monitor,
-        inline: true,
-    )
+    let title = if w.device_name != "" {
+        app_line(w)
+    } else {
+        std.say("{w.origin_app} on another device")
+    }
+    if let live = watched_window(w) {
+        if live.pictured and live.waiting_for == "" {
+            ui.WindowWell(place: w.key, fill)
+        } else {
+            ui.EmptyState(
+                title,
+                message: if live.waiting_for != "" {
+                    live.waiting_for
+                } else {
+                    std.say("Connecting to the live view…")
+                },
+                icon: .eye,
+                inline: true,
+            )
+        }
+    } else {
+        let shares = device.shares
+        let available = shares.available.find(
+            x -> x.shown_in == w.key and x.workspace == w.workspace_key and x.as_page,
+        )
+        let status = shares.hosted.find(x -> x.tab == w.key and x.workspace == w.workspace_key)
+        let state = status?.state ?? ""
+        let reachable = state != "left" and state != "away"
+        let c = device.continuity
+        // A transfer asks this person's other device for the address when pressed.
+        // A tab title, a grant to watch or an unrelated offer never reveals it.
+        let open_here = reachable
+            and c.offer != ""
+            and c.tab != ""
+            and c.source != ""
+            and c.source == w.device.lower()
+            and c.workspace == w.workspace_key
+            and c.app_id == w.app_key
+            and c.tab == (available?.tab ?? w.key)
+        let watch = reachable and available != .none
+        let message = if state == "left" {
+            std.say("The other device has left the workspace.")
+        } else if state == "away" {
+            std.say("The other device is offline.")
+        } else if open_here and watch {
+            std.say("Browse on your own or follow along live.")
+        } else if open_here {
+            std.say("Open the page here to browse at your own pace.")
+        } else if watch {
+            std.say("Follow the page as it scrolls. This view is read-only.")
+        } else if w.as_page {
+            std.say("Live sharing is off. Start sharing on the other device to watch here.")
+        } else {
+            std.say("This window runs on that device. Open it there to see it.")
+        }
+        if open_here or watch {
+            row(fill, align: .center, distribute: .center, padding: .group) {
+                stack(gap: .related, max: 32rem, fill: 1.0) {
+                    ui.EmptyState(title, message: message, icon: .monitor, inline: true)
+                    row(gap: .related, align: .center, distribute: .center, wrap: true) {
+                        if open_here {
+                            ui.Button("Open here", icon: .external_link, role: .primary) {
+                                on press: device.take(device.continuity, offer: c.offer)
+                            }
+                        }
+                        if watch {
+                            ui.Button(
+                                "Watch live",
+                                icon: .eye,
+                                role: if open_here { .secondary } else { .primary },
+                            ) {
+                                on press: device.watch(
+                                    device.shares,
+                                    tab: w.key,
+                                    workspace: w.workspace_key,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            ui.EmptyState(title, message: message, icon: .monitor, inline: true)
+        }
+    }
 }
 
 /// A window whose place just left the layout, drawn where the style showed it: its frame stands

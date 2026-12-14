@@ -3619,6 +3619,53 @@ mod tests {
     }
 
     #[test]
+    fn a_retained_web_view_only_offers_its_ordinary_page_while_enabled() {
+        use tilo_page_engine::PageSession;
+        use tilo_webview::{WebViewEvent, test_engine::TestEngine};
+
+        let mut reconciler = reconciler();
+        let page = reconciler.page_handle();
+        let test = TestEngine::new();
+        *page.borrow_mut() = Some(PageSession::new(test.clone()));
+        let window = ui::hosted_window::HostedWindow::new();
+        let _scope = ui::window_toolbar::enter(Some(&window));
+        let disabled = node("ui.WebView", "page");
+        let mut ordinary = disabled.clone();
+        ordinary
+            .props
+            .insert("continuable".into(), Value::Bool(true));
+        let mut view = reconciler.build(&disabled);
+        test.push_event(WebViewEvent::UriChanged("https://example.org/first".into()));
+        view.sync(&(), &());
+        assert!(ui::window_toolbar::offered_page().is_none());
+
+        let mut view = reconciler.update(view, &disabled, &ordinary);
+        view.sync(&(), &());
+        assert_eq!(
+            ui::window_toolbar::offered_page().as_deref(),
+            Some("https://example.org/first")
+        );
+        test.push_event(WebViewEvent::UriChanged(
+            "https://example.org/second".into(),
+        ));
+        view.sync(&(), &());
+        assert_eq!(
+            ui::window_toolbar::offered_page().as_deref(),
+            Some("https://example.org/second")
+        );
+        let view = reconciler.update(view, &ordinary, &disabled);
+        assert!(ui::window_toolbar::offered_page().is_none());
+        let mut view = reconciler.update(view, &disabled, &ordinary);
+        view.sync(&(), &());
+        assert!(ui::window_toolbar::offered_page().is_some());
+        *page.borrow_mut() = Some(PageSession::unavailable_private(
+            "profile unavailable".into(),
+        ));
+        view.sync(&(), &());
+        assert!(ui::window_toolbar::offered_page().is_none());
+    }
+
+    #[test]
     fn a_view_marked_as_the_windows_second_page_shows_it() {
         use tilo_page_engine::PageSession;
         use tilo_webview::test_engine::TestEngine;

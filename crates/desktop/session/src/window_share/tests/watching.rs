@@ -67,7 +67,8 @@ fn shell_of(seed: u8) -> (Layout, u16) {
 
 /// One device of the workspace that is in its live session and only listens there: it hears its
 /// members and what they ask of it, and nothing of what it shares has a way out.
-fn member_whose_live_session_only_listens(seed: u8, shell: Layout, salt: u16) -> Member {
+fn member_whose_live_session_only_listens(seed: u8, mut shell: Layout, salt: u16) -> Member {
+    shell.workspaces[0].policy.set_owner(person(seed));
     let (sync, said) = Client::without_network(
         device(seed),
         OwnPresence {
@@ -82,6 +83,7 @@ fn member_whose_live_session_only_listens(seed: u8, shell: Layout, salt: u16) ->
     let (content, media, content_socket) = device_content();
     let mut session = Session::headless(
         Options {
+            person: person(seed),
             presentation: ui::headless::fixture_runner_inputs,
             salt,
             sync: Some(Rc::clone(&sync)),
@@ -147,8 +149,9 @@ fn a_device_showing_a_page_that_has_not_gone_out_waits_and_watches_once_it_has()
     tilo_window_share::flatpak_share::read_encoders();
     let (shell, salt) = shell_of(0x91);
     let mut host = member_minting_under(0x91, shell, salt);
+    admit_reader(&host, 0x92);
     let mut window = Some(mapped(&mut host.session, APP));
-    let tab = tab_of(&host.session, APP);
+    let tab = mapped_page_tab(&mut host.session);
     // The window's app runs a page engine, and said so when its window opened.
     host.session
         .shared
@@ -162,6 +165,7 @@ fn a_device_showing_a_page_that_has_not_gone_out_waits_and_watches_once_it_has()
     });
     carry_governance(&host.session, &viewer.session);
     heard(&viewer, 0x91, "Framework");
+    watch_offer(&mut viewer, tab);
 
     // The device showing the window asked for it, and the app has handed nothing over.
     until(&mut host, &mut window, &mut viewer, |host, _, _| {

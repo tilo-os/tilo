@@ -154,7 +154,7 @@ fn the_host_opens_a_window_in_the_machine_and_reads_it_through_the_dispatch() {
     assert_eq!(taken, std::slice::from_ref(&launch));
     assert!(environment.take(Holds::Apps).is_empty());
 
-    // Once it says its window is up, the host reads the provider the window is listed under.
+    // The provider and its page travel together. A subsequent session gets neither.
     asked(
         shell,
         &as_shell,
@@ -162,11 +162,13 @@ fn the_host_opens_a_window_in_the_machine_and_reads_it_through_the_dispatch() {
         &Report::Up {
             holds: Holds::Browser,
             provider: "42".into(),
+            page: Some("home/current".into()),
         },
     )
     .unwrap();
     let read = window(client);
     assert_eq!(read.browser.provider.as_deref(), Some("42"));
+    assert_eq!(read.browser.page.as_deref(), Some("home/current"));
     assert!(read.browser.running && !read.apps.running);
 
     // A page's fill asks the host for its vault item through the daemon, which asks as this

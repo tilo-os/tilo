@@ -184,6 +184,10 @@ struct Window {
     may_add_emoji: Option<bool>,
     /// How each add of an emoji went, as the instance answered it.
     emoji_added: Vec<Result<String, String>>,
+    /// The operations this window received from the instance for its page engine.
+    page_calls: Vec<String>,
+    /// Items the window was told to open in another tab.
+    beside: Vec<String>,
 }
 
 impl Window {
@@ -209,6 +213,8 @@ impl Window {
             emoji: None,
             may_add_emoji: None,
             emoji_added: Vec::new(),
+            page_calls: Vec::new(),
+            beside: Vec::new(),
         }
     }
 
@@ -326,6 +332,12 @@ impl Window {
                         self.may_add_emoji = Some(may_add);
                     }
                     ToUi::EmojiAdded(added) => self.emoji_added.push(added),
+                    ToUi::Page { request, .. } => {
+                        let asked: serde_json::Value = serde_json::from_slice(&request).unwrap();
+                        self.page_calls
+                            .push(asked["op"].as_str().unwrap().to_owned());
+                    }
+                    ToUi::PageItem { item, beside: true } => self.beside.push(item),
                     _ => {}
                 }
             }
@@ -538,13 +550,19 @@ fn instance_on(
     let store = ResourceStore::new(Rc::new(connection.port(None)));
     let (ours, theirs) = Channel::pair().unwrap();
     let watched = ours.as_fd().try_clone_to_owned().unwrap();
+    let transport = ChannelTransport::new(ours).unwrap();
+    let transport: Box<dyn patch::Transport> = if bundle.meta.engine.is_some() {
+        Box::new(shown_pages::Engine::over(transport))
+    } else {
+        Box::new(transport)
+    };
     let hosted = Hosted::new(
         bus.launched(route, attributes, &bundle),
         connection,
         (store, tilolang_process::hosted::memory_content()),
         Arc::new(bundle),
         &tilolang_process::hosted::Kept::default(),
-        Box::new(ChannelTransport::new(ours).unwrap()),
+        transport,
         (&Rc::new(Phrases::new("en-US")), host.formats()),
         wake(),
     );

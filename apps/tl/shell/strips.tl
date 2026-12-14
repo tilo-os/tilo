@@ -545,7 +545,7 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
             tabs: {
                 // The bar's leading area: the window's own find while it is open, taking the
                 // room the tabs have when they are not, else the tabs of its places.
-                strip_bar(a, s, shown, in_front, placed)
+                strip_bar(a, s, shown, in_front, placed, space.compact)
             }
             body: {
                 if let p = shown {
@@ -590,10 +590,11 @@ view strip_bar(
     shown: Option<LayoutPlace>,
     in_front: Bool,
     placed: List<LayoutPlace>,
+    compact: Bool,
 ) {
     if let w = shown_window_of(shown) {
-        if w.bar_field == "find" or w.bar_field == "replace" {
-            bar_search(w)
+        if not (w.elsewhere and w.as_page) and (w.bar_field == "find" or w.bar_field == "replace") {
+            bar_search(w, compact)
         } else if shell.strips_tabs and placed.len() > 1 {
             strip_tabs(a, s, in_front, placed)
         }
@@ -633,13 +634,15 @@ view strip_tabs(a: Layout, s: LayoutStrip, in_front: Bool, placed: List<LayoutPl
                     // what it did.
                     author: {
                         if let a = w.author {
-                            ui.TabAuthor(
-                                author_name(a),
-                                colour: a.colour,
-                                agent: a.kind == "agent",
-                                run: a.run,
-                                step: a.title,
-                            )
+                            if let name = author_name(a) {
+                                ui.TabAuthor(
+                                    name,
+                                    colour: a.colour,
+                                    agent: a.kind == "agent",
+                                    run: a.run,
+                                    step: a.title,
+                                )
+                            }
                         }
                     }
                 }
@@ -737,8 +740,23 @@ action detach_place(place: session.Place) (icon: .columns_2, label: "Its own win
     session.split_right(tab: place_key(place))
 }
 
-/// What a strip as a whole is called: the place in front, or an empty strip.
+/// A live view names its source even in a narrow frame where Leave is an icon.
 fn window_name(shown: Option<LayoutPlace>) -> Text {
+    if let w = shown_window_of(shown) {
+        if w.elsewhere {
+            if let live = watched_window(w) {
+                if live.as_page {
+                    if not live.pictured or live.waiting_for != "" {
+                        return std.say("Connecting…")
+                    }
+                    if w.device_name != "" {
+                        return std.say("Watching {w.device_name}")
+                    }
+                    return std.say("Watching live")
+                }
+            }
+        }
+    }
     if let p = shown { place_title(p) } else { "Empty strip" }
 }
 
@@ -808,25 +826,26 @@ fn bar_anchor(at: List<Int>) -> Text {
 /// asks for a bar of its own.
 view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, compact: Bool) {
     // The frame keeps the room for three controls at the bar's trailing end: the window's menu,
-    // the way bigger, and the close. A window too narrow for its whole bar keeps exactly them:
-    // what the app put in its bar, and the share, are listed in that menu, so no control is laid
-    // past the window where nobody can reach it. `compact` is the window's own class, read where
-    // the strip stands: this bar view is laid in a slot one control wide, whose space would fold
-    // the bar's controls on every window.
+    // the way bigger, and the close. A narrow window keeps the live controls as icons.
+    // Read the window's class at its strip. This view's own slot is one control wide.
     row(gap: .tight, align: .center) {
         if let p = shown {
             if let w = shown_window(p) {
                 // What the window's bar holds open, when its app or the person asked for it: the
                 // name field, the location the app edits, or — shown where the tabs stand — the
                 // window's search. Each stands in the bar, and the session's own verbs act on it.
-                if w.bar_field == "rename" {
+                if w.elsewhere and w.as_page {
+                    this_window_menu(w, shown, listed)
+                } else if w.bar_field == "rename" {
                     bar_rename(w)
                 } else if w.bar_field == "location" {
                     bar_location(w)
                 } else if w.bar_field == "find" or w.bar_field == "replace" {
-                    // The find takes the bar's room the tabs have; the window's menu keeps its
-                    // pill, with the ways to move, share and close the window.
-                    this_window_menu(w, shown, listed)
+                    // A small page needs this space to close Find. An active
+                    // share always keeps its own Stop control alongside it.
+                    if not (compact and w.as_page) {
+                        this_window_menu(w, shown, listed)
+                    }
                 } else {
                     this_window_menu(w, shown, listed)
                     if not compact {
@@ -835,11 +854,8 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
                 }
             }
         }
-        // The window shared with the workspace, or the way to share it: an eye that says a member
-        // asks to see it, and the window's own menu stops the share or lets them control it.
-        if not compact {
-            share_control(shown)
-        }
+        // The live view always keeps its way out, even on a narrow window.
+        share_control(shown, compact)
         // The window's own controls are the size the frame's glass pill is laid out for
         // (`CONTROL_PX`): a regular face is wider than the pill, and its glyph lands outside it.
         // Honor the person's independent `shell.window_buttons` choice (`tilo`, `macos`,
@@ -908,25 +924,38 @@ fn shown_window(p: LayoutPlace) -> Option<device.Window> {
     return device.windows.all.find(w -> w.key == p.key)
 }
 
-/// The chip that says who opened a window: their name (the workspace's, where its people say
-/// it), the glyph that says a person from an agent, and the live dot while they are here.
+/// The chip that says who opened a window, with a live dot while they are here.
 view author_chip(a: device.Author) {
-    ui.Chip(author_name(a), icon: if a.kind == "agent" { .bot } else { .user }, tone: .neutral)
-    if author_here(a) {
-        ui.Badge(dot: true, tone: .success)
+    if let name = author_name(a) {
+        ui.Chip(
+            name,
+            icon: if a.kind == "agent" { .bot } else { .user },
+            tone: .neutral,
+            max: 12rem,
+        )
+        if author_here(a) {
+            ui.Badge(dot: true, tone: .success)
+        }
     }
 }
 
-/// What `a` is called: the label it came with (an agent's), the workspace's name for the member
-/// when they are here, and their id for nobody's name to say.
-fn author_name(a: device.Author) -> Text {
-    if a.name != "" {
-        return a.name
+/// The name on the tab and in its bar. A member's key only identifies their row.
+fn author_name(a: device.Author) -> Option<Text> {
+    if a.name != "" and a.name != a.identity {
+        return .some(a.name)
     }
     if let p = layout.people.find(p -> p.key == a.identity) {
-        return p.name
+        if p.name != "" and p.name != a.identity {
+            return .some(p.name)
+        }
     }
-    return a.identity
+    if let person = face_of_person(a.identity) {
+        let name = person.name() ?? ""
+        if name != "" and name != a.identity {
+            return .some(name)
+        }
+    }
+    if a.kind == "agent" { std.say("Agent") }
 }
 
 /// Whether the member who opened the window is here now.
@@ -1066,7 +1095,9 @@ view bar_item(w: device.Window, a: device.BarAction) {
 /// The field a window's bar holds open to name the tab: the person's own word for the window,
 /// committed with Enter and left as it was with Escape.
 view bar_rename(w: device.Window) {
-    state typed: Text = w.title
+    // A window's title, address and search drafts can all contain private text.
+    // Keep each draft in this window.
+    state typed: Text = w.title kept
     ui.TextInput(bind: typed, autofocus: true, placeholder: "Window name") {
         on submit: session.rename(tab: w.key, name: typed).then(session.close_bar_field(tab: w.key))
         on cancel: session.close_bar_field(tab: w.key)
@@ -1076,7 +1107,7 @@ view bar_rename(w: device.Window) {
 /// The field a window's bar holds open to edit the app's location (what the window shows, as its
 /// app names it): committed with Enter, as the app's own Ctrl+L asks.
 view bar_location(w: device.Window) {
-    state typed: Text = w.bar_location
+    state typed: Text = w.bar_location kept
     ui.TextInput(bind: typed, autofocus: true, placeholder: "Enter location") {
         on submit: session.bar_commit(tab: w.key, text: typed)
         on cancel: session.close_bar_field(tab: w.key)
@@ -1158,6 +1189,11 @@ fn find_target(w: device.Window) -> Text {
 
 /// What the window's find found, from the person's record where its app kept it.
 fn find_state(w: device.Window) -> Option<json.Value> {
+    // A page handles Find through the window that owns it. Looking up a
+    // document's remembered query here could transfer a search between devices.
+    if w.as_page {
+        return .none
+    }
     if let raw = state_shown(find_address(w), "find") {
         return .some(raw)
     }
@@ -1190,8 +1226,8 @@ type ReplaceAsk {
 /// the window's own find state, and every step is a call of the app's own find, whose search this
 /// is. The widening steps hand the query to the system search, first over what the app holds and
 /// then everywhere.
-view bar_search(w: device.Window) {
-    state query: Text = if let f = find_state(w) { find_text(f, "query") } else { "" }
+view bar_search(w: device.Window, compact: Bool) {
+    state query: Text = if let f = find_state(w) { find_text(f, "query") } else { "" } kept
     if let f = find_state(w) {
         ui.FindControls(
             bind: query,
@@ -1240,20 +1276,35 @@ view bar_search(w: device.Window) {
             on close: find_close(w)
         }
     } else {
-        // A window whose app offers nothing to search in place keeps the field it always had:
-        // what it asks reaches the system search, never a second search here.
+        // A page receives the query in its own window and draws the match controls.
+        // Other apps without a document find still use the system's scoped search.
         row(gap: .tight, align: .center) {
-            ui.TextInput(
-                bind: query,
-                autofocus: true,
-                placeholder: "Search this window",
-                name: "Search",
-            ) {
-                on changed(text): session.search(query: text, scope: "app", app: w.app_key)
-                on cancel: find_close(w)
+            if w.as_page {
+                ui.TextInput(
+                    bind: query,
+                    autofocus: true,
+                    placeholder: if compact { "Find" } else { "Find on page" },
+                    max: if compact { 7rem } else { 16rem },
+                    name: "Search",
+                ) {
+                    on changed(text): session.bar_search(tab: w.key, query: text)
+                    on cancel: set(query, "").then(session.bar_search_close(tab: w.key))
+                }
+            } else {
+                ui.TextInput(
+                    bind: query,
+                    autofocus: true,
+                    placeholder: "Search this window",
+                    name: "Search",
+                ) {
+                    on changed(text): session.search(query: text, scope: "app", app: w.app_key)
+                    on cancel: find_close(w)
+                }
             }
             ui.Button("Close the search", icon: .x, icon_only: true, role: .plain) {
-                on press: find_close(w)
+                on press: if w.as_page {
+                    set(query, "").then(session.bar_search_close(tab: w.key))
+                } else { find_close(w) }
             }
         }
     }
@@ -1365,62 +1416,116 @@ action find_widen(w: device.Window, reach: Text, text: Text) {
 /// has something to find in place, and elsewhere it opens the system search narrowed to the app.
 action find_in_window(w: device.Window) {
     let finds = if let f = find_state(w) { find_text(f, "acts_on") != "nothing" } else { false }
-    if finds {
+    if w.as_page or finds {
         session.bar_find(tab: w.key)
     } else {
         session.search(scope: "app", app: w.app_key)
     }
 }
 
-/// The window's share, in its bar: while it is shared with the workspace, an eye naming the
-/// members watching it, opening the way to stop the share or let them control the window; while
-/// it is not, the way to share it. A window that runs on another device offers neither: what it
-/// shows is already travelling from that device. A window another of the person's devices opened
-/// here says which one, beside the way to close it: the same close that device asks for.
-view share_control(shown: Option<LayoutPlace>) {
-    if let p = shown {
-        if let w = shown_window(p) {
-            if not w.elsewhere {
-                if let shared = device.shares.sharing.find(x -> x.tab == w.key) {
-                    if shared.opened_from != "" {
-                        ui.Chip(std.say("Opened from {shared.opened_from}"), icon: .monitor)
-                        ui.Button("Close", icon: .x, role: .plain, size: .small) {
-                            on press: device.close(device.shares, tab: w.key)
-                        }
-                    } else {
-                        shared_menu(shared, w)
-                    }
-                } else {
-                    ui.Button("Share this window", icon: .eye, icon_only: true, role: .plain) {
-                        on press: device.share(device.shares, tab: w.key)
-                    }
+/// The local tab is the place a viewer watches. A second local view of the same app
+/// has its own key and must keep its own controls.
+fn watched_window(w: device.Window) -> Option<device.WatchedWindow> {
+    device.shares.watching.find(x -> x.shown_in == w.key and x.workspace == w.workspace_key)
+}
+
+/// A page's host decides when to start and stop sharing. Each viewer can leave independently.
+/// The live view is read-only, so the controls that would drive a shared program do not apply.
+view share_control(shown: Option<LayoutPlace>, compact: Bool) {
+    if let w = shown_window_of(shown) {
+        if w.elsewhere {
+            if watched_window(w)?.as_page ?? false {
+                ui.Button(
+                    "Leave live view",
+                    icon: .eye_off,
+                    icon_only: compact,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: device.unwatch(device.shares, tab: w.key, workspace: w.workspace_key)
                 }
+            }
+        } else if let shared = device.shares.sharing.find(
+                x -> x.tab == w.key and x.workspace == w.workspace_key,
+            ) {
+            if shared.opened_from != "" {
+                if not compact {
+                    ui.Chip(std.say("Opened from {shared.opened_from}"), icon: .monitor)
+                }
+                ui.Button("Close", icon: .x, role: .plain, size: .small, icon_only: compact) {
+                    on press: device.close(device.shares, tab: w.key)
+                }
+            } else {
+                shared_menu(shared, w, compact)
+            }
+        } else if let pending = device.shares.starting.find(
+                x -> x.tab == w.key and x.workspace == w.workspace_key,
+            ) {
+            ui.MenuButton(
+                "Starting share…",
+                icon: .screen_share,
+                icon_only: compact,
+                role: .plain,
+            ) {
+                if pending.waiting_for != "" {
+                    ui.MenuItem(pending.waiting_for, disabled: true)
+                }
+                stop_sharing(w.key, "")
+            }
+        } else if w.as_page and w.preview == "live" and (not compact or w.bar_field == "") {
+            ui.MenuButton("Share this window", icon: .eye, icon_only: true, role: .plain) {
+                ui.MenuItem("Share live with workspace", icon: .screen_share) {
+                    on choose: device.share(device.shares, tab: w.key)
+                }
+                ui.MenuItem("Viewers can follow your browsing and scrolling.", disabled: true)
+            }
+        } else if not compact and not w.as_page and w.preview != "withheld" {
+            ui.Button("Share this window", icon: .eye, icon_only: true, role: .plain) {
+                on press: device.share(device.shares, tab: w.key)
             }
         }
     }
 }
 
-/// The eye of a window shared with the workspace: the members watching it, and the way to stop
-/// the share or let them control the window.
-view shared_menu(shared: device.SharedWindow, w: device.Window) {
-    let watching = shared.viewers.len()
-    ui.MenuButton(
-        if watching == 0 {
-            "Shared with the workspace"
-        } else { std.say("Shared, {watching} watching") },
-        icon: .eye,
-        role: .plain,
+/// A share may be stopped even while its first frame is on the way.
+view stop_sharing(tab: Text, shown: Text) {
+    ui.MenuItem(
+        if shown != "" { std.say("Stop sharing {shown}") } else { "Stop sharing" },
+        icon: .eye_off,
+        destructive: true,
     ) {
-        ui.MenuItem("Stop sharing", icon: .eye_off, destructive: true) {
-            on choose: device.stop(device.shares, tab: w.key)
+        on choose: device.stop(device.shares, tab: tab)
+    }
+}
+
+/// A device asking to watch only counts as watching once the window is going out.
+view shared_menu(shared: device.SharedWindow, w: device.Window, compact: Bool) {
+    let watching = shared.viewers.len()
+    let page = shared.as_page or w.as_page
+    let status = if watching == 0 {
+        std.say("Shared with the workspace")
+    } else if shared.streaming {
+        std.say("Shared, {watching} watching")
+    } else { std.say("Shared, {watching} waiting") }
+    ui.MenuButton(status, icon: .screen_share, icon_only: compact, role: .plain) {
+        if compact {
+            ui.MenuItem(status, disabled: true)
         }
-        if shared.input_allowed {
-            ui.MenuItem("Stop letting them control it", icon: .mouse_pointer_2) {
-                on choose: device.allow_remote_input(device.shares, tab: w.key, on: false)
-            }
-        } else {
-            ui.MenuItem("Let them control it", icon: .mouse_pointer_2) {
-                on choose: device.allow_remote_input(device.shares, tab: w.key, on: true)
+        if shared.waiting_for != "" {
+            ui.MenuItem(shared.waiting_for, disabled: true)
+        } else if page {
+            ui.MenuItem("View only", disabled: true)
+        }
+        stop_sharing(w.key, "")
+        if not page {
+            if shared.input_allowed {
+                ui.MenuItem("Stop letting them control it", icon: .mouse_pointer_2) {
+                    on choose: device.allow_remote_input(device.shares, tab: w.key, on: false)
+                }
+            } else {
+                ui.MenuItem("Let them control it", icon: .mouse_pointer_2) {
+                    on choose: device.allow_remote_input(device.shares, tab: w.key, on: true)
+                }
             }
         }
     }
@@ -1526,6 +1631,7 @@ fn menu_resource(p: LayoutPlace, listed: Bool) -> Option<host.Resource> {
 /// the front are not theirs.
 view place_controls(a: Layout, p: LayoutPlace, listed: Bool) {
     row(gap: .tight, align: .center) {
+        share_control(.some(p), true)
         ui.MenuButton(
             "This window",
             icon: .more_horizontal,
@@ -1590,7 +1696,7 @@ view place_view(p: LayoutPlace) {
 
 /// What a place shows, before anyone's pointer over it.
 view place_shown(p: LayoutPlace) {
-    if let w = window_showing(p) {
+    if let w = shown_window(p) {
         if w.elsewhere {
             window_elsewhere(w)
         } else if w.not_responding {
@@ -1626,12 +1732,6 @@ view place_body(p: LayoutPlace) {
     } else {
         ui.WindowWell(place: p.key, fill)
     }
-}
-
-/// The window the place `p` shows, as the session lists it: a place's key is its window's tab, so
-/// the device's windows say whether it is here and whether its app still answers.
-fn window_showing(p: LayoutPlace) -> Option<device.Window> {
-    return device.windows.all.find(w -> w.key == p.key)
 }
 
 /// The query the place `key` shows, while its app answers it; `.none` for a place showing a

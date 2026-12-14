@@ -13,9 +13,11 @@
 #include <filesystem>
 #include <functional>
 #include <deque>
+#include <fcntl.h>
 #include <map>
 #include <optional>
 #include <set>
+#include <sys/stat.h>
 #include <utility>
 #include <unistd.h>
 
@@ -42,7 +44,10 @@ class Downloads final : public CefDownloadHandler {
   }
   bool Detach(int tab) {
     std::vector<int> pending;
-    for(const auto& [id,transfer]:transfers_) if(transfer.owner==tab && !transfer.approved) pending.push_back(id);
+    // A window save needs its owner to present the chooser. An extension's
+    // own approved transfer can still finish after the tab detaches.
+    for(const auto& [id,transfer]:transfers_)
+      if(transfer.owner==tab && (!transfer.approved || transfer.window_save)) pending.push_back(id);
     for(int id:pending) CancelDownload(id);
     for(int id:slots_.EarlyForOwner(tab)) CancelEarly(id,"cancelled","");
     return std::any_of(transfers_.begin(),transfers_.end(),[tab](const auto& entry){return entry.second.owner==tab && entry.second.approved;});
@@ -98,17 +103,18 @@ class Downloads final : public CefDownloadHandler {
         auto active=transfers_[id].active;
         Finish(id,"failed",error);
         if(active)active->Cancel();
-      } else TerminalWithoutTransfer(id,name,url,false,"failed",error);
+      } else TerminalWithoutTransfer(owner,id,name,url,false,"failed",error);
       return true;
     }
-    if(!slots_.Admit(id)) {TerminalWithoutTransfer(id,name,url,retryable,"failed","Download limit reached (32 active transfers)");return true;}
+    if(!slots_.Admit(id)) {TerminalWithoutTransfer(owner,id,name,url,retryable,"failed","Download limit reached (32 active transfers)");return true;}
     const bool was_busy=OwnerBusy(owner);
     slots_.Promote(id);
     Transfer transfer;if(staged){transfer=early->second;early_.erase(early);}transfer.owner=owner;transfer.before=callback;transfer.name=name;transfer.chosen=chosen;transfer.url=url;transfer.retryable=retryable;
     if(tell.expected) transfer.extension=true;
     transfers_[id]=std::move(transfer);
     OwnerStateChanged(owner,was_busy);
-    auto d=CefDictionaryValue::Create();d->SetInt("id",id);d->SetString("url",url);d->SetString("name",name);emit_("download_prompt",d);Changed();
+    // The request belongs to this tab even if several processes share the profile.
+    auto d=CefDictionaryValue::Create();d->SetInt("tab",owner);d->SetInt("id",id);d->SetString("url",url);d->SetString("name",name);emit_("download_prompt",d);Changed();
     // A window an agent operates holds the download until the person answers
     // it, as it holds every other departure, and the app drops the hold if
     // nobody comes. The tab's record says that it waits. A hold no app
@@ -119,19 +125,46 @@ class Downloads final : public CefDownloadHandler {
     CefPostDelayedTask(TID_UI,base::BindOnce([](CefRefPtr<Downloads> self,int id,bool held){self->DownloadDecision(id,false,held?"expired":"");},CefRefPtr<Downloads>(this),id,hold_wait>0),hold_wait>0?hold_wait:60000);
     return true;
   }
+  // Only the page that received the prompt can answer it.
+  void AnswerDownload(int tab,int id,bool allow,const std::string& reason,bool save_in_chromium) {
+    auto transfer=transfers_.find(id);
+    if(transfer!=transfers_.end() && transfer->second.owner==tab)
+      DownloadDecision(id,allow,reason,save_in_chromium);
+  }
+  void CancelWindowDownload(int tab,int id) {
+    auto transfer=transfers_.find(id);
+    if(transfer!=transfers_.end() && transfer->second.owner==tab && transfer->second.window_save)
+      CancelDownload(id);
+  }
   // `reason` is why it was not saved without an answer (`expired`, `full`): of a
   // download a window held for the person, the tab's record says which.
-  void DownloadDecision(int id,bool allow,const std::string& reason={}) {
+  void DownloadDecision(int id,bool allow,const std::string& reason={},bool save_in_chromium=false) {
     auto it=transfers_.find(id);if(it==transfers_.end() || it->second.approved) return;
+    const bool window_save=save_in_chromium && !it->second.extension;
+    // A window an agent operates has no chooser. Never turn its held
+    // request into a local save, or fall back to handing over cookies.
+    if(window_save && (it->second.held || (hold_wait_ms_ && hold_wait_ms_(it->second.owner)>0)))
+      allow=false;
     if(it->second.held) {it->second.held=false;TellHold(it->second,HoldEnding(allow,reason),false,{});}
     if(!allow) { CancelDownload(id);return; }
-    // A page's download Chromium does not save: the Browser's own download fetches the file,
-    // as a job that outlives this tab, with what the page's request would have carried.
-    if(!it->second.extension) {
+    // A caller that runs its own download job still gets the request.
+    if(!it->second.extension && !window_save) {
       const int owner=it->second.owner;const std::string url=it->second.url,name=it->second.name;
       CancelDownload(id);
       if(fetch_) fetch_(owner,id,url,name);
       return;
+    }
+    it->second.approved=true;
+    it->second.window_save=window_save;
+    if(window_save) {
+      // The window removes the file as it takes it. Bound completed files
+      // still waiting for a chooser as well as transfers in progress.
+      std::erase_if(staged_,[this](const auto& file) {
+        return !transfers_.count(file.first) && !file.second.Ready();
+      });
+      if(staged_.size()>=kDownloadLimit) {
+        Finish(id,"failed","Too many downloads are waiting to be saved");return;
+      }
     }
     std::error_code ec;std::filesystem::create_directories(downloads_,ec);
     // A download must never fill the disk; refuse it before writing a byte.
@@ -147,7 +180,16 @@ class Downloads final : public CefDownloadHandler {
     // names cannot traverse or overwrite an existing file, even on repetition.
     std::string directory=downloads_+"/tilo-download-XXXXXX";
     if(ec || !mkdtemp(directory.data())) { Finish(id,"failed","Cannot create download directory");return; }
-    it->second.approved=true;
+    if(window_save) {
+      const auto [file,inserted]=staged_.try_emplace(id,directory,it->second.name);
+      if(!inserted || !file->second.OwnsDirectory()) {
+        rmdir(directory.c_str());
+        Finish(id,"failed","Cannot open the download directory");return;
+      }
+      // End the prompt immediately even if the next bytes take a while.
+      it->second.path.clear();
+      EmitState(id,it->second,"progress","");
+    }
     auto callback=it->second.before;it->second.before=nullptr;
     callback->Continue(directory+"/"+it->second.name,false);
     Changed();
@@ -188,7 +230,8 @@ class Downloads final : public CefDownloadHandler {
       if(expected) expected->done(id,"");
       return;
     }
-    auto& transfer=it->second;transfer.owner=owner_(browser);Merge(transfer,item);
+    // The initiating tab remains the owner, even during a later update or detach.
+    auto& transfer=it->second;Merge(transfer,item);
     if(item->IsInProgress()) {
       transfer.active=callback;
       // As the size becomes known, and while it grows, stop a download the
@@ -201,7 +244,10 @@ class Downloads final : public CefDownloadHandler {
         }
       }
       if(transfer.cancel_requested) {if(!transfer.cancel_sent){transfer.cancel_sent=true;callback->Cancel();}return;}
-      EmitState(id,transfer,"progress","");return;
+      // Bytes can arrive while approval is pending. A progress event tells the
+      // page its question has ended, so only send it once the person agrees.
+      if(transfer.approved) EmitState(id,transfer,"progress","");
+      return;
     }
     if(!transfer.space_error.empty() && !item->IsComplete()) {Finish(id,"failed",transfer.space_error);return;}
     const std::string state=item->IsComplete()?"complete":item->IsCanceled()?"cancelled":"failed";
@@ -211,9 +257,9 @@ class Downloads final : public CefDownloadHandler {
   void Stage(int owner,int id,CefRefPtr<CefDownloadItem> item,CefRefPtr<CefDownloadItemCallback> callback,const std::string& chosen,bool extension) {
     if(!item->IsInProgress()) return;
     if(!accepting_ || !owner || !eligible_(owner) || !can_reserve_(owner)) {
-      callback->Cancel();TerminalWithoutTransfer(id,FileName(item->GetSuggestedFileName()),item->GetURL(),false,"failed","Download owner unavailable");return;
+      callback->Cancel();TerminalWithoutTransfer(owner,id,FileName(item->GetSuggestedFileName()),item->GetURL(),false,"failed","Download owner unavailable");return;
     }
-    if(!slots_.Stage(id,owner)){callback->Cancel();TerminalWithoutTransfer(id,FileName(item->GetSuggestedFileName()),item->GetURL(),false,"failed","Download limit reached (32 active transfers)");return;}
+    if(!slots_.Stage(id,owner)){callback->Cancel();TerminalWithoutTransfer(owner,id,FileName(item->GetSuggestedFileName()),item->GetURL(),false,"failed","Download limit reached (32 active transfers)");return;}
     const bool was_busy=OwnerBusy(owner);
     Transfer transfer;transfer.owner=owner;transfer.active=callback;transfer.extension=extension;
     if(!chosen.empty()) transfer.chosen=FileName(chosen);
@@ -236,11 +282,16 @@ class Downloads final : public CefDownloadHandler {
     Changed();
   }
   void Close() {CancelAll();}
+  // Called once Chromium's file workers have stopped, including when
+  // shutdown interrupted a transfer before its terminal update.
+  void ClearWindowDownloads() {staged_.clear();}
  private:
   // `chosen`: the name an extension asked for, which the download keeps.
   struct Transfer {int owner=0;CefRefPtr<CefBeforeDownloadCallback> before;CefRefPtr<CefDownloadItemCallback> active;std::string name,chosen,url,path;int64_t received=0,total=0;bool retryable=false,approved=false,cancel_requested=false,cancel_sent=false;std::string space_error;
     // An extension asked for it (`chrome.downloads`) and follows it: Chromium saves it.
     bool extension=false;
+    // The caller will save this transfer through its own system chooser.
+    bool window_save=false;
     // A window an agent operates holds it for the person, and nobody has answered yet.
     bool held=false;};
   // What the record of the tab that started a held download is told of it:
@@ -251,6 +302,37 @@ class Downloads final : public CefDownloadHandler {
   struct RetryRecord {std::string url;bool retryable=false;};
   struct Expected {int key=0;int owner=0;std::string url,name;Started done;};
   static constexpr size_t kDownloadLimit=DownloadSlots::kLimit;
+  // Keep the directory open. A window can have taken its file and removed
+  // that directory by the time we clean up. Never follow a replacement
+  // directory, an item's reported path or a symlink to a different file.
+  struct StagedFile {
+    std::string directory,name;
+    int fd;
+    StagedFile(const std::string& dir,const std::string& leaf)
+        :directory(dir),name(leaf),fd(open(dir.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)) {}
+    StagedFile(const StagedFile&)=delete;
+    StagedFile& operator=(const StagedFile&)=delete;
+    bool OwnsDirectory() const {
+      struct stat held={},found={};
+      return fd>=0 && fstat(fd,&held)==0 && lstat(directory.c_str(),&found)==0 &&
+          S_ISDIR(found.st_mode) && held.st_dev==found.st_dev && held.st_ino==found.st_ino;
+    }
+    bool Ready() const {
+      struct stat file={};
+      return OwnsDirectory() && fstatat(fd,name.c_str(),&file,AT_SYMLINK_NOFOLLOW)==0 &&
+          S_ISREG(file.st_mode) && file.st_nlink==1;
+    }
+    ~StagedFile() {
+      if(fd<0)return;
+      // Only our own two possible file names, relative to the pinned
+      // directory. Never recursively delete a directory of the person's.
+      unlinkat(fd,name.c_str(),0);
+      unlinkat(fd,(name+".crdownload").c_str(),0);
+      if(OwnsDirectory())rmdir(directory.c_str());
+      close(fd);
+    }
+  };
+  std::map<int,StagedFile> staged_;
   // The extension's request this download answers: the first on its page
   // for the address it asked for, where it went first or where it went in
   // the end (a redirect). A fragment is never fetched.
@@ -275,11 +357,15 @@ class Downloads final : public CefDownloadHandler {
     // The consent callback supplies the destination name. Later item updates
     // can report only Chromium's fallback, even after that filename was saved.
     if(!transfer.before && !transfer.approved)transfer.name=transfer.chosen.empty()?FileName(item->GetSuggestedFileName()):transfer.chosen;
-    if(!item->GetURL().empty())transfer.url=item->GetURL();if(!item->GetFullPath().empty())transfer.path=item->GetFullPath();
+    if(!item->GetURL().empty())transfer.url=item->GetURL();
+    if(!transfer.window_save && !item->GetFullPath().empty())transfer.path=item->GetFullPath();
     if(item->GetReceivedBytes()>0 || !transfer.received)transfer.received=item->GetReceivedBytes();if(item->GetTotalBytes()>0 || !transfer.total)transfer.total=item->GetTotalBytes();
   }
   void EmitState(int id,const Transfer& transfer,const std::string& state,const std::string& error) {
-    auto d=CefDictionaryValue::Create();d->SetInt("id",id);d->SetString("state",state);d->SetString("path",transfer.path);d->SetString("name",transfer.name);d->SetString("url",transfer.url);d->SetBool("retryable",transfer.retryable);d->SetDouble("received",transfer.received);d->SetDouble("total",transfer.total);d->SetString("error",error);d->SetBool("extension",transfer.extension);emit_("download",d);
+    auto d=CefDictionaryValue::Create();
+    if(transfer.owner>0) d->SetInt("tab",transfer.owner);
+    d->SetBool("approved",transfer.approved);
+    d->SetInt("id",id);d->SetString("state",state);d->SetString("path",transfer.path);d->SetString("name",transfer.name);d->SetString("url",transfer.url);d->SetBool("retryable",transfer.retryable);d->SetDouble("received",transfer.received);d->SetDouble("total",transfer.total);d->SetString("error",error);d->SetBool("extension",transfer.extension);emit_("download",d);
   }
   void Remember(int id,const Transfer& transfer) {
     history_[id]={transfer.url,transfer.retryable};terminal_.insert(id);terminal_order_.push_back(id);
@@ -292,12 +378,22 @@ class Downloads final : public CefDownloadHandler {
     if(was_busy && !busy)
       CefPostTask(TID_UI,base::BindOnce([](std::function<void(int)> callback,int id){callback(id);},owner_idle_,owner));
   }
-  void Finish(int id,const std::string& state,const std::string& error) {
+  void Finish(int id,std::string state,std::string error) {
     if(terminal_.count(id))return;
     auto it=transfers_.find(id);if(it==transfers_.end())return;
     auto transfer=it->second;const bool was_busy=OwnerBusy(transfer.owner);
     transfers_.erase(it);slots_.Settle(id);Remember(id,transfer);
-    if(state=="complete" && !transfer.path.empty()) completed_[id]=transfer.path;
+    if(transfer.window_save) {
+      const auto file=staged_.find(id);
+      transfer.path.clear();
+      if(transfer.cancel_requested && state=="complete") state="cancelled";
+      if(state=="complete" && (file==staged_.end() || !file->second.Ready())) {
+        state="failed";
+        error="Chromium did not finish the file in its download directory";
+      }
+      if(state=="complete") transfer.path=file->second.directory+"/"+file->second.name;
+      else if(file!=staged_.end()) staged_.erase(file);
+    } else if(state=="complete" && !transfer.path.empty()) completed_[id]=transfer.path;
     EmitState(id,transfer,state,error);
     OwnerStateChanged(transfer.owner,was_busy);
     Changed();
@@ -311,8 +407,8 @@ class Downloads final : public CefDownloadHandler {
     OwnerStateChanged(transfer.owner,was_busy);
     Changed();
   }
-  void TerminalWithoutTransfer(int id,const std::string& name,const std::string& url,bool retryable,const std::string& state,const std::string& error) {
-    if(terminal_.count(id))return;slots_.Settle(id);Transfer transfer;transfer.name=name;transfer.url=url;transfer.retryable=retryable;Remember(id,transfer);EmitState(id,transfer,state,error);Changed();
+  void TerminalWithoutTransfer(int owner,int id,const std::string& name,const std::string& url,bool retryable,const std::string& state,const std::string& error) {
+    if(terminal_.count(id))return;slots_.Settle(id);Transfer transfer;transfer.owner=owner;transfer.name=name;transfer.url=url;transfer.retryable=retryable;Remember(id,transfer);EmitState(id,transfer,state,error);Changed();
   }
   void Changed(){if(changed_)changed_();}
   std::string downloads_;Emit emit_;

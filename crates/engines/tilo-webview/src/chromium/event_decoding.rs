@@ -367,6 +367,7 @@ pub(super) fn validate_event(value: &Value) -> Result<(), &'static str> {
                 && text("url")
                 && value["retryable"].is_boolean()
                 && value["extension"].is_boolean()
+                && value.get("approved").is_none_or(Value::is_boolean)
                 && text("error")
                 && matches!(
                     value["state"].as_str(),

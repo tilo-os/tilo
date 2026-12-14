@@ -13,6 +13,8 @@
 //! their devices: it draws no chip, and is opened on the pass that reads it, in the workspace and
 //! on the screen it names, and answered with whether it opened and why not.
 
+mod page;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -22,9 +24,11 @@ use tilo_actions::{ActionAddress, Actor, ApiError, MemberId, ResourceSpec};
 use tilo_network_actor::fabric::MediaHandoffFailure;
 use tilo_service::{Asked, Question, Service, Started, decode, offer, reading};
 use tilo_user_identity::DeviceCert;
-use tilo_workspace_service::workspaces::person_workspace::devices::{ContinuityOffer, Devices};
+use tilo_workspace_service::workspaces::person_workspace::devices::{
+    ContinuityOffer, Devices, KeyKind,
+};
 
-use crate::followed_resource::FollowedResource;
+use crate::followed_resource::{FollowedResource, Sending};
 use crate::hosted::MediaOffer;
 use crate::i18n::{t, t_args};
 use crate::platform::fabric::{
@@ -75,17 +79,16 @@ pub fn resource() -> ResourceSpec {
     )
 }
 
-/// The app this device has in front, as it is offered and as another device takes it: the app, the
-/// resource it shows and the view it shows it through.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Front {
-    pub(crate) app_id: String,
-    /// The app's name, as the person here reads it.
-    pub(crate) app_name: String,
-    /// The resource it shows; empty for an app opened on nothing of its own.
-    pub(crate) resource: String,
-    /// The view it shows it through; empty for its primary one.
-    pub(crate) view: String,
+/// The parts of the front window that may change without the person switching tabs.
+/// A page's resource is local to the window. Its address changes independently of it.
+#[derive(PartialEq, Eq)]
+struct Focus {
+    tab: u64,
+    app: String,
+    resource: String,
+    view: String,
+    page: Option<String>,
+    workspace: String,
 }
 
 /// The record of the person's devices, and this device in it, while the person lets apps continue.
@@ -97,6 +100,43 @@ struct Attached {
     /// This device's own key.
     local: [u8; 32],
     continuity: Continuity,
+    fabric: Option<SharedLink>,
+}
+
+impl Attached {
+    fn page_link(&self) -> Option<&SharedLink> {
+        self.fabric
+            .as_ref()
+            .filter(|fabric| fabric.personal_link_ready())
+    }
+
+    /// A page needs its source online. Unlike a saved resource it cannot be resolved
+    /// from an old copy of the record when that device is gone.
+    fn can_continue(&self, offer: &ContinuityOffer) -> bool {
+        if offer.tab.is_empty() {
+            // An older page app might have offered its local resource as an ordinary
+            // app. Opening that would show an unrelated page here.
+            return !tilo_desktop_model::window_share::page_window(&offer.app_id);
+        }
+        let (Some(link), Ok(peer)) = (self.page_link(), DeviceId::new(&offer.from)) else {
+            return false;
+        };
+        offer.resource.is_empty()
+            && offer.view.is_empty()
+            && (link.online_device_ids().contains(&peer)
+                || link.nearby_device_ids().contains(&peer))
+    }
+
+    /// Both ends of an offer must still be devices of this person. An old offer does
+    /// not survive revocation, and an agent or a script key cannot present a window.
+    fn certified_devices(&self, record: &Devices) -> BTreeMap<String, String> {
+        record
+            .listed_certified_at(&self.person, tilo_clock::unix_now_ns())
+            .into_iter()
+            .filter(|listed| KeyKind::of(&listed.cert) == KeyKind::Device)
+            .map(|listed| (listed.key, listed.device.called(&listed.cert)))
+            .collect()
+    }
 }
 
 /// This device's side of the offers their devices make each other.
@@ -104,11 +144,24 @@ struct Attached {
 pub(crate) struct Across {
     record: Option<Attached>,
     /// What this device offered last: the front, and when it was written.
-    offered: Option<(Front, i64)>,
-    /// The front window this device last looked at: its tab, and the resource it showed.
-    looked: Option<(u64, String)>,
+    offered: Option<ContinuityOffer>,
+    /// Finish a write before sending another, so a quick close or change of profile
+    /// cannot be overtaken by the page it is withdrawing.
+    writing: Option<Sending>,
+    /// The last reading checked for a page a previous session left behind.
+    checked: Option<u64>,
+    retry_after: i64,
+    /// A new page gets a new offer even if its tab is unchanged.
+    last_shown_ms: i64,
+    /// A page address is requested only on an explicit take. Nothing on the wire
+    /// can open a window here without this outstanding request.
+    pending: Option<page::Pending>,
+    /// The front window this device last looked at.
+    looked: Option<Focus>,
     /// The apps the person took here since the loop last opened them.
-    asked: Vec<Front>,
+    asked: Vec<ContinuityOffer>,
+    /// A window that could not open leaves the offer available for another try.
+    retry: Option<String>,
     /// The windows other devices showed here that this device opened, by the device and the
     /// moment: each is opened once, before the record carries its answer back.
     opened: BTreeSet<(String, i64)>,
@@ -138,12 +191,14 @@ impl Across {
         devices: FollowedResource<Devices>,
         cert: &DeviceCert,
         continuity: Continuity,
+        fabric: Option<SharedLink>,
     ) {
         self.record = Some(Attached {
             devices,
             person: cert.user_public_key,
             local: cert.device_public_key,
             continuity,
+            fabric,
         });
     }
 
@@ -155,68 +210,91 @@ impl Across {
     }
 
     /// The apps the person took here since this was last taken, for the loop to open.
-    pub(crate) fn take_asked(&mut self) -> Vec<Front> {
+    fn take_asked(&mut self) -> Vec<ContinuityOffer> {
         std::mem::take(&mut self.asked)
     }
 
-    /// Offer `front` to the person's other devices. `None` keeps what this device offered before,
-    /// written again once half its hour is gone, so an app the person keeps in front goes on being
-    /// offered; a front window that did not move is no write at all.
-    pub(crate) fn offer(&mut self, front: Option<Front>, now_ms: i64) {
+    /// A failed write is tried again from what is in front now. After a restart the
+    /// first reading may still carry this device's old page, even with no window open.
+    fn ready_to_offer(&mut self, now: i64) -> bool {
+        let Some(record) = &self.record else {
+            return false;
+        };
+        if now < self.retry_after {
+            return false;
+        }
+        if let Some(writing) = &self.writing {
+            let Some(went) = writing.went() else {
+                return false;
+            };
+            self.writing = None;
+            if let Err(error) = went.result() {
+                tracing::warn!(%error, "could not update what this device has in front");
+                self.checked = None;
+                self.offered = None;
+                self.looked = None;
+                self.retry_after = now.saturating_add(1_000);
+                return false;
+            }
+        }
+        let revision = record.devices.revision();
+        if self.checked != Some(revision) {
+            self.checked = Some(revision);
+            let id = tilo_resource::Id::from_raw(hex::encode(record.local));
+            if let Some(kept) = record.devices.get().continuity.get(&id)
+                && !kept.tab.is_empty()
+                && self
+                    .offered
+                    .as_ref()
+                    .is_none_or(|ours| ours.shown_ms < kept.shown_ms)
+            {
+                self.offered = Some(kept.clone());
+                self.looked = None;
+            }
+        }
+        true
+    }
+
+    /// Offer what the person has in front. A change of focus between windows showing
+    /// the very same resource is no new offer.
+    fn offer(&mut self, mut offer: ContinuityOffer, now_ms: i64) {
         let Some(attached) = self.attached().cloned() else {
             return;
         };
-        let front = if let Some(front) = front {
-            front
-        } else {
-            // Nothing in front moved: what this device offered stands, written again before its
-            // hour is half gone.
-            let Some((offered, at)) = self.offered.clone() else {
-                return;
-            };
-            if now_ms.saturating_sub(at) < RENEW_MS {
+        offer.from = hex::encode(attached.local);
+        if let Some(earlier) = &self.offered {
+            offer.shown_ms = earlier.shown_ms;
+            offer.until_ms = earlier.until_ms;
+            if offer.tab.is_empty()
+                && earlier == &offer
+                && now_ms.saturating_sub(earlier.shown_ms) < RENEW_MS
+            {
                 return;
             }
-            offered
-        };
-        if let Some((offered, at)) = &self.offered
-            && *offered == front
-            && now_ms.saturating_sub(*at) < RENEW_MS
-        {
-            return;
         }
-        self.offered = Some((front.clone(), now_ms));
-        let offer = ContinuityOffer {
-            from: hex::encode(attached.local),
-            app_id: front.app_id,
-            app_name: front.app_name,
-            resource: front.resource,
-            view: front.view,
-            shown_ms: now_ms,
-            until_ms: now_ms.saturating_add(HOLD_MS),
-            ..ContinuityOffer::default()
-        };
-        attached
-            .devices
-            .invoke_unwaited(&Devices::offering_continuity(&offer), |made| {
-                if let Err(error) = made {
-                    tracing::warn!(%error, "the app this device has in front was not offered");
-                }
-            });
+        offer.shown_ms = now_ms.max(offer.shown_ms.max(self.last_shown_ms).saturating_add(1));
+        self.last_shown_ms = offer.shown_ms;
+        offer.until_ms = offer.shown_ms.saturating_add(HOLD_MS);
+        self.writing = Some(
+            attached
+                .devices
+                .send(&[Devices::offering_continuity(&offer)]),
+        );
+        self.offered = Some(offer);
     }
 
-    /// Whether the front window `tab` showing `resource` is worth looking at: the app it shows and
-    /// its view are read from the layout only when it moved.
-    pub(crate) fn looks_at(&mut self, tab: Option<u64>, resource: &str) -> bool {
-        let Some(tab) = tab else {
-            return false;
-        };
-        let looked = (tab, resource.to_owned());
-        if self.looked.as_ref() == Some(&looked) {
-            return false;
+    /// A page no longer in front — closed, made private, or replaced by a placeholder —
+    /// must not remain available, even when the person turns continuity off.
+    fn withdraw_page(&mut self) {
+        if let Some(offer) = self.offered.take_if(|offer| !offer.tab.is_empty())
+            && let Some(record) = &self.record
+        {
+            self.writing = Some(
+                record
+                    .devices
+                    .send(&[Devices::withdrawing_page(&offer.from, offer.shown_ms)]),
+            );
         }
-        self.looked = Some(looked);
-        true
     }
 
     /// The newest offer another of the person's devices makes that this device has neither taken
@@ -243,18 +321,19 @@ impl Across {
         let attached = self.attached()?;
         let local = hex::encode(attached.local);
         let record = attached.devices.get();
-        let labels: BTreeMap<String, String> = record
-            .listed(&attached.person)
-            .into_iter()
-            .map(|listed| (listed.key, listed.device.called(&listed.cert)))
-            .collect();
+        let labels = attached.certified_devices(&record);
+        if !labels.contains_key(&local) {
+            return None;
+        }
         let mut best: Option<(&str, &ContinuityOffer)> = None;
         for (id, kept) in record.continuity.iter() {
             let from = id.as_str();
             // An offer made to one device is a window shown there, never a chip.
             if from == local
+                || kept.from != from
                 || !kept.to.is_empty()
                 || !labels.contains_key(from)
+                || !attached.can_continue(kept)
                 || !kept.shown_at(now_ms)
             {
                 continue;
@@ -275,6 +354,13 @@ impl Across {
                 device: labels.get(from).cloned().unwrap_or_default(),
                 resource: kept.resource.clone(),
                 view: kept.view.clone(),
+                tab: kept.tab.clone(),
+                workspace: kept.workspace.clone(),
+                source: if kept.tab.is_empty() {
+                    String::new()
+                } else {
+                    from.to_owned()
+                },
             },
             kept.until_ms,
             kept.shown_ms,
@@ -296,8 +382,7 @@ impl Across {
                     app: handed.offer.title.clone(),
                     app_id: handed.offer.package_id.clone(),
                     device: handed.offer.source_label.clone(),
-                    resource: String::new(),
-                    view: String::new(),
+                    ..ContinuityView::default()
                 },
                 until,
                 handed.shown_ms,
@@ -321,6 +406,7 @@ impl Across {
             // A call handed here is asked about first ([`crate::call_move`]), never opened.
             .filter(|(_, kept)| {
                 kept.to == local
+                    && kept.tab.is_empty()
                     && !kept.call.is_call()
                     && kept.shown_at(now_ms)
                     && kept.answer_of(&local).is_none()
@@ -351,11 +437,16 @@ impl Across {
         let local = hex::encode(attached.local);
         let (from, at_ms) = split_id(id)?;
         let record = attached.devices.get();
-        let known = record.listed(&attached.person);
+        let known = attached.certified_devices(&record);
         let kept = record
             .continuity
             .get(&tilo_resource::Id::from_raw(from.clone()))?;
-        if !known.iter().any(|listed| listed.key == from)
+        if from == local
+            || kept.from != from
+            || !kept.to.is_empty()
+            || !known.contains_key(&local)
+            || !known.contains_key(&from)
+            || !attached.can_continue(kept)
             || kept.shown_ms != at_ms
             || !kept.shown_at(now_ms)
             || kept.answer_of(&local).is_some()
@@ -560,7 +651,7 @@ pub(crate) struct Served {
     /// The reading as last published.
     published: ContinuityView,
     /// The record's revision the reading was read at.
-    read: Option<u64>,
+    read: Option<(u64, Option<u64>)>,
     /// When the published offer stops standing, ms; `None` while it shows nothing.
     until_ms: Option<i64>,
     /// The offer the person answered here since it was published: the chip goes at once, before
@@ -584,6 +675,7 @@ impl Served {
         let across = self.across.borrow();
         across
             .offered_as(id, now_ms())
+            .filter(|_| self.answered.as_deref() != Some(id))
             .ok_or_else(|| ApiError::Unavailable {
                 code: "no-offer".to_owned(),
                 reason: "that device offers nothing to continue now".to_owned(),
@@ -629,13 +721,10 @@ impl Service for Served {
                 // offers in the record are opened by it; the chip goes at once either way.
                 if !self.across.borrow_mut().take_media(&offer) {
                     let (from, kept) = self.answering(&offer)?;
-                    self.answer(&from, kept.shown_ms, true)?;
-                    self.across.borrow_mut().asked.push(Front {
-                        app_id: kept.app_id,
-                        app_name: kept.app_name,
-                        resource: kept.resource,
-                        view: kept.view,
-                    });
+                    if kept.tab.is_empty() {
+                        self.answer(&from, kept.shown_ms, true)?;
+                    }
+                    self.across.borrow_mut().asked.push(kept);
                 }
                 self.answered = Some(offer);
                 self.read = None;
@@ -652,13 +741,47 @@ impl Service for Served {
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
 
+    fn wakes_in(&self) -> Option<std::time::Duration> {
+        let across = self.across.borrow();
+        let now = now_ms();
+        let until = |at: i64| {
+            std::time::Duration::from_millis(
+                u64::try_from(at.saturating_sub(now)).unwrap_or_default(),
+            )
+        };
+        [
+            across.pending.as_ref().map(page::Pending::remaining),
+            self.until_ms.map(until),
+            (across.retry_after > now).then(|| until(across.retry_after)),
+            across
+                .offered
+                .as_ref()
+                .filter(|offer| !offer.tab.is_empty())
+                .map(|offer| offer.shown_ms.saturating_add(RENEW_MS))
+                .filter(|renew| *renew > now)
+                .map(until),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
     fn poll(&mut self) -> bool {
         let now = now_ms();
         let expired = self.until_ms.is_some_and(|until| now >= until);
+        if let Some(offer) = self.across.borrow_mut().retry.take()
+            && self.answered.as_ref() == Some(&offer)
+        {
+            self.answered = None;
+            self.read = None;
+        }
         let across = self.across.borrow();
-        let revision = across
-            .attached()
-            .map(|attached| attached.devices.revision());
+        let revision = across.attached().map(|attached| {
+            (
+                attached.devices.revision(),
+                attached.page_link().map(|link| link.revision()),
+            )
+        });
         if self.read == revision && !expired {
             return false;
         }
@@ -690,31 +813,111 @@ impl crate::Shared {
         if self.call_move.borrow().moving().is_some() {
             return;
         }
-        let tab = self.tab_in_front();
-        let resources = self.layout.borrow().window_resources();
-        let resource = tab
-            .and_then(|tab| resources.get(&tab).cloned())
-            .unwrap_or_default();
         let mut across = self.continuity.borrow_mut();
-        let moved = across.looks_at(tab, &resource);
-        let front = moved
-            .then(|| {
-                let key = tab.map(|tab| tab.to_string());
-                let reading = self.layout.borrow().reading();
-                let place = reading
-                    .places
-                    .into_iter()
-                    .find(|place| Some(&place.key) == key.as_ref())?;
-                Some(Front {
-                    app_name: crate::app_names::app_name(&place.shows),
-                    app_id: place.shows,
-                    resource: place.resource,
-                    view: place.shown_as,
-                })
+        let now = now_ms();
+        if !across.ready_to_offer(now) {
+            return;
+        }
+        let Some(focus) = across.attached().and_then(|attached| {
+            let mut focus = self.continuable_front()?;
+            if attached.page_link().is_none() {
+                focus.page = None;
+            }
+            Some(focus)
+        }) else {
+            across.looked = None;
+            across.withdraw_page();
+            return;
+        };
+        if across.looked.as_ref() == Some(&focus)
+            && across
+                .offered
+                .as_ref()
+                .is_none_or(|offer| now.saturating_sub(offer.shown_ms) < RENEW_MS)
+        {
+            return;
+        }
+        let offer = self.front_offer(&focus);
+        across.looked = Some(focus);
+        if let Some(offer) = offer {
+            across.offer(offer, now);
+        } else {
+            across.withdraw_page();
+        }
+    }
+
+    /// The keyboard can be on another device's tab. Never send a placeholder or a live
+    /// mirror back as this device's own activity.
+    fn continuable_front(&self) -> Option<Focus> {
+        use tilo_desktop_model::TileContent;
+        let tab = self.tab_in_front()?;
+        self.handle.read(|tree| {
+            let (workspace, window) = tree.workspaces.iter().find_map(|workspace| {
+                workspace
+                    .tabs()
+                    .find(|window| window.id == tab)
+                    .map(|window| (workspace, window))
+            })?;
+            let app_id = match &window.tile {
+                TileContent::HostedWindow { host, app_id, .. } => {
+                    let here = self.handle.this_device();
+                    if here.is_empty() || !host.eq_ignore_ascii_case(&here) {
+                        return None;
+                    }
+                    app_id
+                }
+                TileContent::Foreign { app_id, .. } | TileContent::LocalApp { app_id, .. } => {
+                    app_id
+                }
+                TileContent::AppPlaceholder { .. } | TileContent::Stub { .. } => return None,
+            };
+            if app_id.is_empty() || self.handle.withholds_share(tab, app_id) {
+                return None;
+            }
+            // An app can publish its first address before the shell maps its window.
+            // Once mapped it becomes a new focus, even when the tab did not change.
+            let page = match window.tile {
+                TileContent::Foreign { .. } if !workspace.policy.workspace.is_empty() => {
+                    self.handle.bar_offer(tab).and_then(|offer| offer.page)
+                }
+                _ => None,
+            };
+            Some(Focus {
+                tab,
+                app: tilo_desktop_model::apps::canonical_app_id(&window.tile)?.into(),
+                resource: self.handle.window_resource(tab).unwrap_or_default(),
+                view: window.view.clone(),
+                page,
+                workspace: workspace.id().to_string(),
             })
-            .flatten()
-            .filter(|front| !front.app_id.is_empty());
-        across.offer(front, now_ms());
+        })
+    }
+
+    /// Only a mapped window declared by an installed page application can offer a web
+    /// address. Its resource, view and window title are never handed over.
+    fn front_offer(&self, focus: &Focus) -> Option<ContinuityOffer> {
+        let mut offer = ContinuityOffer {
+            app_name: crate::app_names::app_name(&focus.app),
+            app_id: focus.app.clone(),
+            ..ContinuityOffer::default()
+        };
+        let mut shares = self.window_shares.borrow_mut();
+        if shares.page_window(&offer.app_id) {
+            if !shares.declares_page(&offer.app_id) {
+                return None;
+            }
+            // Only the tab is written. The exact address stays in the local window until
+            // the other device asks for this offer on the person's authenticated link.
+            tilo_net::page_to_continue(focus.page.as_deref()?)?;
+            offer.tab = focus.tab.to_string();
+            offer.workspace.clone_from(&focus.workspace);
+        } else {
+            offer.resource.clone_from(&focus.resource);
+            if !offer.resource.is_empty() {
+                offer.view.clone_from(&focus.view);
+            }
+        }
+        Some(offer)
     }
 
     /// The window in front: the one the keyboard is in, when a window holds it. A shell that
@@ -767,20 +970,25 @@ impl crate::Shared {
         if let Some(offer) = left {
             self.refuse_media(&offer, MediaHandoffFailure::Cancelled, None);
         }
+        self.expire_page_request();
         let takes = self.continuity.borrow_mut().take_asked();
         let shown = self.continuity.borrow_mut().shown_here(now_ms());
-        let shown = shown.into_iter().map(|offer| {
-            let take = Front {
-                app_id: offer.app_id.clone(),
-                app_name: offer.app_name.clone(),
-                resource: offer.resource.clone(),
-                view: offer.view.clone(),
-            };
-            (take, Some(offer))
-        });
-        for (take, shown) in takes.into_iter().map(|take| (take, None)).chain(shown) {
-            if let Some(offer) = &shown {
-                self.go_to(offer);
+        for take in takes.into_iter().chain(shown) {
+            if !take.tab.is_empty() {
+                self.request_page(take);
+                continue;
+            }
+            if !take.to.is_empty() {
+                if self.window_shares.borrow_mut().page_window(&take.app_id) {
+                    self.continuity.borrow().answer(
+                        &take.from,
+                        take.shown_ms,
+                        false,
+                        Some(&t("window-move-reason-page")),
+                    );
+                    continue;
+                }
+                self.go_to(&take);
             }
             let (address, arguments) = if take.resource.is_empty() {
                 let mut arguments = Map::new();
@@ -813,11 +1021,11 @@ impl crate::Shared {
             if let Err(error) = &opened {
                 tracing::warn!(%error, %take.app_id, "taking an offer opened nothing");
             }
-            if let Some(offer) = shown {
-                let why = opened.is_err().then(|| self.not_opened(&offer.app_id));
+            if !take.to.is_empty() {
+                let why = opened.is_err().then(|| self.not_opened(&take.app_id));
                 self.continuity.borrow().answer(
-                    &offer.from,
-                    offer.shown_ms,
+                    &take.from,
+                    take.shown_ms,
                     why.is_none(),
                     why.as_deref(),
                 );

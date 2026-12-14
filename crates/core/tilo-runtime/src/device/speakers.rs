@@ -103,7 +103,8 @@ impl Speakers {
     /// person's other devices.
     pub(crate) async fn serve_link(self: &Arc<Self>, stream: tilo_socket::tokio::Stream) {
         let (mut reader, writer) = tokio::io::split(stream);
-        *self.link.lock_recover() = Some(Arc::new(tokio::sync::Mutex::new(writer)));
+        let writer = Arc::new(tokio::sync::Mutex::new(writer));
+        *self.link.lock_recover() = Some(Arc::clone(&writer));
         loop {
             match speakers::read(&mut reader).await {
                 Ok(Frame::Send { peer, envelope }) => {
@@ -120,7 +121,11 @@ impl Speakers {
                 }
             }
         }
-        *self.link.lock_recover() = None;
+        // A reconnect can install the next shell before the old socket closes.
+        let _ = self
+            .link
+            .lock_recover()
+            .take_if(|held| Arc::ptr_eq(held, &writer));
     }
 
     /// Take `envelope`, one device of the person's, to `peer`, on the connection this daemon
@@ -173,9 +178,8 @@ impl Speakers {
         peers.insert(device, Arc::clone(&peer));
         drop(peers);
         let speakers = Arc::clone(self);
-        let inbound = self.inbound();
         tokio::spawn(async move {
-            speakers.read(device, recv, inbound).await;
+            speakers.read(device, recv).await;
             speakers.peers.lock().await.remove(&device);
         });
         Ok(peer)
@@ -225,19 +229,13 @@ impl Speakers {
                 send: tokio::sync::Mutex::new(send),
             }),
         );
-        let inbound = self.inbound();
-        self.read(device, recv, inbound).await;
+        self.read(device, recv).await;
         self.peers.lock().await.remove(&device);
     }
 
     /// Read `device`'s envelopes from `recv` until the link ends, handing each to this device's
     /// shell.
-    async fn read(
-        &self,
-        device: [u8; 32],
-        mut recv: RecvStream,
-        inbound: Option<Arc<tokio::sync::Mutex<LinkWriter>>>,
-    ) {
+    async fn read(&self, device: [u8; 32], mut recv: RecvStream) {
         loop {
             let frame = match speakers::read(&mut recv).await {
                 Ok(frame) => frame,
@@ -265,7 +263,9 @@ impl Speakers {
                         continue;
                     }
                 };
-            let Some(inbound) = inbound.as_ref() else {
+            // The connection between devices can outlive a shell, or be established
+            // before the receiving shell starts. Deliver to the current link only.
+            let Some(inbound) = self.inbound() else {
                 tracing::debug!("no shell of this device reads its speakers now");
                 continue;
             };

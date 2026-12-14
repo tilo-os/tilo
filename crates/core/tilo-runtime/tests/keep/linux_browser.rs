@@ -132,6 +132,7 @@ impl Admits for Sessions {
                 browser: Shown {
                     running: true,
                     provider: Some("42".into()),
+                    page: Some("home/current".into()),
                     used_ms: 0,
                 },
                 apps: Shown::default(),
@@ -264,6 +265,19 @@ async fn a_workspace_opens_browser_on_the_device_running_its_machine() {
 /// Linux turn, billed to the account the server pays with.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_browser_a_daemon_hands_its_host_starts_on_the_device_running_the_machine() {
+    browser_on_machine("atlas", "atlas").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_placed_browser_reports_the_page_its_visitor_window_opened() {
+    browser_on_machine(
+        tilo_workspace_service::environment::VM_RECORD,
+        "home/current",
+    )
+    .await;
+}
+
+async fn browser_on_machine(launch_record: &str, page: &str) {
     let service = tempfile::tempdir().unwrap();
     let (socket, asked) = hosted_service(service.path());
     let placed = placed_with(1, Some(socket)).await;
@@ -282,7 +296,7 @@ async fn the_browser_a_daemon_hands_its_host_starts_on_the_device_running_the_ma
     let material = tilo_server_protocol::hosted::Material {
         workspace: placed.workspace.clone(),
         workspace_id: tilo_server_protocol::WorkspaceId::parse(&placed.workspace).unwrap(),
-        record: "atlas".into(),
+        record: launch_record.into(),
         ticket: tilo_device_identity::login::Ticket::new(tilo_device_identity::login::Reached {
             endpoint: host,
             relay: None,
@@ -297,12 +311,13 @@ async fn the_browser_a_daemon_hands_its_host_starts_on_the_device_running_the_ma
         window.provider, "42",
         "the window names the provider page actions go to"
     );
+    assert_eq!(window.record, page);
     assert_eq!(
         *machine.sessions.launched.lock().unwrap(),
         [Launch {
             workspace: placed.workspace.clone(),
             holds: Holds::Browser,
-            record: Some("atlas".into()),
+            record: Some(launch_record.into()),
             app: None,
         }],
         "the VM's daemon was asked to launch Browser on the record, in the workspace"

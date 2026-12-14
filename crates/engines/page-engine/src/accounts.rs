@@ -40,14 +40,33 @@ pub struct Arrived {
 /// open, in the person's words.
 pub type Arriving = mpsc::Receiver<Result<Arrived, String>>;
 
+pub(super) struct Opening {
+    arriving: Arriving,
+    display: fn(SharedEngine) -> SharedEngine,
+}
+
 impl PageSession {
     /// The page of a window that opens a website account: it shows `placeholder` until
     /// `arriving` answers, then the account's own engine. It keeps no vault: the account's profile
     /// is signed in as the account, and is offered none of the person's saved logins.
     #[must_use]
     pub fn new_arriving(placeholder: SharedEngine, arriving: Arriving) -> Self {
+        Self::new_arriving_with(placeholder, arriving, None, std::convert::identity)
+    }
+
+    /// Prepare the account's main engine for display on the window's own thread once it
+    /// arrives, with an optional link to open instead of the account's landing page. A
+    /// window closed or switched to another profile before then never receives it.
+    #[must_use]
+    pub fn new_arriving_with(
+        placeholder: SharedEngine,
+        arriving: Arriving,
+        address: Option<String>,
+        display: fn(SharedEngine) -> SharedEngine,
+    ) -> Self {
         let mut session = Self::new(placeholder);
-        session.arriving = Some(arriving);
+        session.view_address = address.filter(|url| !url.is_empty());
+        session.arriving = Some(Opening { arriving, display });
         session
     }
 
@@ -91,9 +110,10 @@ impl PageSession {
     /// Take the account's engine once the host handed it over: the page shows it from now on, at
     /// the account's own address. The app is told either way.
     pub(crate) fn poll_arriving(&mut self) {
-        let Some(arriving) = self.arriving.as_ref() else {
+        let Some(Opening { arriving, display }) = self.arriving.as_ref() else {
             return;
         };
+        let display = *display;
         let answered = match arriving.try_recv() {
             Ok(answered) => answered,
             Err(mpsc::TryRecvError::Empty) => return,
@@ -104,8 +124,25 @@ impl PageSession {
         self.arriving = None;
         match answered {
             Ok(arrived) => {
-                self.engine = arrived.engine;
-                self.engine.send(WebViewCommand::Navigate(arrived.url));
+                // A call made while the account was opening belonged to the placeholder.
+                // Its engine can no longer answer, and the signed-in page must never
+                // inherit it or repeat an input meant for another surface.
+                for request in std::mem::take(&mut self.waiting) {
+                    self.answers.push((
+                        request,
+                        Err(tilo_webview::PageFailure::new(
+                            "unavailable",
+                            "The account was still opening when the page was asked",
+                        )),
+                    ));
+                }
+                self.navigating.clear();
+                self.events.clear();
+                self.shown.clear();
+                self.available = false;
+                self.engine = display(arrived.engine);
+                let address = self.view_address.get_or_insert(arrived.url);
+                self.engine.send(WebViewCommand::Navigate(address.clone()));
                 self.account = Some(arrived.held);
                 self.notes.push(codec::account_note(true, ""));
             }
@@ -148,6 +185,13 @@ mod tests {
         assert!(session.busy(), "the page waits on its account's engine");
         assert!(said(&mut session).is_empty());
 
+        let read = session.ask(
+            None,
+            tilo_webview::PageRequest::Outline {
+                from: None,
+                frame: None,
+            },
+        );
         let account = TestEngine::new();
         let dropped = Arc::new(AtomicBool::new(false));
         send.send(Ok(Arrived {
@@ -157,6 +201,16 @@ mod tests {
         }))
         .unwrap();
         session.poll();
+        let answers = session.answers();
+        assert!(
+            matches!(answers.as_slice(), [(id, Err(why))] if *id == read && why.code == "unavailable")
+        );
+        assert!(
+            !account
+                .commands()
+                .iter()
+                .any(|command| matches!(command, WebViewCommand::Page { .. }))
+        );
         assert!(Arc::ptr_eq(
             session.engine(),
             &(account.clone() as SharedEngine)

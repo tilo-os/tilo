@@ -701,6 +701,15 @@ mod over_the_live_session {
             fn admit<'a>(&'a self, _peer: Peer, _proof: &'a [u8]) -> Admission<'a> {
                 Box::pin(std::future::ready(Err(Denied)))
             }
+
+            fn page(
+                &self,
+                _: &tilo_live::live::Namespace,
+                _: &tilo_live::live::Namespace,
+                tab: u64,
+            ) -> bool {
+                tab == TAB
+            }
         }
         Arc::new(Relay::new(Arc::new(Nobody)))
     }

@@ -15,7 +15,7 @@ use so.tilo.history as history
 /// their card, with a dot on the face of anyone who follows this person, and then the button that
 /// opens the roster, which counts the rest. Its name names everyone here for assistive
 /// technology. With nobody here it is the people button's own glyph.
-view people_button() {
+view people_button(hide_faces: Bool) {
     let people = layout.people
     if layout.waiting {
         // Who is here is read in the person's workspace, which the daemon has not named yet.
@@ -33,7 +33,8 @@ view people_button() {
             on press: show_people()
         }
     } else {
-        let shown = device.people.rows.filter(p -> not p.agent).take(3)
+        let members = device.people.rows.filter(p -> not p.agent)
+        let shown = members.take(if hide_faces { 0 } else { 3 })
         row(gap: .none, align: .center) {
             for p in shown {
                 face_button(p)
@@ -52,7 +53,7 @@ view people_button() {
             }
             // How many here the faces cannot show, counted on the list they are taken from: a
             // count read off another list would claim people the bar was never given.
-            let rest = device.people.rows.filter(p -> not p.agent).len() - shown.len()
+            let rest = members.len() - shown.len()
             if rest > 0 {
                 ui.Button(
                     label,
@@ -1421,40 +1422,42 @@ view waved_notice() {
     }
 }
 
-/// The windows this device shares with its workspaces, beside the faces of who is watching them:
-/// how many members ask for one, and each window with the way to stop sharing it.
-view sharing_indicator() {
-    let sharing = device.shares.sharing
-    if not sharing.is_empty() {
-        let windows = sharing.len()
-        let label = if windows == 1 {
+/// Starting a share immediately puts a way to stop it on the bar, even if the
+/// window is in another strip or no page has reached the viewer yet.
+view sharing_indicator(wide: Bool, take: Text, dismiss: Text) {
+    let shares = device.shares
+    let windows = shares.sharing.len() + shares.starting.len()
+    let offer = device.continuity.offer
+    if windows > 0 or offer != "" {
+        let label = if windows == 0 {
+            take
+        } else if windows == 1 {
             std.say("Sharing 1 window")
         } else { std.say("Sharing {windows} windows") }
         ui.MenuButton(
             label,
-            icon: .screen_share,
+            icon: if windows > 0 { .screen_share } else { .monitor_smartphone },
+            icon_only: not wide,
             role: .bar,
             size: if shell.bar_size == .small {
                 .small
             } else if shell.bar_size == .large { .large } else { .regular },
         ) {
-            for x in sharing {
-                // The window as this shell names it, never its app's id.
-                let shown = if let w = device.windows.all.find(w -> w.key == x.tab) {
-                    w.title
-                } else { "" }
-                if shown != "" {
-                    ui.MenuItem(
-                        std.say("Stop sharing {shown}"),
-                        icon: .eye_off,
-                        destructive: true,
-                    ) {
-                        on choose: device.stop(device.shares, tab: x.tab)
-                    }
-                } else {
-                    ui.MenuItem("Stop sharing", icon: .eye_off, destructive: true) {
-                        on choose: device.stop(device.shares, tab: x.tab)
-                    }
+            for x in shares.starting {
+                stop_sharing(x.tab, device.windows.all.find(w -> w.key == x.tab)?.title ?? "")
+            }
+            for x in shares.sharing {
+                stop_sharing(x.tab, device.windows.all.find(w -> w.key == x.tab)?.title ?? "")
+            }
+            if offer != "" {
+                if windows > 0 {
+                    ui.MenuSeparator()
+                }
+                ui.MenuItem(take, icon: .monitor_smartphone) {
+                    on choose: device.take(device.continuity, offer: offer)
+                }
+                ui.MenuItem(dismiss, icon: .x) {
+                    on choose: device.dismiss(device.continuity, offer: offer)
                 }
             }
         }

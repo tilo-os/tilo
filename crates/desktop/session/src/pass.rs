@@ -564,6 +564,14 @@ impl Session {
             &self.shared.pages,
             Instant::now(),
         );
+        // A page's scroll or an arriving image changes no layout or resource. Its well
+        // still needs this frame, even if the display has otherwise come to rest.
+        let changed = self.shared.handle.changed_peer_tabs();
+        if !changed.is_empty()
+            && let Some(shell) = &self.shell
+        {
+            shell.windows_changed(&changed);
+        }
     }
 
     /// The person's own presses, as the compositor delivered them, go to the device's daemon over
@@ -1168,6 +1176,16 @@ impl Session {
                         .map_err(|_| ())
                 };
             for (peer, envelope, received_us) in fabric.take_heard() {
+                use tilo_network_actor::fabric::PersonalFabricAction;
+                if matches!(
+                    &envelope.action,
+                    PersonalFabricAction::RequestPage { .. }
+                        | PersonalFabricAction::PageAnswer { .. }
+                ) {
+                    self.shared
+                        .receive_page(&peer, &envelope, self.compositor.locked());
+                    continue;
+                }
                 if tilo_network_actor::fabric::clock::arrived_at(
                     &peer,
                     &envelope.action,

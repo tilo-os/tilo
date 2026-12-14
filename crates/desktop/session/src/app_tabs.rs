@@ -357,7 +357,10 @@ struct Link {
 /// order its app and the shell come up in.
 #[derive(Default)]
 struct Early {
+    /// The protected window named by the connection before the shell could find its tab.
+    protection: Option<u64>,
     toolbar: Option<(Option<u64>, Option<ui::window_toolbar::WindowToolbar>)>,
+    offer: Option<(Option<u64>, String, ui::window_toolbar::WindowOffer)>,
     targets: Option<(Option<u64>, Vec<ui::window_targets::WindowTarget>)>,
     press_names: Option<(Option<u64>, Vec<ui::window_targets::WindowTarget>)>,
 }
@@ -652,7 +655,7 @@ impl AppTabs {
         // Only a window shared as its page goes out, and only in the workspace it is shared
         // with: a member's shell that asks for the page of a window nobody shared is sent
         // nothing, and its app is never asked.
-        let shared_pages = shared.window_shares.borrow().paged();
+        let shared_pages = shared.window_shares.borrow().paged(shared);
         let asks = shared
             .pages
             .borrow_mut()
@@ -1153,8 +1156,15 @@ impl Answers<'_> {
     /// ([`Early`]), for each whose tab the shell now shows: the tab is found as an ask's is, so a
     /// window's early bar never reaches another app's tab.
     fn take_up_early(&mut self) {
+        let mut resolved = false;
         for (connection, link) in self.links.iter_mut() {
             let early = &mut link.early;
+            if let Some(instance) = early.protection
+                && own_tab(self.desktop, &link.app, Some(instance)).is_some()
+            {
+                early.protection = None;
+                resolved = true;
+            }
             if let Some((instance, _)) = early.toolbar
                 && let Some(tab) = own_tab(self.desktop, &link.app, instance)
                 && let Some((_, toolbar)) = early.toolbar.take()
@@ -1162,6 +1172,12 @@ impl Answers<'_> {
                 self.desktop.with_policy(|policy| {
                     policy.handle().declare_bar(tab, *connection, toolbar);
                 });
+            }
+            if let Some((instance, ..)) = early.offer
+                && let Some(tab) = own_tab(self.desktop, &link.app, instance)
+                && let Some((_, workspace, offer)) = early.offer.take()
+            {
+                offer_bar(self.desktop, tab, *connection, &workspace, offer);
             }
             if let Some((instance, _)) = early.targets
                 && let Some(tab) = own_tab(self.desktop, &link.app, instance)
@@ -1181,6 +1197,9 @@ impl Answers<'_> {
                         .declare_press_names(tab, *connection, targets);
                 });
             }
+        }
+        if resolved {
+            self.publish_protection();
         }
     }
 
@@ -1302,14 +1321,7 @@ impl Answers<'_> {
         } = request;
         let message = match ask {
             Ask::Closed => {
-                withhold(
-                    self.withheld,
-                    self.desktop,
-                    self.compositor,
-                    connection,
-                    &app,
-                    false,
-                );
+                self.withhold(connection, &app, false);
                 if let Some(link) = self.links.remove(&connection) {
                     // A page nothing runs any more is published nowhere, and what its window said
                     // it shows goes with it.
@@ -1381,20 +1393,71 @@ impl Answers<'_> {
         {
             link.named = Some(named);
             self.settle_offer(connection, &app, &workspace);
+            if self.withheld.contains_key(&connection) {
+                self.publish_protection();
+            }
         }
+        // An already identified connection cannot attach an address to a different
+        // window of the app by changing (or omitting) the instance in a later offer.
+        let instance = if matches!(&message, FloatingSurfaceClientMessage::WindowOffer { .. }) {
+            self.links
+                .get(&connection)
+                .and_then(|link| link.instance.or(link.named))
+        } else {
+            instance
+        };
         let own = own_tab(self.desktop, &app, instance);
         let name = name_of(&message);
         let early = self.links.get_mut(&connection).map(|link| &mut link.early);
         match message {
             FloatingSurfaceClientMessage::OpenTabBeside {
                 target, background, ..
-            } => self.answer_open_beside(&app, target, background, own),
+            } => {
+                // An unconsumed New Tab chord belongs to the asking window. An engine
+                // whose connection lost its window must never inherit whichever page
+                // happened to get focus in the meantime.
+                let anchor = if crate::apps::window_is_its_page(&app) {
+                    let Some(tab) = self.window_of(connection, &app).filter(|tab| {
+                        self.apps
+                            .is_some_and(|apps| apps.workspace_of(Some(*tab)).id == workspace)
+                    }) else {
+                        refuse(&reply, &app, &name, NO_WINDOW);
+                        return;
+                    };
+                    Some(tab)
+                } else {
+                    own
+                };
+                self.answer_open_beside(&app, target, background, anchor);
+            }
+            FloatingSurfaceClientMessage::PageItem { item, beside, .. } => {
+                // An instance can name only an item of its own app in its own workspace.
+                // Nothing in the request chooses the app, the workspace or a URI to open.
+                if let Some(tab) = self.window_of(connection, &app)
+                    && let Some(apps) = self.apps
+                    && apps.workspace_of(Some(tab)).id == workspace
+                    && crate::apps::window_is_its_page(&app)
+                    && let Some(anchor) = own_item(&app, &item)
+                {
+                    if beside {
+                        self.answer_open_item(&app, &anchor, Some(tab), false);
+                    } else {
+                        self.desktop
+                            .with_policy(|policy| policy.set_device_item(tab, anchor));
+                    }
+                } else {
+                    refuse(&reply, &app, &name, NO_WINDOW);
+                }
+            }
             FloatingSurfaceClientMessage::CloseTab { .. } => {
                 // The tab's window goes: assistive technology stops finding it.
-                if let Some(tab) = own {
+                if let Some(tab) = self.window_of(connection, &app)
+                    && self
+                        .desktop
+                        .with_policy(|policy| policy.close_app_tab(&app, tab))
+                {
                     self.windows.remove(tab);
                 }
-                self.desktop.with_policy(|policy| policy.close_tab_of(&app));
             }
             FloatingSurfaceClientMessage::RetryWorkspace { .. } => {
                 self.redials.push((app.clone(), instance));
@@ -1524,12 +1587,22 @@ impl Answers<'_> {
                     .with_policy(|policy| policy.handle().edit_bar_location(tab)),
                 None => refuse(&reply, &app, &name, NO_WINDOW),
             },
-            FloatingSurfaceClientMessage::WindowOffer { offer, .. } => match own {
-                Some(tab) => self.desktop.with_policy(|policy| {
-                    policy.handle().offer_bar(tab, connection, offer);
-                }),
-                None => refuse(&reply, &app, &name, NO_WINDOW),
-            },
+            FloatingSurfaceClientMessage::WindowOffer { mut offer, .. } => {
+                // As with a bar's location, its first offer may arrive before the window
+                // maps. Only a connection naming a particular window may hand off a page.
+                offer.page = instance
+                    .and_then(|_| offer.page.as_deref().and_then(tilo_net::page_to_continue));
+                match (own, early) {
+                    (Some(tab), early) => {
+                        if let Some(early) = early {
+                            early.offer = None;
+                        }
+                        offer_bar(self.desktop, tab, connection, &workspace, offer);
+                    }
+                    (None, Some(early)) => early.offer = Some((instance, workspace, offer)),
+                    (None, None) => refuse(&reply, &app, &name, NO_WINDOW),
+                }
+            }
             FloatingSurfaceClientMessage::OpenSearch { opening, .. } => match own {
                 Some(tab) => self
                     .desktop
@@ -1656,7 +1729,7 @@ impl Answers<'_> {
             // The app's send landed on `anchor`: a window of the shell showing it, beside the
             // window that sent.
             FloatingSurfaceClientMessage::OpenFloated { anchor, .. } => {
-                self.answer_open_after_send(&app, &anchor);
+                self.answer_open_item(&app, &anchor, None, true);
             }
             // A window that runs a page engine offers its page as the thing the
             // workspace sees of it: what it draws is published on the live
@@ -1759,26 +1832,24 @@ impl Answers<'_> {
         );
     }
 
-    /// Open a window of `app` beside the one that sent from its box, showing
-    /// the item `anchor` names: the conversation a message from that box
-    /// landed in. It opens in a window of its own, over the shell as
-    /// the chord floats a window — over the place its strip gave it, the strip
-    /// sharing out the card it draws at, so it stands beside what the person
-    /// was reading instead of over it. The workspace's record keeps it there
-    /// beside its sender, for every member, and the window that sent it goes on
-    /// showing what it showed.
-    fn answer_open_after_send(&self, app: &str, anchor: &str) {
+    /// Show the item in a window of its own. A page opens in a new tab beside the one
+    /// that asked. A send opens the conversation it landed in over the shell.
+    fn answer_open_item(&self, app: &str, anchor: &str, beside: Option<u64>, floated: bool) {
         let Some(apps) = self.apps else {
             return;
         };
         // One window per item: the conversation a window already shows is that window, so a
         // second send into it raises the window it stands in instead of opening another on the
         // same conversation.
-        if self.desktop.with_policy(|policy| {
-            policy
-                .tab_showing(app, anchor)
-                .is_some_and(|tab| policy.focus_tab(tab))
-        }) {
+        let existing = self
+            .desktop
+            .with_policy(|policy| policy.tab_showing(app, anchor));
+        if let Some(tab) = existing
+            && beside.is_none_or(|source| {
+                apps.workspace_of(Some(source)).id == apps.workspace_of(Some(tab)).id
+            })
+            && self.desktop.with_policy(|policy| policy.focus_tab(tab))
+        {
             return;
         }
         // The tab is there from this frame and the window starts once the shell asks back, so the
@@ -1788,9 +1859,9 @@ impl Answers<'_> {
                 app: app.to_owned(),
                 open: None,
             },
-            None,
+            beside,
             false,
-            true,
+            floated,
             Some(anchor),
         );
     }
@@ -1805,14 +1876,7 @@ impl Answers<'_> {
         protected: bool,
         generation: Option<u64>,
     ) {
-        withhold(
-            self.withheld,
-            self.desktop,
-            self.compositor,
-            connection,
-            app,
-            protected,
-        );
+        self.withhold(connection, app, protected);
         if let Some(generation) = generation {
             tell(
                 reply,
@@ -1824,6 +1888,45 @@ impl Answers<'_> {
             );
         }
         tracing::debug!(connection, %app, protected, "capture protection asked");
+    }
+
+    /// A composited capture withholds the whole app while any of its connections asks.
+    /// Protection lasts until the last one takes its request back or closes.
+    fn withhold(&mut self, connection: u64, app: &str, protected: bool) {
+        if protected {
+            self.withheld.insert(connection, app.to_owned());
+            self.compositor.protect_app(app, true);
+        } else if self.withheld.remove(&connection).is_none() {
+            return;
+        } else {
+            if let Some(link) = self.links.get_mut(&connection) {
+                link.early.protection = None;
+            }
+            if !self.withheld.values().any(|named| named == app) {
+                self.compositor.protect_app(app, false);
+            }
+        }
+        self.publish_protection();
+    }
+
+    /// An app supplies a separate page stream for each window. Only narrow the protection
+    /// of those streams to a single tab once this connection names a window of this app.
+    /// In particular a new window that has not appeared yet is never the one in front.
+    fn publish_protection(&mut self) {
+        let windows = self
+            .withheld
+            .iter()
+            .map(|(connection, app)| {
+                let tab = self.links.get_mut(connection).and_then(|link| {
+                    let instance = link.instance.or(link.named)?;
+                    let tab = own_tab(self.desktop, app, Some(instance));
+                    link.early.protection = tab.is_none().then_some(instance);
+                    tab
+                });
+                (app.clone(), tab)
+            })
+            .collect();
+        self.desktop.set_withheld_windows(windows);
     }
 
     /// Write what the person did in the windows' bars to the app whose connection declared the
@@ -1964,6 +2067,9 @@ fn instance_of(message: &FloatingSurfaceClientMessage) -> Option<u64> {
         | FloatingSurfaceClientMessage::OpenSearch { instance, .. }
         | FloatingSurfaceClientMessage::OpenAppSearch { instance, .. }
         | FloatingSurfaceClientMessage::OpenFloated { instance, .. }
+        | FloatingSurfaceClientMessage::PageItem { instance, .. }
+        | FloatingSurfaceClientMessage::OpenTabBeside { instance, .. }
+        | FloatingSurfaceClientMessage::CloseTab { instance }
         | FloatingSurfaceClientMessage::FocusLeft { instance, .. }
         | FloatingSurfaceClientMessage::DrawsDark { instance, .. }
         | FloatingSurfaceClientMessage::WindowRecord { instance, .. }
@@ -1973,6 +2079,20 @@ fn instance_of(message: &FloatingSurfaceClientMessage) -> Option<u64> {
     }
 }
 
+/// A local item of a package's root. An app or workspace prefix, a nested path or a
+/// fragment would change what the shell launches and cannot be supplied by the client.
+fn own_item(app: &str, item: &str) -> Option<String> {
+    let (root, id) = item.strip_prefix("root-")?.split_once('/')?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 256
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
+    (valid(root) && valid(id)).then(|| tilolang_tilo::naming::resource_id(app, item))
+}
+
 /// The tab of `app` an ask about the window `instance` answers to ([`Answers::answer`]): that
 /// window's tab, or the app's window in front for an ask that names none. Never another app's.
 fn own_tab(desktop: &ShellDesktop, app: &str, instance: Option<u64>) -> Option<u64> {
@@ -1980,6 +2100,30 @@ fn own_tab(desktop: &ShellDesktop, app: &str, instance: Option<u64>) -> Option<u
         Some(instance) => policy.tab_of_instance(app, instance),
         None => policy.anchor_for(app).map(|(tab, ..)| tab),
     })
+}
+
+/// An offer follows the workspace the connection was admitted for. Another window of
+/// the same app in another workspace cannot lend it a tab for a web address.
+fn offer_bar(
+    desktop: &ShellDesktop,
+    tab: u64,
+    connection: u64,
+    workspace: &str,
+    mut offer: ui::window_toolbar::WindowOffer,
+) {
+    desktop.with_policy(|policy| {
+        let handle = policy.handle();
+        if offer.page.is_some()
+            && !handle.read(|tree| {
+                tree.workspaces.iter().any(|held| {
+                    held.policy.workspace == workspace && held.tabs().any(|window| window.id == tab)
+                })
+            })
+        {
+            offer.page = None;
+        }
+        handle.offer_bar(tab, connection, offer);
+    });
 }
 
 /// The name `message` is sent under, as an app reads it in
@@ -2023,30 +2167,6 @@ fn tell(reply: &Arc<Mutex<UnixStream>>, message: &FloatingSurfaceHostMessage, ap
             false
         }
     }
-}
-
-/// Mark the windows of `app` private (`private`) or showable again, as `connection` asks: the mark
-/// lasts while one of the app's connections asks for it, so it goes when the last one stops asking
-/// or closes.
-fn withhold(
-    withheld: &mut BTreeMap<u64, String>,
-    desktop: &ShellDesktop,
-    compositor: &mut Compositor,
-    connection: u64,
-    app: &str,
-    private: bool,
-) {
-    let asked = withheld.remove(&connection).is_some();
-    if private {
-        withheld.insert(connection, app.to_owned());
-        compositor.protect_app(app, true);
-    } else if asked && !withheld.values().any(|named| named == app) {
-        compositor.protect_app(app, false);
-    }
-    // The shell knows the same apps, so nothing it names for the compositor to draw is named for an
-    // app that keeps its content, and a card in the switcher or the overview says so instead of
-    // showing what the window holds back.
-    desktop.set_withheld_apps(withheld.values().cloned().collect());
 }
 
 /// The address `app` asks to open, when its manifest claims it: a link it declares the scheme of,
@@ -2485,6 +2605,25 @@ fn prepare_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_item_beside_a_window_stays_in_its_app() {
+        assert_eq!(
+            own_item("t.reader", "root-x2/p-0159"),
+            Some("tl:t.reader:root-x2/p-0159".to_owned())
+        );
+        for item in [
+            "tl:t.other:root-x2/p-0159",
+            "root-x2/p/second",
+            "root-x2/p#section",
+            "root-x2/",
+            "root-/page",
+            "root-x2/../resource",
+            "https://example.test/",
+        ] {
+            assert_eq!(own_item("t.reader", item), None);
+        }
+    }
 
     /// What the launcher writes before an app's sandbox starts.
     fn handshake(app: &str) -> Vec<u8> {

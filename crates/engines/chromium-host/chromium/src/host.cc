@@ -2499,7 +2499,12 @@ void Dispatch(CefRefPtr<CefDictionaryValue> d) {
   // leaving: it leaves now, or not at all. `reason` is `full` for one the app turned away at
   // once, because as many as it asks the person about already wait; the tab's record says so.
   const auto reason=[&]{return d->GetType("reason")==VTYPE_STRING?d->GetString("reason").ToString():std::string();};
-  if(op=="download_answer") { downloads->DownloadDecision(d->GetInt("id"),d->GetBool("allow"),reason());return; }
+  if(op=="download_answer") {
+    downloads->AnswerDownload(id,d->GetInt("id"),d->GetBool("allow"),reason(),
+                              d->HasKey("save_in_chromium") && d->GetBool("save_in_chromium"));
+    return;
+  }
+  if(op=="download_cancel") {downloads->CancelWindowDownload(id,d->GetInt("id"));return;}
   if(op=="departure_answer") { if(departures) departures->Answer(d->GetInt("id"),d->GetBool("allow"),reason()); return; }
   if(op=="resize") TraceGeometry("resize-dispatch",id,d->GetInt("width"),d->GetInt("height"),Number(d,"scale_factor"));
   auto found=clients.find(id);if(found!=clients.end()) found->second->Command(d);
@@ -2645,8 +2650,8 @@ class App final : public CefApp,public CefBrowserProcessHandler {
       [](int id){DownloadOwnerIdle(id);},
       []{PublishDownloadRuntime();},
       [](int id){auto found=clients.find(id);return found!=clients.end()?found->second->HoldWaitMs():int64_t{0};},note_hold);
-    // A saved download goes to the tab's window with its site's cookies; a tab that closed
-    // meanwhile has no window to take it.
+    // Only a caller running its own fetch needs this handoff. A window
+    // save continues the original request in this Chromium profile.
     downloads->SetFetch([](int owner,int id,const std::string& url,const std::string& name){HandOver(owner,id,url,name,false);});
     CreateTab(1);PublishDownloadRuntime();if(clients.empty()) CefQuitMessageLoop();
   }
@@ -2806,7 +2811,10 @@ bool ValidCommand(CefRefPtr<CefDictionaryValue> d) {
   // Why the app turned something away at once, when it did: `full`.
   auto turned_away=[&]{return !d->HasKey("reason") || (type("reason",VTYPE_STRING) && d->GetString("reason")=="full");};
   if(op=="permission_decision") return type("id",VTYPE_INT) && d->GetInt("id")>0 && type("allow",VTYPE_BOOL);
-  if(op=="download_answer") return type("id",VTYPE_INT) && d->GetInt("id")>0 && type("allow",VTYPE_BOOL) && turned_away();
+  if(op=="download_answer")
+    return type("id",VTYPE_INT) && d->GetInt("id")>0 && type("allow",VTYPE_BOOL) &&
+           (!d->HasKey("save_in_chromium") || type("save_in_chromium",VTYPE_BOOL)) && turned_away();
+  if(op=="download_cancel") return d->HasKey("tab") && type("id",VTYPE_INT) && d->GetInt("id")>0;
   if(op=="js_dialogs") return type("enabled",VTYPE_BOOL);
   if(op=="file_choosers") return type("enabled",VTYPE_BOOL);
   if(op=="file_chooser_reply") {
@@ -3426,6 +3434,7 @@ int RunHost(int argc,char** argv) {
   std::thread devtools_reader;if(devtools_read>=0) devtools_reader=std::thread([&]{ReadDevToolsReplies(stop);});
   CefRunMessageLoop();TraceGeometry("message-loop-return",0);stop=true;reader.join();if(devtools_reader.joinable())devtools_reader.join();TraceGeometry("reader-joined",0);
   extension_tabs.reset();pipe_calls.clear();clients.clear();shared_context=nullptr;request_filter=nullptr;TraceGeometry("cef-shutdown-begin",0);CefShutdown();TraceGeometry("cef-shutdown-end",0);writer.Stop();output=nullptr;
+  if(downloads) downloads->ClearWindowDownloads();
   if(clear_on_exit) { std::error_code ec;std::filesystem::remove_all(profile+"/default",ec);if(ec) {std::cerr<<"Could not clear Chromium profile: "<<ec.message()<<"\n";return 1;} }
   return writer.Failed()?1:0;
 }

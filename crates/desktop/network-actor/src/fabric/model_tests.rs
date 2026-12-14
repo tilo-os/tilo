@@ -12,6 +12,67 @@ fn stamp(device: &str, counter: u64) -> FabricStamp {
 }
 
 #[test]
+fn a_page_reply_is_ephemeral_bound_to_its_request_and_absent_from_diagnostics() {
+    let source = id("source");
+    let target = id("target");
+    let request = PersonalFabricActionEnvelope {
+        request_id: [1; 16],
+        source: source.clone(),
+        target: target.clone(),
+        issued_unix_ms: 10_000,
+        action: PersonalFabricAction::RequestPage {
+            workspace: "reading".into(),
+            tab: 7,
+            shown_ms: 9_800,
+        },
+    };
+    assert_eq!(request.validate_at(&source, &target, 10_100), Ok(()));
+    let answer = |request_id, address: Option<&str>| PersonalFabricActionEnvelope {
+        request_id: [2; 16],
+        source: target.clone(),
+        target: source.clone(),
+        issued_unix_ms: 10_150,
+        action: PersonalFabricAction::PageAnswer {
+            request_id,
+            address: address.map(|link| PageAddress(link.to_owned())),
+        },
+    };
+    let link = "https://example.org/search?q=blue+heron#birds";
+    let reply = answer(request.request_id, Some(link));
+    let wire = postcard::to_allocvec(&reply).unwrap();
+    let arrived: PersonalFabricActionEnvelope = postcard::from_bytes(&wire).unwrap();
+    assert_eq!(arrived, reply);
+    assert!(!format!("{arrived:?}").contains("heron"));
+    assert_eq!(arrived.validate_at(&target, &source, 10_200), Ok(()));
+    assert!(arrived.validate_at(&id("other"), &source, 10_200).is_err());
+    assert!(arrived.validate_at(&target, &id("other"), 10_200).is_err());
+    assert!(
+        arrived
+            .validate_at(&target, &source, 10_151 + MAX_FABRIC_ACTION_AGE_MS)
+            .is_err()
+    );
+    assert_eq!(
+        answer(request.request_id, None).validate_at(&target, &source, 10_200),
+        Ok(())
+    );
+    for invalid in [
+        answer([0; 16], Some(link)),
+        answer(request.request_id, Some("https://name:pass@example.org/")),
+        answer(request.request_id, Some("file:///home/ada/notes")),
+        answer(request.request_id, Some("https://example.org/\n")),
+        answer(
+            request.request_id,
+            Some(&format!("https://example.org/{}", "x".repeat(2048))),
+        ),
+    ] {
+        assert_eq!(
+            invalid.validate_at(&target, &source, 10_200),
+            Err(FabricError::InvalidAction)
+        );
+    }
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "one scenario test keeps each merged phase and its fresh fixture visible"

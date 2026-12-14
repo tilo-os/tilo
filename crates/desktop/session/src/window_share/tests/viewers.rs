@@ -68,6 +68,8 @@ impl Three {
     fn sharing(seeds: [u8; 3]) -> Self {
         tilo_window_share::flatpak_share::read_encoders();
         let mut host = Box::new(member(seeds[0], own_shell()));
+        admit(&host, seeds[1], Role::Editor);
+        admit(&host, seeds[2], Role::Editor);
         let window = Some(mapped(&mut host.session, APP));
         let tab = tab_of(&host.session, APP);
         share(&mut host, APP, tab);
@@ -209,7 +211,10 @@ fn watchers(host: &Member) -> Vec<(u64, bool)> {
             viewers
                 .iter()
                 .filter_map(|viewer| {
-                    Some((viewer["peer"].as_u64()?, viewer["can_control"].as_bool()?))
+                    Some((
+                        viewer["peer"].as_str()?.parse().ok()?,
+                        viewer["can_control"].as_bool()?,
+                    ))
                 })
                 .collect()
         })
@@ -228,18 +233,6 @@ fn seats(
     host: &Member,
 ) -> BTreeMap<(neighbour_wire::PeerId, neighbour_wire::SurfaceId), tilo_compositor::Seat> {
     host.session.shared.window_shares.borrow().seats.clone()
-}
-
-/// Stop showing the window another member shares, in `tab` of the workspace.
-fn unwatch(member: &mut Member, tab: u64) {
-    member
-        .session
-        .invoke(
-            SHARES_RESOURCE,
-            "unwatch",
-            &arguments(serde_json::json!({ "tab": tab.to_string(), "workspace": WORKSPACE })),
-        )
-        .expect("the window is no longer asked for");
 }
 
 /// One session shares a window of its shell and two others ask to view it at the same time: each

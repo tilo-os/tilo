@@ -161,6 +161,13 @@ impl App {
     pub(crate) fn window_offer(&mut self) -> WindowOffer {
         let (search, find) = self.window_search_offer_and_abilities();
         WindowOffer {
+            page: if self.withholds_captures() {
+                None
+            } else {
+                crate::window_toolbar::offered_page()
+                    .as_deref()
+                    .and_then(tilo_net::page_to_continue)
+            },
             search,
             count: self.floating.window_bar.driver.count().map(Into::into),
             history: self.window_history_control().map(Into::into),

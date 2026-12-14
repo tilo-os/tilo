@@ -70,6 +70,9 @@ pub enum Ask {
     /// which holds nothing the person signed in to and goes when the window does. Asked before
     /// the page says anything else, since it settles which engine the page has.
     Private,
+    /// A page opened for an agent, including a link from another visitor window. Its
+    /// isolated profile holds departures for review and cannot use the person's accounts.
+    Visitor,
     /// The page's profile opens signed in to the sites the person brought their sign-ins of from
     /// a browser of theirs ([`crate::PageSession::open_sign_ins`]). A private page opens none.
     SignIns,
@@ -78,8 +81,11 @@ pub enum Ask {
     Accounts,
     /// The page opens the person's website account `account` (Slack, Discord) on a profile of
     /// its own, signed in as it. Asked before the page says anything else, since it settles which
-    /// engine the page has.
-    Account { account: String },
+    /// engine the page has. A link opened by the account names its own first address.
+    Account {
+        account: String,
+        url: Option<String>,
+    },
     /// The person's website account `account` is removed: its profile on this device, then the
     /// account itself from the workspace ([`crate::PageSession::forget_account`]).
     ForgetAccount { account: String },
@@ -108,6 +114,8 @@ pub enum Ask {
     /// Ask the page again what a request for `url` carries, for the download the person
     /// retries, whose job ended as `job`.
     DownloadAgain { url: String, job: String },
+    /// Stop a transfer the current page is saving, by its original receipt.
+    CancelDownload { transfer: String },
 }
 
 /// Read a request an app's action wrote.
@@ -337,6 +345,7 @@ pub fn decode(request: &str) -> Result<Ask, String> {
         "asks" => Ask::Asks,
         // A private page's window starts its engine on a profile of its own.
         "private" => Ask::Private,
+        "visitor" => Ask::Visitor,
         // A page of the person's own opens signed in where they brought their sign-ins.
         "sign_ins" => Ask::SignIns,
         // The person's website accounts that open in a window of their own, and a page that
@@ -346,6 +355,7 @@ pub fn decode(request: &str) -> Result<Ask, String> {
             account: text(&value, "account")
                 .filter(|account| !account.is_empty())
                 .ok_or_else(|| "an account's page names its account".to_owned())?,
+            url: text(&value, "url").filter(|url| !url.trim().is_empty()),
         },
         "forget_account" => Ask::ForgetAccount {
             account: text(&value, "account")
@@ -480,8 +490,11 @@ pub fn decode(request: &str) -> Result<Ask, String> {
             origin: text(&value, "origin").unwrap_or_default(),
             ask: credential(&value)?,
         },
-        // The person's answer to a download the page offered: a saved one is handed to the
-        // app, which fetches it as a job of its own.
+        "cancel_download" => Ask::CancelDownload {
+            transfer: text(&value, "job")
+                .ok_or_else(|| "a cancellation names its transfer".to_owned())?,
+        },
+        // The person's answer to a download the page offered.
         "answer_download" => Ask::Command(WebViewCommand::AnswerDownload {
             id: integer(&value, "ask_id").unwrap_or_default(),
             leaving: if flag(&value, "allow") {

@@ -281,7 +281,6 @@ const PROFILE_OPS: &[&str] = &[
     "clear_data",
     "clear_on_exit",
     "site_exceptions",
-    "download_answer",
     "download_cancel",
     "download_retry",
     "download_cancel_all",
@@ -800,7 +799,10 @@ impl ClientLink {
 }
 
 /// Opens a client engine over an accepted owner connection.
-pub(super) fn connect(connection: Connection) -> Result<Arc<ChromiumEngine>, String> {
+pub(super) fn connect(
+    connection: Connection,
+    downloads: super::downloads::Transfers,
+) -> Result<Arc<ChromiumEngine>, String> {
     let tx = Arc::new(CommandQueue::default());
     let routes: Routes = Arc::default();
     let download_events = Arc::new(Mutex::new(VecDeque::new()));
@@ -847,7 +849,10 @@ pub(super) fn connect(connection: Connection) -> Result<Arc<ChromiumEngine>, Str
         service_session: None,
         exited: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared {
+        downloads,
+        ..Shared::default()
+    });
     let tab = runtime
         .link
         .as_ref()

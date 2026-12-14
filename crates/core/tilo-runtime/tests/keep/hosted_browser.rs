@@ -55,6 +55,8 @@ const WINDOW_REVISION: &str = "window";
 /// The record the window was opened on: the workspace's one Browser record, which its VM is
 /// confined to.
 const WINDOW_RECORD: &str = tilo_workspace_service::environment::VM_RECORD;
+/// The visitor window's own page item. Opening the VM grants no additional record channels.
+const PAGE_ITEM: &str = "home/current";
 
 /// Places environments in-process: each "environment" is the workspace's VM daemon, which
 /// makes its own key and logs in with the ticket the server served for it, as the daemon in the
@@ -164,6 +166,7 @@ impl BrowserSessions for InProcessEnvironments {
         self.log_in(material);
         Ok(Started {
             provider: WINDOW.into(),
+            record: PAGE_ITEM.into(),
         })
     }
 
@@ -222,7 +225,7 @@ fn as_asked(asker: &TestDevice, mut request: InvokeRequest) -> InvokeRequest {
 
 /// The window's page, as its page actions name it: the Browser's page record the open answered.
 fn the_page() -> PageWindow {
-    PageWindow::new(WINDOW, WINDOW_RECORD)
+    PageWindow::new(WINDOW, PAGE_ITEM)
 }
 
 /// The page action `action` of the window, asked by `asker`.
@@ -1044,6 +1047,7 @@ async fn opening_browser_places_an_environment_whose_session_holds_the_window() 
     let fixture = fixture(Arc::new(Counting::default())).await;
     let window = fixture.browsers.window(WS).unwrap();
     assert_eq!(window.provider, WINDOW);
+    assert_eq!(window.record, PAGE_ITEM);
     assert_eq!(fixture.environments.starts(), 1, "one environment opened");
     let material = fixture.environments.material();
     assert_eq!(material.record, WINDOW_RECORD);
@@ -1138,6 +1142,15 @@ async fn a_page_action_reaches_the_window_as_the_caller() {
     let remote = asking(&linked, WS_NAME).await;
     let caller = linked.caller(fixture.user.user_pk);
 
+    for wrong in [WINDOW_RECORD, "home/previous"] {
+        let misplaced = invoke_with_id(
+            InvocationId::new(),
+            PageWindow::new(WINDOW, wrong).target("read_page"),
+            InvokeArgument::None,
+        );
+        let message = RemoteActionMessage::Invoke(as_asked(&fixture.agent, misplaced));
+        assert!(fixture.browsers.route(WS, &caller, &message).is_none());
+    }
     let id = InvocationId::new();
     let receipt = tilo_test_env::within(
         "the window answers the page action",
@@ -1220,8 +1233,8 @@ async fn the_host_lists_the_window_and_hands_its_listing_to_it() {
         .unwrap_or_else(|| panic!("the window is listed: {:?}", page.providers));
     assert_eq!(window.app_id, "so.tilo.browser");
     assert_eq!(
-        window.document_id, WINDOW_RECORD,
-        "on the record it was opened on"
+        window.document_id, PAGE_ITEM,
+        "the page the window actually serves"
     );
     assert_eq!(
         window.workspace, WS_NAME,
@@ -1257,7 +1270,7 @@ async fn the_host_lists_the_window_and_hands_its_listing_to_it() {
         .expect("the window lists the Browser's fill of a secret");
     assert_eq!(
         fill.address.resource,
-        format!("tl:so.tilo.browser:{WINDOW_RECORD}")
+        format!("tl:so.tilo.browser:{PAGE_ITEM}")
     );
     let params: Vec<&str> = fill.params.iter().map(|param| &*param.name).collect();
     assert_eq!(params, ["element", "item"]);

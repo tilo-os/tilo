@@ -105,6 +105,7 @@ struct Running {
     child: Option<Child>,
     started_ms: u64,
     provider: Option<String>,
+    page: Option<String>,
     used_ms: u64,
     /// What was launched for it and it has not taken yet.
     queued: Vec<Launch>,
@@ -127,6 +128,7 @@ impl Running {
         Shown {
             running: self.running(),
             provider: self.provider.clone(),
+            page: self.page.clone(),
             used_ms: self.used_ms,
         }
     }
@@ -235,9 +237,14 @@ impl VmEnvironment {
         let now = tilo_clock::unix_now_ms();
         let mut state = self.state.lock_recover();
         match report {
-            Report::Up { holds, provider } => {
+            Report::Up {
+                holds,
+                provider,
+                page,
+            } => {
                 let running = state.of(holds);
                 running.provider = Some(provider);
+                running.page = page;
                 running.used_ms = now;
             }
             Report::Used { holds } => state.of(holds).used_ms = now,

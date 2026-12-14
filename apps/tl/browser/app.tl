@@ -4,6 +4,7 @@ app so.tilo.browser "Browser" (
     tagline: "Web browser with ad blocking and Chrome extensions",
     engine: "tilo-runtime/2026.10.23-chromium",
     keywords: ["web", "internet", "surf", "website", "url", "www", "web browser", "chrome", "safari", "edge", "firefox", "browser", "browsen", "webseite", "internetseite", "webbrowser", "netz", "surfen"],
+    document: browser.pages,
     schemes: ["http", "https", "web+search"],
 )
 
@@ -45,7 +46,7 @@ type AccountFacts {
 
 /// One person's library window: the section it shows and the words they filter it by, so what one
 /// person searches for never hides pages from anyone else.
-type Library (readers: author) {
+type Library (readers: author here) {
     /// The section shown: `history`, `bookmarks`, `downloads` or `extensions`.
     section: Text = "history"
     /// What the person typed to filter the section; empty while they filter nothing.
@@ -54,7 +55,7 @@ type Library (readers: author) {
 
 /// A page the person visited: where it is, what it was called when they last read it, and when
 /// that was. Visiting it again counts up rather than making a second visit.
-type Visit (title: title) {
+type Visit (title: title, readers: author) {
     url: Text
     title: Text
     /// When the person last opened it, on their clock.
@@ -70,7 +71,7 @@ type Visit (title: title) {
 
 /// A page taken in from another browser's history, kept beside the visits this browser made and
 /// counted apart, so importing the same history twice keeps one page.
-type ImportedVisit (title: title) {
+type ImportedVisit (title: title, readers: author) {
     url: Text
     title: Text
     last: Time
@@ -105,7 +106,7 @@ type Suggestion {
 }
 
 /// A site's remembered form: what it asked and what it called each question, never an answer.
-type RememberedForm (title: label) {
+type RememberedForm (title: label, readers: author) {
     /// The site's origin (`https://example.org`), as tracker protection knows it too.
     origin: Text
     /// The form's shape, which names the same form on a later visit and stops naming it once the
@@ -153,22 +154,20 @@ type Address (title: label) {
     country: Text = ""
 }
 
-/// A page open in a window: its address, what it is called, and what was done in it, newest
-/// last. The page itself lives in the engine on this device; what every member of the workspace
-/// reads of it is this. A private window's page stays on the device it was opened on, its
-/// author's alone, and goes when its window closes or the device stops.
-type Page (title: title, readers: author here until shared) {
+/// A window's live page belongs to its engine on this device. Each window navigates
+/// independently. A viewer who chooses to watch receives the masked page from the session.
+type Page (title: title, readers: author here) {
     url: Text
     title: Text
-    /// History is paused in this page's window: pages opened there are not added to the person's
-    /// history.
+    /// An address the engine refused before the window could display it.
+    retry_address: Text = ""
+    load_error: Text = ""
+    /// Pause recording visits from this window.
     paused: Bool = false
-    /// Every member of the workspace reads the page. A private window's page is not shared: it
-    /// stays on this device, never written to disk or sent anywhere, so no other member, agent
-    /// or device of the person reads it. Its engine runs on a profile of its own, which holds
-    /// nothing the person signed in to, is not offered their saved logins, and goes when the
-    /// window closes, as the page does. Nothing it opens joins the person's history.
-    shared: Bool = true
+    /// A private window uses a disposable profile with no saved sign-ins. Its children inherit
+    /// this mode and its downloads stay with the window until it closes.
+    private_window: Bool = false
+    downloads: Collection<Download>
     /// The page was opened for an agent, which browses it as any visitor would: in every window
     /// it opens in, its engine runs on a profile of its own, which holds none of the person's
     /// cookies or sign-ins, is not offered their saved logins, and goes when the window closes.
@@ -301,19 +300,19 @@ type PageMedia (title: label) {
     label: Text = ""
 }
 
-/// One file the Browser downloads, from any of its windows: where it comes from, what it is
-/// called, and the device job that fetches it into the person's Downloads. How far it has come
-/// and where it went are the job's, read as it moves; the job goes on when the window closes.
-type Download (title: name) {
+/// One file the Browser downloads. A page saves its approved response through the
+/// system picker. An address fetched by a background job can outlive its window.
+type Download (title: name, readers: author) {
     url: Text
     name: Text
     /// The job fetching it: a retry starts another, which the download keeps instead.
     job: Text = ""
-    /// Where a download an extension started stands, as the page's engine, which saves it,
-    /// tells: none for one the Browser fetches itself.
+    /// Progress reported by the page's engine or its system picker.
     seen: Option<DownloadJob> = .none
-    /// The page engine's number for a download an extension started.
+    /// The page engine's number for this download.
     engine: Int = 0
+    /// The receipt of a page transfer. An engine number can repeat in a different window.
+    transfer: Text = ""
 
     search {
         sort name a_z
@@ -346,6 +345,7 @@ type DownloadAsk {
     url: Text
     name: Text
     request: Text
+    private_window: Bool = false
 }
 
 /// What a site's connection, its permissions and its stored data are, as the page's window last
@@ -648,9 +648,8 @@ type WebsiteAccount (readers: author) {
     title: Text
 }
 
-/// The workspace's browser: what the person set, the sites they saved and visited, the forms
-/// their pages asked, and the addresses they fill forms with. One workspace holds one, and each
-/// member sees the same one.
+/// Browser settings and saved resources in this workspace. Each member has their own
+/// visits and remembered forms. A live page belongs to the window that opened it.
 type Browser {
     /// Tracker and advertisement blocking is on for every site but the ones named below.
     adblock: Bool = true
@@ -678,7 +677,7 @@ type Browser {
     addresses_enabled: Bool = false
     /// The extensions installed on this device, as a page's window last listed them.
     extensions: Collection<Extension>
-    /// The files downloaded from every window, newest last: each outlives the page it came from.
+    /// The person's background jobs and finished downloads from ordinary windows.
     downloads: Collection<Download>
     /// What installing, turning on or removing an extension came to, in the person's words:
     /// empty while there is nothing to say.
@@ -687,7 +686,7 @@ type Browser {
     libraries: Collection<Library>
 }
 
-root Browser
+root browser: Browser
 
 default view page_window for Browser
 
@@ -701,18 +700,41 @@ default view address_page for Address
 
 /// Opens a page in a window of its own. Every window of the app is one page; what it shows, its
 /// address and its own back and forward are the system's.
-primary action new_page(b: Browser) -> Page (icon: .plus, label: "New page", key: "Ctrl+T") {
+primary action new_page(b: Browser) -> Page (icon: .plus, label: "New page") {
     b.pages.insert(Page(url: b.homepage, title: ""))
 }
 
-/// Opens a window that browses privately: nothing it reads, signs in to or downloads joins what
-/// this device keeps of the person.
+/// Open another page in the current browsing mode. A private page starts with a blank address.
+primary action new_related_page(p: Page) -> Page (icon: .plus, label: "New page", key: "Ctrl+T") {
+    let b = root Browser
+    b.pages.insert(related_page(p, if isolated(p) or p.account != "" { "" } else { b.homepage }))
+}
+
+/// Private windows and visitor sessions keep all browsing metadata with their own page.
+fn isolated(p: Page) -> Bool {
+    p.private_window or p.visitor
+}
+
+/// Both the new-page command and a link opening a new window keep the source profile.
+fn related_page(p: Page, url: Text) -> Page {
+    Page(
+        url: url,
+        title: "",
+        private_window: p.private_window,
+        visitor: p.visitor,
+        paused: p.paused,
+        account: p.account,
+    )
+}
+
+/// Open a separate window with a disposable profile. Closing the window clears
+/// its download list. Files remain where the person chose to save them.
 action new_private_page(b: Browser) -> Page (
     icon: .eye_off,
     label: "New private window",
     key: "Ctrl+Shift+P",
 ) {
-    b.pages.insert(Page(url: b.homepage, title: "", shared: false))
+    b.pages.insert(Page(url: "", title: "", private_window: true))
 }
 
 /// Opens a website account of the person's (Slack, Discord) in a window of its own, on a profile of
@@ -752,19 +774,10 @@ destructive action remove_account(
     return .ok(true)
 }
 
-/// A private window closed: its page goes with it, so nothing of it outlives the window.
-closed action close_private_page(p: Page) {
-    if not p.shared {
-        let b = root Browser
-        b.pages.remove(p)
-    }
-}
-
-/// The browser opens on a page: a workspace with none gets its home page as one.
-initial action start(b: Browser) {
-    if b.pages.is_empty() {
-        b.pages.insert(Page(url: b.homepage, title: ""))
-    }
+/// Closing a window releases its page, including its actions and private download metadata.
+closed action close_page(p: Page) {
+    let b = root Browser
+    b.pages.remove(p)
 }
 
 /// Opens an address in a page of its own, or asks the search engine for what was typed when it
@@ -1058,12 +1071,10 @@ action submit_page(
 
 /// Keeps a page the page opened in a window of its own as a page of this browser, as its window
 /// hands it over: a plain new tab, or a popup a window could not show beside the page.
-action open_from_page(p: Page, url: Text, popup: Bool) {
-    let url = normalized(url)
-    if url != "" {
-        let b = root Browser
-        b.pages.insert(Page(url: url, title: ""))
-    }
+action open_from_page(p: Page, url: Text, popup: Bool) -> Page {
+    require normalized(url) != "" "Open a web address"
+    let b = root Browser
+    b.pages.insert(related_page(p, normalized(url)))
 }
 
 /// Writes the pages the page can go to one way into its record, as its window hands them over:
@@ -1165,13 +1176,23 @@ action navigate(p: Page, url: Text) -> Answer uses page (
     let url = resolve(root Browser, url)
     let request = json.encode(Ask(op: "navigate", url: .some(url)))
     let answer = ask_page(p, request)
-    p.url = url
+    if answer.ok {
+        p.retry_address = ""
+        p.load_error = ""
+        p.url = if answer.url == "" { url } else { answer.url }
+    } else {
+        p.retry_address = url
+        p.load_error = if answer.message != "" { answer.message } else { answer.code }
+    }
     answer
 }
 
 /// What Enter in the address does: what follows an extension's keyword goes to the extension,
 /// which hears of it and goes where it sends the page; anything else is an address to go to.
 action submit_address(p: Page, typed: Text) -> Answer uses page {
+    if isolated(p) {
+        return navigate(p, typed)
+    }
     let b = root Browser
     match addressed_to(b, typed) {
         .some(a) => enter_omnibox(p, a.text),
@@ -1348,11 +1369,13 @@ action refresh_page(p: Page) -> Answer uses page (
 /// asks and shows before anyone looks. A window opened for an agent opens none of them, says so,
 /// and the page browses as a visitor from then on, whichever window shows it.
 opened action opened_page(p: Page) uses page {
-    if not p.shared or p.visitor {
-        let _ = page.call(json.encode(Ask(op: "private")))
+    if isolated(p) {
+        let _ = page.call(
+            json.encode(Ask(op: if p.private_window { "private" } else { "visitor" })),
+        )
     } else {
         let asked = if p.account != "" {
-            Ask(op: "account", account: .some(p.account))
+            Ask(op: "account", account: .some(p.account), url: .some(p.url))
         } else { Ask(op: "sign_ins") }
         match json.parse(page.call(json.encode(asked))) {
             .ok(answer) => {
@@ -1442,7 +1465,11 @@ action download(
     require url.trim() != "" "Type the address to download"
     let address = url.trim()
     let b = root Browser
-    let retried = b.downloads.find(d -> again != "" and retry_key(d) == again)
+    let retried = if isolated(p) {
+        p.downloads.find(d -> again != "" and retry_key(d) == again)
+    } else {
+        b.downloads.find(d -> again != "" and retry_key(d) == again)
+    }
     if again != "" and retried == .none {
         return Answer(message: std.say("The download was retried already"))
     }
@@ -1451,7 +1478,9 @@ action download(
     } else if name == "" { address.split("/").last() ?? address } else { name }
     match engine.start(
         "download",
-        json.encode(DownloadAsk(url: address, name: name, request: request)),
+        json.encode(
+            DownloadAsk(url: address, name: name, request: request, private_window: isolated(p)),
+        ),
     ) {
         .ok(said) => {
             let job = started_job(said)
@@ -1459,12 +1488,22 @@ action download(
                 d.job = job
                 d.seen = .none
                 d.engine = 0
+                d.transfer = ""
+            } else if isolated(p) {
+                p.downloads.insert(Download(url: address, name: called, job: job))
             } else {
                 b.downloads.insert(Download(url: address, name: called, job: job))
             }
-            Answer(ok: true, message: std.say("Downloading {called}"))
+            Answer(
+                ok: true,
+                message: if isolated(p) {
+                    std.say("Download started")
+                } else { std.say("Downloading {called}") },
+            )
         }
-        .err(why) => Answer(message: why),
+        .err(why) => Answer(
+            message: if isolated(p) { std.say("The download could not start") } else { why },
+        ),
     }
 }
 
@@ -1477,9 +1516,8 @@ fn started_job(said: Text) -> Text {
     }
 }
 
-/// Keeps where a download an extension started stands, as the page's engine, which saves it,
-/// tells: the Browser's one list shows it with the rest. The window raises it as the download
-/// moves; a person, agent or script never does.
+/// Records progress from the page's engine. A save is complete once the
+/// system picker confirms that it wrote the chosen file.
 action note_extension_download(
     p: Page,
     id: Int,
@@ -1490,6 +1528,7 @@ action note_extension_download(
     received: Int,
     total: Int,
     error: Text,
+    transfer: Text = "",
 ) {
     let b = root Browser
     let now = DownloadJob(
@@ -1500,11 +1539,34 @@ action note_extension_download(
         name: name,
         error: error,
     )
-    if let d = b.downloads.find(d -> d.engine == id and d.url == url and d.seen != .none) {
-        d.seen = .some(now)
-    } else {
-        b.downloads.insert(Download(url: url, name: name, seen: .some(now), engine: id))
+    // A running transfer and its chooser belong only to the window that can
+    // cancel them. Closing the page removes them even if its engine never replies.
+    let held = p.downloads.find(d -> same_transfer(d, id, url, transfer))
+    if not isolated(p) and transfer != "" and b.downloads.any(d -> d.transfer == transfer) {
+        return
     }
+    if isolated(p) or now.state == "running" or now.state == "choosing" {
+        if let d = held {
+            d.seen = .some(now)
+        } else {
+            p.downloads.insert(
+                Download(url: url, name: name, seen: .some(now), engine: id, transfer: transfer),
+            )
+        }
+        return
+    }
+    // A finished item has a fresh history. It carries no record of what was
+    // in the window while a response or the person's choice was pending.
+    if let d = held { p.downloads.remove(d) }
+    b.downloads.insert(
+        Download(url: url, name: name, seen: .some(now), engine: id, transfer: transfer),
+    )
+}
+
+fn same_transfer(d: Download, id: Int, url: Text, transfer: Text) -> Bool {
+    d.seen != .none
+        and d.transfer == transfer
+        and (transfer != "" or d.engine == id and d.url == url)
 }
 
 /// The engine's word for where a download stands, as a job says it.
@@ -1512,13 +1574,29 @@ fn extension_download_state(state: Text) -> Text {
     if state == "progress" { "running" } else if state == "complete" { "done" } else { state }
 }
 
+/// Only the page that started a transfer can stop it. The person's ordinary
+/// library also holds background jobs and terminal records.
+fn available_download(p: Page, d: Download) -> Bool {
+    p.downloads.contains(d) or not isolated(p) and browser.downloads.contains(d)
+}
+
 /// Stops a download that is still going: what it saved so far is removed.
-action cancel_download(d: Download) -> Answer (icon: .x, label: "Cancel the download") {
-    require d.job != "" "The download has not started"
+action cancel_download(p: Page, d: Download) -> Answer uses page (
+    icon: .x,
+    label: "Cancel the download",
+) {
+    require available_download(p, d) "Cancel this download in its original window"
+    require d.transfer == "" or p.downloads.contains(d) "Cancel this download in its original window"
+    require d.job != "" or d.transfer != "" "The download has not started"
+    if d.transfer != "" {
+        return page_answered(
+            page.call(json.encode(Ask(op: "cancel_download", job: .some(d.transfer)))),
+        )
+    }
     if engine.cancel(d.job) {
-        Answer(ok: true, message: std.say("Cancelled {d.name}"))
+        Answer(ok: true, message: std.say("Download cancelled"))
     } else {
-        Answer(message: std.say("{d.name} is no longer downloading"))
+        Answer(message: std.say("The download has already ended"))
     }
 }
 
@@ -1529,6 +1607,8 @@ action retry_download(p: Page, d: Download) -> Answer uses page (
     icon: .refresh,
     label: "Retry the download",
 ) {
+    require available_download(p, d) "Retry this download in its original profile"
+    require d.url != "" "Start this download again from the page"
     page_answered(
         page.call(
             json.encode(Ask(op: "download_again", url: .some(d.url), job: .some(retry_key(d)))),
@@ -1596,20 +1676,25 @@ action note_print(p: Page, ok: Bool, path: Text, name: Text, message: Text) uses
 }
 
 /// Opens a saved download in the app that opens its kind, through the system's one open.
-action open_download(name: Text, path: Text) uses files (
+action open_download(p: Page, name: Text, path: Text) uses files (
     icon: .external_link,
     label: "Open the download",
 ) {
     require path != "" "Save the download first"
     match File.open(path) {
-        .ok => Answer(ok: true, message: "Opened {name}"),
-        .err(why) => Answer(message: why),
+        .ok => Answer(
+            ok: true,
+            message: if isolated(p) { std.say("File opened") } else { std.say("Opened {name}") },
+        ),
+        .err(why) => Answer(
+            message: if isolated(p) { std.say("The file could not be opened") } else { why },
+        ),
     }
 }
 
 /// Shows where a saved download stands in Files, with the file marked: the system's one place for
 /// what a window saved.
-action reveal_download(path: Text) (icon: .folder, label: "Show the download in Files") {
+action reveal_download(p: Page, path: Text) (icon: .folder, label: "Show the download in Files") {
     require path != "" "Save the download first"
     files.show(files.files, path)
 }
@@ -1967,6 +2052,9 @@ action remember_omnibox(p: Page, id: Text, name: Text, text: Text, rows: Text) {
 /// What the person typed in the page's address: when it starts with an extension's keyword and a
 /// space, what follows is the extension's, which hears of each change.
 action typed_address(p: Page, typed: Text) -> Answer uses page {
+    if isolated(p) {
+        return Answer(ok: true)
+    }
     let b = root Browser
     let request = match addressed_to(b, typed) {
         .some(a) => json.encode(
@@ -1985,11 +2073,17 @@ action typed_address(p: Page, typed: Text) -> Answer uses page {
 
 /// The person left the address without Enter: the extension hears of it.
 agents action address_left(p: Page) -> Answer uses page {
+    if isolated(p) {
+        return Answer(ok: true)
+    }
     page_answered(page.call(json.encode(Ask(op: "address_left"))))
 }
 
 /// The person pressed Enter, or chose one of the rows: the extension hears what it was given.
 action enter_omnibox(p: Page, text: Text) -> Answer uses page {
+    if isolated(p) {
+        return navigate(p, text)
+    }
     page_answered(page.call(json.encode(Ask(op: "address_entered", text: .some(text)))))
 }
 
@@ -2564,7 +2658,9 @@ action went_to(p: Page, url: Text) uses time {
         p.pip = false
     }
     p.url = url
-    if not p.paused and p.shared { arrived_at(root Browser, url) }
+    p.retry_address = ""
+    p.load_error = ""
+    if not p.paused and not isolated(p) { arrived_at(root Browser, url) }
 }
 
 /// Pauses or resumes the person's history in a page's window.
@@ -2865,6 +2961,9 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
     let op = match json.parse(request) {
         .ok(value) => json_text(value, "op"),
         .err(_) => "",
+    }
+    if p.steps.len() >= 1000 {
+        if let oldest = p.steps.first() { p.steps.remove(oldest) }
     }
     let value = match json.parse(raw) {
         .ok(value) => value,
@@ -3392,19 +3491,43 @@ fn epoch(seconds: Float) -> Time {
     Time("1970-01-01T00:00:00Z") + Duration(seconds.to_int())
 }
 
-/// The browser's window: the page it shows, or, in a workspace that has none, an empty window
-/// that offers one.
+/// The window shows the page selected by its own engine. The layout only names the window.
 view page_window(b: Browser) {
+    state active: Option<Page> = .none kept
+    on show(item: Page): set(active, .some(item))
     // The library's sections and the settings are places of the window: the palette, an agent and
     // a script open them by the same actions the menu does.
-    on show history "History": open_library(b, "history").then(open(b, view: library))
-    on show bookmarks "Bookmarks": open_library(b, "bookmarks").then(open(b, view: library))
-    on show downloads "Downloads": open_library(b, "downloads").then(open(b, view: library))
-    on show extensions "Extensions": open_library(b, "extensions").then(open(b, view: library))
+    on show history "History": if let p = active {
+        if isolated(p) {
+            open(p, view: ordinary_library)
+        } else {
+            open_library(b, "history").then(open(p, view: library))
+        }
+    } else { new_page(b) }
+    on show bookmarks "Bookmarks": if let p = active {
+        if isolated(p) {
+            open(p, view: ordinary_library)
+        } else {
+            open_library(b, "bookmarks").then(open(p, view: library))
+        }
+    } else { new_page(b) }
+    on show downloads "Downloads": if let p = active {
+        if isolated(p) {
+            open(p, view: private_downloads)
+        } else {
+            open_library(b, "downloads").then(open(p, view: library))
+        }
+    } else { new_page(b) }
+    on show extensions "Extensions": if let p = active {
+        if isolated(p) {
+            open(p, view: ordinary_library)
+        } else {
+            open_library(b, "extensions").then(open(p, view: library))
+        }
+    } else { new_page(b) }
     on show settings "Browser settings": open(b, view: browser_settings)
     on show page "Page": open(b, view: page_window)
-    let first = b.pages.find(p -> true)
-    if let p = first {
+    if let p = active {
         // The page the window draws is drawn through its own view (`show`), so what the window
         // shows is published with it: the page's address, its back and forward and its own
         // actions are callable by the person, an agent and a walk alike.
@@ -3430,38 +3553,47 @@ view page_window(b: Browser) {
 view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
     ui.MenuButton("Page", icon: .menu) {
         ui.MenuItem("New page", icon: .plus) {
-            on choose: new_page(b)
+            on choose: new_related_page(p)
         }
-        ui.MenuItem("New private window", icon: .eye_off) {
+        ui.MenuItem("New private window", icon: .eye_off, key: "Ctrl+Shift+P") {
             on choose: new_private_page(b)
         }
-        for a in b.accounts {
-            ui.MenuItem(std.say("Open {a.title}"), icon: .user) {
-                on choose: open_account(b, a)
+        if isolated(p) {
+            ui.MenuItem("Downloads", icon: .download) {
+                on choose: open(p, view: private_downloads)
+            }
+        } else {
+            for a in b.accounts {
+                ui.MenuItem(std.say("Open {a.title}"), icon: .user) {
+                    on choose: open_account(b, a)
+                }
+            }
+            for a in b.accounts {
+                ui.MenuItem(std.say("Remove {a.title}"), icon: .trash) {
+                    on choose: remove_account(p, a)
+                }
+            }
+            ui.MenuItem("History", icon: .clock) {
+                on choose: open_library(b, "history").then(open(p, view: library))
+            }
+            ui.MenuItem("Bookmarks", icon: .star) {
+                on choose: open_library(b, "bookmarks").then(open(p, view: library))
+            }
+            ui.MenuItem("Downloads", icon: .download) {
+                on choose: open_library(b, "downloads").then(open(p, view: library))
+            }
+            ui.MenuItem("Extensions", icon: .puzzle) {
+                on choose: open_library(b, "extensions").then(open(p, view: library))
+            }
+            ui.MenuItem("Find this page’s logins", icon: .key) {
+                on choose: discover_logins(p)
+            }
+            ui.MenuItem("Saved logins", icon: .key) {
+                on choose: list_saved_logins(p)
             }
         }
-        for a in b.accounts {
-            ui.MenuItem(std.say("Remove {a.title}"), icon: .trash) {
-                on choose: remove_account(p, a)
-            }
-        }
-        ui.MenuItem("History", icon: .clock) {
-            on choose: open_library(b, "history").then(open(b, view: library))
-        }
-        ui.MenuItem("Bookmarks", icon: .star) {
-            on choose: open_library(b, "bookmarks").then(open(b, view: library))
-        }
-        ui.MenuItem("Downloads", icon: .download) {
-            on choose: open_library(b, "downloads").then(open(b, view: library))
-        }
-        ui.MenuItem("Extensions", icon: .puzzle) {
-            on choose: open_library(b, "extensions").then(open(b, view: library))
-        }
-        ui.MenuItem("Find this page’s logins", icon: .key) {
-            on choose: discover_logins(p)
-        }
-        ui.MenuItem("Saved logins", icon: .key) {
-            on choose: list_saved_logins(p)
+        ui.MenuItem("Page activity", icon: .clock) {
+            on choose: open(p, view: page_activity)
         }
         ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
             on choose: print_page(p)
@@ -3469,8 +3601,10 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
         ui.MenuItem("Browser settings", icon: .settings) {
             on choose: open(b, view: browser_settings)
         }
-        ui.MenuItem("Bookmark this page", icon: .star) {
-            on choose: bookmark(b, p.url, .some(p.title))
+        if not isolated(p) and p.url != "" {
+            ui.MenuItem("Bookmark this page", icon: .star) {
+                on choose: bookmark(b, p.url, .some(p.title))
+            }
         }
         ui.MenuItem("Reader view", icon: .book_open) {
             on choose: set(reading, not reading).then(reader(p, not reading))
@@ -3523,7 +3657,7 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
             on choose: read_site(p)
         }
         for e in b.extensions {
-            if e.enabled and e.side_panel {
+            if not isolated(p) and e.enabled and e.side_panel {
                 ui.MenuItem("Open {e.name}’s side panel", icon: .panel_right) {
                     on choose: open_side_panel(p, e)
                 }
@@ -3532,7 +3666,7 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
         ui.MenuItem("Developer tools", icon: .code) {
             on choose: developer_tools(p)
         }
-        if origin_of(p.url) != "" {
+        if not isolated(p) and origin_of(p.url) != "" {
             let site = origin_of(p.url)
             if b.sites_without_protection.contains(site) {
                 ui.MenuItem("Turn tracker protection on for this site", icon: .shield) {
@@ -3553,13 +3687,13 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
 /// A page's own window: the page itself, with its address and navigation, whether its history
 /// is paused, and what was done in it.
 view page_view(p: Page) {
-    state address: Text = ""
+    state address: Text = "" kept
     // What the address bar's suggestions answer: what was typed, once the typing paused.
-    state settled: Text = ""
-    state failed: Text = ""
-    state zoom: Float = p.zoom_level
-    state reading: Bool = false
-    state answer_text: Text = ""
+    state settled: Text = "" kept
+    state failed: Text = "" kept
+    state zoom: Float = p.zoom_level kept
+    state reading: Bool = false kept
+    state answer_text: Text = "" kept
     let b = root Browser
     if p.fullscreen {
         page_presented(p, failed)
@@ -3594,25 +3728,28 @@ view page_view(p: Page) {
                             on press: float_page_video(p, not p.pip)
                         }
                     }
-                    ui.Button("Pause history", icon: .clock, toggled: p.paused) {
-                        on press: toggle_pause(p)
+                    if not isolated(p) {
+                        ui.Button("Pause history", icon: .clock, toggled: p.paused) {
+                            on press: toggle_pause(p)
+                        }
                     }
                 }
             }
             content: {
                 stack(fill: 1.0, gap: .none) {
                     page_banners(p)
-                    page_address(b, p, address, settled, zoom, reading)
+                    page_address(b, p, address, settled, zoom, reading, failed)
                     page_extension_bar(b, p)
-                    page_suggestions(b, p, address, settled)
+                    page_suggestions(b, p, address, settled, failed)
                     page_find(p)
                     page_progress(p)
                     page_body(b, p, failed)
                     page_dialog(p, answer_text)
                     page_logins(p)
                     page_site(p)
-                    page_downloads(b, p)
-                    page_steps(p)
+                    if not isolated(p) {
+                        page_downloads(b, p)
+                    }
                 }
             }
         }
@@ -3622,10 +3759,10 @@ view page_view(p: Page) {
 /// What the page's window says of itself above the page: a private window, an agent browsing
 /// as a visitor, and what the page's account said.
 view page_banners(p: Page) {
-    if not p.shared {
+    if p.private_window {
         ui.Banner(
             "Private window",
-            message: "This window keeps nothing when it closes: no history, no sign-ins, and no cookies but the page's own.",
+            message: "Closing this window clears history and sign-ins. Saved files stay where you put them.",
             kind: .info,
         )
     }
@@ -3649,17 +3786,22 @@ view page_address(
     settled: State<Text>,
     zoom: State<Float>,
     reading: State<Bool>,
+    failed: State<Text>,
 ) {
     row(gap: .tight, align: .center, padding: .related) {
         ui.TextInput(
             bind: address,
-            placeholder: if p.url == "" { "Address and search" } else { p.url },
+            placeholder: if p.retry_address != "" {
+                p.retry_address
+            } else if p.url == "" { "Address and search" } else { p.url },
             key: "l",
             fill: 1.0,
         ) {
             on changed(typed: Text): typed_address(p, typed)
             on blur: address_left(p)
-            on submit(typed: Text): submit_address(p, typed).then(set(address, ""))
+            on submit(typed: Text): set(failed, "")
+                .then(submit_address(p, typed))
+                .then(set(address, ""))
         }
         // What the bar offers follows the typing once it pauses, not every key.
         if settled != address {
@@ -3667,10 +3809,12 @@ view page_address(
                 on tick: set(settled, address)
             }
         }
-        ui.Button("Bookmark", icon: .star, role: .plain, icon_only: true) {
-            on press: bookmark(b, p.url, .some(p.title))
+        if not isolated(p) and p.url != "" {
+            ui.Button("Bookmark", icon: .star, role: .plain, icon_only: true) {
+                on press: bookmark(b, p.url, .some(p.title))
+            }
         }
-        if is_store_page(p.url) {
+        if not isolated(p) and is_store_page(p.url) {
             ui.Button("Add to Browser", icon: .puzzle, role: .plain) {
                 on press: install_store_extension(p, p.url).then(list_extensions(p))
             }
@@ -3728,8 +3872,14 @@ view page_extension_bar(b: Browser, p: Page) {
 }
 
 /// What the address bar suggests for what was typed, once the typing paused.
-view page_suggestions(b: Browser, p: Page, address: State<Text>, settled: State<Text>) {
-    if address.trim() != "" {
+view page_suggestions(
+    b: Browser,
+    p: Page,
+    address: State<Text>,
+    settled: State<Text>,
+    failed: State<Text>,
+) {
+    if not isolated(p) and address.trim() != "" {
         let found = suggestions(b, settled)
         if not found.is_empty() {
             stack(padding: .related) {
@@ -3743,7 +3893,9 @@ view page_suggestions(b: Browser, p: Page, address: State<Text>, settled: State<
                                 .star
                             } else if s.kind == .search { .search } else { .clock },
                         ) {
-                            on activate: navigate(p, s.url).then(set(address, ""))
+                            on activate: set(failed, "")
+                                .then(navigate(p, s.url))
+                                .then(set(address, ""))
                         }
                     }
                 }
@@ -3780,15 +3932,41 @@ view page_progress(p: Page) {
 /// The page itself, with its menu and the extension panel beside it, or why it could not be
 /// shown.
 view page_body(b: Browser, p: Page, failed: State<Text>) {
-    if failed != "" {
+    if p.retry_address != "" or failed != "" {
+        let why = if p.retry_address == "" { failed } else { p.load_error }
         ui.EmptyState(
             "This page could not be shown",
-            message: failed,
+            message: if why.contains("ERR_NETWORK_ACCESS_DENIED") {
+                std.say(
+                    "Browser needs network access. Check Privacy & security in Workspace settings, then reopen Browser.",
+                )
+            } else if why.contains("ERR_INTERNET_DISCONNECTED") {
+                std.say("You’re offline. Reconnect and try again.")
+            } else if why.contains("ERR_NAME_NOT_RESOLVED")
+                or why.contains("ERR_UNKNOWN_URL_SCHEME") {
+                std.say("Check the web address and try again.")
+            } else if why == "" {
+                std.say("The site did not respond. Try again in a moment.")
+            } else { why },
             icon: .globe,
             error: true,
             action: "Try again",
         ) {
-            on act: set(failed, "")
+            on act: if p.retry_address != "" {
+                set(failed, "").then(navigate(p, p.retry_address))
+            } else { set(failed, "").then(reload(p)) }
+        }
+    } else if p.url == ""
+        and p.account == ""
+        and not p.loading
+        and p.panel == .none
+        and p.media == .none {
+        row(fill, align: .center, distribute: .center, padding: .group) {
+            stack(gap: .related, align: .center) {
+                ui.Icon(.globe, size: .large)
+                ui.Text("New page", role: .subheading)
+                ui.Text("Enter a web address or search above.", secondary: true)
+            }
         }
     } else {
         row(gap: .none, align: .stretch, fill: 1.0) {
@@ -3797,6 +3975,7 @@ view page_body(b: Browser, p: Page, failed: State<Text>) {
                     title: if p.title == "" { p.url } else { p.title },
                     uri: p.url,
                     pip: p.pip,
+                    continuable: not isolated(p) and p.account == "" and not p.paused,
                 ) {
                     on navigate(address: Text): went_to(p, address).then(refresh_page(p))
                     on fail(why: Text): set(failed, why)
@@ -4041,14 +4220,44 @@ view page_site(p: Page) {
     }
 }
 
-/// Browser's downloads, each with its way to stop it.
-view page_downloads(b: Browser, p: Page) {
-    if not b.downloads.is_empty() {
-        stack(padding: .group) {
-            ui.Section("Downloads") {
-                for d in b.downloads {
-                    download_row(p, d)
+/// Downloads belonging to the current private window. No entry is added to the normal library.
+view private_downloads(p: Page) {
+    ui.NavShell(content_kind: .document, title: "Downloads") {
+        actions: {
+            ui.Button("Back to page", icon: .arrow_left, role: .plain) {
+                on press: open(p)
+            }
+        }
+        content: {
+            if p.downloads.is_empty() {
+                ui.EmptyState(
+                    "No downloads in this window",
+                    message: "Saved files remain after you close this window. People with access to the folder can see them.",
+                    icon: .download,
+                )
+            } else {
+                ui.Scroll(fill_height: true) {
+                    stack(padding: .group) {
+                        for d in p.downloads {
+                            download_row(p, d)
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+/// The most recent download, without taking the page away from the person reading it.
+view page_downloads(b: Browser, p: Page) {
+    if let active = p.downloads.last() {
+        stack(padding: .related) {
+            download_row(p, active)
+        }
+    } else if let d = b.downloads.last() {
+        stack(padding: .related) {
+            download_row(p, d)
+            if d.seen == .none {
                 ui.Button("Cancel every download", icon: .x, role: .plain) {
                     on press: cancel_all_downloads()
                 }
@@ -4057,13 +4266,24 @@ view page_downloads(b: Browser, p: Page) {
     }
 }
 
-/// What was done in the page: each step an agent or a person took there, a thousand kept.
-view page_steps(p: Page) {
-    if not p.steps.is_empty() {
-        stack(padding: .group) {
-            ui.Section("What was done") {
-                for s in p.steps {
-                    step_row(s)
+/// Review page actions on demand. The activity list never shrinks the page viewport.
+view page_activity(p: Page) {
+    ui.NavShell(content_kind: .document, title: "Page activity") {
+        actions: {
+            ui.Button("Back to page", icon: .arrow_left, role: .plain) {
+                on press: open(p)
+            }
+        }
+        content: {
+            if p.steps.is_empty() {
+                ui.EmptyState("No activity on this page", icon: .clock)
+            } else {
+                ui.Scroll(fill_height: true) {
+                    stack(padding: .group) {
+                        for s in p.steps {
+                            step_row(s)
+                        }
+                    }
                 }
             }
         }
@@ -4074,7 +4294,11 @@ view page_steps(p: Page) {
 /// corner. A page that fails to load leaves fullscreen, so its window says why.
 view page_presented(p: Page, failed: State<Text>) {
     ui.Fullscreen(showing: true) {
-        ui.WebView(title: if p.title == "" { p.url } else { p.title }, uri: p.url) {
+        ui.WebView(
+            title: if p.title == "" { p.url } else { p.title },
+            uri: p.url,
+            continuable: not isolated(p) and p.account == "" and not p.paused,
+        ) {
             on navigate(address: Text): went_to(p, address).then(refresh_page(p))
             on fail(why: Text): set(failed, why).then(leave_fullscreen(p))
         }
@@ -4258,11 +4482,32 @@ view visit_page(v: Visit) {
     }
 }
 
-/// The library on the pages visited.
-/// The library: the pages visited, the pages saved, the files downloaded and the extensions
-/// installed, the section the person chose open and the words they filter it by.
-view library(b: Browser) {
-    state store_link: Text = ""
+/// A request for an ordinary library from an isolated window must not silently switch profiles.
+view ordinary_library(p: Page) {
+    let b = root Browser
+    ui.NavShell(content_kind: .document, title: "Library") {
+        actions: {
+            ui.Button("Back to page", icon: .arrow_left, role: .plain) {
+                on press: open(p)
+            }
+        }
+        content: {
+            ui.EmptyState(
+                "Use the library in a regular window",
+                message: "This window stays separate from your browsing history, bookmarks and extensions.",
+                icon: .book_open,
+                action: "Open a regular window",
+            ) {
+                on act: new_page(b)
+            }
+        }
+    }
+}
+
+/// Download and extension actions belong to the page that opened this library.
+view library(p: Page) {
+    state store_link: Text = "" kept
+    let b = root Browser
     let l = b.libraries.first() ?? Library()
     let section = l.section
     let title = if section == "bookmarks" {
@@ -4270,7 +4515,14 @@ view library(b: Browser) {
     } else if section == "downloads" {
         "Downloads"
     } else if section == "extensions" { "Extensions" } else { "History" }
-    ui.NavShell(content_kind: .list, title: title, sidebar_title: "Library") {
+    // The menu already chose a section. On a narrow display open its contents
+    // immediately and keep the other sections in the standard drawer.
+    ui.NavShell(
+        content_kind: .list,
+        title: title,
+        sidebar_title: "Library",
+        sidebar_collapse: .drawer,
+    ) {
         on search(typed: Text): set_library_filter(b, typed)
         sidebar: {
             ui.NavList(selected: section) {
@@ -4295,9 +4547,9 @@ view library(b: Browser) {
             if section == "bookmarks" {
                 bookmarks_list(b, l.query)
             } else if section == "downloads" {
-                download_list(b, l.query)
+                download_list(b, p, l.query, fill)
             } else if section == "extensions" {
-                if let p = b.pages.find(x -> true) {
+                if not isolated(p) {
                     ui.Scroll(fill_height: true) {
                         page_extensions(b, p, store_link)
                     }
@@ -4337,21 +4589,25 @@ view bookmarks_list(b: Browser, query: Text) {
     }
 }
 
-/// The files the Browser downloaded, by their names, newest last: each outlives the page it came
-/// from and stands here with where it came from.
-view download_list(b: Browser, query: Text) {
-    let found = b.downloads.filter(
-        d -> query == "" or d.name.lower().contains(query.lower()) or d.url.contains(query.lower()),
+/// This window's ongoing transfers and the person's download library.
+view download_list(b: Browser, p: Page, query: Text) {
+    let filter = query.lower()
+    let active = p.downloads.filter(
+        d -> filter == "" or d.name.lower().contains(filter) or d.url.lower().contains(filter),
     )
-    if found.is_empty() {
+    let saved = b.downloads.filter(
+        d -> filter == "" or d.name.lower().contains(filter) or d.url.lower().contains(filter),
+    )
+    if active.is_empty() and saved.is_empty() {
         ui.EmptyState("Nothing has been downloaded yet", icon: .download)
     } else {
         ui.Scroll(fill_height: true) {
             stack {
-                for d in found {
-                    ui.ListRow(title: d.name, secondary: d.url, mark: .download) {
-                        on activate: go(b, d.url)
-                    }
+                for d in active {
+                    download_row(p, d)
+                }
+                for d in saved {
+                    download_row(p, d)
                 }
             }
         }
@@ -4565,7 +4821,12 @@ view history_list(b: Browser, query: Text) {
 /// tells; the rest are the Browser's own jobs, as each tells the window.
 view download_row(p: Page, d: Download) {
     if let seen = d.seen {
-        download_standing(p, d, seen)
+        // Older versions could retain an interrupted transfer in the library.
+        if (seen.state == "running" or seen.state == "choosing") and not p.downloads.contains(d) {
+            download_standing(p, d, DownloadJob(state: "cancelled", name: seen.name))
+        } else {
+            download_standing(p, d, seen)
+        }
     } else if let j = engine.job(d.job) {
         download_standing(p, d, standing_of(j))
     } else {
@@ -4603,28 +4864,28 @@ view download_standing(p: Page, d: Download, now: DownloadJob) {
     stack(padding: .related) {
         ui.ListRow(
             title: if now.name == "" { d.name } else { now.name },
-            secondary: download_secondary(now),
+            secondary: download_secondary(now, d.transfer != ""),
             mark: if now.state == "failed" { .triangle_alert } else { .download },
         )
         if now.state == "running" and now.total > 0 {
             ui.ProgressBar(value: now.done.to_float() / now.total.to_float(), label: "Downloading")
         }
-        if now.state == "running" and d.seen == .none {
+        if now.state == "running" and (d.seen == .none or d.transfer != "") {
             ui.Button("Cancel", icon: .x, role: .plain) {
-                on press: cancel_download(d)
+                on press: cancel_download(p, d)
             }
         }
-        if now.state == "failed" or now.state == "cancelled" {
+        if (now.state == "failed" or now.state == "cancelled") and d.url != "" {
             ui.Button("Retry", icon: .refresh, role: .plain) {
                 on press: retry_download(p, d)
             }
         }
         if now.state == "done" and now.path != "" {
             ui.Button("Open", icon: .external_link, role: .plain) {
-                on press: open_download(now.name, now.path)
+                on press: open_download(p, now.name, now.path)
             }
             ui.Button("Show in Files", icon: .folder, role: .plain) {
-                on press: reveal_download(now.path)
+                on press: reveal_download(p, now.path)
             }
         }
     }
@@ -4641,13 +4902,17 @@ view download_gone(p: Page, d: Download) {
 }
 
 /// What a download says under its name: how far it has come, or how it ended.
-fn download_secondary(now: DownloadJob) -> Text {
+fn download_secondary(now: DownloadJob, picked: Bool) -> Text {
     if now.state == "running" {
         if now.total > 0 {
             std.say("{std.size_of(now.done, now.total, false)}")
         } else {
             std.say("{std.size(now.done, false)} downloaded")
         }
+    } else if now.state == "choosing" {
+        std.say("Choose where to save the file")
+    } else if now.state == "done" and picked {
+        std.say("Saved")
     } else if now.state == "done" {
         std.say("Saved to {now.path}")
     } else if now.state == "failed" {

@@ -931,6 +931,88 @@ fn a_window_whose_held_tab_left_is_still_its_launchs_window() {
 }
 
 #[test]
+fn a_new_tab_names_its_source_but_its_device_item_never_reaches_the_layout() {
+    let mut policy = mount();
+    let app = "so.tilo.reader";
+    map(&mut policy, 1, app);
+    let sender = window_tab(&policy, 1);
+    let item = "tl:so.tilo.reader:root-one/page-two";
+    policy.set_device_item(sender, item.to_owned());
+    assert_eq!(policy.tab_showing(app, item), Some(sender));
+    assert_eq!(policy.device_item(app, sender).as_deref(), Some(item));
+    assert_eq!(policy.device_item("so.tilo.other", sender), None);
+    assert!(!policy.window_items().contains_key(&sender));
+    assert!(policy.hold(app, Some(sender), (false, false), None));
+    settle(&mut policy);
+    let asked = policy.take_launches();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].source, Some(sender));
+    assert_ne!(asked[0].tab, Some(sender));
+    assert_eq!(policy.tab_showing(app, item), Some(sender));
+    assert!(!policy.window_items().contains_key(&sender));
+    policy.unmap(1);
+    settle(&mut policy);
+    assert_eq!(
+        policy.device_item(app, sender),
+        None,
+        "the source closed in flight"
+    );
+}
+
+#[test]
+fn a_late_close_leaves_the_page_opened_beside_it_in_focus() {
+    let mut policy = mount();
+    let app = "so.tilo.reader";
+    map(&mut policy, 1, app);
+    let first = window_tab(&policy, 1);
+    policy.set_device_item(first, "tl:so.tilo.reader:root-one/p-first".to_owned());
+    // The window bar's + control opens this app beside the tab it shows.
+    policy
+        .handle()
+        .dispatch(ChromeEffect::OpenApp {
+            app: app.to_owned(),
+            beside: Some(first.to_string()),
+            background: None,
+            float: None,
+        })
+        .unwrap();
+    settle(&mut policy);
+    let asked = policy.take_launches();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].source, Some(first));
+    map(&mut policy, 2, app);
+    let other = window_tab(&policy, 2);
+    assert_eq!(asked[0].tab, Some(other));
+    assert_eq!(group_of(&policy, first), group_of(&policy, other));
+    let page = "tl:so.tilo.reader:root-one/p-other";
+    policy.set_device_item(other, page.to_owned());
+    assert!(policy.focus_tab(first));
+    settle(&mut policy);
+    assert_eq!(policy.focused(), Some(1));
+    assert!(policy.focus_tab(other));
+    settle(&mut policy);
+    assert_eq!(policy.focused(), Some(2));
+    // As the compositor does after mapping the windows, observe both before the
+    // next pass reports which one disappeared.
+    assert!(policy.take_closed().is_empty());
+    // The first tab's close was still on the way when focus went to the second.
+    assert!(!policy.close_app_tab("so.tilo.other", first));
+    assert!(policy.close_app_tab(app, first));
+    settle(&mut policy);
+    assert_eq!(policy.take_closed(), [1]);
+    assert_eq!(policy.tab_of(1), None);
+    assert_eq!(policy.tab_of(2), Some(other));
+    assert_eq!(policy.focused(), Some(2));
+    assert!(
+        !policy.close_app_tab(app, first),
+        "a repeated close cannot pick the sibling"
+    );
+    assert!(policy.take_closed().is_empty());
+    assert_eq!(policy.device_item(app, other).as_deref(), Some(page));
+    assert_eq!(policy.device_item(app, first), None);
+}
+
+#[test]
 fn a_conversation_opens_beside_its_sender() {
     let mut policy = mount();
     map(&mut policy, 1, "so.tilo.chat");
@@ -964,6 +1046,11 @@ fn a_conversation_opens_beside_its_sender() {
     assert!(asked[0].beside, "a window of the app's own");
     // Born showing the conversation, which every device's window of it opens on.
     assert_eq!(policy.tab_showing("so.tilo.chat", "dm"), Some(tab));
+    assert_eq!(policy.device_item("so.tilo.chat", tab), None);
+    assert_eq!(
+        policy.window_items().get(&tab).map(String::as_str),
+        Some("dm")
+    );
     let groups = groups(&policy);
     let (sender_group, _, _) = groups
         .iter()
@@ -1140,6 +1227,71 @@ fn an_app_that_did_not_start_keeps_the_place_for_its_window() {
         )],
         "the window took the tab, and the answer is gone"
     );
+}
+
+/// A private page can be closed from its tab or go away on its own. Its
+/// connection can disappear first, and its process can report an end later.
+/// None of those routes may name the page or offer to restore it.
+#[test]
+fn a_private_page_leaves_no_notice_undo_or_recovery_card() {
+    let app = "so.tilo.browser";
+    for from_tab in [true, false] {
+        let mut policy = mount();
+        map(&mut policy, 41, app);
+        map(&mut policy, 42, app);
+        let ordinary = policy.tab_of(41).expect("the ordinary page");
+        let private = policy.tab_of(42).expect("the private page");
+        policy
+            .handle()
+            .set_withheld_windows(vec![(app.into(), Some(private))]);
+        policy.retitle(42, "https://example.org/private-receipt");
+        settle(&mut policy);
+        if from_tab {
+            policy
+                .handle()
+                .dispatch(LayoutEffect::CloseTab {
+                    tab: private.to_string(),
+                })
+                .unwrap();
+            settle(&mut policy);
+        }
+        policy.handle().set_withheld_windows(Vec::new());
+        policy.unmap(42);
+        policy
+            .stopped(
+                app,
+                "https://example.org/private-receipt",
+                tilo_session_core::desktop::outcome::Closed::Crashed,
+                Some(private),
+            )
+            .unwrap();
+        settle(&mut policy);
+        assert!(policy.handle().notice().borrow().get().is_none());
+        assert!(
+            policy
+                .handle()
+                .read(|tree| tree.workspaces[0].closed_tabs().is_empty())
+        );
+        assert!(policy.reopen_closed_of(app));
+        policy
+            .handle()
+            .dispatch(ChromeEffect::ReopenClosed {
+                app: None,
+                window: Some(private.to_string()),
+            })
+            .unwrap();
+        settle(&mut policy);
+        assert!(policy.take_launches().is_empty());
+        assert_eq!(windows(&policy), [41]);
+        assert_eq!(tabs(&policy).len(), 1);
+
+        assert!(policy.close_app_tab(app, ordinary));
+        settle(&mut policy);
+        assert!(policy.handle().notice().borrow().get().is_some());
+        assert!(policy.reopen_closed_of(app));
+        settle(&mut policy);
+        assert_eq!(policy.take_launches()[0].tab, Some(ordinary));
+    }
 }
 
 #[test]

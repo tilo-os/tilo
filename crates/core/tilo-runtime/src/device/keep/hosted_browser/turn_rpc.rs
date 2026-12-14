@@ -365,8 +365,8 @@ mod tests {
                 window: Window {
                     device: [3; 32],
                     provider: "browser@1".into(),
+                    record: "rec-1".into(),
                 },
-                record: "rec-1".into(),
                 device: DeviceCert {
                     user_public_key: [1; 32],
                     device_public_key: [3; 32],

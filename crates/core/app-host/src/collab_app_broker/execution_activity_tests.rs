@@ -574,6 +574,64 @@ fn asked_again(request: &InvokeRequest) -> InvokeRequest {
     }
 }
 
+/// A device-local page can be acted on directly or by a caller approved through another
+/// dispatch. Neither call is the handoff of an app's own waiting question.
+#[tokio::test]
+async fn a_page_prompt_guard_leaves_direct_and_approved_agent_calls_alone() {
+    let (state, person, mut page) = fixture_tagged(vec![tilo_actions::ATTENDED_TAG.to_owned()]);
+    let mut surface = state
+        .published_surfaces()
+        .into_iter()
+        .find(|surface| surface.peer_id == 7)
+        .unwrap();
+    surface.app_id = tilo_app_id::apps::BROWSER.to_owned();
+    surface.route.app_id.clone_from(&surface.app_id);
+    let action = surface.actions.first_mut().unwrap();
+    action.resource_kind = "tl.so.tilo.browser.Page".to_owned();
+    let address = tilo_actions::ActionAddress::new("tl:so.tilo.browser:page", "read_page");
+    action.address = address.clone();
+    state.replace_published_surfaces_for_test(vec![surface]);
+    let invoke = || {
+        let mut call = request();
+        call.target.address.clone_from(&address);
+        call
+    };
+    let direct = invoke();
+    state
+        .action_invoke(&person, None, None, &direct)
+        .await
+        .unwrap()
+        .unwrap();
+    let delivered = page.try_recv().unwrap();
+    assert_eq!(delivered.invocation, direct.invocation);
+    assert!(
+        state
+            .pending_invocations
+            .lock()
+            .unwrap()
+            .get(&delivered.id)
+            .unwrap()
+            .device_only
+    );
+    let agent = Caller::local_person("a1".repeat(32))
+        .in_workspace(person.workspace().unwrap())
+        .in_new_execution()
+        .delegated_to("scribe");
+    let asked = invoke();
+    assert!(matches!(
+        state.action_invoke(&agent, None, None, &asked).await,
+        Some(Err(ActionCallError::ConfirmationRequired(_)))
+    ));
+    assert!(page.try_recv().is_err());
+    state
+        .action_invoke(&agent, None, None, &asked_again(&asked))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.try_recv().unwrap().invocation, asked.invocation);
+    assert!(page.try_recv().is_err());
+}
+
 tilo_test_env::scenario! {
     fn execution_activity_reaches_observers_bounded_and_terminal;
 

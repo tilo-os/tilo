@@ -607,6 +607,10 @@ pub enum HistoryOffer {
 /// of the open search, and its History control.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowOffer {
+    /// A web address this window offers to the person's other devices through the session.
+    /// Kept out of the window title, toolbar location and workspace layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
     #[serde(default)]
     pub search: SearchOffer,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -999,6 +1003,7 @@ fn cut_to(text: &mut String, most: usize) {
 const MAX_PENDING: usize = 32;
 
 thread_local! {
+    static PAGE: RefCell<Option<std::sync::Weak<str>>> = const { RefCell::new(None) };
     static DECLARED: RefCell<Option<WindowToolbar>> = const { RefCell::new(None) };
     static NOTICE: RefCell<Option<ToolbarNotice>> = const { RefCell::new(None) };
     static REACTIONS: RefCell<Option<ToolbarReactions>> = const { RefCell::new(None) };
@@ -1077,6 +1082,25 @@ pub fn current_window() -> Option<u64> {
     window()
         .as_ref()
         .map(crate::hosted_window::HostedWindow::identity)
+}
+
+/// Offer the document this window is showing. The view keeps the address alive only while
+/// it shows that document and permits continuation. A replacement view cannot inherit it.
+pub fn offer_page(page: &std::sync::Arc<str>) {
+    if let Some(window) = window() {
+        window.offer_page(page);
+    } else {
+        PAGE.with(|held| *held.borrow_mut() = Some(std::sync::Arc::downgrade(page)));
+    }
+}
+
+/// The address offered in this window, before the session link's address checks.
+#[must_use]
+pub fn offered_page() -> Option<std::sync::Arc<str>> {
+    match window() {
+        Some(window) => window.offered_page(),
+        None => PAGE.with(|held| held.borrow().as_ref()?.upgrade()),
+    }
 }
 
 /// Declare the window's parts (`None`: none).
@@ -1708,6 +1732,7 @@ mod tests {
         phase a_window_offer_round_trips_and_an_empty_one_reads_as_nothing;
         {
             let offer = WindowOffer {
+                page: Some("https://example.org/read".into()),
                 search: SearchOffer::List,
                 count: Some(SearchCount {
                     shown: 12,

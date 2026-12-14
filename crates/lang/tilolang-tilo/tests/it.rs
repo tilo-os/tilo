@@ -68,6 +68,7 @@ mod shell_staged;
 mod shell_strip_count;
 mod shell_switcher;
 mod shell_tab_fade;
+mod shell_window_share;
 mod shell_workspace_settings;
 mod state_writes;
 mod typst_editor;

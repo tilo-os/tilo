@@ -12,8 +12,48 @@ use tilo_resource::Effect;
 pub struct SharedWindows {
     /// The windows this device shares.
     sharing: Vec<SharedWindow>,
+    /// The windows this device was asked to share that are still starting.
+    starting: Vec<StartingWindow>,
+    /// The windows shared with this device, including those it has not chosen to watch.
+    available: Vec<AvailableWindow>,
     /// The windows of other members this device shows.
     watching: Vec<WatchedWindow>,
+    /// Where a remote window runs and why it may not be here.
+    hosted: Vec<HostedWindow>,
+}
+
+/// A local window whose share can be stopped before its first frame.
+#[derive(tilo_resource::JsonSchema)]
+#[allow(dead_code, reason = "read by the schema it describes, never in Rust")]
+struct StartingWindow {
+    tab: String,
+    app_id: String,
+    workspace: String,
+    awaits_page: bool,
+    waiting_for: String,
+}
+
+/// A shared window in the workspace, before or while this device watches it.
+#[derive(tilo_resource::JsonSchema)]
+#[allow(dead_code, reason = "read by the schema it describes, never in Rust")]
+struct AvailableWindow {
+    /// Its tab on the sharing device.
+    tab: String,
+    workspace: String,
+    /// Its tab on this device, where the person can watch and leave.
+    shown_in: String,
+    /// This is a read-only live page.
+    as_page: bool,
+}
+
+/// A window the layout lists here and its device runs elsewhere.
+#[derive(tilo_resource::JsonSchema)]
+#[allow(dead_code, reason = "read by the schema it describes, never in Rust")]
+struct HostedWindow {
+    tab: String,
+    workspace: String,
+    state: String,
+    waiting_for: String,
 }
 
 /// One window this device shares with a workspace.
@@ -28,6 +68,8 @@ struct SharedWindow {
     workspace: String,
     /// The members viewing it may control it.
     input_allowed: bool,
+    /// This is a read-only live page.
+    as_page: bool,
     /// It goes out now: a member's shell asks the live session for it.
     streaming: bool,
     /// What its pictures wait for, while they wait: the workspace's live session, its app's page or
@@ -45,8 +87,8 @@ struct SharedWindow {
 #[derive(tilo_resource::JsonSchema)]
 #[allow(dead_code, reason = "read by the schema it describes, never in Rust")]
 struct ShareViewer {
-    /// The device, by its endpoint key.
-    peer: u64,
+    /// The device's opaque handle. Like tab IDs, it can use all 64 bits.
+    peer: String,
     /// The person let it control the window.
     can_control: bool,
 }
@@ -63,6 +105,10 @@ struct WatchedWindow {
     host: String,
     /// The tab that pictures it.
     shown_in: String,
+    /// This is a read-only live page.
+    as_page: bool,
+    /// The viewer holds a complete frame.
+    pictured: bool,
     /// What its picture waits for, while it waits.
     waiting_for: String,
 }

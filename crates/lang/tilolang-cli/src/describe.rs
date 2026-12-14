@@ -72,6 +72,9 @@ pub struct FleetEntry {
     pub windows_personal: bool,
     /// Whether each window shows a document of its own rather than the workspace's.
     pub window_documents: bool,
+    /// A live view of this window is a web page, even on a device without the app.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub window_page: bool,
     /// The kinds of record kept under keys of their own from the first write (a root type's
     /// `sealed: true`, a native manifest's `[resources] sealed`).
     pub sealed: Vec<String>,
@@ -184,6 +187,7 @@ pub fn fleet(dir: &Path, search: &[PathBuf]) -> Result<Option<FleetEntry>, Strin
         window_kind: meta.resource_type(),
         windows_personal: meta.windows_are_personal(),
         window_documents: meta.windows_hold_documents(),
+        window_page: meta.engine.is_some(),
         // The root's record is the package's own, kept as the package's kind.
         sealed: if meta.types.iter().any(|ty| ty.sealed) {
             vec![format!("tl.{}", meta.app)]
@@ -394,6 +398,10 @@ pub fn fleet_entry(dir: &Path, search: &[PathBuf]) -> Result<Option<FleetEntry>,
 /// generated from its own source, so it travels in the file; a native app commits its compiled
 /// surface beside its manifest, and the entry names that file instead.
 #[derive(Debug, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the fleet file serializes distinct manifest flags and catalogue visibility"
+)]
 pub struct FleetFile {
     pub id: String,
     pub name: String,
@@ -409,6 +417,8 @@ pub struct FleetFile {
     pub commands: Vec<FleetCommand>,
     pub windows_personal: bool,
     pub window_documents: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub window_page: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sealed: Vec<String>,
     /// Whether search and the Store offer the app; a service publishes a surface without it.
@@ -438,6 +448,7 @@ impl FleetFile {
             commands: entry.commands,
             windows_personal: entry.windows_personal,
             window_documents: entry.window_documents,
+            window_page: entry.window_page,
             sealed: entry.sealed,
             listed: true,
             surface: Some(entry.surface),
@@ -811,6 +822,15 @@ fn native_fleet(dir: &Path) -> Result<Option<NativeEntry>, String> {
             window_kind: first_kind(&surface),
             windows_personal: declares(dir, PERSONAL_WINDOWS),
             window_documents: declares(dir, DOCUMENT_WINDOWS),
+            window_page: manifest
+                .get("entrypoint")
+                .and_then(|entry| entry.get("window"))
+                .and_then(toml::Value::as_str)
+                == Some("device")
+                && manifest
+                    .get("capabilities")
+                    .and_then(|caps| caps.get("required"))
+                    .is_some_and(|items| strings(items).iter().any(|cap| cap == "webview")),
             sealed: declared("sealed"),
             surface,
         },

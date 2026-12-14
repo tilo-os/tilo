@@ -296,6 +296,58 @@ fn names(name: &str, device: [u8; 32]) -> Namespace {
     Namespace::new(&Scope::workspace(name), device)
 }
 
+#[test]
+fn page_delivery_requires_the_exact_window_publisher_and_viewers_current_read_permission() {
+    use tilo_action_policy::{
+        Answer, Grant, Grantee, MemberAccess, Role, ScopedRole, WorkspacePolicy,
+    };
+    use tilo_desktop_model::ids::{compose_id, device_salt_of_key};
+
+    let (host, other) = ([1; 32], [2; 32]);
+    let tab = compose_id(device_salt_of_key(&host), 7);
+    let mut policy = WorkspacePolicy::new(WorkspaceId::new().to_string(), "owner".to_owned());
+    let window = window_share::window_node(&policy.workspace, "so.tilo.browser", tab);
+    policy.add_member("presenter", Role::Editor);
+    policy.add_member("reader", Role::Viewer);
+    let can_watch = |policy: &WorkspacePolicy, source, shown| {
+        page_allowed(
+            &MemberAccess::person(policy.clone(), "reader"),
+            ("presenter", "presenter"),
+            vec![host, other],
+            source,
+            shown,
+        )
+    };
+    assert!(!can_watch(&policy, host, tab));
+    policy.share_with_everyone(&window, Some(Role::Viewer), "presenter");
+    assert!(can_watch(&policy, host, tab));
+    assert!(!can_watch(&policy, host, tab + 1));
+    assert!(!can_watch(&policy, other, tab));
+
+    let mut limited = policy.clone();
+    limited.members.get_mut("reader").unwrap().scopes = vec![ScopedRole {
+        scope: limited.node().app("so.tilo.notes"),
+        role: Role::Editor,
+        by: "owner".to_owned(),
+    }];
+    assert!(!can_watch(&limited, host, tab));
+    let mut denied = policy.clone();
+    denied.grant(Grant::new(
+        "no-window",
+        Grantee::person("reader"),
+        window.clone(),
+        tilo_action_types::KindSet::ALL,
+        Answer::Deny,
+        Grantee::person("owner"),
+    ));
+    assert!(!can_watch(&denied, host, tab));
+    let mut removed = policy.clone();
+    removed.members.remove("presenter");
+    assert!(!can_watch(&removed, host, tab));
+    policy.share_with_everyone(&window, None, "presenter");
+    assert!(!can_watch(&policy, host, tab));
+}
+
 tilo_test_env::scenario! {
     fn a_session_is_offered_its_own_tracks_and_the_scope_it_hears;
 

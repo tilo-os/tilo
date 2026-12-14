@@ -646,7 +646,11 @@ async fn hand_native(
                     return;
                 }
             };
-            let app = runtime_collab::wire::shell::VouchedApp { ticket, process: 0 };
+            let app = runtime_collab::wire::shell::VouchedApp {
+                ticket,
+                process: 0,
+                question_window: None,
+            };
             if let Err(error) = shell.hand_native(connection, (app, process)).await {
                 // Error, not warning: the part ends for this, and the default session log keeps
                 // errors only.

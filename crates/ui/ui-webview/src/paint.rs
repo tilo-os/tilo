@@ -14,7 +14,7 @@ pub use tilo_paint_stream::fonts::{FontClass, font_class};
 use tilo_paint_stream::snapshot::Told;
 use tilo_paint_stream::wire::Payload;
 use tilo_paint_stream::{
-    BlobRef, Color as PaintColor, Frame, Item, ItemKey, LayerId, Patch, Point, ROOT,
+    BlobRef, Color as PaintColor, Frame, Item, ItemKey, PaintOp, Patch, Point,
 };
 use tilo_webview::{MAX_FAMILY_LIST, MAX_SHOWN_FAMILIES, MAX_SHOWN_FIELDS};
 use vello::Scene;
@@ -79,7 +79,7 @@ struct ShownRequest {
 }
 const MAX_BLOB_BYTES: usize = 16 << 20;
 /// Patches queued for a stream consumer before it must take a whole frame.
-const MAX_QUEUED_PATCHES: usize = 64;
+const MAX_QUEUED_PATCHES: usize = stream::wire::MAX_PATCHES;
 /// Largest part of a payload one message of the app → shell channel carries once base64
 /// encoded (its frames are at most 1 MiB). A larger payload goes in several.
 pub const MAX_SHARE_PART: usize = 700 * 1024;
@@ -111,6 +111,8 @@ pub struct PaintSource {
     min_interval: Duration,
     dirty: bool,
     next_request: u32,
+    /// Sequences keep advancing when a share restarts without its previous frame.
+    last_seq: u64,
     capture: Option<Capture>,
     last_capture: Option<Instant>,
     /// The engine's snapshot the page was last converted from, kept while the engine is
@@ -163,6 +165,7 @@ impl PaintSource {
             min_interval: MIN_CAPTURE_INTERVAL,
             dirty: true,
             next_request: 0,
+            last_seq: 0,
             capture: None,
             last_capture: None,
             snapshot: None,
@@ -184,6 +187,19 @@ impl PaintSource {
     /// The page may have changed: capture again at the next opportunity.
     pub fn invalidate(&mut self) {
         self.dirty = true;
+    }
+
+    /// A new watch must start from a new capture, even if the renderer reused the same
+    /// pixel buffer while nobody watched. Keep request ids distinct from late answers and
+    /// remember which fields in this document are secret even if the user revealed them.
+    fn forget_capture(&mut self) {
+        let mut fresh = Self::new(self.viewport);
+        fresh.min_interval = self.min_interval;
+        fresh.next_request = self.next_request;
+        fresh.last_seq = self.last_seq;
+        fresh.document = std::mem::take(&mut self.document);
+        fresh.told.secret = std::mem::take(&mut self.told.secret);
+        *self = fresh;
     }
 
     /// When [`Self::poll`] next has something to do although the engine says nothing new: a
@@ -640,11 +656,12 @@ impl PaintSource {
                 .collect();
         }
         let previous = self.frame.clone();
-        next.seq = previous.as_ref().map_or(1, |p| p.seq.saturating_add(1));
+        next.seq = self.last_seq.saturating_add(1);
         let patch = previous.as_ref().map(|p| p.diff(&next));
         if patch.as_ref().is_some_and(Patch::is_empty) {
             return None;
         }
+        self.last_seq = next.seq;
         let frame = Arc::new(next);
         self.frame = Some(Arc::clone(&frame));
         Some(PaintUpdate { frame, patch })
@@ -723,18 +740,20 @@ impl SharedFrame {
     }
 }
 
-static PAINT_CAPABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether this app can stream a page, for it to tell the session.
+/// Whether this window can stream its page. Another window of this process may be private.
 #[must_use]
 pub fn share_capable() -> bool {
-    PAINT_CAPABLE.load(std::sync::atomic::Ordering::Relaxed)
+    SHARES
+        .lock_recover()
+        .get(&window())
+        .is_some_and(|outbox| outbox.engine.is_some())
 }
 
 /// What one window hands its session of its page.
 #[derive(Default)]
 struct ShareOutbox {
-    watched: bool,
+    engine: Option<u64>,
+    watch: Option<u64>,
     keyframe: bool,
     frames: VecDeque<SharedFrame>,
     bytes: usize,
@@ -745,8 +764,8 @@ struct ShareOutbox {
 /// its own watchers: what one of them is asked for, and what it hands over, is never
 /// another's. The functions below act on the window whose events run
 /// ([`tilo_ui::window_toolbar::current_window`]); `None` is a process that runs its one
-/// window with no host around it, as a test does. A window nobody watches keeps nothing
-/// here.
+/// window with no host around it, as a test does. A window nobody watches keeps only
+/// its engine's registration here.
 static SHARES: Mutex<std::collections::BTreeMap<Option<u64>, ShareOutbox>> =
     Mutex::new(std::collections::BTreeMap::new());
 
@@ -755,7 +774,7 @@ fn share_of<T>(window: Option<u64>, act: impl FnOnce(&mut ShareOutbox) -> T) -> 
     let mut shares = SHARES.lock_recover();
     let outbox = shares.entry(window).or_default();
     let answer = act(outbox);
-    if !outbox.watched {
+    if outbox.watch.is_none() && outbox.engine.is_none() {
         shares.remove(&window);
     }
     answer
@@ -766,26 +785,95 @@ fn window() -> Option<u64> {
     tilo_ui::window_toolbar::current_window()
 }
 
+/// Distinguish a replacement engine and a viewer who left and came back between two
+/// engine polls, even when both have the same window as before.
+fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One main page owns a window's outbox. A panel or a private profile has no registration.
+struct Registration {
+    id: u64,
+    window: Option<u64>,
+    watch: Option<u64>,
+}
+
+impl Registration {
+    fn new() -> Self {
+        let registration = Self {
+            id: next_id(),
+            window: window(),
+            watch: None,
+        };
+        registration.bind();
+        registration
+    }
+
+    fn bind(&self) {
+        share_of(self.window, |outbox| {
+            if outbox.engine.is_some() {
+                outbox.frames.clear();
+                outbox.bytes = 0;
+                outbox.keyframe = outbox.watch.is_some();
+            }
+            outbox.engine = Some(self.id);
+        });
+    }
+
+    fn release(&self) {
+        let mut shares = SHARES.lock_recover();
+        if shares
+            .get(&self.window)
+            .is_some_and(|outbox| outbox.engine == Some(self.id))
+        {
+            shares.remove(&self.window);
+        }
+    }
+
+    /// A window may prepare an engine before its first turn under the window's scope.
+    /// Bind on that turn, and never hand it to another window of the same process.
+    fn watching(&mut self) -> Option<u64> {
+        if let Some(here) = window() {
+            if self.window.is_none() {
+                self.release();
+                self.window = Some(here);
+                self.bind();
+            } else if self.window != Some(here) {
+                return None;
+            }
+        }
+        let shares = SHARES.lock_recover();
+        shares
+            .get(&self.window)
+            .filter(|outbox| outbox.engine == Some(self.id))
+            .and_then(|outbox| outbox.watch)
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// Whether the session shares this window's page with someone watching.
 #[must_use]
 pub fn share_watched() -> bool {
-    share_watched_in(window())
-}
-
-/// Whether the session shares the page of `window` with someone watching.
-fn share_watched_in(window: Option<u64>) -> bool {
     SHARES
         .lock_recover()
-        .get(&window)
-        .is_some_and(|outbox| outbox.watched)
+        .get(&window())
+        .is_some_and(|outbox| outbox.watch.is_some())
 }
 
 /// The session started (`true`) or stopped (`false`) sharing this window's page.
 pub fn set_share_watched(watched: bool) {
     share_of(window(), |outbox| {
-        outbox.watched = watched;
         outbox.keyframe = watched;
-        if !watched {
+        if watched {
+            outbox.watch.get_or_insert_with(next_id);
+        } else {
+            outbox.watch = None;
             outbox.frames.clear();
             outbox.bytes = 0;
         }
@@ -801,7 +889,7 @@ pub fn take_share_keyframe() -> bool {
 /// Queue one frame of this window's page for the session.
 pub fn queue_share(frame: SharedFrame) {
     share_of(window(), |outbox| {
-        if !outbox.watched {
+        if outbox.watch.is_none() {
             return;
         }
         let bytes = outbox.bytes.saturating_add(frame.payload.len());
@@ -827,12 +915,9 @@ pub fn share_room() -> usize {
     })
 }
 
-/// This window closes: nothing of its share stays behind, watched or not. A process that runs
-/// its one window with no host around it keeps its share to its end.
+/// This window closes or switches to a private page. Nothing of its share stays behind.
 pub fn forget_share() {
-    if let Some(window) = window() {
-        SHARES.lock_recover().remove(&Some(window));
-    }
+    SHARES.lock_recover().remove(&window());
 }
 
 /// The oldest frame this window has to send its session.
@@ -875,12 +960,22 @@ struct PaintState {
     undrawn_since: Option<Instant>,
     painting: bool,
     hide_after: Duration,
-    /// The window that runs this engine: the one whose events last called it, whose share
-    /// is the one this page is handed over in.
-    window: Option<u64>,
+    /// A page captured for a viewer, as opposed to a view drawn from a display list.
+    registration: Option<Registration>,
     /// When to come back for the images of the page a watched share was not handed yet, for
     /// want of room; `None` while it holds them all.
     images_due: Option<Instant>,
+}
+
+impl PaintState {
+    fn forget_capture(&mut self) {
+        self.source.forget_capture();
+        self.last_pixels = 0;
+        self.keyframe_needed = true;
+        self.patches.clear();
+        self.sent_blobs.clear();
+        self.images_due = None;
+    }
 }
 
 /// How soon a share that had no room for all of a page's images is offered the rest: what
@@ -917,7 +1012,6 @@ impl PaintEngine {
     }
 
     fn build(inner: SharedEngine, interval: Duration, draws: bool) -> Arc<Self> {
-        PAINT_CAPABLE.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut source = PaintSource::new(Point { x: 800.0, y: 600.0 });
         source.set_min_interval(interval);
         Arc::new(Self {
@@ -933,7 +1027,7 @@ impl PaintEngine {
                 undrawn_since: None,
                 painting: true,
                 hide_after: HIDE_UNPRESENTED,
-                window: None,
+                registration: (!draws).then(Registration::new),
                 images_due: None,
             }),
             draws,
@@ -947,7 +1041,11 @@ impl PaintEngine {
     /// The patches since the last call, oldest first, or `Err` with the current frame
     /// when the consumer must start over from a whole frame.
     pub fn take_stream(&self) -> Result<Vec<Patch>, Option<Arc<Frame>>> {
-        Self::take_stream_locked(&mut self.lock())
+        let mut state = self.lock();
+        if !self.draws && !Self::watched(&mut state) {
+            return Err(None);
+        }
+        Self::take_stream_locked(&mut state)
     }
 
     fn take_stream_locked(state: &mut PaintState) -> Result<Vec<Patch>, Option<Arc<Frame>>> {
@@ -960,15 +1058,18 @@ impl PaintEngine {
         Ok(state.patches.drain(..).collect())
     }
 
-    /// Whether the session shares this engine's page with someone watching: the share of
-    /// the window that runs the engine. A window's events run its own engine and no other
-    /// window's, so the window whose events last called it is the one; a call from outside
-    /// any window's events (the engine's own thread) is the same window's still.
+    /// A request for another whole frame while a viewer is present can use the current
+    /// frame. A new watch must never start with what was visible before the last stop.
     fn watched(state: &mut PaintState) -> bool {
-        if let Some(window) = window() {
-            state.window = Some(window);
+        let Some(registration) = state.registration.as_mut() else {
+            return false;
+        };
+        let watch = registration.watching();
+        if watch != registration.watch {
+            registration.watch = watch;
+            state.forget_capture();
         }
-        share_watched_in(state.window)
+        watch.is_some()
     }
 
     /// Run the source: notice new pixels (the page changed) and issue its requests.
@@ -1035,6 +1136,11 @@ impl PaintEngine {
 
 impl WebViewEngine for PaintEngine {
     fn create_tab(&self) -> Result<SharedEngine, String> {
+        // The window's other engines host panels and extension sign-ins. Only the main
+        // page owns the stream, neither a panel nor a page it opens in the background.
+        if !self.draws {
+            return self.inner.create_tab();
+        }
         let tab: SharedEngine =
             Self::build(self.inner.create_tab()?, MIN_CAPTURE_INTERVAL, self.draws);
         Ok(tab)
@@ -1108,6 +1214,15 @@ impl WebViewEngine for PaintEngine {
         let mut state = self.lock();
         let mut passed = Vec::with_capacity(events.len());
         for event in events {
+            // A viewer joining during a navigation must not get the previous document.
+            // Its pending resource answers and image cache belong to that document too.
+            if !self.draws
+                && let WebViewEvent::UriChanged(uri) = &event
+                && !state.source.document.is_empty()
+                && uri.split('#').next().unwrap_or_default() != state.source.document
+            {
+                state.forget_capture();
+            }
             let (update, consumed) = state.source.on_event(&event);
             if let Some(update) = update {
                 Self::absorb(&mut state, update);
@@ -1147,6 +1262,9 @@ impl WebViewEngine for PaintEngine {
     fn take_paint_stream_within(&self, keyframe: bool, room: usize) -> Vec<Payload> {
         let mut state = self.lock();
         self.update_visibility(&mut state);
+        if !self.draws && !Self::watched(&mut state) {
+            return Vec::new();
+        }
         self.pump(&mut state);
         if keyframe {
             state.keyframe_needed = true;
@@ -1235,6 +1353,8 @@ pub struct PageRenderer {
     installed: Option<Vec<String>>,
     families: HashMap<String, FontChoice>,
     images: HashMap<[u8; 32], Option<ImageData>>,
+    previous_images: HashMap<[u8; 32], Option<ImageData>>,
+    image_bytes: u64,
     paths: HashMap<String, Option<BezPath>>,
 }
 
@@ -1287,68 +1407,39 @@ impl PageRenderer {
             None,
             &viewport,
         );
-        self.draw_layer(canvas, frame, ROOT, Point::default(), 0);
-        canvas.scene.pop_layer();
-    }
-
-    fn draw_layer(
-        &mut self,
-        canvas: &mut PageCanvas<'_>,
-        frame: &Frame,
-        id: LayerId,
-        parent_content: Point,
-        depth: usize,
-    ) {
-        if depth > frame.layers.len() {
-            return;
+        // Only visible images reach the decoder. Reuse the preceding frame's, dropping any
+        // that have scrolled out. Like the page's encoded display list, the strings kept for
+        // font and SVG lookups must not grow throughout a long browsing session.
+        std::mem::swap(&mut self.images, &mut self.previous_images);
+        self.image_bytes = 0;
+        if self
+            .paths
+            .keys()
+            .chain(self.families.keys())
+            .map(String::len)
+            .sum::<usize>()
+            > MAX_SHARE_PAYLOAD
+        {
+            self.paths.clear();
+            self.families.clear();
         }
-        let Some(layer) = frame.layers.get(&id) else {
-            return;
-        };
-        let base = match (id, layer.anchor) {
-            (ROOT, _) | (_, tilo_paint_stream::Anchor::Viewport) => Point::default(),
-            (_, tilo_paint_stream::Anchor::Content) => parent_content,
-        };
-        let origin = Point {
-            x: base.x + layer.origin.x,
-            y: base.y + layer.origin.y,
-        };
-        let content = Point {
-            x: origin.x - layer.scroll.x,
-            y: origin.y - layer.scroll.y,
-        };
-        let layered = layer.clips || layer.opacity < 1.0;
-        if layered {
-            let clip = if layer.clips {
-                Rect::new(
-                    f64::from(origin.x),
-                    f64::from(origin.y),
-                    f64::from(origin.x + layer.size.x),
-                    f64::from(origin.y + layer.size.y),
-                )
-            } else {
-                Rect::new(-1e7, -1e7, 1e7, 1e7)
-            };
-            canvas.scene.push_layer(
+        frame.paint_order(|op| match op {
+            PaintOp::Push { clip, opacity } => canvas.scene.push_layer(
                 Fill::NonZero,
                 BlendMode::default(),
-                layer.opacity.clamp(0.0, 1.0),
+                opacity,
                 canvas.transform,
-                &clip,
-            );
-        }
-        let at = canvas.transform * Affine::translate((f64::from(content.x), f64::from(content.y)));
-        for item in &layer.items {
-            match item {
-                Item::Layer(child) => {
-                    self.draw_layer(canvas, frame, *child, content, depth.saturating_add(1));
-                }
-                other => self.draw_item(canvas, at, other),
+                &rect(clip),
+            ),
+            PaintOp::Draw { item, offset, .. } => {
+                let at = canvas.transform
+                    * Affine::translate((f64::from(offset.x), f64::from(offset.y)));
+                self.draw_item(canvas, at, item);
             }
-        }
-        if layered {
-            canvas.scene.pop_layer();
-        }
+            PaintOp::Pop => canvas.scene.pop_layer(),
+        });
+        self.previous_images.clear();
+        canvas.scene.pop_layer();
     }
 
     fn draw_item(&mut self, canvas: &mut PageCanvas<'_>, at: Affine, item: &Item) {
@@ -1428,7 +1519,11 @@ impl PageRenderer {
             let Some(path) = self
                 .paths
                 .entry(shape.path.clone())
-                .or_insert_with(|| BezPath::from_svg(&shape.path).ok())
+                .or_insert_with(|| {
+                    BezPath::from_svg(&shape.path)
+                        .ok()
+                        .filter(BezPath::is_finite)
+                })
                 .as_ref()
             else {
                 continue;
@@ -1543,10 +1638,30 @@ impl PageRenderer {
         if let Some(cached) = self.images.get(hash) {
             return cached.clone();
         }
-        let bytes = blobs.blob(hash)?;
-        let decoded = tilo_ui_base::image_decoders::page(&bytes);
-        self.images.insert(*hash, decoded.clone());
-        decoded
+        // A small compressed picture can ask for a great many pixels. Apply the platform
+        // decoder's bounds before allocating them and to the visible frame as a whole.
+        let admission = tilo_ui_base::image_codec::AdmissionLimits::default();
+        let mut limits = admission;
+        limits.max_rgba_bytes = limits.max_rgba_bytes.saturating_sub(self.image_bytes);
+        let image = if let Some(image) = self.previous_images.remove(hash) {
+            image
+        } else {
+            let bytes = blobs.blob(hash)?;
+            // An invalid picture stays invalid. One that just did not fit among this
+            // frame's other pictures can fit on a later frame, so do not cache that miss.
+            if let Ok((width, height)) = admission.admit(&bytes) {
+                limits.rgba_len(width, height).ok()?;
+                tilo_ui_base::image_decoders::page(&bytes)
+            } else {
+                None
+            }
+        };
+        if let Some(decoded) = &image {
+            let bytes = limits.rgba_len(decoded.width, decoded.height).ok()?;
+            self.image_bytes = self.image_bytes.saturating_add(u64::try_from(bytes).ok()?);
+        }
+        self.images.insert(*hash, image.clone());
+        image
     }
 }
 
@@ -1584,6 +1699,7 @@ fn draw_border(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_paint_stream::ROOT;
     use tilo_webview::test_engine::TestEngine;
 
     const TOP: &str = include_str!("../../../engines/paint-stream/tests/fixtures/layers.top.json");
@@ -1843,6 +1959,153 @@ mod tests {
             scale_factor: 1.0,
         });
         (test, engine)
+    }
+
+    #[test]
+    #[serial_test::serial(paint_share)]
+    fn the_main_window_alone_offers_its_page_and_its_panels_stay_local() {
+        use tilo_ui::hosted_window::HostedWindow;
+        let (one, other) = (HostedWindow::new(), HostedWindow::new());
+        let _events = tilo_ui::window_toolbar::enter(Some(&one));
+        let (test, engine) = streaming_engine(TOP);
+        assert!(share_capable());
+        set_share_watched(true);
+        let panel = engine.create_tab().expect("a side panel");
+        let popup = engine.adopt_popup(1).expect("a sign-in popup");
+        assert!(panel.wrapped().is_none());
+        assert!(popup.wrapped().is_none());
+        engine.accept_page_dialogs();
+        engine.accept_popups();
+        engine.accept_http_auth();
+        assert!(test.accepts_page_dialogs() && test.accepts_popups() && test.accepts_http_auth());
+        test.push_new_tab_request("https://example.test/new");
+        assert_eq!(engine.take_new_tab_requests().len(), 1);
+        {
+            let _events = tilo_ui::window_toolbar::enter(Some(&other));
+            assert!(
+                !share_capable(),
+                "a different window has no streaming engine"
+            );
+            set_share_watched(true);
+            assert!(
+                engine.take_paint_stream(true).is_empty(),
+                "a different window cannot take the page"
+            );
+            set_share_watched(false);
+        }
+        drop(settle(&engine));
+        assert!(matches!(
+            engine.take_paint_stream(true).first(),
+            Some(Payload::Key(_))
+        ));
+        drop(engine);
+        assert!(
+            !share_capable(),
+            "the panel and popup offer no page of their own"
+        );
+        assert!(!share_watched());
+    }
+
+    #[test]
+    #[serial_test::serial(paint_share)]
+    fn a_navigation_does_not_hand_a_new_viewer_the_previous_document() {
+        let (test, engine) = streaming_engine(TOP);
+        engine.send(WebViewCommand::Navigate(
+            "https://example.test/first".into(),
+        ));
+        set_share_watched(true);
+        drop(settle(&engine));
+        assert!(matches!(
+            engine.take_paint_stream(true).first(),
+            Some(Payload::Key(_))
+        ));
+
+        test.hold_paint();
+        test.set_paint_snapshot(SCROLLED);
+        engine.send(WebViewCommand::Navigate("https://example.test/next".into()));
+        drop(engine.drain_events());
+        assert!(engine.take_paint_stream(true).is_empty());
+        test.release_paint();
+        drop(settle(&engine));
+        let next = engine.take_paint_stream(false);
+        let Some(Payload::Key(next)) = next.first() else {
+            panic!("the new document must stand on its own");
+        };
+        assert_eq!(next.root().expect("document").scroll.y, 300.0);
+        set_share_watched(false);
+    }
+
+    #[test]
+    #[serial_test::serial(paint_share)]
+    fn a_viewer_returning_after_a_scroll_waits_for_a_fresh_capture() {
+        use tilo_clock::time::testing::with_monotonic_time;
+        let (test, engine) = streaming_engine(TOP);
+        set_share_watched(true);
+        drop(settle(&engine));
+        let first = engine.take_paint_stream(true);
+        let Some(Payload::Key(first)) = first.first() else {
+            panic!("the viewer received no initial page");
+        };
+        assert_eq!(first.root().expect("document").scroll.y, 0.0);
+
+        // A capture is still in flight when the viewer leaves. The page scrolls while
+        // nobody is there, and the viewer returns before the engine is polled again.
+        test.hold_paint();
+        test.paint_before_page();
+        let later = tilo_clock::time::now() + Duration::from_secs(1);
+        with_monotonic_time(later, || {
+            drop(engine.drain_events());
+            let before = captures(&test);
+            set_share_watched(false);
+            test.set_paint_snapshot(SCROLLED);
+            set_share_watched(true);
+            assert!(
+                engine.take_paint_stream(true).is_empty(),
+                "no stale frame on rejoin"
+            );
+            assert_eq!(captures(&test), before + 1);
+            test.release_paint();
+            drop(settle(&engine));
+            let next = engine.take_paint_stream(false);
+            let Some(Payload::Key(next)) = next.first() else {
+                panic!("the returning viewer must start from a full page");
+            };
+            assert!(next.seq > first.seq);
+            assert_eq!(next.root().expect("document").scroll.y, 300.0);
+            set_share_watched(false);
+            assert!(engine.take_paint_stream(true).is_empty());
+        });
+    }
+
+    #[test]
+    #[serial_test::serial(paint_share)]
+    fn revealing_a_password_between_watches_does_not_send_it_on_rejoin() {
+        let (test, engine) = streaming_engine(CONTROLS);
+        let check = || {
+            set_share_watched(true);
+            drop(settle(&engine));
+            let payloads = engine.take_paint_stream(true);
+            let Some(Payload::Key(frame)) = payloads.first() else {
+                panic!("a new viewer needs a full frame");
+            };
+            let text = runs(frame);
+            assert!(text.iter().any(|(run, _)| run == "Ada Lovelace"));
+            assert!(text.iter().any(|(run, _)| run == &"•".repeat(14)));
+            assert!(
+                text.iter()
+                    .all(|(run, _)| !run.contains("hunter2") && !run.contains("4111"))
+            );
+            set_share_watched(false);
+        };
+        check();
+        // The site changed the password input to plain text and stopped drawing dots.
+        // The field is still the same DOM node on this document.
+        test.set_paint_snapshot(
+            CONTROLS
+                .replace("\"password\"", "\"text\"")
+                .replace("\"disc\"", "\"none\""),
+        );
+        check();
     }
 
     /// A process shows several windows, each with its page and its share. What the session
@@ -2589,6 +2852,58 @@ mod tests {
             .into_iter()
             .find(|(said, _)| said == text)
             .map(|(_, family)| family)
+    }
+
+    #[test]
+    fn only_visible_images_within_the_pixel_budget_are_decoded_and_kept() {
+        let (_, engine) = paint_engine(TOP);
+        settle(&engine);
+        let mut frame = engine.paint_frame().expect("the page with an inline image");
+        // The recorded data URI carries a bad checksum. Use a known picture in its place.
+        let image = Arc::new(tilo_ui_base::png::encode_rgba8(2, 2, &[255; 16]).expect("PNG"));
+        let digest = *blake3::hash(&image).as_bytes();
+        for layer in Arc::make_mut(&mut frame).layers.values_mut() {
+            for item in &mut layer.items {
+                if let Item::Image { blob, .. } = item {
+                    *blob = BlobRef::Hash(digest);
+                }
+            }
+        }
+        let reads = std::cell::Cell::new(0_u32);
+        let read = |hash: &[u8; 32]| {
+            reads.set(reads.get().saturating_add(1));
+            (*hash == digest).then(|| Arc::clone(&image))
+        };
+        let mut scene = Scene::new();
+        let mut text = TextRenderer::new();
+        let mut canvas = PageCanvas {
+            scene: &mut scene,
+            transform: Affine::IDENTITY,
+            text: &mut text,
+            blobs: &read,
+        };
+        let mut renderer = PageRenderer::new();
+        renderer.draw(&mut canvas, &frame);
+        assert!(reads.get() > 0 && renderer.images.get(&digest).is_some_and(Option::is_some));
+        let initial = reads.get();
+        renderer.draw(&mut canvas, &frame);
+        assert_eq!(reads.get(), initial, "the same visible image was reused");
+        let mut away = (*frame).clone();
+        away.layers.get_mut(&ROOT).expect("root").scroll.y = 600.0;
+        renderer.draw(&mut canvas, &away);
+        assert!(renderer.images.is_empty() && renderer.previous_images.is_empty());
+        assert_eq!(reads.get(), initial, "the image is now offscreen");
+
+        // A very small, well-formed file with dimensions the platform would refuse.
+        let width = tilo_ui_base::image_codec::AdmissionLimits::default()
+            .max_dimension
+            .saturating_add(1);
+        let pixels = vec![0; usize::try_from(width).expect("width").saturating_mul(4)];
+        let png = Arc::new(tilo_ui_base::png::encode_rgba8(width, 1, &pixels).expect("PNG"));
+        let hash = *blake3::hash(&png).as_bytes();
+        let oversized = |_: &[u8; 32]| Some(Arc::clone(&png));
+        assert!(renderer.image(&oversized, &hash).is_none());
+        assert_eq!(renderer.image_bytes, 0);
     }
 
     /// One run of text on a white page of 400 by 80, and the columns its ink spans.

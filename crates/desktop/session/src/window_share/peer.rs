@@ -33,11 +33,20 @@ use tilo_callstream::surface_decoder::{DecodedFrame, DecodedPixels, VideoDecoder
 use tilo_color_pipeline::color_pipeline::{OutputColorState, SurfaceColorOp, plan_surface_op};
 use tilo_color_pipeline::hdr_display::DisplayCapabilities;
 use tilo_color_pipeline::hdr_tonemap::{HdrTonemapConfig, tonemap_p010_to_rgba8};
-use tilo_desktop_model::{Layout, Tab, TabId, TileContent as ModelTile, Workspace};
+use tilo_desktop_model::{Layout, Tab, TabId, TileContent as ModelTile, Workspace, WorkspaceId};
+use tilo_live::page::PageObject;
 use tilo_live::share::Control;
 use tilo_process_services::time::{Duration, Instant};
 use tilo_session_core::desktop::state::{DesktopHandle, Shared, route_of};
-use tilo_ui_webview::paint::stream::wire::{CODEC, Payload, Receiver};
+use tilo_ui_base::a11y::{AccessNode, Role, SharedAccessNode};
+use tilo_ui_base::draw::DrawCtx;
+use tilo_ui_webview::paint::stream::wire::CODEC;
+use ui::widget::window_well::{WellContent, Wells};
+use vello::kurbo::Rect;
+use vello::peniko::ImageData;
+
+mod page;
+use page::PageStream;
 
 use super::elsewhere::Elsewhere;
 
@@ -221,47 +230,43 @@ impl PeerRead {
     }
 }
 
-/// One picture, as the tile holds it.
-#[derive(Debug, Clone)]
+/// The decoded frame the shell paints. The well borrows this live slot so it cannot
+/// retain a frame after the window is withdrawn or its stream is replaced.
 struct Picture {
-    rgba: Arc<[u8]>,
-    width: u32,
-    height: u32,
+    title: Arc<str>,
+    frame: RefCell<Option<ImageData>>,
 }
 
-/// The page of a shared window as a viewer holds it: the frame the publisher holds, and the
-/// number of the last whole frame taken, so a payload that filled a gap is told from one that
-/// changed what the tile shows.
-struct PageStream {
-    receiver: Receiver,
-    seq: Option<u64>,
-}
-
-impl PageStream {
-    fn new() -> Self {
-        Self {
-            receiver: Receiver::new(),
-            seq: None,
-        }
+impl WellContent for Picture {
+    fn revision(&self) -> u64 {
+        self.frame
+            .borrow()
+            .as_ref()
+            .map_or(0, |frame| frame.data.id())
     }
 
-    /// Take one object of the page: the payload as its publisher encoded it. Whether the frame
-    /// the tile holds changed.
-    fn apply(&mut self, payload: &[u8]) -> bool {
-        let Ok(payload) = Payload::decode(payload) else {
-            return false;
-        };
-        self.receiver.apply(payload);
-        let seq = self.receiver.frame().map(|frame| frame.seq);
-        let changed = seq.is_some() && seq != self.seq;
-        self.seq = seq;
-        changed
+    fn draw(&self, rect: Rect, ctx: &mut DrawCtx<'_>) {
+        let frame = self.frame.borrow();
+        let Some(frame) = frame.as_ref() else { return };
+        let (scene, transform, _, _, _) = ctx.parts();
+        tilo_ui_base::image_store::paint_image_contain(scene, transform, rect, frame, 0.0);
+    }
+
+    fn accessibility(&self, rect: Rect) -> SharedAccessNode {
+        SharedAccessNode {
+            node: AccessNode::new(Role::Image)
+                .with_name(self.title.to_string())
+                .with_description(tilo_session_core::desktop::i18n::t("peer-window-live"))
+                .with_bounds(rect),
+            children: Vec::new(),
+        }
     }
 }
 
 /// One shared surface this desktop shows: its stream, and the state its tile publishes.
 pub struct PeerSurface {
     tab: TabId,
+    workspace: WorkspaceId,
     peer: PeerId,
     surface: SurfaceId,
     sharer: Arc<str>,
@@ -270,7 +275,7 @@ pub struct PeerSurface {
     writable: bool,
     state: StreamState,
     awaiting_keyframe: bool,
-    picture: Option<Picture>,
+    picture: Option<Rc<Picture>>,
     picture_seq: u64,
     revision: u64,
     decoder: VideoDecoder,
@@ -293,13 +298,13 @@ pub struct PeerSurface {
     outgoing: Vec<Control>,
     /// The window's page, when its sender publishes one (`tilo-paint`): the display list drawn
     /// here instead of a picture decoded here.
-    page: Option<PageStream>,
+    page: Option<Rc<PageStream>>,
 }
 
 impl PeerSurface {
     /// The tile for `start` . Its pictures are prepared for SDR until the host says which
     /// display the tab stands on, which it does in the pass the tile is made in.
-    fn new(start: &PeerStreamStart, tab: TabId) -> Self {
+    fn new(start: &PeerStreamStart, tab: TabId, workspace: WorkspaceId) -> Self {
         let colorimetry = start.colorimetry.unwrap_or_default();
         let display = DisplayCapabilities::sdr_default();
         let tonemap = tonemap_for(colorimetry, display);
@@ -312,12 +317,13 @@ impl PeerSurface {
         decoder.set_display_size(Some((start.width, start.height)));
         Self {
             tab,
+            workspace,
             peer: start.peer,
             surface: start.surface,
             sharer: Arc::from(start.sharer.as_str()),
             app_id: Arc::from(start.app_id.as_str()),
             title: Arc::from(start.title.as_str()),
-            writable: start.writable,
+            writable: start.writable && start.codec != CODEC,
             state: StreamState::Started,
             awaiting_keyframe: false,
             picture: None,
@@ -333,7 +339,7 @@ impl PeerSurface {
             keyframe_asked: None,
             ended: false,
             outgoing: Vec::new(),
-            page: (start.codec == CODEC).then(PageStream::new),
+            page: (start.codec == CODEC).then(|| PageStream::new(&start.title, &start.sharer)),
         }
     }
 
@@ -368,10 +374,13 @@ impl PeerSurface {
             state: self.state.clone(),
             awaiting_keyframe: self.awaiting_keyframe,
             page: self.page.is_some(),
-            picture: self
-                .picture
-                .as_ref()
-                .map(|picture| (picture.width, picture.height, picture.rgba.len())),
+            picture: self.picture.as_ref().and_then(|picture| {
+                picture
+                    .frame
+                    .borrow()
+                    .as_ref()
+                    .map(|frame| (frame.width, frame.height, frame.data.len()))
+            }),
             picture_seq: self.picture_seq,
             display: self.display,
         }
@@ -423,16 +432,26 @@ impl PeerSurface {
 
     /// Take one object of the window's page: the payload its publisher's engine encoded. Whether
     /// the frame the tile holds changed.
-    pub fn push_page(&mut self, payload: &[u8]) -> bool {
+    pub fn push_page(&mut self, object: &PageObject) -> bool {
         if self.ended {
             return false;
         }
-        let Some(page) = self.page.as_mut() else {
+        let Some(page) = self.page.as_ref() else {
             return false;
         };
-        let changed = page.apply(payload);
-        if changed {
+        let changed = page.apply(object);
+        if page.lost() {
+            self.state = StreamState::Started;
+            self.request_keyframe(self.last_seq, !self.awaiting_keyframe);
+        } else if page.shown() {
             self.state = StreamState::Pictured;
+            self.last_seq = object.sequence;
+            self.awaiting_keyframe = false;
+            self.keyframe_asked = None;
+            // A whole frame in the same batch may already have repaired the gap.
+            self.outgoing.clear();
+        }
+        if changed {
             self.revision = self.revision.wrapping_add(1);
         }
         changed
@@ -442,7 +461,10 @@ impl PeerSurface {
     /// for another: a window that stopped changing would otherwise keep its last picture inside the
     /// decoder. `None` when none has finished.
     pub fn collect_late_picture(&mut self) -> Option<PeerOutcome> {
-        if self.ended {
+        if self.page.is_some() && !self.ended && self.awaiting_keyframe {
+            self.request_keyframe(self.last_seq, false);
+        }
+        if self.ended || self.page.is_some() {
             return None;
         }
         let frame = self.decoder.take_late_frame();
@@ -458,6 +480,11 @@ impl PeerSurface {
     /// ([`PeerSurfaces::set_picture_wake`]).
     #[must_use]
     pub fn next_wake(&self) -> Option<Instant> {
+        if self.page.is_some() {
+            return self
+                .keyframe_asked
+                .and_then(|at| at.checked_add(KEYFRAME_REQUEST_RETRY));
+        }
         if !self.decoder.picture_pending() {
             return None;
         }
@@ -497,11 +524,15 @@ impl PeerSurface {
             self.request_keyframe(self.last_seq, broke);
             return false;
         }
-        self.picture = Some(Picture {
-            rgba: Arc::from(rgba),
-            width: frame.width,
-            height: frame.height,
+        let picture = self.picture.get_or_insert_with(|| {
+            Rc::new(Picture {
+                title: Arc::clone(&self.title),
+                frame: RefCell::default(),
+            })
         });
+        picture
+            .frame
+            .replace(Some(ui::raster::rgba8(rgba, frame.width, frame.height)));
         self.picture_seq = self.last_seq;
         self.state = StreamState::Pictured;
         self.revision = self.revision.wrapping_add(1);
@@ -533,6 +564,15 @@ impl PeerSurface {
             return;
         }
         self.ended = true;
+        if let Some(picture) = self.picture.take() {
+            picture.frame.take();
+        }
+        if let Some(page) = &self.page {
+            page.end();
+            self.awaiting_keyframe = false;
+            self.keyframe_asked = None;
+            self.outgoing.clear();
+        }
         self.state = StreamState::Ended { why };
         self.revision = self.revision.wrapping_add(1);
     }
@@ -606,11 +646,23 @@ impl PeerSurfaces {
                 !tiles.contains_key(&tab)
             })?
         };
-        let mut tile = PeerSurface::new(start, tab);
+        let workspace = route_of(tree, tab)?.workspace;
+        // A page belongs to exactly the window that was chosen. Falling back to another
+        // window of the app can show the contents of the wrong page while a tab arrives.
+        if start.codec == CODEC {
+            let here = tree.workspaces.iter().find(|w| w.id() == workspace)?;
+            if tab != start.tab || !hosts_page(here, tab, &start.app_id, start.peer) {
+                return None;
+            }
+        }
+        if self.tiles.contains_key(&tab) || self.streams.contains_key(&(start.peer, start.surface))
+        {
+            return None;
+        }
+        let mut tile = PeerSurface::new(start, tab, workspace);
         tile.decoder.set_picture_wake(self.wake.clone());
-        let revision = tile.revision();
         self.streams.insert((start.peer, start.surface), tab);
-        self.built.insert(tab, revision);
+        self.built.remove(&tab);
         self.tiles.insert(tab, Rc::new(RefCell::new(tile)));
         Some(tab)
     }
@@ -625,16 +677,18 @@ impl PeerSurfaces {
         unit: &[u8],
     ) -> Option<PeerOutcome> {
         let tab = *self.streams.get(&(peer, surface))?;
-        let tile = Rc::clone(self.tiles.get(&tab)?);
-        Some(tile.borrow_mut().push(seq, unit))
+        let mut tile = self.tiles.get(&tab)?.borrow_mut();
+        if tile.page.is_some() {
+            return None;
+        }
+        Some(tile.push(seq, unit))
     }
 
     /// Take one object of the page of the window `surface` shows. `None` for a stream this desktop
     /// shows nowhere, and whether the frame changed for one it does.
-    pub fn push_page(&self, peer: PeerId, surface: SurfaceId, payload: &[u8]) -> Option<bool> {
+    pub fn push_page(&self, peer: PeerId, surface: SurfaceId, object: &PageObject) -> Option<bool> {
         let tab = *self.streams.get(&(peer, surface))?;
-        let tile = Rc::clone(self.tiles.get(&tab)?);
-        Some(tile.borrow_mut().push_page(payload))
+        Some(self.tiles.get(&tab)?.borrow_mut().push_page(object))
     }
 
     /// Show every picture that came out after its unit was pushed. Whether any tile changed.
@@ -648,9 +702,17 @@ impl PeerSurfaces {
         changed
     }
 
-    /// The tabs whose tile changed since the host last read it, and each one's revision now.
+    /// The tabs whose tile changed since the host last read it, including one whose
+    /// picture was withdrawn while its well was still on screen.
     pub fn take_changed_tabs(&mut self) -> Vec<TabId> {
         let mut changed = Vec::new();
+        self.built.retain(|tab, _| {
+            let present = self.tiles.contains_key(tab);
+            if !present {
+                changed.push(*tab);
+            }
+            present
+        });
         for (tab, tile) in &self.tiles {
             let revision = tile.borrow().revision();
             let stale = self.built.get(tab).is_none_or(|built| *built != revision);
@@ -736,7 +798,6 @@ impl PeerSurfaces {
         if let Some(tile) = self.tiles.remove(&tab) {
             tile.borrow_mut().end(why);
         }
-        self.built.remove(&tab);
         Some(tab)
     }
 
@@ -788,6 +849,20 @@ fn workspace_tabs(workspace: &Workspace) -> impl Iterator<Item = &Tab> {
         .flat_map(|group| group.tabs.iter())
 }
 
+/// Check the binding both when a stream is admitted and when the shell borrows a frame.
+/// The tab can have changed or been replaced since the last pass of the shares.
+fn hosts_page(workspace: &Workspace, tab: TabId, app: &str, peer: PeerId) -> bool {
+    let Some(held) = workspace_tabs(workspace).find(|held| held.id == tab) else {
+        return false;
+    };
+    let ModelTile::HostedWindow { app_id, host, .. } = &held.tile else {
+        return false;
+    };
+    app_id == app
+        && super::device_key(host)
+            .is_some_and(|device| neighbour_wire::peer_handle(device.as_bytes()) == peer)
+}
+
 /// The windows other devices share with this desktop, as the session that decodes them shows
 /// them.
 pub(crate) trait PeerViews {
@@ -822,9 +897,14 @@ pub(crate) trait PeerViews {
 
     /// One object of the page of `surface`'s window: the display list its publisher's engine sent,
     /// held by that window's tile. `None` for a stream this desktop shows nowhere.
-    fn peer_surface_page(&self, peer: PeerId, surface: SurfaceId, payload: &[u8]) -> Option<bool> {
+    fn peer_surface_page(
+        &self,
+        peer: PeerId,
+        surface: SurfaceId,
+        object: &PageObject,
+    ) -> Option<bool> {
         let peers = peers_of(self.desktop());
-        peers.borrow_mut().push_page(peer, surface, payload)
+        peers.borrow().push_page(peer, surface, object)
     }
 
     /// The host's session read why each window that runs on another device is not shown in its
@@ -916,19 +996,15 @@ pub(crate) trait PeerViews {
         peers.borrow_mut().set_tile_display(tab, display);
     }
 
-    /// Collect the pictures a shared window's decoder finished after its unit was pushed, and name
-    /// the tabs whose tile changed since the host last read them, so the picture that arrived is
-    /// read and shown. Whether anything changed.
-    fn follow_peer_streams(&self) -> bool {
-        let peers = peers_of(self.desktop());
-        let (collected, changed) = {
-            let mut peers = peers.borrow_mut();
-            (peers.collect_pictures(), peers.take_changed_tabs())
-        };
-        for tab in &changed {
-            self.desktop().rebuild(*tab);
-        }
-        collected || !changed.is_empty()
+    /// Collect late pictures and renew requests for lost frames before the session sends
+    /// what the tiles ask of their owners.
+    fn follow_peer_streams(&self) {
+        peers_of(self.desktop()).borrow().collect_pictures();
+    }
+
+    /// The shell draws new page content without re-running the view around it.
+    fn changed_peer_tabs(&self) -> Vec<TabId> {
+        peers_of(self.desktop()).borrow_mut().take_changed_tabs()
     }
 
     /// When the shared windows' tiles must be looked at again without a unit of their own: a
@@ -952,6 +1028,33 @@ impl PeerViews for DesktopHandle {
 pub(crate) fn install(handle: &DesktopHandle) {
     let peers: Rc<RefCell<PeerSurfaces>> = Rc::default();
     handle.shared.borrow_mut().peers = Some(peers as Rc<dyn std::any::Any>);
+}
+
+/// The wells of this shell, with watched pages and pictures resolved by the tab on this device. A
+/// window that was replaced, left its workspace or stopped being watched has no content
+/// to lend. Never look up a page by app name or by a tab on another workspace.
+pub(crate) fn with_pages(wells: Wells, handle: &DesktopHandle) -> Wells {
+    let desktop = Rc::downgrade(&handle.shared);
+    let peers = peers_of(handle);
+    wells.with_content(move |key| {
+        let tab = key.parse::<TabId>().ok()?;
+        let peers = peers.borrow();
+        let tile = peers.tiles.get(&tab)?.borrow();
+        if tile.ended || tile.state != StreamState::Pictured {
+            return None;
+        }
+        let desktop = desktop.upgrade()?;
+        let desktop = desktop.try_borrow().ok()?;
+        let workspace = desktop.tree.active_workspace()?;
+        if workspace.id() != tile.workspace || !hosts_page(workspace, tab, &tile.app_id, tile.peer)
+        {
+            return None;
+        }
+        if let Some(page) = &tile.page {
+            return page.shown().then(|| Rc::clone(page) as Rc<dyn WellContent>);
+        }
+        Some(Rc::clone(tile.picture.as_ref()?) as Rc<dyn WellContent>)
+    })
 }
 
 /// The shared windows the desktop `handle` decodes.

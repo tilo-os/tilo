@@ -35,13 +35,39 @@ impl Shared {
         self.wake.wake();
     }
 
+    pub(super) fn withholds_share(&self, tab: tilo_desktop_model::TabId, app_id: &str) -> bool {
+        self.withheld.iter().any(|(app, window)| {
+            // A caller-supplied app name cannot override the tab the protected
+            // connection is bound to.
+            if let Some(window) = window
+                && tilo_desktop_model::window_share::page_window(app)
+            {
+                return *window == tab;
+            }
+            app == app_id
+        })
+    }
+
     /// Close the window `tab` as the person does, saying what closed with the Undo that reopens
     /// it (the reopen Shift+Super+T makes).
     pub fn close(
         &mut self,
         tab: tilo_desktop_model::TabId,
     ) -> Option<tilo_desktop_model::RemovedTab> {
+        // Check again in case the layout was replaced or a connection has
+        // not yet identified which of the app's windows is private.
+        if let Some(app) = self
+            .tree
+            .tab(tab)
+            .and_then(|window| tilo_desktop_model::window_share::page_app(&window.tile))
+            && self.withholds_share(tab, app)
+        {
+            self.tree.exclude_from_reopen(tab);
+        }
         let removed = self.tree.close_tab(tab)?;
+        if self.tree.excluded_from_reopen(tab) {
+            return Some(removed);
+        }
         let said = crate::desktop::i18n::t_args(
             "shell-window-closed",
             &[(
@@ -143,7 +169,7 @@ impl Shared {
             presentation: Presentation::default(),
             presented: 0,
             artwork: std::collections::BTreeMap::new(),
-            withheld: std::collections::BTreeSet::new(),
+            withheld: Vec::new(),
             unresponsive: std::collections::BTreeSet::new(),
             unresponsive_revision: 0,
             window_sizes: std::collections::BTreeMap::new(),

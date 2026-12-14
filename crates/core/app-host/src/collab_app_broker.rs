@@ -232,6 +232,8 @@ struct PendingInvocation {
     result: tilo_actions::ResultSpec,
     operation_kind: tilo_actions::OperationKind,
     cluster_id: String,
+    /// The resolved resource's reader rule also governs the receipt and retained outcome.
+    device_only: bool,
     context: tilo_actions::ActionContext,
     /// Admission/progress heartbeat. A silent application must not leave a
     /// broker-owned job in `Accepted` forever.
@@ -409,6 +411,8 @@ struct IntentInputs<'a> {
     revision: Option<&'a str>,
     original_request: Option<&'a tilo_actions::remote::InvokeRequest>,
     receipt_context: &'a tilo_actions::ActionContext,
+    /// For a device-only resource, the identity of the action without content or provenance.
+    public_context: Option<&'a tilo_actions::ActionContext>,
 }
 /// Shared typed broker state, attached to the transport-neutral fanout core.
 pub struct AppBrokerState {

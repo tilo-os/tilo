@@ -225,6 +225,21 @@ struct Pending {
     view: Vec<PendingStep<PersonView>>,
 }
 
+impl Pending {
+    /// The session that follows can restore the arrangement without knowing
+    /// what a page showed. A private window itself must not open again.
+    fn leave_out_page_details(&mut self) {
+        for step in &mut self.layout {
+            let workspace = &mut step.changed.workspace;
+            let pages = device::page_placeholders(workspace);
+            workspace.leave_out_private_windows();
+            if let Some(acted) = &mut step.acted {
+                acted.shows.retain(|(tab, _)| !pages.contains(tab));
+            }
+        }
+    }
+}
+
 /// The changes this device made while that could not be written, in the order it made them.
 struct PendingSteps<T>(Vec<PendingStep<T>>);
 
@@ -865,10 +880,11 @@ impl Layouts {
             }
         };
         let person = self.person.borrow().clone();
-        for (workspace, pending) in kept {
+        for (workspace, mut pending) in kept {
             let Some(workspace) = WorkspaceId::parse(&workspace) else {
                 continue;
             };
+            pending.leave_out_page_details();
             if !pending.layout.is_empty() {
                 self.held(&(workspace, Route::layout()), |held| {
                     held.pending_steps = PendingSteps(pending.layout);
@@ -900,6 +916,7 @@ impl Layouts {
             let pending = kept.entry(workspace.to_string()).or_default();
             if *route == Route::layout() {
                 pending.layout.clone_from(&held.pending_steps.0);
+                pending.leave_out_page_details();
             } else if Some(route) == view.as_ref() {
                 pending.view.clone_from(&held.pending_view.0);
             }
@@ -1381,6 +1398,9 @@ impl Layouts {
             self.items.borrow_mut().extend(layout.items);
             changed |= self.fold_into(workspace_id, &doc, &layout.tree, workspace, salt, device);
             changed |= self.owed(workspace_id, workspace);
+            if first {
+                changed |= device::initial_page_groups(workspace, device, &mut tree.active_group);
+            }
         }
         // The strip in front of a workspace whose empty start strip stayed behind is the one its
         // layout puts in front.
@@ -1646,7 +1666,7 @@ impl Layouts {
             });
             let here = PersonView::of(tree, workspace_id);
             let mut alone = tree.clone();
-            read.applied(&mut alone, workspace_id);
+            read.applied_on_device(&mut alone, workspace_id);
             let view = self.held(&key, |held| {
                 let mut view = read.over(&here, held.seen.as_ref());
                 // A change of the person's this device could not write is what they see until
@@ -1671,7 +1691,7 @@ impl Layouts {
                 view
             });
             if news {
-                changed |= view.applied(tree, workspace_id);
+                changed |= view.applied_on_device(tree, workspace_id);
             }
         }
         changed
@@ -2354,7 +2374,7 @@ impl Layouts {
             Written::Layout(own, self.notes.of_workspace(workspace_id))
         } else {
             let view = PersonView::read(&doc);
-            view.applied(&mut tree, workspace_id);
+            view.applied_on_device(&mut tree, workspace_id);
             handle.replace_tree(tree);
             Written::View(view)
         };

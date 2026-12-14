@@ -4821,7 +4821,7 @@
     },
     {
       "name": "WindowWell",
-      "doc": "A place's window, at the rectangle the well stands at: the app's own window shows there, so the well draws nothing and takes no input.",
+      "doc": "A place's window, at the rectangle the well stands at. A shared window's well is read only.",
       "props": [
         {
           "name": "place",
@@ -4835,7 +4835,7 @@
       "semantics": {
         "role": "Group",
         "label": "place",
-        "not_in_gallery": "a well draws nothing: the place's own window is composited there, so a gallery window has no well to show"
+        "not_in_gallery": "a gallery has no window of the shell to show"
       }
     },
     {
@@ -6594,6 +6594,11 @@
             "option": "text"
           },
           "data": true
+        },
+        {
+          "name": "continuable",
+          "doc": "Offer the committed address of this page on the person's other devices. Always off for secondary pages, private windows and separate website accounts.",
+          "type": "bool"
         },
         {
           "name": "pip",

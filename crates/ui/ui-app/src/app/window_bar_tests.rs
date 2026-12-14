@@ -179,6 +179,43 @@ fn last_offer(shell: &mut ShellEnd, app: &mut App) -> Option<WindowOffer> {
 }
 
 #[test]
+fn the_shell_only_gets_the_current_windows_unprotected_page() {
+    use std::sync::Arc;
+    let (app_side, shell_side) = UnixStream::pair().unwrap();
+    shell_side.set_nonblocking(true).unwrap();
+    let mut shell = ShellEnd {
+        socket: shell_side,
+        pending: Vec::new(),
+    };
+    let mut app =
+        super::super::testing::app_with_root(crate::State::new(), Box::new(Note::default()));
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+
+    let ordinary = tilo_ui::hosted_window::HostedWindow::new();
+    let _ordinary = crate::window_toolbar::enter(Some(&ordinary));
+    let address: Arc<str> = "https://example.org/read?q=fox#section".into();
+    crate::window_toolbar::offer_page(&address);
+    assert_eq!(
+        last_offer(&mut shell, &mut app).unwrap().page.as_deref(),
+        Some("https://example.org/read?q=fox#section")
+    );
+    {
+        let other = tilo_ui::hosted_window::HostedWindow::new();
+        let _other = crate::window_toolbar::enter(Some(&other));
+        assert!(last_offer(&mut shell, &mut app).unwrap().page.is_none());
+    }
+    app.set_capture_protected(true);
+    assert!(last_offer(&mut shell, &mut app).is_none_or(|offer| offer.page.is_none()));
+    app.set_capture_protected(false);
+    assert!(last_offer(&mut shell, &mut app).unwrap().page.is_some());
+    drop(address);
+    assert!(last_offer(&mut shell, &mut app).unwrap().page.is_none());
+    let secret: Arc<str> = "https://person:pass@example.org/read".into();
+    crate::window_toolbar::offer_page(&secret);
+    assert!(last_offer(&mut shell, &mut app).is_none_or(|offer| offer.page.is_none()));
+}
+
+#[test]
 fn an_app_in_its_own_process_is_searched_and_its_history_opened_from_the_window_bar() {
     let (app_side, shell_side) = UnixStream::pair().unwrap();
     shell_side.set_nonblocking(true).unwrap();

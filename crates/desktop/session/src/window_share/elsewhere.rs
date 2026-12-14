@@ -15,6 +15,8 @@ pub enum Elsewhere {
     Unread,
     /// Its device is in the workspace and shares no such window with it.
     NotShared,
+    /// The window is shared and can be watched on this device.
+    Available,
     /// The workspace says its device shares it, and nothing of it has arrived here yet.
     Awaited {
         /// What it waits for, as the session's own reading of the share says it; empty while it

@@ -413,10 +413,24 @@ view strips(a: Layout) {
                 // The stack is placed here, not in the views: a view call is a boundary of its
                 // own, and a stack placed inside one never reaches this layer — it stands at the
                 // band's top.
-                row(at: .leading, align: .center, padding: .tight) {
+                // Keep strip controls away from a live page and its offer at tablet
+                // widths too. On small screens make room for every remote window.
+                let compact = space.compact
+                let remote = device.windows.all.any(
+                    w -> w.focused and w.elsewhere and (compact or w.as_page),
+                )
+                row(
+                    at: if remote { .bottom_leading } else { .leading },
+                    align: .center,
+                    padding: .tight,
+                ) {
                     strip_before(a)
                 }
-                row(at: .trailing, align: .center, padding: .group) {
+                row(
+                    at: if remote { .bottom_trailing } else { .trailing },
+                    align: .center,
+                    padding: if remote { .related } else { .group },
+                ) {
                     strip_count(a)
                 }
             }

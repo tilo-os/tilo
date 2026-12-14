@@ -865,6 +865,7 @@ pub fn package_surfaces(meta: &Meta, words: &dyn Words) -> Vec<Surface> {
         }
         // An action on a union of the package's types is one on each of them: the change a call
         // makes is claimed on the kind of the resource it was called on.
+        let mut shows = Vec::new();
         verbs.extend(
             meta.offered_actions()
                 .filter(|action| {
@@ -872,7 +873,16 @@ pub fn package_surfaces(meta: &Meta, words: &dyn Words) -> Vec<Surface> {
                         .iter()
                         .any(|target| target.id == ty.id)
                 })
-                .map(|action| verb(meta, action, &mut types, true)),
+                .map(|action| {
+                    // The broker starts or finds a window for an action that opens or uses
+                    // a page. A catalogue reader has no engine to serve it.
+                    if crate::meta::returns_window_page(meta, action)
+                        || crate::meta::uses_window_page(meta, action)
+                    {
+                        shows.push(crate::meta::published_name(action).to_owned());
+                    }
+                    verb(meta, action, &mut types, true)
+                }),
         );
         // An `opened action` is no offer, but opening one of the type's resources runs it (and a
         // `closed action` closing a window of one), and what it writes is the app's own: the
@@ -901,7 +911,7 @@ pub fn package_surfaces(meta: &Meta, words: &dyn Words) -> Vec<Surface> {
             verbs,
             fields,
             types: types.into_types(),
-            shows: Vec::new(),
+            shows,
             live,
             setters: false,
         });

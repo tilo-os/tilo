@@ -24,6 +24,8 @@ use super::*;
 
 /// A window whose app draws its page is never shared as pictures of it.
 mod never_pictures;
+/// A scroll updates the painted page, then leaving removes its pixels and accessible text.
+mod updates;
 
 /// The engine's page: a snapshot with a header, a sidebar and a button.
 const TOP: &str =
@@ -269,7 +271,15 @@ impl Two {
     }
 
     fn made(seeds: [u8; 2], connected: bool) -> Self {
+        let mut two = Self::offered(seeds, connected);
+        watch(&mut two.viewer, two.tab);
+        two
+    }
+
+    /// The workspace lists a live page. Nothing has asked for its contents yet.
+    fn offered(seeds: [u8; 2], connected: bool) -> Self {
         let mut host = notes_host(seeds[0]);
+        admit_reader(&host, seeds[1]);
         let mut window = Some(mapped(&mut host.session, APP));
         // The window's app runs a page engine, and said so when its window opened.
         let (tab, app) = if connected {
@@ -298,14 +308,14 @@ impl Two {
                 host.session.shared.pages.borrow().streamed(tab, WORKSPACE),
                 "the page is offered in the workspace the app runs in"
             );
-            let tree = host.session.handle().read(Clone::clone);
-            assert!(
-                crate::window_share::window_shown(host.session.compositor(), &tree, tab).is_some(),
+            assert_eq!(
+                tab,
+                mapped_page_tab(&mut host.session),
                 "the tab the session found for the app is the one its window stands in"
             );
             (tab, Some(app))
         } else {
-            let tab = tab_of(&host.session, APP);
+            let tab = mapped_page_tab(&mut host.session);
             host.session
                 .shared
                 .pages
@@ -318,13 +328,19 @@ impl Two {
             showing(device(seeds[0]), APP, tab),
             1,
         ));
+        viewer
+            .session
+            .shared
+            .window_shares
+            .borrow_mut()
+            .pages_declared_by(|app| app == APP);
         share(&mut host, APP, tab);
         until(&mut host, &mut window, &mut viewer, |host, _, _| {
             !rows(&shares(&host.session), "sharing").is_empty()
         });
         carry_governance(&host.session, &viewer.session);
         heard(&viewer, seeds[0], "Framework");
-        Self {
+        let mut two = Self {
             host,
             window,
             viewer,
@@ -332,7 +348,23 @@ impl Two {
             page: page_objects(),
             handed_at: None,
             app,
-        }
+        };
+        assert!(
+            two.within(LINK, false, Two::available),
+            "the page is never offered:{}",
+            two.said()
+        );
+        two
+    }
+
+    fn available(&self) -> bool {
+        let reading = shares(&self.viewer.session);
+        let place = self.tab.to_string();
+        rows(&reading, "available").iter().any(|offer| {
+            offer["workspace"] == WORKSPACE
+                && offer["shown_in"].as_str() == Some(place.as_str())
+                && offer["as_page"] == true
+        }) && rows(&reading, "watching").is_empty()
     }
 
     /// One pass of the window's client and of both sessions, with what their live sessions said carried
@@ -347,20 +379,7 @@ impl Two {
             drop(pages);
             self.handed_at = Some(Instant::now());
         }
-        if let Some(client) = self.window.as_mut() {
-            client.exchange();
-        }
-        self.host
-            .session
-            .step(Duration::from_millis(2))
-            .expect("step");
-        if let Some(client) = self.window.as_mut() {
-            client.exchange();
-        }
-        self.viewer
-            .session
-            .step(Duration::from_millis(2))
-            .expect("step");
+        step_pair(&mut self.host, &mut self.window, &mut self.viewer);
         if let Some(app) = self.app.as_mut() {
             app.hear();
         }
@@ -469,6 +488,175 @@ impl Two {
             self.tile()
         )
     }
+}
+
+/// The workspace grant offers the page. Each device chooses whether to watch, and can leave
+/// and rejoin without changing that grant or giving anyone control.
+#[test]
+fn a_page_waits_for_watch_and_leaving_drops_its_frame_until_the_next_watch() {
+    let mut two = Two::offered([0xe4, 0xe5], true);
+    let tab = two.tab;
+    let nobody = |two: &Two| {
+        two.shared()
+            .is_some_and(|row| rows(&row, "viewers").is_empty())
+            && two.asked().is_empty()
+            && two.wanted().is_empty()
+            && two.tile().is_none()
+            && two.received().is_none()
+    };
+    let drawn = |two: &Two| {
+        rows(&shares(&two.viewer.session), "watching")
+            .iter()
+            .any(|watch| watch["pictured"] == true && watch["as_page"] == true)
+            && two
+                .tile()
+                .is_some_and(|tile| tile.page && tile.state == StreamState::Pictured)
+    };
+
+    assert!(
+        two.viewer
+            .session
+            .invoke(
+                SHARES_RESOURCE,
+                "watch",
+                &arguments(serde_json::json!({ "tab": tab.to_string(), "workspace": "other" })),
+            )
+            .is_err()
+    );
+    tell(&two.viewer, &two.host, page_start(tab));
+    for _ in 0..8 {
+        two.pass(false);
+        assert!(nobody(&two) && !two.app_asked(), "{}", two.said());
+    }
+    watch(&mut two.viewer, tab);
+    assert!(two.within(LINK, true, drawn), "{}", two.said());
+    assert!(
+        two.host
+            .session
+            .invoke(
+                SHARES_RESOURCE,
+                "allow-remote-input",
+                &arguments(serde_json::json!({ "tab": tab.to_string(), "on": true })),
+            )
+            .is_err()
+    );
+    assert_eq!(two.shared().expect("the page")["input_allowed"], false);
+
+    unwatch(&mut two.viewer, tab);
+    assert!(
+        two.within(LINK, false, |two| two.available() && nobody(two)),
+        "{}",
+        two.said()
+    );
+    // A late start must not reinstall the old frame after leaving.
+    tell(&two.viewer, &two.host, page_start(tab));
+    for _ in 0..8 {
+        two.pass(false);
+        assert!(two.available() && nobody(&two), "{}", two.said());
+    }
+    watch(&mut two.viewer, tab);
+    assert!(
+        two.within(LINK, false, |two| two.received().is_some()),
+        "{}",
+        two.said()
+    );
+    assert!(!drawn(&two), "rejoining waits for a new whole page");
+    assert!(two.within(LINK, true, drawn), "{}", two.said());
+}
+
+/// A member allowed only to read may watch another member's page. Loss of the presenter's
+/// publishing permission clears even a previously pictured page. Restoring it is a new offer.
+#[test]
+fn a_readers_watch_does_not_survive_the_presenter_losing_permission() {
+    const HOST: u8 = 0xf2;
+    const VIEWER: u8 = 0xf3;
+    let mut two = Two::offered([HOST, VIEWER], false);
+    let set_role = |two: &Two, role: Role| {
+        let shell = two.viewer.session.handle();
+        let tree = with_member_list(
+            shell.read(Clone::clone),
+            &person(0xf4),
+            &[(person(HOST), role), (person(VIEWER), Role::Viewer)],
+        );
+        shell.replace_tree(tree);
+        heard(&two.viewer, HOST, "Framework");
+    };
+    set_role(&two, Role::Editor);
+    watch(&mut two.viewer, two.tab);
+    assert!(
+        two.within(LINK, true, |two| says_pictured(&two.viewer, two.tab)),
+        "{}",
+        two.said()
+    );
+    set_role(&two, Role::Viewer);
+    assert!(
+        two.within(ASKED, false, |two| {
+            let reading = shares(&two.viewer.session);
+            rows(&reading, "available").is_empty()
+                && rows(&reading, "watching").is_empty()
+                && two.received().is_none()
+                && two.asked().is_empty()
+                && two.tile().is_none()
+        }),
+        "{}",
+        two.said()
+    );
+    set_role(&two, Role::Editor);
+    assert!(two.within(ASKED, false, Two::available), "{}", two.said());
+    assert!(two.tile().is_none() && two.asked().is_empty());
+}
+
+/// A dropped connection cannot leave a frozen page looking live. Once the same host answers
+/// on the still-active grant, the viewer asks for a new whole frame.
+#[test]
+fn a_silent_host_loses_its_old_frame_and_renews_the_watch_from_a_new_page() {
+    const HOST: u8 = 0xf5;
+    let mut two = Two::sharing([HOST, 0xf6]);
+    assert!(
+        two.within(LINK, true, |two| says_pictured(&two.viewer, two.tab)),
+        "{}",
+        two.said()
+    );
+    let deadline = Instant::now() + ASKED;
+    while two.tile().is_some() {
+        // The host's session stops responding although its policy and presence remain.
+        heard(&two.viewer, HOST, "Framework");
+        two.viewer
+            .session
+            .step(Duration::from_millis(20))
+            .expect("viewer step");
+        assert!(
+            Instant::now() < deadline,
+            "a stale page stayed visible:{}",
+            two.said()
+        );
+    }
+    let reading = shares(&two.viewer.session);
+    let watching = rows(&reading, "watching").first().expect("an active watch");
+    assert_eq!(watching["pictured"], false);
+    assert!(
+        !watching["waiting_for"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert!(two.asked().is_empty() && two.received().is_none());
+
+    two.page = page_objects_of(&TOP.replace("Alpha", "Omega"));
+    assert!(
+        two.within(LINK, true, |two| {
+            let controls = two.viewer.session.controls();
+            says_pictured(&two.viewer, two.tab)
+                && controls
+                    .iter()
+                    .any(|control| control.name.contains("Omega"))
+                && !controls
+                    .iter()
+                    .any(|control| control.name.contains("Alpha"))
+        }),
+        "{}",
+        two.said()
+    );
 }
 
 /// The page of a shared window is drawn on the device watching it, in the tab its shell lists the
@@ -721,6 +909,19 @@ fn the_app_of_a_shared_page_is_asked_for_it_on_its_own_connection() {
         "the sharing device never said it sends the window:{}",
         two.said()
     );
+
+    // A viewer missing a delta's base can ask for a fresh whole page over the same control
+    // channel the picture decoder uses. The request must reach the actual window's app.
+    two.app.as_mut().expect("the sharing app").told.clear();
+    tell(
+        &two.host,
+        &two.viewer,
+        Control::Keyframe {
+            tab: two.tab,
+            seq: 1,
+        },
+    );
+    assert!(two.within(ASKED, false, Two::app_asked), "{}", two.said());
 }
 
 /// What the watching device says of a shared page is what its tile holds, after every pass: it
@@ -826,6 +1027,13 @@ fn an_app_that_hands_nothing_over_is_said_to_withhold_its_page() {
         two.received().expect("the start")["pictured"].as_bool(),
         Some(false)
     );
+    assert!(
+        two.viewer.sync.said_on_shares().iter().any(|said| {
+            said.to == *two.host.sync.publisher().as_bytes()
+                && matches!(said.control, Control::Keyframe { tab, .. } if tab == two.tab)
+        }),
+        "a page that never sent its first frame is asked for it again"
+    );
 
     // The app hands its page over at last: both devices wait for nothing.
     two.app_hands_over();
@@ -883,8 +1091,15 @@ fn large_whole_frame() -> Vec<u8> {
         .len()
         .max(1);
     let wanted = tilo_ui_webview::paint::MAX_SHARE_PART * 2 + 100_000;
-    for _ in 0..wanted / one {
-        layer.items.push(text.clone());
+    for at in 0..wanted / one {
+        // Lay the article out as actual rows below the fold. Overprinting thousands
+        // of runs in one visible box would exercise overdraw instead of transport.
+        let mut row = text.clone();
+        if let Item::Text { key, rect, .. } = &mut row {
+            key.node = 10_000 + at as u64;
+            rect.y = 640.0 + at as f32 * rect.h.max(1.0);
+        }
+        layer.items.push(row);
     }
     let bytes = tilo_ui_webview::paint::stream::encode(&Payload::Key(frame)).expect("a payload");
     assert!(
@@ -1146,6 +1361,27 @@ impl Watcher {
         self.live_session.show(self.host, &tracks);
     }
 
+    /// Explicitly request a view from the host in addition to asking the relay.
+    fn ask(&self, tabs: &[u64]) {
+        self.live_session
+            .say(&[Said {
+                to: self.host,
+                control: Control::View {
+                    views: tabs
+                        .iter()
+                        .map(|tab| tilo_live::share::View {
+                            tab: *tab,
+                            width: 800,
+                            height: 600,
+                        })
+                        .collect(),
+                    hardware: vec![],
+                    software: vec![],
+                },
+            }])
+            .expect("ask the host");
+    }
+
     /// Take what the live session brought.
     fn hear(&mut self) {
         while let Some(heard) = self.live_session.try_recv() {
@@ -1189,6 +1425,8 @@ struct TwoWindows {
 impl TwoWindows {
     fn opened(seeds: [u8; 3]) -> Self {
         let mut host = notes_host(seeds[0]);
+        admit_reader(&host, seeds[1]);
+        admit_reader(&host, seeds[2]);
         let mut clients = vec![mapped(&mut host.session, APP)];
         let mut second = TestClient::connect(host.session.compositor());
         until_window(&mut host.session, &mut second, |_, seen| {
@@ -1409,6 +1647,7 @@ fn each_window_of_an_app_is_asked_for_its_own_page_and_published_as_itself() {
     );
     carry_governance(&two.host.session, &two.viewer.session);
     two.watcher.show(&[front, back]);
+    two.watcher.ask(&[front, back]);
     assert!(
         two.within(LINK, &mut [&mut first, &mut second], |_, apps| {
             apps.iter().all(|app| app.asked())
@@ -1639,7 +1878,7 @@ fn a_page_shared_again_after_its_share_stopped_is_drawn_again() {
         "the watching shell still lists the window as one that runs on its host"
     );
 
-    // Shared again: announced as it was the first time, asked for as its page, and drawn.
+    // Sharing again offers the page again. The old watch ended with the previous grant.
     share(&mut two.host, APP, tab);
     assert!(
         two.within(LINK, false, |two| {
@@ -1649,6 +1888,10 @@ fn a_page_shared_again_after_its_share_stopped_is_drawn_again() {
         two.said()
     );
     carry_governance(&two.host.session, &two.viewer.session);
+    heard(&two.viewer, HOST, "Framework");
+    assert!(two.within(LINK, false, Two::available), "{}", two.said());
+    assert!(two.tile().is_none() && two.asked().is_empty());
+    watch(&mut two.viewer, tab);
     assert!(
         two.within(LINK, false, |two| {
             heard(&two.viewer, HOST, "Framework");

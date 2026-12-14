@@ -929,6 +929,13 @@ impl Shell {
         self.follow_deadline(Some(std::time::Instant::now()));
     }
 
+    /// A watched window received a new frame. Only displays with a well for it need a draw.
+    pub(crate) fn windows_changed(&self, tabs: &[tilo_desktop_model::TabId]) {
+        for (_, part) in &self.parts {
+            part.borrow_mut().windows_changed(tabs);
+        }
+    }
+
     /// How far the overview's windows have flown into it, as the parts keep it: what the overlays
     /// reading publishes for a view's own pose.
     pub(crate) fn flight(&self) -> Rc<std::cell::Cell<f64>> {
@@ -2806,18 +2813,15 @@ fn serve_shell(shared: &crate::Shared, shell: &Shell, workspace: &str) {
                         serde_json::Map::new(),
                     )
                 };
-                let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
                 let workspace = workspace.to_owned();
                 let waiting = daemon.clone();
                 let served = std::sync::Arc::clone(&served);
                 daemon.runtime().spawn(async move {
-                    // The dispatch may not serve the session's services yet: the link opens
-                    // while the shell is already drawing. The press waits for them rather than
-                    // being dropped, and goes through once they are there; what the dispatch
-                    // refuses is the person's to see on the shell, not a log line.
+                    // The dispatch can take the press while it waits for the person's answer.
+                    // Only the receipt is due here. The shell shows the pending question.
                     served
                         .deliver_press(|| async move {
-                            waiting.dispatch(Some(&workspace), &message).await.map(drop)
+                            waiting.invoke_receipt(Some(&workspace), request).await
                         })
                         .await;
                 });

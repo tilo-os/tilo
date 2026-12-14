@@ -221,7 +221,7 @@ impl DesktopHandle {
             bars.typing = typing;
             changed = true;
         }
-        for connection in gone {
+        for &connection in &gone {
             // What its app declared and described of a window goes with it.
             let before = (
                 bars.targets.len(),
@@ -245,7 +245,12 @@ impl DesktopHandle {
                     bars.offers.len(),
                 );
         }
+        // A final frame and the close of its connection can arrive in the same pass.
+        // Neither the address bar nor its offer may outlive the window that sent them.
         for (tab, connection, toolbar) in declared {
+            if gone.contains(&connection) || !tabs.contains(&tab) {
+                continue;
+            }
             changed |= match toolbar {
                 Some(toolbar) => {
                     let held = (connection, toolbar);
@@ -257,6 +262,9 @@ impl DesktopHandle {
             };
         }
         for (tab, connection, offer) in offered {
+            if gone.contains(&connection) || !tabs.contains(&tab) {
+                continue;
+            }
             bars.offers.insert(tab, (connection, offer));
         }
         changed | name_windows(&mut shared)
@@ -819,6 +827,24 @@ mod tests {
             vec![tab],
         );
         DesktopHandle::new(tree, 7)
+    }
+
+    #[test]
+    fn closing_a_window_discards_its_last_address_and_offer_in_the_same_pass() {
+        let handle = shell();
+        handle.declare_bar(7, 41, Some(WindowToolbar::default()));
+        handle.offer_bar(
+            7,
+            41,
+            WindowOffer {
+                page: Some("https://example.org/last".into()),
+                ..Default::default()
+            },
+        );
+        handle.bar_connection_closed(41);
+        handle.follow_bars();
+        assert!(handle.bar_toolbar(7).is_none());
+        assert!(handle.bar_offer(7).is_none());
     }
 
     /// The fields the apps and the person ask for stay open across the shell's own passes, and

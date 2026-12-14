@@ -121,6 +121,10 @@ pub struct Shown {
     /// An apps session holds no one window, and says [`crate::linux_apps::UP_PROVIDER`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// The local Page item the provider opened, when the launch placed Browser on its root.
+    /// The VM's placement record stays fixed as each new window gets a fresh item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
     /// When it was last used, in Unix milliseconds: launched, up, or reported in use.
     #[serde(default)]
     pub used_ms: u64,
@@ -150,7 +154,13 @@ impl Window {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Report {
     /// Its window is up, listed under `provider`.
-    Up { holds: Holds, provider: String },
+    Up {
+        holds: Holds,
+        provider: String,
+        /// The concrete item for page actions, if the placement named no document.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+    },
     /// It is in use: a page action ran, somebody views it, or an app's window is open.
     Used { holds: Holds },
 }
@@ -283,7 +293,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Report::Up {
                 holds: Holds::Browser,
-                provider: "42".into()
+                provider: "42".into(),
+                page: None,
             })
             .unwrap(),
             serde_json::json!({"up": {"holds": "browser", "provider": "42"}})

@@ -849,6 +849,25 @@ impl Moves {
         else {
             return;
         };
+        // Moving a window would both transfer its record and open it without a press
+        // on the destination. A page stays on its device. Its ordinary, independent
+        // link can be taken through continuity on the person's other device.
+        let reason = if shared.handle.withholds_share(tab, &place.shows) {
+            Some("window-move-reason-protected")
+        } else if shared.window_shares.borrow_mut().page_window(&place.shows) {
+            Some("window-move-reason-page")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.stayed(
+                &app_name(&place.shows),
+                &screen.device_name,
+                &from_name,
+                &t(reason),
+            );
+            return;
+        }
         let offer = ContinuityOffer {
             app_id: place.shows.clone(),
             app_name: app_name(&place.shows),

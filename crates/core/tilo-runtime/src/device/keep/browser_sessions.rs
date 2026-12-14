@@ -29,6 +29,8 @@ pub struct Window {
     /// The provider token the window publishes under (`42`): what a
     /// page action names in place of the app.
     pub provider: String,
+    /// The record this provider serves. This can be a fresh Page item in the VM.
+    pub record: String,
 }
 
 /// What a session in the workspace's VM answers once it is up: the provider token its window
@@ -37,6 +39,8 @@ pub struct Window {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Started {
     pub provider: String,
+    /// The record a page action names, distinct from the VM's placement grant.
+    pub record: String,
 }
 
 /// The service that starts and stops a workspace's browser sessions.

@@ -6,7 +6,8 @@
 //! session's subscriptions end at once: revocation cuts media to a session
 //! before the transport is torn down, whatever the client does. A call's track
 //! is served only while the call lets the session listen
-//! ([`crate::relay::SessionAuthorization::call`]).
+//! ([`crate::relay::SessionAuthorization::call`]). The page of a shared
+//! window is served only while its grant lets this device watch.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -62,6 +63,25 @@ impl Downlink {
 /// oldest instead of queueing behind it.
 const MAX_GROUPS_IN_FLIGHT: usize = 8;
 
+#[derive(Clone)]
+pub(crate) struct Viewer {
+    pub(crate) authorization: Arc<dyn crate::relay::SessionAuthorization>,
+    pub(crate) pages: crate::relay::PageViewer,
+}
+
+enum Permission {
+    Call(crate::relay::CallHeld),
+    Page(crate::relay::PageWatch),
+}
+
+async fn withdrawn(permission: Option<Permission>) {
+    match permission {
+        Some(Permission::Call(call)) => crate::relay::call_refused(Some(&call)).await,
+        Some(Permission::Page(page)) => page.withdrawn().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// A session-owned copy of `source`. Drop it to cut the session off.
 pub(crate) struct Mirror {
     origin: moq_net::origin::Producer,
@@ -80,7 +100,7 @@ impl Mirror {
         bytes: u64,
         retain: Duration,
         downlink: Option<Arc<Downlink>>,
-        authorization: Option<Arc<dyn crate::relay::SessionAuthorization>>,
+        authorization: Option<Viewer>,
     ) -> Self {
         let (origin, task) = OriginTask::produce(origin_config(bytes, retain));
         let watch = Task::spawn(watch(source, origin.clone(), downlink, authorization));
@@ -101,7 +121,7 @@ pub(crate) async fn watch(
     source: moq_net::origin::Consumer,
     target: moq_net::origin::Producer,
     downlink: Option<Arc<Downlink>>,
-    authorization: Option<Arc<dyn crate::relay::SessionAuthorization>>,
+    authorization: Option<Viewer>,
 ) {
     let mut announced = source.announced();
     let (ended_tx, mut ended) = tokio::sync::mpsc::unbounded_channel::<(String, u64)>();
@@ -158,7 +178,7 @@ async fn broadcast(
     target: moq_net::origin::Producer,
     path: String,
     downlink: Option<Arc<Downlink>>,
-    authorization: Option<Arc<dyn crate::relay::SessionAuthorization>>,
+    authorization: Option<Viewer>,
 ) -> bool {
     let Ok(input) = source.routed_broadcast(path.as_str()).await else {
         return false;
@@ -178,18 +198,26 @@ async fn broadcast(
                 tracks.retain(|task| !task.is_finished());
                 let call = crate::live::parse_call_track(request.name())
                     .map(|(track, call)| (track, call.to_owned()));
-                // A call's track is served only while the call lets this session listen.
-                let held = match (&call, &authorization) {
-                    (Some((_, call)), Some(authorization)) => {
-                        if !authorization.call(crate::relay::Direction::Subscribe, call) {
+                let held = match (&call, &authorization, crate::page::parse_track(request.name())) {
+                    (_, viewer, Some(tab)) => {
+                        let Some(page) = viewer.as_ref()
+                            .and_then(|viewer| viewer.pages.watching(crate::live::Namespace::parse(&path)?, tab))
+                        else {
+                            request.reject(moq_net::Error::Unauthorized);
+                            continue;
+                        };
+                        Some(Permission::Page(page))
+                    }
+                    (Some((_, call)), Some(viewer), _) => {
+                        if !viewer.authorization.call(crate::relay::Direction::Subscribe, call) {
                             request.reject(moq_net::Error::Unauthorized);
                             continue;
                         }
-                        Some((
-                            Arc::clone(authorization),
+                        Some(Permission::Call((
+                            Arc::clone(&viewer.authorization),
                             crate::relay::Direction::Subscribe,
                             call.clone(),
-                        ))
+                        )))
                     }
                     _ => None,
                 };
@@ -212,11 +240,20 @@ async fn track(
     input: moq_net::broadcast::Consumer,
     request: moq_net::track::Request,
     downlink: Option<Arc<Downlink>>,
-    held: Option<crate::relay::CallHeld>,
+    held: Option<Permission>,
 ) {
     let subscription = request.subscription().unwrap_or_default();
+    let withdrawn = withdrawn(held);
+    tokio::pin!(withdrawn);
     let attempt = match input.track(request.name()) {
-        Ok(track) => track.subscribe(subscription).await,
+        Ok(track) => tokio::select! {
+            biased;
+            () = &mut withdrawn => {
+                request.reject(moq_net::Error::Unauthorized);
+                return;
+            }
+            result = track.subscribe(subscription) => result,
+        },
         Err(error) => Err(error),
     };
     let mut reader = match attempt {
@@ -229,11 +266,11 @@ async fn track(
     let output = request.accept(reader.info().clone());
     let refused = output.clone();
     tokio::select! {
-        () = copy(&mut reader, output, downlink) => {}
-        // The call no longer lets this session listen: nothing more of it is served.
-        () = crate::relay::call_refused(held.as_ref()) => {
+        biased;
+        () = &mut withdrawn => {
             let _ = refused.abort(moq_net::Error::Unauthorized);
         }
+        () = copy(&mut reader, output, downlink) => {}
     }
 }
 

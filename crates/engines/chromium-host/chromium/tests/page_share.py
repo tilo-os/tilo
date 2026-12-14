@@ -3,37 +3,21 @@
 
 Usage: page_share.py CEF_HOST PAGE_SHARE_PROBE
 
-The probe (the toolkit's `page-share-probe` example) runs the engine as Browser's
-windows run it, drawn from its pixels and captured as a display list only while a
-session shares the window with someone watching, draws it with the web view a
-window draws it with, and says the window is watched as the session's ask for a
-whole frame does. What the share's outbox then holds is what the app sends its
-session. The page is the form the remote end-to-end run's machines answer, at the
-size its window has there and from the same kind of origin (a loopback server).
+The toolkit's `page-share-probe` example opens Browser's page engine through the
+window's factory. A WebView draws the page from its pixels. While a viewer is
+watching, the probe decodes the display list the view hands its session. The
+first frame a returning viewer gets must show the current scroll position.
+A private page paints locally and sends nothing even if asked for a frame.
 
-Pages of the size people read are handed over too, with every image they show: a
-long article with photographs, a long form and a large table, in a window of
-ordinary size. Each prints how large its whole frame and its images are. A page
-larger than the workspace carries is not waited for: the app says how large it is.
-A page
-that changes reaches what was handed over while the change is new, and a page
-nothing changes costs no frame, watched or not: the probe turns the app's loop as
-its runner does, a frame for each wake of the engine, and counts.
+The suite measures the frames and images of a long article, form and table.
+It checks the size limit, the latency of live changes and the cost of leaving
+a still page open. The capture budget checks insert a counter between the page
+painter and Chromium to verify that a slow capture gets time to finish.
 
-What a page costs its engine is held to counts, which no busy machine changes: a
-page is handed over, or said to be too large, of one capture of its layout, and
-an engine that takes longer over a capture than the app waits before it looks
-again is asked for no second one, and its answer is taken when it comes.
-
-What arrives is also compared with what the engine laid out, item by item, on
-pages of the kinds people share: a styled article, a table, a form with every
-common control, text in both directions with an emoji, and a page zoomed in.
-Each page measures itself with the engine's own layout (the box of every line
-of text, the face the engine set it in, what every control holds and shows)
-and posts that to the suite; the probe prints what the share handed over. A run
-of text must arrive in the engine's own line box with its size, weight, slant,
-colour and class of face; a control as its person sees it; a secret never.
-No personal profile, display or network beyond that loopback.
+The layout fixtures post their own line boxes, fonts and control states.
+The suite compares those measurements with what arrived, including zoomed
+pages, bidirectional text and emoji. Passwords and card numbers stay masked.
+Every run uses a disposable profile, offscreen rendering and loopback pages.
 """
 import base64
 import glob
@@ -165,6 +149,19 @@ TICKING = b"""<!doctype html><title>Ticking</title><h1>A page that changes</h1>
 const tick = () => { t.textContent = 'tick ' + n++ + ' @' + Date.now(); };
 tick(); setInterval(tick, 1300);</script>
 """
+
+# The title lets the probe confirm that the local page moved while nobody
+# watched. The visible heading has to reach a viewer through the paint stream.
+SCROLLING = b"""<!doctype html><title>Reading 0</title>
+<style>body{margin:0;height:4000px;background:#eefaf7}h1{position:fixed;top:0}</style>
+<h1 id="position">Reading 0</h1>
+<script>
+addEventListener('scroll', () => {
+  const text = 'Reading ' + Math.round(scrollY);
+  document.getElementById('position').textContent = text;
+  document.title = text;
+});
+</script>"""
 
 # One picture larger than the workspace carries.
 POSTER = (b"<!doctype html><title>Poster</title><h1>One large picture</h1>"
@@ -346,6 +343,7 @@ PAGES = {
     "/table": (HTML, table(2000)),
     "/register": (HTML, table(5000)),
     "/ticking": (HTML, TICKING),
+    "/scrolling": (HTML, SCROLLING),
     "/poster": (HTML, POSTER),
     "/poster.png": ("image/png", png(1600, 1100, 2)),
     "/styled": (HTML, STYLED.encode()),
@@ -455,29 +453,32 @@ class PageShare(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def probe(self, *arguments, expect=SHOWN, path="/", size=(WIDTH, HEIGHT),
-              within=WITHIN_MS):
+    def probe(self, *, expect=SHOWN, path="/", size=(WIDTH, HEIGHT),
+              within=WITHIN_MS, **options):
         """Run the probe on the page at `path` and return what it printed: one object."""
         runtime = tempfile.mkdtemp(prefix="tilo-page-share-")
         try:
             env = dict(os.environ,
+                       HOME=runtime,
+                       TMPDIR=runtime,
+                       TILO_CHROMIUM_HOST=str(HOST),
+                       TILO_CHROMIUM_PROFILE=runtime + "/profile",
                        XDG_RUNTIME_DIR=runtime,
                        XDG_CONFIG_HOME=runtime + "/config",
                        XDG_CACHE_HOME=runtime + "/cache",
                        XDG_DATA_HOME=runtime + "/data")
             env.pop("DISPLAY", None)
             env.pop("WAYLAND_DISPLAY", None)
-            command = [str(PROBE), str(HOST), runtime + "/profile", self.url + path,
-                       str(size[0]), str(size[1]), "--within-ms", str(within), *arguments]
-            for text in expect:
-                command += ["--expect", text]
+            request = dict(url=self.url + path, viewport=size, within_ms=within,
+                           expected=expect, **options)
+            command = [str(PROBE), json.dumps(request)]
             ran = subprocess.run(command, env=env, stdout=subprocess.PIPE, timeout=180)
             said = [line for line in ran.stdout.decode(errors="replace").splitlines()
                     if line.startswith("{")]
             self.assertEqual(ran.returncode, 0, ran.stdout[-2000:])
             self.assertTrue(said, "the probe printed no result")
             result = json.loads(said[-1])
-            print(f"\n  probe {path} {' '.join(arguments) or '(watched once loaded)'}: "
+            print(f"\n  probe {path} {options}: "
                   f"{json.dumps({k: v for k, v in result.items() if k not in ('texts', 'items')})}",
                   flush=True)
             return result
@@ -522,8 +523,26 @@ class PageShare(unittest.TestCase):
         self.handed_over(self.probe(), "a window watched once its page loaded")
 
     def test_a_share_watched_before_the_page_loaded_comes_to_hold_the_page(self):
-        self.handed_over(self.probe("--watched-before-load"),
+        self.handed_over(self.probe(watched_before_load=True),
                          "a window watched before its page loaded")
+
+    def test_a_viewer_gets_the_current_scroll_position_on_rejoining(self):
+        result = self.probe(scroll=True, path="/scrolling", expect=("Reading",))
+        self.handed_over(result, "a page watched a second time")
+        moved = result["scroll"]
+        self.assertEqual((moved["start"], moved["first"]), (0, 240), moved)
+        self.assertEqual(moved["while_away"], 0, "frames went out after the viewer left")
+        self.assertEqual(moved["rejoined"], 480, "the first page on rejoining was stale")
+        self.assertIn("Reading 480", moved["marker"])
+        self.assertEqual(moved["later"], 720, "the new subscription stopped following")
+
+    def test_a_private_window_never_offers_its_page(self):
+        result = self.probe(private=True, watched_before_load=True, path="/scrolling")
+        self.assertEqual(result["title"], "Reading 240", "the local page did not move")
+        self.assertTrue(result["painted_locally"])
+        self.assertFalse(result["offered"], "the private window advertised its page")
+        self.assertEqual(result["payloads"], 0, "the private page left its window")
+        self.assertIsNone(result["too_large"])
 
     def test_the_page_handed_over_carries_what_its_fields_hold(self):
         self.handed_over(self.probe(expect=SHOWN + HELD), "a form that was answered")
@@ -531,7 +550,7 @@ class PageShare(unittest.TestCase):
     def large(self, path, top, bottom, what):
         """Hand over the page at `path` in a window of ordinary size: `top` is what its
         window shows first, `bottom` what its document ends with."""
-        result = self.probe("--has", bottom, "--still-ms", "1000", path=path, size=LARGE,
+        result = self.probe(has=[bottom], still_ms=1000, count_captures=True, path=path, size=LARGE,
                             within=LARGE_WITHIN_MS, expect=(top,))
         page = result["page"] or {}
         print(f"  {what}: whole frame {page.get('whole_bytes')} bytes in "
@@ -566,8 +585,8 @@ class PageShare(unittest.TestCase):
         workspace's live session holds. Nothing of it is handed over as a page, and the app
         does not keep quiet about it: it says how large the frame is, which is what the
         session tells both devices in words."""
-        result = self.probe(path="/register", size=LARGE, within=LARGE_WITHIN_MS,
-                            expect=("Shipments",))
+        result = self.probe(count_captures=True, path="/register", size=LARGE,
+                            within=LARGE_WITHIN_MS, expect=("Shipments",))
         page = result["page"] or {}
         print(f"  a table of 5000 rows: whole frame {page.get('whole_bytes')} bytes in "
               f"{page.get('items')} items; the app says {result['too_large']} bytes, "
@@ -582,7 +601,7 @@ class PageShare(unittest.TestCase):
         """An engine that takes ten seconds over a capture, on a busy machine or of a very
         large page, is not asked for the capture again while it is at work on it, and what
         it answers is the page: handed over whole, of one capture."""
-        result = self.probe("--slow-capture-ms", str(SLOW_CAPTURE_MS), within=LARGE_WITHIN_MS)
+        result = self.probe(slow_capture_ms=SLOW_CAPTURE_MS, within=LARGE_WITHIN_MS)
         self.handed_over(result, "a page of a slow engine", within=LARGE_WITHIN_MS)
         self.of_one_capture(result, "a page of a slow engine")
         self.assertGreaterEqual(result["captures"]["slowest_ms"], SLOW_CAPTURE_MS, result)
@@ -590,7 +609,7 @@ class PageShare(unittest.TestCase):
     def test_the_engine_answers_what_it_is_asked_in_order(self):
         """What tells an engine still at work on a capture from one that lost the request:
         something small asked behind a capture of a large page is answered behind it."""
-        result = self.probe("--order", path="/table", size=LARGE, within=LARGE_WITHIN_MS,
+        result = self.probe(order=True, path="/table", size=LARGE, within=LARGE_WITHIN_MS,
                             expect=("Shipments",))
         order = result["order"]
         print(f"  asked for a capture and, behind it, something small: the engine answered "
@@ -603,7 +622,7 @@ class PageShare(unittest.TestCase):
     def test_a_picture_larger_than_the_workspace_carries_leaves_its_page_without_it(self):
         """The page arrives, with its text; the one picture of five megabytes does not,
         which the device showing the page cannot tell from a picture still loading."""
-        result = self.probe("--has", "Under the picture.", "--still-ms", "1000",
+        result = self.probe(has=["Under the picture."], still_ms=1000,
                             path="/poster", size=LARGE, within=LARGE_WITHIN_MS,
                             expect=("One large picture",))
         page = result["page"] or {}
@@ -614,7 +633,7 @@ class PageShare(unittest.TestCase):
         self.assertEqual((result["images"], result["images_missing"]), (0, 1), result)
 
     def test_a_page_that_changes_reaches_what_was_handed_over_while_it_is_new(self):
-        result = self.probe("--changes", "5", path="/ticking", expect=("tick",))
+        result = self.probe(changes=5, path="/ticking", expect=("tick",))
         self.handed_over(result, "a page that changes itself")
         took = result["change_ms"]
         print(f"  changes reached what was handed over after {took} ms", flush=True)
@@ -622,7 +641,7 @@ class PageShare(unittest.TestCase):
         self.assertLess(max(took), PROMPT_MS, result)
 
     def test_a_page_nothing_changes_costs_no_frame_watched_or_not(self):
-        result = self.probe("--still-ms", str(STILL_MS))
+        result = self.probe(still_ms=STILL_MS)
         self.handed_over(result, "a still page")
         for phase, what in (("still_watched", "while it is watched"),
                             ("still_unwatched", "once nobody watches")):
@@ -635,20 +654,20 @@ class PageShare(unittest.TestCase):
             self.assertEqual(cost["payloads"], 0,
                              f"a still page handed something over {what}: {cost}")
 
-    def looks(self, path, *arguments, expect, size=(WIDTH, HEIGHT)):
+    def looks(self, path, *, expect, size=(WIDTH, HEIGHT), **options):
         """Hand over the page at `path` and return what arrived, item by item, with what
         the page measured of itself."""
         MEASURED.pop(path, None)
-        result = self.probe("--items", "--settle-ms", "1500", *arguments, path=path, size=size,
-                            within=LARGE_WITHIN_MS, expect=expect)
+        result = self.probe(items=True, settle_ms=1500, path=path, size=size,
+                            within=LARGE_WITHIN_MS, expect=expect, **options)
         self.handed_over(result, path, within=LARGE_WITHIN_MS)
         self.assertIn(path, MEASURED, f"{path} measured nothing of itself")
         measured = json.loads(MEASURED[path])
         boxes = sum(len(text["rects"]) for text in measured["texts"])
-        print(f"  {path} {' '.join(arguments)}: whole frame {result['whole_bytes']} bytes in "
+        print(f"  {path} {options}: whole frame {result['whole_bytes']} bytes in "
               f"{len(result['items'])} items; the engine laid out {boxes} line boxes at zoom "
               f"{measured['zoom']}", flush=True)
-        name = path.strip("/") + "".join(arguments).replace("--", ".")
+        name = path.strip("/") + (f".zoom{options['zoom']}" if "zoom" in options else "")
         record(f"{name}.items", json.dumps(result["items"]).encode())
         record(f"{name}.measured", MEASURED[path])
         return result["items"], measured
@@ -686,15 +705,13 @@ class PageShare(unittest.TestCase):
         a hint where nothing was typed, a dimmed answer where none can be given, and the
         engine's ring around the field being edited and around no other."""
         snapshot = None
-        arguments = ["--focus"]
         if RECORD:
             handle, snapshot = tempfile.mkstemp(prefix="tilo-page-share-snapshot-")
             os.close(handle)
             os.chmod(snapshot, 0o666)
-            arguments += ["--snapshot", snapshot]
         try:
-            items, measured = self.looks("/controls", *arguments, expect=("Every control",),
-                                         size=LARGE)
+            items, measured = self.looks("/controls", focus=True, snapshot=snapshot,
+                                         expect=("Every control",), size=LARGE)
             if snapshot:
                 record("controls.snapshot", Path(snapshot).read_bytes())
         finally:
@@ -786,7 +803,7 @@ class PageShare(unittest.TestCase):
     def test_what_a_secret_field_holds_never_leaves_its_machine(self):
         """A password and a card's number: no character of either is handed over, in any
         item, only a dot for each."""
-        result = self.probe("--items", "--settle-ms", "1500", path="/controls", size=LARGE,
+        result = self.probe(items=True, settle_ms=1500, path="/controls", size=LARGE,
                             within=LARGE_WITHIN_MS, expect=("Every control",))
         self.handed_over(result, "a form with secrets", within=LARGE_WITHIN_MS)
         carried = json.dumps(result["items"], ensure_ascii=False)
@@ -815,7 +832,7 @@ class PageShare(unittest.TestCase):
     def test_a_zoomed_page_arrives_at_the_size_the_engine_drew_it(self):
         """A page zoomed in is laid out larger than its styles say: its text arrives at the
         size the engine set it, in the engine's boxes."""
-        items, measured = self.looks("/styled", "--zoom", "2", expect=("The harbour at dawn",),
+        items, measured = self.looks("/styled", zoom=2, expect=("The harbour at dawn",),
                                      size=LARGE)
         self.assertGreater(measured["zoom"], 1.3, "the page was not zoomed")
         self.no_faults(text_faults(items, measured), "a zoomed article")

@@ -154,7 +154,7 @@ d-kj2h5fbf = Postleitzahl
 d-iciyfupp = Land
 
 d-l5vuna4b = Seite
-    .doc = Eine in einem Fenster offene Seite: ihre Adresse, wie sie heißt und was in ihr getan wurde, das Neueste zuletzt.
+    .doc = Die Seite dieses Fensters läuft auf dem Gerät, auf dem sie geöffnet wurde.
     .noun = { $count ->
         [one] Seite
        *[other] Seiten
@@ -163,6 +163,11 @@ d-l5vuna4b = Seite
 d-hf6q2oo4 = Adresse
 
 d-tyhunk32 = Titel
+
+d-peydoblr = Adresse für den erneuten Versuch
+    .doc = Die Engine hat die Adresse abgelehnt, bevor das Fenster die Seite anzeigen konnte.
+
+d-ud2rodsz = Ladefehler
 
 d-4nlkcuks = Pausiert
     .doc = Der Verlauf ist im Fenster dieser Seite pausiert: dort geöffnete Seiten werden nicht zum Verlauf der Person hinzugefügt.
@@ -222,7 +227,7 @@ d-j257iaef-filter-actor = Akteur
 d-j257iaef-filter-ok = Ok
 
 d-hh26i3w2 = Browser
-    .doc = Der Browser des Arbeitsbereichs: was die Person eingestellt hat, die Seiten, die sie gespeichert und besucht hat, die Formulare, die ihre Seiten gefragt haben, und die Adressen, mit denen sie Formulare ausfüllt.
+    .doc = Browsereinstellungen und gespeicherte Inhalte dieses Arbeitsbereichs. Jede Person hat ihren eigenen Verlauf.
     .noun = { $count ->
         [one] Browser
        *[other] Browser
@@ -272,14 +277,19 @@ d-hh26i3w2-filter-addresses_enabled = Addresses enabled
 d-l4fklfdf = Neue Seite
     .doc = Öffnet eine Seite in einem eigenen Fenster.
 
-d-b7o3stu4 = Geteilt
-    .doc = Jedes Mitglied des Arbeitsbereichs liest die Seite. Die Seite eines privaten Fensters ist nicht geteilt: kein anderes Mitglied und keiner seiner Agenten liest sie, ihr Motor läuft auf einem eigenen Profil, das nichts enthält, womit die Person angemeldet ist, ihr keine gespeicherten Anmeldungen anbietet und mit dem Fenster verschwindet, wie die Seite selbst. Nichts, was sie öffnet, kommt in den Verlauf der Person.
+d-zbkoj4to = Privates Fenster
+    .doc = Dieses Fenster verwendet ein temporäres Profil ohne gespeicherte Anmeldungen.
+
+d-wbwgcfyl = Downloads
 
 d-sbr2rc3t = Besucher
     .doc = Die Seite wurde für einen Agenten geöffnet, der sie wie jeder Besucher liest: in jedem Fenster, in dem sie sich öffnet, läuft ihr Motor auf einem eigenen Profil, das keine Cookies und Anmeldungen der Person enthält, ihr keine gespeicherten Anmeldungen anbietet und mit dem Fenster verschwindet.
 
+d-sherhans = Neue Seite
+    .doc = Öffnet eine weitere Seite im aktuellen Modus.
+
 d-vzmpfm6h = Neues privates Fenster
-    .doc = Öffnet ein Fenster, das privat browst: nichts, was es liest, womit es sich anmeldet oder was es herunterlädt, kommt zu dem, was dieses Gerät über die Person behält.
+    .doc = Öffnet ein eigenes Fenster mit einem temporären Profil. Gespeicherte Dateien bleiben auf dem Gerät.
 
 d-ybc7uykj = Adresse öffnen
     .doc = Öffnet eine Adresse in einer eigenen Seite oder fragt die Suchmaschine nach dem Getippten, wenn es keine Adresse ist.
@@ -397,6 +407,8 @@ d-y3y3upgg-bundle = Paket
 
 d-t3d7dnlx = Öffnen
 
+d-v4kma4dg = öffnet einen Link auf der Seite
+
 d-sayctunu = Als Lesezeichen speichern
 
 d-qrtmsrs3 = Trackingschutz ändern
@@ -421,7 +433,12 @@ d-vsaswu4a = Seitenansicht
     .w-pause-history = Verlauf pausieren
     .w-bookmark = Lesezeichen
     .w-this-page-could-not-be-shown = Diese Seite konnte nicht gezeigt werden
+    .w-browser-needs-network-access-check-privacy = Der Browser braucht Netzwerkzugriff. Prüfe „Datenschutz & Sicherheit“ in den Arbeitsbereichseinstellungen und öffne den Browser erneut.
+    .w-you-re-offline-reconnect-and-try = Du bist offline. Verbinde dich erneut und versuche es noch einmal.
+    .w-check-the-web-address-and-try = Prüfe die Webadresse und versuche es noch einmal.
+    .w-the-site-did-not-respond-try = Die Website hat nicht geantwortet. Versuche es in einem Moment erneut.
     .w-try-again = Erneut versuchen
+    .w-enter-a-web-address-or-search = Gib oben eine Webadresse oder einen Suchbegriff ein.
     .w-back = Zurück
     .w-forward = Vorwärts
     .w-reload = Neu laden
@@ -457,6 +474,7 @@ d-vsaswu4a = Seitenansicht
     .w-developer-tools = Entwicklerwerkzeuge
     .w-new-page = Neue Seite
     .w-new-private-window = Neues privates Fenster
+    .w-page-activity = Seitenaktivität
     .w-extensions = Erweiterungen
     .w-add-to-browser = Zum Browser hinzufügen
     .w-close = Schließen
@@ -467,7 +485,7 @@ d-vsaswu4a = Seitenansicht
 
 d-gttvz5pl = Seitenhinweise
     .w-private-window = Privates Fenster
-    .w-this-window-keeps-nothing-when-it = Dieses Fenster behält nichts, wenn es schließt: kein Verlauf, keine Anmeldungen und keine Cookies außer denen der Seite.
+    .w-closing-this-window-clears-history-and = Beim Schließen dieses Fensters verschwinden Verlauf und Anmeldungen. Gespeicherte Dateien bleiben am gewählten Ort.
     .w-not-signed-in = Nicht angemeldet
     .w-an-agent-browses-this-page-as = Ein Agent liest diese Seite wie jeder Besucher: keine deiner Anmeldungen, Cookies oder gespeicherten Anmeldedaten erreicht sie.
 
@@ -504,12 +522,19 @@ d-l3sslijy = Website der Seite
     .w-block-what-this-site-asks-for = Blockieren, wonach diese Website fragt
     .w-let-the-site-ask-again = Website darf erneut fragen
 
-d-zf6hk73d = Downloads der Seite
+d-cv3qsjoz = Private Downloads
     .w-downloads = Downloads
+    .w-back-to-page = Zurück zur Seite
+    .w-no-downloads-in-this-window = Keine Downloads in diesem Fenster
+    .w-saved-files-remain-after-you-close = Gespeicherte Dateien bleiben nach dem Schließen erhalten. Wer Zugriff auf den Ordner hat, kann sie sehen.
+
+d-zf6hk73d = Downloads der Seite
     .w-cancel-every-download = Alle Downloads abbrechen
 
-d-d65os44v = Schritte der Seite
-    .w-what-was-done = Was getan wurde
+d-6g4xkj7w = Seitenaktivität
+    .w-page-activity = Seitenaktivität
+    .w-back-to-page = Zurück zur Seite
+    .w-no-activity-on-this-page = Keine Aktivität auf dieser Seite
 
 d-pu2zdrbu = Schrittzeile
 
@@ -544,7 +569,7 @@ d-b7sixoyk = Adresszeile
 d-sij6peeq = Formularzeile
     .w-read-times = { $seen } Mal gelesen
     .w-forget-this-form = Dieses Formular vergessen
-    .w-required = Erforderlich
+    .w-required = { $label } ({ $answer }, erforderlich)
 
 d-ok2yuain = Browsereinstellungen
     .w-browser-settings = Browsereinstellungen
@@ -844,9 +869,6 @@ d-2ibb6fxi = Frame
 d-cxsstht7 = Bild
     .doc = Ein Bild der Seite als PNG des Engines, base64.
 
-d-2ihrsavk = Start
-    .doc = Der Browser öffnet auf einer Seite: ein Arbeitsbereich ohne eine bekommt seine Startseite als eine.
-
 d-eryy3sog = Seite lesen
     .doc = Was die Seite von `p` sagt und tut, getragen zum Fenster, das sie hält.
 
@@ -1105,8 +1127,8 @@ d-4djvsjzf = Fragen der Seite prüfen
 d-u7fbemnk = Seite geöffnet
     .doc = Das Fenster der Seite wurde geöffnet: es legt den Motor einer privaten Seite fest, bevor etwas gelesen wird, und liest dann, was die Seite fragt und zeigt, bevor jemand hinsieht.
 
-d-kenq7n3b = Private Seite schließen
-    .doc = Ein privates Fenster wurde geschlossen: seine Seite geht mit ihm, sodass nichts von ihr das Fenster überdauert.
+d-yirwf45n = Seite schließen
+    .doc = Beim Schließen des Fensters werden die Seite, ihre Aktionen und die Liste ihrer privaten Downloads entfernt.
 
 d-qbox6son = Befehl des Seitenmenüs
     .doc = Nimmt eine Zeile des Seitenmenüs, über den Befehl, den der Engine ihr gab.
@@ -1181,6 +1203,8 @@ d-6a4m4f4s = Adresse herunterladen
     .doc = Lädt herunter, was eine Adresse liefert, in die Downloads der Person, als eigenen Auftrag des Browsers, der weiterläuft, wenn das Fenster schließt.
     .w-type-the-address-to-download = Gib die Adresse zum Herunterladen ein
     .w-downloading = { $called } wird heruntergeladen
+    .w-download-started = Download gestartet
+    .w-the-download-could-not-start = Der Download konnte nicht gestartet werden
     .w-the-download-was-retried-already = Der Download wurde bereits wiederholt
 d-6a4m4f4s-url = URL
 d-6a4m4f4s-name = Name
@@ -1387,11 +1411,14 @@ d-kqjsvdfh = Die Websites anwenden, für die der Trackingschutz aus ist
     .doc = Sagt dem Motor, für welche Websites der Trackingschutz aus ist, wie die eigene Liste des Browsers sie nennt: der Motor führt dieselbe Liste neben seinen Filtern.
 
 
-d-k3vqdvsp = Download öffnen
+d-aqzqvpss = Download öffnen
     .w-save-the-download-first = Speichere den Download zuerst
+    .w-file-opened = Datei geöffnet
+    .w-opened = { $name } geöffnet
+    .w-the-file-could-not-be-opened = Die Datei konnte nicht geöffnet werden
     .doc = Öffnet einen gespeicherten Download in der App, die seine Art öffnet, über das eine Öffnen des Systems.
-d-k3vqdvsp-name = Name
-d-k3vqdvsp-path = Pfad
+d-aqzqvpss-name = Name
+d-aqzqvpss-path = Pfad
 
 d-rllv4b5a = Entwicklerwerkzeuge
     .doc = Öffnet die Entwicklerwerkzeuge des Motors für diese Seite: ihre Konsole, ihre Elemente und ihr Netzwerk.
@@ -1403,6 +1430,7 @@ d-7roz5txv-direction = Richtung
 d-7roz5txv-entries = Einträge
 
 d-ptwqhcz2 = Von der Seite geöffnet
+    .w-open-a-web-address = Gib eine Webadresse ein
     .doc = Behält eine Seite, die die Seite in einem eigenen Fenster geöffnet hat, als Seite dieses Browsers, wie ihr Fenster sie weitergibt: ein Popup mit eigener Größe oder ein neuer Tab.
 d-ptwqhcz2-url = URL
 d-ptwqhcz2-popup = Popup
@@ -1414,7 +1442,7 @@ d-wrsl2noi-most = Höchstzahl
 
 
 d-tqd4wzqk = Download
-d-wutb5pms = Download öffnen
+d-qzixiay4 = Download öffnen
 d-nja545os = Website lesen
 d-3wo5bbtr = Website-Daten löschen
 d-h3g4heky = Website-Berechtigungen blockieren
@@ -1674,13 +1702,13 @@ d-4gc5tpck-id = Kennung
 d-iymjskx5 = Schlüssel
     .doc = Die Kennung des Motors für die Erweiterung, die Einschalten oder Entfernen nennt.
 
-d-2kfxgvhv = Download in Dateien anzeigen
+d-olwsgkde = Download in Dateien anzeigen
     .doc = Zeigt, wo ein gespeicherter Download in Dateien steht, mit der Datei markiert: der eine Ort des Systems für das, was ein Fenster gespeichert hat.
     .w-save-the-download-first = Speichere den Download zuerst
 
-d-2kfxgvhv-path = Pfad
+d-olwsgkde-path = Pfad
 
-d-arui4kb5 = Download anzeigen~present
+d-ou6tbtsb = Download anzeigen~present
 
 d-3j7hm4v2 = Seitenknopf
     .doc = Der Knopf einer Erweiterung in der Leiste der Seite: was er zeigt, ob er einen Druck annimmt und ob ein Druck eine Seite der Erweiterung selbst öffnet.
@@ -1810,6 +1838,8 @@ d-wzylglss = Benannte Erweiterung
 
 d-cyhcwuuf = Downloadzeile
     .w-downloaded = { $size } heruntergeladen
+    .w-choose-where-to-save-the-file = Wähle, wo du die Datei speichern möchtest
+    .w-saved = Gespeichert
     .w-saved-to = Gespeichert in { $path }
     .w-the-download-failed = Der Download ist fehlgeschlagen
     .w-cancelled = Abgebrochen
@@ -2025,16 +2055,24 @@ d-ova5zveb = Name
 
 d-e7uolvpg = Anfrage
 
+d-hjhcmnsj = Privates Fenster
+
+d-jhemj4x6-filter-private_window = Privates Fenster
+
 d-3gaxygjd = Downloads
     .doc = Die Dateien, die aus jedem Fenster heruntergeladen wurden, die neueste zuletzt: jede überdauert die Seite, von der sie kam.
 
-d-vgktij3z = Download abbrechen
+d-ilezlddc = Download abbrechen
     .doc = Stoppt einen laufenden Download: was er bisher gespeichert hat, wird entfernt.
+    .w-cancel-this-download-in-its-original = Brich den Download im ursprünglichen Fenster ab
     .w-the-download-has-not-started = Der Download hat noch nicht begonnen
-    .w-cancelled = { $name } abgebrochen
-    .w-is-no-longer-downloading = { $name } wird nicht mehr heruntergeladen
+    .w-download-cancelled = Download abgebrochen
+    .w-the-download-has-already-ended = Der Download ist bereits beendet
+d-ilezlddc-d = Download
 
 d-ag2v6c5c = Download wiederholen
+    .w-retry-this-download-in-its-original = Wiederhole den Download im ursprünglichen Profil
+    .w-start-this-download-again-from-the = Starte diesen Download erneut auf der Seite
     .doc = Startet einen fehlgeschlagenen oder abgebrochenen Download erneut von vorn, so angemeldet wie die Seite: das Fenster der Seite übergibt, was eine Anfrage an die Adresse jetzt von ihr mitbringt, und der Download behält den neuen Auftrag.
 
 d-ag2v6c5c-d = D
@@ -2043,13 +2081,18 @@ d-ntj7w6gz = Alle Downloads abbrechen
     .doc = Stoppt jeden laufenden Download, aus jedem Fenster.
     .w-every-download-was-stopped = Alle Downloads wurden gestoppt
 
-d-zhto4tgr = Download abbrechen~present
+d-pmw5nokc = Download abbrechen~present
 
-d-5jny2jyp = Gesehen
-    .doc = Wo ein Download steht, den eine Erweiterung gestartet hat, wie die Engine der Seite, die ihn speichert, es sagt: keiner für einen, den der Browser selbst holt.
+d-utsm4qeu = wiederholt den Download
+
+d-5jny2jyp = Fortschritt
+    .doc = Fortschritt, den die Seite oder die Dateiauswahl meldet.
 
 d-inchqje5 = Engine
-    .doc = Die Nummer der Seiten-Engine für einen Download, den eine Erweiterung gestartet hat.
+    .doc = Die Nummer der Seiten-Engine für diesen Download.
+
+d-i3paljc2 = Übertragung
+    .doc = Die Kennung der Übertragung von der Seite.
 
 d-mxa5f3ud = Download gespeichert
     .doc = Wo ein beendeter Download gespeichert wurde und als was, wie es der Datensatz seines Auftrags sagt.
@@ -2065,8 +2108,8 @@ d-as5zgbcl = Name
 d-i75qjot6 = Auftrag
     .doc = Der Auftrag, mit dem ein wiederholter Download endete, den die Antwort der Seite wieder nennt.
 
-d-vdj3mt7p = Download einer Erweiterung vermerken
-    .doc = Behält, wo ein Download steht, den eine Erweiterung gestartet hat, wie die Engine der Seite, die ihn speichert, es sagt: die eine Liste des Browsers zeigt ihn mit den übrigen.
+d-vdj3mt7p = Download vermerken
+    .doc = Zeichnet den Fortschritt des Downloads auf, den die Seite meldet.
 
 d-vdj3mt7p-id = Id
 
@@ -2083,6 +2126,8 @@ d-vdj3mt7p-received = Empfangen
 d-vdj3mt7p-total = Gesamt
 
 d-vdj3mt7p-error = Fehler
+
+d-vdj3mt7p-transfer = Übertragung
 
 d-erulvftf = Konto
     .doc = Das Website-Konto der Person (Slack, Discord), das die Seite öffnet, auf einem eigenen Profil, das als dieses Konto angemeldet ist: leer für eine Seite im eigenen Profil der Person.
@@ -2187,6 +2232,13 @@ d-foseovyq = Erweiterungen
 d-emm45bkp = Browser-Einstellungen
 
 d-6nrsjm7o = Seite
+
+d-6okdctp2 = Reguläre Bibliothek
+    .w-library = Bibliothek
+    .w-back-to-page = Zurück zur Seite
+    .w-use-the-library-in-a-regular = Öffne die Bibliothek in einem normalen Fenster
+    .w-this-window-stays-separate-from-your = Dein Verlauf, deine Lesezeichen und deine Erweiterungen bleiben von diesem Fenster getrennt.
+    .w-open-a-regular-window = Normales Fenster öffnen
 
 d-jlg4rve3 = Bibliothek
     .w-read-the-installed-extensions = Installierte Erweiterungen lesen

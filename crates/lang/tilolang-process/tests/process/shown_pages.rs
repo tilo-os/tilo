@@ -11,6 +11,47 @@ use tilolang_process::testing::Sent;
 
 use super::*;
 
+/// The test's window runs on the instance's thread. Answer the synchronous page call here,
+/// while delivering each request over the patch channel for the receiving window to inspect.
+pub(super) struct Engine {
+    transport: ChannelTransport,
+    answer: Option<Vec<u8>>,
+}
+
+impl Engine {
+    pub(super) fn over(transport: ChannelTransport) -> Self {
+        Self {
+            transport,
+            answer: None,
+        }
+    }
+}
+
+impl patch::Transport for Engine {
+    fn send(&mut self, batch: Vec<u8>) -> Result<(), tilo_render_protocol::WireError> {
+        for message in patch::decode_batch::<ToUi>(&batch)? {
+            if let ToUi::Page { request_id, .. } = message {
+                self.answer = Some(patch::encode_batch(&[ToApp::PageAnswer {
+                    request_id,
+                    answer: br#"{"ok":true,"outline":"A line on this page"}"#.to_vec(),
+                }])?);
+            }
+        }
+        self.transport.send(batch)
+    }
+
+    fn recv(&mut self) -> Result<Option<Vec<u8>>, tilo_render_protocol::WireError> {
+        if let Some(answer) = self.answer.take() {
+            return Ok(Some(answer));
+        }
+        self.transport.recv()
+    }
+
+    fn waits_for_room(&self) -> bool {
+        self.transport.waits_for_room()
+    }
+}
+
 /// The resources the window published to the workspace, by the id the app publishes: every
 /// surface delta applied in order, as the broker holds them.
 fn published(sent: &Sent) -> BTreeSet<String> {
@@ -186,6 +227,10 @@ fn the_page_a_browser_window_draws_is_published_until_the_window_closes() {
     let (app, bundle) = shipped(&shipped_dir().join("browser"));
     let (mut host, mut window, sent, _inbox, _route) = running_with("ada", &app, bundle, directory);
     settle(&mut host, &mut window);
+    assert_eq!(
+        window.page_calls.first().map(String::as_str),
+        Some("sign_ins")
+    );
     assert!(
         !items_under(&sent, &app).is_empty(),
         "the page the browser window draws is in the surface it offers, with its actions: {:?}",
@@ -198,5 +243,202 @@ fn the_page_a_browser_window_draws_is_published_until_the_window_closes() {
     assert!(
         host.is_empty(),
         "the page's provider ends with its window, and nothing is left to call"
+    );
+}
+
+#[test]
+fn a_page_action_cannot_be_taken_by_an_idle_catalogue() {
+    let (_, bundle) = shipped(&shipped_dir().join("browser"));
+    let surfaces = tilolang_tilo::surface::package_surfaces(
+        &bundle.meta,
+        &tilolang_tilo::runtime::SourceWords,
+    );
+    for verb in [
+        "new_page",
+        "new_private_page",
+        "new_related_page",
+        "open_link",
+        "go",
+        "open_from_page",
+        "open_account",
+        "read_page",
+    ] {
+        assert!(
+            surfaces
+                .iter()
+                .any(|surface| surface.shows.iter().any(|name| name == verb)),
+            "{verb} needs a window even when a catalogue is running"
+        );
+    }
+}
+
+#[test]
+fn a_private_page_and_an_agents_read_reach_only_their_own_window() {
+    let (app, bundle) = shipped(&shipped_dir().join("browser"));
+    let bus = Rc::new(Bus::default());
+    let (mut host, mut reader, sent, inbox, route) =
+        running_on(ADA, &app, bundle.clone(), Rc::default(), &bus);
+    settle(&mut host, &mut reader);
+    let first = sole_hosted(&host).instance().page_resource().unwrap();
+    let create = sole_hosted(&host)
+        .published()
+        .iter()
+        .find(|action| action.address.action == "new_private_page")
+        .unwrap()
+        .address
+        .clone();
+    reader.invoke_pressed(create);
+    settle(&mut host, &mut reader);
+    assert_eq!(reader.beside.len(), 1, "one press creates one tab");
+    assert!(!reader.page_calls.iter().any(|op| op == "private"));
+    let second = tilolang_tilo::naming::resource_id(&app, &reader.beside[0]);
+    assert_ne!(first, second);
+    let (mut private, sent_private, inbox_private) = instance_on(
+        &mut host,
+        spec(2, ADA, &route),
+        bundle,
+        &route,
+        Rc::default(),
+        &bus,
+    );
+    host.reveal(2, second.clone());
+    settle_all(&mut host, &mut [&mut reader, &mut private], |_| false);
+    assert_eq!(
+        private.page_calls.first().map(String::as_str),
+        Some("private")
+    );
+    assert!(!private.page_calls.iter().any(|op| op == "sign_ins"));
+    assert!(private.beside.is_empty());
+    for window in host.instances() {
+        let own = window.instance().page_resource().unwrap();
+        assert_eq!(
+            own,
+            if window.spec().instance == 1 {
+                &first
+            } else {
+                &second
+            }
+            .as_str()
+        );
+        let reads = window
+            .published()
+            .iter()
+            .filter(|action| action.address.action == "read_page")
+            .map(|action| &action.address.resource)
+            .collect::<Vec<_>>();
+        assert_eq!(reads, [&own]);
+    }
+    let address = tilo_actions::ActionAddress::new(&first, "read_page");
+    let (actor, context) = agent_step("helper", ADA);
+    deliver_as(
+        &inbox_private,
+        7,
+        tilo_actions::InvocationId::new(),
+        &address,
+        actor.clone(),
+        context.clone(),
+    );
+    deliver_as(
+        &inbox,
+        8,
+        tilo_actions::InvocationId::new(),
+        &address,
+        actor,
+        context,
+    );
+    settle_all(&mut host, &mut [&mut reader, &mut private], |_| false);
+    assert!(matches!(
+        answered(&sent_private, 7),
+        Some(tilo_actions::InvocationUpdate::Failed { .. })
+    ));
+    assert!(matches!(
+        answered(&sent, 8),
+        Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+    ));
+    assert!(reader.page_calls.iter().any(|op| op == "outline"));
+    assert!(!private.page_calls.iter().any(|op| op == "outline"));
+}
+
+#[test]
+fn a_new_tab_of_a_private_window_stays_private_and_losing_the_source_cannot_start_an_ordinary_page()
+{
+    let (app, bundle) = shipped(&shipped_dir().join("browser"));
+    let bus = Rc::new(Bus::default());
+    let (mut host, mut first, _, _, route) =
+        running_on(ADA, &app, bundle.clone(), Rc::default(), &bus);
+    settle(&mut host, &mut first);
+    let create = sole_hosted(&host)
+        .published()
+        .iter()
+        .find(|action| action.address.action == "new_private_page")
+        .unwrap()
+        .address
+        .clone();
+    first.invoke_pressed(create);
+    settle(&mut host, &mut first);
+    let [item] = first.beside.as_slice() else {
+        panic!("one new tab")
+    };
+    let private = tilolang_tilo::naming::resource_id(&app, item);
+
+    // A newly made item is revealed directly. A New tab command from its window
+    // carries its real address again, now naming an engine that is already open.
+    let open = |host: &mut TilolangProcess, number| {
+        let (window, _, _) = instance_on(
+            host,
+            spec(number, ADA, &route),
+            bundle.clone(),
+            &route,
+            Rc::default(),
+            &bus,
+        );
+        host.reveal(number, private.clone());
+        window
+    };
+    let mut source = open(&mut host, 2);
+    settle_all(&mut host, &mut [&mut first, &mut source], |_| false);
+    assert_eq!(
+        source.page_calls.first().map(String::as_str),
+        Some("private")
+    );
+    let mut related = open(&mut host, 3);
+    settle_all(
+        &mut host,
+        &mut [&mut first, &mut source, &mut related],
+        |_| false,
+    );
+    assert_eq!(
+        related.page_calls.first().map(String::as_str),
+        Some("private")
+    );
+    assert!(!related.page_calls.iter().any(|op| op == "sign_ins"));
+    let pages: BTreeSet<_> = host
+        .instances()
+        .filter_map(|instance| instance.instance().page_resource())
+        .collect();
+    assert_eq!(pages.len(), 3, "each live engine has its own document");
+    assert!(pages.contains(&private));
+
+    // The source disappears after the request but before the receiving window's
+    // first turn. Neither this open nor a delayed copy may touch a normal profile.
+    let mut pending = open(&mut host, 4);
+    drop(source);
+    settle_all(
+        &mut host,
+        &mut [&mut first, &mut related, &mut pending],
+        |_| false,
+    );
+    assert!(pending.page_calls.is_empty());
+    let mut stale = open(&mut host, 5);
+    settle_all(
+        &mut host,
+        &mut [&mut first, &mut related, &mut pending, &mut stale],
+        |_| false,
+    );
+    assert!(stale.page_calls.is_empty());
+    assert!(
+        host.instances()
+            .filter(|instance| instance.spec().instance >= 4)
+            .all(|instance| instance.instance().page_resource().is_none())
     );
 }

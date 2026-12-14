@@ -215,6 +215,7 @@ impl<'a> Validator<'a> {
             | ToUi::Took { .. }
             | ToUi::Undoable { .. }
             | ToUi::CloseWindow => Ok(()),
+            ToUi::PageItem { item, .. } => self.key(item),
             ToUi::Save(SaveStatus::Failed(why))
             | ToUi::NotStarted(why)
             | ToUi::EmojiAdded(Ok(why) | Err(why)) => self.string(why),

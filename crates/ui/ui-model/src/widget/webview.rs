@@ -129,8 +129,12 @@ pub struct WebView {
     /// The window's page, when this view is the window's: the one session that reads the
     /// engine's events, shared with the app's page calls, so the engine has one reader.
     session: Option<tilo_ui_webview::PageHandle>,
-    /// The address this view last told the engine to open.
+    /// The last address this view asked for when the window does not keep a page session.
     opened_at: Option<String>,
+    /// Only an ordinary page can offer to open its address on the person's other devices.
+    continuable: bool,
+    /// This view's hold on the current window offer. The window keeps a weak reference.
+    offered: Option<Arc<str>>,
     /// Whether the page's video floats above the app's window as picture-in-picture: the
     /// view's own state, set from the `pip` prop the app's record drives.
     pip: bool,
@@ -247,6 +251,8 @@ impl WebView {
             surface: tilo_ui_webview::Surface::Page,
             session: None,
             opened_at: None,
+            continuable: false,
+            offered: None,
             pip: false,
             pip_ask: std::cell::Cell::new(false),
             pip_media_asked: std::cell::Cell::new(false),
@@ -357,14 +363,64 @@ impl WebView {
 
     /// Open the address the view names, once: a page already at it stays where it is.
     pub fn open_at(&mut self, uri: Option<String>) {
+        self.follow_session_engine();
         let Some(uri) = uri.filter(|uri| !uri.is_empty()) else {
             return;
         };
-        if self.opened_at.as_deref() == Some(uri.as_str()) {
+        if let Some(page) = &self.session
+            && let Some(session) = page.borrow_mut().as_mut()
+        {
+            session.open_at(uri);
             return;
         }
-        self.engine.send(WebViewCommand::Navigate(uri.clone()));
-        self.opened_at = Some(uri);
+        if self.opened_at.as_deref() != Some(uri.as_str()) {
+            self.engine.send(WebViewCommand::Navigate(uri.clone()));
+            self.opened_at = Some(uri);
+        }
+    }
+
+    /// The session can switch to an isolated profile or take an account's engine while
+    /// its view stays mounted. Retire the old page and its input together. The address
+    /// the replacement shows is its own, never replay the last page's navigation.
+    fn follow_session_engine(&mut self) {
+        let Some(replacement) = self.session.as_ref().and_then(|page| {
+            let held = page.borrow();
+            let engine = held.as_ref()?.engine();
+            (!Arc::ptr_eq(&self.engine, engine)).then(|| Arc::clone(engine))
+        }) else {
+            return;
+        };
+        let focused = self.focused;
+        if focused {
+            self.set_focus(false);
+        } else {
+            self.text_input.invalidate(&self.engine);
+        }
+        // A pending editor lease and its retirement belong to the previous document.
+        self.text_input = Default::default();
+        self.held.clear();
+        self.pointer_inside = false;
+        self.composition_emptied = false;
+        self.engine = replacement;
+        self.opened_at = None;
+        self.offered = None;
+        self.pip_media_at.set(None);
+        self.pip_media_asked.set(false);
+        self.pip_ask.set(self.pip);
+        self.failed = None;
+        self.cached_image = None;
+        self.cached_key = (0, 0, 0);
+        self.cached_damage = None;
+        self.cached_trace_id = None;
+        self.submitted = None;
+        self.drawing = None;
+        self.damage = None;
+        self.painted_seq = 0;
+        self.page = tilo_ui_webview::paint::PageRenderer::new();
+        self.last_sent_size = (0, 0);
+        self.stale_resize_retry = None;
+        self.send_resize_if_needed();
+        self.set_focus(focused);
     }
 
     /// Take the events a host attached to this view, without reading the engine's: an app that
@@ -442,6 +498,7 @@ impl WebView {
             Some(events)
         });
         let events = reported.unwrap_or_else(|| self.engine.drain_events());
+        self.follow_session_engine();
         for event in events {
             match event {
                 WebViewEvent::LoadFinishedAt { uri } | WebViewEvent::UriChanged(uri) => {
@@ -457,6 +514,29 @@ impl WebView {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Report the address of this window's main page only once the engine is there.
+    /// Removing the view, revoking its offer or losing the page withdraws the address.
+    fn offer_page(&mut self) {
+        if !self.continuable || self.surface != tilo_ui_webview::Surface::Page {
+            self.offered = None;
+            return;
+        }
+        let held = self
+            .session
+            .as_ref()
+            .and_then(|page| page.try_borrow().ok());
+        let address = held
+            .as_deref()
+            .and_then(Option::as_ref)
+            .and_then(|page| page.continuable_address());
+        if self.offered.as_deref() != address {
+            self.offered = address.map(Arc::from);
+        }
+        if let Some(page) = &self.offered {
+            tilo_ui::window_toolbar::offer_page(page);
         }
     }
 
@@ -1132,6 +1212,7 @@ impl Widget for WebView {
     fn sync(&mut self, _state: &AppModel, _path: &ModelPath) {
         // The page's navigation and failure, which the window's page reports as its events.
         self.report_page_events();
+        self.offer_page();
         // The engine's events were just taken: what they changed of a watched page goes to
         // its share now, whether or not a frame is drawn for it.
         self.share_page();

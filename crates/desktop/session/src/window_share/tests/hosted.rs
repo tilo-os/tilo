@@ -27,6 +27,18 @@ fn shell_says(member: &Member, words: &str) -> bool {
         .any(|label| label == words)
 }
 
+/// The actual received output. The client mapped by this fixture is solid red. Allow
+/// the small changes introduced by the encoder, chroma conversion and display profile.
+fn red_pixels(frame: &tilo_compositor::Screenshot) -> usize {
+    frame
+        .rgba
+        .chunks_exact(4)
+        .filter(|pixel| {
+            pixel[0].abs_diff(200) < 40 && pixel[1].abs_diff(40) < 40 && pixel[2].abs_diff(40) < 40
+        })
+        .count()
+}
+
 /// Pass until the reading of `viewer` says the window in `tab` stands as `wanted` . The device
 /// `seed` goes on saying who it is meanwhile where `heard_as` names it, as a device in a
 /// workspace does: one that fell silent is forgotten there.
@@ -53,6 +65,7 @@ fn until_stands(
 /// tile stands in the tab. The share ends: it is not shared again, and the tab says so again.
 #[test]
 fn a_window_on_another_device_is_said_not_shared_until_it_is_and_again_once_its_share_ends() {
+    let _settled = tilo_ui_base::motion::testing::settled();
     tilo_window_share::flatpak_share::read_encoders();
     let salt = tilo_desktop_model::ids::device_salt_of_key(device(0xA1).as_bytes());
     let mut host = member_minting_under(
@@ -72,6 +85,7 @@ fn a_window_on_another_device_is_said_not_shared_until_it_is_and_again_once_its_
     // The other shell lists the window as the workspace's layout does: as one that runs on its
     // device, before anything is shared.
     let mut viewer = member_minting_under(0xA2, showing(device(0xA1), APP, tab), 1);
+    admit_reader(&host, 0xA2);
     let where_it_runs = "Notes on Framework";
     let named = Some((0xA1, "Framework"));
 
@@ -93,6 +107,13 @@ fn a_window_on_another_device_is_said_not_shared_until_it_is_and_again_once_its_
     );
     assert!(shell_says(&viewer, where_it_runs));
     assert!(viewer.session.handle().peer_surface_tabs().is_empty());
+    let before = red_pixels(
+        &viewer
+            .session
+            .compositor()
+            .screenshot("HEADLESS-1")
+            .expect("receiver output"),
+    );
 
     // Its device shares it: the share's own tile takes the tab.
     share(&mut host, APP, tab);
@@ -101,6 +122,19 @@ fn a_window_on_another_device_is_said_not_shared_until_it_is_and_again_once_its_
     });
     carry_governance(&host.session, &viewer.session);
     until_stands(&mut host, &mut window, &mut viewer, (tab, "shown"), named);
+    // The announcement mounts the tile. A separate decoder wake brings the first picture,
+    // then the shell draws it. The control tree and pixels must both change.
+    until(&mut host, &mut window, &mut viewer, |_, viewer, _| {
+        says_pictured(viewer, tab)
+    });
+    let live = wait_for_pixels(
+        &mut host,
+        &mut window,
+        &mut viewer,
+        "the decoded red window",
+        red_pixels,
+        |red| *red > before + 10_000,
+    );
     assert_eq!(viewer.session.handle().peer_surface_tabs(), vec![tab]);
     assert!(
         !shell_says(&viewer, where_it_runs),
@@ -128,6 +162,14 @@ fn a_window_on_another_device_is_said_not_shared_until_it_is_and_again_once_its_
         &mut viewer,
         (tab, "not-shared"),
         named,
+    );
+    wait_for_pixels(
+        &mut host,
+        &mut window,
+        &mut viewer,
+        "the decoded red window to leave the output after Stop",
+        red_pixels,
+        |red| *red <= before + 512 && *red < live / 2,
     );
     assert!(viewer.session.handle().peer_surface_tabs().is_empty());
     assert!(

@@ -140,14 +140,14 @@ impl Invocations {
     }
 
     /// A view reads the engine job `path`: its record is read from now on, as it moves, until it
-    /// ends. A job of this device's is read through the record API; one this process runs with no
-    /// device, where it runs.
+    /// ends. Jobs with process-only details and jobs run without a device are followed where
+    /// they run. Other jobs are read through the device's record API.
     pub fn follow_job(&mut self, path: &str) {
         if path.is_empty() {
             // A view that holds no job yet reads nothing.
             return;
         }
-        let address = crate::engines::recorded()
+        let address = (crate::engines::recorded() && !crate::engines::local_details(path))
             .then(|| tilo_actions::remote::parse_job_path(path))
             .flatten()
             .map(|(device, id)| (tilo_actions::remote::device_record_space(&device), id));

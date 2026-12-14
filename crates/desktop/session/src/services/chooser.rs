@@ -26,6 +26,7 @@ use tilo_dialogs::chooser_service::{
     Serving as ServiceServing,
 };
 use tilo_dialogs::chosen::{AppKey, ChosenTable, Kind};
+use tilo_dialogs::portal::PickCancellation;
 use tilo_lock::MutexRecover as _;
 use tilo_portal::PortalCaller;
 use tilo_portal::file_chooser::{FileChooserQuestion, PickerFilter};
@@ -698,7 +699,41 @@ impl Person for SessionPerson {
         handle: String,
         question: &Question,
     ) -> Result<Vec<PathBuf>, Asked> {
-        let questions = self.questions.clone();
+        self.choose_file(caller, handle, question, None)
+    }
+
+    fn choose_cancellable(
+        &self,
+        caller: &Caller,
+        handle: String,
+        question: &Question,
+        cancellation: &PickCancellation,
+    ) -> Result<Vec<PathBuf>, Asked> {
+        self.choose_file(caller, handle, question, Some(cancellation))
+    }
+}
+
+impl SessionPerson {
+    fn choose_file(
+        &self,
+        caller: &Caller,
+        handle: String,
+        question: &Question,
+        cancellation: Option<&PickCancellation>,
+    ) -> Result<Vec<PathBuf>, Asked> {
+        if cancellation.is_some_and(PickCancellation::is_cancelled) {
+            return Err(Asked::Cancelled);
+        }
+        // The page may finish downloading after the person switches workspace. Ask in
+        // the one that launched Browser, which also determines the initial save folder.
+        let questions = if question.save
+            && tilo_app_id::fleet_id(tilo_app_id::build_of(&caller.app))
+                == tilo_app_id::apps::BROWSER
+        {
+            self.questions.in_workspace(&caller.workspace)
+        } else {
+            self.questions.clone()
+        };
         let caller = PortalCaller {
             workspace: Some(caller.workspace.clone()),
             sandboxed: false,
@@ -713,7 +748,12 @@ impl Person for SessionPerson {
         };
         match tilo_rt::try_app() {
             Ok(runtime) => {
-                runtime.spawn(asked);
+                let task = runtime.spawn(asked);
+                if let Some(cancel) = cancellation {
+                    // Aborting drops this one portal future. Its Asked guard withdraws
+                    // only its own question, even if a replacement shares its handle.
+                    cancel.on_cancel(move || task.abort());
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, "no task asks the person for a file");
@@ -723,6 +763,9 @@ impl Person for SessionPerson {
         match rx.recv() {
             Ok(Ok(paths)) => Ok(paths),
             Ok(Err(Ended::Cancelled)) => Err(Asked::Cancelled),
+            Err(_) if cancellation.is_some_and(PickCancellation::is_cancelled) => {
+                Err(Asked::Cancelled)
+            }
             Ok(Err(Ended::Failed)) | Err(_) => Err(Asked::Failed),
         }
     }

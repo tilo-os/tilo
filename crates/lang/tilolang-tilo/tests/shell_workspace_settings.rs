@@ -2,8 +2,10 @@
 //! control asks the session for the change it names, a change that cannot be taken back with a
 //! press asks first, and a name being typed is handed over before the settings move on.
 
+use serde_json::json;
 use tilolang_runtime::delegate::Invocation;
-use tilolang_runtime::{UiNode, Value, ViewInstance};
+use tilolang_runtime::foreign::{LISTED, listing_of};
+use tilolang_runtime::{ResourceRef, UiNode, Value, ViewInstance};
 use tilolang_tilo::host::Host;
 
 use crate::shell_staged::{Called, SHELL, ada, staged};
@@ -11,6 +13,11 @@ use crate::shell_staged::{Called, SHELL, ada, staged};
 /// The shell staged as its scenario `scenario`, with workspace settings open over it.
 fn settings(scenario: &str) -> (Host, Called, ViewInstance) {
     let (host, called) = staged(scenario);
+    let sheet = settings_view(&host);
+    (host, called, sheet)
+}
+
+fn settings_view(host: &Host) -> ViewInstance {
     let view = host
         .package(SHELL)
         .unwrap()
@@ -21,8 +28,7 @@ fn settings(scenario: &str) -> (Host, Called, ViewInstance) {
         .expect("the shell draws workspace settings")
         .id
         .clone();
-    let sheet = host.runtime().open_view(&ada(), &view, vec![]).unwrap();
-    (host, called, sheet)
+    host.runtime().open_view(&ada(), &view, vec![]).unwrap()
 }
 
 /// The node of `kind` whose `prop` is `text`.
@@ -95,6 +101,57 @@ fn name_field(sheet: &ViewInstance) -> String {
     )
     .key
     .clone()
+}
+
+/// A privileged Grant waits in the sheet that made the call. The pending
+/// invocation owns both answers, including a refusal on another device.
+#[test]
+fn a_permission_question_is_answered_in_the_open_sheet() {
+    let (source, _) = staged("workspace settings, permissions");
+    let settings = ResourceRef::parse_id(
+        "desktop:workspace-settings",
+        "so.tilo.device#WorkspaceSettings",
+    )
+    .unwrap();
+    let (permissions, _) = source.runtime().reading(&settings).unwrap();
+    let listing = listing_of("tilo.invocations#Invocation");
+    for (choice, answer) in [
+        ("Don't allow", "decline"),
+        ("Grant a permission", "approve"),
+    ] {
+        let (host, called) = staged("a press on the shell's own surfaces");
+        crate::fixtures::reading_of(&host, &settings, permissions.clone());
+        let (mut questions, _) = host.runtime().reading(&listing).unwrap();
+        let request = &mut questions[LISTED][0]["asked"];
+        request["pressed"] = json!(null);
+        request["app"] = json!("session.services");
+        request["action"] = json!("session.services#grant");
+        request["name"] = json!("Grant a permission");
+        request["effect"] = json!("outside");
+        request["facts"] = json!([{"label":"Permission","value":"Network access"}]);
+        let mut elsewhere = questions.clone();
+        elsewhere[LISTED][0]["asked"]["workspace"] = json!("home");
+        elsewhere[LISTED][0]["asked"]["record"]["workspace"] = json!("home");
+        crate::fixtures::reading_of(&host, &listing, elsewhere);
+        let mut sheet = settings_view(&host);
+        press(&mut sheet, "Give");
+        assert_eq!(asked_names(&called), ["grant"]);
+        called.take();
+
+        crate::fixtures::reading_of(&host, &listing, questions);
+        sheet.poll_patches().unwrap();
+        assert!(!holds(sheet.tree(), "ui.Button", "label", "Give"));
+        assert!(holds(sheet.tree(), "ui.ModalDialog", "title", "Studio"));
+        assert!(asked(&called).is_empty());
+        press(&mut sheet, choice);
+        assert_eq!(asked_names(&called), ["resolve"]);
+        assert_eq!(argument(&called, "resolution"), Value::text(answer));
+
+        crate::fixtures::reading_of(&host, &listing, json!({LISTED: []}));
+        sheet.poll_patches().unwrap();
+        assert!(holds(sheet.tree(), "ui.Button", "label", "Give"));
+        assert!(!holds(sheet.tree(), "ui.Button", "label", "Don't allow"));
+    }
 }
 
 tilo_test_env::scenario! {

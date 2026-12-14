@@ -224,11 +224,48 @@ pub fn recorded() -> bool {
     device().is_some_and(|device| held(&device.under).is_some())
 }
 
+/// Where the job's details can be read. Its state still reaches the device, which holds the
+/// process while the job runs and settles the invocation when it ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Details {
+    Device,
+    Process,
+}
+
+impl Details {
+    /// A job's final report is also the answer its invocation keeps. The complete move has
+    /// already reached the local views via `begin_here_with`, including the path to open.
+    fn report(self, link: &Descriptor, job: &EngineJob, state: State, detail: &serde_json::Value) {
+        match self {
+            Self::Device => report(link, job, state, detail),
+            Self::Process => report(link, job, state, &json!({})),
+        }
+    }
+}
+
+/// A private download's source, suggested name, final path and failure reason stay with the
+/// process that owns the page. Older packages that don't identify the profile stay private.
+fn job_details(app: &str, op: &str, input: &str) -> Details {
+    if op == "download"
+        && tilo_app_id::fleet_id(tilo_app_id::build_of(app)) == tilo_app_id::apps::BROWSER
+        && !serde_json::from_str::<serde_json::Value>(input)
+            .is_ok_and(|ask| ask.get("private_window") == Some(&serde_json::Value::Bool(false)))
+    {
+        return Details::Process;
+    }
+    Details::Device
+}
+
 /// The jobs this process started on its device, by path: a job one of them names that the device
 /// holds no record of yet is still being made there, never lost.
-fn started() -> MutexGuard<'static, std::collections::BTreeSet<String>> {
-    static STARTED: OnceLock<Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();
-    held(STARTED.get_or_init(|| Mutex::new(std::collections::BTreeSet::new())))
+fn started() -> MutexGuard<'static, BTreeMap<String, Details>> {
+    static STARTED: OnceLock<Mutex<BTreeMap<String, Details>>> = OnceLock::new();
+    held(STARTED.get_or_init(|| Mutex::new(BTreeMap::new())))
+}
+
+/// The app reads these jobs where they run, including their details after they end.
+pub(crate) fn local_details(path: &str) -> bool {
+    started().get(path) == Some(&Details::Process)
 }
 
 /// The device holds no record of job `path`: when this process did not start it, the device lost
@@ -236,7 +273,7 @@ fn started() -> MutexGuard<'static, std::collections::BTreeSet<String>> {
 /// from now on, saying so, as a job whose process ended does. A job this process started is
 /// still being made there: `None`, and it is read again.
 pub fn held_none_of(path: &str) -> Option<serde_json::Value> {
-    if started().contains(path) {
+    if started().contains_key(path) {
         return None;
     }
     let record = serde_json::json!({
@@ -353,6 +390,10 @@ fn start_placed(
         return Ok(job);
     };
     let place = needs.place();
+    let details = job_details(caller.app, op, input);
+    if details == Details::Process && place != Place::App {
+        return Err("This download needs the process that opened its page".to_owned());
+    }
     let job = EngineJob {
         job: format!("{under}/{}", uuid::Uuid::new_v4().simple()),
         app: caller.app.to_owned(),
@@ -360,14 +401,19 @@ fn start_placed(
         invocation: caller.invocation.to_owned(),
         by: caller.by.to_owned(),
         op: op.to_owned(),
-        input: input.to_owned(),
+        // A private download is given its input directly by `start`.
+        input: if details == Details::Process {
+            String::new()
+        } else {
+            input.to_owned()
+        },
         needs: needs_of(needs),
         here: place == Place::App,
         handlers: caller.handlers.clone(),
     };
     let answer = job.job.clone();
     let named = job.job.clone();
-    started().insert(named.clone());
+    started().insert(named.clone(), details);
     // Every job is the device's: it is told of each before it runs, so its record begins there.
     match place {
         Place::Shared => {
@@ -381,6 +427,7 @@ fn start_placed(
     if let Err(error) = FromProcess::EngineStart(Box::new(job)).send(&device.link) {
         handed().remove(&named);
         here().remove(&named);
+        started().remove(&named);
         return Err(format!("the device was not asked to run the work: {error}"));
     }
     if place == Place::App {
@@ -397,7 +444,7 @@ fn start_placed(
                 if ended {
                     here().remove(&ran.job);
                 }
-                report(&link, &ran, state, detail);
+                details.report(&link, &ran, state, detail);
                 // A run waiting on the job reads each move, its progress as well as its end.
                 wake();
             },
@@ -406,13 +453,16 @@ fn start_placed(
         if let Err(why) = started {
             // The device holds the process for the job until its record ends.
             here().remove(&named);
-            report(
+            details.report(
                 &device.link,
                 &refused,
                 State::Failed,
                 &json!({ "why": why }),
             );
-            return Err(why);
+            return Err(match details {
+                Details::Device => why,
+                Details::Process => "The private download could not start".to_owned(),
+            });
         }
     }
     Ok(answer)

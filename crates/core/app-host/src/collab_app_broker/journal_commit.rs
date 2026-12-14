@@ -301,8 +301,14 @@ impl AppBrokerState {
         if pending.operation_kind != tilo_actions::OperationKind::Effect {
             return Ok(());
         }
-        let status = tilo_actions::EffectReceiptStatus::from_terminal(update)
-            .ok_or_else(|| BrokerError::failed("nonterminal effect receipt".into()))?;
+        // The journal still compares the full terminal against the prepared one. The
+        // workspace receipt only needs its status, including a content-free failure code.
+        let public = pending
+            .device_only
+            .then(|| tilo_invocation_journal::device_status(update));
+        let status =
+            tilo_actions::EffectReceiptStatus::from_terminal(public.as_ref().unwrap_or(update))
+                .ok_or_else(|| BrokerError::failed("nonterminal effect receipt".into()))?;
         let prepared = {
             let mut prepared = pending.prepared_effect.lock().map_err(|_| {
                 BrokerError::failed("effect receipt preparation unavailable".into())

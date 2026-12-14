@@ -27,6 +27,14 @@ impl DesktopHandle {
         if shared.placed.as_ref() == Some(&placed) {
             return false;
         }
+        // The initial layout may already have revealed the active group using
+        // the policy's widths. Reveal it once with the shell's row measurements.
+        // Later placement reports include the person's own pans.
+        if shared.placed.is_none() {
+            for pan in shared.pans.values_mut() {
+                pan.revealed = None;
+            }
+        }
         shared.shown_tabs.place(&placed);
         shared.placed = Some(placed);
         true
@@ -278,10 +286,10 @@ pub fn section_holding(shared: &Shared, group: GroupId) -> Option<(StripId, Rect
 }
 
 /// The offset that brings the window spanning `x0..x1` of a strip's canvas into a view `width`
-/// wide panned to `scroll`, on a strip whose windows end at `end`: clear of the view's edges by
+/// wide panned to `scroll`, with `max` travel: clear of the view's edges by
 /// the gap between two windows, its start first when it is wider than the view, and flush with
 /// either end of the strip when it is within a gutter of it.
-fn revealing(scroll: f64, x0: f64, x1: f64, width: f64, end: f64) -> f64 {
+fn revealing(scroll: f64, x0: f64, x1: f64, width: f64, max: f64) -> f64 {
     let wide = x1 - x0;
     let margin = HANDLE_SLOT_PX.min((width - wide).max(0.0) / 2.0);
     let (left, right) = (scroll + margin, scroll + width - margin);
@@ -293,7 +301,6 @@ fn revealing(scroll: f64, x0: f64, x1: f64, width: f64, end: f64) -> f64 {
     } else if x0 < left {
         to -= left - x0;
     }
-    let max = (end + STRIP_EDGE_GUTTER_PX - width).max(0.0);
     if to > 0.0 && to <= STRIP_EDGE_GUTTER_PX + 0.5 && x1 <= width - margin + 0.5 {
         to = 0.0;
     } else if to < max && to >= max - STRIP_EDGE_GUTTER_PX - 0.5 && x0 - max >= margin - 0.5 {
@@ -398,22 +405,12 @@ fn lay_out_section(
         .copied()
         .filter(|group| !floating.contains_key(&group.id))
         .collect();
-    // Each window of the strip in its run of the canvas, from the display's left edge: how far
-    // the strip may scroll, and where the person has it. The shell shows the strip in front as
-    // this run whichever layout the workspace keeps, so its pan stands also on a canvas, where a
-    // host's `pan` moves it.
-    let usable = (area.width() - 2.0 * STRIP_EDGE_GUTTER_PX).max(1.0);
-    let alone = in_strip.len() == 1;
-    let mut x = STRIP_EDGE_GUTTER_PX;
-    let spans: Vec<(GroupId, f64, f64)> = in_strip
-        .iter()
-        .map(|group| {
-            let width = group.width.resolve_in_strip(usable, alone);
-            let span = (group.id, x, x + width);
-            x += width + HANDLE_SLOT_PX;
-            span
-        })
-        .collect();
+    let spans = section_spans(
+        &in_strip,
+        workspace.layout.kind,
+        area.width(),
+        shared.placed.as_ref().map(|_| f64::from(shared.pan_rem)),
+    );
     let pan = pan_section(shared, section, &spans, reveal_asked);
     laid.pans.insert(key, pan);
     if workspace.layout.kind == LayoutKind::Canvas {
@@ -599,6 +596,46 @@ fn on_area(at: Rect, area: Rect) -> Rect {
     )
 }
 
+/// The windows on this display, in the pixels the row pans through. A split
+/// needs the same width floor and gaps as `row_of_windows` and `row_extent`.
+/// Otherwise a focused window can have its trailing controls outside the display
+/// even after the desktop reports it has panned all the way to that window.
+fn section_spans(
+    groups: &[&tilo_desktop_model::WindowGroup],
+    kind: LayoutKind,
+    viewport: f64,
+    shell_rem: Option<f64>,
+) -> Vec<(GroupId, f64, f64)> {
+    if kind == LayoutKind::Strips
+        && groups.len() > 1
+        && let Some(rem) = shell_rem
+    {
+        let weights: Vec<_> = groups
+            .iter()
+            .map(|group| f64::from(group.width.permille()))
+            .collect();
+        return groups
+            .iter()
+            .zip(row_shares(&weights, viewport, rem))
+            .map(|(group, (left, width))| (group.id, left, left + width))
+            .collect();
+    }
+    // Without a shell placing the contents, the window policy draws the
+    // requested widths with its own gutters. Canvas and lone windows use
+    // that placement too.
+    let usable = (viewport - 2.0 * STRIP_EDGE_GUTTER_PX).max(1.0);
+    let mut x = STRIP_EDGE_GUTTER_PX;
+    groups
+        .iter()
+        .map(|group| {
+            let width = group.width.resolve_in_strip(usable, groups.len() == 1);
+            let span = (group.id, x, x + width);
+            x += width + HANDLE_SLOT_PX;
+            span
+        })
+        .collect()
+}
+
 /// How far the strip of `section`, its windows at `spans` of its canvas, is panned now: to the
 /// window asked into view since the last layout, else to the window the person moved to, else
 /// where it was.
@@ -609,7 +646,10 @@ fn pan_section(
     reveal_asked: &[(StripId, GroupId)],
 ) -> StripPan {
     let width = section.area.width();
+    // Both ends have the same gutter. A split runs flush to the edges.
+    let gutter = spans.first().map_or(0.0, |(_, x0, _)| *x0);
     let end = spans.last().map_or(0.0, |(_, _, x1)| *x1);
+    let max = (end + gutter - width).max(0.0);
     let mut pan = shared
         .pans
         .get(&(section.strip, section.display))
@@ -630,12 +670,12 @@ fn pan_section(
         .or(moved_to)
         .and_then(|target| spans.iter().find(|span| span.0 == target))
     {
-        pan.scroll = revealing(pan.scroll, *x0, *x1, width, end);
+        pan.scroll = revealing(pan.scroll, *x0, *x1, width, max);
     }
     if active.is_some() {
         pan.revealed = active;
     }
-    pan.max = (end + STRIP_EDGE_GUTTER_PX - width).max(0.0);
+    pan.max = max;
     pan.viewport = width;
     pan.content = width + pan.max;
     pan.scroll = pan.scroll.clamp(0.0, pan.max);

@@ -46,6 +46,9 @@ struct State {
     edited: bool,
     revision: u64,
     events: VecDeque<ToolbarEvent>,
+    /// Shell requests wait with the window whose input or action asked for them. All
+    /// windows of an app may take turns on the same thread.
+    tabs: VecDeque<crate::shell_tabs::TabRequest>,
     close: bool,
     /// The session-supervisor session the tab runs, as the supervisor named it to the app: how the host
     /// knows which tab a program typed in a terminal belongs to.
@@ -53,6 +56,8 @@ struct State {
     /// The workspace the window is in, as its host knows it: an app that shares its process with other
     /// windows has no workspace of its own.
     workspace: Option<String>,
+    /// The page view owns its address. As soon as that view leaves, nothing can offer it.
+    page: Option<std::sync::Weak<str>>,
     floats: bool,
     edit: bool,
     search: Option<crate::window_toolbar::SearchOpening>,
@@ -217,6 +222,17 @@ impl HostedWindow {
         self.state().events.drain(..).collect()
     }
 
+    pub(crate) fn ask_tab(&self, request: crate::shell_tabs::TabRequest) {
+        let mut state = self.state();
+        if state.tabs.len() < crate::shell_tabs::MAX_PENDING {
+            state.tabs.push_back(request);
+        }
+    }
+
+    pub(crate) fn take_tab_requests(&self) -> Vec<crate::shell_tabs::TabRequest> {
+        self.state().tabs.drain(..).collect()
+    }
+
     /// Close this window's tab, and the window with it when it is the only tab, the way the shell
     /// closes any tab.
     pub fn close(&self) {
@@ -240,6 +256,14 @@ impl HostedWindow {
     #[must_use]
     pub fn workspace(&self) -> Option<String> {
         self.state().workspace.clone()
+    }
+
+    pub(crate) fn offer_page(&self, page: &Arc<str>) {
+        self.state().page = Some(Arc::downgrade(page));
+    }
+
+    pub(crate) fn offered_page(&self) -> Option<Arc<str>> {
+        self.state().page.as_ref()?.upgrade()
     }
 
     /// Whether the app's own header row is the window's bar, so it keeps its parts there.

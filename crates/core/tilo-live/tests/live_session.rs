@@ -71,6 +71,15 @@ struct Authority {
     /// Whether a session is offered every device of the scope by its prefix, as a device's own
     /// relay offers them, rather than the devices named when it was admitted.
     prefixed: bool,
+    pages: Mutex<PageGrants>,
+}
+
+type Page = ([u8; 32], [u8; 32], u64);
+
+#[derive(Default)]
+struct PageGrants {
+    allowed: BTreeSet<Page>,
+    refused: BTreeSet<Page>,
 }
 
 impl Authority {
@@ -82,6 +91,7 @@ impl Authority {
             asked: AtomicUsize::new(0),
             held: None,
             prefixed: false,
+            pages: Mutex::default(),
         })
     }
 
@@ -96,6 +106,7 @@ impl Authority {
             asked: AtomicUsize::new(0),
             held: None,
             prefixed: true,
+            pages: Mutex::default(),
         })
     }
 
@@ -107,6 +118,7 @@ impl Authority {
             asked: AtomicUsize::new(0),
             held: Some(tokio::sync::Semaphore::new(0)),
             prefixed: false,
+            pages: Mutex::default(),
         })
     }
 
@@ -145,6 +157,18 @@ impl Authority {
         self.changed
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
+
+    fn grant_page(&self, viewer: [u8; 32], host: [u8; 32], tab: u64, grant: bool) {
+        let mut pages = self.pages.lock().unwrap();
+        if grant {
+            pages.allowed.insert((viewer, host, tab));
+        } else {
+            pages.allowed.remove(&(viewer, host, tab));
+        }
+        drop(pages);
+        self.changed
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
 }
 
 impl RelayAuthority for Authority {
@@ -163,6 +187,20 @@ impl RelayAuthority for Authority {
     fn stranger(&self, peer: Peer) -> bool {
         let Peer(endpoint) = peer;
         !self.mates.lock().unwrap().contains_key(&endpoint)
+    }
+
+    fn page(&self, viewer: &Namespace, publisher: &Namespace, tab: u64) -> bool {
+        let mut pages = self.pages.lock().unwrap();
+        let page = (viewer.device(), publisher.device(), tab);
+        if pages.allowed.contains(&page) {
+            return true;
+        }
+        pages.refused.insert(page);
+        false
+    }
+
+    fn page_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.changed.subscribe())
     }
 }
 
@@ -1441,6 +1479,7 @@ async fn a_windows_page_travels_only_while_a_member_shows_it() {
 
     // The viewer shows the window's page: its track is asked for, and it
     // starts with a whole frame.
+    authority.grant_page(b_key, a_key, TAB, true);
     b.show(a_key, &[Track::Page(TAB)]);
     wait_until("the page is asked for", || a.wanted_pages() == [TAB]);
     assert_eq!(a.take_page_keyframes(), [TAB]);
@@ -1480,6 +1519,27 @@ async fn a_windows_page_travels_only_while_a_member_shows_it() {
     wait_until("the late member is admitted", || {
         relay.counters().accepted == 3
     });
+    // Merely knowing the workspace keys and reading the same publisher's
+    // other tracks does not admit C to the page B is already watching.
+    c.show(a_key, &[Track::Page(TAB)]);
+    wait_until("the relay checked C's own access", || {
+        authority
+            .pages
+            .lock()
+            .unwrap()
+            .refused
+            .contains(&(c_key, a_key, TAB))
+    });
+    let mut still_reading = Vec::new();
+    wait_until("the first viewer is still receiving new frames", || {
+        let _ = a.send_page(TAB, &page_object(sequence, true));
+        sequence += 1;
+        still_reading.extend(pages(&b, Track::Page(TAB)));
+        still_reading.iter().any(|page| page.whole)
+    });
+    assert!(pages(&c, Track::Page(TAB)).is_empty());
+    c.show(a_key, &[]);
+    authority.grant_page(c_key, a_key, TAB, true);
     c.show(a_key, &[Track::Page(TAB)]);
     let mut late = Vec::new();
     wait_until("the late viewer is handed a whole frame", || {
@@ -1488,10 +1548,23 @@ async fn a_windows_page_travels_only_while_a_member_shows_it() {
     });
     assert!(late[0].whole, "a viewer that joined late starts at a frame");
 
-    // Nobody watches any more: the page is not captured, and nothing of it is
-    // sent.
-    b.show(a_key, &[]);
-    c.show(a_key, &[]);
+    // Both clients keep asking, but a grant change alone must cut the
+    // streams and stop capture, even without removing a single device.
+    authority.grant_page(b_key, a_key, TAB, false);
+    wait_until("B is told to remove the page while C still watches", || {
+        heard(&b, Track::Page(TAB))
+            .iter()
+            .any(|message| message.body.is_empty())
+    });
+    let mut last = Vec::new();
+    wait_until("the remaining viewer can still receive the page", || {
+        let _ = a.send_page(TAB, &page_object(sequence, true));
+        sequence += 1;
+        last.extend(pages(&c, Track::Page(TAB)));
+        !last.is_empty()
+    });
+    assert!(pages(&b, Track::Page(TAB)).is_empty());
+    authority.grant_page(c_key, a_key, TAB, false);
     wait_until("the page is no longer shown", || {
         a.wanted_pages().is_empty()
     });
@@ -1499,6 +1572,50 @@ async fn a_windows_page_travels_only_while_a_member_shows_it() {
         a.send_page(TAB, &page_object(sequence, false)),
         Err(LiveError::Unwanted)
     );
+    assert_eq!(relay.counters().active, 3);
+}
+
+/// The relay's own device takes its pages directly from the same origin.
+/// It still has to hold the window's grant, including after the first frame.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_page_reader_uses_its_own_current_window_grant() {
+    let authority = Authority::new();
+    let (host, viewer, tab) = ([1; 32], [2; 32], 7);
+    authority.admit_device(host);
+    authority.admit_device(viewer);
+    let relay = Relay::new(authority.clone());
+    let keys = keys();
+    let source = LiveSession::local(&relay, &join(host, authority.roster(), keys.clone())).unwrap();
+    let local = LiveSession::local(&relay, &join(viewer, authority.roster(), keys)).unwrap();
+    authority.grant_page(viewer, host, tab, true);
+    local.show(host, &[Track::Page(tab), Track::Page(tab + 1)]);
+    wait_until("the one permitted local subscription", || {
+        source.wanted_pages() == [tab]
+    });
+    assert!(
+        authority
+            .pages
+            .lock()
+            .unwrap()
+            .refused
+            .contains(&(viewer, host, tab + 1))
+    );
+    let mut sequence = 0;
+    wait_until("a page object reached the local reader", || {
+        let _ = source.send_page(tab, &page_object(sequence, true));
+        sequence += 1;
+        !pages(&local, Track::Page(tab)).is_empty()
+    });
+    authority.grant_page(viewer, host, tab, false);
+    wait_until("the drawing side is told the local page is gone", || {
+        heard(&local, Track::Page(tab))
+            .iter()
+            .any(|message| message.body.is_empty())
+    });
+    wait_until("withdrawal stops local demand", || {
+        source.wanted_pages().is_empty()
+    });
+    assert!(!local.ended());
 }
 
 /// A shared window travels as its own sealed track: published only while a
@@ -1647,6 +1764,7 @@ async fn a_device_on_its_own_media_keys_publishes_to_the_members_and_opens_nothi
 
     // A page it publishes the same way, on a track the member asks for, seals
     // under the same handed keys.
+    authority.grant_page(member_key, confined_key, TAB, true);
     member.show(confined_key, &[Track::Page(TAB)]);
     wait_until("the page is asked for", || confined.wanted_pages() == [TAB]);
     let mut page = 0_u64;

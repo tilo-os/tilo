@@ -294,6 +294,7 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Ask(_)
         | ToUi::Form(_)
         | ToUi::Focus { .. }
+        | ToUi::PageItem { .. }
         | ToUi::Page { .. } => true,
         ToUi::Activate
         | ToUi::ShowRun { .. }
@@ -1015,6 +1016,7 @@ impl AppWindow {
     /// Have the window's page browse as a visitor: the window was opened for whoever works its
     /// record (an agent), not for the person ([`crate::page_runner::browse_as_visitor`]).
     pub fn browse_as_visitor(&mut self) {
+        self.refuse_previous_page_requests();
         crate::page_runner::browse_as_visitor(&self.page);
     }
 
@@ -1407,7 +1409,28 @@ impl AppWindow {
             self.refuse_page(request_id, "a page request is no text");
             return;
         };
-        match crate::page_runner::ask(&self.page, &request, self.page_accounts.as_ref()) {
+        let previous = self
+            .page
+            .borrow()
+            .as_ref()
+            .filter(|_| !self.page_asks.is_empty())
+            .map(|page| std::sync::Arc::clone(page.engine()));
+        let answer = crate::page_runner::ask_with_picker(
+            &self.page,
+            &request,
+            self.page_accounts.as_ref(),
+            self.page_picker.as_ref(),
+        );
+        let switched = previous.is_some_and(|previous| {
+            self.page
+                .borrow()
+                .as_ref()
+                .is_none_or(|page| !std::sync::Arc::ptr_eq(&previous, page.engine()))
+        });
+        if switched {
+            self.refuse_previous_page_requests();
+        }
+        match answer {
             Ok(crate::page_runner::Asked::Answered(answer)) => {
                 self.out.push(ToApp::PageAnswer {
                     request_id,
@@ -1418,6 +1441,17 @@ impl AppWindow {
                 self.page_asks.insert(action, request_id);
             }
             Err(why) => self.refuse_page(request_id, &why),
+        }
+    }
+
+    /// Page action numbers start again with a new profile. A late answer from a different
+    /// page must never stand in for an old request or leave its caller waiting forever.
+    fn refuse_previous_page_requests(&mut self) {
+        for request_id in std::mem::take(&mut self.page_asks).into_values() {
+            self.refuse_page(
+                request_id,
+                "The window changed pages before the request finished",
+            );
         }
     }
 
@@ -1610,6 +1644,7 @@ impl AppWindow {
                         emoji.added(added);
                     }
                 }
+                ToUi::PageItem { item, beside } => ui::shell_tabs::page_item(item, beside),
                 // The app closed its window: it goes as the person closing it does.
                 ToUi::CloseWindow => {
                     self.held_answer = None;
@@ -4856,14 +4891,18 @@ impl AppWindow {
         .map(|view| view.target.clone())
     }
 
-    /// Whether what the window shows now declares `protect capture` — in its root or its detail
-    /// view, since the window draws both: a capture or a stream leaves the whole window out.
+    /// A view that declares `protect capture` or a private browser page keeps the entire
+    /// window out of captures and streams, from the first frame that could show it.
     #[must_use]
     pub fn capture_protected(&self) -> bool {
-        [self.root.as_ref(), self.detail.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|view| view.capture_protected)
+        self.page
+            .borrow()
+            .as_ref()
+            .is_some_and(tilo_page_engine::PageSession::withholds_captures)
+            || [self.root.as_ref(), self.detail.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|view| view.capture_protected)
     }
 
     #[must_use]
@@ -6359,6 +6398,24 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             *ctx.handled = true;
             return;
         }
+        // A focused web page accepts every character, including the shell's
+        // tab shortcuts. Leave those to the host after giving a page's own
+        // declared command (for example a new private page) first choice.
+        if self.held.command
+            && self.page.borrow().is_some()
+            && let WindowEvent::KeyboardInput { event: key, .. } = event
+            && ui::shell_tabs::chord_request(
+                &key.logical_key,
+                self.held.command,
+                self.held.shift,
+                modifiers.alt_key() || (modifiers.control_key() && modifiers.super_key()),
+            )
+            .is_some()
+            && self.declared_shortcut(event, modifiers).is_none()
+        {
+            self.end_press_once(event);
+            return;
+        }
         // A field the keyboard is in takes the keys it uses, and says which they are by taking
         // them: the rest are the app's.
         let typing = self.typing();
@@ -6554,6 +6611,23 @@ pub struct PageFiles {
 /// over its chooser; the window never draws a picker of its own.
 pub trait PagePicker: Send + Sync {
     fn pick(&self, files: &PageFiles) -> Vec<String>;
+
+    /// Ask the person where to save a completed transfer, on a worker. A
+    /// successful commit gives the chosen name and reference. Cancellation
+    /// gives no file.
+    ///
+    /// # Errors
+    /// The host cannot choose, write or commit the file.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_download(
+        &self,
+        name: &str,
+        source: std::fs::File,
+        cancel: &tilo_process_services::portal::PickCancellation,
+    ) -> tilo_page_engine::SaveResult {
+        let _ = (name, source, cancel);
+        Err("This window has no save dialog".to_owned())
+    }
 }
 
 /// Of the nodes a call drew, the outermost ones layout placed: a window on a canvas the call

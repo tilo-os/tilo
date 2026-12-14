@@ -883,6 +883,11 @@ pub enum WebViewCommand {
         id: u32,
         leaving: Leaving,
     },
+    /// Continue the page's approved request in its own profile, for the window
+    /// to save through the person's picker. No request credentials leave the engine.
+    SaveDownload {
+        id: u32,
+    },
     StartDownload {
         uri: String,
     },
@@ -1105,6 +1110,8 @@ pub enum WebViewEvent {
         error: String,
         /// An extension started it (`chrome.downloads`) and follows it: the engine saves it.
         extension: bool,
+        /// The person answered yes. An offer can also end before they answer.
+        approved: bool,
     },
     DownloadRuntime {
         admitted: u32,
@@ -1488,6 +1495,17 @@ pub trait WebViewEngine: Send + Sync {
     /// Runtime-owned download events, independent of a tab lifetime.
     fn drain_download_events(&self) -> Vec<WebViewEvent> {
         Vec::new()
+    }
+
+    /// Take the completed file for this tab's approved transfer once. The caller
+    /// is given a descriptor, never a choice of which path to open.
+    ///
+    /// # Errors
+    /// The engine has no such transfer, or the staged file could not be verified.
+    fn take_completed_download(&self, id: u32) -> std::io::Result<std::fs::File> {
+        self.wrapped()
+            .ok_or(std::io::ErrorKind::Unsupported)?
+            .take_completed_download(id)
     }
 
     /// Invoked (from any thread) whenever a new frame or event is ready — typically wired

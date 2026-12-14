@@ -93,6 +93,11 @@ tempfile.workspace = true
 # Scoped monotonic readings for the private text protocol's deadline tests.
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }
 
+[target.'cfg(unix)'.dependencies]
+# Claim a completed transfer beneath the helper's staging directory, without following links.
+tilo-files = { version = "0.1.0", path = "../../platform/tilo-files" }
+rustix = { workspace = true, features = ["fs"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 workspace-hack = { version = "0.1" }
 # A Chrome Web Store package is fetched from the store's own update service, under the

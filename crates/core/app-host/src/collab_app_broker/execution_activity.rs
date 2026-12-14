@@ -584,8 +584,15 @@ impl ActivityTarget {
         surface: &PublishedSurface,
         action: &ActionDescriptor,
         argument: Option<&str>,
+        device_only: bool,
     ) -> Option<Self> {
-        let shown = ShownActor::of(caller, actor, context, surface, action, argument);
+        // Interaction presence is sent to the whole workspace, including the item label
+        // and the result or failure. The local execution bus still tracks this invocation.
+        let shown = if device_only {
+            None
+        } else {
+            ShownActor::of(caller, actor, context, surface, action, argument)
+        };
         if scope.is_none() && shown.is_none() {
             return None;
         }
@@ -810,6 +817,31 @@ mod anchor_tests {
             live: true,
         };
         (surface, record.0)
+    }
+
+    #[test]
+    fn a_page_execution_stays_off_the_workspace_presence_list() {
+        let (surface, action) = tracker();
+        let caller = Caller::authenticated([1; 32], [2; 32])
+            .in_workspace("workspace")
+            .in_new_execution();
+        let actor = BrokerActor::for_caller(&caller);
+        let invocation = InvocationId::new();
+        let target = |local| {
+            ActivityTarget::new(
+                ExecutionScope::for_call(&caller, invocation),
+                (&actor, Some(&caller), None),
+                &surface,
+                &action,
+                None,
+                local,
+            )
+            .expect("the caller still owns this execution")
+        };
+        let private = target(true);
+        assert!(private.belongs_to(&caller));
+        assert!(private.shown().is_none());
+        assert!(target(false).shown().is_some());
     }
 
     tilo_test_env::scenario! {

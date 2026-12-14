@@ -30,6 +30,7 @@ use tilo_actions::remote::{
     ActionProvider, Caller, CataloguePage, CatalogueQuery, InvokeArgument, InvokeRequest,
     ReceiptStatus, RemoteActionTarget,
 };
+use tilo_workspace_service::environment::VM_RECORD;
 
 use tilo_actions::InvocationUpdate;
 
@@ -38,6 +39,18 @@ use crate::app_wire::AppWire;
 
 /// The app whose window a session holds.
 pub use ui::apps::BROWSER;
+
+/// The record the host reserves for the VM is the placement's address. Browser opens its
+/// workspace root as a visitor there. Passing that name as a document would fail both the
+/// launcher's document check and the tilolang instance's check of the document it joined.
+pub(crate) fn opens_placement(launch: &tilo_app_launch::Launch) -> bool {
+    matches!(
+        launch,
+        tilo_app_launch::Launch::Record { app, record, visitor: true }
+            if app == tilo_workspace_service::environment::VM_APP
+                && record == VM_RECORD
+    )
+}
 
 /// How often the page's use is told while it is in use: one a viewer is what the daemon counts its
 /// idle limit from, and a page being read for an hour is in use the whole time.
@@ -104,9 +117,8 @@ pub struct HostedBrowser {
 enum Arrived {
     /// What was launched for this session.
     Launches(Vec<Launch>),
-    /// The provider the workspace's dispatch lists the window under, or `None` when it listed none
-    /// in time.
-    Listed(Option<u64>),
+    /// The live provider and its new Page item for a root launch, if ready in time.
+    Listed(Option<(u64, Option<String>)>),
 }
 
 /// The window the session holds.
@@ -131,10 +143,14 @@ struct HostShares {
 }
 
 impl crate::window_share::ShareSource for HostShares {
-    fn share(&self, workspace: &str, app_id: &str, tab: u64, shared: bool) {
-        if Some(workspace) != self.caller.workspace() {
-            return;
-        }
+    fn share(
+        &self,
+        workspace: &str,
+        app_id: &str,
+        tab: u64,
+        shared: bool,
+    ) -> tilo_actions::remote::Pending<Result<(), String>> {
+        let in_workspace = Some(workspace) == self.caller.workspace();
         let window = Share {
             app: app_id.to_owned(),
             tab,
@@ -142,21 +158,12 @@ impl crate::window_share::ShareSource for HostShares {
         };
         let request = request(wire::target(wire::SHARE_WINDOW), wire::argument(&window));
         let (dispatch, caller) = (std::sync::Arc::clone(&self.dispatch), self.caller.clone());
-        let Ok(tasks) = tilo_rt::try_app() else {
-            tracing::warn!(
-                tab,
-                "a window's share is not written: no task to ask the host on"
-            );
-            return;
-        };
-        tasks.spawn(async move {
-            match settled(dispatch.as_ref(), &caller, request).await {
-                Ok(_) => tracing::info!(tab, shared, "the host wrote this window's share"),
-                Err(error) => {
-                    tracing::warn!(%error, tab, shared, "the host did not write this window's share");
-                }
+        crate::landing::off_loop(async move {
+            if !in_workspace {
+                return Err("the host serves another workspace".to_owned());
             }
-        });
+            settled(dispatch.as_ref(), &caller, request).await.map(drop)
+        })
     }
 }
 
@@ -307,7 +314,7 @@ impl HostedBrowser {
         self.take_arrived();
         self.ask_for_launches();
         self.share_through_host(shared);
-        if !held(shared, &self.workspace) {
+        if !ready_to_open(shared, &self.workspace) {
             return;
         }
         match self.holds {
@@ -340,12 +347,13 @@ impl HostedBrowser {
                         self.launches.extend(launch.app);
                     }
                 }
-                Arrived::Listed(Some(provider)) => {
+                Arrived::Listed(Some((provider, page))) => {
                     if matches!(self.window, Window::Opening(_)) {
                         self.window = Window::Open(Some(provider));
                         self.tell(Report::Up {
                             holds: Holds::Browser,
                             provider: provider.to_string(),
+                            page,
                         });
                     }
                 }
@@ -475,9 +483,10 @@ impl HostedBrowser {
             };
             let listed = loop {
                 if let Some(Ok(page)) = dispatch.query(&caller, query.clone()).await
-                    && let Some(provider) = window_of(&page, &workspace, &record)
+                    && let Some(window) =
+                        ready_window(&dispatch, &caller, &page, &workspace, &record).await
                 {
-                    break Some(provider);
+                    break Some(window);
                 }
                 if began.elapsed() >= UP_PATIENCE {
                     break None;
@@ -500,6 +509,7 @@ impl HostedBrowser {
             self.tell(Report::Up {
                 holds: Holds::Apps,
                 provider: linux_apps::UP_PROVIDER.to_owned(),
+                page: None,
             });
         }
         let Some(apps) = &shared.launch else {
@@ -639,28 +649,87 @@ async fn settled(
     }
 }
 
-/// The provider `page` lists Browser's window under in `workspace`, the one that shows `record`
-/// when one does: what a session tells its window as. `None` while it lists no such window.
-fn window_of(page: &CataloguePage, workspace: &str, record: &str) -> Option<u64> {
+/// A retained directory cannot take a page action. A live instance may still be starting.
+fn browsers<'a>(
+    page: &'a CataloguePage,
+    workspace: &'a str,
+) -> impl Iterator<Item = (u64, &'a str)> {
     page.providers
         .iter()
-        .filter(|listed| listed.app_id == BROWSER && listed.workspace == workspace)
-        .filter_map(|listed| {
-            Some((
-                listed.document_id == record,
-                listed.provider.parse::<u64>().ok()?,
-            ))
+        .filter(move |listed| {
+            listed.live && listed.app_id == BROWSER && listed.workspace == workspace
         })
+        .filter_map(|listed| Some((listed.provider.parse().ok()?, listed.document_id.as_str())))
+}
+
+/// The running Browser instance in `workspace`, preferring the one showing `record`.
+fn window_of(page: &CataloguePage, workspace: &str, record: &str) -> Option<u64> {
+    browsers(page, workspace)
+        .map(|(provider, document)| (document == record, provider))
         .max()
         .map(|(_, provider)| provider)
 }
 
-/// Whether the shell holds `workspace`.
-fn held(shared: &Shared, workspace: &str) -> bool {
+/// A placed visitor opens a fresh item in the VM. Wait for the window to publish its page
+/// action before reporting ready. The lookup reads descriptors only, never page content.
+async fn ready_window(
+    dispatch: &Dispatch,
+    caller: &Caller,
+    listed: &CataloguePage,
+    workspace: &str,
+    record: &str,
+) -> Option<(u64, Option<String>)> {
+    if record != VM_RECORD {
+        return Some((window_of(listed, workspace, record)?, None));
+    }
+    let mut found = None;
+    for (provider, _) in browsers(listed, workspace) {
+        let token = provider.to_string();
+        let query = CatalogueQuery {
+            provider: Some(token.clone()),
+            action: Some("read_page".into()),
+            app_id: Some(BROWSER.into()),
+            ..CatalogueQuery::default()
+        };
+        let actions = dispatch.query(caller, query).await?.ok()?;
+        if !actions.exhausted || actions.stale_cursor || actions.budget_exhausted {
+            return None;
+        }
+        if actions.rows.is_empty() {
+            continue;
+        }
+        let [row] = actions.rows.as_slice() else {
+            return None;
+        };
+        let action = row.action.as_ref()?;
+        if found.is_some()
+            || row.provider != token
+            || row.app_id != BROWSER
+            || action.address.action != "read_page"
+            || action.resource_kind != "tl.so.tilo.browser.Page"
+            || !action.contract.availability.is_available()
+        {
+            return None;
+        }
+        let resource = tilo_actions::selection::logical_resource_id(&action.address.resource);
+        let (app, item) = tilolang_tilo::publish::split_published(&resource)?;
+        if app != BROWSER || tilolang_tilo::runtime::value::split_id(item)?.1.is_none() {
+            return None;
+        }
+        found = Some((provider, Some(item.to_owned())));
+    }
+    found
+}
+
+/// A shell that learned about the workspace before selecting its first workspace cannot
+/// place a window yet. Keep its requests queued until the desktop can admit the launch.
+fn ready_to_open(shared: &Shared, workspace: &str) -> bool {
     shared.handle.read(|tree| {
-        tree.workspaces
-            .iter()
-            .any(|held| held.id().to_string() == workspace)
+        tree.active_workspace().is_some()
+            && tree
+                .workspaces
+                .iter()
+                .any(|held| held.id().to_string() == workspace)
     })
 }
 
@@ -695,7 +764,71 @@ mod tests {
             workspace: workspace.into(),
             document_id: document.into(),
             browsable: false,
-            live: false,
+            live: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_placement_waits_for_one_authorized_page_and_reports_its_item() {
+        use tilo_actions::published::Offer;
+        use tilo_actions::remote::CatalogueRow;
+
+        let listed = CataloguePage {
+            providers: vec![listed("7", WORKSPACE, "")],
+            ..CataloguePage::default()
+        };
+        let read = |resource: &str| {
+            tilo_actions::ActionDescriptor::offered(
+                &Offer {
+                    resource,
+                    resource_kind: "tl.so.tilo.browser.Page",
+                    action: "read_page",
+                    label: "Read page",
+                    description: None,
+                    kind: tilo_actions::ActionKind::Read,
+                    operation: tilo_actions::OperationKind::Effect,
+                    confirm: false,
+                    asks: Vec::new(),
+                    keywords: Vec::new(),
+                    icon: None,
+                },
+                "Browser",
+            )
+        };
+        let current = read("tl:so.tilo.browser:home/current");
+        let mut denied = current.clone();
+        denied.contract.availability = tilo_actions::Availability::not_allowed(None);
+        let caller = Caller::local_person("person").in_workspace(WORKSPACE);
+        for (actions, expected) in [
+            (vec![], None),
+            (vec![denied], None),
+            (vec![read("tl:so.tilo.browser:browser")], None),
+            (vec![read("tl:other:home/current")], None),
+            (
+                vec![current.clone(), read("tl:so.tilo.browser:home/other")],
+                None,
+            ),
+            (vec![current], Some((7, Some("home/current".to_owned())))),
+        ] {
+            let dispatch: Dispatch =
+                Arc::new(TestProvider::new().with_catalogue(move |who, query| {
+                    assert_eq!(who.workspace(), Some(WORKSPACE));
+                    assert_eq!(query.provider.as_deref(), Some("7"));
+                    assert_eq!(query.action.as_deref(), Some("read_page"));
+                    Ok(CataloguePage {
+                        rows: actions
+                            .iter()
+                            .cloned()
+                            .map(|action| CatalogueRow::for_action("7", BROWSER, action))
+                            .collect(),
+                        exhausted: true,
+                        ..CataloguePage::default()
+                    })
+                }));
+            assert_eq!(
+                ready_window(&dispatch, &caller, &listed, WORKSPACE, VM_RECORD).await,
+                expected
+            );
         }
     }
 
@@ -708,6 +841,13 @@ mod tests {
             ..CataloguePage::default()
         };
         assert_eq!(window_of(&page(Vec::new()), WORKSPACE, SHOWN), None);
+        let mut directory = listed("12", WORKSPACE, SHOWN);
+        directory.live = false;
+        assert_eq!(
+            window_of(&page(vec![directory]), WORKSPACE, SHOWN),
+            None,
+            "the directory alone cannot answer a page action"
+        );
         assert_eq!(
             window_of(
                 &page(vec![

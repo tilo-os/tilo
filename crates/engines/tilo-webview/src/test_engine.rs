@@ -951,6 +951,7 @@ impl WebViewEngine for TestEngine {
             | WebViewCommand::ExtensionSidePanelPage { .. }
             | WebViewCommand::ExtensionCommandKey { .. }
             | WebViewCommand::AnswerDownload { .. }
+            | WebViewCommand::SaveDownload { .. }
             | WebViewCommand::Find { .. }
             | WebViewCommand::ContextMenuAction { .. }
             | WebViewCommand::AnswerPageDialog { .. }

@@ -65,6 +65,7 @@ const fn word(state: &Elsewhere) -> &'static str {
     match state {
         Elsewhere::Unread => "unread",
         Elsewhere::NotShared => "not-shared",
+        Elsewhere::Available => "available",
         Elsewhere::Awaited { .. } => "awaited",
         Elsewhere::Away => "away",
         Elsewhere::Left => "left",
@@ -133,15 +134,8 @@ impl WindowShares {
         // watched by hand: its tab waits for it, and says what the share's own reading says it
         // waits for.
         let shared = self.shared_as(tab);
-        if self.watching.contains_key(&(workspace.to_owned(), shared)) {
-            let waiting_for = self
-                .received
-                .values()
-                .find(|stream| stream.tab == shared)
-                .map_or_else(
-                    || self.watching_waits_for(workspace),
-                    |stream| self.received_waits_for(stream),
-                );
+        if let Some(watched) = self.watching.get(&(workspace.to_owned(), shared)) {
+            let waiting_for = self.watch_status(workspace, shared, watched).1;
             return Elsewhere::Awaited { waiting_for };
         }
         // Nothing is read of a workspace this session takes no part in, of a host that is no
@@ -159,6 +153,14 @@ impl WindowShares {
             self.admitted_to(view, workspace, now)
         };
         match Host::of(device, &heard, &admitted) {
+            Host::Heard
+                if self
+                    .share
+                    .get(&shared)
+                    .is_some_and(|offer| offer.workspace == workspace && offer.host == device) =>
+            {
+                Elsewhere::Available
+            }
             Host::Heard => Elsewhere::NotShared,
             Host::Unheard => Elsewhere::Away,
             Host::Unadmitted => Elsewhere::Left,
@@ -174,10 +176,9 @@ impl WindowShares {
             .iter()
             .map(|hosted| {
                 let shared = self.shared_as(hosted.tab);
-                let shown = self
-                    .received
-                    .values()
-                    .any(|stream| stream.tab == shared && stream.shown);
+                let shown = self.received.values().any(|stream| {
+                    stream.tab == shared && stream.workspace == hosted.workspace && stream.shown
+                });
                 let waiting_for = match &hosted.state {
                     Elsewhere::Awaited { waiting_for } if !shown => waiting_for.as_str(),
                     _ => "",
@@ -226,6 +227,7 @@ mod tests {
             let words = [
                 Elsewhere::Unread,
                 Elsewhere::NotShared,
+                Elsewhere::Available,
                 Elsewhere::Awaited {
                     waiting_for: String::new(),
                 },
@@ -233,7 +235,7 @@ mod tests {
                 Elsewhere::Left,
             ]
             .map(|state| word(&state));
-            assert_eq!(words, ["unread", "not-shared", "awaited", "away", "left"]);
+            assert_eq!(words, ["unread", "not-shared", "available", "awaited", "away", "left"]);
         }
     }
 }

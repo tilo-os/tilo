@@ -734,7 +734,10 @@ impl App {
         let Some(mut client) = self.floating.client.take() else {
             return;
         };
-        let instance = crate::shell_tabs::launch_instance();
+        let instance = self
+            .window
+            .instance
+            .or_else(crate::shell_tabs::launch_instance);
         let targets = self.accessibility.presented_targets.clone();
         let told = if self.floating.window_targets_sent.was(&targets) {
             Ok(())

@@ -117,6 +117,66 @@ fn on_shell(session: &Session, workspace: WorkspaceId, tab: TabId) -> usize {
     })
 }
 
+/// A link opening is not a workspace reading. Wait for the signed policy before
+/// installing this test's layout, so the share always goes through the daemon.
+fn connected(member: &mut Member, workspace: WorkspaceId) {
+    let view = member
+        .session
+        .shared
+        .view
+        .clone()
+        .expect("a shell link to its daemon");
+    alone(
+        member,
+        &mut None,
+        "the shell receives the workspace policy",
+        |_| view.reading(workspace, |reading| reading.policy.is_some()) == Some(true),
+    );
+}
+
+/// Follow the three boundaries independently so a timeout identifies the missing update.
+/// The final check still requires the same grant in all three at once.
+fn wait_for_share(
+    member: &mut Member,
+    client: &mut Option<TestClient>,
+    daemon: &TestDaemon,
+    workspace: WorkspaceId,
+    tab: TabId,
+) {
+    let view = member
+        .session
+        .shared
+        .view
+        .clone()
+        .expect("a shell link to its daemon");
+    let subscribed = || {
+        view.reading(workspace, |reading| {
+            reading
+                .policy
+                .as_ref()
+                .is_some_and(|policy| shares_window(policy, tab))
+        }) == Some(true)
+    };
+    alone(member, client, "the daemon holds the signed share", |_| {
+        listed_shares(daemon, workspace, tab) == 1
+    });
+    alone(
+        member,
+        client,
+        "the shell link delivers the updated policy",
+        |_| subscribed(),
+    );
+    alone(
+        member,
+        client,
+        "the shell projects the signed share into the layout",
+        |member| on_shell(&member.session, workspace, tab) == 1,
+    );
+    assert!(subscribed());
+    assert_eq!(listed_shares(daemon, workspace, tab), 1);
+    assert_eq!(on_shell(&member.session, workspace, tab), 1);
+}
+
 /// `tree` listing the window `tab` of another device in the workspace `workspace`, as the
 /// workspace's shared shell lists a window another device opened, which this one opens its own
 /// view of, before anything of it is shared.
@@ -194,6 +254,7 @@ fn a_window_a_second_device_shares_reaches_the_first_through_the_workspaces_memb
         second_state.path(),
         &second,
     );
+    connected(&mut sharer, workspace_id);
     sharer.session.handle().replace_tree(tree.clone());
     for _ in 0..4 {
         sharer
@@ -213,6 +274,7 @@ fn a_window_a_second_device_shares_reaches_the_first_through_the_workspaces_memb
     // device, before anything of the share reached it.
     env.set("TILO_IDENTITY_ROOT", first_root.path());
     let mut viewer = session_of(&first.key(), "Desktop", first_state.path(), &first);
+    connected(&mut viewer, workspace_id);
     viewer
         .session
         .handle()
@@ -243,18 +305,18 @@ fn a_window_a_second_device_shares_reaches_the_first_through_the_workspaces_memb
         )
         .expect("the window is shared with the workspace");
     alone(&mut sharer, &mut window, "the share starts", |sharer| {
-        !rows(&shares(&sharer.session), "sharing").is_empty()
+        let reading = shares(&sharer.session);
+        let refused = tilo_session_core::desktop::i18n::t("session-window-share-grant-refused");
+        assert!(
+            !rows(&reading, "starting")
+                .iter()
+                .any(|row| row["waiting_for"] == refused),
+            "the workspace refused its owner's signed window grant: {reading}"
+        );
+        !rows(&reading, "sharing").is_empty()
     });
     // The daemon signs the share off the session's loop: it lands on a pass that follows.
-    alone(
-        &mut sharer,
-        &mut window,
-        "the share lands in the workspace's governance and on the sharer's shell",
-        |sharer| {
-            listed_shares(&second, workspace_id, tab) == 1
-                && on_shell(&sharer.session, workspace_id, tab) == 1
-        },
-    );
+    wait_for_share(&mut sharer, &mut window, &second, workspace_id, tab);
     assert_eq!(
         listed_shares(&second, workspace_id, tab),
         1,
@@ -271,15 +333,7 @@ fn a_window_a_second_device_shares_reaches_the_first_through_the_workspaces_memb
     // The share is the workspace's, so nobody asks for it on the first device: its daemon admits
     // what the second device's daemon wrote, its shell names the share, and it asks the device
     // the governance says hosts the window for it.
-    alone(
-        &mut viewer,
-        &mut None,
-        "the first device's daemon holds the share and its shell names it",
-        |viewer| {
-            listed_shares(&first, workspace_id, tab) == 1
-                && on_shell(&viewer.session, workspace_id, tab) == 1
-        },
-    );
+    wait_for_share(&mut viewer, &mut None, &first, workspace_id, tab);
     let host = hex::encode(second.certificate().device_public_key);
     let named = tab.to_string();
     let asked = |viewer: &Member| {

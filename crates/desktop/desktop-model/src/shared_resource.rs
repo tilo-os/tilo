@@ -454,10 +454,26 @@ impl Parts {
 #[must_use]
 pub fn read(doc: &AutoCommit, heads: Option<&[ChangeHash]>) -> Option<SharedDesktop> {
     let mut desktop = read_as_kept(doc, heads)?;
-    // A person's own window is never the workspace's ([`crate::personal`]): one an older build
-    // placed here shows nobody, and the next write takes it out.
-    crate::personal::leave_out(&mut desktop);
+    leave_out_private(&mut desktop);
     Some(desktop)
+}
+
+/// A person's own windows never appear here. A page has a place on the layout, but
+/// its title, record and opening target belong to the window on its own device. Do
+/// this on a read too, so older sessions' layouts cannot reveal a site to a viewer.
+fn leave_out_private(desktop: &mut SharedDesktop) -> HashSet<TabId> {
+    crate::personal::leave_out(desktop);
+    let pages: HashSet<_> = desktop
+        .tree
+        .workspaces
+        .iter_mut()
+        .flat_map(device::page_placeholders)
+        .collect();
+    if !pages.is_empty() {
+        desktop.records.retain(|(tab, _)| !pages.contains(tab));
+        desktop.items.retain(|(tab, _)| !pages.contains(tab));
+    }
+    pages
 }
 
 /// The layout `doc` holds, every window as kept, a person's own windows included: for the copy of a
@@ -706,6 +722,26 @@ impl<T> Default for Levels<T> {
     }
 }
 
+/// Keep the immutable bindings of page windows opened by an earlier shell. New
+/// windows publish only a placeholder and never add a record binding.
+fn write_layout(doc: &mut AutoCommit, shared: &mut SharedDesktop, pages: &HashSet<TabId>) -> bool {
+    if !pages.is_empty() {
+        shared.records.extend(
+            crate::desktop_doc::records(doc)
+                .into_iter()
+                .filter(|(tab, _)| pages.contains(tab)),
+        );
+    }
+    let wrote = crate::desktop_doc::write_shared(
+        doc,
+        &shared.tree,
+        &shared.records,
+        &shared.items,
+        &shared.authors,
+    );
+    crate::desktop_doc::note_opened_by(doc, &shared.opened_by) || wrote
+}
+
 /// Write `desktop` into `doc`, changing only the entries that differ from
 /// what `doc` holds: an unchanged desktop writes nothing. Returns whether it
 /// changed anything.
@@ -719,24 +755,23 @@ pub fn write(
     // A person's own windows stay on their layout ([`crate::personal`]), and one the record holds
     // from an older build is taken out.
     let mut shared = desktop.clone();
-    crate::personal::leave_out(&mut shared);
-    let desktop = &shared;
+    let pages = leave_out_private(&mut shared);
+    // A record already bound by an older session is immutable while its window
+    // exists ([`crate::ownership::rebound_windows`]). Keep exactly that old binding,
+    // unseen by readers, for both shapes of the layout document.
     // A record that became the layout's own document
     // ([`crate::desktop_doc`]) keeps the same layout, so a writer that knows
     // only this shape — a build from before the layout was one document —
     // writes into it rather than beside it.
     if crate::desktop_doc::holds(doc) {
-        let wrote = crate::desktop_doc::write_shared(
-            doc,
-            &desktop.tree,
-            &desktop.records,
-            &desktop.items,
-            &desktop.authors,
-        );
-        return Ok(crate::desktop_doc::note_opened_by(doc, &desktop.opened_by) || wrote);
+        return Ok(write_layout(doc, &mut shared, &pages));
     }
     let held = held(doc, None);
-    let want = wanted(desktop, &held);
+    shared.records.extend(pages.into_iter().filter_map(|tab| {
+        let record = held.windows.get(&tab)?.entry.text(RECORD)?;
+        Some((tab, record.to_owned()))
+    }));
+    let want = wanted(&shared, &held);
     let ops = doc.pending_ops();
     // What leaves a group or a strip that stays is taken out first, while every map still stands.
     for (within, id) in &held.twice {

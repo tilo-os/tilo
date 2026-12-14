@@ -65,6 +65,41 @@ pub fn unreadable_types(meta: &Meta) -> Vec<String> {
 /// delivers a link of a scheme the app claims through, whether the app is open or not.
 pub const OPEN_LINK_ACTION: &str = "open_link";
 
+/// The kind a window's page engine serves for its whole lifetime. A device-local document
+/// (`readers: author here`) has no item to resume from another device. A window starts one
+/// through its root's primary action, or opens the particular one its launch named.
+#[must_use]
+pub fn window_page(meta: &Meta) -> Option<&TypeMeta> {
+    meta.engine.as_ref()?;
+    let page = meta.type_named(&meta.document_items.first()?.ty)?;
+    matches!(
+        page.readers,
+        Some(ReaderRule::Author {
+            here: true,
+            until: None
+        })
+    )
+    .then_some(page)
+}
+
+/// Whether `action` returns the item that a window of this package shows as its page.
+#[must_use]
+pub fn returns_window_page(meta: &Meta, action: &ActionMeta) -> bool {
+    window_page(meta).is_some_and(|page| {
+        action.result.as_deref().and_then(|ty| meta.type_named(ty)) == Some(page)
+    })
+}
+
+/// The action asks the engine of the page it targets. It must reach the instance showing
+/// that particular item, even when another instance can read the same item in its library.
+#[must_use]
+pub fn uses_window_page(meta: &Meta, action: &ActionMeta) -> bool {
+    window_page(meta).is_some_and(|page| {
+        action.uses.iter().any(|capability| capability == "page")
+            && meta.target_of(&action.params) == Some(page)
+    })
+}
+
 /// Whether `action` runs a check its project's host approved (`uses check`): the app's
 /// `run-approved-check`, which runs as a job its invoker follows and can stop.
 #[must_use]

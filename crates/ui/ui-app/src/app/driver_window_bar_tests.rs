@@ -890,6 +890,14 @@ fn a_row_holding_the_bar_names_its_new_tab_and_opens_one() {
     driver
         .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
         .expect("a reader presses it");
+    {
+        let other = crate::hosted_window::HostedWindow::new();
+        let _other_bar = crate::window_toolbar::enter(Some(&other));
+        assert!(
+            tilo_ui::shell_tabs::take_requests().is_empty(),
+            "the other cannot take this press"
+        );
+    }
     assert_eq!(
         tilo_ui::shell_tabs::take_requests(),
         [TabRequest::OpenBeside {

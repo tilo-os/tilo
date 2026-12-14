@@ -64,6 +64,12 @@ pub(crate) fn live_record_as(
     let app = app
         .map(str::to_owned)
         .or_else(|| app_of(tree, tab).map(str::to_owned))?;
+    // What this window is reading is local to its page engine. An agent's presence
+    // uses this same route to name the page, so keep both the title and the record
+    // (and the person's selection in it) off the shared presence board.
+    if tilo_desktop_model::window_share::page_window(&app) {
+        return None;
+    }
     let record = DocumentId::parse(record)
         .map_or_else(|| record.to_owned(), |id| wire_document(&id).to_owned());
     Some(LiveResource { app, record })

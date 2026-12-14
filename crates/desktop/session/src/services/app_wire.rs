@@ -578,11 +578,18 @@ impl ServedServices {
     pub(crate) async fn deliver_press<F, Fut>(&self, send: F)
     where
         F: FnOnce() -> Fut + Send,
-        Fut: std::future::Future<Output = Result<(), String>> + Send,
+        Fut: std::future::Future<Output = Result<tilo_actions::remote::InvocationReceipt, String>>
+            + Send,
     {
         match self.await_registration().await {
             Registration::Registered => {
-                if let Err(reason) = send().await {
+                let receipt = send().await;
+                // Accepted means the dispatch is holding the question for the person. Its
+                // asked record shows how it ends, however long they take to answer.
+                if receipt.as_ref().is_ok_and(|r| !r.status.is_terminal()) {
+                    return;
+                }
+                if let Err(reason) = crate::followed_resource::went_by(receipt).result() {
                     self.refuse(&reason);
                 }
             }
@@ -728,7 +735,12 @@ impl ServedServices {
         });
         let status = match started {
             Some(Ok(Started::Done(output))) => ReceiptStatus::Completed { output },
-            Some(Ok(Started::Accepted)) => ReceiptStatus::Accepted,
+            // A service that queued work reports its outcome in its reading. This call ends at
+            // submission. An Accepted receipt would tell the daemon to follow an invocation
+            // the service does not keep, so even a successful submission would look lost.
+            Some(Ok(Started::Accepted)) => ReceiptStatus::Completed {
+                output: tilo_actions::ActionOutput::default(),
+            },
             Some(Ok(Started::Later(later))) => return Ok(Answered::Later(later)),
             // Its contract waits for the person: the dispatch keeps the call as their asked
             // record, showing what it asks and, where Undo cannot take it back, that it cannot.
@@ -1062,6 +1074,7 @@ mod tests {
     use std::task::{Context, Waker};
 
     use tilo_actions::remote::asked::AskedBy;
+    use tilo_actions::remote::{ActionCallError, InvocationReceipt, ReceiptStatus};
 
     use super::ServedServices;
 
@@ -1070,14 +1083,17 @@ mod tests {
         ServedServices::new(Arc::new(|| ()), AskedBy::default())
     }
 
-    /// What a held press sends: one run counted, answered with nothing.
+    /// The dispatch takes the press once and holds it for the person's answer.
     fn counting(
         runs: &Arc<AtomicUsize>,
-    ) -> impl FnOnce() -> std::future::Ready<Result<(), String>> {
+    ) -> impl FnOnce() -> std::future::Ready<Result<InvocationReceipt, String>> {
         let runs = Arc::clone(runs);
         move || {
             runs.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(Ok(()))
+            std::future::ready(Ok(InvocationReceipt {
+                invocation: tilo_actions::InvocationId::new(),
+                status: ReceiptStatus::Accepted,
+            }))
         }
     }
 
@@ -1109,7 +1125,52 @@ mod tests {
             1,
             "the held press ran, and only once"
         );
-        assert!(served.take_refused().is_empty());
+        assert!(
+            served.take_refused().is_empty(),
+            "an unanswered question raises no failure notice"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delivered_press_reports_a_refusal_failure_or_cancellation_in_its_own_words() {
+        let served = serving();
+        served.registered();
+        let refusal = ActionCallError::NotPermitted;
+        for status in [
+            ReceiptStatus::Completed {
+                output: tilo_actions::ActionOutput::default(),
+            },
+            ReceiptStatus::Rejected {
+                error: refusal.clone(),
+            },
+            ReceiptStatus::Failed {
+                error: tilo_actions::ActionFailure {
+                    code: "closed".into(),
+                    message: "The window closed.".into(),
+                    details: None,
+                    retryable: false,
+                },
+            },
+            ReceiptStatus::Cancelled {
+                message: Some("Sharing stopped.".into()),
+            },
+        ] {
+            let receipt = InvocationReceipt {
+                invocation: tilo_actions::InvocationId::new(),
+                status,
+            };
+            served
+                .deliver_press(|| std::future::ready(Ok(receipt)))
+                .await;
+        }
+        assert_eq!(
+            served.take_refused(),
+            [
+                refusal.to_string(),
+                "The window closed.".to_owned(),
+                "Sharing stopped.".to_owned()
+            ]
+        );
     }
 
     #[test]
@@ -1179,14 +1240,66 @@ mod tests {
             _action: &str,
             _arguments: &serde_json::Map<String, serde_json::Value>,
         ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
-            Ok(tilo_service::Started::Done(
-                tilo_actions::ActionOutput::default(),
-            ))
+            self.moves.store(true, Ordering::SeqCst);
+            Ok(tilo_service::Started::Accepted)
         }
 
         fn poll(&mut self) -> bool {
             self.moves.swap(false, Ordering::SeqCst)
         }
+    }
+
+    /// A service whose answer lands in a reading has no invocation to follow over the shell
+    /// link. Its receipt ends at submission, and only a call the service took reaches that point.
+    #[tokio::test]
+    async fn a_queued_command_is_answered_and_one_awaiting_consent_stays_unqueued() {
+        use tilo_actions::remote::{
+            ActionProvider as _, Caller, InvokeRequest, RemoteActionTarget,
+        };
+
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Lamp {
+            id: "desk",
+            label: Arc::new(std::sync::Mutex::new("Desk lamp")),
+            listed: Arc::default(),
+            moves: Arc::default(),
+        }));
+        let provider = super::ServicesOnDispatch {
+            served: serving(),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let mut ask = |action: &str, asks| {
+            let target = RemoteActionTarget {
+                provider: super::SERVICES_PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new("desk", action),
+            };
+            let mut request = InvokeRequest::plain(target, serde_json::Map::new());
+            request.asks = asks;
+            let answer = provider.invoke(&Caller::local_person("ada"), request);
+            provider.served.serve(&mut services);
+            (answer, services.poll())
+        };
+        let (question, moved) = ask("dim", true);
+        assert!(!moved);
+        assert!(matches!(
+            question.await,
+            Some(Err(ActionCallError::ConfirmationRequired(_)))
+        ));
+        let (missing, moved) = ask("gone", false);
+        assert!(!moved);
+        assert!(matches!(
+            missing.await,
+            Some(Err(ActionCallError::UnknownAction))
+        ));
+        let (queued, moved) = ask("dim", false);
+        assert!(moved);
+        assert!(matches!(
+            queued.await,
+            Some(Ok(InvocationReceipt {
+                status: ReceiptStatus::Completed { .. },
+                ..
+            }))
+        ));
     }
 
     /// The services' page is made again of the rows of the service a reading landed on only, and

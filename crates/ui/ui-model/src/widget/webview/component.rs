@@ -22,6 +22,9 @@ pub struct WebViewProps {
     /// The page's address, which it opens at first.
     #[component(data)]
     pub uri: Option<String>,
+    /// Offer the committed address of this page on the person's other devices. Always
+    /// off for secondary pages, private windows and separate website accounts.
+    pub continuable: bool,
     /// Whether the page's video floats above the app's window as picture-in-picture: the host
     /// shows the picture where the page draws it, and the view puts it back in the page when the
     /// app stops asking.
@@ -54,6 +57,7 @@ impl Described for WebView {
         let WebViewProps {
             title,
             uri,
+            continuable,
             pip,
             surface,
             navigate,
@@ -78,6 +82,7 @@ impl Described for WebView {
             missing
         });
         let mut view = Self::new(engine);
+        view.continuable = continuable;
         view.set_surface(match surface.as_deref() {
             Some("panel") => tilo_ui_webview::Surface::Panel,
             _ => shown,
@@ -104,6 +109,10 @@ impl Described for WebView {
     /// engine's, and keeps showing. The events a host attached and the page it opens at are
     /// its own from one build to the next.
     fn set_props(&mut self, props: WebViewProps) -> bool {
+        self.continuable = props.continuable;
+        if !self.continuable {
+            self.offered = None;
+        }
         self.set_accessible_name(props.title.unwrap_or_default());
         self.update_events(props.navigate, props.fail);
         self.set_pip_closed(props.picture_in_picture_closed);

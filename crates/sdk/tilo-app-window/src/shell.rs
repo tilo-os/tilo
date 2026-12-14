@@ -715,10 +715,13 @@ fn bring_places(shell: UiNode, view: &UiNode) -> UiNode {
         "sidebar_actions",
         part_children(view, "sidebar_actions").to_vec(),
     );
-    if let Some(title) = view.props.get("sidebar_title") {
-        shell
-            .props
-            .insert("sidebar_title".to_owned(), title.clone());
+    // The view that supplies the sidebar also decides how it collapses.
+    // A library opened directly at a section should show that section on
+    // a narrow display, with the other sections available in its drawer.
+    for prop in ["sidebar_title", "sidebar_collapse", "sidebar_open"] {
+        if let Some(value) = view.props.get(prop) {
+            shell.props.insert(prop.to_owned(), value.clone());
+        }
     }
     shell
 }
@@ -1116,6 +1119,7 @@ mod tests {
                 ],
                 &[
                     ("sidebar_title", Value::text("Library")),
+                    ("sidebar_collapse", Value::Enum("drawer".into())),
                     ("content_kind", Value::text("list")),
                 ],
             ),
@@ -1135,6 +1139,10 @@ mod tests {
             composed.props.get("sidebar_title"),
             Some(&Value::text("Library")),
             "and the title over them names them"
+        );
+        assert_eq!(
+            composed.props.get("sidebar_collapse"),
+            Some(&Value::Enum("drawer".into()))
         );
         // The window's own places stay the window's, a view's own beside.
         let root = shell(
@@ -1162,6 +1170,8 @@ mod tests {
             .map(|node| node.key.as_str())
             .collect();
         assert_eq!(sidebar, ["inbox"], "the window's places are the window's");
+        let composed = compose(&root, Some(&library));
+        assert!(!composed.props.contains_key("sidebar_collapse"));
     }
 
     #[test]

@@ -1652,6 +1652,7 @@ impl ResourceStore {
     }
 
     fn forget_reads(&self) {
+        self.inner.past.borrow_mut().take();
         self.inner.cache.borrow_mut().clear();
         self.inner.absent.borrow_mut().clear();
         self.inner.listings.borrow_mut().clear();
@@ -1671,6 +1672,8 @@ impl ResourceStore {
         if moved.is_empty() {
             return;
         }
+        // A window elsewhere on this device can remove the record whose past was read here.
+        self.inner.past.borrow_mut().take();
         // Each move may be how far this device's changes went, or a write that adds to them.
         self.inner.reach.borrow_mut().clear();
         let mut whole = BTreeSet::new();
@@ -1835,6 +1838,9 @@ impl ResourceStore {
     /// each: an item's id is under the ids of what holds it (`doc/item`). A write whose resources
     /// it does not name (an undo) forgets them all.
     fn forget_versions_of(&self, command: &Command) {
+        // Reading a collection at a change caches its children's fields and content. A
+        // device-only child may have just lost the whole history that authorized that read.
+        self.inner.past.borrow_mut().take();
         let mut versions = self.inner.versions.borrow_mut();
         let mut newest = self.inner.newest.borrow_mut();
         let Some(moved) = command.moves() else {

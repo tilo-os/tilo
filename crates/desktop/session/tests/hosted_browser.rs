@@ -15,6 +15,7 @@
     reason = "test fixtures: a failed step is the assertion, and a session lives for its whole test"
 )]
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -46,16 +47,19 @@ fn told(daemon: &TestProvider) -> Vec<Report> {
         .collect()
 }
 
-/// The VM's daemon, stood in for: it answers the session's first ask for launches with Browser on
-/// [`RECORD`] in `workspace`, and every later one with none; it lists Browser's window in
-/// `workspace` under [`WINDOW`]; and it keeps what it was told.
-fn daemon(workspace: &str) -> Arc<TestProvider> {
+/// The VM's daemon answers the first ask for launches with Browser on [`RECORD`] in
+/// `workspace`, then lists its window under [`WINDOW`] once the launcher started it.
+fn daemon(workspace: &str, started: &Path) -> Arc<TestProvider> {
     let launched = Mutex::new(false);
+    let started = started.to_owned();
     let listed = workspace.to_owned();
     let workspace = workspace.to_owned();
     Arc::new(
         TestProvider::new()
             .with_catalogue(move |_, _| {
+                if !started.is_file() {
+                    return Ok(CataloguePage::default());
+                }
                 Ok(CataloguePage {
                     providers: vec![CatalogueProvider {
                         provider: WINDOW.into(),
@@ -63,7 +67,7 @@ fn daemon(workspace: &str) -> Arc<TestProvider> {
                         workspace: listed.clone(),
                         document_id: RECORD.into(),
                         browsable: false,
-                        live: false,
+                        live: true,
                     }],
                     ..CataloguePage::default()
                 })
@@ -93,14 +97,18 @@ fn daemon(workspace: &str) -> Arc<TestProvider> {
 fn a_session_the_machine_launches_browser_in_opens_it_and_says_it_is_up() {
     let mut home = tilo_test_env::TestHome::new().expect("a test home");
     crate::common::probe_app(&mut home, BROWSER, "Browser");
-    let launcher = tilo_test_env::stand_in(home.home().join("tilo-launcher"), "hold\n")
-        .expect("the VM's launcher");
+    let started = home.home().join("browser-started");
+    let launcher = tilo_test_env::stand_in(
+        home.home().join("tilo-launcher"),
+        &format!("printf '%s\\n' \"$@\" > '{}'\nhold\n", started.display()),
+    )
+    .expect("the VM's launcher");
     let state = crate::common::device_in(&mut home);
     // The workspace the VM serves, which its daemon is a device of.
     let served = WorkspaceId::new();
     let workspace = served.to_string();
 
-    let daemon = daemon(&workspace);
+    let daemon = daemon(&workspace, &started);
     let hosted =
         HostedBrowser::new(Holds::Browser, &workspace).asking(Arc::clone(&daemon) as _, "person");
     let mut launch = tilo_app_launch::SessionEnvironment::from_process();
@@ -121,10 +129,21 @@ fn a_session_the_machine_launches_browser_in_opens_it_and_says_it_is_up() {
 
     // The VM's shell comes to hold the workspace as it holds any of its device's: the session
     // opens nothing of it until then.
+    crate::common::until(&mut session, "the session asked for its launches", |_| {
+        daemon
+            .asked()
+            .iter()
+            .any(|request| request.target.address.action == wire::NEXT_LAUNCH)
+    });
+    assert!(!started.exists());
+    assert!(told(&daemon).is_empty());
     let mut layout = session.handle().read(Clone::clone);
     layout
         .workspaces
         .push(Workspace::new(served, "Browser".to_owned()));
+    // A shell without a daemon initially has no workspace in front. Select the first one
+    // it receives as the desktop does when its daemon lists that workspace.
+    layout.active = served;
     session.handle().replace_tree(layout);
     crate::common::until(&mut session, "the window is told up", |_| {
         !told(&daemon).is_empty()
@@ -134,16 +153,20 @@ fn a_session_the_machine_launches_browser_in_opens_it_and_says_it_is_up() {
         [Report::Up {
             holds: Holds::Browser,
             provider: WINDOW.into(),
+            page: None,
         }],
         "Browser opened on the record, and its window is up under the provider the dispatch lists"
     );
-    let asked = daemon.asked();
+    let command = std::fs::read_to_string(&started).expect("the launcher started Browser");
+    let args: Vec<_> = command.lines().collect();
+    assert!(args.contains(&"--open-as-visitor"), "{args:?}");
+    assert!(args.windows(2).any(|pair| pair == ["--app-id", BROWSER]));
     assert!(
-        asked
-            .iter()
-            .any(|request| request.target.address.action == wire::NEXT_LAUNCH),
-        "the session asked its daemon what was launched for it"
+        args.windows(2)
+            .any(|pair| pair == ["--workspace-id", &workspace])
     );
+    let uri = format!("tilo-document:{RECORD}");
+    assert!(args.windows(2).any(|pair| pair == ["--open-uri", &uri]));
     assert!(
         daemon
             .callers()

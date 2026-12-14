@@ -904,7 +904,7 @@ impl Session {
                     tilo_workspace_service::workspaces::person_workspace::devices::NEARBY,
                     options.wake.handle(),
                 ),
-                crate::person_store::SpeakersLink::attach(&daemon, local),
+                crate::person_store::SpeakersLink::attach(&daemon, local, options.wake.handle()),
                 identity.device_cert,
                 continuity.clone(),
             )) as crate::platform::fabric::SharedLink)
@@ -922,9 +922,12 @@ impl Session {
         let continuity_offers = Rc::new(RefCell::new(crate::continuity::Across::default()));
         if let Some(devices) = &owner_devices {
             let (record, _) = devices.record();
-            continuity_offers
-                .borrow_mut()
-                .attach(record, devices.cert(), continuity.clone());
+            continuity_offers.borrow_mut().attach(
+                record,
+                devices.cert(),
+                continuity.clone(),
+                fabric.clone(),
+            );
         }
         // The person's one keyboard and pointer, across the screens of their devices.
         let shared_input = fabric.as_ref().map(|link| {
@@ -1143,7 +1146,10 @@ impl Session {
             &mut compositor,
             &mut published,
             shell(),
-            Some(wells.clone()),
+            Some(crate::window_share::peer::with_pages(
+                wells.clone(),
+                &handle,
+            )),
             presentation.theme,
             daemon_link.is_ok(),
             Rc::clone(&shell_seat),
@@ -1830,6 +1836,7 @@ impl Session {
             .borrow_mut()
             .add(Box::new(crate::window_share::WindowShareService::new(
                 Rc::clone(&window_shares),
+                handle.clone(),
             )));
         // The displays, on the same API: their modes land as the
         // commands the loop carries out, their brightness is set at once, and

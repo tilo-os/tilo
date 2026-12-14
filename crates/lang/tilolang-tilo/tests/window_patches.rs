@@ -15,6 +15,62 @@ use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
 
 const APP: &str = "t.window";
 
+/// The bound value an edit returns is the window's chance to learn the app took that key.
+#[test]
+fn a_text_splice_is_acknowledged_with_the_value_it_made() {
+    use crate::common::{StaticPlatform, open_live_window};
+    use crate::window_reads::{sent, tell};
+
+    const FORM: &str = r#"app t.form "Form"
+type Form {
+    title: Text
+}
+root Form
+default view draft_form for Form
+view draft_form(f: Form) {
+    state draft: Text = "" kept
+    ui.TextInput(bind: draft, placeholder: "Draft")
+}
+"#;
+    let (mut instance, mut window) = open_live_window("t.form", StaticPlatform::single(FORM, ""));
+    let opened = sent(&mut window);
+    let target = opened
+        .iter()
+        .find_map(|message| match message {
+            ToUi::Open { target, .. } => Some(target.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let key = instance.root_tree().unwrap().of_kind("ui.TextInput")[0]
+        .key
+        .clone();
+    for (seq, shown, insert, expected) in [(1, "", "A", "A"), (2, "A", "B", "AB")] {
+        tell(
+            &mut instance,
+            &mut window,
+            ui::ToApp::Splice {
+                level: Level::Root,
+                target: target.clone(),
+                key: key.clone(),
+                seq,
+                at: u32::try_from(shown.len()).unwrap(),
+                delete: 0,
+                insert: insert.to_owned(),
+                shown: shown.to_owned(),
+                taken_at: None,
+            },
+        );
+        let reply = sent(&mut window);
+        assert!(
+            reply.iter().any(|message| matches!(message,
+                ToUi::Bound { key: field, value: ui::Value::Text(text), acked, .. }
+                    if field == &key && text == expected && *acked == seq
+            )),
+            "the field and its acknowledgement should agree: {reply:?}"
+        );
+    }
+}
+
 /// A desk whose view calls another view: in a branch of a field, and as the row of a list. A
 /// change to either is a fragment the tree gains or loses where it stood.
 const SOURCE: &str = r#"app t.window "Window"

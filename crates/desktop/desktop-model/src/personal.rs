@@ -58,7 +58,12 @@ pub fn leave_out_of(workspace: &mut crate::Workspace) {
         .filter(|tab| tab.is_personal())
         .map(|tab| tab.id)
         .collect();
-    if personal.is_empty() {
+    leave_tabs_out_of(workspace, personal);
+}
+
+/// Remove windows from a copy of a workspace for publication or recovery.
+pub(crate) fn leave_tabs_out_of(workspace: &mut crate::Workspace, tabs: Vec<crate::TabId>) {
+    if tabs.is_empty() {
         return;
     }
     // The windows go as one is closed, so a group left empty goes with them.
@@ -66,7 +71,7 @@ pub fn leave_out_of(workspace: &mut crate::Workspace) {
         workspaces: vec![workspace.clone()],
         ..Layout::default()
     };
-    for tab in personal {
+    for tab in tabs {
         alone.remove_tab(tab);
     }
     if let Some(left) = alone.workspaces.pop() {

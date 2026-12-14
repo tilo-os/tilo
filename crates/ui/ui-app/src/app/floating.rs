@@ -854,7 +854,10 @@ impl App {
     ) -> Result<(), String> {
         use base64::Engine as _;
         use tilo_ui_webview::paint;
-        let instance = crate::shell_tabs::launch_instance();
+        let instance = self
+            .window
+            .instance
+            .or_else(crate::shell_tabs::launch_instance);
         self.floating.share_backlog = None;
         loop {
             if self.floating.share_sending.is_none() {
@@ -917,6 +920,18 @@ impl App {
         self.floating.share_backlog
     }
 
+    /// Nothing of a stopped share, including a partly sent page, may cross to a later
+    /// viewer or a replacement connection.
+    #[cfg(feature = "native")]
+    fn stop_page_share(&mut self) {
+        #[cfg(feature = "webview")]
+        {
+            tilo_ui_webview::paint::set_share_watched(false);
+            self.floating.share_sending = None;
+        }
+        self.floating.share_backlog = None;
+    }
+
     #[cfg(feature = "native")]
     fn send_pending_floating_requests(
         &mut self,
@@ -932,24 +947,6 @@ impl App {
             *changed = true;
         }
         let protected = self.withholds_captures();
-        // A page is shared only from a `WebView`: a window built without one has none to hand.
-        #[cfg(feature = "webview")]
-        {
-            if !self.floating.paint_capable_sent && tilo_ui_webview::paint::share_capable() {
-                client
-                    .send(&crate::floating_surface::FloatingSurfaceClientMessage::PaintCapable)?;
-                self.floating.paint_capable_sent = true;
-            }
-            // A window withheld from captures shares no page either: what it queued is
-            // dropped, and so is a payload half sent.
-            if protected {
-                drop(tilo_ui_webview::paint::take_share_frames());
-                self.floating.share_sending = None;
-                self.floating.share_backlog = None;
-            } else {
-                self.send_shared_page(client)?;
-            }
-        }
         if self.floating.capture_protection_sent != protected {
             self.floating.capture_generation = self
                 .floating
@@ -965,7 +962,33 @@ impl App {
             )?;
             self.floating.capture_protection_sent = protected;
         }
-        let instance = crate::shell_tabs::launch_instance();
+        // A page is shared only from a `WebView`: a window built without one has none to hand.
+        #[cfg(feature = "webview")]
+        {
+            let capable = tilo_ui_webview::paint::share_capable();
+            if protected || (self.floating.paint_capable_sent && !capable) {
+                self.stop_page_share();
+                self.floating.paint_capable_sent = false;
+            } else {
+                if capable && !self.floating.paint_capable_sent {
+                    client.send(
+                        &crate::floating_surface::FloatingSurfaceClientMessage::PaintCapable,
+                    )?;
+                    self.floating.paint_capable_sent = true;
+                }
+                if tilo_ui_webview::paint::share_watched() {
+                    self.send_shared_page(client)?;
+                } else if self.floating.share_sending.is_some() {
+                    // The app can replace the profile between two turns, dropping its
+                    // previous registration without a PaintStop from the shell.
+                    self.stop_page_share();
+                }
+            }
+        }
+        let instance = self
+            .window
+            .instance
+            .or_else(crate::shell_tabs::launch_instance);
         for request in crate::shell_tabs::take_requests() {
             client.send(&tab_request_message(request, instance))?;
             *changed = true;
@@ -1430,16 +1453,14 @@ impl App {
                 FloatingSurfaceHostMessage::VersionMismatch { .. } => {}
                 FloatingSurfaceHostMessage::PaintKeyframe => {
                     #[cfg(feature = "webview")]
-                    tilo_ui_webview::paint::set_share_watched(true);
+                    {
+                        if !self.withholds_captures() {
+                            tilo_ui_webview::paint::set_share_watched(true);
+                        }
+                    }
                 }
                 FloatingSurfaceHostMessage::PaintStop => {
-                    #[cfg(feature = "webview")]
-                    {
-                        tilo_ui_webview::paint::set_share_watched(false);
-                        // Nobody takes the rest of a payload half sent.
-                        self.floating.share_sending = None;
-                    }
-                    self.floating.share_backlog = None;
+                    self.stop_page_share();
                 }
                 FloatingSurfaceHostMessage::ToolbarEvent { event, after_input } => {
                     // In its place among the window's own input.
@@ -1658,9 +1679,16 @@ impl App {
         {
             reply.borrow_mut().answer = Some(false);
         }
+        // The previous compositor's acknowledgement cannot protect a frame on
+        // another connection. Require a fresh generation before presenting it.
+        self.floating.capture_protection_sent = false;
+        self.floating.capture_acknowledged = None;
         // Without the shell nobody can be watching the shared page.
+        self.stop_page_share();
         #[cfg(feature = "webview")]
-        tilo_ui_webview::paint::set_share_watched(false);
+        {
+            self.floating.paint_capable_sent = false;
+        }
         let ids = self
             .floating
             .presentations
@@ -1744,6 +1772,11 @@ fn tab_request_message(
         TabRequest::OpenBeside { target, background } => Message::OpenTabBeside {
             target,
             background,
+            instance,
+        },
+        TabRequest::PageItem { item, beside } => Message::PageItem {
+            item,
+            beside,
             instance,
         },
         TabRequest::CloseThis => Message::CloseTab { instance },
@@ -1830,7 +1863,8 @@ impl App {
         use crate::shell_tabs::TabRequest;
         match request {
             TabRequest::OpenBeside { target, .. } => {
-                if crate::shell_tabs::launch_instance().is_some() {
+                if self.window.instance.is_some() || crate::shell_tabs::launch_instance().is_some()
+                {
                     // The shell launched this window into its sandbox, so
                     // another instance is the shell's to launch: a process
                     // started from here would have none of its services.
@@ -1844,11 +1878,15 @@ impl App {
                 }
             }
             TabRequest::CloseThis => self.floating.close_window_requested = true,
+            TabRequest::PageItem { beside: true, .. } => {
+                tracing::warn!("the shell's tab service is unavailable to open this item");
+            }
             // A window this app starts itself is placed by the host's own
             // window manager, and there is no closed-tab history to reopen
             // nor a group of tabs to step through; and no shell watches this
             // window, so there is no shell to float another one over.
-            TabRequest::ReopenClosed
+            TabRequest::PageItem { beside: false, .. }
+            | TabRequest::ReopenClosed
             | TabRequest::CycleTab { .. }
             | TabRequest::FocusLeft { .. }
             | TabRequest::PlaceNextWindowBeside { .. }

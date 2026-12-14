@@ -162,8 +162,8 @@ pub fn new_private_page_engine(root: &std::path::Path) -> Result<SharedEngine, S
     tilo_webview::chromium::ChromiumEngine::new_private(root).map(|engine| engine as SharedEngine)
 }
 
-/// The engine a window shows a page with when it has none yet: this device's Chromium engine,
-/// with the extensions the person turned on, or one that says why the page cannot be shown.
+/// The engine a window shows an ordinary page with. It paints locally from Chromium's pixels
+/// and produces a masked display list only while the session has a viewer for this window.
 #[must_use]
 pub fn new_page_engine() -> SharedEngine {
     let extensions = tilo_webview::extensions::extensions_dir()
@@ -178,7 +178,7 @@ pub fn new_page_engine() -> SharedEngine {
         Ok(engine) => {
             let engine: SharedEngine = engine;
             announce_extensions(&engine, &extensions);
-            engine
+            paint::PaintEngine::streaming(engine)
         }
         Err(why) => {
             let missing: SharedEngine = tilo_webview::chromium::UnavailableEngine::new(why);

@@ -240,6 +240,8 @@ fn unconsumed_tab_chords_are_the_shells_tab_requests() {
         event
     };
     let _ = crate::shell_tabs::take_requests();
+    let origin = crate::hosted_window::HostedWindow::new();
+    let _origin = crate::window_toolbar::enter(Some(&origin));
     let mut app =
         App::new_with_controlled_inputs(State::new(), Box::new(Button::new("done", "Done")));
     app.init_layout();
@@ -286,6 +288,14 @@ fn unconsumed_tab_chords_are_the_shells_tab_requests() {
     let mut handled = false;
     app.handle_unconsumed_tab_chord(&chord("t"), &mut handled);
     assert!(!handled);
+    {
+        let other = crate::hosted_window::HostedWindow::new();
+        let _other = crate::window_toolbar::enter(Some(&other));
+        assert!(
+            crate::shell_tabs::take_requests().is_empty(),
+            "another window runs first"
+        );
+    }
     let requests = crate::shell_tabs::take_requests();
     assert_eq!(
         requests,
@@ -309,6 +319,14 @@ fn unconsumed_tab_chords_are_the_shells_tab_requests() {
     );
 
     // On the wire the shell learns which launch asked.
+    assert_eq!(
+        tab_request_message(requests.first().expect("Ctrl+T").clone(), Some(9)),
+        crate::floating_surface::FloatingSurfaceClientMessage::OpenTabBeside {
+            target: None,
+            background: false,
+            instance: Some(9),
+        }
+    );
     assert_eq!(
         tab_request_message(
             TabRequest::OpenBeside {

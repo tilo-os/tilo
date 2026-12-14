@@ -168,6 +168,7 @@ mod tests {
                 Asked {
                     device: iroh::SecretKey::from_bytes(&[5; 32]).public(),
                     at: std::time::Instant::now(),
+                    renewed: false,
                     decode: Vec::new(),
                     software: Vec::new(),
                     name: "Ada".to_owned(),

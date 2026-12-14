@@ -68,8 +68,8 @@ impl Opened {
         self.turn();
     }
 
-    /// The frames of its page the window sent since the last call, as the shell reads them.
-    fn frames(&mut self) -> Vec<FloatingSurfaceClientMessage> {
+    /// The messages the window sent since the last call, as the shell reads them.
+    fn messages(&mut self) -> Vec<FloatingSurfaceClientMessage> {
         let mut chunk = vec![0_u8; 256 * 1024];
         loop {
             match self.shell.read(&mut chunk) {
@@ -79,17 +79,42 @@ impl Opened {
                 Err(error) => panic!("the window's connection failed: {error}"),
             }
         }
-        let mut frames = Vec::new();
+        let mut messages = Vec::new();
         while let Some(end) = self.unread.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = self.unread.drain(..=end).collect();
             self.longest = self.longest.max(line.len());
             let message: FloatingSurfaceClientMessage =
                 serde_json::from_slice(&line[..end]).expect("a message the shell reads");
-            if matches!(message, FloatingSurfaceClientMessage::PaintStream { .. }) {
-                frames.push(message);
-            }
+            messages.push(message);
         }
-        frames
+        messages
+    }
+
+    fn frames(&mut self) -> Vec<FloatingSurfaceClientMessage> {
+        self.messages()
+            .into_iter()
+            .filter(|message| matches!(message, FloatingSurfaceClientMessage::PaintStream { .. }))
+            .collect()
+    }
+
+    #[cfg(feature = "host")]
+    fn reconnect(&mut self) {
+        self.shell.shutdown(std::net::Shutdown::Both).unwrap();
+        self.turn();
+        assert!(!self.within(|_| paint::share_watched()));
+        let (app_side, shell) = UnixStream::pair().unwrap();
+        shell.set_nonblocking(true).unwrap();
+        self.shell = shell;
+        self.unread.clear();
+        self.app.test_floating_service_connection(
+            FloatingSurfaceServiceClient::from_stream(app_side).unwrap(),
+        );
+    }
+
+    #[cfg(feature = "host")]
+    fn offered(&mut self) -> bool {
+        self.messages()
+            .contains(&FloatingSurfaceClientMessage::PaintCapable)
     }
 }
 
@@ -102,6 +127,78 @@ fn decoded(text: &str) -> Vec<u8> {
     base64::engine::general_purpose::STANDARD
         .decode(text)
         .expect("base64")
+}
+
+#[cfg(feature = "host")]
+#[test]
+#[serial_test::serial(paint_share)]
+fn only_the_unprotected_window_offers_a_page_and_reconnects_without_old_frames() {
+    let mut window = Opened::window();
+    let mut other = Opened::window();
+    let _engine = window.within(|app| {
+        app.set_capture_protected(true);
+        paint::PaintEngine::streaming(tilo_webview::chromium::UnavailableEngine::new(String::new()))
+    });
+    window.told(&FloatingSurfaceHostMessage::PaintKeyframe);
+    assert!(!window.within(|_| paint::share_watched()));
+    assert!(!window.offered(), "a protected page never offers a stream");
+    window.within(|app| app.set_capture_protected(false));
+    window.turn();
+    other.turn();
+    assert!(window.offered());
+    assert!(
+        !other.offered(),
+        "the other window has no engine of its own"
+    );
+    window.told(&FloatingSurfaceHostMessage::PaintKeyframe);
+    assert!(window.within(|_| paint::share_watched()));
+    window.within(|_| paint::queue_share(frame(b"earlier window")));
+    window.reconnect();
+    window.turn();
+    let seen = window.messages();
+    assert!(seen.contains(&FloatingSurfaceClientMessage::PaintCapable));
+    assert!(
+        !seen
+            .iter()
+            .any(|message| matches!(message, FloatingSurfaceClientMessage::PaintStream { .. }))
+    );
+}
+
+#[cfg(feature = "host")]
+#[test]
+#[serial_test::serial(paint_share)]
+fn a_private_window_needs_new_protection_after_reconnecting() {
+    let mut window = Opened::window();
+    window.within(|app| app.set_capture_protected(true));
+    let request = |window: &mut Opened| {
+        assert!(!window.within(App::capture_frame_ready));
+        let messages = window.messages();
+        assert!(!messages.contains(&FloatingSurfaceClientMessage::PaintCapable));
+        messages
+            .into_iter()
+            .find_map(|m| match m {
+                FloatingSurfaceClientMessage::SetCaptureProtection {
+                    protected: true,
+                    generation,
+                } => generation,
+                _ => None,
+            })
+            .expect("the new connection must hear that this window is private")
+    };
+    let ack = |window: &mut Opened, generation| {
+        window.told(&FloatingSurfaceHostMessage::CaptureProtectionApplied {
+            protected: true,
+            generation,
+        });
+        window.within(App::capture_frame_ready)
+    };
+    let first = request(&mut window);
+    assert!(ack(&mut window, first));
+    window.reconnect();
+    let second = request(&mut window);
+    assert_ne!(first, second);
+    assert!(!ack(&mut window, first));
+    assert!(ack(&mut window, second));
 }
 
 /// Two windows of one process. The session asks the first for its page: that window is watched

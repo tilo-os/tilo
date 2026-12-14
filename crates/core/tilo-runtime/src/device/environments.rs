@@ -976,9 +976,10 @@ impl Environments {
         }
     }
 
-    /// Open `launch` in the machine whose device is `device`, and answer the provider its
-    /// session's window is listed under once it is up.
-    fn launched(&self, device: [u8; 32], launch: &Launch) -> Result<String, String> {
+    /// Open Browser and wait for its window and the page it serves. A named document is
+    /// addressed as before. The VM's reserved record only names a placement, so the session
+    /// must supply the item its new window actually published.
+    fn launched(&self, device: [u8; 32], launch: &Launch) -> Result<Started, String> {
         self.ask_machine(device, &launch.workspace, vm::LAUNCH, launch)?;
         let began = Instant::now();
         loop {
@@ -990,11 +991,20 @@ impl Environments {
             )?)
             .map_err(|error| format!("the machine answered no window: {error}"))?;
             let shown = window.of(launch.holds);
-            if let Some(provider) = &shown.provider {
-                return Ok(provider.clone());
-            }
             if !shown.running {
                 return Err("its session ended before its window was up".to_owned());
+            }
+            if let Some(provider) = &shown.provider {
+                let record = match launch.record.as_deref() {
+                    Some(tilo_workspace_service::environment::VM_RECORD) => shown.page.as_deref(),
+                    other => other,
+                }
+                .filter(|record| !record.is_empty())
+                .ok_or_else(|| "Browser did not identify the page it opened".to_owned())?;
+                return Ok(Started {
+                    provider: provider.clone(),
+                    record: record.to_owned(),
+                });
             }
             if began.elapsed() >= UP_PATIENCE {
                 return Err(format!("its window was not up within {UP_PATIENCE:?}"));
@@ -1054,11 +1064,10 @@ impl BrowserSessions for Environments {
             record: Some(material.record.clone()),
             app: None,
         };
-        let provider = self.launched(device, &launch).map_err(|error| {
+        self.launched(device, &launch).map_err(|error| {
             tracing::warn!(%error, "the workspace's Browser did not open in its machine");
             "Browser couldn't start. Open it again to try once more.".to_owned()
-        })?;
-        Ok(Started { provider })
+        })
     }
 
     /// End the browser session in the workspace's machine now.

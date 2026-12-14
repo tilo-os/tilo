@@ -253,6 +253,10 @@ pub struct ContinuityOffer {
     /// The workspace it was shown in, by id: the device it is made to opens it there when it holds
     /// it; empty for its workspace in front.
     pub workspace: String,
+    /// The tab offering a page. Its address is never in this record. Only an explicit
+    /// take can ask the offering device for it over the person's live link.
+    /// Empty for an ordinary resource or a call.
+    pub tab: String,
     /// The call it hands to [`Self::to`], as it stands on the device it is on; no call while its
     /// channel is empty. The device it is made to asks its person first, and says it took it once
     /// the call is live there, which is when the device it is on leaves it.
@@ -953,8 +957,15 @@ impl Devices {
             to: offer.to.clone(),
             output: offer.output.clone(),
             workspace: offer.workspace.clone(),
+            tab: offer.tab.clone(),
             call: offer.call.clone(),
         })
+    }
+
+    /// The action that ends just the page this device offered at `shown_ms`.
+    #[must_use]
+    pub fn withdrawing_page(from: &str, shown_ms: i64) -> tilo_resource::Invoke<Self> {
+        Self::WITHDRAW_PAGE.with((from.to_owned(), shown_ms))
     }
 
     /// The action that says the person took the offer `from` made at `at_ms` on `device`, or put
@@ -1318,9 +1329,69 @@ pub struct OfferShown {
     /// The workspace it was shown in, by id.
     #[serde(default)]
     pub workspace: String,
+    /// The tab offering the page, as the workspace names it.
+    #[serde(default)]
+    pub tab: String,
     /// The call it hands to the device it is made to; no call when left out.
     #[serde(default)]
     pub call: HandedCall,
+}
+
+impl OfferShown {
+    /// A window can offer a resource, a page of its own, or a call. A page offer
+    /// contains no address and cannot open a window on a named device by itself.
+    fn validate_target(&self) -> Result<(), Refusal> {
+        let Self {
+            resource,
+            view,
+            to,
+            output,
+            workspace,
+            tab,
+            call,
+            ..
+        } = self;
+        if resource.len() > 512
+            || [view, output, workspace]
+                .into_iter()
+                .any(|value| value.len() > 160)
+            || (resource.is_empty() && !view.is_empty())
+            || (to.is_empty() && !output.is_empty())
+            || [resource, view, output, workspace]
+                .into_iter()
+                .any(|value| value.chars().any(char::is_control))
+        {
+            return Err(Refusal::new(
+                "an offer names the resource the app showed, in up to 512 bytes, and its view",
+            ));
+        }
+        if !tab.is_empty()
+            && (!to.is_empty()
+                || !resource.is_empty()
+                || !view.is_empty()
+                || workspace.is_empty()
+                || !tab
+                    .parse::<u64>()
+                    .is_ok_and(|id| id != 0 && id.to_string() == *tab))
+        {
+            return Err(Refusal::new(
+                "a page offer names only its application, window and workspace",
+            ));
+        }
+        if (call.is_call() || !call.record.is_empty())
+            && (to.is_empty()
+                || resource.is_empty()
+                || call.record.is_empty()
+                || [&call.record, &call.channel]
+                    .into_iter()
+                    .any(|value| value.len() > 160 || value.chars().any(char::is_control)))
+        {
+            return Err(Refusal::new(
+                "a call is handed to one device, on the record and channel it is held on",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A window to show on another device: the app, the record it shows and the workspace it is in.
@@ -2160,6 +2231,17 @@ impl Devices {
     /// made leave the record.
     #[action(housekeeping)]
     pub fn offer_continuity(&mut self, #[param(flatten)] offer: OfferShown) -> Result<(), Refusal> {
+        validate_key(&offer.from)?;
+        let id = Id::from_raw(offer.from.clone());
+        if !self.devices.contains(&id) {
+            return Err(Refusal::new("that key is not one of your devices"));
+        }
+        if !offer.to.is_empty()
+            && (offer.to == offer.from || !self.devices.contains(&Id::from_raw(offer.to.clone())))
+        {
+            return Err(Refusal::new("a window is shown on another of your devices"));
+        }
+        offer.validate_target()?;
         let OfferShown {
             from,
             app_id,
@@ -2171,15 +2253,9 @@ impl Devices {
             to,
             output,
             workspace,
+            tab,
             call,
         } = offer;
-        validate_key(&from)?;
-        if !self.devices.contains(&Id::from_raw(from.clone())) {
-            return Err(Refusal::new("that key is not one of your devices"));
-        }
-        if !to.is_empty() && (to == from || !self.devices.contains(&Id::from_raw(to.clone()))) {
-            return Err(Refusal::new("a window is shown on another of your devices"));
-        }
         if app_id.is_empty()
             || app_id.len() > 160
             || !app_id
@@ -2193,32 +2269,6 @@ impl Devices {
                 "an app is named by up to 160 letters, digits, dots, dashes and underscores, and its name",
             ));
         }
-        if resource.len() > 512
-            || [&view, &output, &workspace]
-                .into_iter()
-                .any(|value| value.len() > 160)
-            || (resource.is_empty() && !view.is_empty())
-            || (to.is_empty() && !output.is_empty())
-            || [&resource, &view, &output, &workspace]
-                .into_iter()
-                .any(|value| value.chars().any(char::is_control))
-        {
-            return Err(Refusal::new(
-                "an offer names the resource the app showed, in up to 512 bytes, and its view",
-            ));
-        }
-        if (call.is_call() || !call.record.is_empty())
-            && (to.is_empty()
-                || resource.is_empty()
-                || call.record.is_empty()
-                || [&call.record, &call.channel]
-                    .into_iter()
-                    .any(|value| value.len() > 160 || value.chars().any(char::is_control)))
-        {
-            return Err(Refusal::new(
-                "a call is handed to one device, on the record and channel it is held on",
-            ));
-        }
         if shown_ms <= 0
             || until_ms <= shown_ms
             || until_ms.saturating_sub(shown_ms) > MAX_CONTINUITY_SHOWN_MS
@@ -2226,7 +2276,6 @@ impl Devices {
             return Err(Refusal::new("an offer is worth showing for up to an hour"));
         }
         self.continuity.retain(|_, kept| kept.until_ms > shown_ms);
-        let id = Id::from_raw(from.clone());
         let offer = ContinuityOffer {
             from,
             app_id,
@@ -2239,6 +2288,7 @@ impl Devices {
             to,
             output,
             workspace,
+            tab,
             call,
         };
         match self.continuity.get_mut(&id) {
@@ -2247,6 +2297,17 @@ impl Devices {
                 self.continuity.push(id, offer);
             }
         }
+        Ok(())
+    }
+
+    /// Withdraw the page this device offered, for example after closing a window. A
+    /// delayed withdrawal never dismisses a newer page, a call or an app's ordinary offer.
+    #[action(housekeeping)]
+    pub fn withdraw_page(&mut self, from: String, shown_ms: i64) -> Result<(), Refusal> {
+        validate_key(&from)?;
+        let id = Id::from_raw(from);
+        self.continuity
+            .retain(|key, kept| *key != id || kept.shown_ms != shown_ms || kept.tab.is_empty());
         Ok(())
     }
 
@@ -2322,6 +2383,7 @@ impl Devices {
             to: device,
             output: output.unwrap_or_default(),
             workspace: window.workspace,
+            tab: String::new(),
             call: HandedCall::default(),
         })
     }
@@ -3389,6 +3451,69 @@ mod tests {
             .apply(Devices::STOP_SPEAKER_PLAYBACK.with((route.clone(), String::new())))
             .expect("the office ends it");
         assert!(offered(&devices).is_none(), "an ended playback is let go");
+    }
+
+    #[test]
+    fn a_page_can_only_be_taken_explicitly_while_its_offer_stands() {
+        let mut devices = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        for seed in [1, 2] {
+            devices.apply(keep(seed)).unwrap();
+        }
+        let laptop = hex::encode(key_of(1));
+        let phone = hex::encode(key_of(2));
+        let id = Id::from_raw(laptop.clone());
+        let offer = ContinuityOffer {
+            from: laptop.clone(),
+            app_id: "so.tilo.browser".into(),
+            app_name: "Browser".into(),
+            workspace: "reading".into(),
+            tab: "7".into(),
+            shown_ms: 1_000,
+            until_ms: 61_000,
+            ..ContinuityOffer::default()
+        };
+        for refused in [
+            ContinuityOffer {
+                to: phone,
+                ..offer.clone()
+            },
+            ContinuityOffer {
+                resource: "browser:history".into(),
+                ..offer.clone()
+            },
+            ContinuityOffer {
+                tab: "https://example.org/".into(),
+                ..offer.clone()
+            },
+            ContinuityOffer {
+                tab: "0".into(),
+                ..offer.clone()
+            },
+            ContinuityOffer {
+                workspace: String::new(),
+                ..offer.clone()
+            },
+        ] {
+            assert!(
+                devices
+                    .apply(Devices::offering_continuity(&refused))
+                    .is_err()
+            );
+        }
+        devices.apply(Devices::offering_continuity(&offer)).unwrap();
+        let newer = ContinuityOffer {
+            shown_ms: 2_000,
+            ..offer
+        };
+        devices.apply(Devices::offering_continuity(&newer)).unwrap();
+        devices
+            .apply(Devices::withdrawing_page(&laptop, 1_000))
+            .unwrap();
+        assert_eq!(devices.state().unwrap().continuity.get(&id), Some(&newer));
+        devices
+            .apply(Devices::withdrawing_page(&laptop, 2_000))
+            .unwrap();
+        assert!(devices.state().unwrap().continuity.get(&id).is_none());
     }
 
     /// What one device has in front is offered to the person's others there, taken or put away

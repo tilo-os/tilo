@@ -1433,11 +1433,46 @@ impl TilolangProcess {
         self.opening.iter().filter_map(|open| open.window.as_ref())
     }
 
+    /// A new window on an item a live engine already serves asks for another document
+    /// of that page. Resolve it here, where the identity, the actual engine and the
+    /// window connection are all known. Recheck it while the device's answer is pending.
+    fn resolve_page_sources(&mut self) {
+        let mut starts = Vec::new();
+        for (index, window) in self.running.iter().enumerate() {
+            let Some(item) = window.hosted.opening_page() else {
+                continue;
+            };
+            let spec = window.hosted.spec();
+            let source = self.running.iter().find(|other| {
+                let from = other.hosted.spec();
+                from.instance != spec.instance
+                    && from.app == spec.app
+                    && from.workspace == spec.workspace
+                    && from.person == spec.person
+                    && other.hosted.instance().page_resource().as_deref() == Some(item)
+            });
+            let state = match source {
+                None => hosted::PageSource::Unopened,
+                Some(other) if other.closed || other.window.as_ref().is_none_or(window_closed) => {
+                    hosted::PageSource::Closed
+                }
+                Some(_) => hosted::PageSource::Live,
+            };
+            starts.push((index, state));
+        }
+        for (index, state) in starts {
+            if let Some(window) = self.running.get_mut(index) {
+                window.hosted.page_source(state);
+            }
+        }
+    }
+
     /// One frame of every instance; an instance whose window closed ends, its document written
     /// first; an instance being opened goes as far as it can without waiting. Whether anything
     /// changed.
     pub fn turn(&mut self) -> bool {
         let mut changed = self.advance();
+        self.resolve_page_sources();
         let _scope = self.scope.enter();
         for running in &mut self.running {
             let early = running.turns.len() < EARLY_TURNS;

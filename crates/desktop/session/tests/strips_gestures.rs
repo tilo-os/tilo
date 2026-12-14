@@ -332,8 +332,6 @@ fn places_of(session: &Session, strip: u64) -> Vec<u64> {
         .collect()
 }
 
-use crate::common::helpers::tab_of_title as tab_of;
-
 /// Tab the place `place` into the strip `strip`, as letting its window's bar go over that
 /// window's bar does: the layout's published `move` with the strip it becomes a tab of.
 use crate::common::helpers::tab_into;
@@ -368,8 +366,7 @@ fn a_tab_let_go_over_another_window_lands_in_it() {
     until(&mut session, "the window's tabs", |session| {
         places_of(session, source) == [first, third]
     });
-    let carried = tab_of(&session, TITLES[2]);
-    let pill = middle(pill_of(&mut session, &carried));
+    let pill = middle(pill_of(&mut session, TITLES[2]));
     let onto = shown_as(&session, TITLES[1]);
     let landing = middle(bar_of(&mut session, &onto));
     // The pill is carried out of its bar and let go over the other window's bar, which the shell
@@ -406,8 +403,7 @@ fn a_tab_let_go_in_a_gap_stands_alone_there() {
     until(&mut session, "the window's tabs", |session| {
         places_of(session, source) == [first, third]
     });
-    let carried = tab_of(&session, TITLES[2]);
-    let pill = middle(pill_of(&mut session, &carried));
+    let pill = middle(pill_of(&mut session, TITLES[2]));
     // The window the tab came from wears the tab that moved in, so its bar says that place's
     // name; the window after the gap says its own.
     let left_name = shown_as(&session, TITLES[2]);
@@ -553,7 +549,7 @@ fn a_tab_in_flight_says_where_it_would_land_in_both_themes() {
             on_screen(session, "Showing Strips").is_some()
         });
         let (first, source) = place(&mut session, &notes[0]);
-        let (_second, onto) = place(&mut session, &notes[1]);
+        let (second, onto) = place(&mut session, &notes[1]);
         let (third, _own) = place(&mut session, &notes[2]);
         assert_ne!(source, onto, "the windows stand apart");
         // A tab of the first window, carried over the second: the tab follows the pointer and the
@@ -562,8 +558,7 @@ fn a_tab_in_flight_says_where_it_would_land_in_both_themes() {
         until(&mut session, "the window's tabs", |session| {
             places_of(session, source) == [first, third]
         });
-        let carried = tab_of(&session, TITLES[2]);
-        let pill = middle(pill_of(&mut session, &carried));
+        let pill = middle(pill_of(&mut session, TITLES[2]));
         let onto_name = shown_as(&session, TITLES[1]);
         let onto_bar = settled_bar(&mut session, &onto_name);
         let landing = (onto_bar.0 + onto_bar.2 / 2.0, onto_bar.1 + 14.0);
@@ -577,11 +572,14 @@ fn a_tab_in_flight_says_where_it_would_land_in_both_themes() {
             "the tab landed in the window it was let go over",
             |session| strip_of(session, third) == Some(onto),
         );
-        // A tab of the first window, carried into the gap between the two windows, says the place
-        // in the row the window it belongs to would stand in.
-        let tab = tab_of(&session, TITLES[0]);
-        let pill = middle(pill_of(&mut session, &tab));
-        let left_name = shown_as(&session, TITLES[0]);
+        // A window with just one place has a title instead of tab pills. Move
+        // the second note over so the first note has a pill to carry to the gap.
+        tab_into(&mut session, second, source);
+        until(&mut session, "the first window has both tabs", |session| {
+            places_of(session, source) == [first, second]
+        });
+        let pill = middle(pill_of(&mut session, TITLES[0]));
+        let left_name = shown_as(&session, TITLES[1]);
         let left = settled_bar(&mut session, &left_name);
         let right_name = shown_as(&session, TITLES[2]);
         let right = settled_bar(&mut session, &right_name);
@@ -592,6 +590,72 @@ fn a_tab_in_flight_says_where_it_would_land_in_both_themes() {
         assert!(shot.width > 0, "the {name} capture is drawn");
         let_go(&mut session);
     }
+}
+
+/// A tablet fits either full window, but only part of the pair. Bringing the
+/// second forward must show its trailing controls and leave later pans alone.
+#[test]
+fn focusing_a_window_reveals_its_whole_bar_on_a_narrow_strip() {
+    use crate::common::helpers::open_local_app;
+    use crate::layout_shortcuts::{CHROME, settle};
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let width = 840;
+    let mut session = crate::common::headless_on(
+        &[OutputConfig::new("HEADLESS-1", width, 720)],
+        Options {
+            person: PERSON.to_owned(),
+            collab: false,
+            ..Options::default()
+        },
+    );
+    until(&mut session, "the strips", |session| {
+        on_screen(session, "Showing Strips").is_some()
+    });
+    let first = open_local_app(&mut session, "so.tilo.notes", "Notes");
+    let second = open_local_app(&mut session, "so.tilo.browser", "Browser");
+    assert!(session.handle().focus_tab(second));
+    settle(&mut session);
+    let name = shown_as(&session, "Browser");
+    let bar = settled_bar(&mut session, &name);
+    assert!(
+        bar.0 >= 0.0 && (bar.0 + bar.2 - f64::from(width)).abs() <= 1.0,
+        "the last window should be fully visible at the right edge: {bar:?}"
+    );
+    let frame = session
+        .handle()
+        .window_rect(second)
+        .expect("the focused window");
+    assert!(
+        (frame.x0 - bar.0).abs() <= 1.0 && (frame.width() - bar.2).abs() <= 1.0,
+        "the frame the session reports matches the shell's bar: {frame:?}, {bar:?}"
+    );
+
+    let pan = session
+        .handle()
+        .presentation()
+        .pan
+        .expect("the active strip");
+    let requested = pan.max * 0.75;
+    session
+        .invoke(
+            CHROME,
+            "pan",
+            json!({"strip": pan.strip, "offset": requested})
+                .as_object()
+                .unwrap(),
+        )
+        .expect("pan toward the first window");
+    settle(&mut session);
+    let moved = settled_bar(&mut session, &name);
+    assert!(
+        moved.0 > bar.0 && (moved.0 - bar.0 - (pan.max - requested)).abs() <= 1.0,
+        "the user's pan stays where they moved it: {bar:?}, {moved:?}"
+    );
+    assert!(session.handle().focus_tab(first));
+    settle(&mut session);
+    let name = shown_as(&session, "Notes");
+    assert!(settled_bar(&mut session, &name).0.abs() <= 1.0);
 }
 
 /// Three windows on a 1280 display each keep the least its row shares out — the `44rem` a bar,

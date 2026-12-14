@@ -168,6 +168,7 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
                 }
             }
         }
+        share_control(.some(p), true)
         ui.MenuButton(
             "This window",
             icon: .more_horizontal,
@@ -345,7 +346,7 @@ view traditional_bar() {
         spacer
         clock_or_news(space.compact, bar_is_narrow(space.width))
         if room != .one {
-            people_button()
+            people_button(hide_faces: false)
         }
         if not space.compact {
             volume_status()

@@ -17,16 +17,10 @@ const HELD: usize = 64;
 /// first maps a window of the app, the second lists that window as one that runs on the first.
 fn before_any_share(seeds: [u8; 2]) -> Two {
     let mut host = notes_host(seeds[0]);
+    admit_reader(&host, seeds[1]);
     let window = Some(mapped(&mut host.session, APP));
     // The tab the shell shows the window in: what a share that names nothing else names.
-    let tab = foreign_tab(&host.session);
-    let tree = host.session.handle().read(Clone::clone);
-    assert_eq!(
-        crate::window_share::window_shown(host.session.compositor(), &tree, tab)
-            .map(|(_, app, workspace)| (app, workspace)),
-        Some((APP.to_owned(), WORKSPACE.to_owned())),
-        "the tab shows the app's window, in the workspace"
-    );
+    let tab = mapped_page_tab(&mut host.session);
     let viewer = Box::new(member_minting_under(
         seeds[1],
         showing(device(seeds[0]), APP, tab),
@@ -158,6 +152,8 @@ fn a_window_shared_while_its_apps_offer_names_no_window_waits_for_its_page() {
         shares(&two.host.session)
     );
     carry_governance(&two.host.session, &two.viewer.session);
+    heard(&two.viewer, HOST, "Framework");
+    watch_offer(&mut two.viewer, front);
     assert!(
         two.within(LINK, &mut [&mut app], |two, _| {
             heard(&two.viewer, HOST, "Framework");
@@ -265,7 +261,7 @@ fn a_window_shared_while_its_apps_offer_names_no_window_waits_for_its_page() {
 /// it draws a page, so it goes out as pictures and the watching shell decodes them. Then the app
 /// says it draws a page. In that pass the pictures end: the sharing device captures the window
 /// no longer, shares it as its page and says so, and the watching shell lets the pictures' tile
-/// go, asks the live session for the page and draws it, with the page's words on its screen.
+/// go. Once the viewer opts in, that shell draws the page and its words.
 ///
 /// Before, nothing turned a share of pictures into a share of the page: the window went on as
 /// pictures until its share was stopped.
@@ -322,7 +318,18 @@ fn a_page_offered_while_its_window_is_shared_as_pictures_takes_the_share_over() 
         "nobody controls a page: {shared}"
     );
 
-    // The watching shell is announced the page over the pictures, and asks the live session for it.
+    // The viewer has no package for this app. Its announcement identifies a page, and the
+    // automatic picture watch ends without ever requesting the page.
+    assert!(
+        two.within(LINK, false, |two| {
+            heard(&two.viewer, HOST, "Framework");
+            two.available() && two.asked().is_empty() && two.tile().is_none()
+        }),
+        "the picture watch did not become an offer to watch the page:{}",
+        two.said()
+    );
+    assert!(!two.app_asked(), "a picture watch never requests the page");
+    watch(&mut two.viewer, tab);
     assert!(
         two.within(LINK, false, |two| {
             heard(&two.viewer, HOST, "Framework");
@@ -429,6 +436,8 @@ fn a_window_shared_by_its_tab_alone_goes_out_as_its_page_whatever_its_offer_was_
         "a share that names no workspace is with the one whose layout holds the tab"
     );
     carry_governance(&two.host.session, &two.viewer.session);
+    heard(&two.viewer, HOST, "Framework");
+    watch_offer(&mut two.viewer, tab);
     assert!(
         two.within(LINK, true, |two| {
             heard(&two.viewer, HOST, "Framework");
@@ -456,6 +465,7 @@ fn a_window_whose_package_says_it_is_its_page_waits_for_the_page_before_its_app_
         .borrow_mut()
         .pages_declared_by(|app| app == APP);
     share_and_tell(&mut two, HOST);
+    watch_offer(&mut two.viewer, tab);
     assert!(
         two.within(LINK, false, |two| {
             heard(&two.viewer, HOST, "Framework");
@@ -504,6 +514,195 @@ fn a_window_whose_package_says_it_is_its_page_waits_for_the_page_before_its_app_
     assert_eq!(shared_how(&two.host), (vec![], vec![tab], vec![]));
 }
 
+/// A share can be stopped while it is still waiting for the app. A late offer does not
+/// resurrect the grant or send anything to the device that asked to watch.
+#[test]
+fn stopping_before_the_first_page_cancels_the_offer() {
+    const HOST: u8 = 0xe6;
+    let mut two = before_any_share([HOST, 0xe7]);
+    let tab = two.tab;
+    for member in [&two.host, &two.viewer] {
+        member
+            .session
+            .shared
+            .window_shares
+            .borrow_mut()
+            .pages_declared_by(|app| app == APP);
+    }
+    share_and_tell(&mut two, HOST);
+    watch_offer(&mut two.viewer, tab);
+    assert!(starting_row(&two.host, tab).is_some_and(|row| row["awaits_page"] == true));
+    two.host
+        .session
+        .invoke(
+            SHARES_RESOURCE,
+            "stop",
+            &arguments(serde_json::json!({ "tab": tab.to_string() })),
+        )
+        .expect("cancel the pending share");
+    assert!(
+        two.within(LINK, false, |two| {
+            starting_row(&two.host, tab).is_none() && !names_the_share(&two.host.session, tab)
+        }),
+        "{}",
+        two.said()
+    );
+    carry_governance(&two.host.session, &two.viewer.session);
+    two.host
+        .session
+        .shared
+        .pages
+        .borrow_mut()
+        .capable(tab, WORKSPACE);
+    for _ in 0..HELD {
+        two.pass(true);
+        assert_eq!(shared_how(&two.host), (vec![], vec![], vec![]));
+        assert!(two.tile().is_none() && two.received().is_none());
+    }
+    let reading = shares(&two.viewer.session);
+    assert!(rows(&reading, "available").is_empty() && rows(&reading, "watching").is_empty());
+    assert!(two.asked().is_empty() && two.wanted().is_empty());
+}
+
+/// A VM asks the workspace host to sign the grant. A pending, refused or cancelled request
+/// cannot start a live page, even for a device that asks the relay for the page directly.
+#[test]
+fn a_page_waits_for_the_signed_grant_and_stops_when_it_is_revoked() {
+    use std::cell::RefCell;
+    use tilo_actions::remote::{Completer, Pending, pending};
+    use tilo_desktop_model::window_share::window_node;
+    use tilo_session_core::desktop::i18n::t;
+
+    type Answer = Result<(), String>;
+    struct Host {
+        tab: u64,
+        pending: RefCell<Option<(bool, Completer<Answer>)>>,
+    }
+
+    impl crate::window_share::ShareSource for Host {
+        fn share(&self, workspace: &str, app_id: &str, tab: u64, shared: bool) -> Pending<Answer> {
+            assert_eq!(workspace, WORKSPACE);
+            assert_eq!(tab, self.tab);
+            assert_eq!(
+                app_id, APP,
+                "Stop names the exact node of the initial grant"
+            );
+            let (complete, answer) = pending();
+            assert!(self.pending.replace(Some((shared, complete))).is_none());
+            answer
+        }
+    }
+    impl Host {
+        fn answer(&self, granting: bool, answer: Answer) {
+            let (asked, done) = self.pending.take().expect("a request to the host");
+            assert_eq!(asked, granting);
+            done.complete(answer);
+        }
+    }
+
+    const OWNER: u8 = 0xea;
+    let mut two = before_any_share([OWNER, 0xeb]);
+    let tab = two.tab;
+    let host = Rc::new(Host {
+        tab,
+        pending: RefCell::default(),
+    });
+    two.host
+        .session
+        .shared
+        .window_shares
+        .borrow_mut()
+        .shares_from(host.clone());
+    two.host
+        .session
+        .shared
+        .pages
+        .borrow_mut()
+        .capable(tab, WORKSPACE);
+    let mut watcher = Watcher::of(0xec, device(OWNER));
+    watcher.show(&[tab]);
+    let live = crate::calls::live_sessions_of(&two.host.sync)
+        .remove(WORKSPACE)
+        .expect("live session");
+    let stop = |two: &mut Two| {
+        two.host
+            .session
+            .invoke(
+                SHARES_RESOURCE,
+                "stop",
+                &arguments(serde_json::json!({ "tab": tab.to_string() })),
+            )
+            .expect("cancel the request");
+        two.pass(false);
+    };
+
+    share(&mut two.host, APP, tab);
+    assert!(two.within(LINK, false, |two| {
+        starting_row(&two.host, tab).is_some() && live.wanted_pages() == [tab]
+    }));
+    assert!(two.wanted().is_empty());
+    host.answer(true, Err("refused".to_owned()));
+    assert!(two.within(ASKED, true, |two| {
+        starting_row(&two.host, tab)
+            .is_some_and(|row| row["waiting_for"] == t("session-window-share-grant-refused"))
+    }));
+    assert!(two.shared().is_none() && two.wanted().is_empty());
+    watcher.hear();
+    assert!(watcher.texts(tab).is_empty());
+    stop(&mut two);
+
+    // A late successful grant after Stop must be withdrawn even before the VM sees a copy.
+    share(&mut two.host, APP, tab);
+    two.pass(false);
+    stop(&mut two);
+    host.answer(true, Ok(()));
+    assert!(two.within(ASKED, false, |_| host.pending.borrow().is_some()));
+    host.answer(false, Ok(()));
+    assert!(two.shared().is_none() && two.wanted().is_empty());
+
+    // A successful receipt alone still sends nothing until this scope is visible locally.
+    share(&mut two.host, APP, tab);
+    two.pass(false);
+    host.answer(true, Ok(()));
+    for _ in 0..8 {
+        two.pass(true);
+        assert!(two.shared().is_none() && two.wanted().is_empty());
+    }
+    let shell = two.host.session.handle();
+    let mut tree = shell.read(Clone::clone);
+    tree.workspaces[0].policy.share_with_everyone(
+        &window_node(WORKSPACE, APP, tab),
+        Some(Role::Viewer),
+        &person(OWNER),
+    );
+    shell.replace_tree(tree);
+    // The grant is now real, but the raw subscriber has no permission to read it.
+    assert!(two.within(ASKED, false, |two| two.shared().is_some()));
+    heard(&two.host, 0xec, "Reader");
+    watcher.ask(&[tab]);
+    for _ in 0..16 {
+        two.pass(true);
+        watcher.hear();
+        assert!(two.wanted().is_empty() && watcher.texts(tab).is_empty());
+    }
+    admit_reader(&two.host, 0xec);
+    watcher.ask(&[tab]);
+    assert!(
+        two.within(LINK, true, |two| {
+            watcher.hear();
+            two.wanted() == [tab] && watcher.holds(tab, "Alpha", "Omega")
+        }),
+        "{}",
+        two.said()
+    );
+    let shell = two.host.session.handle();
+    let mut tree = shell.read(Clone::clone);
+    tree.workspaces[0].end_window_shares(tab);
+    shell.replace_tree(tree);
+    assert!(two.within(ASKED, false, |two| two.shared().is_none()
+        && two.wanted().is_empty()));
+}
+
 /// A window of an app that draws no page is shared as pictures, as it always was, on a device
 /// that knows of another app that it draws its windows' pages: by its package, and by what it
 /// said to the session.
@@ -539,4 +738,97 @@ fn a_window_of_an_app_that_draws_no_page_is_shared_as_pictures_beside_one_that_d
         two.tile().is_some_and(|tile| !tile.page),
         "the watching shell decodes pictures"
     );
+}
+
+/// Withholding a window while it is being watched revokes its grant as well as
+/// the page the watcher can see and read. Lifting the protection is not consent
+/// to share it again.
+#[test]
+fn a_page_that_becomes_private_stops_sharing_and_cannot_be_shared_by_action() {
+    let mut two = Two::sharing_from_its_app([0xe8, 0xe9]);
+    let tab = two.tab;
+    let cleared = |two: &Two| {
+        two.tile().is_none()
+            && named_on_the_watching_shell(two)
+                .into_iter()
+                .chain(two.viewer.session.accessible_labels())
+                .all(|name| !name.contains("Alpha") && !name.contains("Paint stream"))
+    };
+    assert!(two.within(ASKED, false, Two::app_asked), "{}", two.said());
+    two.app_hands_over();
+    assert!(
+        two.within(LINK, false, |two| page_drawn(two) && names_the_page(two)),
+        "{}",
+        two.said()
+    );
+
+    two.app.as_mut().expect("the sharing app").say(
+        &FloatingSurfaceClientMessage::SetCaptureProtection {
+            protected: true,
+            generation: Some(1),
+        },
+    );
+    assert!(
+        two.within(LINK, false, |two| {
+            two.host.session.handle().withholds_share(tab, APP)
+                && two.shared().is_none()
+                && !names_the_share(&two.host.session, tab)
+        }),
+        "{}",
+        two.said()
+    );
+    carry_governance(&two.host.session, &two.viewer.session);
+    assert!(
+        two.within(LINK, false, |two| {
+            two.received().is_none() && two.asked().is_empty() && cleared(two)
+        }),
+        "{}",
+        two.said()
+    );
+    assert!(
+        two.host
+            .session
+            .invoke(
+                SHARES_RESOURCE,
+                "share",
+                &arguments(serde_json::json!({ "tab": tab.to_string() })),
+            )
+            .is_err(),
+        "an explicit action must be denied too"
+    );
+    // A caller with the compositor's identifier of the private page cannot name
+    // it as an ordinary app's window, even in an otherwise valid picture share.
+    let private_window = identifier_of(two.host.session.compositor(), APP);
+    let _photos = mapped(&mut two.host.session, PHOTOS);
+    let photos = tab_of(&two.host.session, PHOTOS);
+    two.host
+        .session
+        .invoke(
+            SHARES_RESOURCE,
+            "share",
+            &arguments(serde_json::json!({
+                "tab": photos.to_string(),
+                "app_id": PHOTOS,
+                "window": private_window,
+                "workspace": WORKSPACE,
+            })),
+        )
+        .expect("the compositor checks this window identifier on the next pass");
+    two.pass(false);
+    assert_eq!(shared_how(&two.host), (vec![], vec![], vec![]));
+    assert!(!names_the_share(&two.host.session, photos));
+    two.app.as_mut().expect("the sharing app").say(
+        &FloatingSurfaceClientMessage::SetCaptureProtection {
+            protected: false,
+            generation: Some(2),
+        },
+    );
+    assert!(two.within(LINK, false, |two| {
+        !two.host.session.handle().withholds_share(tab, APP)
+    }));
+    for _ in 0..HELD {
+        two.pass(false);
+        assert_eq!(shared_how(&two.host), (vec![], vec![], vec![]));
+        assert!(cleared(&two));
+    }
 }

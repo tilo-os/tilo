@@ -49,6 +49,9 @@ pub struct Window {
     pub share: f64,
     /// Whether it runs on another device: a window is this device's unless it says so.
     pub elsewhere: bool,
+    /// The app declares that the window shows a web page.
+    #[serde(default)]
+    pub as_page: bool,
     /// The device that runs it, when it is not this one: its hex key, empty when not known.
     pub device: String,
     /// That device's name, as its certificate labels it.

@@ -366,9 +366,8 @@ pub struct Shared {
     /// The artwork each window brought of its own, by the compositor's id for it
     /// ([`DesktopHandle::set_window_artwork`]).
     pub artwork: std::collections::BTreeMap<u64, tilo_ui_base::icons::AppImage>,
-    /// The apps whose windows keep what they show to themselves
-    /// ([`DesktopHandle::set_withheld_apps`]).
-    pub withheld: std::collections::BTreeSet<String>,
+    /// Capture protection by app and, when known, the window that asked for it.
+    pub withheld: Vec<(String, Option<TabId>)>,
     /// The windows whose app stopped answering ([`DesktopHandle::set_unresponsive_windows`]), by
     /// the compositor's id for them.
     pub unresponsive: std::collections::BTreeSet<u64>,
@@ -521,13 +520,42 @@ impl DesktopHandle {
     /// what a window may not be shown to — and from then on nothing makes a picture of their
     /// windows; a window is named by the app it belongs to.
     pub fn set_withheld_apps(&self, apps: Vec<String>) {
-        self.shared.borrow_mut().withheld = apps.into_iter().collect();
+        self.set_withheld_windows(apps.into_iter().map(|app| (app, None)).collect());
+    }
+
+    /// Each connection that asked for protection and the window it speaks for. Screenshots
+    /// still withhold the whole app. A page stream has its own window and contains no other
+    /// window's pixels, so a private page leaves a different page's live view undisturbed.
+    pub fn set_withheld_windows(&self, windows: Vec<(String, Option<TabId>)>) {
+        let mut shared = self.shared.borrow_mut();
+        if shared.withheld != windows {
+            for (app, tab) in &windows {
+                if let Some(tab) = tab
+                    && tilo_desktop_model::window_share::page_window(app)
+                {
+                    shared.tree.exclude_from_reopen(*tab);
+                }
+            }
+            shared.withheld = windows;
+            shared.changed();
+        }
     }
 
     /// Whether windows of `app_id` keep what they show to themselves, as the host last named them.
     #[must_use]
     pub fn withholds(&self, app_id: &str) -> bool {
-        self.shared.borrow().withheld.contains(app_id)
+        self.shared
+            .borrow()
+            .withheld
+            .iter()
+            .any(|(app, _)| app == app_id)
+    }
+
+    /// Whether the window may not be shared. An unidentified connection protects the
+    /// entire app until it is known which page it spoke for.
+    #[must_use]
+    pub fn withholds_share(&self, tab: TabId, app_id: &str) -> bool {
+        self.shared.borrow().withholds_share(tab, app_id)
     }
 
     /// The shown strip, the area it is drawn in (surface coordinates) and how far its content is

@@ -161,11 +161,17 @@ impl Session {
             .iter()
             .map(|&(tab, rect)| Tile::new(tab, rect.x0, rect.y0, rect.width(), rect.height()))
             .collect();
-        let pointer = anchor(&tiles, self.compositor.pointer_location()).map(|(tab, x, y)| Point {
-            tab,
-            x,
-            y,
-        });
+        // A page has its own live view. A workspace pointer over its generic
+        // placeholder would reveal the person's activity even on a private page.
+        let pointer = anchor(&tiles, self.compositor.pointer_location())
+            .filter(|(tab, ..)| {
+                self.shared.handle.read(|tree| {
+                    tree.tab(*tab).is_some_and(|window| {
+                        tilo_desktop_model::window_share::page_app(&window.tile).is_none()
+                    })
+                })
+            })
+            .map(|(tab, x, y)| Point { tab, x, y });
         let own = sync.own();
         let (label, identity) = crate::people::own_face(Some(&own), &self.shared.person);
         // The colour this shell says the person wears is the hue of the root every device knows
@@ -477,6 +483,19 @@ mod tests {
 
     tilo_test_env::scenario! {
         fn a_shell_says_its_place_by_the_record_its_window_shows;
+
+        phase a_page_names_no_private_address_in_presence;
+        {
+            let mut tree = layout();
+            let tab = tree.workspaces[0].strips[0].window_groups[0].tabs.first_mut().unwrap();
+            let app = "so.tilo.browser";
+            tab.tile = TileContent::Foreign { app_id: app.to_owned(), surface_id: 2 };
+            tab.title = "https://example.org/receipt".to_owned();
+            let notes = crate::continuations::Continuations::default();
+            assert!(notes.note(NOTES, app, WORKSPACE, "local-page"));
+            assert!(super::app_window(&tree, &notes, WORKSPACE, app).is_none());
+            assert!(crate::sync::layout::bindings_of(&tree, &notes.windows()).is_empty());
+        }
 
         phase an_agents_place_names_the_record_its_window_shows;
         // An agent's place is the window of the app it acts in, named as that window is: a page here

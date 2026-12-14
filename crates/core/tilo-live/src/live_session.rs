@@ -224,7 +224,8 @@ pub struct Heard {
     pub track: Track,
     /// The object's sequence on that track.
     pub sequence: u32,
-    /// The opened body; empty for [`Heard::left`].
+    /// The opened body. An empty presence or page is a local withdrawal,
+    /// never a frame a device published.
     pub body: Vec<u8>,
 }
 
@@ -715,6 +716,21 @@ impl Shared {
         #[cfg(feature = "relay")]
         self.moved();
     }
+
+    /// The page ended independently of the publisher's presence. Discard
+    /// pending objects before telling the drawing side to clear its frame.
+    fn lose_page(&self, sender: [u8; 32], tab: u64) {
+        let track = Track::Page(tab);
+        self.heard
+            .lock_recover()
+            .retain(|heard| heard.sender != sender || heard.track != track);
+        self.deliver(Heard {
+            sender,
+            track,
+            sequence: 0,
+            body: Vec::new(),
+        });
+    }
     /// The name the call media `track` of `device` is read under now, and the call's revision it
     /// names: `None` while this device is in no call or its call does not let `device` speak.
     fn call_name(&self, track: Track, device: [u8; 32]) -> Option<(String, u64)> {
@@ -1132,6 +1148,10 @@ pub struct LiveSession {
     /// The peer tracks this live session reads now: exactly what its app
     /// shows ([`Self::show`]), one reader each.
     shown: Mutex<BTreeMap<([u8; 32], Track), Task>>,
+    /// A remote relay checks each page before copying it. On this
+    /// relay's device the reader itself holds the same permission.
+    #[cfg(feature = "relay")]
+    local_pages: Option<crate::relay::PageViewer>,
     /// One reader per device of the roster, by track: started when the device
     /// joins the roster, ended by itself once the roster no longer admits it.
     readers: Mutex<Vec<Task>>,
@@ -1217,7 +1237,10 @@ impl LiveSession {
     pub fn local(relay: &crate::relay::Relay, join: &Join) -> Result<Self, LiveError> {
         let shared_origin = relay.shared();
         let shared = Shared::new(join, &shared_origin, &shared_origin)?;
-        Ok(Self::serve(shared, Vec::new(), None))
+        let mut session = Self::serve(shared, Vec::new(), None);
+        session.local_pages =
+            Some(relay.page_viewer(Some(Namespace::new(&join.scope, join.device))));
+        Ok(session)
     }
 
     /// Start the readers of a prepared live session.
@@ -1232,6 +1255,8 @@ impl LiveSession {
             shared,
             sent: Mutex::new((0, VecDeque::new())),
             shown: Mutex::new(BTreeMap::new()),
+            #[cfg(feature = "relay")]
+            local_pages: None,
             readers: Mutex::new(readers),
             share_sequence: std::sync::atomic::AtomicU32::new(0),
             _demands: demands,
@@ -1543,11 +1568,38 @@ impl LiveSession {
             return;
         }
         for track in wanted {
+            #[cfg(feature = "relay")]
+            if shown.get(&(sender, track)).is_some_and(Task::is_finished) {
+                shown.remove(&(sender, track));
+            }
             if shown.contains_key(&(sender, track)) {
                 continue;
             }
-            let reader = Task::spawn(receive(self.shared.clone(), sender, track));
-            shown.insert((sender, track), reader);
+            #[cfg(feature = "relay")]
+            if let (Track::Page(tab), Some(viewer)) = (track, &self.local_pages) {
+                let publisher = Namespace::new(&self.shared.join.scope, sender);
+                let Some(permission) = viewer.watching(publisher, tab) else {
+                    continue;
+                };
+                let shared = self.shared.clone();
+                let reader = Task::spawn(async move {
+                    let mut delivered = false;
+                    let refused = tokio::select! {
+                        biased;
+                        () = permission.withdrawn() => true,
+                        () = receive_track(&shared, sender, track, &mut delivered) => false,
+                    };
+                    if refused && delivered {
+                        shared.lose_page(sender, tab);
+                    }
+                });
+                shown.insert((sender, track), reader);
+                continue;
+            }
+            shown.insert(
+                (sender, track),
+                Task::spawn(receive(self.shared.clone(), sender, track)),
+            );
         }
     }
 
@@ -2113,6 +2165,13 @@ pub(crate) async fn unused(track: &moq_net::track::Producer) {
 /// hears it ([`LiveSession::hear_presence`]): its subscription is dropped when that
 /// stops, and taken again at the newest group when it starts again.
 async fn receive(shared: Arc<Shared>, device: [u8; 32], track: Track) {
+    let mut delivered = false;
+    receive_track(&shared, device, track, &mut delivered).await;
+}
+
+/// `delivered` also tells the local relay whether withdrawing this watch
+/// needs to clear a page. A pending subscription has nothing to clear.
+async fn receive_track(shared: &Arc<Shared>, device: [u8; 32], track: Track, delivered: &mut bool) {
     let address = Namespace::new(&shared.join.scope, device).path();
     let takes_hold = live::tracks_of(&shared.join.scope).contains(&track);
     let presence = track == Track::Presence;
@@ -2133,7 +2192,7 @@ async fn receive(shared: Arc<Shared>, device: [u8; 32], track: Track) {
             return;
         };
         let _hold = if takes_hold {
-            let Some(hold) = hold(&shared, device, &broadcast).await else {
+            let Some(hold) = hold(shared, device, &broadcast).await else {
                 // The broadcast went away while this reader waited for a
                 // hold, or there is nothing left to read it for.
                 continue;
@@ -2179,24 +2238,27 @@ async fn receive(shared: Arc<Shared>, device: [u8; 32], track: Track) {
             if call_media {
                 // The device is not in this call yet, or its relay does not carry it to this
                 // one: asked again once the call moves, or a moment on.
-                call_retry(&shared, revision, &broadcast).await;
+                call_retry(shared, revision, &broadcast).await;
             } else {
                 let _ = broadcast.closed().await;
             }
             continue;
         };
-        let reading = async { Some(read(&shared, device, (track, &name), &mut subscriber).await) };
-        let said = if presence {
+        let reading = async {
+            read(shared, device, (track, &name), &mut subscriber, delivered).await;
+            true
+        };
+        let ended = if presence {
             let stopped = async {
                 std::future::poll_fn(|cx| shared.poll_presence(device, false, cx)).await;
-                None
+                false
             };
             n0_future::future::or(reading, stopped).await
         } else if call_media {
             // The call moved: what was read under its old name is let go.
             let moved = async {
                 std::future::poll_fn(|cx| shared.poll_call_moved(revision, cx)).await;
-                None
+                false
             };
             n0_future::future::or(reading, moved).await
         } else {
@@ -2204,18 +2266,19 @@ async fn receive(shared: Arc<Shared>, device: [u8; 32], track: Track) {
         };
         // Presence is no longer heard, or the call moved: the subscription goes, and the relay
         // stops sending it here.
-        let Some(said) = said else {
+        let was_delivered = std::mem::take(delivered);
+        if !ended {
             continue;
-        };
-        if said && !shared.ended() {
-            // The device's broadcast went away with its session after it said
-            // itself: whoever drew it takes it down now, rather than once it
-            // has been silent long enough. A device that comes back says itself
-            // again on the broadcast that takes its place.
-            shared.deliver(Heard::left(device));
+        }
+        if was_delivered && !shared.ended() {
+            // A page can be withdrawn while the device stays online.
+            match track {
+                Track::Page(tab) => shared.lose_page(device, tab),
+                _ => shared.deliver(Heard::left(device)),
+            }
         }
         if call_media {
-            call_retry(&shared, revision, &broadcast).await;
+            call_retry(shared, revision, &broadcast).await;
             continue;
         }
         // The subscription ended with the broadcast: the one that takes its
@@ -2239,8 +2302,8 @@ async fn call_retry(shared: &Shared, revision: u64, broadcast: &moq_net::broadca
 }
 
 /// Read one subscription of `track` until it ends, the live session is over or the
-/// device left the roster: `true` when a presence track that delivered a
-/// frame ended with its broadcast. A frame this live session cannot open is counted
+/// device left the roster. Remember whether its presence or page reached
+/// the viewer. A frame this live session cannot open is counted
 /// ([`LiveSession::refusals`]) and passed over: the subscription stays, and the
 /// device's next frame is opened under whatever keys and roster the live session
 /// holds by then.
@@ -2249,9 +2312,8 @@ async fn read(
     device: [u8; 32],
     (track, name): (Track, &str),
     subscriber: &mut moq_net::track::Subscriber,
-) -> bool {
-    // Whether a presence frame of this subscription was delivered.
-    let mut said = false;
+    delivered: &mut bool,
+) {
     // The newest audio object played: a bundle carries earlier objects again,
     // and one already played is not played twice.
     let mut played: Option<u64> = None;
@@ -2274,7 +2336,7 @@ async fn read(
                         continue;
                     }
                     if shared.ended() || !shared.admits(device) {
-                        return false;
+                        return;
                     }
                     if hear_voice(shared, device, name, &object) {
                         played = Some(object.sequence);
@@ -2285,7 +2347,7 @@ async fn read(
                 let sequence = u32::try_from(group.sequence).unwrap_or(u32::MAX);
                 while let Ok(Some(frame)) = group.read_frame().await {
                     if shared.ended() || !shared.admits(device) {
-                        return false;
+                        return;
                     }
                     if track == Track::Audio {
                         // Group streams carry one voice object per frame: the
@@ -2301,16 +2363,17 @@ async fn read(
                         }
                         continue;
                     }
-                    said |= take_frame(shared, device, (track, name), sequence, &frame.payload);
+                    *delivered |=
+                        take_frame(shared, device, (track, name), sequence, &frame.payload);
                 }
             }
-            Next::End => return said,
+            Next::End => return,
         }
     }
 }
 
 /// Open one frame of a group of `track` (anything but audio) and deliver it: `true` when it is
-/// a presence frame that was delivered.
+/// a presence or page frame that was delivered.
 fn take_frame(
     shared: &Shared,
     device: [u8; 32],
@@ -2328,6 +2391,7 @@ fn take_frame(
                 sequence,
                 body,
             });
+            return true;
         }
         return false;
     }

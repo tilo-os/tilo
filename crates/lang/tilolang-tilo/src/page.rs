@@ -360,6 +360,8 @@ fn stamped(request: &str, serving: Option<String>) -> std::borrow::Cow<'_, str> 
 /// One app window's page: the connection to the window, and what arrived while a call waited.
 pub struct PageStation {
     transport: Rc<RefCell<Box<dyn Transport>>>,
+    /// The item served by this engine for its whole lifetime, when the app declares one.
+    pub(crate) document: std::cell::OnceCell<tilolang_runtime::ResourceRef>,
     /// What the window sent while a call waited for its answer, oldest first.
     waiting: RefCell<VecDeque<ToApp>>,
     /// The id of the last call this station asked about.
@@ -379,6 +381,7 @@ impl PageStation {
     ) -> Self {
         Self {
             transport,
+            document: std::cell::OnceCell::new(),
             waiting: RefCell::new(VecDeque::new()),
             next: Cell::new(0),
             serving: Box::new(serving),
@@ -396,6 +399,13 @@ impl PageStation {
 pub struct SharedPage(pub Rc<PageStation>);
 
 impl tilolang_runtime::page::PageHost for SharedPage {
+    fn serves(&self, target: &tilolang_runtime::ResourceRef) -> bool {
+        self.0
+            .document
+            .get()
+            .is_none_or(|page| page.ty != target.ty || page == target)
+    }
+
     fn call(&self, request: &str) -> Result<String, String> {
         let request_id = self.0.next.get().wrapping_add(1);
         self.0.next.set(request_id);

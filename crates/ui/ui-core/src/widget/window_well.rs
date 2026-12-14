@@ -1,8 +1,9 @@
 //! `WindowWell`: where a place's window goes (`docs/designs/app-language/shell.md` §8).
 //!
 //! A shell view never draws a place's content: it puts a well where the content goes, and the
-//! app's own window shows there, composited above the shell layer. The well draws nothing and
-//! takes no input. After each layout, and on each frame an enclosing component moves it (a
+//! app's own window shows there, composited above the shell layer. For a window being watched
+//! on another device the host can supply its live content to draw in that same well. Neither
+//! case gives the well input. After each layout, and on each frame an enclosing component moves it (a
 //! canvas's pan and zoom, a strip row's scroll), it reports its rectangle in layout coordinates
 //! to the host's [`Wells`], keyed by the place it stands for. The window policy that places
 //! windows reads those rectangles, so a well that moves without changing size moves its window
@@ -23,6 +24,20 @@ use tilo_ui_base::{component::Component, component::Described};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 
+/// What a shell can show of a window that has no local surface. The host that accepted its
+/// stream lends this to the well only while it is being watched. The view names the place
+/// alone, never a stream, and receives neither its data nor an input route.
+pub trait WellContent {
+    /// Changes with every new frame or image.
+    fn revision(&self) -> u64;
+    /// Draw the content where the well stands.
+    fn draw(&self, rect: Rect, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>);
+    /// What the same frame shows a reader, in the well's coordinates.
+    fn accessibility(&self, rect: Rect) -> tilo_ui_base::a11y::SharedAccessNode;
+}
+
+type ContentLookup = Rc<dyn Fn(&str) -> Option<Rc<dyn WellContent>>>;
+
 /// Where the wells of a tree on this thread report, shared with the window policy that places
 /// the windows they stand for: the same handle, so a well that moves moves its window.
 ///
@@ -40,6 +55,7 @@ pub struct Wells {
     /// whose new well reported the place before the old one was let go, keeps the new one.
     reporters: Rc<RefCell<BTreeMap<WellKey, u64>>>,
     generation: Rc<std::cell::Cell<u64>>,
+    content: Option<ContentLookup>,
     /// The places whose own window has mapped here ([`Self::note_mapped`]): a well shows the
     /// skeleton until then, and fades it out after.
     mapped: Rc<RefCell<std::collections::BTreeSet<String>>>,
@@ -69,6 +85,17 @@ impl Wells {
         Self::default()
     }
 
+    /// Lend the shell's wells the live pictures this host draws itself. Other widget trees
+    /// get no lookup. Resolving each time also lets a host end a stream between layouts.
+    #[must_use]
+    pub fn with_content(
+        mut self,
+        lookup: impl Fn(&str) -> Option<Rc<dyn WellContent>> + 'static,
+    ) -> Self {
+        self.content = Some(Rc::new(lookup));
+        self
+    }
+
     /// This handle as `part`'s: what it places is the well that part laid out, so two parts
     /// drawing one place keep both wells instead of the last one winning.
     #[must_use]
@@ -77,6 +104,7 @@ impl Wells {
             placed: Rc::clone(&self.placed),
             reporters: Rc::clone(&self.reporters),
             generation: Rc::clone(&self.generation),
+            content: self.content.clone(),
             mapped: Rc::clone(&self.mapped),
             pointers: Rc::clone(&self.pointers),
             frames: Rc::clone(&self.frames),
@@ -381,14 +409,13 @@ thread_local! {
     static NEXT_WELL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// A place's window, at the rectangle the well stands at: the app's own window shows there, so
-/// the well draws nothing and takes no input.
+/// A place's window, at the rectangle the well stands at. A shared window's well is read only.
 #[derive(Component, Default)]
 #[component(
     name = "WindowWell",
     role = "Group",
     label = "place",
-    not_in_gallery = "a well draws nothing: the place's own window is composited there, so a gallery window has no well to show"
+    not_in_gallery = "a gallery has no window of the shell to show"
 )]
 pub struct WindowWellProps {
     /// The place whose window shows here: the tab id the shell model gives the window when
@@ -416,6 +443,12 @@ pub struct WindowWell {
     /// part of a display named since) sees it at once, and the handle before forgets it; it
     /// reports its leave to them when it goes, whatever is installed then.
     reported: Option<super::Wells>,
+    /// Only a weak identity survives a frame. Ending a share releases its contents even
+    /// when a well is off screen, and a new stream may start its revisions over.
+    drawn: Option<(std::rc::Weak<dyn WellContent>, u64)>,
+    /// The host collects damage after drawing. Keep the change visible to that walk
+    /// until the host has submitted this frame and called `mark_drawn`.
+    content_damage: bool,
 }
 
 impl WindowWell {
@@ -433,7 +466,29 @@ impl WindowWell {
             rect: Rect::ZERO,
             arrival: tilo_ui_base::motion::CrossFade::new(false),
             reported: None,
+            drawn: None,
+            content_damage: false,
         }
+    }
+
+    fn content(&self) -> Option<Rc<dyn WellContent>> {
+        let lookup = self.reported.as_ref()?.content.as_ref()?;
+        lookup(&self.place)
+    }
+
+    fn content_changed(&self, current: Option<&Rc<dyn WellContent>>) -> bool {
+        match (&self.drawn, current) {
+            (Some((drawn, revision)), Some(content)) => {
+                *revision != content.revision() || !drawn.ptr_eq(&Rc::downgrade(content))
+            }
+            (None, None) => false,
+            _ => true,
+        }
+    }
+
+    fn placeholder(&self) -> tilo_ui_base::a11y::AccessNode {
+        tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Window)
+            .with_item(self.place.clone())
     }
 
     /// The place whose window shows in it.
@@ -480,10 +535,21 @@ impl Widget for WindowWell {
     /// The window of the place it shows, standing here: a page's host fills it with what stands
     /// for that window ([`crate::composition::page::well_place`]).
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
-        Some(
-            tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Window)
-                .with_item(self.place.clone()),
-        )
+        if let Some(content) = self.accessibility_shared() {
+            return Some(content.into_owned());
+        }
+        Some(self.placeholder())
+    }
+
+    fn accessibility_shared(&self) -> Option<tilo_ui_base::a11y::SharedAccessNode> {
+        Some(self.content()?.accessibility(self.rect))
+    }
+
+    fn accessibility_root(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        if let Some(content) = self.accessibility_shared() {
+            return Some(content.node);
+        }
+        Some(self.placeholder())
     }
 
     fn build_layout(
@@ -521,6 +587,14 @@ impl Widget for WindowWell {
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        let content = self.content();
+        self.content_damage |= self.content_changed(content.as_ref());
+        if let Some(content) = content {
+            content.draw(self.rect, ctx);
+            self.drawn = Some((Rc::downgrade(&content), content.revision()));
+            return;
+        }
+        self.drawn = None;
         let (scene, transform, text, theme, _env) = ctx.parts();
         let now = tilo_ui_base::motion::frame_now();
         // The window's own frame is composited over the well: until it maps, the well shows the
@@ -554,9 +628,18 @@ impl Widget for WindowWell {
         }
     }
 
-    /// While the skeleton fades out, the well is dirty; while unmapped its skeleton is still.
+    /// A frame of a watched window can change without a layout change or a shell view patch.
     fn needs_redraw(&self) -> bool {
-        self.arrival.is_moving(tilo_ui_base::motion::frame_now())
+        if self.content_damage {
+            return true;
+        }
+        let content = self.content();
+        self.content_changed(content.as_ref())
+            || (content.is_none() && self.arrival.is_moving(tilo_ui_base::motion::frame_now()))
+    }
+
+    fn mark_drawn(&mut self) {
+        self.content_damage = false;
     }
 
     /// Placement is the only layout the well takes.

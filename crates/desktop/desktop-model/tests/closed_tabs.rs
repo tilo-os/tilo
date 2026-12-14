@@ -341,6 +341,27 @@ tilo_test_env::scenario! {
         assert_eq!(ids(&tree, 20), [30, 32, 31], "no second window under it");
     }
 
+    phase a_private_close_leaves_ordinary_undo_available;
+    {
+        let mut tree = layout();
+        tree.close_tab(31).unwrap();
+        tree.exclude_from_reopen(30);
+        tree.exclude_from_reopen(40);
+        assert!(!tree.workspaces[0].hold_ended(40, "private target"));
+        tree.close_tab(30).unwrap();
+        tree.window_went(40).unwrap();
+        assert!(!tree.workspaces[0].hold_ended(40, "private target"));
+        assert!(tree.reopen_closed_window(30).is_none());
+        assert!(tree.reopen_closed_window(40).is_none());
+        assert_eq!(closes(&tree), 1);
+        assert_eq!(
+            tree.reopen_closed(WorkspaceId::from_u128(1), None).unwrap().tab,
+            31,
+            "the last ordinary close is still the one a reopen restores"
+        );
+        assert_eq!(closes(&tree), 0);
+    }
+
     phase only_a_window_that_went_by_itself_comes_back_to_say_its_app_stopped;
     // The place a stopped app answers in is a window that went away by itself. A window the
     // person closed stays closed until they reopen it, and its app's end is theirs.

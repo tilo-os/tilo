@@ -47,7 +47,7 @@ pub(crate) struct TakeQuestion {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Write this offer in the record of the person's devices.
-    Offer(ContinuityOffer),
+    Offer(Box<ContinuityOffer>),
     /// Say in the record that this device took the offer `from` made at `at_ms`, or did not, and
     /// why not.
     Answer {
@@ -152,7 +152,7 @@ impl CallMoves {
             until_ms,
             call: (call.record.clone(), call.channel.clone()),
         });
-        vec![Effect::Offer(offer)]
+        vec![Effect::Offer(Box::new(offer))]
     }
 
     /// Take every hand-off a step further, as the record and the calls stand `here`.

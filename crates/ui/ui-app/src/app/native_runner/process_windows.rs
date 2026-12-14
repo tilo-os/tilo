@@ -64,6 +64,7 @@ impl<'a, 'b> ProcessWindows<'a, 'b> {
         // The launch's window declared its bar before the loop ran it: it keeps that bar.
         let bar = crate::hosted_window::HostedWindow::new();
         bar.declare(crate::window_toolbar::declared());
+        crate::shell_tabs::adopt_requests(&bar);
         crate::window_link::process_starts();
         Self {
             windows: vec![first],

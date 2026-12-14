@@ -250,7 +250,19 @@ fn widget_shown(kind: WidgetKind, prefs: settings.WidgetPrefs, unfolded: Bool) -
         // The faces it draws are the people here, beside this one: the layout's people are the
         // workspace's members, which is everyone including the person looking, and a widget with
         // no one beside them has nothing to say and stands nowhere.
-        return not device.people.rows.is_empty()
+        if device.people.rows.is_empty() {
+            return false
+        }
+        // The automatic card at the middle of the edge would cover a remote
+        // page's offer or the page itself. The roster stays in the bar. A
+        // card the person asks for, opens or places themselves stays available.
+        if prefs.show == .pause
+            and not asked
+            and not unfolded
+            and not prefs.places.any(p -> p.display == device.screen.output.to_text()) {
+            return not device.windows.all.any(w -> w.focused and w.elsewhere and w.as_page)
+        }
+        return true
     }
     true
 }

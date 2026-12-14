@@ -22,8 +22,8 @@
 # compositor's runtime state (crates/core/launcher/src/system_authority.rs).
 system = 1
 
-# App ↔ shell: the shell-ui connection (crates/ui/ui-core/interface.toml).
-shell-ui = 41
+# App ↔ shell: the shell-ui connection (crates/ui/ui-chrome/interface.toml).
+shell-ui = 42
 
 # App ↔ runtime: every service under [runtime] below
 # (crates/core/runtime-interface/interface.toml).

@@ -27,6 +27,9 @@ use runtime_portal::process_link::{Binding, Descriptor, Packet as _, ToProcess};
 /// draws asks for a file through, as a launched window inherits it.
 fn install_chooser(chooser: Option<Descriptor>) {
     if let Some(chooser) = crate::chooser_of(chooser) {
+        super::hosted::bind_page_picker(super::hosted::SessionPicker(std::sync::Arc::clone(
+            &chooser,
+        )));
         tilo_process_services::process::install_default(
             tilo_process_services::process::current().with_files(chooser),
         );

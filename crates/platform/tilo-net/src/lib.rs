@@ -39,6 +39,9 @@ pub use client::{Lookup, refused_lookup};
 pub use error::NetError;
 pub use url::Url;
 
+mod continuity;
+pub use continuity::page_to_continue;
+
 /// Whether `url` is on an origin browsers treat as secure: `https`, or plain
 /// `http` on this machine, which never leaves it.
 #[must_use]

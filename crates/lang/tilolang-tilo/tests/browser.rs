@@ -3,7 +3,7 @@
 //! site asked, the addresses the settings edit, and a sign-in turned down.
 
 #[cfg(test)]
-mod cases {
+pub(crate) mod cases {
     use crate::common::*;
     use serde_json::{Value as Json, json};
     use std::cell::RefCell;
@@ -30,6 +30,7 @@ mod cases {
     struct Page {
         asked: Rc<RefCell<Vec<Json>>>,
         asks: Rc<RefCell<Json>>,
+        next_navigation: Rc<RefCell<Option<Json>>>,
     }
 
     impl Page {
@@ -70,6 +71,11 @@ mod cases {
             self.asked.borrow_mut().push(ask);
             if op == "asks" {
                 return Ok(self.asks.borrow().to_string());
+            }
+            if op == "navigate"
+                && let Some(answer) = self.next_navigation.take()
+            {
+                return Ok(answer.to_string());
             }
             // The engine stops presenting the page: its next report of itself says so.
             if op == "exit_fullscreen" {
@@ -167,6 +173,12 @@ mod cases {
             self.cancelled.borrow_mut().push(job.to_owned());
             true
         }
+    }
+
+    /// The real app over a page that acknowledges calls and jobs that stay on this device.
+    pub(crate) fn attach_engines(rt: &Runtime) {
+        rt.set_page(Page::default());
+        rt.set_engine(Device::default());
     }
 
     struct Browser {
@@ -313,7 +325,7 @@ mod cases {
                     ("section", Value::text("extensions")),
                 ],
             );
-            self.view("library", vec![Value::resource(&self.root)])
+            self.view("library", vec![Value::resource(&self.opened)])
         }
 
         fn page_view(&self) -> ViewInstance {
@@ -638,15 +650,15 @@ mod cases {
         b
     }
 
-    /// A window's commands are command chords: a browser's new page answers Ctrl+T, the key a
-    /// person presses, never the plain letter a page's own typing takes.
-    /// What the page records of each ask (its steps, a thousand kept) is shown apart from the
-    /// page's window: a step the page writes runs again only what shows the steps, never the
-    /// address bar, the page's banners and controls, so an ask costs what it changed however
-    /// many came before it.
+    /// Reviewing page activity is explicit. Even a long activity log must leave the
+    /// viewport available, without rebuilding the address bar for each step.
     #[test]
     fn a_step_the_page_records_runs_again_only_what_shows_the_steps() {
         let b = Browser::new();
+        b.page(
+            "went_to",
+            &[("url", Value::text("https://example.org/article"))],
+        );
         for _ in 0..300 {
             b.page("read_page", &[]);
         }
@@ -658,6 +670,8 @@ mod cases {
             )
             .unwrap();
         view.poll_patches().unwrap();
+        assert_eq!(of_kind(view.tree(), "ui.WebView").len(), 1);
+        assert!(of_kind(view.tree(), "ui.ListRow").is_empty());
         let before = view.stats();
         let started = std::time::Instant::now();
         b.page("read_page", &[]);
@@ -678,10 +692,39 @@ mod cases {
     }
 
     #[test]
+    fn a_refused_address_can_be_retried_without_losing_the_last_committed_page() {
+        let b = Browser::new();
+        let first = "https://example.org/first";
+        let next = "https://example.org/second";
+        b.page("went_to", &[("url", Value::text(first))]);
+        b.page.next_navigation.replace(Some(json!({
+            "ok":false, "code":"refused", "message":"ERR_NETWORK_ACCESS_DENIED"
+        })));
+        b.page("submit_address", &[("typed", Value::text(next))]);
+        assert_eq!(b.text(&b.opened, "url"), first);
+        let mut window = b.page_view();
+        let state = of_kind(window.tree(), "ui.EmptyState")[0];
+        assert!(text_prop(state, "message").contains("Workspace settings"));
+        assert_eq!(text_prop(state, "action"), "Try again");
+        assert!(of_kind(window.tree(), "ui.WebView").is_empty());
+        let key = state.key.clone();
+        b.page.next_navigation.replace(Some(json!({
+            "ok":true, "url":"https://example.org/final"
+        })));
+        window.fire(&key, "act").unwrap();
+        window.poll_patches().unwrap();
+        assert_eq!(b.page.last()["url"], next);
+        let shown = of_kind(window.tree(), "ui.WebView")[0];
+        assert_eq!(text_prop(shown, "uri"), "https://example.org/final");
+        assert_eq!(b.text(&b.opened, "retry_address"), "");
+        assert!(of_kind(window.tree(), "ui.EmptyState").is_empty());
+    }
+
+    #[test]
     fn the_new_page_action_answers_ctrl_t() {
         let b = Browser::new();
         let new_page = b
-            .chord("new_page")
+            .chord("new_related_page")
             .expect("the browser declares its new page");
         assert!(
             new_page.eq_ignore_ascii_case("ctrl+t"),
@@ -694,6 +737,79 @@ mod cases {
             private.eq_ignore_ascii_case("ctrl+shift+p"),
             "the commands beside it keep their chords: {private}"
         );
+    }
+
+    #[test]
+    fn child_pages_keep_their_browsing_mode_and_private_downloads_stay_in_their_window() {
+        let b = Browser::new();
+        let private = returned_ref(b.run("new_private_page", &[("b", Value::resource(&b.root))]));
+        let p = Value::resource(&private);
+        let from_menu = returned_ref(b.run("new_related_page", &[("p", p.clone())]));
+        let from_link = returned_ref(b.run(
+            "open_from_page",
+            &[
+                ("p", p.clone()),
+                ("url", Value::text("https://example.org/child")),
+                ("popup", Value::Bool(false)),
+            ],
+        ));
+        assert_ne!(from_link, from_menu);
+        assert_eq!(b.text(&from_menu, "url"), "");
+        assert_eq!(b.text(&from_link, "url"), "https://example.org/child");
+        for child in [from_menu, from_link] {
+            let value = Value::resource(&child);
+            assert_eq!(b.read(&child, "private_window"), Value::Bool(true));
+            b.page.forget();
+            b.run("opened_page", &[("p", value.clone())]);
+            assert_eq!(b.page.ops(), ["private", "asks"]);
+            b.run(
+                "went_to",
+                &[
+                    ("p", value.clone()),
+                    ("url", Value::text("https://example.org/next")),
+                ],
+            );
+            let view = b.view("page_view", vec![value]);
+            let page = of_kind(view.tree(), "ui.WebView")[0];
+            assert_eq!(page.props.get("continuable"), Some(&Value::Bool(false)));
+            for row in of_kind(view.tree(), "ui.MenuItem") {
+                assert!(!matches!(
+                    text_prop(row, "label").as_str(),
+                    "History" | "Bookmark this page" | "Saved logins"
+                ));
+            }
+        }
+        assert_eq!(b.read(&b.root, "visits"), Value::List(vec![]));
+        let started = b.run(
+            "download",
+            &[
+                ("p", p.clone()),
+                ("url", Value::text("https://example.org/secret.pdf")),
+                ("name", Value::text("secret.pdf")),
+            ],
+        );
+        assert_eq!(b.device.started.borrow()[0].1["private_window"], true);
+        let InvokeOutcome::Done(started) = started else {
+            panic!("the local engine accepted the download")
+        };
+        assert!(!b.rt.project(&started).to_string().contains("secret.pdf"));
+        b.job_stands("browser-1", json!({"done": 2048,"total":4096}));
+        assert_eq!(b.read(&b.root, "downloads"), Value::List(vec![]));
+        let view = b.view("private_downloads", vec![p]);
+        assert_eq!(row_secondary(&view, "secret.pdf"), "2 kB of 4.1 kB");
+        let cancel = button_key(&view, "Cancel");
+        view.fire(&cancel, "press").unwrap();
+        assert_eq!(b.device.cancelled.borrow().as_slice(), ["browser-1"]);
+        assert!(!view_texts(&b.page_view()).join(" ").contains("secret.pdf"));
+        // A request for a private retry delivered to another page starts no network job.
+        b.page(
+            "download",
+            &[
+                ("url", Value::text("https://example.org/secret.pdf")),
+                ("again", Value::text("browser-1")),
+            ],
+        );
+        assert_eq!(b.device.started.borrow().len(), 1);
     }
 
     tilo_test_env::scenario! {
@@ -748,7 +864,7 @@ mod cases {
                 [(
                     "download".to_owned(),
                     json!({"url": "https://example.org/report.pdf", "name": "report.pdf",
-                        "request": "0f3c"})
+                        "request": "0f3c", "private_window":false})
                 )],
                 "the engine is asked with the handle alone"
             );
@@ -889,6 +1005,61 @@ mod cases {
                 b.device.started.borrow().is_empty(),
                 "the Browser fetches nothing of it"
             );
+        }
+
+        phase the_chooser_owns_the_destination_and_the_page_owns_its_transfer;
+        {
+            let b = Browser::new();
+            let seen = |receipt: &str, state: &str, name: &str, path: &str| {
+                b.page("note_extension_download", &[
+                    ("id", Value::Int(5)),
+                    ("state", Value::text(state)),
+                    ("name", Value::text(name)),
+                    ("url", Value::text("")),
+                    ("path", Value::text(path)),
+                    ("received", Value::Int(1024)),
+                    ("total", Value::Int(2048)),
+                    ("error", Value::text("")),
+                    ("transfer", Value::text(receipt)),
+                ]);
+            };
+            seen("original", "progress", "report.pdf", "");
+            let view = b.page_view();
+            let second = returned_ref(b.run("new_page", &[("b", Value::resource(&b.root))]));
+            let other_page = || b.view("page_view", vec![Value::resource(&second)]);
+            assert_eq!(b.read(&b.root, "downloads"), Value::List(vec![]));
+            assert!(plain_button(&other_page(), "Cancel").is_none());
+            assert!(!view_texts(&other_page()).join(" ").contains("report.pdf"));
+            let cancel = button_key(&view, "Cancel");
+            view.fire(&cancel, "press").unwrap();
+            assert_eq!(b.page.last()["op"], "cancel_download");
+            assert_eq!(b.page.last()["job"], "original");
+            seen("original", "cancelled", "report.pdf", "");
+            let view = b.page_view();
+            assert_eq!(row_secondary(&view,"report.pdf"), "Cancelled");
+            assert!(plain_button(&view, "Retry").is_none(), "a one-time response cannot be replayed");
+            seen("other-window", "choosing", "report.pdf", "");
+            let view = b.page_view();
+            assert_eq!(row_secondary(&view, "report.pdf"), "Choose where to save the file");
+            assert!(plain_button(&view, "Open").is_none());
+            assert_eq!(row_secondary(&other_page(), "report.pdf"), "Cancelled");
+            seen("other-window", "complete", "July report.pdf", "chosen/only-this-file");
+            let view = b.page_view();
+            assert_eq!(row_secondary(&view, "July report.pdf"), "Saved");
+            assert!(!view_texts(&view).join(" ").contains("chosen/"));
+            view.fire(&button_key(&view, "Open"), "press").unwrap();
+            assert_eq!(b.files.opened.borrow().as_slice(), ["chosen/only-this-file"]);
+            let downloads = b.rt.project(&b.read(&b.root, "downloads"));
+            assert_eq!(downloads["items"].as_array().map(Vec::len), Some(2));
+            assert_eq!(b.read(&b.opened, "downloads"), Value::List(vec![]));
+            seen("new-download", "progress", "later.pdf", "");
+            seen("new-download", "choosing", "later.pdf", "");
+            b.page("close_page", &[]);
+            let other = other_page();
+            assert_eq!(row_secondary(&other, "July report.pdf"), "Saved");
+            assert!(!view_texts(&other).join(" ").contains("later.pdf"));
+            assert!(plain_button(&other, "Cancel").is_none());
+            assert_eq!(b.rt.project(&b.read(&b.root, "downloads")), downloads);
         }
 
         phase a_finished_download_opens_where_its_job_saved_it;
@@ -1377,7 +1548,7 @@ mod cases {
         {
             let b = Browser::new();
             let made = returned_ref(b.run("new_private_page", &[("b", Value::resource(&b.root))]));
-            assert_eq!(b.read(&made, "shared"), Value::Bool(false));
+            assert_eq!(b.read(&made, "private_window"), Value::Bool(true));
 
             b.run("opened_page", &[("p", Value::resource(&made))]);
             assert_eq!(
@@ -1629,6 +1800,10 @@ mod cases {
             let app = App::compile(SOURCE, &[files.meta().clone(), print_centre.meta().clone()]);
             app.load(&rt);
             let files_root = rt.create_root("Files").expect("the Files root");
+            let browser = rt.create_root("Browser").unwrap();
+            let page = returned_ref(
+                Browser::call(&app, &rt, "new_page", &[("b", Value::resource(&browser))]).unwrap(),
+            );
             let dispatch = Dispatch::new();
             rt.set_foreign_invoker(dispatch.clone());
 
@@ -1636,7 +1811,7 @@ mod cases {
                 &app,
                 &rt,
                 "reveal_download",
-                &[("path", Value::text("/home/ada/Downloads/report.pdf"))],
+                &[("p", Value::resource(&page)), ("path", Value::text("/home/ada/Downloads/report.pdf"))],
             )
             .unwrap_or_else(|error| panic!("the download is shown: {error:?}"));
             let InvokeOutcome::Waits { run, .. } = out else {
@@ -1663,7 +1838,7 @@ mod cases {
             );
 
             // Nothing to show for a download that was never saved.
-            let refused = Browser::call(&app, &rt, "reveal_download", &[("path", Value::text(""))]);
+            let refused = Browser::call(&app, &rt, "reveal_download", &[("p", Value::resource(&page)), ("path", Value::text(""))]);
             assert!(refused.is_err(), "a download with no path shows nothing");
         }
 
@@ -2268,6 +2443,7 @@ mod cases {
                 &b.rt,
                 "open_download",
                 &[
+                    ("p", Value::resource(&b.opened)),
                     ("name", Value::text("report.pdf")),
                     ("path", Value::text("")),
                 ],
@@ -2278,6 +2454,7 @@ mod cases {
             b.run(
                 "open_download",
                 &[
+                    ("p", Value::resource(&b.opened)),
                     ("name", Value::text("report.pdf")),
                     ("path", Value::text("/home/ada/report.pdf")),
                 ],
@@ -2791,7 +2968,7 @@ mod cases {
                 "open_library",
                 &[("b", Value::resource(&b.root)), ("section", Value::text("bookmarks"))],
             );
-            let view = b.view("library", vec![Value::resource(&b.root)]);
+            let view = b.view("library", vec![Value::resource(&b.opened)]);
             let shell = of_kind(view.tree(), "ui.NavShell");
             let shell = shell.first().expect("the library's window");
             assert_eq!(shell.props.get("title"), Some(&Value::text("Bookmarks")));
@@ -2833,7 +3010,7 @@ mod cases {
                 &[("b", Value::resource(&b.root)), ("query", Value::text("kitchen"))],
             );
             let rows = |b: &Browser| {
-                let view = b.view("library", vec![Value::resource(&b.root)]);
+                let view = b.view("library", vec![Value::resource(&b.opened)]);
                 of_kind(view.tree(), "ui.ListRow")
                     .into_iter()
                     .filter_map(|row| match row.props.get("title") {

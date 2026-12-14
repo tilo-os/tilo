@@ -183,6 +183,32 @@ fn copy_to_workspace(
     false
 }
 
+fn reopen_window(
+    shared: &mut Shared,
+    tiles: &mut dyn TileSource,
+    ops: &mut Vec<RowOp>,
+    tab: TabId,
+) -> bool {
+    if shared.tree.excluded_from_reopen(tab) {
+        return false;
+    }
+    let reopened = shared.tree.reopen_closed_window(tab);
+    if reopened.is_none() {
+        // The tab stands as the card that says its app is not here, with no close under
+        // it: its card asks the app for the window again in that same place.
+        let standing = shared.tree.workspaces.iter().find_map(|workspace| {
+            workspace
+                .tabs()
+                .find(|found| found.id == tab)
+                .map(|tab| (workspace, tab))
+        });
+        if let Some((workspace, tab)) = standing {
+            tiles.reopened(workspace, tab, None);
+        }
+    }
+    put_back(shared, tiles, ops, reopened)
+}
+
 fn apply(
     shared: &mut Shared,
     tiles: &mut dyn TileSource,
@@ -226,23 +252,7 @@ fn apply(
             let reopened = shared.tree.reopen_closed(workspace, app.as_deref());
             put_back(shared, tiles, ops, reopened)
         }
-        Admitted::ReopenWindow(tab) => {
-            let reopened = shared.tree.reopen_closed_window(tab);
-            if reopened.is_none() {
-                // The tab stands as the card that says its app is not here, with no close under
-                // it: its card asks the app for the window again in that same place.
-                let standing = shared.tree.workspaces.iter().find_map(|workspace| {
-                    workspace
-                        .tabs()
-                        .find(|found| found.id == tab)
-                        .map(|tab| (workspace, tab))
-                });
-                if let Some((workspace, tab)) = standing {
-                    tiles.reopened(workspace, tab, None);
-                }
-            }
-            put_back(shared, tiles, ops, reopened)
-        }
+        Admitted::ReopenWindow(tab) => reopen_window(shared, tiles, ops, tab),
         Admitted::Strip(workspace, strip) => switched(shared, workspace, Some(strip)),
         Admitted::Workspace(workspace) => switched(shared, workspace, None),
         Admitted::Launch(app, float) => pushed(ops, open(tiles, shared, &app, float, None)),

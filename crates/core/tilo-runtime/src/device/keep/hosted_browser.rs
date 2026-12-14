@@ -117,8 +117,7 @@ pub const TITLE: &str = "Browser";
 /// `app.so.tilo.browser#open` starts its window here.
 pub const PROVIDER: &str = APP;
 
-/// The record a workspace's Browser window opens on, in the workspace's Browser app: one per
-/// workspace, so opening Browser again attaches to the window already holding it.
+/// The record reserved for placing the VM. The window reports its own page separately.
 const RECORD: &str = tilo_workspace_service::environment::VM_RECORD;
 
 /// Browser, as the app this host places, is a declared type: the thing a workspace opens here.
@@ -276,8 +275,6 @@ struct Open {
     /// The workspace, by its UUID, as its VM is named.
     workspace: String,
     window: Window,
-    /// The record the window was opened on.
-    record: String,
     /// The device the workspace lists for it, forgotten when it stops.
     device: DeviceCert,
     /// The devices whose frames this host handed the window: what the window
@@ -288,7 +285,7 @@ struct Open {
 impl Open {
     /// The window as its page actions name it: its provider and the page it was opened on.
     fn page(&self) -> PageWindow {
-        PageWindow::new(self.window.provider.clone(), &self.record)
+        PageWindow::new(self.window.provider.clone(), &self.window.record)
     }
 
     /// `caller`'s frames are handed to the window from now on, and its
@@ -1344,6 +1341,7 @@ impl HostedBrowsers {
             let window = Window {
                 device: device.device_public_key,
                 provider: started.provider,
+                record: started.record,
             };
             Ok((window, device))
         });
@@ -1370,7 +1368,6 @@ impl HostedBrowsers {
             Open {
                 workspace: workspace.to_owned(),
                 window: window.clone(),
-                record: record.to_owned(),
                 device,
                 callers: std::collections::HashSet::new(),
             },
@@ -1612,18 +1609,16 @@ impl HostedBrowsers {
             });
         };
         let placed = Arc::clone(self);
-        let record = RECORD.to_owned();
-        let opening = record.clone();
         let placement =
-            tokio::task::spawn_blocking(move || placed.place(&name, workspace_id, &opening))
+            tokio::task::spawn_blocking(move || placed.place(&name, workspace_id, RECORD))
                 .await
                 .unwrap_or_else(|error| Err(format!("the placement ended: {error}")));
         match placement {
-            Ok(_) => Ok(InvocationReceipt {
+            Ok(window) => Ok(InvocationReceipt {
                 invocation: request.invocation,
                 status: ReceiptStatus::Completed {
                     output: tilo_actions::ActionOutput {
-                        value: Some(serde_json::json!({ "record": record })),
+                        value: Some(serde_json::json!({ "record": window.record })),
                         ..tilo_actions::ActionOutput::default()
                     },
                 },
@@ -2048,7 +2043,7 @@ impl ActionProvider for HostedBrowsers {
                 provider: up.window.provider.clone(),
                 app_id: APP.to_owned(),
                 workspace: up.workspace.clone(),
-                document_id: up.record.clone(),
+                document_id: up.window.record.clone(),
                 browsable: true,
                 live: false,
             });

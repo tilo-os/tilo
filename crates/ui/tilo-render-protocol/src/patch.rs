@@ -752,6 +752,9 @@ pub enum ToUi {
     /// How the person's last add of an emoji ([`ToApp::AddEmoji`]) went: added under the name it
     /// was given, or why not, in the person's words.
     EmojiAdded(Result<String, String>),
+    /// The device-local document this page engine serves, or a second one the shell
+    /// should open beside it. Only the item id goes to the shell.
+    PageItem { item: String, beside: bool },
 }
 
 /// One of the workspace's emoji as a window is sent it ([`ToUi::Emoji`]): its name, without

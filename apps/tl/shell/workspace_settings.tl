@@ -782,7 +782,24 @@ view ws_permissions(
             )
             // Who may not give permissions sees what is given.
             if p.manage {
-                ws_composer(s)
+                // The dispatch asks for this privileged change without a press
+                // anchor. Its usual banner is behind this sheet. Show the same
+                // question here until it is answered, in place of another Grant.
+                let current = layout.workspaces.find(w -> w.current)?.key ?? ""
+                let grant = waiting()
+                    .find(
+                        q -> current != ""
+                            and q.asked?.workspace == current
+                            and q.asked?.action == "session.services#grant"
+                            and q.asked?.by?.device != .none
+                            and q.asked?.pressed == .none
+                            and answered_here(q),
+                    )
+                if let pending = grant {
+                    asked_card(pending)
+                } else {
+                    ws_composer(s)
+                }
             }
         }
         if let documents = p.documents {

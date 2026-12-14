@@ -5,7 +5,9 @@
 //! It is the person's, not the workspace's and not a device's: it is kept in the workspace, so
 //! every device of theirs shows the layout the way they left it, and the people they work with
 //! see where they are looking ([`PersonView::front_strip`]). What a display shows — its windows
-//! and whether one of them covers it — is the device's, and stays on it.
+//! and whether one of them covers it — is the device's, and stays on it. In a group
+//! containing pages on different devices, each display also keeps its own selected tab.
+//! The same is true of the group in front when those pages stand side by side.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -247,12 +249,16 @@ impl PersonView {
             return view;
         };
         for strip in &workspace.strips {
-            if let Some(group) = tree.active_group.get(&strip.id) {
+            if let Some(group) = tree.active_group.get(&strip.id)
+                && !crate::window_share::independent_page_group(strip, *group)
+            {
                 view.front_group.insert(strip.id, *group);
             }
             let mut after = None;
             for group in &strip.window_groups {
-                view.front_tab.insert(group.id, group.active_tab);
+                if !crate::window_share::pages_on_distinct_devices(&group.tabs) {
+                    view.front_tab.insert(group.id, group.active_tab);
+                }
                 view.widths.insert(group.id, group.width);
                 if group.maximized {
                     view.maximized.insert(group.id);
@@ -405,6 +411,17 @@ impl PersonView {
     /// Show the workspace `id` of `tree` as this view says. A strip, a group or a tab the view names and the
     /// layout no longer holds is left out: what it named is gone. Whether anything changed.
     pub fn applied(&self, tree: &mut Layout, id: WorkspaceId) -> bool {
+        self.apply_to(tree, id, false)
+    }
+
+    /// Apply a view that arrived on a device whose own selection the layout fold
+    /// already preserved. An older view can still name a tab in a group of independent
+    /// pages. An explicit activation on this device continues to use its own layout.
+    pub fn applied_on_device(&self, tree: &mut Layout, id: WorkspaceId) -> bool {
+        self.apply_to(tree, id, true)
+    }
+
+    fn apply_to(&self, tree: &mut Layout, id: WorkspaceId, keep_local_pages: bool) -> bool {
         let mut changed = false;
         let Some(workspace) = tree.workspaces.iter_mut().find(|held| held.id() == id) else {
             return false;
@@ -422,6 +439,7 @@ impl PersonView {
             if let Some(group) = self.front_group.get(&strip.id)
                 && strip.window_groups.iter().any(|held| held.id == *group)
                 && tree.active_group.get(&strip.id) != Some(group)
+                && !(keep_local_pages && crate::window_share::independent_page_group(strip, *group))
             {
                 tree.active_group.insert(strip.id, *group);
                 changed = true;
@@ -429,6 +447,8 @@ impl PersonView {
             for group in &mut strip.window_groups {
                 if let Some(tab) = self.front_tab.get(&group.id)
                     && group.active_tab != *tab
+                    && !(keep_local_pages
+                        && crate::window_share::pages_on_distinct_devices(&group.tabs))
                     && group.tabs.iter().any(|held| held.id == *tab)
                 {
                     group.active_tab = *tab;

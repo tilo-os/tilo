@@ -114,6 +114,7 @@ tilo-devices-show-notice = Show a notification on your other devices
 tilo-devices-answer-notice = Answer a notification shown from another device
 tilo-devices-retire-notice = Take a notification off your other devices
 tilo-devices-offer-continuity = Offer the app this device has in front to your other devices
+tilo-devices-withdraw-page = Stop offering this page on your other devices
 tilo-devices-answer-continuity = Take an app offered from another device, or put it away
 tilo-devices-show-window-on-device = Show a window on another of your devices
 tilo-devices-woke = Say a device is awake again

@@ -23,7 +23,24 @@ pub type Page = Rc<RefCell<Option<PageSession>>>;
 /// they brought, whatever the app asks of it. A page the window already started for the person
 /// goes.
 pub fn browse_as_visitor(page: &Page) {
-    page.borrow_mut().replace(visitor_session());
+    let profile = if page
+        .borrow()
+        .as_ref()
+        .is_some_and(PageSession::withholds_captures)
+    {
+        Disposable::PrivateVisitor
+    } else {
+        Disposable::Visitor
+    };
+    // An agent starts afresh even if this window already showed a person's private page.
+    // The unavailable session itself reports any failure to the window.
+    let _ = install_disposable(page, profile);
+}
+
+/// Engine events arrive between frames, including in a private or visitor window.
+fn wake_window(engine: &SharedEngine) {
+    let wake = ui::WakeHandle::new();
+    engine.set_waker(Box::new(move || wake.wake()));
 }
 
 /// The engine of `page`, made now when the window has none: the window's one page.
@@ -34,12 +51,7 @@ pub fn engine_of(page: &Page) -> SharedEngine {
         session.engine().clone()
     } else {
         let engine = webview::new_page_engine();
-        // What the engine reports — a page's answer, its first frame — arrives off the frame:
-        // the window showing it is woken to take it, so an action waiting on a page call is
-        // answered by the next frame, and a page that loads while nobody touches the window
-        // still shows.
-        let wake = ui::WakeHandle::new();
-        engine.set_waker(Box::new(move || wake.wake()));
+        wake_window(&engine);
         #[cfg_attr(
             target_arch = "wasm32",
             expect(unused_mut, reason = "a web page has no vault")
@@ -115,21 +127,52 @@ pub enum Asked {
 ///
 /// # Errors
 /// The request is no JSON the page reads, or the window keeps no page.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per page request, each its own action"
-)]
 pub fn ask(
     page: &Page,
     request: &str,
     accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
 ) -> Result<Asked, String> {
+    ask_with_picker(page, request, accounts, None)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per page request, each its own action"
+)]
+pub(crate) fn ask_with_picker(
+    page: &Page,
+    request: &str,
+    accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
+    picker: Option<&std::sync::Arc<dyn crate::window::PagePicker>>,
+) -> Result<Asked, String> {
     match codec::decode(request)? {
         // A page opened private starts its window's engine on a fresh, disposable profile. It is
-        // the window's to make before anything else is asked, since it settles which engine the
-        // page has; a page that already started keeps the engine it has.
+        // the window's to make before anything else is asked. Never carry an ordinary profile
+        // into a private page, even if something already asked the window for its engine.
         codec::Ask::Private => {
-            start_private(page)?;
+            let profile = match page.borrow().as_ref() {
+                Some(session) if session.withholds_captures() => None,
+                Some(session) if session.is_private() => Some(Disposable::PrivateVisitor),
+                _ => Some(Disposable::Private),
+            };
+            if let Some(profile) = profile {
+                install_disposable(page, profile)?;
+            }
+            Ok(Asked::Answered(codec::accepted()))
+        }
+        codec::Ask::Visitor => {
+            let isolated = page
+                .borrow()
+                .as_ref()
+                .filter(|session| session.is_private())
+                .map(|session| session.engine().clone());
+            if let Some(engine) = isolated {
+                // A repeated visitor request can only add restrictions. In particular,
+                // it cannot make an existing private window reviewable.
+                engine.hold_departures();
+            } else {
+                install_disposable(page, Disposable::Visitor)?;
+            }
             Ok(Asked::Answered(codec::accepted()))
         }
         // The sites the person brought their sign-ins of open signed in in the page's profile,
@@ -140,6 +183,16 @@ pub fn ask(
             let _ = engine_of(page);
             if page.borrow().as_ref().is_some_and(PageSession::is_private) {
                 return Ok(Asked::Answered(codec::visitor()));
+            }
+            // Opening an ordinary window probes for imported sign-ins. Where the launcher
+            // offered no vault transport, answer the caller without starting an import or
+            // posting a login failure on every page. A configured connection that fails
+            // still reports its error through the usual credential note.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !tilo_action_line::handed::was_handed() {
+                return Ok(Asked::Answered(codec::refused(
+                    crate::page_vault::NO_DAEMON,
+                )));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(profile) = tilo_webview::chromium::browsing_profile() {
@@ -164,7 +217,7 @@ pub fn ask(
         // A page that opens one of the person's website accounts settles its engine before
         // anything else is asked: the account's own, signed in as it, which the window's host
         // opens off this thread. A visitor's page opens none.
-        codec::Ask::Account { account } => open_account(page, &account, accounts),
+        codec::Ask::Account { account, url } => open_account(page, &account, url, accounts),
         // An extension the person chose arrives as the address of its bytes in this device's
         // content store: an app names no host path, so the window reads the package here and
         // hands the engine the bytes.
@@ -213,12 +266,50 @@ pub fn ask(
             Ok(Asked::Answered(codec::accepted()))
         }
         codec::Ask::DownloadAgain { url, job } => {
-            let _ = engine_of(page);
+            let engine = engine_of(page);
+            if picker.is_some() {
+                // A new attempt needs the site's response and a fresh approval.
+                engine.send(WebViewCommand::StartDownload { uri: url });
+                return Ok(Asked::Answered(codec::accepted()));
+            }
             let mut held = page.borrow_mut();
             let session = held
                 .as_mut()
                 .ok_or_else(|| "this window has no page".to_owned())?;
             session.download_again(&url, &job);
+            Ok(Asked::Answered(codec::accepted()))
+        }
+        codec::Ask::CancelDownload { transfer } => {
+            session_of(page, |session| session.cancel_download(&transfer))??;
+            Ok(Asked::Answered(codec::accepted()))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        codec::Ask::Command(WebViewCommand::AnswerDownload {
+            id,
+            leaving: tilo_webview::Leaving::Allowed,
+        }) if picker.is_some() => {
+            let picker = picker
+                .cloned()
+                .ok_or_else(|| "This window has no save dialog".to_owned())?;
+            session_of(page, |session| {
+                session.save_download(id, move |name, source| {
+                    let (send, receive) = std::sync::mpsc::channel();
+                    let cancel = tilo_process_services::portal::PickCancellation::default();
+                    let choice = cancel.clone();
+                    let wake = ui::WakeHandle::new();
+                    let name = name.to_owned();
+                    let started = std::thread::Builder::new()
+                        .name("tilo-page-save".to_owned())
+                        .spawn(move || {
+                            let _ = send.send(picker.save_download(&name, source, &choice));
+                            wake.wake();
+                        });
+                    if let Err(error) = started {
+                        tracing::warn!(%error, "could not start the save dialog");
+                    }
+                    tilo_page_engine::PendingSave::new(receive, move || cancel.cancel())
+                })
+            })??;
             Ok(Asked::Answered(codec::accepted()))
         }
         codec::Ask::PanelClose => {
@@ -258,6 +349,12 @@ pub fn ask(
 /// What a page that asks for a website account is told where its window opens none.
 const NO_ACCOUNTS: &str = "This window cannot open your accounts";
 
+#[cfg(not(target_arch = "wasm32"))]
+fn display_account(engine: SharedEngine) -> SharedEngine {
+    wake_window(&engine);
+    webview::paint::PaintEngine::streaming(engine)
+}
+
 /// Open the person's website account `account` in the window of `page`: the page shows that it
 /// is on its way, the vault is asked for the account's sign-in on the window's own connection,
 /// and `accounts` opens its profile off this thread. A page the window already started for the
@@ -266,12 +363,14 @@ const NO_ACCOUNTS: &str = "This window cannot open your accounts";
 fn open_account(
     page: &Page,
     account: &str,
+    url: Option<String>,
     accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
 ) -> Result<Asked, String> {
     if page.borrow().as_ref().is_some_and(PageSession::is_private) {
         return Ok(Asked::Answered(codec::visitor()));
     }
     let accounts = std::sync::Arc::clone(accounts.ok_or_else(|| NO_ACCOUNTS.to_owned())?);
+    webview::paint::forget_share();
     let (send, arriving) = std::sync::mpsc::channel();
     let wake = tilo_process_services::wake::WakeHandle::new();
     let vault = crate::page_vault::NativeVault::new(wake.clone());
@@ -290,8 +389,12 @@ fn open_account(
     });
     let placeholder: SharedEngine =
         tilo_webview::chromium::UnavailableEngine::new("Opening your account…".to_owned());
-    page.borrow_mut()
-        .replace(PageSession::new_arriving(placeholder, arriving));
+    page.borrow_mut().replace(PageSession::new_arriving_with(
+        placeholder,
+        arriving,
+        url,
+        display_account,
+    ));
     Ok(Asked::Answered(codec::accepted()))
 }
 
@@ -350,48 +453,58 @@ fn keep_listed_accounts(_page: &Page, _accounts: Option<&std::sync::Arc<dyn Acco
 fn open_account(
     _page: &Page,
     _account: &str,
+    _url: Option<String>,
     _accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
 ) -> Result<Asked, String> {
     Err(NO_ACCOUNTS.to_owned())
 }
 
-/// Start the window's page on a fresh, disposable profile, unless it already has one.
-fn start_private(page: &Page) -> Result<(), String> {
-    let mut held = page.borrow_mut();
-    if held.is_some() {
-        return Ok(());
-    }
+/// A fresh Chromium engine with its own disposable profile. Drop the profile immediately
+/// if the engine did not start.
+fn disposable_engine() -> Result<(SharedEngine, std::path::PathBuf), String> {
     let root = tilo_webview::chromium::allocate_private_root()?;
-    let engine = match tilo_ui_webview::new_private_page_engine(&root) {
+    let engine = match webview::new_private_page_engine(&root) {
         Ok(engine) => engine,
         Err(why) => {
             tilo_webview::chromium::release_private_root(&root);
             return Err(why);
         }
     };
-    held.replace(PageSession::new_private(engine, root));
-    Ok(())
+    wake_window(&engine);
+    Ok((engine, root))
 }
 
-/// The page of a window opened for a visitor: a profile of its own, which goes with the window,
-/// and no vault; what the page is about to send (a form, a download, a payment) waits for the
-/// person's answer. A page that cannot start one shows why, never the person's profile instead,
-/// and is given no vault either.
-fn visitor_session() -> PageSession {
-    let unavailable = |why: String| -> SharedEngine {
-        tracing::error!(%why, "a visitor's page could not start a profile of its own");
-        tilo_webview::chromium::UnavailableEngine::new(why)
+#[derive(Clone, Copy)]
+enum Disposable {
+    Private,
+    Visitor,
+    PrivateVisitor,
+}
+
+/// A private window never advertises a page to the shell. An agent never loses its
+/// departure guard. A failed start must keep both out of the person's ordinary profile.
+fn install_disposable(page: &Page, profile: Disposable) -> Result<(), String> {
+    webview::paint::forget_share();
+    let (engine, root) = match disposable_engine() {
+        Ok(started) => started,
+        Err(why) => {
+            page.borrow_mut()
+                .replace(PageSession::unavailable_private(why.clone()));
+            return Err(why);
+        }
     };
-    let session = match tilo_webview::chromium::allocate_private_root() {
-        Ok(root) => {
-            let engine =
-                tilo_ui_webview::new_private_page_engine(&root).unwrap_or_else(unavailable);
+    let session = match profile {
+        Disposable::Private => PageSession::new_private(engine, root),
+        Disposable::Visitor => {
+            PageSession::new_visitor(webview::paint::PaintEngine::streaming(engine), root)
+        }
+        Disposable::PrivateVisitor => {
+            engine.hold_departures();
             PageSession::new_private(engine, root)
         }
-        Err(why) => PageSession::new(unavailable(why)),
     };
-    session.engine().hold_departures();
-    session
+    page.borrow_mut().replace(session);
+    Ok(())
 }
 
 /// Do `act` with the window's page session, refusing when the window keeps no page.
@@ -531,6 +644,57 @@ mod tests {
     use super::*;
     use tilo_webview::{WebViewEvent, test_engine::TestEngine};
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn no_optional_transport_skips_the_startup_notice_but_reports_a_requested_login() {
+        assert!(!tilo_action_line::handed::was_handed());
+        let engine = TestEngine::new();
+        let mut session = PageSession::new(engine.clone());
+        session.set_vault(vault());
+        let page: Page = Rc::new(RefCell::new(Some(session)));
+        let Ok(Asked::Answered(answer)) = ask(&page, r#"{"op":"sign_ins"}"#, None) else {
+            panic!("the window answers its startup check");
+        };
+        let answer: serde_json::Value = serde_json::from_str(&answer).expect("an answer");
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["message"], crate::page_vault::NO_DAEMON);
+        assert!(notes(&page).is_empty(), "no automatic Logins banner");
+
+        // A person choosing Saved logins on an eligible site still hears the failure.
+        assert!(
+            ask(
+                &page,
+                r#"{"op":"credential","credential":"list","origin":"https://example.test"}"#,
+                None,
+            )
+            .is_ok()
+        );
+        let Some(WebViewCommand::Credentials(request)) = engine.commands().pop() else {
+            panic!("the engine must identify the current document");
+        };
+        engine.push_event(WebViewEvent::CredentialResult(
+            tilo_webview::CredentialReply {
+                request_id: request.request_id,
+                action: "status".to_owned(),
+                origin: request.origin,
+                document: "1".to_owned(),
+                success: true,
+                message: String::new(),
+                forms: Vec::new(),
+                capture: None,
+                username: None,
+                late: false,
+                password: None,
+            },
+        ));
+        let said = notes(&page);
+        assert_eq!(said.len(), 1);
+        let note: serde_json::Value = serde_json::from_str(&said[0]).expect("a login note");
+        assert_eq!(note["did"], "list");
+        assert_eq!(note["success"], false);
+        assert_eq!(note["message"], crate::page_vault::NO_DAEMON);
+    }
+
     /// A window opened for an agent starts its page on a profile of its own, which holds none of
     /// the person's cookies, and opens none of the sign-ins they brought when the app asks: it
     /// says it browses as a visitor instead.
@@ -557,8 +721,9 @@ mod tests {
                 .is_private(),
             "the page browses on a profile of its own, not the person's"
         );
-        // Asked to browse privately or to open the sign-ins again, it stays as it is.
+        // Going private may never restore the person's sign-ins or permit a live share.
         let _ = ask(&page, r#"{"op":"private"}"#, None);
+        assert!(page.borrow().as_ref().expect("kept").withholds_captures());
         let Ok(Asked::Answered(again)) = ask(&page, r#"{"op":"sign_ins"}"#, None) else {
             panic!("a visitor's window answers at once");
         };
@@ -585,6 +750,46 @@ mod tests {
             panic!("a visitor's window answers at once");
         };
         assert_eq!(forgot, codec::visitor());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn visitor_and_private_requests_can_only_add_restrictions() {
+        let window = ui::hosted_window::HostedWindow::new();
+        let _scope = ui::window_toolbar::enter(Some(&window));
+        let root = || tilo_webview::chromium::allocate_private_root().expect("an isolated root");
+        let visitor = TestEngine::new();
+        let retained = webview::paint::PaintEngine::streaming(visitor.clone());
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new_visitor(
+            retained.clone(),
+            root(),
+        ))));
+        let visit = r#"{"op":"visitor"}"#;
+        let private = r#"{"op":"private"}"#;
+        assert!(ask(&page, visit, None).is_ok());
+        assert!(visitor.holds_departures());
+        assert!(webview::paint::share_capable());
+        webview::paint::set_share_watched(true);
+        let _ = ask(&page, private, None);
+        assert!(
+            page.borrow()
+                .as_ref()
+                .expect("private")
+                .withholds_captures()
+        );
+        assert!(engine_of(&page).wrapped().is_none());
+        assert!(!webview::paint::share_capable());
+        assert!(!webview::paint::share_watched());
+        drop(retained);
+
+        let isolated = TestEngine::new();
+        page.borrow_mut()
+            .replace(PageSession::new_private(isolated.clone(), root()));
+        assert!(ask(&page, visit, None).is_ok());
+        assert!(isolated.holds_departures());
+        assert!(ask(&page, private, None).is_ok());
+        assert!(page.borrow().as_ref().expect("kept").withholds_captures());
+        assert!(!webview::paint::share_capable());
     }
 
     /// Opens no account, and says so if it is asked.
@@ -736,6 +941,16 @@ mod tests {
             answer["message"], "The site could not be reached",
             "{answer}"
         );
+        let mut page = page.borrow_mut();
+        let session = page.as_mut().expect("the failed page");
+        assert!(
+            std::iter::from_fn(|| session.next_event()).any(|event| matches!(
+                event,
+                WebViewEvent::LoadFailed { uri, error }
+                    if uri == "https://gone.test/" && error == "The site could not be reached"
+            )),
+            "the view also hears the page's load failure"
+        );
     }
 
     /// A navigation to another place in the document the page is on commits no load: it answers
@@ -771,5 +986,102 @@ mod tests {
             }),
             "the page was sent to the new place in its own document"
         );
+    }
+
+    #[test]
+    fn a_retained_view_switches_profiles_and_does_not_repeat_a_committed_navigation() {
+        let ordinary = TestEngine::new();
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new(ordinary.clone()))));
+        let mut view =
+            tilo_ui_model::widget::WebView::new(ordinary.clone()).with_page(Some(Rc::clone(&page)));
+        let url = "https://example.test/read";
+        let _ = navigation(
+            &page,
+            r#"{"op":"navigate","url":"https://example.test/read"}"#,
+        );
+        assert_eq!(answers(&page).len(), 1);
+        let before = ordinary.commands().len();
+        view.open_at(Some(url.to_owned()));
+        assert_eq!(
+            ordinary.commands().len(),
+            before,
+            "the page was already there"
+        );
+
+        // A new view of the same page record must not re-navigate it either.
+        let mut again =
+            tilo_ui_model::widget::WebView::new(ordinary.clone()).with_page(Some(Rc::clone(&page)));
+        again.open_at(Some(url.to_owned()));
+        assert_eq!(ordinary.commands().len(), before);
+
+        // A late private request replaces even a live ordinary profile and fails closed
+        // when this test machine has no Chromium installed.
+        let _ = ask(&page, r#"{"op":"private"}"#, None);
+        let private = engine_of(&page);
+        assert!(page.borrow().as_ref().expect("page").withholds_captures());
+        view.open_at(None);
+        assert!(std::sync::Arc::ptr_eq(view.engine(), &private));
+        assert!(
+            private.wrapped().is_none(),
+            "a private window offers no page"
+        );
+        assert_eq!(ordinary.current_uri().as_deref(), Some(url));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_account_link_opens_once_on_its_own_profile_when_the_engine_arrives() {
+        let link = "https://app.example.test/read";
+        // The page may arrive before or after the first view, and a window opened
+        // by an older app can learn the link from the view alone.
+        for (request, before) in [
+            (
+                r#"{"op":"account","account":"app-1","url":"https://app.example.test/read"}"#,
+                false,
+            ),
+            (r#"{"op":"account","account":"app-1"}"#, true),
+        ] {
+            let codec::Ask::Account { url, .. } = codec::decode(request).expect("an account")
+            else {
+                panic!("this is the account's first address");
+            };
+            let window = ui::hosted_window::HostedWindow::new();
+            let _scope = ui::window_toolbar::enter(Some(&window));
+            let (send, arriving) = std::sync::mpsc::channel();
+            let placeholder = TestEngine::new();
+            let page: Page = Rc::new(RefCell::new(Some(PageSession::new_arriving_with(
+                placeholder.clone(),
+                arriving,
+                url,
+                display_account,
+            ))));
+            let mut view = tilo_ui_model::widget::WebView::new(placeholder.clone())
+                .with_page(Some(Rc::clone(&page)));
+            if before {
+                view.open_at(Some(link.to_owned()));
+            }
+            assert!(placeholder.current_uri().is_none());
+            assert!(!webview::paint::share_capable());
+
+            let account = TestEngine::new();
+            send.send(Ok(Arrived {
+                engine: account.clone(),
+                url: "https://app.example.test/home".to_owned(),
+                held: Box::new(()),
+            }))
+            .expect("the window still holds the page");
+            assert!(answers(&page).is_empty());
+            view.open_at(Some(link.to_owned()));
+            let engine = engine_of(&page);
+            assert!(std::sync::Arc::ptr_eq(view.engine(), &engine));
+            assert!(webview::paint::share_capable());
+            assert_eq!(account.current_uri().as_deref(), Some(link));
+            let opened = account
+                .commands()
+                .into_iter()
+                .filter(|command| matches!(command, WebViewCommand::Navigate(_)))
+                .count();
+            assert_eq!(opened, 1);
+        }
     }
 }

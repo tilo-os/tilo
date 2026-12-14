@@ -828,6 +828,40 @@ fn a_refused_launch_a_service_asked_for_leaves_no_tab() {
 /// How long a test waits for the session's own threads before it is a fault.
 const ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// A VM launch must carry the visitor flag through the daemon's decision and the window's
+/// hand-off. The VM record stays with the placement, never a document the app is asked to join.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_placed_visitors_window_opens_on_the_app_itself() {
+    use tilo_workspace_service::environment::{VM_APP, VM_RECORD};
+
+    let launch = |app: &str, record: &str, visitor| Launch::Record {
+        app: app.to_owned(),
+        record: record.to_owned(),
+        visitor,
+    };
+    let workspace = Workspace::new(WORKSPACE, std::path::PathBuf::new());
+    let placed = launch(VM_APP, VM_RECORD, true);
+    let ask = asked_of(&placed, &workspace, false, Some(42)).expect("the daemon gets a launch");
+    assert_eq!(ask.workspace, WORKSPACE);
+    assert_eq!(ask.window, Some(42));
+    assert_eq!(ask.app, VM_APP);
+    assert!(ask.visitor);
+    assert_eq!(ask.open, None);
+    let opens = window_opens(&placed, None, true).expect("the hosted page opens");
+    assert!(opens.visitor);
+    assert_eq!(opens.record, None);
+    assert_eq!(opens.link, None);
+
+    for invalid in [
+        launch(VM_APP, VM_RECORD, false),
+        launch("so.tilo.notes", VM_RECORD, true),
+        launch(VM_APP, "another-placement", true),
+    ] {
+        assert!(asked_of(&invalid, &workspace, false, Some(42)).is_none());
+    }
+}
+
 /// A hosted window's instance is handed the file its launch opened as the content it is: the same
 /// `File` a chooser gives the app, its hash and its name, never a path its process has nowhere to
 /// read.

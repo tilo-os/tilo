@@ -5,7 +5,7 @@
 # App ↔ shell: what an app and the session shell say on the shell-ui
 # connection the launcher hands the app.
 name = "shell-ui"
-version = 41
+version = 42
 version_const = "crates/ui/ui-chrome/src/floating_surface.rs:FLOATING_SURFACE_PROTOCOL_VERSION"
 encoding = "json"
 served_to_apps = true
@@ -209,6 +209,10 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "FloatingSurfaceClientMessage::open_tab_beside.background" = "bool"
 "FloatingSurfaceClientMessage::open_tab_beside.instance" = "Option<u64> optional"
 "FloatingSurfaceClientMessage::open_tab_beside.target" = "Option<String> optional"
+"FloatingSurfaceClientMessage::page_item" = "struct"
+"FloatingSurfaceClientMessage::page_item.beside" = "bool"
+"FloatingSurfaceClientMessage::page_item.instance" = "Option<u64> optional"
+"FloatingSurfaceClientMessage::page_item.item" = "String"
 "FloatingSurfaceClientMessage::paint_capable" = "unit"
 "FloatingSurfaceClientMessage::paint_stream" = "struct"
 "FloatingSurfaceClientMessage::paint_stream.instance" = "Option<u64> optional"
@@ -710,6 +714,7 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "WindowOffer.find" = "FindAbilities optional"
 "WindowOffer.history" = "Option<HistoryOffer> optional"
 "WindowOffer.options" = "FindOptions optional"
+"WindowOffer.page" = "Option<String> optional"
 "WindowOffer.search" = "SearchOffer optional"
 "WindowTarget" = "struct"
 "WindowTarget.actions" = "Vec<TargetAction>"

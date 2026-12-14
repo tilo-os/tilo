@@ -61,11 +61,17 @@ struct Ask {
 }
 
 impl Hosted {
+    /// A window's device-local page owns its find. Its query and even its address
+    /// stay out of the personal view state that follows the person between devices.
+    fn page_find(&self) -> bool {
+        tilolang_tilo::meta::window_page(&self.bundle.meta).is_some()
+    }
+
     /// Put an empty find for each document this window shows in the person's record, so its bar
     /// draws the find — its field, its count of none — before the person typed in it. Each
     /// document once, and never over a find the window kept already.
     pub(super) fn seed_find(&mut self) {
-        if self.spec.shows != runtime_portal::process_link::Shows::View {
+        if self.spec.shows != runtime_portal::process_link::Shows::View || self.page_find() {
             return;
         }
         let person = self.spec.person.clone();
@@ -234,6 +240,11 @@ impl Hosted {
             hex: false,
             matches: Vec::new(),
         };
+        if self.page_find() {
+            // The page heard the query above, and answers the caller directly. The
+            // shell gets its running find from the current window's search driver.
+            return Ok(answer(&state));
+        }
         self.keep_find_as(&person, &ask.resource, &window, &state)?;
         self.pending_list_find = Some(PendingListFind {
             person,
@@ -702,6 +713,9 @@ impl Hosted {
                 "a window's find is the person's own, and this caller is none",
             )
         })?;
+        if self.page_find() {
+            return Ok(None);
+        }
         let address = addressed(resource, window);
         let held = tilolang_tilo::personal::shown_json(
             &*self.store.port(),
@@ -751,6 +765,9 @@ impl Hosted {
         window: &str,
         state: &tilo_doc::find::FindState,
     ) -> Result<(), Refused> {
+        if self.page_find() {
+            return Ok(());
+        }
         let address = addressed(resource, window);
         let value = serde_json::to_value(state)
             .map_err(|error| Refused::new("action_failed", error.to_string()))?;

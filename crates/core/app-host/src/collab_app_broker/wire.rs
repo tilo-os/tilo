@@ -493,7 +493,7 @@ impl JoinedChannel {
         let current = self
             .state
             .revalidate_admission(&self.route(), &self.verified_identity)?;
-        let Some(status) = tilo_actions::EffectReceiptStatus::from_terminal(update) else {
+        let Some(mut status) = tilo_actions::EffectReceiptStatus::from_terminal(update) else {
             return Err(BrokerError::failed(
                 "only a terminal effect may enter workspace activity".into(),
             ));
@@ -525,6 +525,15 @@ impl JoinedChannel {
                 "only Effects produce durable invocation receipts".into(),
             ));
         }
+        let label = if super::app_asks::on_this_device(&surface.app_id, &offered.resource_kind) {
+            status = tilo_actions::EffectReceiptStatus::from_terminal(
+                &tilo_invocation_journal::device_status(update),
+            )
+            .ok_or_else(|| BrokerError::failed("a terminal effect is required".to_owned()))?;
+            String::new()
+        } else {
+            offered.resource_label
+        };
         let what = tilo_actions::Did::verb(
             tilo_actions::ActionKey::new(
                 &surface.app_id,
@@ -536,7 +545,7 @@ impl JoinedChannel {
         let mut context = tilo_actions::ActionContext::for_resource(
             offered.address.resource,
             offered.resource_kind,
-            offered.resource_label,
+            label,
         )
         .with_app(&surface.app_id, &surface.app_id)
         .with_described(tilo_actions::Described::new(what));
@@ -760,6 +769,19 @@ impl JoinedChannel {
                 &request.message,
                 tilo_actions::remote::RemoteActionMessage::CatalogueRequest { .. }
             );
+        // A prompt may arrive before this route subscribes to invocations. Its lifetime
+        // follows the channel's actual route hold, independent of that subscription.
+        let Self { _hold: hold, .. } = self;
+        let asking_route = hold.as_ref().map(Rc::downgrade);
+        let question_window = self
+            .lease
+            .as_ref()
+            .and_then(|lease| lease.local_media.as_ref())
+            .filter(|app| (&app.app_id, &app.workspace_id) == (&route.app_id, &route.cluster_id))
+            .and_then(|app| {
+                app.question_window
+                    .map(|window| (window, Arc::downgrade(app)))
+            });
         let state = Arc::clone(&self.state);
         let peer_id = self.peer_id;
         // The reminder waits for the person's press's attestation when the shell link still
@@ -884,9 +906,24 @@ impl JoinedChannel {
                     Err(refusal) => return Ok(*refusal),
                 },
             };
+            // Acting as the shell can shed the original device certificate. An invocation
+            // listing read over a page or another device's link still came from elsewhere,
+            // so the store must keep this device's private confirmations out of it.
+            let caller = if (evidence.is_some()
+                || person.is_from_another_device()
+                || person.forwarder().is_some())
+                && matches!(
+                    &request.message,
+                    tilo_actions::remote::RemoteActionMessage::ResourceRead { read, .. }
+                        if read.app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
+                ) {
+                caller.from_another_device()
+            } else {
+                caller
+            };
             // A call of the app's own kept for its person is followed and cancelled where it waits.
             if let Some(answer) =
-                state.answer_kept_app_call(&route.app_id, &caller, &request.message)
+                state.answer_kept_app_call(peer_id, &route.app_id, &caller, &request.message)
             {
                 return answer.await;
             }
@@ -1035,6 +1072,9 @@ impl JoinedChannel {
             }
             .ok_or_else(|| BrokerError::failed("the action provider dropped the request".into()))?;
             Ok(match asking {
+                // If the route ended while the dispatcher was deciding the call, there is
+                // no longer a page that could receive its person's answer.
+                Some(_) if asking_route.is_some_and(|route| route.upgrade().is_none()) => answer,
                 Some((provider, caller, invoke)) => {
                     // A call the person's press in this connection's window made asks there.
                     let pressed = if super::app_asks::waits_for_yes(&answer) {
@@ -1044,7 +1084,21 @@ impl JoinedChannel {
                     } else {
                         None
                     };
-                    state.keep_app_ask((&provider, &app_id), &caller, &invoke, pressed, answer)
+                    let window = match question_window {
+                        Some((instance, app)) if app.upgrade().is_some_and(|app| app.current()) => {
+                            Some(instance)
+                        }
+                        Some(_) => return Ok(answer),
+                        None => None,
+                    };
+                    state.keep_app_ask(
+                        (&provider, &app_id),
+                        &caller,
+                        &invoke,
+                        pressed,
+                        window,
+                        answer,
+                    )
                 }
                 None => answer,
             })

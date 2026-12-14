@@ -3849,6 +3849,69 @@ fn answer_rows(app: &mut local::End, items: &[(&str, &str)]) -> bool {
     asked
 }
 
+/// A change handler can still be working on the previous key when the next key and frame arrive.
+/// The person and the handler must both see every character through the final submit.
+#[test]
+fn a_bound_field_keeps_every_key_while_its_change_handler_is_busy() {
+    let mut page = bound_page("ui.TextInput", &[], Value::text(""));
+    if let Some(ToUi::Open { tree, .. }) = page.first_mut() {
+        let field = &mut tree.children[0];
+        field.binding = Some(crate::Binding {
+            field: None,
+            kind: None,
+            name: "Draft".to_owned(),
+        });
+        for event in ["changed", "submit"] {
+            field
+                .events
+                .insert(event.to_owned(), wire::Event::default());
+        }
+    }
+    let (mut app, mut harness) = drawn(&page);
+    harness.click_named("field").unwrap();
+    harness.relayout();
+    // Several frames go by before the app replies to even the first change.
+    for (key, expected) in [("1", "1"), ("2", "12"), ("7", "127")] {
+        harness.key(key);
+        drawn_window(&mut harness).flush();
+        harness.relayout();
+        assert_eq!(field_text(&harness, "Draft"), expected);
+    }
+    type_without_a_frame(&mut harness, "draft");
+    drawn_window(&mut harness).flush();
+    send(
+        &mut app,
+        &[ToUi::Bound {
+            level: Level::Root,
+            key: "field".to_owned(),
+            value: Value::text("1"),
+            acked: 1,
+        }],
+    );
+    answer_presses(&mut app, &mut harness);
+    harness.relayout();
+    assert_eq!(field_text(&harness, "Draft"), "127draft");
+    harness.key("Enter");
+    drawn_window(&mut harness).flush();
+    let mut text = String::new();
+    let mut submitted = None;
+    for message in sent(&mut app) {
+        match message {
+            ToApp::Splice { shown, insert, .. } => {
+                assert_eq!(shown, text, "the field appended to the previous edit");
+                text.push_str(&insert);
+            }
+            ToApp::Fire { event, value, .. } if event == "changed" => {
+                assert_eq!(value, Some(Value::text(&text)));
+            }
+            ToApp::Fire { event, value, .. } if event == "submit" => submitted = value,
+            _ => {}
+        }
+    }
+    assert_eq!(text, "127draft");
+    assert_eq!(submitted, Some(Value::text("127draft")));
+}
+
 /// An entry bound to view state (`ui.TextInput(entry: true, bind: draft)`, Chat's composer) sends
 /// what it holds, lets go of it, and takes the very next typing without a click to put the
 /// keyboard back: what the person types after a send is the next message, never the sent words
@@ -5220,6 +5283,33 @@ fn page_showing_a_video(
     (view, session)
 }
 
+#[test]
+fn a_focused_web_page_leaves_close_and_cycle_to_the_shell() {
+    use tilo_webview::{WebViewCommand, test_engine::TestEngine};
+    let (_app, mut page) = window();
+    let engine = TestEngine::new();
+    page.page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(engine.clone()));
+    let web = tilo_ui_model::widget::WebView::new(engine.clone())
+        .with_page(Some(std::rc::Rc::clone(&page.page)));
+    page.body = Box::new(web);
+    let mut driver = ui::headless::Driver::new(ui::State::new(), Box::new(page), (800, 640));
+    driver.click_at(120.0, 90.0);
+    let page_keys = || {
+        engine
+            .commands()
+            .into_iter()
+            .filter(|cmd| matches!(cmd, WebViewCommand::Key { down: true, .. }))
+            .count()
+    };
+    press(&mut driver, &[], "w");
+    assert_eq!(page_keys(), 1, "the site can still take ordinary input");
+    press(&mut driver, &["command"], "w");
+    press(&mut driver, &["command"], "Tab");
+    assert_eq!(page_keys(), 1, "tab commands stay with the shell");
+}
+
 /// A page's picture-in-picture request reaches the floating surface the way a player's does:
 /// the window mirrors the page's video where the page draws it, at the picture's shape. The
 /// view asks its engine what video the page shows, and floats it once the answer is here.
@@ -5563,6 +5653,70 @@ fn a_window_showing_a_protected_view_is_withheld_from_captures() {
         harness.capture_protected(),
         "one view of the window is enough"
     );
+}
+
+/// The window makes the page private before the app sends its view. Its first frame,
+/// including a profile error, must be withheld even if the view itself declares nothing.
+#[test]
+fn a_private_page_protects_the_first_frame_of_an_ordinary_view() {
+    let page = [
+        ToUi::Page {
+            request_id: 1,
+            request: br#"{"op":"private"}"#.to_vec(),
+        },
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: UiNode::empty("stack", "page"),
+            front: None,
+            capture_protected: false,
+        },
+    ];
+    let (_app, harness) = drawn(&page);
+    assert!(harness.capture_protected());
+}
+
+#[test]
+fn switching_profiles_answers_any_page_call_left_on_the_previous_profile() {
+    let (mut app, mut window) = window();
+    let ordinary = tilo_webview::test_engine::TestEngine::new();
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(ordinary.clone()));
+    send(
+        &mut app,
+        &[
+            ToUi::Page {
+                request_id: 40,
+                request: br#"{"op":"navigate","url":"https://example.test/first"}"#.to_vec(),
+            },
+            ToUi::Page {
+                request_id: 41,
+                request: br#"{"op":"private"}"#.to_vec(),
+            },
+        ],
+    );
+    window.receive();
+    window.send_turn();
+    assert_eq!(
+        ordinary.current_uri().as_deref(),
+        Some("https://example.test/first")
+    );
+    assert!(window.capture_protected());
+    let answers: Vec<_> = sent(&mut app)
+        .into_iter()
+        .filter_map(|message| match message {
+            ToApp::PageAnswer {
+                request_id: 40,
+                answer,
+            } => Some(answer),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers.len(), 1);
+    let answer: serde_json::Value = serde_json::from_slice(&answers[0]).expect("the answer");
+    assert_eq!(answer["code"], "refused", "{answer}");
 }
 
 /// The shell stands a window for the picture a view floats, and the page's video moving in the

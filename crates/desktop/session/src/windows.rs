@@ -51,6 +51,22 @@ struct TabPlace<'a> {
     focused: bool,
 }
 
+/// A hosted tab can also belong to this very device. Only a remote tab
+/// displays its source, using the name the device publishes for people.
+fn window_host(tile: &TileContent, here: &str) -> (bool, String, String) {
+    match tile {
+        TileContent::HostedWindow {
+            host, host_label, ..
+        } if here.is_empty() || !host.eq_ignore_ascii_case(here) => {
+            let label = tilo_user_identity::device_name(host_label)
+                .and_then(tilo_ui_base::presence::shown_name)
+                .unwrap_or_default();
+            (true, host.clone(), label.to_owned())
+        }
+        _ => (false, String::new(), String::new()),
+    }
+}
+
 /// One window's reading: what it shows, where it stands and what may be pictured of it.
 /// `handle` says what may be pictured: a window whose app holds secrets shows its app's glyph
 /// instead of its picture (`withheld`), and one that is not this device's window shows neither
@@ -69,7 +85,7 @@ fn window_reading(
     // never look alike.
     let icon = tilo_ui_base::icons::app_glyph(&app, None).name().to_owned();
     let preview = match &tab.tile {
-        TileContent::Foreign { .. } if handle.withholds(&app) => "withheld",
+        TileContent::Foreign { .. } if handle.withholds_share(tab.id, &app) => "withheld",
         TileContent::Foreign { .. } => "live",
         _ => "none",
     };
@@ -78,17 +94,7 @@ fn window_reading(
         TileContent::Foreign { surface_id, .. } => handle.window_size(*surface_id),
         _ => None,
     };
-    // A window that runs only on another device may not be pictured here yet: it says which
-    // device it is on. A window hosted here — a tilolang app's, whose instance this device runs —
-    // runs here like any other, so it draws its content, opens tabs and stands in the switcher.
-    let (elsewhere, device, device_name) = match &tab.tile {
-        TileContent::HostedWindow {
-            host, host_label, ..
-        } if here.is_empty() || !host.eq_ignore_ascii_case(here) => {
-            (true, host.clone(), host_label.clone())
-        }
-        _ => (false, String::new(), String::new()),
-    };
+    let (elsewhere, device, device_name) = window_host(&tab.tile, here);
     let controls_desktop = tilo_desktop_model::commands::has_control_at(
         &at.workspace.policy,
         &app,
@@ -104,6 +110,7 @@ fn window_reading(
         },
         // The app as people know it is the device's to name, where the layout publishes the reading.
         origin_app: String::new(),
+        as_page: tilo_desktop_model::window_share::page_window(&app),
         app_key: app,
         icon,
         strip: at.strip_name.to_owned(),

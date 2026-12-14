@@ -114,6 +114,31 @@ An offscreen engine cannot reach the system clipboard; the embedder copies it.
 `page_record` and `page_changed` of its own accord (see "Several actors in one
 tab"). Neither is asked for and neither is answered.
 
+### Saving a download through a Browser window
+
+The host sends `download_prompt` to the originating `tab` with the transfer
+`id`, `url` and suggested `name`. Only that tab can answer it. A person's
+window may send `download_answer` with `allow: true` and
+`save_in_chromium: true` to continue the original response in Chromium.
+The site sees one request, including for a one-use link or a form submission.
+The window receives no `download_request` or cookie data for this transfer.
+Omitting the option keeps the existing handoff for clients running a fetch
+job. Extensions retain their own transfers. A tab holding departures for an
+agent cannot opt into the person's save path.
+
+The `download` events identify the same `tab` and `id`. For a window save,
+`approved` becomes true on acceptance, including if setup then fails.
+The first `progress` ends the prompt. Only `complete` gives a `path` to
+the original window. It names a regular file under
+`--downloads/tilo-download-XXXXXX/<name>`, where `XXXXXX` is a fresh
+six-character suffix. The window opens this file before asking where to
+save, removes the staged file and its empty directory, and reports the
+save once the chooser commits it. Chromium can retain up to 32 active
+and unclaimed window transfers. A `download_cancel` with the owning
+`tab` and `id` cancels its active window transfer. Closing that tab
+cancels unfinished window saves. Shutdown cleans the host's remaining
+staged files.
+
 ### Keys and input methods
 
 `key` carries the key's logical name or text in `key` and, optionally, its
@@ -1139,7 +1164,7 @@ it, for a styled article, a table, a form with every common control and two
 secrets, text in both directions with emoji, and a zoomed page:
 
 ```sh
-cargo build -p tilo-ui --example page-share-probe
+cargo build --locked -p tilo-ui-model --features webview --example page-share-probe
 python3 crates/engines/chromium-host/chromium/tests/page_share.py target/chromium/tilo-chromium-host target/debug/examples/page-share-probe
 ```
 

@@ -323,12 +323,12 @@ impl ShellDesktop {
     /// The apps whose windows keep what they show to themselves, as the
     /// session last learnt them: nothing the desktop names for the
     /// compositor to draw shows one of their windows.
-    pub fn set_withheld_apps(&self, apps: Vec<String>) {
+    pub fn set_withheld_windows(&self, windows: Vec<(String, Option<u64>)>) {
         self.desktop
             .borrow()
             .policy
             .handle()
-            .set_withheld_apps(apps);
+            .set_withheld_windows(windows);
     }
 
     /// Answer `look` and `read` of a window this session does not run, which

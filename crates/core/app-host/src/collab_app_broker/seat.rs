@@ -89,9 +89,23 @@ pub async fn attest(
         tracing::error!(app = %app.app_id, "an app's process cannot be pinned on this system");
         return Attested::Refused;
     };
+    // The seat spent its record of this exact instance while attesting the handoff.
+    // A second window of a running process uses the first window's launch ticket.
+    let question_window = app
+        .continuation_instance
+        .filter(|_| !app.windowless && tilo_desktop_model::window_share::page_window(&app.app_id))
+        .map(|instance| runtime_collab::wire::shell::QuestionWindow {
+            app: app.app_id.clone(),
+            workspace: app.workspace_id.clone(),
+            instance,
+        });
     Attested::App {
         connection,
-        app: VouchedApp { ticket, process: 0 },
+        app: VouchedApp {
+            ticket,
+            process: 0,
+            question_window,
+        },
         process,
     }
 }

@@ -27,6 +27,7 @@ mod code_editor;
 mod common;
 mod contacts;
 mod db_client;
+mod device_pages;
 mod device_view;
 mod diffmerge;
 mod disk_usage;

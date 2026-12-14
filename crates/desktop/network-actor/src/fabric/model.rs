@@ -268,6 +268,30 @@ pub enum PersonalFabricAction {
         sweep: [u8; 16],
         hearing: crate::fabric::speaker_group::SpeakerHearing,
     },
+    /// Take the current page offered to this person's devices. The device record
+    /// identifies the offer but contains no address.
+    RequestPage {
+        workspace: String,
+        tab: u64,
+        shown_ms: i64,
+    },
+    /// A one-time answer on the requesting device's authenticated connection.
+    /// A page that has gone or become private answers without an address.
+    PageAnswer {
+        request_id: [u8; 16],
+        address: Option<PageAddress>,
+    },
+}
+
+/// Only the two sessions handle the link. It must not appear in envelope diagnostics.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PageAddress(pub String);
+
+impl std::fmt::Debug for PageAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PageAddress(…)")
+    }
 }
 
 /// Ephemeral action envelope authenticated by the exact QUIC device route.
@@ -304,6 +328,27 @@ impl PersonalFabricActionEnvelope {
             return Err(FabricError::InvalidAction);
         }
         match &self.action {
+            PersonalFabricAction::RequestPage {
+                workspace,
+                tab,
+                shown_ms,
+            } => {
+                if !valid_fabric_identifier(workspace, 160) || *tab == 0 || *shown_ms <= 0 {
+                    return Err(FabricError::InvalidAction);
+                }
+            }
+            PersonalFabricAction::PageAnswer {
+                request_id,
+                address,
+            } => {
+                if request_id == &[0; 16]
+                    || address
+                        .as_ref()
+                        .is_some_and(|PageAddress(link)| !valid_web_link(link, 2048))
+                {
+                    return Err(FabricError::InvalidAction);
+                }
+            }
             PersonalFabricAction::ResumeMedia {
                 session_id,
                 app_id,
@@ -493,6 +538,22 @@ pub(crate) fn valid_fabric_identifier(value: &str, max: usize) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '/'))
 }
 
+/// Envelope bounds for HTTP links on the personal fabric. The browser sessions also
+/// check the full page address policy before sending and before starting a window.
+fn valid_web_link(url: &str, max_bytes: usize) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !authority.is_empty()
+        && !authority.contains('@')
+        && url.len() <= max_bytes
+        && !url.chars().any(|c| c.is_control() || c == '\\')
+}
+
 fn valid_media_locator(locator: &MediaSourceLocator) -> bool {
     match locator {
         MediaSourceLocator::Workspace { path } => {
@@ -506,21 +567,7 @@ fn valid_media_locator(locator: &MediaSourceLocator) -> bool {
                     )
                 })
         }
-        MediaSourceLocator::RemoteStream { url } => {
-            let Some(rest) = url
-                .strip_prefix("https://")
-                .or_else(|| url.strip_prefix("http://"))
-            else {
-                return false;
-            };
-            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            !authority.is_empty()
-                && !authority.contains('@')
-                && url.len() <= 8192
-                && !url
-                    .bytes()
-                    .any(|byte| byte.is_ascii_control() || byte == b'\\')
-        }
+        MediaSourceLocator::RemoteStream { url } => valid_web_link(url, 8192),
         MediaSourceLocator::AppResource { uri } => {
             let Some((scheme, rest)) = uri.split_once(':') else {
                 return false;

@@ -706,6 +706,7 @@ answer-restarting = Restarting…
 answer-app-closed-after-update = { $app } was closed after the update
 answer-why-closed-after-update = It was still running from before the update. Unsaved changes in it are lost.
 answer-why-unknown-app = No app here opens it.
+answer-why-page-closed = The original page is no longer open.
 answer-why-not-opened = It stopped before its window appeared.
 answer-why-no-sandbox = This computer does not allow the sandbox apps run in. Turn on user namespaces, then try again.
 answer-why-not-built = It ran into a problem while opening. Try again. If it still does not open, close this window and open { $app } again.
@@ -879,14 +880,24 @@ session-window-share-live-unheard-bound = { $count ->
         [one] One more device is in this workspace's calls and shared windows and is not heard here: this device hears { $bound } others at once
        *[other] { $count } more devices are in this workspace's calls and shared windows and are not heard here: this device hears { $bound } others at once
     }
-session-window-share-first-page = Waiting for the window's page from the device that runs it
+session-window-share-live-unreached-unnamed = Waiting to reconnect to shared windows in this workspace.
+session-window-share-live-busy-unnamed = Too many devices are connecting at once. Trying again shortly.
+session-window-share-live-refused-unnamed = This device couldn’t join the workspace’s calls and shared windows.
+session-window-share-page-reconnecting = Reconnecting to the device sharing this page.
+session-window-share-grant-pending = Waiting for the workspace to confirm sharing.
+session-window-share-grant-refused = The workspace couldn’t confirm sharing. Stop and try again.
+session-window-share-permission = You don’t have permission to share windows in this workspace.
+session-window-share-first-page = Waiting for the other device to send the page.
 session-window-share-first-picture = Waiting for the window's first picture
-session-window-share-page-unsent = Waiting for the window's page to go out to the devices showing it
+session-window-share-page-unsent = Preparing the page for viewers.
 session-window-share-pictures-unsent = Waiting for the window's pictures to go out to the devices showing it
-session-window-share-page-withheld = The window's app was asked for its page and has not handed it over
-session-window-share-page-overdue = The device that runs the window was asked for its page and has not sent it
-session-window-share-page-too-large = The window's page is too large to send to the devices showing it
-session-window-share-page-unoffered = Waiting for the window's app to offer its page: the window is shared as its page, never as pictures of it
+session-window-share-page-withheld = The app hasn’t sent the page yet. Trying again.
+session-window-share-page-overdue = The page hasn’t arrived. Waiting for the other device to try again.
+session-window-share-page-too-large = This page is too large to share live.
+session-window-share-page-unoffered = Waiting for the page to open.
+session-window-share-protected = This window is private and can’t be shared.
+session-window-share-unavailable = This window isn’t shared in this workspace.
+session-window-share-page-read-only = Viewers can watch the page but can’t control it.
 
 ## The on-screen readout for the hardware keys.
 desktop-actions-osd = On-screen readout

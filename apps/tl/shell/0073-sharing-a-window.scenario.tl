@@ -43,7 +43,7 @@ scenario "sharing a window" -> Layout {
                     input_allowed: false,
                     streaming: true,
                     waiting_for: "",
-                    viewers: [device.ShareViewer(peer: 1, can_control: false)],
+                    viewers: [device.ShareViewer(peer: "1", can_control: false)],
                 ),
             ],
             watching: [],

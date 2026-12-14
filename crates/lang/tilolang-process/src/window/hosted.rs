@@ -680,24 +680,43 @@ impl Connected {
     }
 }
 
-/// The person's picker for each instance this process was admitted for, by its instance: the
-/// window showing that instance answers its page's file inputs with it. The chooser comes from
-/// the session with the instance, so the window cannot open one of its own.
-static PAGE_PICKERS: std::sync::OnceLock<
-    std::sync::Mutex<
-        std::collections::HashMap<u64, std::sync::Arc<dyn tilo_app_window::window::PagePicker>>,
-    >,
-> = std::sync::OnceLock::new();
+type Picker = Arc<dyn tilo_app_window::window::PagePicker>;
 
-/// The session's chooser as a window asks it: the files a page's input takes, answered with the
-/// person's exact paths, or none when they cancelled.
+/// An instance host can serve several apps, each with its own chooser. A spare window
+/// process is bound once to one app in one workspace. Its later windows arrive over
+/// the same authenticated link, without another copy of the chooser descriptor.
+enum PagePickers {
+    Instances(Mutex<std::collections::HashMap<u64, Picker>>),
+    #[cfg(target_os = "linux")]
+    Bound(Picker),
+}
+
+static PAGE_PICKERS: std::sync::OnceLock<PagePickers> = std::sync::OnceLock::new();
+
+impl PagePickers {
+    fn for_window(&self, instance: Option<u64>, visitor: bool) -> Option<Picker> {
+        let instance = instance.filter(|_| !visitor)?;
+        match self {
+            Self::Instances(pickers) => pickers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&instance)
+                .cloned(),
+            #[cfg(target_os = "linux")]
+            Self::Bound(picker) => Some(Arc::clone(picker)),
+        }
+    }
+}
+
+/// How long the person may take to choose a file for a page.
+const PICKER_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// The session's chooser for the page's file inputs and approved downloads.
 pub struct SessionPicker(pub std::sync::Arc<dyn tilo_dialogs::FilePicker>);
 
 impl tilo_app_window::window::PagePicker for SessionPicker {
     fn pick(&self, files: &tilo_app_window::window::PageFiles) -> Vec<String> {
         use tilo_dialogs::portal::{FileFilter, MultiOutcome, PickRequest, PortalOutcome};
-        /// How long the person may take before the page is told nothing was chosen.
-        const WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
         let mut request = if files.folder {
             PickRequest::directory(&files.title, "")
         } else if files.several {
@@ -716,12 +735,12 @@ impl tilo_app_window::window::PagePicker for SessionPicker {
             request = request.filter(filter);
         }
         let paths = if files.several {
-            match self.0.pick_multiple(request).recv_timeout(WAIT) {
+            match self.0.pick_multiple(request).recv_timeout(PICKER_WAIT) {
                 Ok(MultiOutcome::Selected(paths)) => paths,
                 _ => return Vec::new(),
             }
         } else {
-            match self.0.pick(request).recv_timeout(WAIT) {
+            match self.0.pick(request).recv_timeout(PICKER_WAIT) {
                 Ok(PortalOutcome::Opened(path)) => vec![path],
                 _ => return Vec::new(),
             }
@@ -731,6 +750,69 @@ impl tilo_app_window::window::PagePicker for SessionPicker {
             .map(|path| path.to_string_lossy().into_owned())
             .collect()
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_download(
+        &self,
+        name: &str,
+        mut source: std::fs::File,
+        cancel: &tilo_dialogs::portal::PickCancellation,
+    ) -> Result<Option<(String, String)>, String> {
+        use std::io::Seek as _;
+        use tilo_dialogs::portal::{OpenFileOutcome, PickRequest, is_document_reference};
+        use tilo_ui_base::i18n::widget_text;
+
+        // Only a name goes to the chooser. The page never chooses a folder or sees the
+        // engine's file. The person may give the download another name there.
+        let suggested = name
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|part| !matches!(*part, "." | "..") && !part.contains(char::is_control))
+            .unwrap_or_default();
+        let title = widget_text("widget-filepicker-title-save-file");
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let request = PickRequest::save(&title, "", suggested)
+            .thread_name("tilo-page-save")
+            .cancelled_by(cancel.clone());
+        let opened = match self.0.save_file(request).recv_timeout(PICKER_WAIT) {
+            Ok(OpenFileOutcome::Opened(opened)) => opened,
+            Ok(OpenFileOutcome::Cancelled) => return Ok(None),
+            Ok(OpenFileOutcome::Failed(why)) => return Err(why),
+            Err(_) => {
+                cancel.cancel();
+                return Err(widget_text("save-status-failed"));
+            }
+        };
+        let display_name = opened.display_name().to_owned();
+        let (file, reference) = opened.into_parts();
+        // A PickedFile commits on drop. Disarm it before any fallible step so a failed
+        // copy cannot publish a partial download. Only a confirmed commit counts as saved.
+        let mut destination = file.into_std();
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let reference = reference
+            .as_deref()
+            .filter(|path| is_document_reference(path))
+            .and_then(std::path::Path::to_str)
+            .ok_or_else(|| widget_text("save-status-failed"))?;
+        source
+            .rewind()
+            .and_then(|()| std::io::copy(&mut source, &mut destination))
+            .and_then(|_| destination.sync_all())
+            .map_err(|error| error.to_string())?;
+        drop(destination);
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        self.0
+            .commit_saved(std::path::Path::new(reference))
+            .recv_timeout(PICKER_WAIT)
+            .map_err(|_| widget_text("save-status-failed"))??;
+        Ok(Some((display_name, reference.to_owned())))
+    }
 }
 
 /// Keep `picker` as the chooser of the instance `instance`: a page its window shows asks the
@@ -739,23 +821,27 @@ pub fn keep_page_picker(
     instance: u64,
     picker: std::sync::Arc<dyn tilo_app_window::window::PagePicker>,
 ) {
-    PAGE_PICKERS
-        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(instance, picker);
+    match PAGE_PICKERS.get_or_init(|| PagePickers::Instances(Mutex::default())) {
+        PagePickers::Instances(pickers) => {
+            pickers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(instance, picker);
+        }
+        #[cfg(target_os = "linux")]
+        PagePickers::Bound(_) => tracing::error!("a bound window cannot host another app's picker"),
+    }
 }
 
-/// The chooser the instance `instance` was admitted with, when it had one.
-fn page_picker(
-    instance: Option<u64>,
-) -> Option<std::sync::Arc<dyn tilo_app_window::window::PagePicker>> {
-    PAGE_PICKERS
-        .get()?
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&instance?)
-        .cloned()
+/// The single chooser connection the session handed this app's window process at bind.
+#[cfg(target_os = "linux")]
+pub(super) fn bind_page_picker(picker: SessionPicker) {
+    if PAGE_PICKERS
+        .set(PagePickers::Bound(Arc::new(picker)))
+        .is_err()
+    {
+        tracing::error!("the window process was already given a picker");
+    }
 }
 
 /// The window. See the module docs.
@@ -1249,13 +1335,11 @@ impl HostedWindow {
                 {
                     view.set_app_id(app);
                 }
-                // The page's file inputs ask the person with the chooser the session opened for
-                // this instance, the one place a file is chosen and granted. A click in a window an
-                // agent works is the agent's, and puts no chooser in front of the person: its page
-                // is told nothing was chosen, and files reach it through the page's own action,
-                // which names them.
-                if !self.visitor
-                    && let Some(picker) = page_picker(self.instance)
+                // Only the person's windows may ask where to save a download or choose a file
+                // for an input. A visitor gets no picker, even in a process serving both.
+                if let Some(picker) = PAGE_PICKERS
+                    .get()
+                    .and_then(|pickers| pickers.for_window(self.instance, self.visitor))
                 {
                     view.set_page_picker(picker);
                 }
@@ -1862,6 +1946,29 @@ mod picker_tests {
 
     use super::SessionPicker;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_bound_picker_follows_the_apps_windows_but_never_a_visitor() {
+        use super::{PagePickers, Picker};
+
+        let picker: Picker = Arc::new(SessionPicker(tilo_dialogs::unavailable_picker()));
+        let bound = PagePickers::Bound(Arc::clone(&picker));
+        for instance in [1, 2] {
+            let own = bound.for_window(Some(instance), false).unwrap();
+            assert!(Arc::ptr_eq(&own, &picker));
+            assert!(bound.for_window(Some(instance), true).is_none());
+        }
+        assert!(bound.for_window(None, false).is_none());
+
+        // A host running multiple apps only received the chooser for one instance.
+        let host = PagePickers::Instances(std::sync::Mutex::new(std::collections::HashMap::from(
+            [(1, picker)],
+        )));
+        assert!(host.for_window(Some(1), false).is_some());
+        assert!(host.for_window(Some(1), true).is_none());
+        assert!(host.for_window(Some(2), false).is_none());
+    }
+
     /// A chooser answering what the test says the person chose.
     struct Picks {
         one: Option<PathBuf>,
@@ -1939,6 +2046,146 @@ mod picker_tests {
             cancelled.pick(&files(false, false)).is_empty(),
             "a cancelled chooser answers no paths"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod download_tests {
+    use std::fs::File;
+    use std::io::Write as _;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use super::SessionPicker;
+    use tilo_app_window::window::PagePicker as _;
+    use tilo_dialogs::chooser_service::{
+        Asked, Caller, Choice, Granted, Grants, Opens, Person, Question, Serving, pair,
+    };
+    use tilo_dialogs::portal::PickCancellation;
+
+    const REFERENCE: &str = "/run/tilo/chosen/records/report/renamed.pdf";
+
+    /// The person chooses a different name. The real chooser service hands the descriptor
+    /// over and checks the grant again when the page finishes writing.
+    struct Save {
+        file: Granted,
+        cancel: bool,
+        revoked: bool,
+    }
+
+    impl Person for Save {
+        fn choose(
+            &self,
+            caller: &Caller,
+            _handle: String,
+            question: &Question,
+        ) -> Result<Vec<PathBuf>, Asked> {
+            if self.cancel {
+                return Err(Asked::Cancelled);
+            }
+            if caller.app != "so.tilo.browser"
+                || question.choice() != Choice::Save
+                || question.current_name.as_deref() != Some("report.pdf")
+                || question.title.contains("report.pdf")
+            {
+                return Err(Asked::Failed);
+            }
+            Ok(vec![self.file.host.clone()])
+        }
+    }
+
+    impl Grants for Save {
+        fn grant(&self, _: &Caller, _: &Path, _: Choice) -> Result<Granted, String> {
+            Ok(self.file.clone())
+        }
+
+        fn document(&self, _: &Caller, reference: &Path) -> Option<Granted> {
+            (!self.revoked && reference == self.file.reference).then(|| self.file.clone())
+        }
+    }
+
+    impl Opens for Save {
+        fn open(&self, _: &str, _: &str) -> Result<Option<()>, String> {
+            Ok(None)
+        }
+    }
+
+    impl Save {
+        fn to(path: &Path) -> Self {
+            Self {
+                file: Granted {
+                    host: path.to_owned(),
+                    name: "renamed.pdf".to_owned(),
+                    reference: REFERENCE.into(),
+                    choice: Choice::Save,
+                    save_sibling: Some(".pending".into()),
+                },
+                cancel: false,
+                revoked: false,
+            }
+        }
+
+        fn picker(self) -> std::io::Result<SessionPicker> {
+            let host = Arc::new(self);
+            let serving = Serving {
+                person: Some(host.clone()),
+                grants: host.clone(),
+                opens: host,
+            };
+            let link = pair(serving, "so.tilo.browser", "workspace")?;
+            tilo_dialogs::shell::picker(link, tilo_dialogs::unavailable_picker()).map(SessionPicker)
+        }
+    }
+
+    #[test]
+    fn an_approved_download_replaces_only_the_chosen_file_and_returns_its_reference() {
+        let folder = tempfile::tempdir().unwrap();
+        let chosen = folder.path().join("renamed.pdf");
+        std::fs::write(&chosen, "old").unwrap();
+        let mut source = tempfile::tempfile().unwrap();
+        let bytes = b"%PDF-1.7\n".repeat(16_384);
+        source.write_all(&bytes).unwrap();
+        let saved = Save::to(&chosen)
+            .picker()
+            .unwrap()
+            .save_download("folder/report.pdf", source, &PickCancellation::default())
+            .unwrap();
+        assert_eq!(saved, Some(("renamed.pdf".into(), REFERENCE.into())));
+        assert_eq!(std::fs::read(&chosen).unwrap(), bytes);
+    }
+
+    #[test]
+    fn cancelling_or_failing_a_download_never_commits_the_staged_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let chosen = folder.path().join("renamed.pdf");
+        std::fs::write(&chosen, "old").unwrap();
+        let try_save = |save: Save, source| {
+            save.picker()
+                .unwrap()
+                .save_download("report.pdf", source, &PickCancellation::default())
+        };
+        let gone = PickCancellation::default();
+        gone.cancel();
+        assert_eq!(
+            Save::to(&chosen).picker().unwrap().save_download(
+                "report.pdf",
+                tempfile::tempfile().unwrap(),
+                &gone,
+            ),
+            Ok(None)
+        );
+        let mut cancelled = Save::to(&chosen);
+        cancelled.cancel = true;
+        assert_eq!(try_save(cancelled, tempfile::tempfile().unwrap()), Ok(None));
+        let unreadable = File::create(folder.path().join("write-only")).unwrap();
+        assert!(try_save(Save::to(&chosen), unreadable).is_err());
+        let mut revoked = Save::to(&chosen);
+        revoked.revoked = true;
+        assert!(try_save(revoked, tempfile::tempfile().unwrap()).is_err());
+        let mut unconfined = Save::to(&chosen);
+        unconfined.file.reference = chosen.clone();
+        assert!(try_save(unconfined, tempfile::tempfile().unwrap()).is_err());
+        assert_eq!(std::fs::read(&chosen).unwrap(), b"old");
     }
 }
 

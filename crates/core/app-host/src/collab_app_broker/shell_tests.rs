@@ -33,6 +33,8 @@ const BROWSER: &str = "so.tilo.browser";
 const PAGE: &str = "tl:so.tilo.browser:page-1";
 /// The window the Browser runs in.
 const WINDOW: u64 = 42;
+/// A second tab of the process whose launch ticket names WINDOW.
+const CHILD_WINDOW: u64 = 43;
 
 fn device(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed.wrapping_add(100); 32])
@@ -64,12 +66,14 @@ impl Launched {
             .push((pid, app.to_owned(), workspace.to_owned(), window));
     }
 
-    /// The window the launch of `app` as `pid` in `workspace` runs in.
+    /// The most recent window the seat just connected. The process's ticket below still
+    /// names its first window, as it does when the Browser opens a tab in the same process.
     fn window_of(&self, pid: u32, app: &str, workspace: &str) -> Option<u64> {
         self.0
             .lock()
             .unwrap()
             .iter()
+            .rev()
             .find(|(at, a, w, _)| *at == pid && a == app && w == workspace)
             .and_then(|(.., window)| *window)
     }
@@ -362,7 +366,7 @@ impl crate::services::ResourceServices for DaemonReads {
 /// The device's daemon, its shell linked to it, and the shell's app socket with the launches the
 /// shell recorded.
 struct Device {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     /// The host holding the person's record, kept for the run of the tests that use it.
     record_host: tilo_workspace_service::workspaces::fixtures::TestHost,
     /// The device's daemon, kept for the run of the tests that use it and served records by
@@ -517,7 +521,7 @@ async fn device_serving_by(
     let seat_socket = dir.path().join("seat.sock");
     let seat = seat::AppSocket::bind(&seat_socket).unwrap();
     Device {
-        _dir: dir,
+        dir,
         record_host: host,
         daemon,
         daemon_socket,
@@ -780,6 +784,7 @@ async fn a_vouch_for_a_connection_never_handed_over_is_refused() {
                 app: Some(runtime_collab::wire::shell::VouchedApp {
                     ticket: 1,
                     process: 41,
+                    question_window: None,
                 }),
                 to: runtime_collab::wire::shell::HandedTo::Collaboration,
                 program: None,
@@ -1015,8 +1020,8 @@ fn allow_permission(page: &str) -> tilo_actions::ActionDescriptor {
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
         address: tilo_actions::ActionAddress::new(page, "allow_permission"),
-        resource_kind: "Page".into(),
-        resource_label: "Page".into(),
+        resource_kind: "tl.so.tilo.browser.Page".into(),
+        resource_label: "private-title-4c18".into(),
         action_label: "Allow the site".into(),
         keywords: Vec::new(),
         icon: Some("shield".into()),
@@ -1085,7 +1090,7 @@ fn asking_for(
     (id, origin, wants): (u32, &str, &str),
 ) -> tilo_actions::remote::InvokeRequest {
     tilo_actions::remote::InvokeRequest {
-        asks: false,
+        asks: true,
         invocation: tilo_actions::InvocationId::new(),
         target: tilo_actions::remote::application_action_target(
             workspace,
@@ -1181,9 +1186,65 @@ type Driven<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>
 async fn a_page_prompt_the_browser_raises_waits_for_its_person_in_an_asked_record() {
     // The device key, taken as its daemon takes it, is held for as long as the test runs.
     let (mut asking, _home) = page_asking().await;
+    // The other window has the same app, user and original ticket. It cannot raise a card
+    // for the child's page, whose action only that child's connection publishes.
+    let forged = asking_for(
+        &asking.host.workspace,
+        PAGE,
+        (6, "https://wrong.example", "camera"),
+    );
+    let denied = remote_action(
+        &mut asking.other_window,
+        &asking.other_channel,
+        tilo_actions::remote::RemoteActionMessage::Invoke(forged),
+    )
+    .await;
+    assert!(
+        matches!(
+            denied,
+            tilo_actions::remote::RemoteActionMessage::Receipt(
+                tilo_actions::remote::InvocationReceipt {
+                    status: tilo_actions::remote::ReceiptStatus::Rejected {
+                        error: tilo_actions::remote::ActionCallError::UnknownAction
+                    },
+                    ..
+                }
+            )
+        ),
+        "{denied:?}"
+    );
+    assert!(
+        asking
+            .store
+            .waiting_for_caller(&asking.host.workspace, &asking.person)
+            .is_empty()
+    );
     declining_a_sites_prompt(&mut asking).await;
     withdrawing_a_stopped_prompts_call(&mut asking).await;
     approving_a_sites_prompt(&mut asking).await;
+
+    // A process that disappears before sending its own Cancel must leave no prompt behind.
+    let (_, pending) = raise_prompt(&mut asking, (10, "https://hidden.example", "camera")).await;
+    let changed = tilo_actions::remote::asked::AskedRecords::changed(&*asking.store);
+    drop(asking.browser);
+    tokio::time::timeout(std::time::Duration::from_secs(10), changed)
+        .await
+        .expect("the closing connection withdraws its question")
+        .expect("the store still serves the shell");
+    assert!(
+        asking
+            .store
+            .waiting_for_caller(&asking.host.workspace, &asking.person)
+            .is_empty()
+    );
+    assert!(
+        asking
+            .workspaces
+            .resolve_asked(&asking.person, &resolving(&pending.asked.record, "approve"))
+            .await
+            .expect("a late answer is refused")
+            .is_err()
+    );
 }
 
 /// The device's identity, its key taken as its daemon takes it and the person's devices listed;
@@ -1195,7 +1256,10 @@ struct PageAsking {
     workspaces: Workspaces,
     browser: Endpoint,
     channel: Record,
+    other_window: Endpoint,
+    other_channel: Record,
     store: Arc<tilo_remote_actions::asked::AskedStore>,
+    records: Arc<tilo_invocations::Invocations>,
     person: tilo_actions::remote::Caller,
 }
 
@@ -1209,8 +1273,43 @@ fn page_asking() -> Driven<'static, (PageAsking, crate::test_support::Provisione
         // The person's devices, as the host holding their record answers: this one is listed.
         let host = device_with_shell().await;
         let workspaces = host.record_host.workspaces().clone();
+        let broker = host.daemon.fanout.app_broker().unwrap();
+        broker.serve_invocations(Arc::default());
+        let records = Arc::clone(broker.invocations.get().unwrap());
+        let (other_window, other_channel) =
+            connect_page(&host, WINDOW, "tl:so.tilo.browser:first").await;
+        let (browser, channel) = connect_page(&host, CHILD_WINDOW, PAGE).await;
+        let store = workspaces
+            .asked_store()
+            .expect("the daemon keeps asked records");
+        let person = tilo_actions::remote::Caller::local_person(hex::encode(
+            root(3).verifying_key().to_bytes(),
+        ));
+        (
+            PageAsking {
+                host,
+                workspaces,
+                browser,
+                channel,
+                other_window,
+                other_channel,
+                store,
+                records,
+                person,
+            },
+            home,
+        )
+    })
+}
+
+fn connect_page<'a>(
+    host: &'a Device,
+    instance: u64,
+    page: &'a str,
+) -> Driven<'a, (Endpoint, Record)> {
+    Box::pin(async move {
         host.launched
-            .record(std::process::id(), BROWSER, &host.workspace);
+            .record_in(std::process::id(), BROWSER, &host.workspace, Some(instance));
         let (mut browser, taken) = host.app(&launch_opening(BROWSER, &host.workspace)).await;
         taken.await;
         let channel = browser
@@ -1228,7 +1327,7 @@ fn page_asking() -> Driven<'static, (PageAsking, crate::test_support::Provisione
         );
         let (surface, _) = runtime_collab::SurfacePublication::next(
             None,
-            std::slice::from_ref(&allow_permission(PAGE)),
+            std::slice::from_ref(&allow_permission(page)),
         );
         assert_eq!(
             browser
@@ -1239,24 +1338,7 @@ fn page_asking() -> Driven<'static, (PageAsking, crate::test_support::Provisione
                 .await,
             Ok(Reply::Done)
         );
-        let store = workspaces
-            .asked_store()
-            .expect("the daemon keeps asked records");
-        let person = tilo_actions::remote::Caller::authenticated(
-            root(3).verifying_key().to_bytes(),
-            device(3).verifying_key().to_bytes(),
-        );
-        (
-            PageAsking {
-                host,
-                workspaces,
-                browser,
-                channel,
-                store,
-                person,
-            },
-            home,
-        )
+        (browser, channel)
     })
 }
 
@@ -1276,6 +1358,13 @@ fn raise_prompt<'a>(
         use tilo_actions::remote::{ReceiptStatus, RemoteActionMessage};
         let request = asking_for(&asking.host.workspace, PAGE, prompt);
         let invocation = request.invocation;
+        // A dispatch may already be tracking this call before an app resolves its target.
+        asking.records.record_waiting(
+            &asking.person,
+            &request,
+            Some(&asking.host.workspace),
+            tilo_action_services::workspace_invocations::WaitingReason::NoAllowedDevice,
+        );
         assert_eq!(
             remote_action(
                 &mut asking.browser,
@@ -1290,11 +1379,38 @@ fn raise_prompt<'a>(
             "the call goes on, waiting for its person, rather than refused for want of their \
          yes"
         );
-        let waiting = asking.store.waiting_in(&asking.host.workspace);
+        let workspace = &asking.host.workspace;
+        assert!(
+            asking
+                .records
+                .listed(workspace)
+                .iter()
+                .all(|call| call.request.invocation != invocation),
+            "the broker removed the resolved page call from the workspace's activity"
+        );
+        assert!(asking.store.waiting_in(workspace).is_empty());
+        assert!(asking.store.kept_in(workspace).is_empty());
+        let elsewhere = tilo_actions::remote::Caller::authenticated(
+            root(3).verifying_key().to_bytes(),
+            device(3).verifying_key().to_bytes(),
+        )
+        .from_another_device();
+        assert!(
+            asking
+                .store
+                .waiting_for_caller(workspace, &elsewhere)
+                .is_empty()
+        );
+        let waiting = asking.store.waiting_for_caller(workspace, &asking.person);
         let [asked] = waiting.as_slice() else {
             panic!("the Browser's call is kept as its one asked record: {waiting:?}");
         };
         assert_eq!(asked.invocation, invocation);
+        assert_eq!(asked.asked.record.device.as_deref(), asking.store.here());
+        let placement = asked.asked.pressed.as_ref().unwrap();
+        assert_eq!(placement.instance, CHILD_WINDOW.to_string());
+        assert_eq!(placement.resource, PAGE);
+        assert_eq!(placement.at, None);
         (invocation, asked.clone())
     })
 }
@@ -1349,7 +1465,12 @@ fn declining_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
             },
             "the Browser's follow hears the call ended unrun: the page's no"
         );
-        assert!(asking.store.waiting_in(&asking.host.workspace).is_empty());
+        assert!(
+            asking
+                .store
+                .waiting_for_caller(&asking.host.workspace, &asking.person)
+                .is_empty()
+        );
     })
 }
 
@@ -1372,7 +1493,10 @@ fn withdrawing_a_stopped_prompts_call(asking: &mut PageAsking) -> Driven<'_, ()>
             }
         );
         assert!(
-            asking.store.waiting_in(&asking.host.workspace).is_empty(),
+            asking
+                .store
+                .waiting_for_caller(&asking.host.workspace, &asking.person)
+                .is_empty(),
             "nothing is asked of the person any more"
         );
         assert!(
@@ -1388,12 +1512,114 @@ fn withdrawing_a_stopped_prompts_call(asking: &mut PageAsking) -> Driven<'_, ()>
     })
 }
 
+/// Hold just the next journal write, so the page can follow its approved call between
+/// the person's answer and the provider actually admitting it.
+fn hold_admission(
+    asking: &PageAsking,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let broker = asking.host.daemon.fanout.app_broker().unwrap();
+    let (writing, started) = tokio::sync::oneshot::channel();
+    let writing = Mutex::new(Some(writing));
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Mutex::new(released);
+    broker
+        .journal
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .hold_writes = Some(Arc::new(move || {
+        let Some(writing) = writing.lock().unwrap().take() else {
+            return;
+        };
+        let _ = writing.send(());
+        let _ = released
+            .lock()
+            .unwrap()
+            .recv_timeout(tilo_test_env::hang_bound());
+    }));
+    (started, release)
+}
+
+/// A website can withdraw a request while the person is answering it. Hold the provider
+/// at the journal barrier so the withdrawal definitely precedes delivery to the page.
+#[tokio::test(flavor = "current_thread")]
+async fn a_page_prompt_withdrawn_during_admission_never_reaches_the_window() {
+    use tilo_actions::remote::{ReceiptStatus, RemoteActionMessage};
+    let (mut asking, _home) = page_asking().await;
+    let (invocation, asked) =
+        raise_prompt(&mut asking, (11, "https://meet.example", "camera")).await;
+    let (writing, release) = hold_admission(&asking);
+    let accepted = asking
+        .workspaces
+        .resolve_asked(&asking.person, &resolving(&asked.asked.record, "approve"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(accepted.status, ReceiptStatus::Completed { .. }));
+    tilo_test_env::within("the approved call to reach the journal", writing)
+        .await
+        .unwrap();
+    assert_eq!(
+        remote_action(
+            &mut asking.browser,
+            &asking.channel,
+            RemoteActionMessage::Cancel { invocation }
+        )
+        .await,
+        RemoteActionMessage::CancelResponse {
+            invocation,
+            result: Ok(())
+        }
+    );
+    let followed = remote_action(&mut asking.browser, &asking.channel, following(invocation)).await;
+    assert!(matches!(stands(&followed), ReceiptStatus::Cancelled { .. }));
+    let broker = asking.host.daemon.fanout.app_broker().unwrap();
+    let mut changed = broker.invocation_changes();
+    release.send(()).unwrap();
+    // A window receives the action as soon as its job becomes pending. No app in this
+    // fixture consumes or answers the event, so a delivery remains there until teardown.
+    tilo_test_env::within(
+        "the broker to finish admitting the withdrawn question",
+        async {
+            loop {
+                assert!(
+                    !broker
+                        .pending_invocations
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .any(|call| call.update.invocation() == invocation),
+                    "the withdrawn question was still sent to the page"
+                );
+                if broker
+                    .completed_invocations
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .any(|(_, result)| result.invocation() == invocation)
+                {
+                    break;
+                }
+                changed.changed().await.unwrap();
+            }
+        },
+    )
+    .await;
+}
+
 /// The site asks for the camera again, and this time the person allows it: the Browser is handed
 /// its own call, carrying the approve, and its action answers the page.
 fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
     Box::pin(async move {
         use tilo_actions::remote::ReceiptStatus;
         let (invocation, asked) = raise_prompt(asking, (9, "https://meet.example", "camera")).await;
+        let (writing, release) = hold_admission(asking);
         let at = asked.asked.record.clone();
         let resolve = resolving(&at, "approve");
         let resolved = asking
@@ -1412,8 +1638,32 @@ fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
             "the approve is taken: {resolved:?}"
         );
         assert!(
-            asking.store.waiting_in(&asking.host.workspace).is_empty(),
+            asking
+                .store
+                .waiting_for_caller(&asking.host.workspace, &asking.person)
+                .is_empty(),
             "nothing waits for the person any more"
+        );
+
+        tilo_test_env::within("the approved call to reach the journal", writing)
+            .await
+            .unwrap();
+        let observed = remote_action(
+            &mut asking.browser,
+            &asking.channel,
+            tilo_actions::remote::RemoteActionMessage::Observe {
+                invocation,
+                correlation: 7,
+                wait_ms: None,
+                seen: None,
+            },
+        )
+        .await;
+        release.send(()).unwrap();
+        assert_eq!(
+            stands(&observed),
+            ReceiptStatus::Accepted,
+            "approving the card must not give the page a missing invocation"
         );
 
         // The Browser is handed its own call, carrying the approve: its action answers the page.
@@ -1453,6 +1703,16 @@ fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
             Ok(Reply::Done),
             "the Browser answers the page and ends its call"
         );
+        let journal =
+            std::fs::read_to_string(asking.host.dir.path().join("invocations/records.json"))
+                .unwrap();
+        assert!(
+            journal.contains(&invocation.0.to_string()),
+            "the admission is durable"
+        );
+        assert!(journal.contains("request_digest"));
+        assert!(!journal.contains("private-title-4c18"));
+        assert!(!journal.contains("meet.example"));
     })
 }
 
@@ -1564,13 +1824,22 @@ fn pressed_prompt<'a>(
             }),
             "the call waits for its person"
         );
-        let waiting = store.waiting_in(&host.workspace);
+        let shell = tilo_actions::remote::Caller::local_app(tilo_app_id::apps::SHELL)
+            .acting_for(hex::encode(root(3).verifying_key().to_bytes()));
+        let waiting = store.waiting_for_caller(&host.workspace, &shell);
         let asked = waiting
             .iter()
             .find(|waiting| waiting.invocation == invocation)
             .expect("the call is kept as its asked record");
-        // Withdrawn once read: the person is asked only one question at a time here.
-        store.withdraw(&asked.asked.record, "done looking");
+        // The Browser withdraws without another press when the page stops asking.
+        assert_eq!(
+            remote_action(browser, channel, RemoteActionMessage::Cancel { invocation }).await,
+            RemoteActionMessage::CancelResponse {
+                invocation,
+                result: Ok(())
+            },
+        );
+        assert!(store.waiting_for_caller(&host.workspace, &shell).is_empty());
         (asked.asked.pressed.clone(), asked.asked.facts.by.clone())
     })
 }
@@ -1700,6 +1969,7 @@ async fn a_press_the_app_announces_is_admitted_not_refused() {
         (12, "https://meet.example", "camera"),
     );
     request.target.provider = tilo_actions::remote::OWN_PROVIDER.to_owned();
+    request.asks = false;
     let answered = pressed_action(
         &mut asking.browser,
         &asking.channel,
@@ -2104,6 +2374,7 @@ async fn a_connection_vouched_for_by_no_decided_launch_is_refused() {
                 runtime_collab::wire::shell::VouchedApp {
                     ticket: 999,
                     process: 0,
+                    question_window: None,
                 },
                 pinned,
             )),
@@ -2138,6 +2409,46 @@ async fn a_link_that_ends_leaves_no_launch_it_never_started() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(*launched.1.lock().unwrap(), vec![order.ticket]);
+}
+
+/// A ticket for the Browser is no authority to place a question in another app or workspace.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_page_prompt_must_match_the_launch_its_connection_belongs_to() {
+    use runtime_collab::wire::shell::{QuestionWindow, VouchedApp};
+    let host = device_with_shell().await;
+    let pid = std::process::id();
+    host.launched
+        .record_in(pid, BROWSER, &host.workspace, Some(WINDOW));
+    let ticket = host
+        .launched
+        .ticket_of(pid, BROWSER, &host.workspace)
+        .unwrap();
+    for (app, workspace, instance) in [
+        (APP, host.workspace.as_str(), CHILD_WINDOW),
+        (BROWSER, "another workspace", CHILD_WINDOW),
+        (BROWSER, host.workspace.as_str(), 0),
+    ] {
+        let (connection, _client) = std::os::unix::net::UnixStream::pair().unwrap();
+        let app = VouchedApp {
+            ticket,
+            process: 0,
+            question_window: Some(QuestionWindow {
+                app: app.to_owned(),
+                workspace: workspace.to_owned(),
+                instance,
+            }),
+        };
+        let error = host
+            .shell
+            .vouch(connection.into(), Some((app, own_pidfd())))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("does not belong to this launch"),
+            "{error}"
+        );
+    }
 }
 
 /// A pidfd of this test's own process: what the session hands with a process it attested.
@@ -2196,7 +2507,11 @@ async fn a_native_part_the_shell_started_is_served_as_its_launchs_package() {
         .hand_native(
             std::os::fd::OwnedFd::from(link),
             (
-                runtime_collab::wire::shell::VouchedApp { ticket, process: 0 },
+                runtime_collab::wire::shell::VouchedApp {
+                    ticket,
+                    process: 0,
+                    question_window: None,
+                },
                 own_pidfd(),
             ),
         )
@@ -2232,6 +2547,7 @@ async fn a_native_part_of_no_decided_launch_is_refused() {
                 runtime_collab::wire::shell::VouchedApp {
                     ticket: 999,
                     process: 0,
+                    question_window: None,
                 },
                 own_pidfd(),
             ),
@@ -2263,7 +2579,11 @@ async fn a_device_serving_no_native_part_refuses_its_link() {
         .hand_native(
             std::os::fd::OwnedFd::from(link),
             (
-                runtime_collab::wire::shell::VouchedApp { ticket, process: 0 },
+                runtime_collab::wire::shell::VouchedApp {
+                    ticket,
+                    process: 0,
+                    question_window: None,
+                },
                 own_pidfd(),
             ),
         )

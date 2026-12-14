@@ -48,6 +48,7 @@ impl SpeakersLink {
     pub(crate) fn attach(
         daemon: &tilo_session_client::daemon_documents::DaemonShell,
         local: Option<DeviceId>,
+        wake: tilo_service::Wake,
     ) -> Self {
         let (asks, mut queue) = tokio::sync::mpsc::channel(64);
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -90,8 +91,10 @@ impl SpeakersLink {
                 };
                 told = None;
                 flag.store(true, Ordering::Relaxed);
-                serve(stream, &mut queue, &inbound, local.clone()).await;
+                wake();
+                serve(stream, &mut queue, &inbound, local.clone(), &wake).await;
                 flag.store(false, Ordering::Relaxed);
+                wake();
                 tokio::time::sleep(ASK_AGAIN).await;
             }
         });
@@ -162,6 +165,7 @@ async fn serve(
     queue: &mut tokio::sync::mpsc::Receiver<Frame>,
     heard: &Arc<Mutex<Vec<Heard>>>,
     local: Option<DeviceId>,
+    wake: &tilo_service::Wake,
 ) {
     let (mut reader, mut writer) = tokio::io::split(stream);
     let sending = async {
@@ -186,7 +190,17 @@ async fn serve(
                     let Some((source, envelope)) = read_heard(peer, &envelope, local) else {
                         continue;
                     };
+                    let page = matches!(
+                        &envelope.action,
+                        PersonalFabricAction::RequestPage { .. }
+                            | PersonalFabricAction::PageAnswer { .. }
+                    );
                     heard.lock_recover().push((source, envelope, received_us));
+                    // A page handoff is an explicit press on the other device. Answer
+                    // promptly even when no animation or input wakes this desktop.
+                    if page {
+                        wake();
+                    }
                 }
                 Ok(Frame::Send { .. }) => {}
                 Err(error) => {
@@ -397,6 +411,10 @@ impl Record for DaemonFabric {
 }
 
 impl Speakers for DaemonFabric {
+    fn personal_link_ready(&self) -> bool {
+        self.local.is_some() && self.speakers.attached.load(Ordering::Relaxed)
+    }
+
     fn take_heard(&self) -> Vec<(DeviceId, PersonalFabricActionEnvelope, u64)> {
         self.speakers.take()
     }
@@ -541,7 +559,7 @@ mod tests {
             record.shared(),
             online,
             nearby,
-            SpeakersLink::attach(&daemon.shell(), Some(local)),
+            SpeakersLink::attach(&daemon.shell(), Some(local), Arc::new(|| {})),
             daemon.certificate(),
             Continuity::default(),
         );

@@ -21,6 +21,8 @@ struct Entry {
     id: String,
     windows_personal: bool,
     #[serde(default)]
+    window_page: bool,
+    #[serde(default)]
     sealed: Vec<String>,
     /// Whether search and the Store offer it.
     listed: bool,
@@ -44,6 +46,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut out = String::from("// Gathered by app-fleet's build script. Not edited by hand.\n\n");
     out.push_str("pub(super) const OWN_WINDOWS: &[&str] = &[");
     for entry in listed.iter().filter(|entry| entry.windows_personal) {
+        write!(out, "{:?}, ", entry.id)?;
+    }
+    out.push_str("];\npub(super) const PAGE_WINDOWS: &[&str] = &[");
+    for entry in entries.iter().filter(|entry| entry.window_page) {
         write!(out, "{:?}, ", entry.id)?;
     }
     out.push_str("];\npub(super) const SEALED_KINDS: &[(&str, &str)] = &[");

@@ -5,6 +5,7 @@
 )]
 mod audio;
 mod damage;
+mod downloads;
 mod extension_notification;
 mod extension_omnibox;
 mod extension_permissions;
@@ -359,6 +360,7 @@ fn remove_extension(id: &str) -> ExtensionOutcome {
 struct Shared {
     audio: audio::PageAudio,
     document_size: DocumentSizeReports,
+    downloads: downloads::Transfers,
     popups_can: AtomicBool,
     popups_asked: AtomicBool,
     popups_told: AtomicBool,
@@ -555,7 +557,8 @@ impl Shared {
         self.wake();
     }
 
-    fn event(&self, event: WebViewEvent) {
+    fn event(&self, mut event: WebViewEvent) {
+        self.downloads.receive(&mut event);
         if matches!(event, WebViewEvent::NavigationOutcome { .. }) {
             self.complete_navigation(event);
             return;
@@ -604,7 +607,11 @@ impl Shared {
                         | WebViewEvent::HistoryChanged { .. }
                 )
             };
-            if state(&event) {
+            if let WebViewEvent::DownloadUpdated { id, .. } = &event {
+                events.retain(
+                    |old| !matches!(old, WebViewEvent::DownloadUpdated { id: old_id, .. } if old_id == id),
+                );
+            } else if state(&event) {
                 events.retain(|old| std::mem::discriminant(old) != std::mem::discriminant(&event));
             } else if matches!(
                 &event,
@@ -640,6 +647,7 @@ impl Shared {
     }
 
     fn stop(&self) {
+        self.downloads.close();
         self.stopping.store(true, Ordering::Release);
         self.supervisor_bell.ring();
     }
@@ -991,6 +999,7 @@ impl UnavailableEngine {
         Arc::new(Self {
             message,
             shared: Shared {
+                downloads: downloads::Transfers::default(),
                 audio: audio::PageAudio::default(),
                 text_input: Mutex::default(),
                 native_edit_history: AtomicBool::new(false),
@@ -1196,7 +1205,7 @@ fn spawn_frame_reader(
                     }
                     if matches!(
                         value.get("event").and_then(Value::as_str),
-                        Some("download_prompt" | "download" | "download_runtime" | "ready")
+                        Some("download_runtime" | "ready")
                     ) {
                         hub.broadcast(&value);
                     }
@@ -1360,6 +1369,7 @@ impl HostMode<'_> {
 fn launch_host(
     host: &Path,
     profile: &Path,
+    downloads: &Path,
     extensions: &[String],
     private_root: Option<&Path>,
     mode: HostMode<'_>,
@@ -1395,12 +1405,7 @@ fn launch_host(
     }
     let mut child = command
         .arg(format!("--profile={}", profile.display()))
-        .arg(format!(
-            "--downloads={}",
-            tilo_paths::download_dir()
-                .unwrap_or_else(|| profile.join("downloads"))
-                .display()
-        ))
+        .arg(format!("--downloads={}", downloads.display()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -1673,6 +1678,7 @@ impl ChromiumEngine {
         let extensions = validated_extension_paths(extensions)?;
         let mut cleanup_on_error = PrivateRootCleanup(private_root.clone());
         let profile = &prepare_profile(profile)?;
+        let downloads = downloads::Transfers::for_profile(profile);
         let claim = if mode.alone() {
             None
         } else {
@@ -1681,7 +1687,7 @@ impl ChromiumEngine {
                 shared::Role::Alone => None,
                 shared::Role::Client(stream) => {
                     cleanup_on_error.disarm();
-                    return shared::connect(stream);
+                    return shared::connect(stream, downloads);
                 }
                 shared::Role::Busy(error) => {
                     cleanup_on_error.disarm();
@@ -1692,6 +1698,7 @@ impl ChromiumEngine {
         let (mut child, memory) = launch_host(
             host,
             profile,
+            downloads.directory(),
             &extensions,
             private_root.as_deref(),
             mode,
@@ -1707,7 +1714,10 @@ impl ChromiumEngine {
             let _ = child.wait();
             return Err("Chromium stdout unavailable".into());
         };
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            downloads,
+            ..Shared::default()
+        });
         let tx = Arc::new(CommandQueue::default());
         let routes: Routes = Arc::new(Mutex::new(HashMap::from([(1, Arc::downgrade(&shared))])));
         let download_events = Arc::new(Mutex::new(VecDeque::new()));
@@ -2009,6 +2019,7 @@ impl WebViewEngine for ChromiumEngine {
             .clone();
         let shared = Arc::new(Shared {
             waker: Mutex::new(waker),
+            downloads: self.shared.downloads.another_tab(),
             ..Shared::default()
         });
         let tab = match &self.runtime.link {
@@ -2368,6 +2379,10 @@ impl WebViewEngine for ChromiumEngine {
             .unwrap_or_default()
     }
 
+    fn take_completed_download(&self, id: u32) -> std::io::Result<std::fs::File> {
+        self.shared.downloads.take(id)
+    }
+
     fn set_waker(&self, waker: Box<dyn Fn() + Send + Sync>) {
         if let Ok(mut slot) = self.shared.waker.lock() {
             *slot = Some(Arc::from(waker));
@@ -2378,6 +2393,8 @@ impl WebViewEngine for ChromiumEngine {
 
 impl Drop for ChromiumEngine {
     fn drop(&mut self) {
+        // The runtime can outlive its first tab and still hold its Shared.
+        self.shared.downloads.close();
         let retire = {
             let mut routes = self.runtime.routes.lock_recover();
             if let Some(route) = routes.get_mut(&self.tab) {
@@ -2408,10 +2425,13 @@ fn route_native_event(
         tracing::info!(cef = ?value.get("cef_version"), chromium = ?value.get("chromium_version"), "Chromium engine ready (CPU frame transport)");
         let _ = ready_tx.try_send(());
     }
-    if matches!(
-        event_name,
-        "download_prompt" | "download" | "download_runtime"
-    ) {
+    // Prompts and progress go through the owning tab's route below. In particular, a
+    // different window must never drain or answer another page's download. An older
+    // engine can report an unscoped download. Leave it on the runtime queue rather
+    // than assigning the file to whichever tab happens to be first.
+    if event_name == "download_runtime"
+        || (matches!(event_name, "download_prompt" | "download") && value.get("tab").is_none())
+    {
         if let Some(event) = decode_event(value) {
             let endpoints: Vec<_> = routes
                 .lock()
@@ -2621,6 +2641,7 @@ fn open_popup(
     }
     let shared = Arc::new(Shared {
         waker: Mutex::new(opener.waker.lock_recover().clone()),
+        downloads: opener.downloads.another_tab(),
         ..Shared::default()
     });
     routes.insert(popup, Arc::downgrade(&shared));
@@ -2827,7 +2848,9 @@ fn command_within_limits(command: &WebViewCommand) -> bool {
         WebViewCommand::PermissionDecision { id, .. }
         | WebViewCommand::PermissionDismissed { id }
         | WebViewCommand::AnswerDeparture { id, .. }
+        | WebViewCommand::SaveDownload { id }
         | WebViewCommand::AnswerDownload { id, .. } => *id > 0 && i32::try_from(*id).is_ok(),
+        WebViewCommand::CancelDownload { id } => id.parse::<i32>().is_ok_and(|id| id > 0),
         WebViewCommand::Navigate(url) => url.len() <= 65536,
         WebViewCommand::StartDownload { uri } | WebViewCommand::RequestDownload { uri, .. } => {
             uri.len() <= 8192
@@ -3115,6 +3138,7 @@ fn decode_event(value: &Value) -> Option<WebViewEvent> {
             total: wire_u64(&value["total"])?,
             error: value["error"].as_str()?.into(),
             extension: value["extension"].as_bool()?,
+            approved: value["approved"].as_bool().unwrap_or_default(),
         },
         "download_runtime" => WebViewEvent::DownloadRuntime {
             admitted: u32::try_from(value["admitted"].as_u64()?).ok()?,
@@ -3269,7 +3293,6 @@ fn encode_command(command: WebViewCommand) -> Option<Value> {
         | WebViewCommand::ExtensionEnable { .. }
         | WebViewCommand::ExtensionRemove { .. }
         | WebViewCommand::SetDownloadDestination { .. }
-        | WebViewCommand::CancelDownload { .. }
         | WebViewCommand::SetContentFilter(_)
         | WebViewCommand::SetContentFilters { .. }
         | WebViewCommand::RequestMediaElement { .. }
@@ -3442,6 +3465,12 @@ fn encode_command(command: WebViewCommand) -> Option<Value> {
             json!({"op":"permission_decision","id":id,"allow":false,"dismiss":true})
         }
         WebViewCommand::AnswerDownload { id, leaving } => leaving.wire("download_answer", id),
+        WebViewCommand::SaveDownload { id } => {
+            json!({"op":"download_answer","id":id,"allow":true,"save_in_chromium":true})
+        }
+        WebViewCommand::CancelDownload { id } => {
+            json!({"op":"download_cancel","id":id.parse::<i32>().ok().filter(|id| *id > 0)?})
+        }
         WebViewCommand::Find {
             id,
             text,

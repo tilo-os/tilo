@@ -185,6 +185,9 @@ pub struct LaunchAsk {
     /// window the shell named and raises the app's window where it already shows
     /// one.
     pub beside: bool,
+    /// The tab whose New Tab control was pressed, for a window that starts a related
+    /// document. Restoring a closed tab or starting the app itself has no source.
+    pub source: Option<TabId>,
 }
 
 /// The launches the desktop asked for and no window is behind: the session
@@ -206,7 +209,14 @@ type Notes = Rc<RefCell<Option<Rc<dyn WindowNotes>>>>;
 /// The item each window was opened on, by tab: a conversation a send landed in, a
 /// record a search hit opened. It is not the tab's view, which is what a place
 /// shows: a window is reopened on its item, and a place is not a window.
-type Items = Rc<RefCell<BTreeMap<TabId, String>>>;
+type Items = Rc<RefCell<BTreeMap<TabId, WindowItem>>>;
+
+/// A page served by a device's engine lives only as long as the window. Other document
+/// items are library records that the workspace layout can open again.
+struct WindowItem {
+    id: String,
+    local: bool,
+}
 
 /// The app each notice tab is about, by tab: the launch its Reopen asks for
 /// again. What the tile source draws in place of a window that is not
@@ -397,6 +407,17 @@ impl TileSource for Windows {
         app: &str,
         beside: Option<TabId>,
     ) -> Option<Tab> {
+        // Remember whether the person asked for another tab *of this app* while the
+        // source still stands. Even if it closes before launch, that remains their ask.
+        let source_of = |app: &str| {
+            beside.filter(|source| {
+                workspace.tabs().any(|tab| {
+                    tab.id == *source
+                        && tilo_desktop_model::apps::canonical_app_id(&tab.tile)
+                            .is_some_and(|id| app_ids_match(&id, app))
+                })
+            })
+        };
         if let Some(app) = app.strip_prefix(HELD_PREFIX) {
             // A window of the app is on its way and may take a while: its
             // tab holds the place it lands in from this frame, showing the
@@ -424,11 +445,18 @@ impl TileSource for Windows {
                 app: held_name(app),
                 tab: Some(tab),
                 beside: true,
+                source: source_of(app),
             });
             // The item the window opens on is kept beside the tab, not in its view: a view is
             // what a place shows, and this tab is a window's.
             if !shows.is_empty() {
-                self.items.borrow_mut().insert(tab, shows);
+                self.items.borrow_mut().insert(
+                    tab,
+                    WindowItem {
+                        id: shows,
+                        local: false,
+                    },
+                );
             }
             if let Some(waiting) = waiting {
                 return Some(waiting);
@@ -486,6 +514,7 @@ impl TileSource for Windows {
                 app: asked.to_owned(),
                 tab: Some(tab),
                 beside: beside.is_some(),
+                source: source_of(app),
             });
             if let Some(waiting) = waiting {
                 return Some(waiting);
@@ -532,6 +561,7 @@ impl TileSource for Windows {
             app: app_id.clone(),
             tab: Some(tab.id),
             beside: true,
+            source: None,
         });
     }
 
@@ -900,6 +930,9 @@ impl DesktopPolicy {
         closed: Closed,
         tab: Option<TabId>,
     ) -> Result<(), String> {
+        if tab.is_some_and(|id| self.handle.read(|tree| tree.excluded_from_reopen(id))) {
+            return Ok(());
+        }
         let answer = closed.outcome(title, tilo_session_core::desktop::i18n::t("answer-reopen"));
         if let Some(tab) = tab {
             if self.card_where_it_was(tab, asked, title, answer.clone()) {
@@ -1466,8 +1499,27 @@ impl DesktopPolicy {
     pub fn tab_showing(&self, app: &str, item: &str) -> Option<TabId> {
         let items = self.items.borrow();
         self.app_tab(app, |tab| {
-            items.get(&tab.id).is_some_and(|shown| shown == item)
+            items.get(&tab.id).is_some_and(|shown| shown.id == item)
         })
+    }
+
+    /// Remember the page an engine opened, including a new page it made on launch.
+    /// A second open can raise the right window, and its id never enters the saved layout.
+    pub fn set_device_item(&self, tab: TabId, item: String) {
+        self.items.borrow_mut().entry(tab).or_insert(WindowItem {
+            id: item,
+            local: true,
+        });
+    }
+
+    /// The engine's current item for an explicit new tab of this app. Saved desktop
+    /// items never establish a live page, even when their ids name the same package.
+    #[must_use]
+    pub fn device_item(&self, app: &str, tab: TabId) -> Option<String> {
+        let tab = self.app_tab(app, |held| held.id == tab)?;
+        let items = self.items.borrow();
+        let item = items.get(&tab)?;
+        item.local.then(|| item.id.clone())
     }
 
     /// Take up the item each window was opened on, as the workspaces' layouts hold it: what
@@ -1476,14 +1528,22 @@ impl DesktopPolicy {
     pub fn set_window_items(&self, items: impl IntoIterator<Item = (TabId, String)>) {
         let mut held = self.items.borrow_mut();
         for (tab, item) in items {
-            held.entry(tab).or_insert(item);
+            held.entry(tab).or_insert(WindowItem {
+                id: item,
+                local: false,
+            });
         }
     }
 
-    /// The item each window of this shell was opened on, by tab.
+    /// The item each window can be reopened on from the workspace layout, by tab.
     #[must_use]
     pub fn window_items(&self) -> BTreeMap<TabId, String> {
-        self.items.borrow().clone()
+        self.items
+            .borrow()
+            .iter()
+            .filter(|(_, item)| !item.local)
+            .map(|(tab, item)| (*tab, item.id.clone()))
+            .collect()
     }
 
     /// The tab of `app` the window `instance` runs in, when the shell shows it:
@@ -1534,6 +1594,15 @@ impl DesktopPolicy {
         let Some(tab) = self.anchor_for(app).map(|(tab, ..)| tab) else {
             return false;
         };
+        self.close_app_tab(app, tab)
+    }
+
+    /// Close the exact window that asked. Focus may already be on its sibling by the
+    /// time the session handles a request, and a closed tab must never select a fallback.
+    pub fn close_app_tab(&mut self, app: &str, tab: TabId) -> bool {
+        if self.app_tab(app, |held| held.id == tab).is_none() {
+            return false;
+        }
         let Some(beside) = self.handle.read(|tree| route_of(tree, tab)) else {
             return false;
         };
@@ -2504,6 +2573,11 @@ impl DesktopPolicy {
         // A notice tab the person closed keeps no app behind it, and the
         // name it showed goes with it.
         let open: BTreeSet<TabId> = tabs(&tree).map(|tab| tab.id).collect();
+        // A close from the shell removes the tab before the compositor unmaps
+        // its window. That unmap can no longer look up the page to forget it.
+        self.items
+            .borrow_mut()
+            .retain(|tab, item| !item.local || open.contains(tab));
         self.held.borrow_mut().retain(|_, held| {
             held.retain(|candidate| candidate.tab.is_none_or(|tab| open.contains(&tab)));
             !held.is_empty()
@@ -2553,6 +2627,7 @@ fn ask_again(
         app: app.to_owned(),
         tab: Some(tab),
         beside: false,
+        source: None,
     });
 }
 

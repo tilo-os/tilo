@@ -2342,6 +2342,30 @@ mod tests {
         shares
     }
 
+    #[test]
+    fn a_private_page_is_not_offered_even_if_another_window_of_the_app_can_be_shared() {
+        let app = "so.tilo.browser";
+        let (handle, tab) = shell_showing(
+            7,
+            TileContent::Foreign {
+                app_id: app.to_owned(),
+                surface_id: 42,
+            },
+        );
+        let shares = session_sharing_with(&handle);
+        handle.set_withheld_windows(vec![(app.into(), Some(tab))]);
+        assert!(row(&handle.window_menu(tab), SHARE_WITH_WORKSPACE).is_none());
+        assert!(shares.asked.borrow().is_empty());
+        handle.set_withheld_windows(vec![(app.into(), Some(tab.wrapping_add(1)))]);
+        assert!(row(&handle.window_menu(tab), SHARE_WITH_WORKSPACE).is_some());
+        assert!(
+            handle.withholds(app),
+            "a screenshot still withholds the app"
+        );
+        handle.set_withheld_apps(vec![app.into()]);
+        assert!(row(&handle.window_menu(tab), SHARE_WITH_WORKSPACE).is_none());
+    }
+
     /// The share with the workspace is offered where it can work and nowhere else: for a window this
     /// device maps, in a tab it minted, in a workspace its session takes part in. Another device's
     /// window, the picture of one, an app still to open and a shell whose session shares nothing with

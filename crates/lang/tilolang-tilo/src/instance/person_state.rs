@@ -5,11 +5,44 @@
 //! what they change here is what the host keeps back into it ([`super::personal`]).
 
 use super::Instance;
-use crate::personal::{self, Keep, PersonalState};
+use crate::host::Host;
+use crate::personal::{self, Keep, PersonalState, Slot};
 use crate::runtime::seen::SeenWrite;
 use crate::runtime::view_state::StateKey;
 
 impl Instance {
+    /// A package upgrade may turn a formerly saved draft into a window-only slot. The
+    /// declaration id is stable across upgrades. Only this app's explicit `kept` declarations
+    /// and secret inputs retire saved values, including the last-opened and shown copies.
+    fn personal_state(
+        &self,
+        host: &Host,
+        held: &PersonalState,
+        mut forget: impl FnMut(&Slot),
+    ) -> PersonalState {
+        let mut mine = held.of(self.me.as_str());
+        if mine.slots.is_empty() {
+            return mine;
+        }
+        let app = host.loaded(&self.app);
+        let local: std::collections::HashSet<&str> = app
+            .iter()
+            .flat_map(|pkg| &pkg.meta.views)
+            .flat_map(|view| &view.state)
+            .filter(|state| state.kept)
+            .map(|state| state.id.as_str())
+            .collect();
+        mine.slots.retain(|slot| {
+            let private =
+                local.contains(slot.state.as_str()) || host.runtime().is_secret(&slot.key());
+            if private {
+                forget(slot);
+            }
+            !private
+        });
+        mine
+    }
+
     /// Give the views what `held`, the workspace's document of each person's own state, keeps of
     /// the person at the window `tab` (the shell's tab it takes): how this window shows their
     /// resources, where they are in it, and what they have seen. Another window's place is its
@@ -26,7 +59,7 @@ impl Instance {
             return false;
         };
         let runtime = host.runtime();
-        let kept = held.of(self.me.as_str());
+        let kept = self.personal_state(&host, held, |_| {});
         let own = kept
             .slots
             .iter()
@@ -86,18 +119,14 @@ impl Instance {
         let me = self.me.as_str().to_owned();
         let mine = |who: &crate::runtime::Actor| personal::person_of(who) == Some(me.as_str());
         let mut keeps = Vec::new();
-        // A secret a record kept from before is deleted from its state: the runtime never puts
-        // one back, and no device of the person's reads it from there again. The record's
-        // history keeps the old value until the record is rotated ([`Keep::Forget`]).
-        for slot in held.of(&me).slots {
-            if runtime.is_secret(&slot.key()) {
-                keeps.push(Keep::Forget {
-                    person: slot.person,
-                    window: slot.window,
-                    state: slot.state,
-                });
-            }
-        }
+        // Forget the current values. The record's history remains intact.
+        let kept = self.personal_state(&host, held, |slot| {
+            keeps.push(Keep::Forget {
+                person: slot.person.clone(),
+                window: slot.window.clone(),
+                state: slot.state.clone(),
+            });
+        });
         for (key, value) in runtime.take_view_writes() {
             match Keep::view(&key, &value) {
                 Ok(Keep::View {
@@ -131,12 +160,7 @@ impl Instance {
                 Err(why) => tracing::debug!(%why, "the slot is no person's state"),
             }
         }
-        let mut runs: Vec<String> = held
-            .of(&me)
-            .runs
-            .into_iter()
-            .map(|reviewed| reviewed.run)
-            .collect();
+        let mut runs: Vec<String> = kept.runs.into_iter().map(|reviewed| reviewed.run).collect();
         for write in runtime.take_seen() {
             match write {
                 SeenWrite::Resource {

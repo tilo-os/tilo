@@ -10,6 +10,7 @@ pub mod codec;
 
 mod accounts;
 mod asks;
+mod downloads;
 mod logins;
 pub mod omnibox;
 mod prompts;
@@ -17,6 +18,7 @@ mod sign_ins;
 
 pub use accounts::{Arrived, Arriving, WebsiteAccount};
 pub use asks::{Asks, ExtensionButton, ExtensionNotice, Menu};
+pub use downloads::{PendingSave, SaveResult};
 pub use logins::{Answered, LoginAsk, LoginVault, VaultLogin};
 pub use omnibox::Addressed;
 pub use prompts::{Prompt, PromptChange, PromptKey, PromptKind, Prompts};
@@ -60,6 +62,14 @@ struct PanelPage {
     info: PanelInfo,
 }
 
+/// Being private is a property of the window even if starting a disposable profile failed.
+/// A failed window must never be treated as one of the person's signed-in windows.
+enum PrivateProfile {
+    Open(std::path::PathBuf),
+    Visitor(std::path::PathBuf),
+    Unavailable,
+}
+
 /// One app window's page: its engine, the actions waiting for an answer, and the events its
 /// view shows.
 pub struct PageSession {
@@ -74,6 +84,12 @@ pub struct PageSession {
     /// The address the page showed last: a navigation within the document it is on commits
     /// no new document, so it has nothing to wait for.
     shown: String,
+    /// The address the view last asked for, also while an account's engine is starting.
+    /// This follows the page when the window rebuilds the view.
+    view_address: Option<String>,
+    /// The document at `shown` is still available. A failure leaves the address in
+    /// the window for retry, but it must disappear from the person's other devices.
+    available: bool,
     /// The answers that came and wait to be carried to whoever asked.
     answers: Vec<(u32, Result<PageReply, PageFailure>)>,
     /// The engine's other events, in the order they came, for the view to show.
@@ -101,6 +117,8 @@ pub struct PageSession {
     /// What the window last told the app of each download an extension started, which the
     /// engine saves: its state, and how far it came in tenths.
     extension_downloads: HashMap<u32, (String, u64)>,
+    /// Transfers using the person's picker, bound to this page and its engine.
+    downloads: downloads::Transfers,
     /// The engine's number for the next credential action.
     credential_next: u32,
     /// The engine's number for the next ask about the video the page shows.
@@ -123,7 +141,7 @@ pub struct PageSession {
     fields_filling: BTreeSet<u32>,
     /// A private page's disposable root, which this session's engine started on and which goes
     /// when the session does: nothing a private window read or signed in to is kept.
-    private_root: Option<std::path::PathBuf>,
+    private_profile: Option<PrivateProfile>,
     /// The page an extension showed beside this one, or the one it asked the person to sign in
     /// on: the window's second engine, and what it shows.
     panel: Option<PanelPage>,
@@ -137,7 +155,7 @@ pub struct PageSession {
     sign_ins: Option<sign_ins::SignIns>,
     /// The website account's engine this page waits on, while its window's host opens the
     /// account's own profile ([`Self::new_arriving`]).
-    arriving: Option<Arriving>,
+    arriving: Option<accounts::Opening>,
     /// What keeps the website account's profile this page shows, once its engine arrived: it
     /// goes with the page.
     account: Option<Box<dyn std::any::Any + Send>>,
@@ -152,6 +170,8 @@ impl PageSession {
             waiting: BTreeSet::new(),
             navigating: HashMap::new(),
             shown: String::new(),
+            view_address: None,
+            available: false,
             answers: Vec::new(),
             events: VecDeque::new(),
             asks: Asks::default(),
@@ -162,6 +182,7 @@ impl PageSession {
             again: HashMap::new(),
             again_next: 0,
             extension_downloads: HashMap::new(),
+            downloads: downloads::Transfers::default(),
             credential_next: 0,
             media_next: 0,
             login_waiting: None,
@@ -170,7 +191,7 @@ impl PageSession {
             vault_answers: mpsc::channel(),
             vault_pending: 0,
             fields_filling: BTreeSet::new(),
-            private_root: None,
+            private_profile: None,
             panel: None,
             quiet_sign_ins: Vec::new(),
             omnibox: omnibox::Omnibox::default(),
@@ -186,7 +207,36 @@ impl PageSession {
     #[must_use]
     pub fn new_private(engine: SharedEngine, root: std::path::PathBuf) -> Self {
         let mut session = Self::new(engine);
-        session.private_root = Some(root);
+        session.private_profile = Some(PrivateProfile::Open(root));
+        session
+    }
+
+    /// A page an agent visits on a disposable profile. Like a private page it has no vault.
+    /// Unlike a person's private window the owner may review what the agent is doing.
+    #[must_use]
+    pub fn new_visitor(engine: SharedEngine, root: std::path::PathBuf) -> Self {
+        engine.hold_departures();
+        let mut session = Self::new(engine);
+        session.private_profile = Some(PrivateProfile::Visitor(root));
+        session
+    }
+
+    /// A user's private window is excluded from captures and live shares, including its
+    /// failure screen if no isolated profile was available.
+    #[must_use]
+    pub fn withholds_captures(&self) -> bool {
+        matches!(
+            self.private_profile,
+            Some(PrivateProfile::Open(_) | PrivateProfile::Unavailable)
+        )
+    }
+
+    /// A private window whose profile could not be created. The reason reaches the view and
+    /// page actions through the usual engine failure path, and the window still has no vault.
+    #[must_use]
+    pub fn unavailable_private(why: String) -> Self {
+        let mut session = Self::new(tilo_webview::chromium::UnavailableEngine::new(why));
+        session.private_profile = Some(PrivateProfile::Unavailable);
         session
     }
 
@@ -194,7 +244,7 @@ impl PageSession {
     /// kept nowhere.
     #[must_use]
     pub fn is_private(&self) -> bool {
-        self.private_root.is_some()
+        self.private_profile.is_some()
     }
 
     /// Keep this page's logins in `vault`. A private page keeps none and is offered none.
@@ -208,6 +258,45 @@ impl PageSession {
     #[must_use]
     pub fn engine(&self) -> &SharedEngine {
         &self.engine
+    }
+
+    /// Whether the local view's address is already on screen. Applying the address
+    /// reported by the engine should not make it load the page again.
+    #[must_use]
+    pub fn shows_address(&self, address: &str) -> bool {
+        self.shown == address
+    }
+
+    /// Apply the view's initial address once. An address reported back by the same page,
+    /// or already on the way, must not cause an extra navigation or lose the scroll position.
+    /// A website account opens the requested document when its own engine arrives.
+    pub fn open_at(&mut self, address: String) {
+        if address.is_empty() || self.view_address.as_ref() == Some(&address) {
+            return;
+        }
+        if !self.arriving()
+            && !self.shows_address(&address)
+            && !self.navigating.values().any(|target| target == &address)
+        {
+            self.available = false;
+            self.engine.send(WebViewCommand::Navigate(address.clone()));
+        }
+        self.view_address = Some(address);
+    }
+
+    /// The main document a view may offer to continue on another of the person's devices.
+    /// Only a window on the ordinary profile participates. An app's pending navigation and
+    /// a sign-in it shows beside the page are never the document to offer.
+    #[must_use]
+    pub fn continuable_address(&self) -> Option<&str> {
+        (self.available
+            && !self.is_private()
+            && self.arriving.is_none()
+            && self.account.is_none()
+            && self.panel.is_none()
+            && self.navigating.is_empty()
+            && !self.shown.is_empty())
+        .then_some(self.shown.as_str())
     }
 
     /// Ask the page to do something as `actor` (`None` for the one unnamed actor a window has
@@ -292,12 +381,19 @@ impl PageSession {
     #[expect(clippy::too_many_lines, reason = "one arm per kind of page event")]
     pub fn poll(&mut self) {
         self.poll_arriving();
+        self.downloads.poll(&mut self.notes);
         let mut loaded = false;
         for event in self.engine.drain_events() {
             match &event {
                 // A document finished loading: what video it shows is asked for once it is
                 // there, so the app can offer to float it and the window has it to hand.
-                WebViewEvent::LoadFinished | WebViewEvent::LoadFinishedAt { .. } => loaded = true,
+                WebViewEvent::LoadFinished | WebViewEvent::LoadFinishedAt { .. } => {
+                    if matches!(&event, WebViewEvent::LoadFinishedAt { uri } if uri == &self.shown)
+                    {
+                        self.available = true;
+                    }
+                    loaded = true;
+                }
                 WebViewEvent::PageResult { request_id, result } => {
                     // A field filled from the vault is this session's own ask: the app hears
                     // how it ended, and nothing of what was written.
@@ -339,6 +435,13 @@ impl PageSession {
                 // A download the person saved is the app's own to fetch: the window keeps what
                 // its request carried in this process, and the app's call names only the handle
                 // the download redeems once as it starts. Cookies never enter a record.
+                WebViewEvent::DownloadRequest { again: false, .. }
+                    if self.downloads.uses_picker() =>
+                {
+                    // Older helpers can offer credentials instead of continuing the
+                    // response. A separate app process cannot redeem them.
+                    continue;
+                }
                 WebViewEvent::DownloadRequest {
                     id,
                     url,
@@ -370,6 +473,13 @@ impl PageSession {
                         &request,
                         retried.as_deref(),
                     ));
+                    continue;
+                }
+                WebViewEvent::DownloadUpdated {
+                    extension: false, ..
+                } => {
+                    self.prompts.apply(&event);
+                    self.downloads.update(&event, &self.engine, &mut self.notes);
                     continue;
                 }
                 // A download an extension started is the engine's to save and the extension's to
@@ -517,6 +627,7 @@ impl PageSession {
                 // A load the engine could not start names its address, never the action that
                 // asked for it: the one navigation waiting on that address ends as it did.
                 WebViewEvent::LoadFailed { uri, error } => {
+                    self.available = false;
                     let failed = self
                         .navigating
                         .iter()
@@ -528,7 +639,13 @@ impl PageSession {
                 }
                 // The address the page shows: a navigation to another place in this document
                 // has nothing to commit, and is answered without waiting for a load.
-                WebViewEvent::UriChanged(uri) => self.shown.clone_from(uri),
+                WebViewEvent::UriChanged(uri) => {
+                    self.shown.clone_from(uri);
+                    self.available = true;
+                }
+                WebViewEvent::RendererTerminated
+                | WebViewEvent::TabClosed
+                | WebViewEvent::TabDetached => self.available = false,
                 _ => {}
             }
             self.asks.apply(&event);
@@ -1170,7 +1287,9 @@ impl Drop for PageSession {
         tilo_engine_loader::kept::forget(self.keeper);
         // The engine's own supervisor removes a private root once its child has exited; a
         // window that closed before one started leaves the root to this.
-        if let Some(root) = self.private_root.take() {
+        if let Some(PrivateProfile::Open(root) | PrivateProfile::Visitor(root)) =
+            self.private_profile.take()
+        {
             tilo_webview::chromium::release_private_root(&root);
         }
     }
@@ -1935,8 +2054,64 @@ mod tests {
         );
         let session = PageSession::new_private(TestEngine::new(), root.clone());
         assert!(session.is_private());
+        assert!(session.withholds_captures());
         drop(session);
         assert!(!root.exists(), "the private profile goes with the page");
+    }
+
+    #[test]
+    fn isolation_survives_a_failed_start_and_visitors_still_hold_departures() {
+        let failed = PageSession::unavailable_private("No temporary directory".to_owned());
+        assert!(failed.is_private());
+        assert!(failed.withholds_captures());
+        let engine = TestEngine::new();
+        let root = tilo_webview::chromium::allocate_private_root().expect("a visitor root");
+        let visitor = PageSession::new_visitor(engine.clone(), root.clone());
+        assert!(visitor.is_private());
+        assert!(
+            !visitor.withholds_captures(),
+            "the owner can review an agent"
+        );
+        assert!(engine.holds_departures());
+        drop(visitor);
+        assert!(!root.exists(), "the visitor's profile goes with its window");
+    }
+
+    #[test]
+    fn only_an_available_ordinary_document_can_be_offered() {
+        let test = TestEngine::new();
+        let mut session = PageSession::new(test.clone());
+        let url = "https://example.org/read";
+        assert_eq!(session.continuable_address(), None);
+        test.push_event(WebViewEvent::UriChanged(url.into()));
+        session.poll();
+        assert_eq!(session.continuable_address(), Some(url));
+        test.push_event(WebViewEvent::LoadFailed {
+            uri: url.into(),
+            error: "offline".into(),
+        });
+        session.poll();
+        assert!(session.shows_address(url));
+        assert_eq!(session.continuable_address(), None);
+        test.push_event(WebViewEvent::LoadFinishedAt { uri: url.into() });
+        session.poll();
+        assert_eq!(session.continuable_address(), Some(url));
+        test.push_event(WebViewEvent::RendererTerminated);
+        session.poll();
+        assert_eq!(session.continuable_address(), None);
+        for visitor in [false, true] {
+            let engine = TestEngine::new();
+            let root = tilo_webview::chromium::allocate_private_root().unwrap();
+            let mut isolated = if visitor {
+                PageSession::new_visitor(engine.clone(), root)
+            } else {
+                PageSession::new_private(engine.clone(), root)
+            };
+            engine.push_event(WebViewEvent::UriChanged(url.into()));
+            isolated.poll();
+            assert!(isolated.shows_address(url));
+            assert_eq!(isolated.continuable_address(), None);
+        }
     }
 
     /// A page that is not private keeps this device's profile.
@@ -2410,6 +2585,7 @@ mod tests {
             total: 1000,
             error: String::new(),
             extension,
+            approved: extension,
         };
         for received in [0, 50, 99, 100, 500, 1000] {
             test.push_event(update(received, "progress", true));

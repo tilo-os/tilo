@@ -80,6 +80,10 @@ pub struct Prompts {
 }
 
 impl Prompts {
+    pub(super) fn offers_download(&self, id: u32) -> bool {
+        self.open.contains(&key(PromptKind::Download, id))
+    }
+
     /// Take what `event` says of the prompts.
     pub fn apply(&mut self, event: &WebViewEvent) {
         match event {

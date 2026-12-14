@@ -40,6 +40,7 @@ use tilo_actions::remote::{
 };
 use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
 use tilo_desktop_model::WorkspaceId;
+use tilo_desktop_model::window_share;
 
 use super::person_workspace;
 use key_group::KeyProvider;
@@ -698,6 +699,9 @@ pub(crate) struct Shared {
     calls: CallsByTag,
     /// Told when a workspace's membership, keys or calls moved.
     changed: tokio::sync::watch::Sender<u64>,
+    /// A window's grant or a narrower read denial may change without a
+    /// change to the set of member devices or to the media keys.
+    page_changes: tokio::sync::watch::Sender<u64>,
     /// The endpoints the relay turned away from each workspace's live session, and why.
     turned: Mutex<BTreeMap<WorkspaceId, BTreeMap<[u8; 32], TurnedAway>>>,
     /// Moves with every change to [`Self::turned`]: the revision its reading stands at.
@@ -753,6 +757,64 @@ impl RelayAuthority for Shared {
         Box::pin(std::future::ready(self.decide(peer, proof)))
     }
 
+    fn page(&self, viewer: &Namespace, publisher: &Namespace, tab: u64) -> bool {
+        let Some(workspace) = WorkspaceId::parse(viewer.workspace_id()) else {
+            return false;
+        };
+        if viewer.scope_id() != Scope::workspace(workspace.to_string()).id()
+            || viewer.scope_path() != publisher.scope_path()
+            || self.environments.of(&viewer.device(), now_ns()).is_some()
+        {
+            return false;
+        }
+        // A device placed in a VM is not in the workspace's member list.
+        // The registry confines it to publishing, and the server signs
+        // only that device's own windows for it.
+        let placed = self.environments.placed_in(workspace);
+        let from = publisher.device();
+        let hosted = placed.iter().any(|(device, _, _)| device == &from);
+        let now = tilo_clock::wall();
+        let decision = self.workspaces.read_now(viewer.workspace_id(), |peer| {
+            let reader = peer.permissions(viewer.device(), now).ok()?;
+            let roster = peer.governance().member_list_access(now).ok()?;
+            let mut devices = roster.member_devices;
+            if viewer.device() != self.device && !devices.contains(&viewer.device()) {
+                return None;
+            }
+            let (person, signer) = if hosted {
+                let cert = self.environments.certificate(&from)?;
+                if !roster.member_user_roots.contains(&cert.user_public_key) {
+                    return None;
+                }
+                (
+                    hex::encode(cert.user_public_key),
+                    hex::encode(self.cert.user_public_key),
+                )
+            } else {
+                if from != self.device && !devices.contains(&from) {
+                    return None;
+                }
+                let source = peer.permissions(from, now).ok()?;
+                let person = source.person_id()?.to_owned();
+                (person.clone(), person)
+            };
+            devices.push(self.device);
+            devices.extend(placed.iter().map(|(device, _, _)| *device));
+            Some(page_allowed(
+                &reader,
+                (&person, &signer),
+                devices,
+                from,
+                tab,
+            ))
+        });
+        matches!(decision, Some((Held::Hosts, Some(true))))
+    }
+
+    fn page_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.page_changes.subscribe())
+    }
+
     /// An endpoint none of the workspaces this relay read names as a device. A relay that has
     /// read none yet calls nobody a stranger; this device's own session never is one.
     fn stranger(&self, peer: Peer) -> bool {
@@ -782,6 +844,36 @@ impl RelayAuthority for Shared {
     }
 }
 
+/// A page track names a window under its publisher's authenticated
+/// namespace. A grant for another tab, a colliding salt, or another
+/// device's publication cannot substitute for this window.
+fn page_allowed(
+    reader: &tilo_action_policy::MemberAccess,
+    (publisher, signer): (&str, &str),
+    devices: Vec<[u8; 32]>,
+    source: [u8; 32],
+    tab: u64,
+) -> bool {
+    let Some(viewer) = reader.person_id() else {
+        return false;
+    };
+    let policy = &reader.policy;
+    let owners = window_share::device_salts_of(devices.into_iter().map(hex::encode));
+    let shares = window_share::window_shares(policy, &owners);
+    let Some(share) = shares.get(&tab) else {
+        return false;
+    };
+    share.host == hex::encode(source)
+        && share.published_by(policy, signer)
+        && window_share::may_publish(policy, publisher)
+        && window_share::may_watch(policy, viewer, &share.app_id, tab, tilo_clock::unix_now())
+        && reader.allows(
+            &window_share::window_node(reader.workspace(), &share.app_id, tab),
+            tilo_action_types::ActionKind::Read,
+            tilo_clock::wall(),
+        )
+}
+
 impl Shared {
     /// The judgement the one live session over `workspaces` runs on: it answers as the device
     /// `cert` is, and keeps up the environments `environments` placed for it.
@@ -804,6 +896,7 @@ impl Shared {
             rosters: Mutex::default(),
             calls: Arc::default(),
             changed: tokio::sync::watch::channel(0).0,
+            page_changes: tokio::sync::watch::channel(0).0,
             turned: Mutex::default(),
             turned_revision: AtomicU64::new(0),
             turned_waiting: Mutex::default(),
@@ -823,6 +916,7 @@ impl Shared {
         tokio::spawn(async move {
             let mut after = shared.keys.generation();
             let mut epoch = tilo_workspace_service::authority_epoch::subscribe();
+            let mut governance = shared.workspaces.governance_changes();
             loop {
                 let held = shared.workspaces.ids().await;
                 let observing = Arc::clone(&shared);
@@ -839,8 +933,13 @@ impl Shared {
                 tokio::select! {
                     changed = shared.keys.changed(after) => after = changed,
                     _ = epoch.changed() => {}
+                    // On lag every open page is rechecked too.
+                    _ = governance.recv() => {}
                     () = tokio::time::sleep(REREAD) => {}
                 }
+                shared
+                    .page_changes
+                    .send_modify(|revision| *revision = revision.wrapping_add(1));
             }
         })
     }

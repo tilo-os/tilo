@@ -74,6 +74,12 @@ pub trait Speakers: Record + Send + Sync {
     /// This device's fabric id and label, once it has a certified identity.
     fn local_device_fabric_identity(&self) -> Option<(DeviceId, String)>;
 
+    /// Whether this session can exchange ephemeral actions with the person's devices.
+    /// A record alone cannot carry the private reply to a page handoff.
+    fn personal_link_ready(&self) -> bool {
+        false
+    }
+
     /// Send `action` to `target`, telling a full queue apart from a refusal.
     /// # Errors
     /// [`PersonalFabricSendError::Backpressure`] while the queue is full, otherwise why the
@@ -131,6 +137,10 @@ impl<T: Speakers + ?Sized> Speakers for Arc<T> {
 
     fn local_device_fabric_identity(&self) -> Option<(DeviceId, String)> {
         (**self).local_device_fabric_identity()
+    }
+
+    fn personal_link_ready(&self) -> bool {
+        (**self).personal_link_ready()
     }
 
     fn try_send_personal_fabric_action(

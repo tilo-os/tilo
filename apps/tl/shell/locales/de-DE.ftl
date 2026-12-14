@@ -1621,10 +1621,18 @@ d-vi5fveaq = Modellwahl
 # Added from the source: new words.
 d-pdda7z3y = Hängendes Fenster
 
-d-n6arlzpq = Fenster anderswo
-    .w-on = { $origin_app } auf { $device_name }
+d-n6arlzpq = Fenster auf einem anderen Gerät
     .w-on-another-device = { $origin_app } auf einem anderen Gerät
-    .w-this-window-runs-on-that-device = Dieses Fenster läuft auf diesem Gerät. Öffne es dort, um es zu sehen.
+    .w-connecting-to-the-live-view = Verbindung zur Live-Ansicht wird hergestellt…
+    .w-the-other-device-has-left-the = Das andere Gerät hat den Arbeitsbereich verlassen.
+    .w-the-other-device-is-offline = Das andere Gerät ist offline.
+    .w-browse-on-your-own-or-follow = Surfe selbst oder sieh live zu.
+    .w-open-the-page-here-to-browse = Öffne die Seite hier und lies in deinem eigenen Tempo.
+    .w-follow-the-page-as-it-scrolls = Folge der Seite beim Scrollen. Du kannst hier nur zusehen.
+    .w-live-sharing-is-off-start-sharing = Die Live-Ansicht ist aus. Teile die Seite auf dem anderen Gerät, um hier zuzusehen.
+    .w-this-window-runs-on-that-device = Dieses Fenster läuft auf dem anderen Gerät. Öffne es dort, um es zu sehen.
+    .w-open-here = Hier öffnen
+    .w-watch-live = Live zusehen
 
 d-6rjhuenw = Emoji-Karte
 
@@ -2134,6 +2142,8 @@ d-j5z7brtk = Leistenort
 d-xfexkr2v = Leistensuche
     .w-search-this-window-and-replace = Dieses Fenster durchsuchen und ersetzen
     .w-search-this-window = Dieses Fenster durchsuchen
+    .w-find = Suchen
+    .w-find-on-page = Auf der Seite suchen
     .w-search = Suche
     .w-close-the-search = Suche schließen
 
@@ -2424,11 +2434,9 @@ d-ehkl2kj3 = Gesicht der Person
 
 d-ckxeoehf = Uhr, wessen Ansicht du folgst oder Neuigkeiten daneben
 
-d-hkigcrhq = Teilen-Anzeige
+d-hkigcrhq = Geteilte Fenster
     .w-sharing-1-window = 1 Fenster geteilt
     .w-sharing-windows = { $windows } Fenster geteilt
-    .w-stop-sharing = Teilen von { $shown } beenden
-    .w-stop-sharing-2 = Teilen beenden
 
 d-5mioahup = Wink-Hinweis
     .w-waved-at-you = { $name } hat dir gewunken
@@ -2441,15 +2449,38 @@ d-6g5ux35b = Ankunfts-Hinweis
 d-5xj23ufk = Frage-Karte
     .w-not-now = Jetzt nicht
 
-d-ktt65xag = Teilen-Steuerung
+d-mzxnddq5 = Fenstername
+    .w-connecting = Verbinden…
+    .w-watching = Live von { $device_name }
+    .w-watching-live = Live-Ansicht
+
+d-7znnqois = Name der Person
+    .w-agent = Agent
+
+d-ktt65xag = Fenster teilen
+    .w-leave-live-view = Live-Ansicht verlassen
     .w-opened-from = Geöffnet von { $opened_from }
     .w-close = Schließen
+    .w-starting-share = Teilen wird vorbereitet…
     .w-share-this-window = Dieses Fenster teilen
+    .w-share-live-with-workspace = Live im Arbeitsbereich teilen
+    .w-viewers-can-follow-your-browsing-and = Andere können live mitverfolgen, wie du surfst und scrollst.
+
+d-cdccfcjh = Teilen beenden
+    .w-stop-sharing = Teilen von { $shown } beenden
+    .w-stop-sharing-2 = Teilen beenden
 
 d-67zmieta = Teilen-Menü
     .w-shared-with-the-workspace = Mit dem Arbeitsbereich geteilt
-    .w-shared-watching = Geteilt, { $watching } sehen zu
-    .w-stop-sharing = Teilen beenden
+    .w-shared-watching = { $watching ->
+        [one] Geteilt, eine Person sieht zu
+       *[other] Geteilt, { $watching } sehen zu
+    }
+    .w-shared-waiting = { $watching ->
+        [one] Geteilt, eine Person wartet
+       *[other] Geteilt, { $watching } warten
+    }
+    .w-view-only = Nur ansehen
     .w-stop-letting-them-control-it = Steuerung nicht mehr erlauben
     .w-let-them-control-it = Steuerung erlauben
 
@@ -2608,9 +2639,10 @@ d-pou22ylc = Agentenmenü
     .w-remove-because-it-was-stolen = { $label } entfernen, weil es gestohlen wurde
     .w-remove-because-someone-knows-its-key = { $label } entfernen, weil jemand seinen Schlüssel kennt
 
-d-zmfop5wt = Fortsetzen-Angebot
+d-zmfop5wt = Fortsetzen
     .w-continue-from = { $running } von { $elsewhere } fortsetzen
-    .w-dismiss-from = { $running } von { $elsewhere } wegwischen
+    .w-dismiss-from = { $running } von { $elsewhere } ausblenden
+    .w-continue = { $running } fortsetzen
 
 d-4sj6y354 = Behaltene Liste
     .w-people = Personen

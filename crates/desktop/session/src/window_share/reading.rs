@@ -35,7 +35,8 @@
 //!
 //! A window that runs only on its device stands on every other shell whether or not it is shared,
 //! and its tab there says why it holds no picture. The reading says the same of each (`hosted`):
-//! `shown` while a share of it stands in the tab, and until then `not-shared`, `awaited` with what
+//! `shown` while a share of it stands in the tab, and until then `not-shared`, `available` for a
+//! share this device can choose to watch, `awaited` with what
 //! it waits for, `away` for a device nothing is heard of, or `left` for one the workspace no
 //! longer admits ([`super::hosts`]).
 //!
@@ -56,7 +57,7 @@ use tilo_live::live_session::LiveSession;
 use tilo_live::live_session::MAX_HEARD;
 use tilo_session_core::desktop::i18n::{t, t_args};
 
-use super::WindowShares;
+use super::{Watched, WindowShares};
 use crate::live::{LiveState, Relayer};
 use crate::sync::Client;
 
@@ -152,12 +153,7 @@ impl WindowShares {
     /// What the window `stream` brings waits for: what its workspace's live session waits for, and under
     /// an open live session its first page or picture, until its tile holds one.
     pub(super) fn received_waits_for(&self, stream: &super::Received) -> String {
-        let live_session = self
-            .watching
-            .iter()
-            .find(|((_, tab), watched)| *tab == stream.tab && watched.host == stream.host)
-            .map(|((workspace, _), _)| self.watching_waits_for(workspace))
-            .unwrap_or_default();
+        let live_session = self.watching_waits_for(&stream.workspace);
         if !live_session.is_empty() || stream.pictured {
             return live_session;
         }
@@ -168,6 +164,33 @@ impl WindowShares {
         } else {
             t("session-window-share-first-picture")
         }
+    }
+
+    /// What the viewer can show now and what it is waiting for. A page that has not been
+    /// announced yet can still be left, even with no connection to the sharing device.
+    pub(super) fn watch_status(
+        &self,
+        workspace: &str,
+        tab: TabId,
+        watched: &Watched,
+    ) -> (bool, String) {
+        if let Some(stream) = self
+            .received
+            .get(&(neighbour_wire::peer_handle(watched.host.as_bytes()), tab))
+            && stream.host == watched.host
+            && stream.workspace == workspace
+        {
+            return (stream.pictured, self.received_waits_for(stream));
+        }
+        let mut reason = self.watching_waits_for(workspace);
+        if reason.is_empty() && self.share.get(&tab).is_some_and(|offer| offer.as_page) {
+            reason = if watched.last_page.is_some() {
+                t("session-window-share-page-reconnecting")
+            } else {
+                t("session-window-share-first-page")
+            };
+        }
+        (false, reason)
     }
 
     /// The windows this session shares, as the reading says them: the ones it captures, and the
@@ -182,7 +205,7 @@ impl WindowShares {
                     .into_iter()
                     .map(|(peer, device)| {
                         json!({
-                            "peer": peer,
+                            "peer": peer.to_string(),
                             "can_control": hosted.open || hosted.controlled.contains(&device),
                         })
                     })
@@ -215,7 +238,7 @@ impl WindowShares {
                     .into_iter()
                     .map(|(peer, _)| {
                         json!({
-                            "peer": peer,
+                            "peer": peer.to_string(),
                             "can_control": false,
                         })
                     })
@@ -277,6 +300,7 @@ impl WindowShares {
             .watching
             .iter()
             .map(|((workspace, tab), watched)| {
+                let (pictured, waiting_for) = self.watch_status(workspace, *tab, watched);
                 json!({
                     "tab": tab.to_string(),
                     "workspace": workspace,
@@ -284,7 +308,21 @@ impl WindowShares {
                     // The tab of this session that pictures it, which is the sharer's own where this
                     // shell holds no view of its own of the window.
                     "shown_in": self.pictured_in(*tab).to_string(),
-                    "waiting_for": self.watching_waits_for(workspace),
+                    "as_page": self.share.get(tab).is_some_and(|offer| offer.as_page),
+                    "pictured": pictured,
+                    "waiting_for": waiting_for,
+                })
+            })
+            .collect();
+        let available: Vec<Value> = self
+            .share
+            .iter()
+            .map(|(tab, offer)| {
+                json!({
+                    "tab": tab.to_string(),
+                    "workspace": offer.workspace,
+                    "shown_in": offer.shown_in.to_string(),
+                    "as_page": offer.as_page,
                 })
             })
             .collect();
@@ -321,6 +359,7 @@ impl WindowShares {
         json!({
             "sharing": sharing,
             "starting": starting,
+            "available": available,
             "watching": watching,
             "received": received,
             "hosted": self.hosted_rows(),
@@ -345,14 +384,14 @@ const fn state_of(state: Option<&LiveState>) -> &'static str {
     }
 }
 
-/// What a relay is called where a person reads it: the name its person gave it, and for a device
-/// they never named the start of its key, which is what tells it apart.
-fn called(relay: &Relayer) -> String {
-    if relay.name.is_empty() {
-        hex::encode(relay.device).chars().take(8).collect()
-    } else {
-        relay.name.clone()
-    }
+/// A readable device name for messages. The key is already in the diagnostic field.
+fn connection_message(relay: &Relayer, named: &str, unnamed: &str) -> String {
+    tilo_user_identity::device_name(&relay.name)
+        .and_then(tilo_ui_base::presence::shown_name)
+        .map_or_else(
+            || t(unnamed),
+            |name| t_args(named, &[("device", name.to_owned().into())]),
+        )
 }
 
 /// What a workspace whose live session stands at `state` waits for, in the person's words; nothing
@@ -364,17 +403,20 @@ fn waiting_for(state: Option<&LiveState>) -> String {
         Some(LiveState::Keyless) => t("session-window-share-live-keyless"),
         Some(LiveState::Unread) => t("session-window-share-live-unread"),
         Some(LiveState::NoRelay) => t("session-window-share-live-no-carrier"),
-        Some(LiveState::Unreached { relay }) => t_args(
+        Some(LiveState::Unreached { relay }) => connection_message(
+            relay,
             "session-window-share-live-unreached",
-            &[("device", called(relay).into())],
+            "session-window-share-live-unreached-unnamed",
         ),
-        Some(LiveState::Busy { relay }) => t_args(
+        Some(LiveState::Busy { relay }) => connection_message(
+            relay,
             "session-window-share-live-busy",
-            &[("device", called(relay).into())],
+            "session-window-share-live-busy-unnamed",
         ),
-        Some(LiveState::Refused { relay, .. }) => t_args(
+        Some(LiveState::Refused { relay, .. }) => connection_message(
+            relay,
             "session-window-share-live-refused",
-            &[("device", called(relay).into())],
+            "session-window-share-live-refused-unnamed",
         ),
         None => t("session-window-share-live-absent"),
     }
@@ -517,7 +559,7 @@ mod tests {
 
         phase a_live_session_that_did_not_reach_its_relay_names_the_device_it_waits_for;
         // A live session that waits for the device relaying the workspace names that device, by the name its
-        // person gave it or, for one they never named, by the start of its key; one that was refused
+        // person gave it or, for one they never named, without its key. One that was refused
         // says so in other words than one that merely waits.
         {
             let named = LiveState::Unreached {
@@ -537,7 +579,8 @@ mod tests {
             let unnamed = waiting_for(Some(&LiveState::Unreached {
                 relay: relay("", false),
             }));
-            assert!(unnamed.contains("abababab"), "{unnamed}");
+            assert!(!unnamed.contains("abababab"), "{unnamed}");
+            assert_eq!(unnamed, t("session-window-share-live-unreached-unnamed"));
 
             let refused = LiveState::Refused {
                 relay: relay("Ada's desktop", false),

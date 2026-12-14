@@ -89,6 +89,10 @@ action jot(l: Locker, words: Text) -> Scrap {
 action rewrite(s: Scrap, text: Text) (label: "Rewrite", did: "rewrote {words.before} as {words.after} in") {
   s.words = text
 }
+
+action discard(l: Locker, s: Scrap) {
+  l.scraps.remove(s)
+}
 "#;
 
 const APP: &str = "test.locker";
@@ -356,6 +360,51 @@ fn a_record_kept_on_one_device_keeps_its_history_there_alone() {
         there.as_ref().map_or(true, Vec::is_empty),
         "the scrap's history stays on the device it was written on: {there:?}"
     );
+}
+
+#[test]
+fn a_past_collection_cannot_show_a_discarded_device_only_record() {
+    use crate::fixtures::field_id;
+    use tilolang_runtime::meta::FieldKind;
+    use tilolang_runtime::store::{FieldSpec, FieldValue, Store as _};
+
+    let (ada, bo, package) = devices();
+    let locker = ada.root(APP);
+    let scrap = act(
+        &ada,
+        &bo,
+        &package,
+        "jot",
+        vec![Value::resource(&locker), Value::text("local note")],
+    )
+    .unwrap();
+    let change = ada.versions(&locker).pop().unwrap().change;
+    let scraps = FieldSpec {
+        id: field_id(&package.meta, "Locker", "scraps"),
+        kind: FieldKind::Collection,
+    };
+    let words = FieldSpec {
+        id: field_id(&package.meta, "Scrap", "words"),
+        kind: FieldKind::Text,
+    };
+    let store = ada.host.store();
+    // Reading the collection prepares the historical fields of each of its items.
+    assert!(matches!(
+        store.read_at(&locker, &scraps, &change).unwrap(),
+        FieldValue::Items(ids) if ids.len() == 1
+    ));
+    assert_eq!(
+        store.read_at(&scrap, &words, &change).unwrap(),
+        FieldValue::Text("local note".to_owned())
+    );
+    act(
+        &ada,
+        &bo,
+        &package,
+        "discard",
+        vec![Value::resource(&locker), Value::resource(&scrap)],
+    );
+    assert!(store.read_at(&scrap, &words, &change).is_err());
 }
 
 #[test]

@@ -836,6 +836,41 @@ mod tests {
         let run = Caller::local_agent("scout", "owner")
             .in_workspace(id.clone())
             .in_new_execution();
+        // An action on this device's page remains available to its caller. Neither a
+        // listing by id nor the conversation's steps may name it or expose its answer.
+        let private = asked(
+            &records,
+            &run,
+            &id,
+            ("so.tilo.browser", "tl:so.tilo.browser:page-1", "read_page"),
+        );
+        records.keep_on_device(&id, &private);
+        let answer = InvocationUpdate::Succeeded {
+            invocation: private,
+            output: tilo_actions::ActionOutput {
+                value: Some(serde_json::json!({"page":"private article"})),
+                resources: Vec::new(),
+            },
+        };
+        records.answered(tilo_actions::remote::InvocationState::new(
+            private,
+            answer.clone(),
+        ));
+        assert_eq!(records.observe(&run, &private).unwrap().update, answer);
+        assert!(
+            state
+                .invocation_listing(
+                    &id,
+                    &person,
+                    &InvocationsQuery {
+                        invocation: Some(private.0.to_string()),
+                        ..InvocationsQuery::default()
+                    }
+                )
+                .unwrap()
+                .items
+                .is_empty()
+        );
         let step = asked(&records, &run, &id, ("so.tilo.tasks", "tasks", "new_task"));
         records.answered(tilo_actions::remote::InvocationState::new(
             step,

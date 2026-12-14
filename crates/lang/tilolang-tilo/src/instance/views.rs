@@ -133,6 +133,9 @@ impl Instance {
                     self.out.push(ToUi::Close);
                 }
                 self.send_open(Level::Root, None);
+                if !self.page_deferred && self.open_requests.borrow().is_empty() {
+                    self.start_page(None);
+                }
             }
             Err(error) if tilolang_runtime::store::not_answered(&error.to_string()) => {
                 // The store has not answered for the root yet: it opens when it does
@@ -192,6 +195,9 @@ impl Instance {
         front: Option<ui::Front>,
         press: u64,
     ) {
+        if self.route_page_detail(target, with, front, press) {
+            return;
+        }
         // A place of the window's own view is no view of its own: the window goes there.
         if let Some(place) = with
             && self.show_place(target, place, front)
@@ -316,6 +322,9 @@ impl Instance {
         front: Option<ui::Front>,
         press: u64,
     ) {
+        if self.route_page(target, front, press) {
+            return;
+        }
         if self.show_in_place(target) {
             self.close_history();
             if let Some(front) = front {
@@ -340,15 +349,18 @@ impl Instance {
     /// nothing; nor is an instance no window shows, until a caller reads it
     /// ([`Self::open_to_read`]), which opens it as the person's window does. The caller commits
     /// what it planned.
-    fn run_opened(&self, target: &ResourceRef, press: u64) {
+    pub(super) fn run_opened(&self, target: &ResourceRef, press: u64) -> bool {
+        if self.page_document() == Some(target) {
+            return true;
+        }
         if self.mode != Mode::Live || self.windowless {
-            return;
+            return false;
         }
         let Some(host) = self.host() else {
-            return;
+            return false;
         };
         let Some(action) = host.runtime().opened_action(&target.ty) else {
-            return;
+            return true;
         };
         let opened = {
             let runtime = host.runtime();
@@ -369,11 +381,13 @@ impl Instance {
             Ok(tilolang_runtime::InvokeOutcome::Asked(_)) => {
                 tracing::warn!(ty = %target.ty, "opening a resource asks the person");
             }
+            Ok(tilolang_runtime::InvokeOutcome::Done(_)) => return true,
             Ok(_) => {}
             Err(error) => {
                 tracing::debug!(%error, ty = %target.ty, "opening a resource did not change it");
             }
         }
+        false
     }
 
     /// The window closed: what closing it does runs for each resource it showed, its type's
@@ -387,13 +401,16 @@ impl Instance {
         let Some(host) = self.host() else {
             return;
         };
+        let mut seen = std::collections::HashSet::new();
         let shown: Vec<ResourceRef> = [
+            self.page_document(),
             self.detail.as_ref().map(|shown| &shown.target),
             self.facts.as_ref().map(|facts| &facts.target),
             self.root.as_ref().map(|shown| &shown.target),
         ]
         .into_iter()
         .flatten()
+        .filter(|at| seen.insert(*at))
         .cloned()
         .collect();
         for target in shown {
@@ -517,6 +534,10 @@ impl Instance {
     /// is seen (task-legibility §4). While the window is open its marks stay, so the person
     /// sees what changed where it changed.
     pub(super) fn seen_in_window(&mut self, target: &ResourceRef) {
+        // Leaving a detail about the page leaves the same page open underneath.
+        if self.page_document() == Some(target) {
+            return;
+        }
         let Some(host) = self.host() else {
             return;
         };

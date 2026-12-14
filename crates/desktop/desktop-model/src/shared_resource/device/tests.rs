@@ -548,6 +548,333 @@ fn with_a_browser_on_the_laptop() -> (Device, Device) {
     (laptop, tower)
 }
 
+const COPY: TabId = minted(2, 103);
+
+fn page_group(workspace: &mut Workspace) -> &mut WindowGroup {
+    workspace
+        .strips
+        .iter_mut()
+        .flat_map(|strip| &mut strip.window_groups)
+        .find(|group| group.id == BROWSER_GROUP)
+        .expect("the group with the pages")
+}
+
+fn independent_pages() -> (Device, Device) {
+    let (mut laptop, mut tower) = with_a_browser_on_the_laptop();
+    tower.change(|workspace| {
+        let pages = page_group(workspace);
+        pages.tabs.push(browser(COPY));
+        pages.activate_tab(COPY);
+    });
+    laptop.hear(&mut tower);
+    tower.hear(&mut laptop);
+    (laptop, tower)
+}
+
+#[test]
+fn opening_an_independent_page_preserves_both_readers_and_explicit_selection() {
+    use crate::layout::{Applying, LayoutAction};
+    use crate::person_view::PersonView;
+
+    let (mut laptop, tower) = independent_pages();
+    let id = laptop.workspace.id();
+    let tree = |workspace| Layout {
+        active: id,
+        workspaces: vec![workspace],
+        ..Layout::default()
+    };
+    let mut here = tree(laptop.workspace.clone());
+    let mut there = tree(tower.workspace);
+    let permissions = here.workspaces[0].policy.clone();
+    assert_eq!(page_group(&mut here.workspaces[0]).active_tab, BROWSER);
+    assert_eq!(page_group(&mut there.workspaces[0]).active_tab, COPY);
+    let mut remote = PersonView::of(&there, id);
+    assert!(!remote.front_tab.contains_key(&BROWSER_GROUP));
+    // A view kept by an older device still carries its selection. Its other settings apply.
+    remote.front_tab.insert(BROWSER_GROUP, COPY);
+    remote
+        .widths
+        .insert(BROWSER_GROUP, WindowWidth::Fraction(700));
+    assert!(remote.applied_on_device(&mut here, id));
+    let pages = page_group(&mut here.workspaces[0]);
+    assert_eq!(pages.width, WindowWidth::Fraction(700));
+    assert_eq!(pages.active_tab, BROWSER);
+
+    // Activating the other device's tab here is still a real selection. It grants no
+    // permission to watch and is not undone by the next layout or view update.
+    let pressed = crate::layout::apply(
+        &mut here,
+        &LayoutAction::Activate { place: COPY },
+        &Applying {
+            by_the_person: true,
+            author: PERSON,
+            shows: &|_, _| None,
+            records: &[],
+        },
+    )
+    .unwrap();
+    assert!(pressed.changed);
+    assert_eq!(page_group(&mut here.workspaces[0]).active_tab, COPY);
+    remote.front_tab.insert(BROWSER_GROUP, BROWSER);
+    remote.applied_on_device(&mut here, id);
+    assert_eq!(page_group(&mut here.workspaces[0]).active_tab, COPY);
+    assert_eq!(here.workspaces[0].policy, permissions);
+    assert!(
+        !PersonView::of(&here, id)
+            .front_tab
+            .contains_key(&BROWSER_GROUP)
+    );
+    laptop.workspace = here.workspaces.remove(0);
+    fold(&laptop.doc, &mut laptop.workspace, LAPTOP, &Kept::NOTHING);
+    assert_eq!(page_group(&mut laptop.workspace).active_tab, COPY);
+}
+
+#[test]
+fn reopening_a_group_of_pages_starts_on_the_page_that_runs_here() {
+    let (laptop, _) = independent_pages();
+    for (host, local) in [(LAPTOP, BROWSER), (PC, COPY)] {
+        let mut reopened = Workspace::new(laptop.workspace.id(), "Home");
+        let permissions = reopened.policy.clone();
+        assert!(fold(&laptop.doc, &mut reopened, host, &Kept::NOTHING));
+        let pages = page_group(&mut reopened);
+        assert_eq!(pages.tabs.len(), 2);
+        assert_eq!(pages.active_tab, local);
+        assert_eq!(reopened.policy, permissions);
+    }
+}
+
+#[test]
+fn a_new_page_group_does_not_pan_the_other_device_away_from_its_reader() {
+    use crate::person_view::PersonView;
+    let (mut laptop, mut tower) = with_a_browser_on_the_laptop();
+    let id = laptop.workspace.id();
+    let row = StripId(MAIN);
+    let beside = minted(2, 14);
+    tower.change(|workspace| {
+        workspace.strips[0]
+            .window_groups
+            .push(group(beside, vec![browser(COPY)]));
+    });
+    laptop.hear(&mut tower);
+    let tree = |workspace, front| Layout {
+        active: id,
+        active_group: [(row, front)].into(),
+        workspaces: vec![workspace],
+        ..Layout::default()
+    };
+    let mut here = tree(laptop.workspace, BROWSER_GROUP);
+    let mut there = tree(tower.workspace, beside);
+    let permissions = here.workspaces[0].policy.clone();
+    let mut remote = PersonView::of(&there, id);
+    assert!(!remote.front_group.contains_key(&row));
+    assert!(!PersonView::of(&here, id).front_group.contains_key(&row));
+
+    // An older view can name the new group. Apply the width it chose without
+    // shifting the existing reader to the other side of the viewport.
+    remote.front_group.insert(row, beside);
+    remote
+        .widths
+        .insert(BROWSER_GROUP, WindowWidth::Fraction(650));
+    remote.applied_on_device(&mut here, id);
+    assert_eq!(here.active_group_for(row), Some(BROWSER_GROUP));
+    assert_eq!(there.active_group_for(row), Some(beside));
+    assert_eq!(
+        page_group(&mut here.workspaces[0]).width,
+        WindowWidth::Fraction(650)
+    );
+
+    // An explicit activation and applying a chosen view still bring that group
+    // forward, including a hosted page. Neither operation gives it a share.
+    let mut chosen = PersonView::of(&here, id);
+    assert!(chosen.bring_forward(&here, COPY));
+    assert!(chosen.applied(&mut here, id));
+    assert_eq!(here.active_group_for(row), Some(beside));
+    assert_eq!(here.workspaces[0].policy, permissions);
+
+    // Another application's group on the same row still follows the person.
+    there.set_active_group(row, NOTES_GROUP);
+    let notes = PersonView::of(&there, id);
+    assert_eq!(notes.front_group.get(&row), Some(&NOTES_GROUP));
+    assert!(notes.applied_on_device(&mut here, id));
+    assert_eq!(here.active_group_for(row), Some(NOTES_GROUP));
+    assert_eq!(here.workspaces[0].policy, permissions);
+}
+
+#[test]
+fn pages_on_one_device_still_follow_the_persons_tab_choice() {
+    use crate::person_view::PersonView;
+    let (mut laptop, mut tower) = with_a_browser_on_the_laptop();
+    let other = minted(1, 104);
+    laptop.change(|workspace| {
+        let pages = page_group(workspace);
+        pages.tabs.push(browser(other));
+        pages.activate_tab(other);
+    });
+    tower.hear(&mut laptop);
+    let id = laptop.workspace.id();
+    let tree = |workspace| Layout {
+        workspaces: vec![workspace],
+        ..Layout::default()
+    };
+    let view = PersonView::of(&tree(laptop.workspace), id);
+    assert_eq!(view.front_tab.get(&BROWSER_GROUP), Some(&other));
+    let mut elsewhere = tree(tower.workspace);
+    view.applied_on_device(&mut elsewhere, id);
+    assert_eq!(page_group(&mut elsewhere.workspaces[0]).active_tab, other);
+}
+
+#[test]
+fn cold_start_prefers_a_local_group_only_over_an_unselected_remote_page() {
+    let (mut laptop, mut tower) = with_a_browser_on_the_laptop();
+    let row = StripId(MAIN);
+    let local = minted(2, 14);
+    tower.change(|workspace| {
+        workspace.strips[0]
+            .window_groups
+            .push(group(local, vec![browser(COPY)]));
+    });
+    laptop.hear(&mut tower);
+    let mut workspace = Workspace::new(laptop.workspace.id(), "Home");
+    assert!(fold(&laptop.doc, &mut workspace, PC, &Kept::NOTHING));
+    let mut selection = HashMap::new();
+    // An ordinary window first is still the default, even with both pages to its right.
+    let main = workspace
+        .strips
+        .iter_mut()
+        .find(|strip| strip.id == row)
+        .unwrap();
+    main.window_groups
+        .sort_by_key(|group| group.id != NOTES_GROUP);
+    assert!(!initial_page_groups(&workspace, PC, &mut selection));
+    assert!(selection.is_empty());
+
+    let main = workspace
+        .strips
+        .iter_mut()
+        .find(|strip| strip.id == row)
+        .unwrap();
+    main.window_groups
+        .sort_by_key(|group| group.id != BROWSER_GROUP);
+    let arranged = workspace.strips.clone();
+    assert!(initial_page_groups(&workspace, PC, &mut selection));
+    assert_eq!(selection.get(&row), Some(&local));
+    assert_eq!(workspace.strips, arranged);
+
+    selection.insert(row, BROWSER_GROUP);
+    assert!(!initial_page_groups(&workspace, PC, &mut selection));
+    assert_eq!(selection.get(&row), Some(&BROWSER_GROUP));
+    selection.insert(row, NOTES_GROUP);
+    assert!(!initial_page_groups(&workspace, PC, &mut selection));
+    assert_eq!(selection.get(&row), Some(&NOTES_GROUP));
+}
+
+/// The layout contains a place for a browser regardless of whether its owner offers
+/// a live view. A change of site must never be a change of the shared desktop.
+#[test]
+fn a_page_keeps_its_title_address_and_opening_target_on_the_host() {
+    let (mut laptop, mut tower) = two_devices();
+    let mut page = browser(BROWSER);
+    page.set_window_title("https://example.org/account?receipt=123");
+    page.rename("Invoice for Ada");
+    page.view = "private item".into();
+    laptop.workspace.strips[0]
+        .window_groups
+        .push(group(BROWSER_GROUP, vec![page.clone()]));
+    let written = laptop.published();
+    let mine = |id: u64| id / 1000 == laptop.actor;
+    let record = |id: u64| (id == BROWSER).then(|| "local page".to_owned());
+    let item = |id: u64| (id == BROWSER).then(|| "https://example.org/start".to_owned());
+    write(
+        &mut laptop.doc,
+        laptop.workspace.id(),
+        &written,
+        &Writer {
+            person: Some(PERSON),
+            mine: &mine,
+            records: &record,
+            items: &item,
+        },
+    )
+    .unwrap();
+    laptop.doc.commit();
+    // Check the actual document, before a viewer can filter any of its fields.
+    let stored = crate::shared_resource::read_as_kept(&laptop.doc, None).unwrap();
+    let remote = stored.tree.tab(BROWSER).unwrap();
+    assert_eq!(remote.tile, browser_on_the_laptop());
+    assert_eq!(remote.title, "Browser");
+    assert!(remote.app_title.is_none() && remote.view.is_empty());
+    assert!(stored.records.is_empty() && stored.items.is_empty());
+    // An action on the layout itself writes without going through the device's
+    // copy. Its bindings are held to the same rule.
+    let mut direct = stored.clone();
+    direct.records.push((BROWSER, "another local page".into()));
+    direct
+        .items
+        .push((BROWSER, "https://example.org/secret".into()));
+    assert!(!crate::shared_resource::write(&mut laptop.doc, &direct).unwrap());
+    tower.hear(&mut laptop);
+    assert_eq!(tower.tab(BROWSER), remote);
+    tower.change(|w| move_tab(w, BROWSER, LATER, LATER_GROUP));
+    laptop.hear(&mut tower);
+    assert_eq!(
+        laptop.tab(BROWSER),
+        &page,
+        "the local name and live surface survive a move"
+    );
+    let before = laptop.doc.get_heads();
+    laptop.change(|w| {
+        let tab = w.strips[1].window_groups[0]
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == BROWSER)
+            .unwrap();
+        tab.set_window_title("https://example.org/next");
+    });
+    assert_eq!(
+        laptop.doc.get_heads(),
+        before,
+        "navigation wrote no layout change"
+    );
+}
+
+/// A viewer may receive an earlier version's layout, in which a window
+/// already names a record. Reading or moving it must not reveal the page or
+/// change that immutable binding.
+#[test]
+fn an_older_pages_binding_stays_hidden_and_is_not_rebound() {
+    let (laptop, _) = with_a_browser_on_the_laptop();
+    let mut old = crate::shared_resource::read_as_kept(&laptop.doc, None).unwrap();
+    let tab = old.tree.workspaces[0].strips[0]
+        .window_groups
+        .iter_mut()
+        .flat_map(|group| &mut group.tabs)
+        .find(|tab| tab.id == BROWSER)
+        .unwrap();
+    tab.title = "https://example.org/before".into();
+    old.records.push((BROWSER, "already bound".into()));
+    old.items
+        .push((BROWSER, "https://example.org/before".into()));
+    let mut doc = AutoCommit::new();
+    assert!(crate::desktop_doc::write_shared(
+        &mut doc,
+        &old.tree,
+        &old.records,
+        &old.items,
+        &old.authors
+    ));
+    doc.commit();
+    let mut visible = crate::shared_resource::read(&doc, None).unwrap();
+    assert_eq!(visible.tree.tab(BROWSER).unwrap().title, "Browser");
+    assert!(visible.records.is_empty() && visible.items.is_empty());
+    move_tab(&mut visible.tree.workspaces[0], BROWSER, LATER, LATER_GROUP);
+    assert!(crate::shared_resource::write(&mut doc, &visible).unwrap());
+    doc.commit();
+    let kept = crate::shared_resource::read_as_kept(&doc, None).unwrap();
+    assert_eq!(kept.records, old.records);
+    assert!(kept.items.is_empty());
+    assert!(crate::ownership::rebound_windows(&old, &kept).is_empty());
+}
+
 tilo_test_env::scenario! {
     fn a_device_folds_in_and_takes_out_only_what_it_made;
 

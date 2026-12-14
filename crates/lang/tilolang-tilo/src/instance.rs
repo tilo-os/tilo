@@ -19,6 +19,7 @@
 //! primary action a person runs shows what it made.
 
 mod convert;
+mod document;
 mod facts;
 pub mod form;
 mod history;
@@ -594,6 +595,9 @@ pub struct Instance {
     /// The root's `opened action` ran: a root opened again once its store answered does not run
     /// it a second time.
     opened_ran: bool,
+    /// A launch with an item, file or link supplies its own initial page. A hosted window
+    /// waits here for the device's decisions, a windowless reader never creates a page.
+    page_deferred: bool,
     /// The resource a staged scenario returned, while the window's root was held back for it
     /// ([`Instance::without_window`]): shown once the root opens, as a scenario's own is.
     staged_shown: Option<ResourceRef>,
@@ -697,10 +701,9 @@ pub struct Instance {
     waiting_calls: std::collections::BTreeMap<String, crate::runtime::ids::RunId>,
 }
 
-/// What a window's edit carries: a control's whole value, or a rich-text editor's gesture — the
-/// value it was shown and the value it made, which the runtime splices into the field.
+/// A control's new value and, for a text splice, its sequence number, or a rich-text gesture.
 enum Edited {
-    Value(Value),
+    Value(Value, Option<u64>),
     Rich(tilo_render_protocol::patch::rich::RichEdits),
 }
 
@@ -792,6 +795,7 @@ impl Instance {
             open_failed: None,
             root_on_its_way: false,
             opened_ran: false,
+            page_deferred: false,
             staged_shown: None,
             seeded_states: Vec::new(),
             seeded_ids: Vec::new(),
@@ -860,6 +864,7 @@ impl Instance {
     /// ([`crate::instance::Instance::open_to_read`]). Before the host starts.
     pub fn without_window(&mut self) {
         self.windowless = true;
+        self.page_deferred = true;
     }
 
     /// Read the person's access in the workspace from `source`: what the runtime invokes is decided
@@ -2050,6 +2055,9 @@ impl Instance {
             return;
         };
         self.root = Some(Shown::new(target, self.spaced(Level::Root, view)));
+        if let Some(page) = self.page_document().cloned() {
+            self.show_in_place(&page);
+        }
         self.send_open(Level::Root, None);
         self.detail = detail.and_then(|(target, with)| {
             let view = host.open_resource(&target, with.as_deref()).ok()?;
@@ -2433,6 +2441,7 @@ impl Instance {
                     if let Some(target) = plan.target
                         && plan.app == self.app
                         && plan.view.is_none()
+                        && !self.route_page(&target, Some(ui::Front::Input), press)
                         && self.show_in_place(&target)
                     {
                         self.out.push(ToUi::Front {
@@ -3628,32 +3637,20 @@ impl Instance {
         typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        let shown = place.shown();
         let current = wire::runtime_resource(target)
             .and_then(|at| place.view().borrow().text_shown(key, &at))
             .unwrap_or_default();
         let typed = spliced(before, at as usize, delete as usize, insert);
         let text = tilo_actions::merged(before, &current, &typed);
-        let applied = self.edit_at(
+        self.edit_at(
             level,
             target,
             place,
             key,
-            &Edited::Value(Value::Text(text)),
+            &Edited::Value(Value::Text(text), Some(seq)),
             None,
             typed_at,
-        );
-        // The splice is the window's to consider taken only once it is in the field: an edit
-        // that did not apply is no acknowledgment, and the window keeps the person's text until
-        // one that reaches it does.
-        if applied.is_ok()
-            && shown
-            && let Some(level) = self.level_mut(level)
-        {
-            let acked = level.acked.entry(key.to_owned()).or_default();
-            *acked = (*acked).max(seq);
-        }
-        applied
+        )
     }
 
     /// Apply an edit of the bound control `key` of the view of `target` in `level`.
@@ -3672,7 +3669,7 @@ impl Instance {
             target,
             place,
             key,
-            &Edited::Value(value),
+            &Edited::Value(value, None),
             gesture,
             typed_at,
         )
@@ -3754,6 +3751,7 @@ impl Instance {
             }
             outcome?;
             self.record_bound_edit(&view.borrow(), key, edited);
+            self.acknowledge_edit(level, key, edited);
             self.send_open(level, None);
             // The edit's own write told the store, and its watchers, which document it
             // changed: the next frame reads again what the host publishes of it (a note's
@@ -3773,16 +3771,7 @@ impl Instance {
         )?;
         self.record_bound_edit(&view.borrow(), key, edited);
         if shown {
-            // The app has taken one more edit of the control. A rich text's value is counted as
-            // a splice is, so the window can tell a value sent after it took the person's words
-            // from one sent before, and never places their next words against the older one.
-            let taking = self.taking;
-            if matches!(edited, Edited::Rich(_))
-                && let Some(held) = self.level_mut(level)
-            {
-                let acked = held.acked.entry(key.to_owned()).or_default();
-                *acked = acked.saturating_add(taking);
-            }
+            self.acknowledge_edit(level, key, edited);
             self.shown_by_window(level, key);
         }
         // Every edit is a write of the store, and its watch named the document: what the
@@ -3790,6 +3779,27 @@ impl Instance {
         // the next frame, and no other document's tree is rebuilt for it.
         self.moved = true;
         Ok(())
+    }
+
+    /// Count an edit only once it applied, before returning its value. Sending the previous
+    /// sequence with the new value makes the window discard it as stale, even when this was
+    /// the last keystroke and the editor won't send the same value again.
+    fn acknowledge_edit(&mut self, level: Level, key: &str, edited: &Edited) {
+        let taking = self.taking;
+        let Some(held) = self.level_mut(level) else {
+            return;
+        };
+        match edited {
+            Edited::Value(_, Some(seq)) => {
+                let acked = held.acked.entry(key.to_owned()).or_default();
+                *acked = (*acked).max(*seq);
+            }
+            Edited::Rich(_) => {
+                let acked = held.acked.entry(key.to_owned()).or_default();
+                *acked = acked.saturating_add(taking);
+            }
+            Edited::Value(_, None) => {}
+        }
     }
 
     fn record_bound_edit(&mut self, view: &ViewInstance, key: &str, edited: &Edited) {
@@ -3800,11 +3810,11 @@ impl Instance {
             return;
         };
         let (verb, value_json) = match edited {
-            Edited::Value(Value::Text(text)) => (
+            Edited::Value(Value::Text(text), _) => (
                 crate::action::EDIT_TEXT_ACTION,
                 serde_json::Value::String(text.clone()),
             ),
-            Edited::Value(Value::Bool(flag)) => (
+            Edited::Value(Value::Bool(flag), _) => (
                 crate::action::EDIT_FLAG_ACTION,
                 serde_json::Value::Bool(*flag),
             ),
@@ -3839,7 +3849,7 @@ impl Instance {
     ) -> Result<(), Words> {
         let outcome = match edited {
             Edited::Rich(edits) => view.edit_rich_in(key, edits, gesture, typed_at),
-            Edited::Value(value) => Self::edit_value(view, key, value, gesture, typed_at),
+            Edited::Value(value, _) => Self::edit_value(view, key, value, gesture, typed_at),
         };
         match outcome {
             Ok(EditOutcome::Applied) => Ok(()),

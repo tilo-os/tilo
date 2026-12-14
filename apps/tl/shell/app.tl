@@ -152,33 +152,47 @@ view bar() {
     let roomy = space.width_class == .expanded or space.width_class == .wide
     // What the bar's room allows each part: a part is drawn in a box of its own size, so it is
     // told the bar's width rather than reading its own.
-    let narrow = bar_is_narrow(space.width)
     let compact = space.compact
     let wide = space.width_class == .wide
     // The display in use carries the whole bar; each other display carries the compact one, as
     // the desktop's own bars do: what a person reaches for where their work is (the sounds, the
     // connection, the charge, the notices, the people) stays where they work.
     let elsewhere = not on_primary()
-    let nobody = device.overlays.ask == "" and (space.compact or frames_style())
-    ui.DragRun(axis: .horizontal, name: "Top bar", gap: if compact { .sibling } else { .section }) {
+    // Keep Stop in reach after switching windows, even where the roster normally
+    // gives way. On a phone it fits beside the clock. With very large text, the
+    // share takes that spot as the other live notices do.
+    let sharing = not device.shares.sharing.is_empty() or not device.shares.starting.is_empty()
+    let beside_clock = sharing
+        and compact
+        and not elsewhere
+        and s.bar_parts.any(part -> part.kind == .people and part.shown)
+    let clock_yields = beside_clock and space.width < 20.0
+    let narrow = bar_is_narrow(space.width) or beside_clock
+    let nobody = device.overlays.ask == "" and (compact or frames_style()) and not sharing
+    ui.DragRun(
+        axis: .horizontal,
+        name: "Top bar",
+        gap: if beside_clock { .tight } else if compact { .sibling } else { .section },
+    ) {
         on drop(moved: BarPart, at: Int): place_part(s, moved, at)
         for part in s.bar_parts {
             if part.shown
                 and (wide or not part_gives_way(part, roomy))
                 and (not elsewhere or part_keeps_compact(part.kind))
                 and not (part.kind == .people and nobody)
+                and not (part.kind == .clock and clock_yields)
                 and (not frames_style() or canvas_keeps(part) or s.tuned) {
                 ui.DragItem(
                     part,
                     title: part_name(part.kind),
-                    group: if part.kind == .clock {
+                    group: if part.kind == .clock or part.kind == .people and beside_clock {
                         .center
                     } else if part.kind == .people or part.kind == .status {
                         .trailing
                     } else if part.kind == .spacer { .space } else { .leading },
                 ) {
                     if part.kind == .spacer {
-                        bar_part(part, narrow, compact, wide)
+                        bar_part(part, narrow, compact, wide, sharing)
                     } else {
                         layers {
                             ui.ContextMenu {
@@ -189,7 +203,7 @@ view bar() {
                                     on choose: open_style_settings(s)
                                 }
                             }
-                            bar_part(part, narrow, compact, wide)
+                            bar_part(part, narrow, compact, wide, sharing)
                         }
                     }
                 }
@@ -202,33 +216,38 @@ view bar() {
 /// continues it here, at the resource it shows there and through the same view. Putting it away
 /// hides it here until that device's front window moves again, so a person who said no is not
 /// asked twice; the offer and the two answers are the resource's own (`device.continuity`).
-view continuity_offer() {
+view continuity_offer(wide: Bool, sharing: Bool) {
     let c = device.continuity
-    if c.offer != "" {
-        let running = c.app
-        let elsewhere = c.device
-        row(gap: .tight, align: .center) {
-            ui.BarChip(
-                std.say("Continue {running} from {elsewhere}"),
-                label: std.say("Continue {running} from {elsewhere}"),
-                icon: .arrow_right,
-                label_width: 280.0,
-            ) {
-                on press: device.take(device.continuity, offer: c.offer)
-            }
-            // Putting it away is its own target beside the chip, said in the app's and the
-            // device's words so it is never confused with another dismiss on the bar.
-            ui.Button(
-                std.say("Dismiss {running} from {elsewhere}"),
-                icon: .x,
-                icon_only: true,
-                role: .bar,
-                size: if shell.bar_size == .small {
-                    .small
-                } else if shell.bar_size == .large { .large } else { .regular },
-            ) {
-                on press: device.dismiss(device.continuity, offer: c.offer)
-            }
+    let running = c.app
+    let elsewhere = c.device
+    let take = std.say("Continue {running} from {elsewhere}")
+    let dismiss = std.say("Dismiss {running} from {elsewhere}")
+    // Keep a single menu on a narrow bar or while sharing. The way to stop
+    // sharing stays in the same place when a handoff arrives or goes away.
+    if not wide or sharing {
+        sharing_indicator(wide, take, dismiss)
+    } else if c.offer != "" {
+        // Keep both controls directly in the bar's row. A nested row splits the
+        // space evenly with the people beside it, clipping the longer handoff.
+        // Hover and speech keep the full device name.
+        ui.BarChip(
+            take,
+            label: std.say("Continue {running}"),
+            icon: .monitor_smartphone,
+            label_width: 120.0,
+        ) {
+            on press: device.take(device.continuity, offer: c.offer)
+        }
+        ui.Button(
+            dismiss,
+            icon: .x,
+            icon_only: true,
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+        ) {
+            on press: device.dismiss(device.continuity, offer: c.offer)
         }
     }
 }
@@ -291,7 +310,7 @@ fn bar_is_narrow(width: Float) -> Bool {
 /// way: what a glance needs — the clock, the workspace, the connection, the charge, the
 /// notifications and the person's own face — keeps its room. `narrow`, `compact` and `wide` are
 /// the bar's own room (`bar`), never the part's: a part stands in a box its own size.
-view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
+view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: Bool) {
     if part.kind == .spacer {
         spacer
     } else if part.kind == .clock {
@@ -351,7 +370,9 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
     } else if part.kind == .people {
         row(gap: .related, align: .center) {
             if not compact and not frames_style() {
-                people_button()
+                // Keep the roster as one counted button where a second control
+                // has to fit beside it on a tablet.
+                people_button(hide_faces: not wide and (sharing or device.continuity.offer != ""))
                 // Someone new is one press from the faces, as the Rust bar's invite was: the
                 // launchpad's invite card, which the session's own action opens.
                 // Where the workspace lets this person invite: the same reading the roster
@@ -371,8 +392,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
                     }
                 }
             }
-            sharing_indicator()
-            continuity_offer()
+            continuity_offer(wide, sharing)
         }
     } else if part.kind == .agent {
         for a in device.agents.sessions {

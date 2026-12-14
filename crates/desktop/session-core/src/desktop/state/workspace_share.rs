@@ -49,6 +49,9 @@ impl DesktopHandle {
             return None;
         }
         let window = mapped_window(&shared.tree.workspaces, tab)?;
+        if self.withholds_share(tab, window.app_id) {
+            return None;
+        }
         reading(tab, window)
     }
 

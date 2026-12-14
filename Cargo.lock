@@ -19239,6 +19239,7 @@ dependencies = [
  "serde_json",
  "tilo-engine-loader",
  "tilo-webview",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -23001,6 +23002,7 @@ dependencies = [
  "kurbo",
  "reqwest",
  "ring",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -23014,6 +23016,7 @@ dependencies = [
  "tilo-clock",
  "tilo-content-blocker",
  "tilo-engine-loader",
+ "tilo-files",
  "tilo-lock",
  "tilo-media",
  "tilo-net",

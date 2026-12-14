@@ -17,9 +17,7 @@ use std::collections::BTreeMap;
 
 use collaboration::CollabRequest;
 use tilo_actions::InvocationId;
-use tilo_actions::remote::{
-    ActionCallError, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage,
-};
+use tilo_actions::remote::{InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage};
 
 /// One prompt the page waits on, by its kind and the engine's id of it.
 type Key = (String, u32);
@@ -58,7 +56,7 @@ fn call_of(kind: &str, id: u32, facts: &serde_json::Value) -> Option<(&'static s
             .unwrap_or_default()
             .to_owned()
     };
-    let no = |op: &str| serde_json::json!({"op": op, "id": id, "allow": false}).to_string();
+    let no = |op: &str| serde_json::json!({"op": op, "ask_id": id, "allow": false}).to_string();
     Some(match kind {
         "permission" => ("allow_permission", no("answer_permission")),
         "download" => ("save_download", no("answer_download")),
@@ -66,7 +64,7 @@ fn call_of(kind: &str, id: u32, facts: &serde_json::Value) -> Option<(&'static s
         // A sign-in turned down names no credentials: the server shows its own page.
         "sign_in" => (
             "sign_in",
-            serde_json::json!({"op": "answer_sign_in", "id": id, "asker": fact("asker")})
+            serde_json::json!({"op": "answer_sign_in", "ask_id": id, "asker": fact("asker")})
                 .to_string(),
         ),
         "departure" => ("let_leave", no("answer_held_request")),
@@ -144,12 +142,14 @@ fn note(
 impl PagePrompts {
     /// Take what the window said of a prompt (`prompt`, as the page engine encodes it): one
     /// raised becomes the app's call of its own action on `page` in `workspace`, sent with
-    /// `send`; one ended withdraws that call. Whether it said anything this reads.
+    /// `send`. A prompt that cannot reach the dispatch is denied at once, and one that ended
+    /// withdraws its call. Whether it said anything this reads.
     pub fn take(
         &mut self,
         prompt: &[u8],
         (workspace, app, page): (&str, &str, Option<&str>),
         mut send: impl FnMut(CollabRequest) -> bool,
+        deny: impl FnOnce(&str),
     ) -> bool {
         let Ok(said) = serde_json::from_slice::<serde_json::Value>(prompt) else {
             tracing::warn!("the window said of a prompt what is no JSON");
@@ -184,9 +184,13 @@ impl PagePrompts {
             return false;
         };
         let facts = said.get("facts").cloned().unwrap_or_default();
-        let (Some((action, no)), Some(page)) = (call_of(kind, id, &facts), page) else {
+        let Some((action, no)) = call_of(kind, id, &facts) else {
             tracing::warn!(kind, "a prompt the app has no page action for");
             return false;
+        };
+        let Some(page) = page else {
+            deny(&no);
+            return true;
         };
         let key = (kind.to_owned(), id);
         if self.raised.contains_key(&key) {
@@ -199,7 +203,9 @@ impl PagePrompts {
         }
         let invocation = InvocationId::new();
         let request = InvokeRequest {
-            asks: false,
+            // The press can place a card by the control that opened it. Clicking the website
+            // never supplies the confirmation the site is now asking the person for.
+            asks: true,
             invocation,
             target: tilo_actions::remote::application_action_target(workspace, app, page, action),
             argument: InvokeArgument::Json(arguments),
@@ -219,6 +225,7 @@ impl PagePrompts {
             self.raised.insert(key, Raised { invocation, no });
         } else {
             tracing::warn!(kind, id, "a prompt's call did not reach the dispatch");
+            deny(&no);
         }
         true
     }
@@ -228,32 +235,38 @@ impl PagePrompts {
     /// until it moves; one that ran (its action answered the page) says nothing more. `None` for
     /// a message of no call raised here.
     pub fn answered(&mut self, message: &RemoteActionMessage) -> Option<Answered> {
-        let receipt = match message {
-            RemoteActionMessage::Receipt(receipt) => receipt.clone(),
+        let (invocation, status) = match message {
+            RemoteActionMessage::Receipt(receipt) => {
+                (receipt.invocation, Some(receipt.status.clone()))
+            }
             RemoteActionMessage::Update {
-                state: Some(state), ..
-            } => state.receipt(),
+                invocation, state, ..
+            } => (
+                *invocation,
+                state.as_ref().map(|state| state.receipt().status),
+            ),
             _ => return None,
         };
         let key = self
             .raised
             .iter()
-            .find(|(_, raised)| raised.invocation == receipt.invocation)
+            .find(|(_, raised)| raised.invocation == invocation)
             .map(|(key, _)| key.clone())?;
-        match &receipt.status {
+        match status {
             // Kept for the person in its asked record, or running: it moves later.
-            ReceiptStatus::Accepted => Some(Answered::Goes(receipt.invocation)),
-            // Refused for want of a yes where no record keeps it: nothing here moves it.
-            ReceiptStatus::Rejected {
-                error: ActionCallError::ConfirmationRequired(_),
-            } => Some(Answered::Said),
-            ReceiptStatus::Completed { .. } => {
+            Some(ReceiptStatus::Accepted) => Some(Answered::Goes(invocation)),
+            Some(ReceiptStatus::Completed { .. }) => {
                 self.raised.remove(&key);
                 Some(Answered::Said)
             }
-            ReceiptStatus::Rejected { .. }
-            | ReceiptStatus::Failed { .. }
-            | ReceiptStatus::Cancelled { .. } => self
+            // A question that could not be kept, or is no longer readable after losing
+            // access, has no card the person could answer.
+            None
+            | Some(
+                ReceiptStatus::Rejected { .. }
+                | ReceiptStatus::Failed { .. }
+                | ReceiptStatus::Cancelled { .. },
+            ) => self
                 .raised
                 .remove(&key)
                 .map(|raised| Answered::No(raised.no)),
@@ -300,6 +313,7 @@ mod tests {
                 sent.push(request);
                 true
             },
+            |_| panic!("the dispatch received the prompt"),
         );
         sent
     }
@@ -330,6 +344,7 @@ mod tests {
         // The page host names the press the window was handling: what lets the call run as the
         // person.
         assert_eq!(*press, Some(7));
+        assert!(request.asks, "the site needs a separate yes on its card");
         assert_eq!(request.target.address.resource, PAGE);
         assert_eq!(request.target.address.action, "allow_permission");
         let InvokeArgument::Json(arguments) = &request.argument else {
@@ -376,6 +391,52 @@ mod tests {
         assert_eq!(prompts.answered(&declined), None, "told once");
     }
 
+    #[test]
+    fn an_unavailable_confirmation_denies_the_download() {
+        let mut prompts = PagePrompts::default();
+        let offer = serde_json::json!({"raised":"download", "id":42,
+            "facts":{"name":"report.pdf","url":"https://private.example/report.pdf"}});
+        let mut denied = Vec::new();
+        for page in [None, Some(PAGE)] {
+            prompts.take(
+                offer.to_string().as_bytes(),
+                ("w1", "so.tilo.browser", page),
+                |_| false,
+                |no| denied.push(no.to_owned()),
+            );
+            assert!(prompts.waiting().is_empty());
+        }
+        raise(&mut prompts, &offer);
+        let rejected = RemoteActionMessage::Receipt(tilo_actions::remote::InvocationReceipt {
+            invocation: prompts.waiting()[0],
+            status: ReceiptStatus::Rejected {
+                error: tilo_actions::remote::ActionCallError::ConfirmationRequired(Box::default()),
+            },
+        });
+        let Some(Answered::No(no)) = prompts.answered(&rejected) else {
+            panic!("no card can answer this download");
+        };
+        denied.push(no);
+        raise(&mut prompts, &offer);
+        let lost = RemoteActionMessage::Update {
+            invocation: prompts.waiting()[0],
+            state: None,
+            correlation: None,
+        };
+        let Some(Answered::No(no)) = prompts.answered(&lost) else {
+            panic!("the question was lost with its dispatch");
+        };
+        denied.push(no);
+        assert_eq!(denied.len(), 4);
+        for no in denied {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&no).unwrap(),
+                serde_json::json!({"op":"answer_download","ask_id":42,"allow":false}),
+            );
+        }
+        assert!(prompts.waiting().is_empty());
+    }
+
     /// What the page says of itself is the app's own action on it, run at once with the note's
     /// fields as its arguments.
     #[test]
@@ -391,6 +452,7 @@ mod tests {
                 sent.push(request);
                 true
             },
+            |_| panic!("a saved download is already approved"),
         ));
         let [
             CollabRequest::RemoteAction {
@@ -403,6 +465,7 @@ mod tests {
         };
         assert_eq!(request.target.address.resource, PAGE);
         assert_eq!(request.target.address.action, "download");
+        assert!(!request.asks, "the person already approved this download");
         assert!(request.confirmation.is_none(), "a note is no question");
         let InvokeArgument::Json(arguments) = &request.argument else {
             panic!("arguments as JSON");
@@ -433,6 +496,7 @@ mod tests {
                 sent.push(request);
                 true
             },
+            |_| panic!("a video note asks no question"),
         ));
         let [
             CollabRequest::RemoteAction {

@@ -66,10 +66,6 @@ impl TextInput {
             self.begin_event
                 .fire(Some(tilo_ui_base::component::Value::Text(held)));
         }
-        // Every change, for what reads the words as they are typed (a window's search).
-        let held = self.text.clone();
-        self.changed_event
-            .fire(Some(tilo_ui_base::component::Value::Text(held)));
         if let Some(action) = &mut self.action {
             let after = self.text.clone();
             let _ =
@@ -86,6 +82,14 @@ impl TextInput {
         self.publish_local_state();
         if let Some(callback) = self.on_change.as_mut() {
             callback(&self.text);
+        }
+        // A change handler can flush outstanding edits before it runs. Queue the current
+        // binding first so even a slow handler sees and leaves the latest keystroke.
+        if !self.changed_event.is_none() {
+            self.changed_event
+                .fire(Some(tilo_ui_base::component::Value::Text(
+                    self.text.clone(),
+                )));
         }
     }
 

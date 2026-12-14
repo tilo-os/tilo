@@ -28,6 +28,16 @@ pub fn windows_are_own(package_id: &str) -> bool {
         .any(|own| own.eq_ignore_ascii_case(&app))
 }
 
+/// Whether the app declares that its windows show web pages. A device that has not installed
+/// the app yet can still offer a choice to watch the page before it subscribes to any stream.
+#[must_use]
+pub fn page_window(package_id: &str) -> bool {
+    let app = tilo_app_id::fleet_id(tilo_app_id::build_of(package_id));
+    generated::PAGE_WINDOWS
+        .iter()
+        .any(|page| page.eq_ignore_ascii_case(&app))
+}
+
 /// Whether records of `kind` are kept under keys of their own from their first write, as the
 /// app that declares the kind says (`[resources] sealed`, a tilolang root's `sealed: true`).
 #[must_use]
@@ -52,5 +62,7 @@ mod tests {
         // Settings shows what the person keeps for themselves, so its windows are theirs.
         assert!(windows_are_own("dev.tilo.settings"));
         assert!(!windows_are_own("so.tilo.chat"));
+        assert!(page_window("dev.tilo.browser"));
+        assert!(!page_window("so.tilo.notes"));
     }
 }

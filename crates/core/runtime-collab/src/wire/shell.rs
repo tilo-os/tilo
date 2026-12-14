@@ -213,6 +213,19 @@ pub struct VouchedApp {
     pub ticket: u64,
     /// The number of the descriptor pinning the connecting process (a pidfd).
     pub process: u32,
+    /// Where a question from this window belongs when the process runs several windows.
+    /// This only places the card. The ticket remains the authority for the connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_window: Option<QuestionWindow>,
+}
+
+/// The seat's one-use record of the window whose connection it just made. An app's
+/// connection of its own carries none. These fields never establish a press.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionWindow {
+    pub app: String,
+    pub workspace: String,
+    pub instance: u64,
 }
 
 /// The machine's own kinds of application, which run unconfined as the person: what a host launch

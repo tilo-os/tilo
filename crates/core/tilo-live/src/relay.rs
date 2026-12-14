@@ -15,7 +15,9 @@
 //! only what someone hears or shows. A call's media names its call
 //! ([`crate::live::call_track`]), and the relay copies it from a publisher, and
 //! serves it to a subscriber, only while that call's rule lets each
-//! ([`SessionAuthorization::call`]).
+//! ([`SessionAuthorization::call`]). A page needs the current grant for
+//! that publisher's window and the viewer's own read access
+//! ([`RelayAuthority::page`]), even when someone else is already watching.
 //! Every session is served from its own host-owned view of the shared origin
 //! (`crate::mirror`), which revocation drops before anything else.
 
@@ -202,6 +204,24 @@ pub type Admission<'a> = std::pin::Pin<
 pub trait RelayAuthority: Send + Sync {
     fn admit<'a>(&'a self, peer: Peer, proof: &'a [u8]) -> Admission<'a>;
 
+    /// Whether the session of `viewer` may read the page of this exact
+    /// window of `publisher`. Both namespaces are the relay's, bound to
+    /// the admitted sessions. Scope admission alone grants no page.
+    fn page(
+        &self,
+        _viewer: &crate::live::Namespace,
+        _publisher: &crate::live::Namespace,
+        _tab: u64,
+    ) -> bool {
+        false
+    }
+
+    /// What moves when a page's grant or either device's permission changes.
+    /// An authority with no changing permissions needs no signal.
+    fn page_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
+
     /// Whether `peer` is an endpoint none of the rosters this authority
     /// admits from names now: told from the key its handshake proved alone,
     /// before anything of its session is read.
@@ -216,6 +236,65 @@ pub trait RelayAuthority: Send + Sync {
     fn stranger(&self, peer: Peer) -> bool {
         let _ = peer;
         false
+    }
+}
+
+/// A page demand is judged at the subscriber's own copy, before asking
+/// the publisher for it. A session without a proved device cannot watch.
+#[derive(Clone)]
+pub(crate) struct PageViewer {
+    authority: Arc<dyn RelayAuthority>,
+    namespace: Option<crate::live::Namespace>,
+}
+
+impl PageViewer {
+    pub(crate) fn watching(
+        &self,
+        publisher: crate::live::Namespace,
+        tab: u64,
+    ) -> Option<PageWatch> {
+        let viewer = self.namespace.clone()?;
+        if publisher.scope_id() != viewer.scope_id()
+            || publisher.workspace_id() != viewer.workspace_id()
+            || publisher.device() == viewer.device()
+        {
+            return None;
+        }
+        // Take the cursor before the observation so a withdrawal during
+        // admission is visible even if the first frame takes a while.
+        let changed = self.authority.page_changes();
+        self.authority
+            .page(&viewer, &publisher, tab)
+            .then(|| PageWatch {
+                authority: self.authority.clone(),
+                viewer,
+                publisher,
+                tab,
+                changed,
+            })
+    }
+}
+
+/// The lifetime of a single viewer's permission, independent of all other
+/// viewers and of whether this device can still hear the workspace.
+pub(crate) struct PageWatch {
+    authority: Arc<dyn RelayAuthority>,
+    viewer: crate::live::Namespace,
+    publisher: crate::live::Namespace,
+    tab: u64,
+    changed: Option<tokio::sync::watch::Receiver<u64>>,
+}
+
+impl PageWatch {
+    pub(crate) async fn withdrawn(self) {
+        let Some(mut changed) = self.changed else {
+            return std::future::pending().await;
+        };
+        while changed.changed().await.is_ok() {
+            if !self.authority.page(&self.viewer, &self.publisher, self.tab) {
+                break;
+            }
+        }
     }
 }
 
@@ -489,6 +568,15 @@ impl Relay {
         self.origin.clone()
     }
 
+    /// The relay's own device reads the origin without a network hop.
+    /// Its page readers must satisfy the same check as any other device.
+    pub(crate) fn page_viewer(&self, namespace: Option<crate::live::Namespace>) -> PageViewer {
+        PageViewer {
+            authority: self.authority.clone(),
+            namespace,
+        }
+    }
+
     pub fn counters(&self) -> CounterSnapshot {
         let load = |value: &AtomicU64| value.load(Ordering::Relaxed);
         let c = &self.counters;
@@ -553,7 +641,15 @@ impl Relay {
                     VIEW_BYTES,
                     PICTURE_RETAIN,
                     Some(scopes.downlink.clone()),
-                    Some(Arc::clone(&scopes.authorization)),
+                    Some(crate::mirror::Viewer {
+                        authorization: Arc::clone(&scopes.authorization),
+                        pages: self.page_viewer(
+                            scopes
+                                .authorization
+                                .publication()
+                                .and_then(crate::live::Namespace::parse),
+                        ),
+                    }),
                 );
                 server = server.with_publisher(view.consume());
                 scopes.view = Some(view);

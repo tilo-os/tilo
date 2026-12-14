@@ -593,12 +593,13 @@ fn the_window_shared(
 
 /// `sharer` shares the window its shell holds in `tab`, which shows `shows`.
 fn share_tab(sharer: &Device, tab: &str, shows: &str) {
-    let asked = sharer.act(
+    let asked = sharer.act_wait(
         &at(SERVICES, "session:window-share", "share"),
         &json!({"tab": tab}),
     );
-    assert!(
-        asked.get("err").is_none(),
+    assert_eq!(
+        asked["update"]["state"],
+        json!("succeeded"),
         "{} shares tab {tab} ({shows}): {asked}",
         sharer.label
     );
@@ -1020,12 +1021,13 @@ fn the_share_stays_live(
 /// The sharing device stops the share `share`, and the viewing device holds nothing of it any more.
 fn the_share_stops(share: &Running<'_>) {
     let both = [share.sharer, share.viewer];
-    let asked = share.sharer.act(
+    let asked = share.sharer.act_wait(
         &at(SERVICES, "session:window-share", "stop"),
         &json!({"tab": share.tab}),
     );
-    assert!(
-        asked.get("err").is_none(),
+    assert_eq!(
+        asked["update"]["state"],
+        json!("succeeded"),
         "{} stops sharing tab {}: {asked}",
         share.sharer.label,
         share.tab

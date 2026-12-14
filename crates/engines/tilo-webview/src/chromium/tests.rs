@@ -329,6 +329,7 @@ tilo_test_env::scenario! {
                 total: 1024,
                 error: "connection reset".into(),
                 extension: true,
+                approved: false,
             })
         );
         assert_eq!(
@@ -489,6 +490,7 @@ tilo_test_env::scenario! {
             total: 1000,
             error: String::new(),
             extension: false,
+            approved: true,
         };
         for received in 0..1000 {
             queue_download_event(&queue, update(1, "progress", received));
@@ -1339,11 +1341,52 @@ tilo_test_env::scenario! {
             }),
             Some(json!({"op":"download_answer","id":9,"allow":false}))
         );
+        assert_eq!(
+            encode_command(WebViewCommand::SaveDownload { id: 9 }),
+            Some(json!({"op":"download_answer","id":9,"allow":true,"save_in_chromium":true}))
+        );
+        assert_eq!(
+            encode_command(WebViewCommand::CancelDownload { id: "9".into() }),
+            Some(json!({"op":"download_cancel","id":9}))
+        );
+        assert!(!command_within_limits(&WebViewCommand::CancelDownload { id: "-1".into() }));
     }
 }
 
 tilo_test_env::scenario! {
     fn host_events_reach_only_the_tab_they_are_of;
+
+    phase a_download_is_asked_of_its_own_page_even_when_another_tab_reads_first;
+    {
+        let first = Arc::new(Shared::default());
+        let second = Arc::new(Shared::default());
+        let routes = Arc::new(Mutex::new(HashMap::from([
+            (1, Arc::downgrade(&first)),
+            (2, Arc::downgrade(&second)),
+        ])));
+        let downloads = Mutex::default();
+        let (ready, _receiver) = sync_channel(1);
+        let route = |event: Value| route_native_event(&event, &routes, &downloads, &ready).unwrap();
+        let prompt = json!({"event":"download_prompt", "tab":2, "id":9,
+                            "url":"https://example.test/private", "name":"report.txt"});
+        route(prompt.clone());
+        for received in 0..600 {
+            route(json!({"event":"download","tab":2,"id":9,"state":"progress","path":"",
+                         "name":"report.txt","url":"https://example.test/private","retryable":true,
+                         "extension":false,"received":received,"total":600,"error":""}));
+        }
+        assert!(downloads.lock().unwrap().is_empty());
+        assert!(first.events.lock().unwrap().is_empty());
+        let events = second.events.lock().unwrap().drain(..).collect::<Vec<_>>();
+        assert!(matches!(&events[..], [
+            WebViewEvent::NativeDownloadRequested { id:9, .. },
+            WebViewEvent::DownloadUpdated { id:9, received:599, .. }
+        ]));
+        drop(second);
+        route(prompt);
+        assert!(first.events.lock().unwrap().is_empty());
+        assert!(downloads.lock().unwrap().is_empty());
+    }
 
     phase maps_navigation_and_load_errors_without_simulating_pages;
     {

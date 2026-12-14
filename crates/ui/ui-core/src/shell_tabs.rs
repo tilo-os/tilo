@@ -24,6 +24,10 @@ pub enum TabRequest {
         target: Option<String>,
         background: bool,
     },
+    PageItem {
+        item: String,
+        beside: bool,
+    },
     CloseThis,
     ReopenClosed,
     CycleTab {
@@ -44,13 +48,17 @@ pub enum TabRequest {
 
 /// Upper bound on undelivered requests. A held key repeating faster than frames are drawn
 /// must not queue unbounded launches.
-const MAX_PENDING: usize = 16;
+pub(crate) const MAX_PENDING: usize = 16;
 
 thread_local! {
     static PENDING: RefCell<VecDeque<TabRequest>> = const { RefCell::new(VecDeque::new()) };
 }
 
 fn push(request: TabRequest) {
+    if let Some(window) = crate::window_toolbar::window() {
+        window.ask_tab(request);
+        return;
+    }
     PENDING.with(|pending| {
         let mut pending = pending.borrow_mut();
         if pending.len() < MAX_PENDING {
@@ -63,6 +71,11 @@ fn push(request: TabRequest) {
 /// opening `target` (a URI) when given.
 pub fn open_beside(target: Option<String>, background: bool) {
     push(TabRequest::OpenBeside { target, background });
+}
+
+/// Tell the shell which local item this window shows, or open another beside it.
+pub fn page_item(item: String, beside: bool) {
+    push(TabRequest::PageItem { item, beside });
 }
 
 /// Close this app's tab the way the shell closes any tab.
@@ -92,8 +105,20 @@ pub fn focus_left(direction: FocusDirection) {
     push(TabRequest::FocusLeft { direction });
 }
 
-/// Every request queued on this thread, oldest first.
+/// The first window of a process can make requests before the runner lends it its own bar.
+pub fn adopt_requests(window: &crate::hosted_window::HostedWindow) {
+    PENDING.with(|pending| {
+        for request in pending.borrow_mut().drain(..) {
+            window.ask_tab(request);
+        }
+    });
+}
+
+/// Every request of the current window, oldest first.
 pub fn take_requests() -> Vec<TabRequest> {
+    if let Some(window) = crate::window_toolbar::window() {
+        return window.take_tab_requests();
+    }
     PENDING.with(|pending| pending.borrow_mut().drain(..).collect())
 }
 
@@ -155,6 +180,26 @@ pub fn request(request: TabRequest) {
 mod tests {
     use super::*;
     use winit::keyboard::{Key, NamedKey};
+
+    #[test]
+    fn another_windows_turn_cannot_take_a_new_page_or_close_its_tab() {
+        let first = crate::hosted_window::HostedWindow::new();
+        let other = crate::hosted_window::HostedWindow::new();
+        let _first = crate::window_toolbar::enter(Some(&first));
+        page_item("root-one/p-new".to_owned(), true);
+        {
+            let _other = crate::window_toolbar::enter(Some(&other));
+            close_this();
+            assert_eq!(take_requests(), [TabRequest::CloseThis]);
+        }
+        assert_eq!(
+            take_requests(),
+            [TabRequest::PageItem {
+                item: "root-one/p-new".to_owned(),
+                beside: true,
+            }]
+        );
+    }
 
     tilo_test_env::scenario! {
         fn tab_chords_become_requests_that_queue_in_order;

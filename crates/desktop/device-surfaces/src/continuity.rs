@@ -51,6 +51,15 @@ pub struct ContinuityView {
     pub resource: String,
     /// The view it shows it through; empty for the app's primary one.
     pub view: String,
+    /// The source tab of an independent page offer, empty for all other offers.
+    #[serde(default)]
+    pub tab: String,
+    /// The workspace whose tab this page belongs to. The link stays with the person's devices.
+    #[serde(default)]
+    pub workspace: String,
+    /// The certified device hosting the source tab, for matching against the window.
+    #[serde(default)]
+    pub source: String,
 }
 
 /// The offer as a view of another language reads it (`device.continuity`).

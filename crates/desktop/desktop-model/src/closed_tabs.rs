@@ -13,7 +13,7 @@
 //! device's launch of the app, which is where the person closed it; reopening
 //! it on another device would put a window where nobody is looking.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use crate::apps::{app_ids_match, canonical_app_id};
 use crate::ids::{GroupId, StripId, TabId, WorkspaceId};
@@ -89,9 +89,30 @@ pub enum Leaving {
 #[derive(Clone, Debug, Default)]
 pub struct ClosedTabs {
     entries: VecDeque<ClosedTab>,
+    /// A private window never supplies an entry. Its connection may go away
+    /// before the window does, so remember the id on the layout until it closes.
+    private: BTreeSet<TabId>,
+    /// A late report that the app ended must not offer to open it again.
+    /// Keep only recent ids, never a title, launch or opening target.
+    forgotten: VecDeque<TabId>,
 }
 
 impl ClosedTabs {
+    fn private(&self, tab: TabId) -> bool {
+        self.private.contains(&tab) || self.forgotten.contains(&tab)
+    }
+
+    fn forget_if_private(&mut self, tab: TabId) -> bool {
+        if !self.private.remove(&tab) {
+            return self.forgotten.contains(&tab);
+        }
+        if self.forgotten.len() == CLOSED_TABS_PER_WORKSPACE {
+            self.forgotten.pop_front();
+        }
+        self.forgotten.push_back(tab);
+        true
+    }
+
     /// Remember `entry`, forgetting the oldest beyond
     /// [`CLOSED_TABS_PER_WORKSPACE`].
     pub fn push(&mut self, entry: ClosedTab) {
@@ -178,6 +199,10 @@ impl Workspace {
             return false;
         };
         let closing_id = closing.id;
+        if self.closed_tabs.forget_if_private(closing_id) {
+            self.end_window_shares(closing_id);
+            return true;
+        }
         // The card an ended app left closes: the close remembered is the window's own
         // ([`Self::hold_ended`]), now the person's, newest, so a reopen brings back the window on
         // what it showed rather than the card.
@@ -221,6 +246,13 @@ impl Workspace {
         self.closed_tabs = from.closed_tabs.clone();
     }
 
+    /// Omit private windows from a copy being saved for a later session. Remove
+    /// each through the layout so its group's active tab and focus stay valid.
+    pub fn leave_out_private_windows(&mut self) {
+        let private = self.closed_tabs.private.iter().copied().collect();
+        crate::personal::leave_tabs_out_of(self, private);
+    }
+
     /// Put the newest close back where it was — the newest of `app`'s windows
     /// when an app asks, which reopens only its own — and return where it landed:
     /// into its group at its old index when that group is still there, else
@@ -258,6 +290,9 @@ impl Workspace {
     /// close stays remembered while the card stands in its place, so the person's reopen of it
     /// brings back the window ([`Self::reopen_closed_window`]). False when it is neither.
     pub fn hold_ended(&mut self, tab: TabId, launch: &str) -> bool {
+        if self.closed_tabs.private(tab) {
+            return false;
+        }
         if let Some(entry) = self
             .closed_tabs
             .newest_mut(|entry| entry.tab.id == tab && entry.window_went)
@@ -418,6 +453,26 @@ impl Workspace {
 }
 
 impl Layout {
+    /// This window may show private content. Never keep it for Undo, a reopen
+    /// chord or app recovery, even if the app disconnects before it unmaps.
+    pub fn exclude_from_reopen(&mut self, tab: TabId) {
+        if let Some(workspace) = self.workspaces.iter_mut().find(|held| held.holds(tab)) {
+            workspace.closed_tabs.private.insert(tab);
+            workspace
+                .closed_tabs
+                .entries
+                .retain(|entry| entry.tab.id != tab);
+        }
+    }
+
+    /// Whether to omit a window from close and recovery notices.
+    #[must_use]
+    pub fn excluded_from_reopen(&self, tab: TabId) -> bool {
+        self.workspaces
+            .iter()
+            .any(|held| held.closed_tabs.private(tab))
+    }
+
     /// Put the window closed most recently in `workspace` — of `app`, when an
     /// app asks — back where it was and focus it, as the person's reopen does: the workspace shows the
     /// strip it lands in, and that strip its group, on the display the group

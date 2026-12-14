@@ -106,6 +106,17 @@ fn live_sessions() -> &'static LiveSessions {
             fn admit<'a>(&'a self, _peer: Peer, _proof: &'a [u8]) -> Admission<'a> {
                 Box::pin(std::future::ready(Err(Denied)))
             }
+
+            // These in-process devices are all in the test workspace. The
+            // session under test holds and checks their grants.
+            fn page(
+                &self,
+                viewer: &tilo_live::live::Namespace,
+                _: &tilo_live::live::Namespace,
+                _: u64,
+            ) -> bool {
+                viewer.workspace_id() == WORKSPACE
+            }
         }
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -354,12 +365,20 @@ fn device_content() -> (
 /// `launcher` when it is given.
 fn member_on(
     seed: u8,
-    shell: Layout,
+    mut shell: Layout,
     salt: u16,
     person: Option<String>,
     outputs: &[OutputConfig],
     launcher: Option<(tempfile::TempDir, tilo_test_env::StandIn)>,
 ) -> Member {
+    // Give the session a real person and its local fixture a member. Sharing a window
+    // with everyone must never grant a window to a device that holds no workspace role.
+    let local = person.clone().unwrap_or_else(|| self::person(seed));
+    for held in &mut shell.workspaces {
+        if held.policy.owner.is_none() {
+            held.policy.set_owner(local.clone());
+        }
+    }
     let launch = launcher.as_ref().map(|(_, launcher)| {
         Rc::new(crate::apps::Apps::with_launcher(
             tilo_app_launch::SessionEnvironment::from_process(),
@@ -385,6 +404,7 @@ fn member_on(
     let (content, media, content_socket) = device_content();
     let mut session = Session::headless(
         Options {
+            person: local,
             presentation: ui::headless::fixture_runner_inputs,
             salt,
             sync: Some(Rc::clone(&sync)),
@@ -434,14 +454,7 @@ fn until(
     // that takes far longer than it does alone.
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
-        if let Some(client) = client.as_mut() {
-            client.exchange();
-        }
-        a.session.step(Duration::from_millis(2)).expect("step");
-        if let Some(client) = client.as_mut() {
-            client.exchange();
-        }
-        b.session.step(Duration::from_millis(2)).expect("step");
+        step_pair(a, client, b);
         if done(a, b, client) {
             return;
         }
@@ -450,6 +463,58 @@ fn until(
             "not reached in time:\n  a: {}\n  b: {}",
             shares(&a.session),
             shares(&b.session)
+        );
+    }
+}
+
+fn step_pair(host: &mut Member, client: &mut Option<TestClient>, viewer: &mut Member) {
+    if let Some(client) = client.as_mut() {
+        client.exchange();
+    }
+    host.session
+        .step(Duration::from_millis(2))
+        .expect("host step");
+    if let Some(client) = client.as_mut() {
+        client.exchange();
+    }
+    viewer
+        .session
+        .step(Duration::from_millis(2))
+        .expect("viewer step");
+}
+
+/// A share's reading and the shell's controls can change before the next display refresh.
+/// A screenshot settles draws already submitted to the compositor. Keep both sessions
+/// running until the requested pixels actually appear on the receiving output.
+#[track_caller]
+fn wait_for_pixels<T: std::fmt::Debug>(
+    host: &mut Member,
+    window: &mut Option<TestClient>,
+    viewer: &mut Member,
+    wanted: &str,
+    measure: impl Fn(&tilo_compositor::Screenshot) -> T,
+    presented: impl Fn(&T) -> bool,
+) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let first = viewer.session.compositor().frames_presented();
+    loop {
+        step_pair(host, window, viewer);
+        let output = viewer
+            .session
+            .compositor()
+            .screenshot("HEADLESS-1")
+            .expect("viewer output");
+        let seen = measure(&output);
+        if presented(&seen) {
+            return seen;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {wanted}, got {seen:?} on {}x{} (frames {first}..{}), shares: {}",
+            output.width,
+            output.height,
+            viewer.session.compositor().frames_presented(),
+            shares(&viewer.session)
         );
     }
 }
@@ -556,6 +621,30 @@ fn watch(member: &mut Member, tab: u64) {
             &arguments(serde_json::json!({ "tab": tab.to_string(), "workspace": WORKSPACE })),
         )
         .expect("the window is shown on the shell");
+}
+
+/// Wait for the offer on this shell before asking to watch it, as its menu does.
+fn watch_offer(member: &mut Member, tab: u64) {
+    let place = tab.to_string();
+    tilo_test_env::wait_until("the workspace offers the window", || {
+        member.session.step(Duration::from_millis(2)).expect("step");
+        rows(&shares(&member.session), "available")
+            .iter()
+            .any(|offer| offer["workspace"] == WORKSPACE && offer["shown_in"] == place)
+    });
+    watch(member, tab);
+}
+
+/// Stop showing the window another member shares, in `tab` of the workspace.
+fn unwatch(member: &mut Member, tab: u64) {
+    member
+        .session
+        .invoke(
+            SHARES_RESOURCE,
+            "unwatch",
+            &arguments(serde_json::json!({ "tab": tab.to_string(), "workspace": WORKSPACE })),
+        )
+        .expect("the window is no longer asked for");
 }
 
 /// Let the members viewing tab `tab` control it, or stop them.
@@ -983,9 +1072,12 @@ fn until_window(
 /// is reached by the address its own app publishes, never by pixels.
 #[test]
 fn a_window_the_session_does_not_run_is_read_and_pictured() {
+    use tilo_resource::Effect as _;
+    use tilo_session_core::desktop::navigation::LayoutEffect;
+
     tilo_window_share::flatpak_share::read_encoders();
     let mut host = member(0xa4, own_shell());
-    let _window = mapped(&mut host.session, APP);
+    let mut window = mapped(&mut host.session, APP);
     let tab = foreign_tab(&host.session);
     let workspace = host
         .session
@@ -1036,8 +1128,8 @@ fn a_window_the_session_does_not_run_is_read_and_pictured() {
         );
     }
 
-    // The window's row offers nothing that reaches into the window itself: the two reads, and the
-    // shell's own focus and close of the tab it stands in.
+    // The two reads see the program. Every other action operates on the shell's layout.
+    // Check both the vocabulary and the actual tab bound into each published operation.
     let row = host
         .session
         .resources()
@@ -1045,20 +1137,53 @@ fn a_window_the_session_does_not_run_is_read_and_pictured() {
         .flat_map(descendants)
         .find(|resource| resource.id.as_str() == tab_resource_id(tab))
         .expect("the window's row");
+    let mut ids: Vec<&str> = row
+        .actions
+        .iter()
+        .map(|action| action.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["close-tab", "focus", "look", "move", "read", "resize"]
+    );
     for action in &row.actions {
-        assert!(
-            matches!(
-                action.action_type().operation_type.as_deref(),
-                Some(
+        let ty = action.action_type();
+        let operation = ty.operation_type.as_deref();
+        match action.id.as_str() {
+            "look" | "read" => {
+                let expected = if action.id == "look" {
                     tilo_session_core::desktop::window::LOOK
-                        | tilo_session_core::desktop::window::READ
-                )
-            ) || action.id == "focus"
-                || action.id == "close-tab",
-            "the window's row offers {}, which reaches into another desktop's window",
-            action.id
-        );
+                } else {
+                    tilo_session_core::desktop::window::READ
+                };
+                assert_eq!(operation, Some(expected));
+                assert_eq!(ty.contract.kind, tilo_actions::ActionKind::Read);
+            }
+            _ => {
+                assert_eq!(operation, Some(LayoutEffect::OPERATION));
+                let args = if action.id == "move" {
+                    arguments(serde_json::json!({ "to": { "display": "0" } }))
+                } else {
+                    Arguments::new()
+                };
+                let call = action.build_json(&args).expect("the row binds the tab");
+                let verb = LayoutEffect::from_payload(&call.payload).expect("a layout command");
+                assert_eq!(verb.id(), action.id.as_str());
+                let target = match verb {
+                    LayoutEffect::Focus { tab }
+                    | LayoutEffect::CloseTab { tab }
+                    | LayoutEffect::Move { tab, .. }
+                    | LayoutEffect::Resize { tab, .. } => tab,
+                    other => panic!("unexpected action on a foreign window: {other:?}"),
+                };
+                assert_eq!(target, tab.to_string());
+            }
+        }
     }
+    window.exchange();
+    assert!(window.seen.keys.is_empty() && window.seen.committed.is_empty());
+    assert!(window.seen.motions.is_empty() && !window.seen.closed);
 }
 
 /// The tab of the one window the compositor runs but this session did not start, as the layout
@@ -1081,6 +1206,21 @@ fn foreign_tab(session: &Session) -> u64 {
             })
         })
         .expect("a window the session does not run")
+}
+
+/// The page fixture has one mapped window. The shell can also list an app placeholder
+/// with the same title, which has no surface for a page to speak for.
+#[track_caller]
+fn mapped_page_tab(session: &mut Session) -> u64 {
+    let tab = foreign_tab(session);
+    let tree = session.handle().read(Clone::clone);
+    let window = identifier_of(session.compositor(), APP);
+    assert_eq!(
+        super::window_shown(session.compositor(), &tree, tab),
+        Some((window, APP.to_owned(), WORKSPACE.to_owned())),
+        "the page must be offered for this actual window in its workspace"
+    );
+    tab
 }
 
 /// `started` , or the completed answer it is.
@@ -1269,6 +1409,7 @@ fn closing_the_shared_window_ends_its_stream() {
 fn remote_input_reaches_the_window_until_the_cut_chord() {
     tilo_window_share::flatpak_share::read_encoders();
     let mut host = member(0xe0, own_shell());
+    admit(&host, 0xf0, Role::Editor);
     let mut window = Some(mapped(&mut host.session, APP));
     let tab = tab_of(&host.session, APP);
     share(&mut host, APP, tab);
@@ -1280,14 +1421,7 @@ fn remote_input_reaches_the_window_until_the_cut_chord() {
 
     // The member shows the window, read only until the person lets it in.
     until(&mut host, &mut window, &mut viewer, |host, viewer, _| {
-        rows(&shares(&host.session), "sharing")
-            .first()
-            .and_then(|shared| shared["viewers"].as_array())
-            .is_some_and(|viewers| {
-                viewers
-                    .iter()
-                    .any(|watcher| watcher["peer"].as_u64() == Some(viewer.sync.peer()))
-            })
+        names_viewer(host, viewer)
     });
     until(&mut host, &mut window, &mut viewer, |_, viewer, _| {
         !rows(&shares(&viewer.session), "received").is_empty()
@@ -1368,6 +1502,7 @@ fn remote_input_reaches_the_window_until_the_cut_chord() {
 fn a_viewers_keys_text_clipboard_and_close_reach_the_shared_window() {
     tilo_window_share::flatpak_share::read_encoders();
     let mut host = member(0xe1, own_shell());
+    admit(&host, 0xf1, Role::Editor);
     let mut window = Some(mapped(&mut host.session, APP));
     let tab = tab_of(&host.session, APP);
     share(&mut host, APP, tab);
@@ -1510,19 +1645,23 @@ fn received_centre(viewer: &Member) -> (f64, f64) {
     (side("width") / 2.0, side("height") / 2.0)
 }
 
+fn names_viewer(host: &Member, viewer: &Member) -> bool {
+    let peer = viewer.sync.peer().to_string();
+    rows(&shares(&host.session), "sharing")
+        .first()
+        .is_some_and(|shared| {
+            rows(shared, "viewers")
+                .iter()
+                .any(|watcher| watcher["peer"].as_str() == Some(peer.as_str()))
+        })
+}
+
 /// The host streams `viewer` the window of `tab` , and `viewer` 's shell shows it: one member of the
 /// workspace viewing another's window.
 #[track_caller]
 fn viewing(host: &mut Member, window: &mut Option<TestClient>, viewer: &mut Member, tab: u64) {
     until(host, window, viewer, |host, viewer, _| {
-        rows(&shares(&host.session), "sharing")
-            .first()
-            .and_then(|shared| shared["viewers"].as_array())
-            .is_some_and(|viewers| {
-                viewers
-                    .iter()
-                    .any(|watcher| watcher["peer"].as_u64() == Some(viewer.sync.peer()))
-            })
+        names_viewer(host, viewer)
     });
     let wanted = tab.to_string();
     until(host, window, viewer, |_, viewer, _| {
@@ -1600,10 +1739,10 @@ fn a_member_narrowed_to_reading_sends_no_frames_and_no_input() {
     );
 }
 
-/// A member the workspace's policy lets edit is carried: the window it shares reaches the host's
-/// shell, and its input reaches the host's window.
+/// An editor can control a picture share when invited. Editing the workspace does not let
+/// the member push a page onto a shell that never asked for it.
 #[test]
-fn a_member_the_workspace_lets_edit_shares_and_reaches_input() {
+fn an_editor_can_control_an_invited_window_but_cannot_push_a_page() {
     tilo_window_share::flatpak_share::read_encoders();
     let local_person = person(0x41);
     let member_person = person(0x42);
@@ -1632,34 +1771,15 @@ fn a_member_the_workspace_lets_edit_shares_and_reaches_input() {
     watch(&mut member, tab);
     viewing(&mut host, &mut window, &mut member, tab);
 
-    // Its own stream reaches the host's shell: the window it shares is recorded there, waiting for
-    // the tab the sender names. The host's shell shows no tab 4, so nothing decodes it here.
-    let shared_in = 4;
-    tell(&host, &member, page_start(shared_in));
-    until(&mut host, &mut window, &mut member, |host, _, _| {
-        rows(&shares(&host.session), "received")
-            .first()
-            .is_some_and(|stream| stream["surface"].as_u64() == Some(shared_in))
-    });
-    assert_eq!(
-        rows(&shares(&host.session), "received")
-            .first()
-            .and_then(|stream| stream["pictured"].as_bool()),
-        Some(false),
-        "a shell with no tab for the window shows no picture of it: {}",
-        shares(&host.session)
-    );
-    assert_eq!(
-        rows(&shares(&host.session), "received")
-            .first()
-            .and_then(|stream| { stream["from"].as_u64() }),
-        Some(member.sync.peer()),
-        "the window that arrived is the member's: {}",
+    tell(&host, &member, page_start(4));
+    settle(&mut host, &mut window, &mut member);
+    assert!(
+        rows(&shares(&host.session), "received").is_empty(),
+        "an unsolicited page should not open a stream: {}",
         shares(&host.session)
     );
 
-    // And its input reaches the host's window once the person lets the members viewing it control
-    // it.
+    // Its input reaches the host's window once the person allows control.
     allow_input(&mut host, tab, true);
     until(&mut host, &mut window, &mut member, |host, _, _| {
         rows(&shares(&host.session), "sharing")
@@ -1731,6 +1851,7 @@ fn a_share_shows_on_another_device_from_the_workspace_governance() {
         "the window is this device's own"
     );
     let mut viewer = member_minting_under(0x22, own_shell(), 1);
+    admit_reader(&host, 0x22);
     share(&mut host, APP, tab);
     until(&mut host, &mut window, &mut viewer, |host, _, _| {
         !rows(&shares(&host.session), "sharing").is_empty()
@@ -1940,6 +2061,7 @@ fn a_window_the_shell_already_lists_is_pictured_in_a_tab_of_its_own_beside_the_s
         ),
         1,
     );
+    admit_reader(&host, 0x68);
     let stands = |session: &Session| {
         session.handle().read(|tree| {
             tree.workspaces
@@ -2062,6 +2184,7 @@ fn a_window_the_shell_lists_as_running_on_its_host_is_pictured_there_and_stays_w
     // The other shell lists the window as the workspace's layout does: in the group its host put
     // it in, as a window that runs on that device.
     let mut viewer = member_minting_under(0x82, showing(device(0x81), APP, tab), 1);
+    admit_reader(&host, 0x82);
     let hosted_tabs = |session: &Session| {
         session.handle().read(|tree| {
             tree.workspaces
@@ -2170,6 +2293,7 @@ fn start_share_and_carry(
     let mut window = Some(mapped(&mut host.session, APP));
     let tab = tab_of(&host.session, APP);
     let mut viewer = member_minting_under(viewer_seed, viewer_shell, 1);
+    admit(&host, viewer_seed, Role::Editor);
     share(&mut host, APP, tab);
     until(&mut host, &mut window, &mut viewer, |host, _, _| {
         !rows(&shares(&host.session), "sharing").is_empty()
@@ -2526,28 +2650,20 @@ fn hosted(session: &Session, tab: u64) -> Option<String> {
     })
 }
 
-/// Carry `from` 's governance to `to` 's shell, as the workspace's document carries it between the
-/// workspace's devices: the grants it hands out, and the parts it shares with everyone, which a
-/// window's share is.
+/// Carry the membership and grants together, as the workspace's document does.
 fn carry_governance(from: &Session, to: &Session) {
-    let (grants, shared) = from.handle().read(|tree| {
-        let grants = tree
-            .workspaces
-            .iter()
-            .flat_map(|workspace| workspace.policy.grants.clone())
-            .collect::<Vec<_>>();
-        let shared = tree
-            .workspaces
-            .iter()
-            .flat_map(|workspace| workspace.policy.everyone.clone())
-            .collect::<Vec<_>>();
-        (grants, shared)
-    });
     let mut shell = to.handle().read(Clone::clone);
-    for workspace in &mut shell.workspaces {
-        workspace.policy.grants.clone_from(&grants);
-        workspace.policy.everyone.clone_from(&shared);
-    }
+    from.handle().read(|tree| {
+        for workspace in &mut shell.workspaces {
+            if let Some(source) = tree
+                .workspaces
+                .iter()
+                .find(|held| held.id() == workspace.id())
+            {
+                workspace.policy.clone_from(&source.policy);
+            }
+        }
+    });
     to.handle().replace_tree(shell);
 }
 
@@ -2565,6 +2681,21 @@ fn person(seed: u8) -> String {
 /// starts, which names the device it runs on.
 fn heard(viewer: &Member, seed: u8, label: &str) {
     heard_of(viewer, seed, seed, label);
+}
+
+/// The host admits this person's device to the workspace for reading. A raw request for
+/// the page track gives the device no role.
+fn admit_reader(host: &Member, seed: u8) {
+    admit(host, seed, Role::Viewer);
+}
+
+fn admit(host: &Member, seed: u8, role: Role) {
+    let mut tree = host.session.handle().read(Clone::clone);
+    for held in &mut tree.workspaces {
+        held.policy.add_member(person(seed), role);
+    }
+    host.session.handle().replace_tree(tree);
+    heard(host, seed, "");
 }
 
 /// The device `seed` said on `viewer` 's live session that it is a device of the person whose root key

@@ -1416,6 +1416,25 @@ impl ShellPart {
         self.window_places = places.iter().copied().collect();
     }
 
+    /// A page in a well changes in place. The well reports its damage when the host draws,
+    /// so this asks for a frame without rerunning the views or changing their layout.
+    pub(crate) fn windows_changed(&mut self, tabs: &[tilo_desktop_model::TabId]) {
+        if let Some(wells) = &self.wells {
+            let part = self
+                .screen
+                .as_ref()
+                .map(|s| s.id.to_string())
+                .unwrap_or_default();
+            if tabs
+                .iter()
+                .any(|tab| wells.well_on(&part, &tab.to_string()).is_some())
+            {
+                tilo_ui_base::widget::note_resource_presentation_changed();
+                self.host.widgets.owe();
+            }
+        }
+    }
+
     /// Keep the flight's progress in `flight`, shared with the overlays reading: how far the
     /// overview's windows have flown into it, as this part draws them.
     pub fn share_flight(&mut self, flight: Rc<std::cell::Cell<f64>>) {

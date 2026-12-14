@@ -23,13 +23,20 @@ impl Instance {
             .filter_map(|level| self.level(level))
     }
 
-    /// The published resource the window shows in front: its detail level's, else its root's.
-    /// What the window's page belongs to, as the page view is the one in front.
+    /// The one resource served by the window's page engine, even when a detail is open.
+    #[must_use]
+    pub fn page_resource(&self) -> Option<String> {
+        self.page_document()
+            .map(|page| resource_id(&self.app, &page.id_string()))
+    }
+
+    /// What the window's page belongs to. A window without a document of its own shows its
+    /// detail level's resource in front, else its root's.
     #[must_use]
     pub fn front_resource(&self) -> Option<String> {
-        self.shown()
-            .last()
-            .map(|shown| resource_id(&self.app, &shown.target.id_string()))
+        self.page_document()
+            .or_else(|| self.shown().last().map(|shown| &shown.target))
+            .map(|target| resource_id(&self.app, &target.id_string()))
     }
 
     /// The published resource of each level the window shows (its root's and, when a row went
@@ -49,6 +56,9 @@ impl Instance {
     #[must_use]
     pub fn shown_resources(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
+        if let Some(page) = self.page_resource() {
+            out.insert(page);
+        }
         for shown in self.shown() {
             let view = shown.view.borrow();
             out.insert(resource_id(&self.app, &shown.target.id_string()));

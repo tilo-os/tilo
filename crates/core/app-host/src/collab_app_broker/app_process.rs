@@ -15,6 +15,8 @@ pub(super) struct LocalAppConnection {
     pub(super) app_id: String,
     pub(super) workspace_id: String,
     pub(super) continuation_instance: Option<u64>,
+    /// The seat's placement for page questions. Never used to authenticate input.
+    pub(super) question_window: Option<u64>,
     /// An instance of the app the host runs with no window
     /// ([`crate::services::AuthenticatedApplicationLaunch::windowless`]).
     pub(super) windowless: bool,
@@ -151,7 +153,7 @@ impl LocalAppConnection {
         process: PeerProcess,
         launch: crate::services::AuthenticatedApplicationLaunch,
     ) -> Option<Arc<Self>> {
-        Self::attested_keeping((app_id, workspace_id, None), process, launch)
+        Self::attested_keeping((app_id, workspace_id, None), process, launch, None)
     }
     /// The attested launch of `app_id` in `workspace_id`, acting as `member` (an agent of the
     /// workspace) when the launch named one.
@@ -159,6 +161,7 @@ impl LocalAppConnection {
         (app_id, workspace_id, member): (String, String, Option<String>),
         process: PeerProcess,
         launch: crate::services::AuthenticatedApplicationLaunch,
+        question_window: Option<u64>,
     ) -> Option<Arc<Self>> {
         process.alive().then(|| {
             Arc::new(Self {
@@ -168,6 +171,7 @@ impl LocalAppConnection {
                 app_id,
                 workspace_id,
                 continuation_instance: launch.continuation_instance,
+                question_window,
                 windowless: launch.windowless,
                 opened_for: launch.opened_for,
                 opened_with: launch.opened_with,
@@ -191,6 +195,7 @@ impl LocalAppConnection {
                 ),
                 process,
                 launch,
+                None,
             )
         })
     }

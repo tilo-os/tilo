@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use tilo_app_launch::Launch;
 use tilo_dialogs::portal::{
-    LaunchOutcome, LaunchRequest, OpenFileOutcome, PickRequest, PortalOutcome, SaveOutcome,
+    LaunchOutcome, LaunchRequest, OpenFileOutcome, PickCancellation, PickRequest, PortalOutcome,
+    SaveOutcome,
 };
 use tilo_dialogs::shell::ShellLink;
 
@@ -283,6 +284,148 @@ fn a_pick_is_the_sessions_question_and_answers_the_exported_reference() {
             .unwrap(),
         LaunchOutcome::Failed(tilo_dialogs::chooser_service::NOT_CHOSEN.into())
     );
+}
+
+#[test]
+fn browser_saves_wait_in_the_workspace_that_launched_the_page() {
+    let rig = rig();
+    let link = app_connection(&rig.socket, tilo_app_id::apps::BROWSER);
+    let picker = link.picker(tilo_dialogs::unavailable_picker());
+    let saving = picker.save_contents(
+        PickRequest::save("Save the download", "Save", "suggested.txt"),
+        b"the download".to_vec(),
+    );
+    let question = pending(&rig.questions);
+    assert_eq!(question.app_id.as_deref(), Some(tilo_app_id::apps::BROWSER));
+    assert_eq!(
+        rig.questions.workspace_of(&question.handle).as_deref(),
+        Some(WORKSPACE)
+    );
+    let destination = rig.directory.path().join("chosen.txt");
+    answer_with(&rig.questions, &[&destination]);
+    assert!(matches!(
+        saving.recv_timeout(answer()).unwrap(),
+        SaveOutcome::Saved { to, .. } if to.ends_with("chosen.txt")
+    ));
+    assert_eq!(std::fs::read(&destination).unwrap(), b"the download");
+    assert!(!rig.directory.path().join("suggested.txt").exists());
+}
+
+fn saving(name: &str, cancel: &PickCancellation) -> PickRequest {
+    PickRequest::save(name, "Save", name).cancelled_by(cancel.clone())
+}
+
+#[test]
+fn closing_one_page_withdraws_only_its_save_on_the_shared_chooser() {
+    let rig = rig();
+    let app = tilo_app_id::apps::BROWSER;
+    let key = tilo_dialogs::chosen::AppKey::new(WORKSPACE, app).unwrap();
+    let picker = app_connection(&rig.socket, app).picker(tilo_dialogs::unavailable_picker());
+    let first = PickCancellation::default();
+    let second = PickCancellation::default();
+    let cancelled = picker.save_file(saving("first.txt", &first));
+    let old = pending(&rig.questions);
+    let kept = picker.save_file(saving("second.txt", &second));
+    loop_until(&rig.served, &rig.device, || {
+        rig.questions.pending().len() == 2
+    });
+    first.cancel();
+    first.cancel();
+    assert!(matches!(
+        cancelled.recv_timeout(answer()).unwrap(),
+        OpenFileOutcome::Cancelled
+    ));
+    loop_until(&rig.served, &rig.device, || {
+        rig.questions.pending().len() == 1
+    });
+    let now = pending(&rig.questions);
+    assert_ne!(now.handle, old.handle);
+    assert_eq!(now.details["title"], "second.txt");
+    let untouched = rig.directory.path().join("first.txt");
+    std::fs::write(&untouched, "original contents").unwrap();
+    assert!(!rig.questions.answer(
+        &old.handle,
+        tilo_service::Answer {
+            uris: vec![url::Url::from_file_path(&untouched).unwrap().to_string()],
+            ..tilo_service::Answer::default()
+        }
+    ));
+    assert!(rig.chosen.entries(&key).is_empty());
+    let chosen = rig.directory.path().join("second.txt");
+    answer_with(&rig.questions, &[&chosen]);
+    let OpenFileOutcome::Opened(file) = kept.recv_timeout(answer()).unwrap() else {
+        panic!("the other page still saves");
+    };
+    file.write_back(b"the second page").unwrap();
+    assert_eq!(std::fs::read(&chosen).unwrap(), b"the second page");
+    assert_eq!(std::fs::read(&untouched).unwrap(), b"original contents");
+    assert_eq!(rig.chosen.chosen(&key), [chosen.canonicalize().unwrap()]);
+}
+
+#[test]
+fn a_lost_browser_connection_withdraws_its_saves_without_touching_another_connection() {
+    use std::io::Write as _;
+    let rig = rig();
+    let app = tilo_app_id::apps::BROWSER;
+    let mut socket = std::os::unix::net::UnixStream::connect(&rig.socket).unwrap();
+    socket
+        .write_all(&launcher::services::chooser_handshake(app, WORKSPACE).unwrap())
+        .unwrap();
+    let pipe = socket.try_clone().unwrap();
+    let first = ShellLink::connect(socket)
+        .unwrap()
+        .picker(tilo_dialogs::unavailable_picker());
+    let other = app_connection(&rig.socket, app).picker(tilo_dialogs::unavailable_picker());
+    // Both authentic connections issue request 1. The number has meaning only on its own link.
+    let keep = other.save_file(saving("kept.txt", &PickCancellation::default()));
+    let kept = pending(&rig.questions);
+    let one = first.save_file(saving("one.txt", &PickCancellation::default()));
+    let two = first.save_file(saving("two.txt", &PickCancellation::default()));
+    loop_until(&rig.served, &rig.device, || {
+        rig.questions.pending().len() == 3
+    });
+    pipe.shutdown(std::net::Shutdown::Both).unwrap();
+    loop_until(&rig.served, &rig.device, || {
+        rig.questions.pending().len() == 1
+    });
+    assert_eq!(pending(&rig.questions).handle, kept.handle);
+    for receiver in [one, two] {
+        assert!(matches!(
+            receiver.recv_timeout(answer()).unwrap(),
+            OpenFileOutcome::Failed(_)
+        ));
+    }
+    assert!(rig.questions.decline(&kept.handle));
+    assert!(matches!(
+        keep.recv_timeout(answer()).unwrap(),
+        OpenFileOutcome::Cancelled
+    ));
+    let key = tilo_dialogs::chosen::AppKey::new(WORKSPACE, app).unwrap();
+    assert!(rig.chosen.entries(&key).is_empty());
+}
+
+#[test]
+fn an_already_cancelled_save_or_a_persons_refusal_grants_nothing() {
+    let rig = rig();
+    let picker = rig.link.picker(tilo_dialogs::unavailable_picker());
+    let cancel = PickCancellation::default();
+    cancel.cancel();
+    let no_sheet = picker.save_file(saving("already closed", &cancel));
+    assert!(matches!(
+        no_sheet.recv_timeout(answer()).unwrap(),
+        OpenFileOutcome::Cancelled
+    ));
+    let refused = picker.save_file(saving("decline me", &PickCancellation::default()));
+    let question = pending(&rig.questions);
+    assert_eq!(question.details["title"], "decline me");
+    assert!(rig.questions.decline(&question.handle));
+    assert!(matches!(
+        refused.recv_timeout(answer()).unwrap(),
+        OpenFileOutcome::Cancelled
+    ));
+    assert!(rig.questions.pending().is_empty());
+    let key = tilo_dialogs::chosen::AppKey::new(WORKSPACE, APP).unwrap();
+    assert!(rig.chosen.entries(&key).is_empty());
 }
 
 #[test]

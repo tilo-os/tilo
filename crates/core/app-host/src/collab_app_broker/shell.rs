@@ -445,10 +445,50 @@ fn agent_mcp(
 pub(super) struct Handed {
     pub(super) ticket: u64,
     pub(super) launch: crate::shell::AdmittedLaunch,
+    question_window: Option<u64>,
     pub(super) process: super::app_process::PeerProcess,
 }
 
 impl Handed {
+    /// Admit a shell's handoff against the launch its ticket names. A window of the
+    /// same process can have a question of its own without adding any caller authority.
+    fn from_seat(
+        shell: &Shell,
+        vouch: runtime_collab::wire::shell::VouchedApp,
+    ) -> Result<Self, String> {
+        let task = shell.taken(vouch.process, "app process")?;
+        // Admitted from the daemon's own record of the launch alone: a ticket it holds no
+        // running launch for admits nothing.
+        let launch = launcher(&shell.services)?
+            .admitted(vouch.ticket)
+            .ok_or_else(|| format!("no launch with ticket {} runs here", vouch.ticket))?;
+        // Only the authenticated seat can hand over this hint. It never changes the
+        // window in the daemon's launch, including for an input serial or a grant.
+        let question_window = match vouch.question_window {
+            Some(window)
+                if window.instance != 0
+                    && !launch.windowless
+                    && window.app == launch.app
+                    && window.workspace == launch.workspace
+                    && tilo_desktop_model::window_share::page_window(&launch.app) =>
+            {
+                Some(window.instance)
+            }
+            Some(_) => {
+                return Err("the question's window does not belong to this launch".to_owned());
+            }
+            None => None,
+        };
+        let process = super::app_process::PeerProcess::handed(task, None)
+            .ok_or("the app the shell vouched for has ended")?;
+        Ok(Handed {
+            ticket: vouch.ticket,
+            launch,
+            question_window,
+            process,
+        })
+    }
+
     /// What the daemon's record of the launch establishes about the connection: the app's
     /// process, and the launch its open is tied back to.
     pub(super) fn admitted(self) -> Result<super::socket::AuthenticatedHandoff, String> {
@@ -456,6 +496,7 @@ impl Handed {
             ticket,
             launch: recorded,
             process,
+            question_window,
         } = self;
         let launch = crate::services::AuthenticatedApplicationLaunch {
             continuation_instance: recorded.window,
@@ -473,6 +514,7 @@ impl Handed {
             (recorded.app, recorded.workspace, recorded.member),
             process,
             launch,
+            question_window,
         )
         .ok_or("the app the shell vouched for has ended")?;
         Ok(super::socket::AuthenticatedHandoff {
@@ -614,8 +656,7 @@ fn vouch_for(
         program,
     }: runtime_collab::wire::shell::Vouch,
 ) -> Result<ShellReply, String> {
-    let taken = |number: u32, what: &str| shell.taken(number, what);
-    let connection = taken(connection, "connection")?;
+    let connection = shell.taken(connection, "connection")?;
     if to == runtime_collab::wire::shell::HandedTo::Live {
         if app.is_some() {
             return Err("a link of the live session is vouched for by no launch".to_owned());
@@ -670,24 +711,7 @@ fn vouch_for(
         identity(handed_stream(connection)?);
         return Ok(ShellReply::Vouched);
     }
-    let handed = match app {
-        Some(vouch) => {
-            let task = taken(vouch.process, "app process")?;
-            // Admitted from the daemon's own record of the launch alone: a ticket it holds no
-            // running launch for admits nothing.
-            let launch = launcher(&shell.services)?
-                .admitted(vouch.ticket)
-                .ok_or_else(|| format!("no launch with ticket {} runs here", vouch.ticket))?;
-            let process = super::app_process::PeerProcess::handed(task, None)
-                .ok_or("the app the shell vouched for has ended")?;
-            Some(Handed {
-                ticket: vouch.ticket,
-                launch,
-                process,
-            })
-        }
-        None => None,
-    };
+    let handed = app.map(|app| Handed::from_seat(shell, app)).transpose()?;
     let stream = tilo_socket::tokio::from_std(handed_stream(connection)?)
         .map_err(|error| format!("the app's connection cannot be served: {error}"))?;
     let broker = Rc::clone(&shell.broker);
