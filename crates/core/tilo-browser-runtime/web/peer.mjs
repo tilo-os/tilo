@@ -1870,16 +1870,16 @@ const TICKET_WAIT_MS = 10 * 60_000;
  * (hex), by a ticket the host `post` reaches serves, over the link the page reaches its host's
  * actions on. With `ticket` (a pairing link's login ticket a page of theirs shows) the tab logs in
  * with it, and that page approves. Without, it asks for a sign-in ticket naming them, which a page
- * or device of theirs that holds their root signs in: `onSignIn(ticket)` hears the ticket and
- * `onPairingCode(code)` the code both screens show. Resolves to `{cert, hostCert, label}` JSON
+ * or device of theirs that holds their root signs in. `onSignIn(ticket)` hears a new ticket, and
+ * `onPairingCode(code)` the code both screens show in either flow. Resolves to `{cert, hostCert, label}` JSON
  * text, as `connectPeer` takes it, with the certificates' signed times as they were signed.
  */
 export async function ticketCertificate({
   runtime, post, userPublicKey, label = deviceLabel(), deviceKey, ticket = null, onPairingCode, onSignIn, signal,
   now = () => Date.now(), wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
 }) {
-  const act = async (action, body) => {
-    const reply = JSON.parse(await runtime.ticketAction(post, action, JSON.stringify(body), deviceKey));
+  const act = async (action, body, onCertifying) => {
+    const reply = JSON.parse(await runtime.ticketAction(post, action, JSON.stringify(body), deviceKey, onCertifying));
     if (typeof reply?.refused === 'string') {
       throw Object.assign(new Error(reply.refused || 'the host refused this ticket'), {name: 'TicketError', code: 'refused'});
     }
@@ -1889,13 +1889,14 @@ export async function ticketCertificate({
     const cert = JSON.parse(answer.certified);
     return `{"cert":${answer.certified},"hostCert":${answer.hostCert},"label":${JSON.stringify(cert.device_label ?? asked)}}`;
   };
+  const showCode = device => onPairingCode?.(deviceCodeOf(device));
   if (ticket) {
-    // The page that showed the link answers, once its person said yes.
-    const {value} = await act('certify', {ticket, label, agent: label});
+    // A certify waits for the other device. Show the code while it can still be compared.
+    const {value} = await act('certify', {ticket, label, agent: label}, showCode);
     return certificate(value, label);
   }
   const {value: issued, device} = await act('issue', {direction: 'sign-in', user: userPublicKey, label});
-  onPairingCode?.(deviceCodeOf(device));
+  showCode(device);
   onSignIn?.(issued.ticket);
   const until = now() + TICKET_WAIT_MS;
   for (;;) {

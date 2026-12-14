@@ -1,11 +1,11 @@
 /**
- * Device key device key: the page holds exactly one key, a device key, and
+ * The page holds exactly one key, a device key, and
  * never a user root. The user's root-holding device certifies it through the
  * host (`peer.mjs`); this module only keeps the key and signs what the peer
  * runtime shows it (handshake challenges, certification requests, signed
  * document envelopes).
  *
- * - Where WebCrypto has Ed25519, the key is generated non-extractable and
+ * - Where the browser can generate and store Ed25519, the key is non-extractable and
  *   the CryptoKey object itself is stored (IndexedDB structured clone keeps
  *   it non-extractable). The private key never exists as bytes in the page.
  * - Otherwise a random 32-byte seed is sealed under a non-extractable
@@ -63,29 +63,52 @@ export class DeviceKeyError extends Error {
   }
 }
 
-async function supportsEd25519(subtle) {
+async function createWebCryptoKey(subtle) {
+  let pair;
   try {
-    const probe = await subtle.generateKey({name: 'Ed25519'}, false, ['sign', 'verify']);
-    return Boolean(probe?.privateKey);
+    pair = await subtle.generateKey({name: 'Ed25519'}, false, ['sign', 'verify']);
   } catch (error) {
-    if (error?.name === 'NotSupportedError' || error instanceof TypeError || error?.name === 'SyntaxError') return false;
+    if (error?.name === 'NotSupportedError' || error instanceof TypeError || error?.name === 'SyntaxError') return null;
     throw error;
   }
-}
-
-async function createWebCryptoKey(subtle) {
-  const pair = await subtle.generateKey({name: 'Ed25519'}, false, ['sign', 'verify']);
+  if (!pair?.privateKey) return null;
   const publicKey = new Uint8Array(await subtle.exportKey('raw', pair.publicKey));
   return {kind: 'webcrypto-ed25519', privateKey: pair.privateKey, publicKey};
 }
 
 async function createSealedSeed(subtle, random) {
   const wrapKey = await subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
-  const seed = random(new Uint8Array(32));
   const iv = random(new Uint8Array(12));
-  const sealed = new Uint8Array(await subtle.encrypt({name: 'AES-GCM', iv}, wrapKey, seed));
-  seed.fill(0);
-  return {kind: 'sealed-seed', wrapKey, iv, sealed};
+  const seed = random(new Uint8Array(32));
+  try {
+    const sealed = new Uint8Array(await subtle.encrypt({name: 'AES-GCM', iv}, wrapKey, seed));
+    return {kind: 'sealed-seed', wrapKey, iv, sealed};
+  } finally {
+    seed.fill(0);
+  }
+}
+
+/** Called with the slot locked and empty, before asking anyone to certify it.
+ * A browser can sign with an Ed25519 key yet reject its IndexedDB clone.
+ * Only that failure allows trying the sealed format for this new device. */
+async function createStoredKey(storage, name, subtle, random, preferWebCrypto) {
+  const device = preferWebCrypto && await createWebCryptoKey(subtle);
+  if (device) {
+    try {
+      await storage.put(name, device);
+      return device;
+    } catch (error) {
+      if (error?.name !== 'DataCloneError') throw error;
+    }
+  }
+  const sealed = await createSealedSeed(subtle, random);
+  try {
+    await storage.put(name, sealed);
+    return sealed;
+  } catch (error) {
+    if (error?.name !== 'DataCloneError') throw error;
+    throw new DeviceKeyError('device-key-storage', 'This device could not securely store its pairing key.');
+  }
 }
 
 /** How long a page asks whether a live tab holds a slot it remembers. */
@@ -362,10 +385,7 @@ export async function openDeviceKey({
     const created = !record;
     if (!record) {
       if (requireExisting) throw new DeviceKeyError('device-key-missing', 'This account has no existing browser device');
-      record = preferWebCrypto && await supportsEd25519(subtle)
-        ? await createWebCryptoKey(subtle)
-        : await createSealedSeed(subtle, random);
-      await storage.put(keyRecord(profile, slot), record);
+      record = await createStoredKey(storage, keyRecord(profile, slot), subtle, random, preferWebCrypto);
     }
     let closed = false;
     const live = () => { if (closed) throw new DeviceKeyError('device-key-closed', 'Device key is closed'); };

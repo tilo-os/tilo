@@ -567,7 +567,9 @@ pub async fn warm_ticket_action(post: Function) -> Result<(), JsError> {
 /// certify answers `{certified, hostCert}`, the certificates as JSON text. The call
 /// goes over the one link the page keeps to its host's actions, in the scope a device with no
 /// certificate is admitted to, signed with `deviceKey`, the key the page signs in or acts as: a
-/// tab signing in is certified for exactly the key it asks with. A page that only shows a ticket
+/// tab signing in is certified for exactly the key it asks with. For `certify`, `onCertifying`
+/// receives that public key in hex before the call waits for approval, so both devices can
+/// show the same confirmation code. A page that only shows a ticket
 /// for a computer passes none, and signs with a key it makes for the call.
 ///
 /// # Errors
@@ -584,6 +586,7 @@ pub async fn ticket_action(
     action: String,
     argument: String,
     device_key: Option<JsValue>,
+    on_certifying: Option<Function>,
 ) -> Result<String, JsError> {
     use tilo_device_identity::login::{
         ANSWER, APPROVE, CERTIFY, FOLLOW, ISSUE, PENDING, TICKET_LIFETIME_NS,
@@ -613,6 +616,7 @@ pub async fn ticket_action(
         }
     };
     let device = signer.device_public_key();
+    let device_hex = hex::encode(device);
     if action == CERTIFY {
         // Logging in with a pairing link's ticket: the ticket's secret, for the key that asks.
         if let Some(text) = argument.remove("ticket") {
@@ -624,8 +628,13 @@ pub async fn ticket_action(
         }
         argument
             .entry("device_public_key")
-            .or_insert_with(|| hex::encode(device).into());
+            .or_insert_with(|| device_hex.clone().into());
         argument.entry("agent").or_insert_with(|| "".into());
+        if let Some(notify) = on_certifying {
+            notify
+                .call1(&JsValue::UNDEFINED, &JsValue::from_str(&device_hex))
+                .map_err(|_| js_error("could not show the pairing code"))?;
+        }
     }
     let host = info.server_cert.device_public_key;
     let link = ticket_link(host, address);
@@ -639,7 +648,7 @@ pub async fn ticket_action(
         .ask(signer, device, host, &action, argument, follow_for)
         .await
         .map_err(|refusal| js_error(refusal.to_string()))?;
-    let device = hex::encode(device);
+    let device = device_hex;
     let answer = match answer {
         // A certificate the page keeps goes as text, so its signed times stay exact.
         Ok(value) if action == CERTIFY => {

@@ -662,7 +662,7 @@ export async function startEntryPage({mode}) {
   /** The runtime with the peer's code loaded: what reads an invitation, asks a
    * server what it offers, and joins (`../src/split.rs`). Loading it is the
    * page entering a workspace, never its first screen. */
-  const peerRuntime = async () => (runtime = await loadRuntime('peer'));
+  const peerRuntime = async (...parts) => (runtime = await loadRuntime('peer', ...parts));
   const deps = {
     loadRuntime: async () => {
       runtime = await loadRuntime();
@@ -788,7 +788,9 @@ export async function startEntryPage({mode}) {
       // A workspace with no capacity right now (full, or this address asking too
       // often) is waited out on the reconnect screen, as long as its entry
       // asked: the page joins as the same person once there is workspace.
-      const peer = await joinViaHost({workspace, identity, displayName, runtime, onPairingCode: showPairingCode,
+      // A fresh tab of a paired browser asks for its own sign-in ticket.
+      const peer = await joinViaHost({workspace, identity, displayName,
+        runtime: kept?.paired ? await peerRuntime('tickets') : runtime, onPairingCode: showPairingCode,
         wait: next => reconnect.wait({...next, origin: workspace.host.origin, build: PAGE_BUILD,
           retryAfterMs: Number.isFinite(next.error?.retryAfter) ? next.error.retryAfter * 1000 : 0})});
       reconnect.done();
@@ -944,7 +946,10 @@ export async function startEntryPage({mode}) {
         // this tab opened, else the one it keeps (a tab that opens a link
         // has opened nobody yet). It is told so, never paired to them.
         const holds = currentIdentity()?.userPublicKey ?? (await keptIdentity().catch(() => null))?.rootPublicKey ?? null;
-        return await pairViaHost({origin, workspace, userPublicKey, ticket, signedIn, listed, runtime, displayName, holds,
+        // A pairing link can go straight to the app without the first screen
+        // ever warming the separate module that answers ticketAction.
+        return await pairViaHost({origin, workspace, userPublicKey, ticket, signedIn, listed, displayName, holds,
+          runtime: signedIn?.certified ? await peerRuntime() : await peerRuntime('tickets'),
           label: deviceLabel(),
           // The link wrote the server it names. Only one this site names as
           // its own (its `entry.json`, read before anything is asked) is

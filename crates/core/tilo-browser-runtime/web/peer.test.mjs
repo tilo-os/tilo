@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {connectPeer, forgetRevokedDevice, httpsPost, inspectInvitation, joinWorkspace, pairDevice, HOST_CHANGED, PROFILE_DEVICE, PROFILE_DEVICES, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
+import {connectPeer, forgetRevokedDevice, httpsPost, inspectInvitation, joinWorkspace, pairDevice, ticketCertificate, HOST_CHANGED, PROFILE_DEVICE, PROFILE_DEVICES, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
 import {runtimeFake} from './runtime-surface.mjs';
 import {memberText} from './json-text.mjs';
 import {deviceCodeOf} from './pairing.mjs';
@@ -248,6 +248,26 @@ test('httpsPost posts bodies to the host origin', async () => {
   // preflight round trip first.
   assert.equal(seen[0].init.headers, undefined);
   assert.throws(() => httpsPost('http://host.example'), TypeError);
+});
+
+test('a pairing link shows the requesting device’s code while the other device is still deciding', async () => {
+  const codes = [];
+  let approve;
+  const runtime = runtimeFake({
+    async ticketAction(_post, action, body, key, onCertifying) {
+      assert.equal(action, 'certify');
+      assert.equal(JSON.parse(body).ticket, 'tilo1ab');
+      assert.equal(key, deviceKey);
+      onCertifying(TAB_DEVICE);
+      await new Promise(resolve => { approve = resolve; });
+      return JSON.stringify({value: {certified: '{"device_label":"Mac"}', hostCert: '{}'}, device: TAB_DEVICE});
+    },
+  });
+  const waiting = ticketCertificate({runtime, ticket: 'tilo1ab', deviceKey, onPairingCode: code => codes.push(code)});
+  assert.deepEqual(codes, [deviceCodeOf(TAB_DEVICE)]);
+  approve();
+  assert.equal(JSON.parse(await waiting).label, 'Mac');
+  assert.equal(codes.length, 1);
 });
 
 test('first connect certifies with the host it names once, shows the pairing code and keeps the certificate', async () => {

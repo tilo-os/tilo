@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {chosenWorkspace, enteredWorkspaces, joinViaHost} from './workspaces.mjs';
 import {AdmissionError, admit} from './admission.mjs';
+import {DeviceKeyError} from './device-key.mjs';
+import {ticketCertificate} from './peer.mjs';
 import {assistantAddress, PAIRING_CLOCK, PAIRING_DECLINED, PAIRING_SAME_PERSON} from './pairing.mjs';
 import {runtimeFake} from './runtime-surface.mjs';
 
@@ -48,7 +50,7 @@ const ENTRY_PARTS = ['arrival-refusal', 'arrival-refusal-heading', 'arrival-refu
 // that answers which.
 async function fixture({boot, remembered = [], own = false, search = '', session = {}, local = {}, member = null, entry = null, scope = null,
   pair = async () => { throw new Error('this fixture pairs no device'); }, identity = {userPublicKey: USER}, kept = null, join = null, entryParts = false,
-  profile = null, whose = 'go', runtime: answers = {}, recoveryShown = true, browserIdentity = null, captureShell = false} = {}) {
+  profile = null, whose = 'go', runtime: answers = {}, split = {}, recoveryShown = true, browserIdentity = null, captureShell = false} = {}) {
   const values = new Map(Object.entries(local));
   let assigned = null;
   const stored = new Map(Object.entries(session));
@@ -138,6 +140,10 @@ async function fixture({boot, remembered = [], own = false, search = '', session
   const recoveryMarks = [];
   globalThis.__entryPageFixture = {page, runtime, mounted: [], prepared, prefetched: [], identity, kept, recoveryShown,
     browserIdentity, shellMounts, recoveryMarks,
+    loadRuntime: async (...parts) => {
+      for (const part of parts) Object.assign(runtime, runtimeFake(split[part] ?? {}));
+      return runtime;
+    },
     prepareGpu: () => prepared.push(document.documentElement.dataset.arrival),
     joinViaHost: join ?? joinViaHost, pair,
     findProfile: async person => (profile ? {version: 1, user_public_key: person, ...profile} : null),
@@ -157,7 +163,7 @@ async function fixture({boot, remembered = [], own = false, search = '', session
   let source = await readFile(new URL('./entry-page.mjs', import.meta.url), 'utf8');
   source = source
     .replace("import {boot, grammar} from './entry.mjs';", 'const boot = globalThis.__entryPageFixture.boot, grammar = () => globalThis.__entryPageFixture.page.link;')
-    .replace("import {loadRuntime} from './host.mjs';", 'const loadRuntime = async () => globalThis.__entryPageFixture.runtime;')
+    .replace("import {loadRuntime} from './host.mjs';", 'const loadRuntime = globalThis.__entryPageFixture.loadRuntime;')
     .replace(/import \{([^}]*)\bstartArrival, ([^}]*)\} from '.\/arrival.mjs';/, "import {$1$2} from './arrival.mjs';\nconst startArrival = () => {};")
     .replace("import {browserIdentity, browserPerson, currentIdentity, fetchEnvelope, keepRecoveryWordsShown, keptIdentity, recoveryWords, recoveryWordsShown, signInWithPasskey} from './identity.mjs';", 'const browserIdentity = async opts => (globalThis.__entryPageFixture.browserIdentity ? globalThis.__entryPageFixture.browserIdentity(opts) : globalThis.__entryPageFixture.identity);\nconst currentIdentity = () => globalThis.__entryPageFixture.identity;\nconst browserPerson = async () => globalThis.__entryPageFixture.identity;\nconst keptIdentity = async () => globalThis.__entryPageFixture.kept;\nconst recoveryWords = identity => identity.recoveryWords;\nconst recoveryWordsShown = async () => globalThis.__entryPageFixture.recoveryShown;\nconst keepRecoveryWordsShown = async () => { globalThis.__entryPageFixture.recoveryShown = true; globalThis.__entryPageFixture.recoveryMarks.push(1); };\nconst signInWithPasskey = (...args) => globalThis.__entryPageFixture.signIn(...args);\nconst fetchEnvelope = async () => null;')
     .replace("import {mountWebShell} from './shell/host.mjs';", 'const mountWebShell = opts => { globalThis.__entryPageFixture.shellMounts.push(opts); return null; };')
@@ -714,6 +720,35 @@ const pairingBoot = (person, home = null) => async ({deps}, page) => {
   await deps.pairDevice({origin: ORIGIN, workspace: 'current', userPublicKey: person, invite: '0f'.repeat(16), listed: null});
   return page;
 };
+
+test('a split entry can ask for a device certificate without visiting the first screen', async () => {
+  const home = {...HOME_AT_ORIGIN, admission: `${ORIGIN}/peer/v1/directory/current/`};
+  const paired = {[ORIGIN]: {origin: ORIGIN, workspace: 'current', userPublicKey: ELSEWHERE, paired: true}};
+  for (const fromLink of [true, false]) {
+    const asked = [];
+    const {failure} = await fixture({
+      identity: null,
+      local: fromLink ? {} : {'tilo-host-memberships': JSON.stringify(paired)},
+      boot: fromLink ? pairingBoot(ELSEWHERE) : ({deps}) => deps.enterViaHost({workspace: home}),
+      pair: ticketCertificate,
+      join: options => joinViaHost({...options, openDeviceKey: async () => ({created: true, close() {}}), pair: ticketCertificate}),
+      split: {tickets: {ticketAction: async (_post, action, body) => {
+        asked.push([action, JSON.parse(body).user]);
+        return JSON.stringify({refused: 'declined by the approving device'});
+      }}},
+    });
+    assert.deepEqual(asked, [['issue', ELSEWHERE]], fromLink ? 'direct pairing link' : 'a second tab of a paired browser');
+    assert.equal(failure?.code, fromLink ? 'pairing' : 'refused');
+  }
+});
+
+test('an unavailable key store ends pairing with a reason instead of reloading the consent prompt', async () => {
+  const {failure, screen} = await fixture({boot: pairingBoot(ELSEWHERE),
+    pair: async () => { throw new DeviceKeyError('device-key-storage', 'DataCloneError'); }});
+  assert.equal(failure?.code, 'pairing');
+  assert.equal(document.documentElement.dataset.entry, 'refused');
+  assert.match(screen['arrival-failure-body'].textContent, /save its pairing key securely/);
+});
 
 test('a new device the host turns away for its clock is told so, not that its link expired', async () => {
   // What a host answered a device whose clock ran ahead of its own, by 20 ms

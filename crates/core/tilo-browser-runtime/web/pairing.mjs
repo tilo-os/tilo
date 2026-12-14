@@ -263,6 +263,9 @@ export function whenRequested(requestedAtMs, {now = Date.now(), locale} = {}) {
 export function pairingFailure(error) {
   // This browser's own answer, before any host was asked.
   if (error?.code === 'same-person') return PAIRING_SAME_PERSON;
+  if (error?.name === 'DeviceKeyError' && error.code === 'device-key-storage') {
+    return 'This device couldn’t save its pairing key securely. Check that the app can use protected storage, then open the link again.';
+  }
   // Its person's own: they stopped.
   if (error?.code === 'stopped') return PAIRING_STOPPED;
   const text = String(error?.message ?? error ?? '');

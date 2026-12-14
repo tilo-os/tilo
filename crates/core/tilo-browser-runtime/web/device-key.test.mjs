@@ -147,6 +147,50 @@ test('without WebCrypto Ed25519 the seed is stored only sealed', async () => {
   await assert.rejects(deviceKey.unseal(), error => error.code === 'device-key-closed');
 });
 
+test('when IndexedDB cannot clone Ed25519, the tab keeps the same protected device across reloads', async () => {
+  const storage = memoryStorage();
+  const locks = fakeLocks();
+  const client = {profile: 'p', storage, ...tab(locks, 'webview')};
+  storage.put = async (key, value) => {
+    if (value.privateKey) throw new DOMException('Unsupported private key', 'DataCloneError');
+    storage.rows.set(key, structuredClone(value));
+  };
+  const first = await openDeviceKey(client);
+  const stored = storage.rows.get('device-key:p');
+  assert.equal(stored.wrapKey.extractable, false);
+  assert.equal(stored.seed, undefined);
+  const {seed} = await first.unseal();
+  await first.close();
+  const next = await openDeviceKey({...client, requireExisting: true});
+  assert.equal(next.created, false);
+  assert.deepEqual((await next.unseal()).seed, seed);
+  await next.destroy();
+});
+
+test('failure to store any protected key leaves the slot free and nothing in storage', async () => {
+  const storage = memoryStorage();
+  const client = {profile: 'p', storage, ...tab(fakeLocks(), 'webview')};
+  const put = storage.put;
+  storage.put = async () => { throw new DOMException('Not cloneable', 'DataCloneError'); };
+  await assert.rejects(openDeviceKey(client), error => error instanceof DeviceKeyError && error.code === 'device-key-storage');
+  assert.equal(storage.rows.size, 0);
+  storage.put = put;
+  const retried = await openDeviceKey(client);
+  assert.equal(retried.slot, 0);
+  await retried.destroy();
+});
+
+test('a denied write or a full store never triggers a second key attempt', async () => {
+  for (const name of ['NotAllowedError', 'SecurityError', 'QuotaExceededError']) {
+    const storage = memoryStorage();
+    const failure = new DOMException('Write failed', name);
+    let writes = 0;
+    storage.put = async () => { writes++; throw failure; };
+    await assert.rejects(openDeviceKey({profile: 'p', storage, ...tab(fakeLocks(), 'tab')}), error => error === failure);
+    assert.equal(writes, 1);
+  }
+});
+
 test('two profiles on one origin hold two device keys', async () => {
   const storage = memoryStorage();
   const locks = fakeLocks();
