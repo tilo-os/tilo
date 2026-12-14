@@ -484,8 +484,29 @@ fn is_sparc(architecture: &str) -> bool {
     matches!(architecture, "sparc" | "sparc64")
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MediaDestination {
+    Host,
+    #[cfg(feature = "installation")]
+    Target(String),
+}
+
+impl MediaDestination {
+    pub(crate) fn releases(&self) -> Result<Vec<TiloRelease>, String> {
+        self.select_from(BUNDLED_CATALOG)
+    }
+
+    fn select_from(&self, catalog: &str) -> Result<Vec<TiloRelease>, String> {
+        match self {
+            Self::Host => releases_for_host(catalog, crate::host::architecture()),
+            #[cfg(feature = "installation")]
+            Self::Target(architecture) => releases_for_arch(catalog, architecture),
+        }
+    }
+}
+
 pub fn bundled_releases() -> Result<Vec<TiloRelease>, String> {
-    releases_for_host(BUNDLED_CATALOG, crate::host::architecture())
+    MediaDestination::Host.releases()
 }
 
 pub fn bundled_releases_for_arch(architecture: &str) -> Result<Vec<TiloRelease>, String> {
@@ -880,6 +901,9 @@ mod tests {
         phase another_computers_architecture_selects_its_own_verified_payload;
         {
             let catalog = catalog_with_both_architectures();
+            #[cfg(feature = "installation")]
+            let arm = MediaDestination::Target("aarch64".into()).select_from(&catalog).unwrap();
+            #[cfg(not(feature = "installation"))]
             let arm = releases_for_arch(&catalog, "aarch64").unwrap();
             assert_eq!(arm.len(), 1);
             assert_eq!(arm[0].architecture, "aarch64");

@@ -526,6 +526,11 @@ tilo_test_env::scenario! {
             .import_bytes(Some("elsewhere.json".into()), &bytes)
             .unwrap();
         assert_eq!(preview.target.architecture(), other);
+        let media = tilo_ui_base::LocalState::new(None);
+        preview.media = Some(media.clone());
+        preview.open_media_writer().unwrap();
+        assert_eq!(media.get(), Some(super::MediaDestination::Target(other.to_owned())));
+        media.set(None);
         let catalog = tempfile::tempdir().unwrap();
         let path = catalog.path().join("catalog.json");
         std::fs::write(&path, r#"{"schema":2,"tag":"unreleased","releases":[]}"#).unwrap();

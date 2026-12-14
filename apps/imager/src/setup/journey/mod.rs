@@ -4,6 +4,8 @@
 //! A route this host, build or catalogue cannot fulfil is shown unavailable with
 //! its reason. `--demo` data never enters the live setup or its workers.
 
+use crate::release::MediaDestination;
+
 mod capabilities;
 mod demo;
 mod scenarios;
@@ -302,7 +304,7 @@ pub(crate) fn window(
     wake: &tilo_process_services::wake::WakeHandle,
     opened: Opened<'_>,
 ) -> Box<dyn Widget> {
-    let media = tilo_ui_base::LocalState::new(false);
+    let media = tilo_ui_base::LocalState::new(None);
     let (store, wake) = (store.clone(), wake.clone());
     let preview_media = media.clone();
     let opened_live = opened.is_live();
@@ -316,10 +318,14 @@ pub(crate) fn window(
     }
     Box::new(ui::widget::Switch::from_state(
         &media,
-        |showing: &bool| *showing,
-        move |showing: &bool| -> tilo_ui_base::widget::Element {
-            if *showing {
-                crate::app::media_writer(Port::new(store.clone(), wake.clone()), opened_live)
+        Clone::clone,
+        move |destination: &Option<MediaDestination>| -> tilo_ui_base::widget::Element {
+            if let Some(destination) = destination {
+                crate::app::media_writer(
+                    Port::new(store.clone(), wake.clone()),
+                    opened_live,
+                    destination.clone(),
+                )
             } else {
                 match preview.take() {
                     Some(preview) => Box::new(Hosted(preview)),
@@ -386,7 +392,7 @@ pub struct InstallerPreview {
     remembered: Option<draft::Choices>,
     live: bool,
     demo: bool,
-    media: Option<tilo_ui_base::LocalState<bool>>,
+    media: Option<tilo_ui_base::LocalState<Option<MediaDestination>>>,
     port: Port<InstallerPreview>,
 }
 
@@ -982,7 +988,7 @@ impl InstallerPreview {
                 if self.journey.destination == Some(Destination::Another)
                     && self.target.architecture() != std::env::consts::ARCH
                 {
-                    match self.target.payload_available() {
+                    match self.target.payload_available(self.journey.plan.delivery) {
                         Ok(true) => {}
                         Ok(false) => return Err("installer-preview-target-payload-missing"),
                         Err(error) => return Err(error),
@@ -1132,7 +1138,13 @@ impl InstallerPreview {
                     .replace(self.journey.device_name.clone()),
             )
             .map_err(|_| "installer-preview-storage-unavailable")?;
-        media.set(true);
+        media.set(Some(
+            if self.journey.destination == Some(Destination::Another) {
+                MediaDestination::Target(self.target.architecture().to_owned())
+            } else {
+                MediaDestination::Host
+            },
+        ));
         self.error = None;
         self.dirty = true;
         Ok(())

@@ -76,6 +76,7 @@ pub struct ImagerApp {
     /// The folders of this computer the installer brings along, with the room each takes on it.
     brought_folders: Vec<(PathBuf, u64)>,
     targets: Vec<TargetDrive>,
+    media_destination: crate::release::MediaDestination,
     releases: Vec<TiloRelease>,
     selected: Option<usize>,
     action: Action,
@@ -136,6 +137,7 @@ impl ImagerApp {
             source_file: None,
             recent: Vec::default(),
             targets: Vec::new(),
+            media_destination: crate::release::MediaDestination::Host,
             releases: Vec::new(),
             selected: None,
             action: Action::Flash,
@@ -2425,10 +2427,15 @@ pub(crate) fn window(
 
 /// The USB media writer the guided setup hands its reviewed names to: live when the setup is.
 #[cfg(feature = "installation")]
-pub(crate) fn media_writer(port: Port<ImagerApp>, live: bool) -> Box<dyn Widget> {
+pub(crate) fn media_writer(
+    port: Port<ImagerApp>,
+    live: bool,
+    destination: crate::release::MediaDestination,
+) -> Box<dyn Widget> {
     let mut app = ImagerApp::new();
     app.port = port;
     app.live = app.reaches_machine && live;
+    app.media_destination = destination;
     app.dirty = true;
     Box::new(crate::hosting::Hosted(app))
 }
@@ -2587,7 +2594,7 @@ impl Widget for ImagerApp {
         }
 
         if self.live && self.releases.is_empty() {
-            match crate::release::bundled_releases() {
+            match self.media_destination.releases() {
                 Ok(releases) => self.releases = releases,
                 Err(error) => self.status = error,
             }

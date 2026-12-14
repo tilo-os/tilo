@@ -347,6 +347,7 @@ impl Waiting {
 pub(super) fn prepare(
     choices: &Choices,
     name: &str,
+    architecture: &str,
     installer_url: &str,
 ) -> Result<Created, String> {
     let local = crate::handoff::local_identity_from_env()?;
@@ -358,7 +359,7 @@ pub(super) fn prepare(
         &plan,
         installer_url.trim_end_matches('/'),
         &token_file.display().to_string(),
-        std::env::consts::ARCH,
+        architecture,
     );
     Ok(Created {
         plan,
@@ -687,6 +688,7 @@ impl super::InstallerPreview {
                 if let Ok(created) = prepare(
                     &self.journey.plan,
                     &self.journey.device_name,
+                    self.target.architecture(),
                     install_plan::INSTALLER_URL,
                 ) {
                     let call = publish(&created, install_plan::INSTALLER_URL);

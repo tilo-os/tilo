@@ -142,13 +142,19 @@ impl Target {
         Ok(())
     }
 
-    pub(super) fn payload_available(&self) -> Result<bool, &'static str> {
+    pub(super) fn payload_available(
+        &self,
+        delivery: super::machine::Delivery,
+    ) -> Result<bool, &'static str> {
         let architecture = self.architecture();
         let media = crate::release::bundled_releases_for_arch(architecture)
             .map_err(|_| "installer-preview-target-report-unsupported-architecture")?;
+        if delivery == super::machine::Delivery::Usb || !media.is_empty() {
+            return Ok(!media.is_empty());
+        }
         let internal = crate::release::bundled_internal_releases_for_arch(architecture)
             .map_err(|_| "installer-preview-target-report-unsupported-architecture")?;
-        Ok(!media.is_empty() || !internal.is_empty())
+        Ok(!internal.is_empty())
     }
 
     pub(super) fn effective_report(&self) -> Option<SupportReport> {
