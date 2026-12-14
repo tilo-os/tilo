@@ -428,6 +428,45 @@ async fn one_verified_request_can_start_a_limited_private_draft_without_a_propos
     here.host.shutdown().await;
 }
 
+async fn check_revised_task(
+    here: &mut Here,
+    corrected: &tilo_person_services::person_device_context::PendingDeviceDistillation,
+    item_id: &str,
+    previous_revision: &Value,
+) {
+    here.restart_service();
+    let update = observed(here, corrected, "Six guests.").await;
+    assert!(update.newly_opened.is_empty());
+    assert_eq!(update.follow_up.len(), 1);
+    let next = &update.follow_up[0];
+    assert_eq!(next.id, item_id);
+    let refresh = async || {
+        here.service
+            .start_context_draft(here.workspace, &here.assistant, corrected, next, "schedule")
+            .await
+            .unwrap()
+    };
+    assert!(refresh().await);
+    assert!(!refresh().await);
+    let calls = here.broker.take_asked();
+    assert_eq!(calls.len(), 1);
+    let update = &calls[0];
+    assert_eq!(update.target.address.action, "refresh_assignment");
+    assert_eq!(
+        update.target.address.resource,
+        "tl:so.tilo.tasks:root-tasks/item"
+    );
+    let changed = update.argument.object_or_empty();
+    assert_eq!(&changed["previous_revision"], previous_revision);
+    assert_ne!(&changed["revision"], previous_revision);
+    assert!(
+        changed["snapshot"]
+            .as_str()
+            .unwrap()
+            .contains("Six guests.")
+    );
+}
+
 /// Tasks has accepted the work. A sync can still finish while the receipt
 /// travels back to the analyzer. A person can also dismiss the commitment.
 async fn sync_before_receipt(dismiss: bool) {
@@ -505,43 +544,7 @@ async fn sync_before_receipt(dismiss: bool) {
         let link = book.items[0].linked_task.as_ref().unwrap();
         assert_eq!(link.task_id, "root-tasks/item");
         assert_eq!(link.evidence_hash, args["revision"]);
-        here.restart_service();
-        let update = observed(&here, &corrected, "Six guests.").await;
-        assert!(update.newly_opened.is_empty());
-        assert_eq!(update.follow_up.len(), 1);
-        let next = &update.follow_up[0];
-        assert_eq!(next.id, item.id);
-        let refresh = async || {
-            here.service
-                .start_context_draft(
-                    here.workspace,
-                    &here.assistant,
-                    &corrected,
-                    next,
-                    "schedule",
-                )
-                .await
-                .unwrap()
-        };
-        assert!(refresh().await);
-        assert!(!refresh().await);
-        let calls = here.broker.take_asked();
-        assert_eq!(calls.len(), 1);
-        let update = &calls[0];
-        assert_eq!(update.target.address.action, "refresh_assignment");
-        assert_eq!(
-            update.target.address.resource,
-            "tl:so.tilo.tasks:root-tasks/item"
-        );
-        let changed = update.argument.object_or_empty();
-        assert_eq!(changed["previous_revision"], args["revision"]);
-        assert_ne!(changed["revision"], args["revision"]);
-        assert!(
-            changed["snapshot"]
-                .as_str()
-                .unwrap()
-                .contains("Six guests.")
-        );
+        check_revised_task(&mut here, &corrected, &item.id, &args["revision"]).await;
     }
     assert!(
         here.service
@@ -555,12 +558,12 @@ async fn sync_before_receipt(dismiss: bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sync_during_submission_routes_the_correction_to_the_accepted_task() {
-    sync_before_receipt(false).await;
+    Box::pin(sync_before_receipt(false)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sync_during_submission_cannot_override_a_dismissal() {
-    sync_before_receipt(true).await;
+    Box::pin(sync_before_receipt(true)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -622,6 +625,85 @@ async fn the_latest_correction_survives_restart_and_revocation_discards_it() {
     here.restart_service();
     here.working.store(false, Ordering::Relaxed);
     assert!(!resume(&here).await);
+    assert!(here.service.deferred_tasks(&workspace, &person).is_empty());
+    assert!(here.broker.asked().is_empty());
+    here.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_a_source_invalidates_a_completion_still_waiting_for_the_worker() {
+    use tilo_actions::remote::person_device_context::{ClearDeviceContext, ContextSource};
+    use tilo_person_services::person_device_context::DistilledResolution;
+
+    let mut here = Here::open().await;
+    let person = *here.owner.user_public_key().unwrap();
+    let workspace = here.workspace.to_string();
+    let services = tilo_person_services::PersonServices::of(here.host.workspaces());
+    here.owner_call(
+        pi::SET_CONTEXT_SUGGESTIONS,
+        json!({"enabled":true,"draftSeconds":45}),
+    )
+    .await
+    .unwrap();
+    let input = here.connected_note("Book the room.").await;
+    let item = observed(&here, &input, "Book the room.")
+        .await
+        .newly_opened
+        .remove(0);
+    assert!(
+        here.service
+            .start_context_draft(here.workspace, &here.assistant, &input, &item, "schedule")
+            .await
+            .unwrap()
+    );
+    here.working.store(true, Ordering::Relaxed);
+    let done = here.connected_note("Room booked.").await;
+    let resolved = services
+        .reconcile_device_open_loops(
+            &person,
+            &done,
+            Some(&workspace),
+            &[],
+            &[DistilledResolution {
+                loop_id: item.id,
+                evidence: "Room booked. [src:note-001]".into(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        here.service
+            .resolve_context_drafts(
+                here.workspace,
+                &here.assistant,
+                &done,
+                &resolved.newly_resolved
+            )
+            .await,
+        0
+    );
+    assert_eq!(here.broker.take_asked().len(), 2);
+    let task = "root-tasks/item";
+    assert_eq!(here.service.deferred_tasks(&workspace, &person), [task]);
+    services
+        .clear_device_context(
+            (&person, Some(&workspace)),
+            ClearDeviceContext {
+                device_id: None,
+                source: Some(ContextSource::Notes),
+            },
+        )
+        .await
+        .unwrap();
+    here.restart_service();
+    here.working.store(false, Ordering::Relaxed);
+    assert!(
+        !here
+            .service
+            .resume_after_work(here.workspace, &here.assistant, task)
+            .await
+            .unwrap()
+    );
     assert!(here.service.deferred_tasks(&workspace, &person).is_empty());
     assert!(here.broker.asked().is_empty());
     here.host.shutdown().await;

@@ -226,7 +226,7 @@ impl Initiative {
             .map_err(unavailable)?
         {
             tracker::Draft::Busy => {
-                self.defer(&asked.owner, item, input)?;
+                self.defer(&asked.owner, item, Some(&input.record_hash))?;
                 return Ok(true);
             }
             tracker::Draft::Waiting => {
@@ -284,10 +284,7 @@ impl Initiative {
             {
                 continue;
             }
-            match self
-                .withdraw_context_draft(&asked, &tracker, input, item)
-                .await
-            {
+            match self.withdraw_context_draft(&asked, &tracker, item).await {
                 Ok(true) => retired = retired.saturating_add(1),
                 Ok(false) => {}
                 Err(error) => {
@@ -311,12 +308,11 @@ impl Initiative {
         &self,
         asked: &Asked<'_>,
         tracker: &tracker::Tracker,
-        input: &PendingDeviceDistillation,
         item: &OpenLoopItem,
     ) -> Result<bool, ActionCallError> {
         match tracker.retire_draft(item).await.map_err(unavailable)? {
             tracker::Withdrawal::Busy => {
-                self.defer(&asked.owner, item, input)?;
+                self.defer(&asked.owner, item, None)?;
                 Ok(false)
             }
             decision => {

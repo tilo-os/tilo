@@ -4,7 +4,6 @@
 use tilo_actions::remote::person_device_context::OpenLoopItem;
 use tilo_actions::remote::{ActionCallError, Caller};
 use tilo_person_services::PersonServices;
-use tilo_person_services::person_device_context::PendingDeviceDistillation;
 use tilo_server_protocol::WorkspaceId;
 
 use super::Initiative;
@@ -22,7 +21,7 @@ impl Initiative {
         &self,
         owner: &Owner,
         item: &OpenLoopItem,
-        input: &PendingDeviceDistillation,
+        source: Option<&str>,
     ) -> Result<(), ActionCallError> {
         let link = item
             .linked_task
@@ -30,7 +29,7 @@ impl Initiative {
             .filter(|link| link.workspace == owner.0)
             .ok_or(ActionCallError::UnknownAction)?;
         let change = Deferred {
-            source: input.record_hash.clone(),
+            source: source.map(str::to_owned),
             observation: observation(item)?,
         };
         self.change(owner, |kept| {
@@ -91,9 +90,6 @@ impl Initiative {
         }
         let services = PersonServices::of(&self.inner.workspaces);
         if kept.draft_seconds > 0
-            && let Some(input) = services
-                .context_for_revision(&asked.person, &change.source)
-                .await
             && let Some(item) = services
                 .read_device_open_loops(&asked.person)
                 .items
@@ -105,11 +101,12 @@ impl Initiative {
                         && observation(item).is_ok_and(|digest| digest == change.observation)
                 })
         {
+            // A later, unrelated upload does not undo an already verified
+            // completion. Reopening, clearing or changing the item breaks the
+            // match above. No text or citations travel with a withdrawal.
             if Self::confirmed_completion(&item) {
                 let tracker = self.tracker(&asked).ok_or(ActionCallError::UnknownAction)?;
-                return self
-                    .withdraw_context_draft(&asked, &tracker, &input, &item)
-                    .await;
+                return self.withdraw_context_draft(&asked, &tracker, &item).await;
             }
             if let Some(wanted) = proposal_for_item(&item)
                 && !kept
@@ -117,6 +114,8 @@ impl Initiative {
                     .quiet_and_always()
                     .0
                     .contains(&wanted.kind.as_str())
+                && let Some(version) = change.source.as_deref()
+                && let Some(input) = services.context_for_revision(&asked.person, version).await
                 && services.is_current_open_loop(&asked.person, &input, &item)
             {
                 return self

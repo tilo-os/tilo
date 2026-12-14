@@ -357,6 +357,21 @@ fn observations(
     })
 }
 
+fn device_snapshot(sections: &DeviceContextSections) -> SyncDeviceContext {
+    SyncDeviceContext {
+        device_id: "fictional-device".into(),
+        device_name: "Mac".into(),
+        platform: "macOS".into(),
+        os_version: String::new(),
+        content_hash: String::new(),
+        enabled_sources: sections.present_sources(),
+        clear_disabled: true,
+        sections: sections.clone(),
+        transfer: None,
+        base_hash: None,
+    }
+}
+
 async fn replay(process: OwnProcess, scenario: Scenario) -> Value {
     let _initial = hold_wall_everywhere(process, wall(&scenario.days.first().unwrap().at));
     let scratch = tempfile::tempdir().unwrap();
@@ -396,21 +411,9 @@ async fn replay(process: OwnProcess, scenario: Scenario) -> Value {
             let citation = append(&mut sections, &event, &person.email);
             assert!(source_map.insert(citation, event.id).is_none());
         }
-        let input = SyncDeviceContext {
-            device_id: "fictional-device".into(),
-            device_name: "Mac".into(),
-            platform: "macOS".into(),
-            os_version: String::new(),
-            content_hash: String::new(),
-            enabled_sources: sections.present_sources(),
-            clear_disabled: true,
-            sections: sections.clone(),
-            transfer: None,
-            base_hash: None,
-        };
         if received {
             services
-                .sync_device_context((&owner, Some(&workspace)), input)
+                .sync_device_context((&owner, Some(&workspace)), device_snapshot(&sections))
                 .await
                 .unwrap();
         }

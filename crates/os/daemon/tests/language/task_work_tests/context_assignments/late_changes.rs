@@ -112,9 +112,11 @@ async fn release_and_return(
                 {
                     return;
                 }
-                if let Err(tokio::sync::broadcast::error::RecvError::Closed) = writes.recv().await {
-                    panic!("the daemon stopped before the task settled");
-                }
+                assert_ne!(
+                    writes.recv().await,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed),
+                    "the daemon stopped before the task settled"
+                );
             }
         },
     )
@@ -122,7 +124,14 @@ async fn release_and_return(
     on_return(host, phase, previous).await
 }
 
-async fn late_change(host: &Host, completed: bool) {
+enum DuringWork {
+    Correction,
+    Completion,
+    CompletionAndAnotherSync,
+}
+
+async fn late_change(host: &Host, change: DuringWork) {
+    let completed = !matches!(change, DuringWork::Correction);
     let owner = host.member("Notebook", host.workspace()).await;
     let model = Arc::new(FirstWorker {
         script: enable_drafts(host, &owner).await.script.clone(),
@@ -142,10 +151,10 @@ async fn late_change(host: &Host, completed: bool) {
     )
     .await;
     let (hash, original) = settled_scan(host, None).await;
-    let link = original
-        .linked_task
-        .as_ref()
-        .expect("Tasks accepted the draft");
+    assert!(
+        original.linked_task.is_some(),
+        "Tasks did not accept the draft"
+    );
     let active = attempts(host).await;
     assert_eq!(active.len(), 1);
     let run = active[0].scalar("run");
@@ -165,7 +174,7 @@ async fn late_change(host: &Host, completed: bool) {
             .then(Reply::text(&json!({"draft":REVISED}).to_string()));
     }
     sync_note(&owner, if completed { DONE } else { CHANGED }).await;
-    let (_, latest) = settled_scan(host, Some(&hash)).await;
+    let (hash, latest) = settled_scan(host, Some(&hash)).await;
     assert_eq!(latest.id, original.id);
     if completed {
         assert_eq!(latest.state, OpenLoopState::Resolved);
@@ -175,6 +184,16 @@ async fn late_change(host: &Host, completed: bool) {
         assert!(latest.opened_evidence.contains(CHANGED));
     }
     assert_eq!(model.script.asked().len(), 3);
+    if matches!(change, DuringWork::CompletionAndAnotherSync) {
+        model
+            .script
+            .then(Reply::text(r#"{"callsToAction":[],"resolvedLoopIds":[]}"#));
+        sync_note(&owner, &format!("{DONE} The library is open today.")).await;
+        let (_, quiet) = settled_scan(host, Some(&hash)).await;
+        assert_eq!(quiet, latest);
+        assert_eq!(model.script.asked().len(), 4);
+    }
+    let reviews_and_first_draft = model.script.asked().len();
     let still_active = attempts(host).await;
     assert_eq!(still_active.len(), 1);
     assert_eq!(still_active[0].scalar("run"), run);
@@ -185,10 +204,35 @@ async fn late_change(host: &Host, completed: bool) {
     owner.endpoint().close().await;
     drop(owner);
 
+    verify_settlement(
+        host,
+        &model,
+        &original,
+        &active[0],
+        completed,
+        reviews_and_first_draft,
+    )
+    .await;
+}
+
+async fn verify_settlement(
+    host: &Host,
+    model: &FirstWorker,
+    original: &OpenLoopItem,
+    attempt: &Indexed,
+    completed: bool,
+    reviews_and_first_draft: usize,
+) {
+    let link = original
+        .linked_task
+        .as_ref()
+        .expect("Tasks accepted the draft");
+    let run = attempt.scalar("run");
+    let generation = attempt.scalar("generation");
     let status = if completed {
-        release_and_return(host, &model, "cancelled", None).await
+        release_and_return(host, model, "cancelled", None).await
     } else {
-        release_and_return(host, &model, "in_review", generation.as_text()).await
+        release_and_return(host, model, "in_review", generation.as_text()).await
     };
     assert_eq!(status["task"], link.task_id);
     if completed {
@@ -212,7 +256,11 @@ async fn late_change(host: &Host, completed: bool) {
     let results: Vec<Value> = serde_json::from_str(saved.as_str().unwrap()).unwrap();
     let calls = model.script.asked();
     if completed {
-        assert_eq!(calls.len(), 3, "completion needs no further model call");
+        assert_eq!(
+            calls.len(),
+            reviews_and_first_draft,
+            "completion needs no further model call"
+        );
         assert_eq!(status["run"].as_str(), run.as_text());
         assert_eq!(status["revision"], link.evidence_hash);
         assert!(results.is_empty(), "the obsolete draft is still offered");
@@ -253,10 +301,17 @@ async fn late_change(host: &Host, completed: bool) {
 
 #[test]
 fn a_correction_during_drafting_revises_the_same_task_after_settlement() {
-    host::run(|host| async move { late_change(&host, false).await });
+    host::run(|host| async move { Box::pin(late_change(&host, DuringWork::Correction)).await });
 }
 
 #[test]
 fn a_verified_completion_during_drafting_retires_the_task_after_settlement() {
-    host::run(|host| async move { late_change(&host, true).await });
+    host::run(|host| async move { Box::pin(late_change(&host, DuringWork::Completion)).await });
+}
+
+#[test]
+fn an_unrelated_sync_does_not_erase_a_verified_completion_while_drafting() {
+    host::run(|host| async move {
+        Box::pin(late_change(&host, DuringWork::CompletionAndAnotherSync)).await;
+    });
 }

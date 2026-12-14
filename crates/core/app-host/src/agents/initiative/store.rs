@@ -53,7 +53,8 @@ pub(super) struct Kept {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Deferred {
-    pub(super) source: String,
+    /// Only a correction needs the original upload to resolve its citations.
+    pub(super) source: Option<String>,
     pub(super) observation: String,
 }
 
