@@ -8,6 +8,7 @@ use tilo_action_policy::Change;
 use crate::fixture::{member_cert, member_cert_with};
 mod confined;
 mod editor;
+mod file_denies;
 mod holders;
 mod kept_to_its_person;
 mod one_writer;

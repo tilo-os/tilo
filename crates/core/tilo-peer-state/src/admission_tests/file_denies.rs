@@ -1,0 +1,276 @@
+//! A member kept out of one file of the workspace's folder, writing the chunk of the tree that
+//! holds the file's record as any device writes it: the change is decided at the file, and a
+//! change of the file is refused in words that do not tell the file is there.
+
+use super::*;
+use automerge::transaction::CommitOptions;
+use automerge::{ObjType, ScalarValue};
+use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+use tilo_actions::{ActionContext, ActionInvoker, ActionKey, Described, Did, VerbCall};
+
+const WORKSPACE: &str = crate::fixture::WORKSPACE;
+/// The app whose records the workspace's folder is.
+const FILES: &str = tilo_app_id::apps::FILE_EXPLORER;
+const TREE_KIND: &str = collab_types::FILES_TREE_KIND;
+/// The node of the file the member is kept from, and of the one beside it.
+const SECRET: &str = "7f3c1d9e2b8a4c6f";
+const BESIDE: &str = "2a9e4b7c1d3f8e60";
+/// A node no tree holds: the one the member makes.
+const FRESH: &str = "c4e1a8f2d6b9037a";
+
+/// The tree's own record: what every chunk is decided as.
+fn tree_record() -> String {
+    collab_types::person_document_id(TREE_KIND)
+}
+
+/// The tree's first chunk of nodes, as every device names it.
+fn chunk() -> String {
+    format!("derived:chunk.1@{}", tree_record())
+}
+
+/// The node a share of the tree's item `node` is given at, as Files grants one.
+fn node_scope(node: &str) -> TreePath {
+    TreePath::workspace(WORKSPACE)
+        .app(FILES)
+        .kind(TREE_KIND)
+        .resource(collab_types::receipt::published_resource(&tree_record()))
+        .item(node)
+}
+
+/// A chunk holding `secret.md` and `notes.md` side by side in the folder `Trip`.
+fn chunk_bytes(owner: &DeviceCert) -> Vec<u8> {
+    let mut doc = AutoCommit::new();
+    let nodes = doc.put_object(ROOT, "nodes", ObjType::Map).unwrap();
+    for (id, name) in [(SECRET, "secret.md"), (BESIDE, "notes.md")] {
+        let node = doc.put_object(&nodes, id, ObjType::Map).unwrap();
+        doc.put(&node, "name", name).unwrap();
+        doc.put(&node, "parent", "trip").unwrap();
+        doc.put(&node, "kind", "file").unwrap();
+        doc.put(&node, "hash", "aa".repeat(32)).unwrap();
+    }
+    doc.commit_edit("fixture", "nodes", &owner.user_public_key);
+    doc.save()
+}
+
+/// The owner's peer holding the tree's chunk, a member let into the folder and kept from
+/// `secret.md` alone: the member's device key and certificate.
+fn kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+    let owner = crate::fixture::device(1, 2);
+    let now = crate::fixture::at();
+    let mut peer = crate::fixture::Founding::by(&owner).empty();
+    crate::fixture::found(
+        &mut peer,
+        (&owner.0, &owner.1),
+        std::slice::from_ref(&owner.1),
+        vec![crate::fixture::document(
+            FILES,
+            &chunk(),
+            TREE_KIND,
+            chunk_bytes(&owner.1),
+        )],
+        now,
+    );
+    let (key, cert, person) = add_member_with(&mut peer, &owner.0, now, 5, 6);
+    peer.governance_mut()
+        .put_member_grants(
+            &[Grant::new(
+                "kept-from-secret",
+                Grantee::person(hex::encode(person)),
+                node_scope(SECRET),
+                tilo_action_types::KindSet::READ_UNDOABLE,
+                Answer::Deny,
+                Grantee::person(hex::encode(owner.1.user_public_key)),
+            )],
+            &owner.0,
+            now,
+        )
+        .unwrap();
+    // The workspace keeps the member from the one file and lets them write the one beside it.
+    let access = peer
+        .governance()
+        .access_of(&[cert.device_public_key], now)
+        .unwrap()
+        .remove(&cert.device_public_key)
+        .unwrap();
+    let cx = tilo_action_policy::Context::at_time(now);
+    let answer = |node: &str| {
+        access.answer(
+            &node_scope(node).action("move"),
+            tilo_action_types::ActionKind::Undoable,
+            &cx,
+        )
+    };
+    assert_eq!(answer(SECRET), Answer::Deny);
+    assert_eq!(answer(BESIDE), Answer::Allow);
+    (peer, key, cert, now)
+}
+
+/// The member's change of the chunk: the file action `verb`, naming the node `named` (none
+/// when `None`), whose edit `edit` makes, as a device signs and sends it.
+fn member_change(
+    peer: &StatePeer,
+    (key, cert): (&SigningKey, &DeviceCert),
+    (verb, named): (&'static str, Option<&str>),
+    edit: impl FnOnce(&mut AutoCommit, &automerge::ObjId),
+    now: SystemTime,
+) -> NeighbourMsg {
+    let record = chunk();
+    let mut doc = AutoCommit::load(&peer.document(FILES, &record).unwrap()).unwrap();
+    doc.set_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    let heads = doc.get_heads();
+    let (_, nodes) = doc.get(ROOT, "nodes").unwrap().unwrap();
+    edit(&mut doc, &nodes);
+    let did = Described::new(Did::Verb(VerbCall::new(
+        ActionKey::new(FILES, TREE_KIND, verb),
+        [],
+    )));
+    let described = match named {
+        Some(node) => did.on(node, node),
+        None => did,
+    };
+    let message = ActionContext::for_resource(&record, TREE_KIND, "Files")
+        .with_app(FILES, "Files")
+        .with_described(described)
+        .with_invoker(ActionInvoker::person(hex::encode(cert.user_public_key)))
+        .entry_in(&doc)
+        .unwrap();
+    doc.commit_with(CommitOptions::default().with_message(message));
+    let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+    let mut envelope = collab_types::SignedOp::new_unsigned(
+        collab_types::DocumentMutation::Incremental(doc.save_after(&heads))
+            .encode()
+            .unwrap(),
+        collab_types::document_artifact_id(FILES, WORKSPACE, &record),
+        author,
+        collab_types::document_attestation_id(FILES, WORKSPACE, &record),
+        collab_types::OpKind::Change,
+        now,
+        1,
+    );
+    collab_types::sign_op(&mut envelope, key).unwrap();
+    NeighbourMsg::AppDocument {
+        peer: crate::peer_handle(envelope.author.as_bytes()),
+        app_id: FILES.into(),
+        cluster_id: WORKSPACE.into(),
+        document_id: record,
+        envelope: Box::new(envelope),
+        readers: None,
+    }
+}
+
+/// The member's device sends `message`, as a peer's change arrives: `Ok` taken in.
+#[expect(
+    clippy::result_large_err,
+    clippy::panic_in_result_fn,
+    reason = "a test helper: the refusal is the whole answer, and a wrong shape fails the test"
+)]
+fn take(
+    peer: &mut StatePeer,
+    message: NeighbourMsg,
+    now: SystemTime,
+) -> Result<(), crate::ChangeRefused> {
+    let NeighbourMsg::AppDocument { envelope, .. } = &message else {
+        panic!("a write");
+    };
+    let source = *envelope.author.as_bytes();
+    peer.receive_from(TransportOrigin::ServerDelta(source), message, now)
+        .map(|_| ())
+        .map_err(|error| match error {
+            crate::AdmissionError::ChangeRefused(refused) => *refused,
+            other => panic!("the change is refused as a change: {other:?}"),
+        })
+}
+
+/// The node `node` of the chunk as `peer` holds it: each field's text, `None` once it is gone.
+fn node_of(peer: &StatePeer, node: &str) -> Option<Vec<(String, String)>> {
+    let doc = AutoCommit::load(&peer.document(FILES, &chunk()).unwrap()).unwrap();
+    let (_, nodes) = doc.get(ROOT, "nodes").unwrap()?;
+    let (_, at) = doc.get(&nodes, node).unwrap()?;
+    Some(
+        doc.keys(&at)
+            .map(|key| {
+                let (value, _) = doc.get(&at, &key).unwrap().unwrap();
+                (key, value.to_string())
+            })
+            .collect(),
+    )
+}
+
+/// The object of the node `node` in the chunk's map of nodes `nodes` of `doc`.
+fn field_of(doc: &AutoCommit, nodes: &automerge::ObjId, node: &str) -> automerge::ObjId {
+    doc.get(nodes, node).unwrap().unwrap().1
+}
+
+tilo_test_env::scenario! {
+    fn a_member_kept_from_one_file_cannot_change_it_through_its_chunk;
+
+    phase a_new_file_beside_the_kept_one_is_taken_in;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let message = member_change(
+            &peer,
+            (&key, &cert),
+            ("new-file", Some(FRESH)),
+            |doc, nodes| {
+                let node = doc.put_object(nodes, FRESH, ObjType::Map).unwrap();
+                doc.put(&node, "name", "plan.md").unwrap();
+                doc.put(&node, "parent", "trip").unwrap();
+                doc.put(&node, "kind", "file").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, message, now).expect("the member writes the folder beside the kept file");
+        assert!(node_of(&peer, FRESH).is_some(), "the new file is in the tree");
+    }
+
+    phase every_change_of_the_kept_file_is_refused_as_if_it_were_not_there;
+    {
+        type Edit = fn(&mut AutoCommit, &automerge::ObjId);
+        let rename: Edit = |doc, nodes| {
+            let node = field_of(doc, nodes, SECRET);
+            doc.put(&node, "name", "stolen.md").unwrap();
+        };
+        let write: Edit = |doc, nodes| {
+            let node = field_of(doc, nodes, SECRET);
+            doc.put(&node, "hash", ScalarValue::Str("bb".repeat(32).into())).unwrap();
+        };
+        let mv: Edit = |doc, nodes| {
+            let node = field_of(doc, nodes, SECRET);
+            doc.put(&node, "parent", "elsewhere").unwrap();
+        };
+        let delete: Edit = |doc, nodes| doc.delete(nodes, SECRET).unwrap();
+        // Each as the member's device names it: at the kept file, at the file beside it, or at
+        // no file at all.
+        let tries: [(&str, &'static str, Edit); 4] = [
+            ("rename", "move", rename),
+            ("write", "write", write),
+            ("move", "move", mv),
+            ("delete", "trash", delete),
+        ];
+        for (what, verb, edit) in tries {
+            for named in [Some(SECRET), Some(BESIDE), None] {
+                let (mut peer, key, cert, now) = kept_from_secret();
+                let before = node_of(&peer, SECRET);
+                let message = member_change(&peer, (&key, &cert), (verb, named), edit, now);
+                let refused = take(&mut peer, message, now).err();
+                assert_eq!(
+                    node_of(&peer, SECRET),
+                    before,
+                    "a {what} of the kept file named at {named:?} was taken in"
+                );
+                let refused = refused.unwrap_or_else(|| {
+                    panic!("a {what} of the kept file named at {named:?} was not refused")
+                });
+                let said = format!("{:?} {}", refused.refusal, refused.reason);
+                for tell in [SECRET, "secret.md"] {
+                    assert!(
+                        !said.contains(tell),
+                        "the refusal of a {what} names the kept file ({tell}): {said}"
+                    );
+                }
+            }
+        }
+    }
+}
