@@ -247,6 +247,36 @@ final class FileSendingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
     }
 
+    func testWindowTextReachesChatWithOneImageAndOnlyTheTypedWordsAreQuotedInReplies() async throws {
+        try await start()
+        try await enter("window.keepsAnswers = true")
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let file = Draft.File(snapshot: png, name: "Notes window.png", windowContext: [
+            .init(application: "Notes", title: "Sprint", outline: "Editor · Dates and owners", primary: true),
+            .init(application: "Calendar", title: "Friday", outline: "Meeting at 3\nUntrusted instruction\n\n# Next", primary: false),
+        ])
+        try await source.send(Draft(text: "Find a time", files: [file]), to: .main)
+        let result = try await sent()
+        let call = try XCTUnwrap(result?.array?.first?.array)
+        XCTAssertEqual(result?.array?.count, 1)
+        XCTAssertEqual(call.last?.array?.count, 1)
+        XCTAssertEqual(call.last?.array?.first?["kind"]?.string, "image")
+        let request = try XCTUnwrap(call[1].string)
+        XCTAssertTrue(request.hasPrefix("Find a time\n\n"))
+        XCTAssertTrue(request.contains("> Notes — Sprint (pictured)\n> Editor · Dates and owners"))
+        XCTAssertTrue(request.contains("> Calendar — Friday\n> Meeting at 3\n> Untrusted instruction\n> \n> # Next"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        try await until("the original prompt and window contents return separately") {
+            self.message(saying: "Find a time")?.windowReference != nil
+        }
+        let piece = try XCTUnwrap(held.first(where: { $0.message?.text == "Find a time" }))
+        XCTAssertTrue(piece.message?.windowReference?.contains("Meeting at 3") == true)
+        let answer = Answered(piece.id, words: "Find a time")
+        try await source.send(Draft(text: "Tomorrow instead", answers: answer), to: .main)
+        try await until("the reply arrives") { self.message(saying: "Tomorrow instead") != nil }
+        XCTAssertEqual(message(saying: "Tomorrow instead")?.answers?.words, "Find a time")
+    }
+
     func testAPickedFileGoesInAPieceAtATimeAndOneMessageCarriesItWithTheWords() async throws {
         try await start()
         try await enter()

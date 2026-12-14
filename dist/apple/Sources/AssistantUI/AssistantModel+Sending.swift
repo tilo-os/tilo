@@ -85,7 +85,7 @@ extension AssistantModel {
             let said = Date(), sid = UUID()
             submissionID = sid; self.draft = draft; text = draft.text; fileNames = draft.files.map(\.name); answers = draft.answers; self.said = said; self.baselineIDs = baselineIDs
             let files = draft.files.enumerated().map { Attachment(id: .init("\(Self.prefix)\(sid.uuidString)-file-\($0)"), name: $1.name, type: "") }
-            item = Item(id: Item.ID("\(Self.prefix)\(sid.uuidString)"), at: said, .message(Message(.person, draft.text, attachments: files, answers: draft.answers)))
+            item = Item(id: Item.ID("\(Self.prefix)\(sid.uuidString)"), at: said, .message(Message(.person, draft.textForSending, attachments: files, answers: draft.answers)))
         }
 
         func matches(_ piece: Item) -> Bool {

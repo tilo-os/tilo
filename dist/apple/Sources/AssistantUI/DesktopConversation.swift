@@ -113,6 +113,7 @@ struct DesktopPiece: View {
                             .textSelection(.enabled).desktopStretch()
                     }
                 }
+                if let reference = message.windowReference { WindowReferenceView(reference: reference) }
                 DesktopResources(layer: layer, item: item, chat: chat)
             case .question(let question):
                 Text(item.said).desktopType(16, .semibold)

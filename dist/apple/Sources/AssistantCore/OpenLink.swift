@@ -30,6 +30,17 @@ public enum OpenLink {
         return nil
     }
 
+    /// Apply the same app and record validation to an in-app reference as to
+    /// a universal link. In particular a document name is never its address.
+    public static func accepts(reference: String) -> Bool {
+        var link = URLComponents()
+        link.scheme = scheme
+        link.host = "open"
+        link.queryItems = [URLQueryItem(name: "ref", value: reference)]
+        guard let url = link.url else { return false }
+        return parse(url)?.liveReference == reference
+    }
+
     public static func friendlyAppName(_ appID: String) -> String {
         (appID.split(separator: ".").last.map(String.init) ?? appID).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }

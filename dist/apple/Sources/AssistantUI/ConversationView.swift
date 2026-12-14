@@ -584,6 +584,11 @@ private struct MessageView: View {
             #endif
             .modifier(SaidByPerson(words: message.author == .person ? Markdown.plain(message.text) : nil))
         }
+        if let reference = message.windowReference {
+            WindowReferenceView(reference: reference)
+                .frame(maxWidth: Measure.bubbleWidth, alignment: .trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
         if !attachments.isEmpty {
             Flow(spacing: 8, lineSpacing: 6) {
                 ForEach(attachments) { attachment in

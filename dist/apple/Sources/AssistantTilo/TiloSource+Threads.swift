@@ -152,10 +152,10 @@ extension TiloSource {
                 try Task.checkCancellation()
                 guard self.sessionGen == generation else { throw SourceProblem.signedOut }
                 if let quote = draft.answers {
-                    try await self.engine.chatPost(draft.text, in: id.value, answering: Self.name(of: quote.piece),
+                    try await self.engine.chatPost(draft.textForSending, in: id.value, answering: Self.name(of: quote.piece),
                                                    quoted: Self.quote(of: quote), carrying: files)
                 } else {
-                    try await self.engine.chatSend(draft.text, to: ChatRecipient(.conversation, id: id.value,
+                    try await self.engine.chatSend(draft.textForSending, to: ChatRecipient(.conversation, id: id.value,
                         name: ref["label"]?.string ?? ""), carrying: files)
                 }
             }

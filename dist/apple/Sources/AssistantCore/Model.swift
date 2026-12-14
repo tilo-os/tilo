@@ -326,6 +326,8 @@ public struct Message: Equatable, Sendable {
     /// Markdown.
     public var text: String
     public var attachments: [Attachment]
+    /// The plain-text reference the person chose to send with a window capture.
+    public private(set) var windowReference: String?
     /// Live Tilo things that stand in this message. The views leave room for each and draw none.
     public var live: [LiveThing]
     /// Why the model gave no answer here, where the person's server says so with the reply and
@@ -341,7 +343,8 @@ public struct Message: Equatable, Sendable {
     public init(_ author: Author, _ text: String, attachments: [Attachment] = [], live: [LiveThing] = [],
                 keyFault: KeyFault? = nil, turn: Turn? = nil, answers: Answered? = nil) {
         self.author = author
-        self.text = text
+        (self.text, self.windowReference) = author == .person
+            ? WindowContext.separate(text, attachments: attachments) : (text, nil)
         self.attachments = attachments
         self.live = live
         self.keyFault = keyFault

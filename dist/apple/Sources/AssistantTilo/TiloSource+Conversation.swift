@@ -185,7 +185,8 @@ extension TiloSource {
         if let q = message.fields["quoted"], let part = q["text"]?.string, !part.isEmpty {
             return Answered(Item.ID(piece), words: part, isPart: true, span: q["start"]?.number.flatMap { s in q["end"]?.number.map { Int(s)..<max(Int(s), Int($0)) } })
         }
-        return Answered(Item.ID(piece), words: held[name]?.text ?? "")
+        let words = held[name].map { Message(.person, $0.text, attachments: TiloFiles.attachments(of: $0)).text }
+        return Answered(Item.ID(piece), words: words ?? "")
     }
     static func quote(of answered: Answered) -> JSON? {
         guard answered.isPart, let s = answered.span, s.lowerBound < s.upperBound else { return nil }
@@ -218,12 +219,13 @@ extension TiloSource {
             let carried = try await TiloFiles.carried(draft.files, through: self.engine)
             try Task.checkCancellation()
             guard self.sessionGen == generation else { throw SourceProblem.signedOut }
-            guard let answered = draft.answers, let conversation else { _ = try await self.engine.chatSend(draft.text, to: to, carrying: carried); return }
+            let words = draft.textForSending
+            guard let answered = draft.answers, let conversation else { _ = try await self.engine.chatSend(words, to: to, carrying: carried); return }
             let keepsAnswers = try await self.engine.chatKeepsAnswers()
             try Task.checkCancellation()
             guard self.sessionGen == generation else { throw SourceProblem.signedOut }
-            if keepsAnswers { try await self.engine.chatPost(draft.text, in: conversation, answering: Self.name(of: answered.piece), quoted: Self.quote(of: answered), carrying: carried) }
-            else { _ = try await self.engine.chatSend(Self.quoting(answered, above: draft.text), to: to, carrying: carried) }
+            if keepsAnswers { try await self.engine.chatPost(words, in: conversation, answering: Self.name(of: answered.piece), quoted: Self.quote(of: answered), carrying: carried) }
+            else { _ = try await self.engine.chatSend(Self.quoting(answered, above: words), to: to, carrying: carried) }
         }
         sentRecently = ContinuousClock.now.advanced(by: .seconds(30)); engine.expectChanges(for: .seconds(30)); Task { [weak self] in await self?.look() }
     }

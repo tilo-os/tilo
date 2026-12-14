@@ -387,6 +387,9 @@ public struct Draft: Equatable, Sendable {
     /// The message of the conversation these words answer, where the person chose one. It is
     /// kept here and nowhere else until the words are sent.
     public var answers: Answered?
+    /// The live view explicitly selected in the preview. It is context for a
+    /// question, so choosing it alone does not make the draft sendable.
+    public var liveTopic: LiveThing?
 
     public init(text: String, files: [File] = [], answers: Answered? = nil) {
         self.text = text
@@ -407,10 +410,13 @@ public struct Draft: Equatable, Sendable {
         /// local attachment identity and no file is written to disk.
         public private(set) var snapshot: Data?
 
-        public init(snapshot: Data, name: String) {
+        public package(set) var windowContext: [WindowContext] = []
+
+        public init(snapshot: Data, name: String, windowContext: [WindowContext] = []) {
             self.url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
             self.name = name
             self.snapshot = snapshot
+            self.windowContext = windowContext
         }
 
         public init(url: URL, name: String? = nil) {
