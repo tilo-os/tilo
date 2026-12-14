@@ -300,6 +300,40 @@ tilo_test_env::scenario! {
         assert_eq!(source[0].0, tilolang::messages::SOURCE_LOCALE, "{source:?}");
     }
 
+    phase large_catalogues_and_source_locations_fit_without_losing_their_text;
+    {
+        use tilolang::meta::{self, Line};
+        let lines: Vec<_> = (1..=500).map(|line| Line {
+            export: format!("action_{line}"),
+            file: "accounts.tl".into(),
+            line,
+        }).collect();
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for n in 1..=500 {
+            writeln!(text, "label-{n} = Übertragung {n}").unwrap();
+        }
+        let locales = vec![("de-DE".to_owned(), text)];
+        let mut wasm = wasm_encoder::Module::new().finish();
+        meta::append_lines(&mut wasm, &lines);
+        meta::append_locales(&mut wasm, &locales);
+        validate(&wasm);
+        assert!(wasm.len() < locales[0].1.len());
+        assert_eq!(meta::lines_from_wasm(&wasm), lines);
+        assert_eq!(meta::locales_from_wasm(&wasm), locales);
+        *wasm.last_mut().unwrap() ^= 1;
+        assert!(meta::locales_from_wasm(&wasm).is_empty());
+        assert_eq!(meta::lines_from_wasm(&wasm), lines);
+
+        // A previous compiler wrote plain JSON even for large sections.
+        let mut old = wasm_encoder::Module::new();
+        old.section(&wasm_encoder::CustomSection {
+            name: meta::LOCALES_SECTION.into(),
+            data: serde_json::to_vec(&locales).unwrap().into(),
+        });
+        assert_eq!(meta::locales_from_wasm(&old.finish()), locales);
+    }
+
     phase a_file_is_a_field_and_a_parameters_type;
     // A `File` reaches the metadata as the type it is, so a host reads a field's and a
     // parameter's type as the file it holds.

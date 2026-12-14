@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const META_SECTION: &str = "tilolang.meta";
 
 /// The custom section a package's catalogues travel in: JSON `[[locale, Fluent text], …]`. Outside
-/// the module hash.
+/// the module hash. Both this and the line table accept legacy JSON and bounded zlib JSON.
 pub const LOCALES_SECTION: &str = "tilolang.locales";
 
 /// The custom section naming where each function's declaration is written: JSON
@@ -61,15 +61,36 @@ pub fn append_lines(wasm: &mut Vec<u8>, lines: &[Line]) {
 
 #[must_use]
 pub fn lines_from_wasm(wasm: &[u8]) -> Vec<Line> {
-    custom_section(wasm, LINES_SECTION)
-        .and_then(|data| serde_json::from_slice(data).ok())
-        .unwrap_or_default()
+    read_json_section(wasm, LINES_SECTION).unwrap_or_default()
 }
 
-/// Appends `value` as JSON in the custom section `name`; a custom section may follow every other,
-/// so the module stays valid.
+// A zero byte cannot start JSON. Leave tiny or oversized tables in their
+// original representation so no writer can outrun the reader's inflate limit.
+const ZLIB_JSON: &[u8] = b"\0Z";
+const MAX_INFLATED_TABLE: usize = 4 * 1024 * 1024;
+
+fn read_json_section<T: serde::de::DeserializeOwned>(wasm: &[u8], name: &str) -> Option<T> {
+    let bytes = custom_section(wasm, name)?;
+    if let Some(stream) = bytes.strip_prefix(ZLIB_JSON) {
+        let json =
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, MAX_INFLATED_TABLE)
+                .ok()?;
+        serde_json::from_slice(&json).ok()
+    } else {
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
 fn append_json_section<T: Serialize + ?Sized>(wasm: &mut Vec<u8>, name: &str, value: &T) {
-    let data = serde_json::to_vec(value).unwrap_or_default();
+    let mut data = serde_json::to_vec(value).unwrap_or_default();
+    if (1024..=MAX_INFLATED_TABLE).contains(&data.len()) {
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&data, 6);
+        if compressed.len() + ZLIB_JSON.len() < data.len() {
+            data.clear();
+            data.extend_from_slice(ZLIB_JSON);
+            data.extend_from_slice(&compressed);
+        }
+    }
     let mut payload = Vec::new();
     write_leb(&mut payload, name.len());
     payload.extend_from_slice(name.as_bytes());
@@ -92,9 +113,7 @@ pub fn append_locales(wasm: &mut Vec<u8>, locales: &[(String, String)]) {
 
 #[must_use]
 pub fn locales_from_wasm(wasm: &[u8]) -> Vec<(String, String)> {
-    custom_section(wasm, LOCALES_SECTION)
-        .and_then(|data| serde_json::from_slice(data).ok())
-        .unwrap_or_default()
+    read_json_section(wasm, LOCALES_SECTION).unwrap_or_default()
 }
 
 fn write_leb(out: &mut Vec<u8>, mut value: usize) {

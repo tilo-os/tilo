@@ -27,6 +27,7 @@ tilolang-lex = { version = "0.1.0", path = "../tilolang-lex" }
 tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+miniz_oxide.workspace = true
 # A text counts, cuts and matches in graphemes: one reading for the runtime's `Text` methods,
 # the index's length of a text column and search's identifier patterns.
 unicode-segmentation = "1.12"
