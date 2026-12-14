@@ -6144,7 +6144,8 @@ name = "install/linux-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/linux-imager/install.sh {arch} /target/linux/{arch}/package"
 needs = ["package/linux-{arch}"]
-image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
+# Use the same clean Fedora base on ARM64 and x86-64. ci-fast is x86-64 only.
+image = "registry.fedoraproject.org/fedora:44@sha256:55159f5c92b7baf5f1c1ca1d727c95e77a4cb77c0829b2c11740a700ff4ea02b"
 requires = ["arch={arch}"]
 isolation = "vm"
 on = ["idle:120m"]

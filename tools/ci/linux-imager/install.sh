@@ -19,6 +19,14 @@ for artifact in tar.gz AppImage flatpak; do
   (cd "$packages" && sha256sum -c "$base.$artifact.sha256")
 done
 
+# This clean VM has no GPU. Install the software Vulkan adapter that t
+# selects for rendering, before the first screenshot in any package format.
+dnf install -y -q --setopt=install_weak_deps=False \
+  vulkan-loader mesa-vulkan-drivers fuse3 flatpak fontconfig google-noto-sans-fonts \
+  gstreamer1 gstreamer1-plugins-base libxkbcommon libwayland-client tar gzip gawk
+export XDG_RUNTIME_DIR="$work/runtime"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
+
 tar -xzf "$packages/$base.tar.gz" -C "$work"
 "$work/$base/tilo-imager" --shots "$work/tarball.png" --scenario confirm --viewport 1180x820
 test -s "$work/tarball.png"
@@ -27,7 +35,6 @@ cp "$packages/$base.AppImage" "$work/"
 chmod +x "$work/$base.AppImage"
 bash "$repo/apps/imager/packaging/verify-appimage-runtime.sh" "$work/$base.AppImage" "$work/appimage"
 
-command -v flatpak >/dev/null || dnf install -y -q --setopt=install_weak_deps=False flatpak
 export FLATPAK_USER_DIR="$work/flatpak-user"
 mkdir -p "$FLATPAK_USER_DIR" "$work/flatpak-shots"
 chmod 0700 "$FLATPAK_USER_DIR"
