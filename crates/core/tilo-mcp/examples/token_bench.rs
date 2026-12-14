@@ -6,14 +6,14 @@
 //!    (single & batched), and `tilo_find`.
 //! 3. Side-by-side comparison vs traditional Screenshot + Click Computer Use.
 //!
-//! Run with:
-//!   t run --locked --release -p tilo-mcp --example token_bench
+//! Run with `t run --locked --release -p tilo-mcp --example token_bench`.
 
 #![allow(
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::print_stdout,
-    clippy::cast_precision_loss
+    clippy::cast_precision_loss,
+    reason = "The benchmark fails on invalid fixtures and prints approximate ratios to stdout"
 )]
 
 use std::collections::HashMap;
@@ -41,19 +41,18 @@ impl AssistantProvider {
         }
     }
 
+    fn resource(id: &str, kind: &str, label: &str) -> CatalogueResource {
+        CatalogueResource {
+            id: id.into(),
+            kind: kind.into(),
+            label: label.into(),
+            presentation: None,
+        }
+    }
+
     fn rows() -> Vec<CatalogueRow> {
-        let note_res = CatalogueResource {
-            id: "note:grocery".into(),
-            kind: "notes.note".into(),
-            label: "Grocery List".into(),
-            presentation: None,
-        };
-        let app_res = CatalogueResource {
-            id: "notes".into(),
-            kind: "notes.notebook".into(),
-            label: "Notes".into(),
-            presentation: None,
-        };
+        let note_res = Self::resource("note:grocery", "notes.note", "Grocery List");
+        let app_res = Self::resource("notes", "notes.notebook", "Notes");
         let action = |res: &CatalogueResource,
                       parent: &str,
                       act: &str,
@@ -232,9 +231,8 @@ impl ActionProvider for AssistantProvider {
     }
 }
 
-fn est_tokens(s: &str) -> usize {
-    // Standard ~4 chars/token approximation (matches cl100k/Claude BPE within ~5% on JSON/English).
-    s.len().div_ceil(4)
+fn est_tokens(bytes: usize) -> usize {
+    bytes.div_ceil(4)
 }
 
 #[tokio::main]
@@ -254,7 +252,7 @@ async fn main() {
         .and_then(Value::as_array)
         .expect("tools array");
     let tools_json = serde_json::to_string(tools).unwrap();
-    let schema_tokens = est_tokens(&tools_json);
+    let schema_tokens = est_tokens(tools_json.len());
 
     println!(
         "\n[tools/list] {} tools | {} bytes | ~{} tokens (fixed per-turn schema overhead)",
@@ -270,7 +268,7 @@ async fn main() {
             "  - {:<12}: {:4} bytes (~{:3} tok) | desc={} chars",
             name,
             s.len(),
-            est_tokens(&s),
+            est_tokens(s.len()),
             desc.len()
         );
     }
@@ -293,17 +291,16 @@ async fn main() {
     ];
 
     println!("\n[multi-step task: inspect -> read -> batch-edit+create]");
-    let mut total_req_bytes = 0usize;
-    let mut total_res_bytes = 0usize;
+    let mut payload_bytes = 0usize;
     for (i, (tool_name, args)) in steps.iter().enumerate() {
-        let req_str =
-            serde_json::to_string(&json!({"name": tool_name, "arguments": args})).unwrap();
+        let params = json!({"name": tool_name, "arguments": args});
+        let request_bytes = serde_json::to_vec(&params).unwrap().len();
         let reply = server
             .handle(json!({
                 "jsonrpc": "2.0",
-                "id": i + 10,
+                "id": i.checked_add(10).expect("request ID overflow"),
                 "method": "tools/call",
-                "params": {"name": tool_name, "arguments": args}
+                "params": params
             }))
             .await
             .expect("tool call");
@@ -311,51 +308,55 @@ async fn main() {
             .pointer("/result/content/0/text")
             .and_then(Value::as_str)
             .unwrap_or("");
-        total_req_bytes += req_str.len();
-        total_res_bytes += text.len();
+        payload_bytes = payload_bytes
+            .checked_add(request_bytes)
+            .and_then(|bytes| bytes.checked_add(text.len()))
+            .expect("payload size overflow");
         println!(
             "  step {}: {:<10} req={:3}B (~{:2} tok) -> res={:3}B (~{:2} tok) | {:?}",
-            i + 1,
+            i.checked_add(1).expect("step number overflow"),
             tool_name,
-            req_str.len(),
-            est_tokens(&req_str),
+            request_bytes,
+            est_tokens(request_bytes),
             text.len(),
-            est_tokens(text),
+            est_tokens(text.len()),
             text.lines().next().unwrap_or("")
         );
     }
 
-    let rounds = steps.len();
-    let payload_tokens = est_tokens(&"x".repeat(total_req_bytes + total_res_bytes));
-    // With prompt caching, schema is paid once; without caching, schema * rounds.
-    let tilo_total_cached = schema_tokens + payload_tokens;
-    let tilo_total_uncached = schema_tokens * rounds + payload_tokens;
+    summary(steps.len(), schema_tokens, est_tokens(payload_bytes));
+}
 
+fn summary(rounds: usize, schema_tokens: usize, payload_tokens: usize) {
     // Traditional Screenshot+Click Computer Use baseline (1024x768 = ~1,048 vision tokens/screenshot,
     // ~10 steps: screenshot -> click Notes -> screenshot -> click Grocery List -> screenshot ->
     // click bottom -> type -> screenshot -> click New Note -> type -> screenshot).
-    let cu_steps = 10usize;
-    let cu_vision_tokens_per_step = 1048usize; // Anthropic 1024x768 image token formula: (w*h)/750
-    let cu_tool_schema_tokens = 450usize;
-    let cu_text_per_step = 40usize;
-    let cu_total_cached =
-        cu_tool_schema_tokens + cu_steps * (cu_vision_tokens_per_step + cu_text_per_step);
+    const CU_STEPS: usize = 10;
+    const CU_VISION_TOKENS_PER_STEP: usize = 1048;
+    const CU_SCHEMA: usize = 450;
+    const CU_TEXT_PER_STEP: usize = 40;
+    const CU_PAYLOAD: usize = CU_STEPS * (CU_VISION_TOKENS_PER_STEP + CU_TEXT_PER_STEP);
+    const CU_TOTAL: usize = CU_SCHEMA + CU_PAYLOAD;
+
+    let total = |schema_copies| {
+        schema_tokens
+            .checked_mul(schema_copies)
+            .and_then(|tokens| tokens.checked_add(payload_tokens))
+            .expect("token count overflow")
+    };
+    let tilo_total_cached = total(1);
+    let tilo_total_uncached = total(rounds);
 
     println!("\n[summary]");
     println!(
-        "  Tilo MCP:        {} round-trips | schema=~{} tok | payload=~{} tok | total(cached)=~{} tok | total(uncached)=~{} tok",
-        rounds, schema_tokens, payload_tokens, tilo_total_cached, tilo_total_uncached
+        "  Tilo MCP:        {rounds} round-trips | schema=~{schema_tokens} tok | payload=~{payload_tokens} tok | total(cached)=~{tilo_total_cached} tok | total(uncached)=~{tilo_total_uncached} tok"
     );
     println!(
-        "  Computer Use:    {} round-trips | schema=~{} tok | vision+actions=~{} tok | total(cached)=~{} tok",
-        cu_steps,
-        cu_tool_schema_tokens,
-        cu_steps * (cu_vision_tokens_per_step + cu_text_per_step),
-        cu_total_cached
+        "  Computer Use:    {CU_STEPS} round-trips | schema=~{CU_SCHEMA} tok | vision+actions=~{CU_PAYLOAD} tok | total(cached)=~{CU_TOTAL} tok"
     );
     println!(
         "  Efficiency gain: {:.1}x fewer tokens (cached) | {:.1}x fewer round-trips",
-        cu_total_cached as f64 / tilo_total_cached.max(1) as f64,
-        cu_steps as f64 / rounds as f64
+        CU_TOTAL as f64 / tilo_total_cached.max(1) as f64,
+        CU_STEPS as f64 / rounds as f64
     );
 }
