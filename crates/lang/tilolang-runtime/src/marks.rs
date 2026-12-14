@@ -646,6 +646,21 @@ impl Core {
             if let Ok(ty) = self.store.borrow().type_of(&rid) {
                 rid.ty = ty;
             }
+            // An app preparing the very item this window opened on this device
+            // is not someone else editing it. A later edit or an item made by
+            // another actor still belongs in the person's catch-up.
+            if at.item.is_some()
+                && newest.kind == VersionKind::Created
+                && let Some(Actor::App(maker)) = &newest.who
+                && let Ok((package, info)) = self.type_of_ref(&rid.ty)
+                && maker.as_str() == package.meta.app
+                && matches!(
+                    info.readers,
+                    Some(crate::meta::ReaderRule::Author { here: true, .. })
+                )
+            {
+                continue;
+            }
             acc.reads.push((resource.clone(), DOC_VERSIONS.to_owned()));
             // The newest changes of it since the person last saw it: a page of them, whatever
             // the length of the record's history.
