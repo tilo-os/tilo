@@ -208,11 +208,12 @@ impl Asks {
                 NavigationDirection::Forward => self.forward.clone_from(entries),
             },
             WebViewEvent::TitleChanged(title) => self.title.clone_from(title),
-            WebViewEvent::LoadFinished => self.loading = false,
+            WebViewEvent::LoadFinished | WebViewEvent::LoadFailed { .. } => self.loading = false,
             WebViewEvent::UriChanged(_) => {
                 // Another document: what the last one showed is gone until the engine reports
                 // what this one does.
                 self.media = None;
+                self.title.clear();
                 self.loading = true;
             }
             _ => {}

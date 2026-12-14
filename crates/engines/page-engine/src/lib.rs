@@ -387,6 +387,7 @@ impl PageSession {
                     if matches!(&event, WebViewEvent::LoadFinishedAt { uri } if uri == &self.shown)
                     {
                         self.available = true;
+                        self.asks.loading = false;
                     }
                     loaded = true;
                 }
@@ -633,7 +634,10 @@ impl PageSession {
                 }
                 WebViewEvent::RendererTerminated
                 | WebViewEvent::TabClosed
-                | WebViewEvent::TabDetached => self.available = false,
+                | WebViewEvent::TabDetached => {
+                    self.available = false;
+                    self.asks.loading = false;
+                }
                 _ => {}
             }
             self.asks.apply(&event);
@@ -1577,14 +1581,14 @@ mod tests {
         taken.password = Some(tilo_webview::ReleasedText::new(TYPED.to_owned()));
         test.push_event(WebViewEvent::CredentialResult(taken));
         session.poll();
-        assert!(
-            *vault.kept.borrow()
-                == [(
-                    "https://example.org".to_owned(),
-                    "ada".to_owned(),
-                    TYPED.to_owned(),
-                    Some("vault.item:1".to_owned())
-                )]
+        assert_eq!(
+            *vault.kept.borrow(),
+            [(
+                "https://example.org".to_owned(),
+                "ada".to_owned(),
+                TYPED.to_owned(),
+                Some("vault.item:1".to_owned())
+            )]
         );
         let notes = session.notes();
         assert!(notes.iter().all(|note| !note.contains(TYPED)));
@@ -1665,7 +1669,7 @@ mod tests {
                 password,
             } => {
                 assert_eq!((form.as_str(), username.as_str()), ("2", "ada"));
-                assert!(password.take().as_deref().map(String::as_str) == Some(KEPT));
+                assert_eq!(password.take().as_deref().map(String::as_str), Some(KEPT));
             }
             other => panic!("a fill: {other:?}"),
         }
@@ -1758,7 +1762,7 @@ mod tests {
         assert_eq!(released[0].element, "e7");
         assert_eq!(released[0].at, "https://phish.example");
         assert_eq!(released[0].into, FillInto::Password);
-        assert!(released[0].text.as_deref() == Some(KEPT));
+        assert_eq!(released[0].text.as_deref(), Some(KEPT));
         assert!(session.answers().is_empty());
         session.poll();
         let notes = session.notes();
@@ -2175,6 +2179,29 @@ mod tests {
         assert!(engine.holds_departures());
         drop(visitor);
         assert!(!root.exists(), "the visitor's profile goes with its window");
+    }
+
+    #[test]
+    fn a_finished_page_offers_reload_only_for_the_current_address() {
+        let test = TestEngine::new();
+        let mut page = PageSession::new(test.clone());
+        let current = "https://example.org/second";
+        test.push_event(WebViewEvent::UriChanged(current.into()));
+        test.push_event(WebViewEvent::LoadFinishedAt {
+            uri: "https://example.org/first".into(),
+        });
+        page.poll();
+        assert!(page.asks().loading);
+        test.push_event(WebViewEvent::TitleChanged("Reading room".into()));
+        test.push_event(WebViewEvent::LoadFinishedAt {
+            uri: current.into(),
+        });
+        page.poll();
+        assert!(!page.asks().loading);
+        assert_eq!(page.asks().title, "Reading room");
+        test.push_event(WebViewEvent::UriChanged("https://example.org/third".into()));
+        page.poll();
+        assert!(page.asks().title.is_empty());
     }
 
     #[test]
