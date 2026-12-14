@@ -127,11 +127,12 @@ final class EngineTests: XCTestCase {
       // its document the entry of its device (web/native-host.mjs). What its host answers
       // here is deliberately careless: it says a key where none belongs and repeats a secret.
       window.asked = [];
+      window.ownOrigin = 'https://host.example:8443';
       window.handOver = () => globalThis.tiloNativeHost?.device(Object.freeze({
         person: 'ad'.repeat(32), workspace: 'ws-1',
         catalogue: async () => ({actions: []}),
         status: async invocation => ({invocation, state: 'succeeded'}),
-        ownWorkspace: async () => ({id: 'own-7', name: 'Mine', origin: 'https://host.example:8443'}),
+        ownWorkspace: async () => ({id: 'own-7', name: 'Mine', origin: window.ownOrigin}),
         invoke: async (target, argument) => {
           window.asked.push({target, argument});
           const done = value => ({invocation: 'i-1', state: 'succeeded', output: {value, resources: []}});
@@ -521,6 +522,37 @@ final class EngineTests: XCTestCase {
             XCTFail("an action nobody offers was taken for done")
         } catch let problem as TiloEngine.Problem {
             XCTAssertEqual(problem, .refused(code: "unknown_action", reason: "No such action is offered"))
+        }
+    }
+
+    func testOwnWorkspaceUsesTheShortRouteOnThisSite() async throws {
+        try await enterAsADevice()
+        try await run("window.ownOrigin = 'https://tilo.test:8443'")
+        let elsewhere = try await engine.ownWorkspace()
+        XCTAssertEqual(elsewhere.route, "/@tilo.test:8443/w/own-7")
+        try await run("window.ownOrigin = null")
+        let unnamed = try await engine.ownWorkspace()
+        XCTAssertEqual(unnamed.route, "/w/own-7")
+        try await run("window.ownOrigin = 'https://TILO.test:443/'")
+        let same = try await engine.ownWorkspace()
+        XCTAssertEqual(same.route, "/w/own-7")
+
+        try await run("window.ownOrigin = location.origin")
+        let own = try await engine.ownWorkspace()
+        var opened: URL?
+        engine.loads = { opened = $0 }
+        try engine.open(route: own.route)
+        XCTAssertEqual(opened?.absoluteString, "\(Self.site)/app/#/w/own-7/so.tilo.chat")
+    }
+
+    func testInvalidOwnWorkspaceOriginIsRefused() async throws {
+        try await enterAsADevice()
+        try await run("window.ownOrigin = 'https://user@tilo.test'")
+        do {
+            _ = try await engine.ownWorkspace()
+            XCTFail("A workspace origin cannot carry a sign-in")
+        } catch let problem as TiloEngine.Problem {
+            XCTAssertEqual(problem, .noAnswer)
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import ShellCore
 
 /// A provider of the person's own on their host: what the host answers only the person, on a
 /// device of theirs. These are the ones an app's own code may ask through the engine, and the
@@ -238,12 +239,16 @@ extension TiloEngine {
     public func ownWorkspace() async throws -> (route: String, name: String) {
         let answer = try await ask("return globalThis.__tiloLive.own(given)", patience: ownPatience, ["given": pass])
         guard let own = try? answer.decode(OwnWorkspaceDTO.self), !own.id.isEmpty else { throw Problem.noAnswer }
-        // A workspace of a named host is written `/@<host>/w/<id>`, the host as its origin names it.
-        let host = own.origin.flatMap { URLComponents(string: $0) }.flatMap { parts -> String? in
-            guard let name = parts.host else { return nil }
-            return parts.port.map { "\(name):\($0)" } ?? name
+        // The link grammar requires the short route when the site itself hosts this workspace.
+        var route = "/w/\(own.id)"
+        if let origin = own.origin {
+            guard let host = try? ShellSettings(site: origin), let name = host.site.host() else { throw Problem.noAnswer }
+            if host.origin != settings.origin {
+                let authority = host.site.port.map { "\(name):\($0)" } ?? name
+                route = "/@\(authority)\(route)"
+            }
         }
-        return (host.map { "/@\($0)/w/\(own.id)" } ?? "/w/\(own.id)", own.name ?? "")
+        return (route, own.name ?? "")
     }
 
     // MARK: The person's models
