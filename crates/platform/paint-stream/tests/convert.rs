@@ -922,6 +922,48 @@ fn a_date_is_drawn_as_the_engine_words_it_and_empty_until_the_engine_has() {
 }
 
 #[test]
+fn a_login_name_stays_masked_when_its_page_drops_the_hint() {
+    fn attribute(snapshot: &mut serde_json::Value, id: &str, key: &str, value: &str) {
+        let field = element_of(snapshot, id);
+        let strings = snapshot["strings"].as_array_mut().unwrap();
+        let at = strings.len();
+        strings.extend([key.into(), value.into()]);
+        snapshot["documents"][0]["nodes"]["attributes"][field]
+            .as_array_mut()
+            .unwrap()
+            .extend([at.into(), (at + 1).into()]);
+    }
+
+    let mut snapshot = controls();
+    let name = node_of(&snapshot, "name");
+    attribute(
+        &mut snapshot,
+        "name",
+        "autocomplete",
+        "section-member USERNAME",
+    );
+    let login = convert_with(&snapshot, WINDOW, 1, &Told::default()).unwrap();
+    assert!(!all_texts(&login.frame).iter().any(|t| t.contains("Ada")));
+    assert!(login.passwords.contains(&name));
+    let told = Told {
+        secret: login.passwords.into_iter().collect(),
+        ..Told::default()
+    };
+    let mut bare = controls();
+    let later = convert_with(&bare, WINDOW, 2, &told).unwrap();
+    assert_eq!(held(&later.frame, name), ["•".repeat(12)]);
+    // A login with no autocomplete hints can use the sole account field of its form.
+    attribute(&mut bare, "name", "form", "login");
+    attribute(&mut bare, "password", "form", "login");
+    let same_form = convert_with(&bare, WINDOW, 3, &Told::default()).unwrap();
+    assert_eq!(held(&same_form.frame, name), ["•".repeat(12)]);
+    assert_eq!(
+        held(&same_form.frame, node_of(&bare, "readonly")),
+        ["Fixed"]
+    );
+}
+
+#[test]
 fn no_character_of_a_secret_is_drawn_whatever_kind_of_field_holds_it() {
     let snapshot = controls();
     let converted = convert_with(&snapshot, WINDOW, 1, &Told::default()).expect("convert");

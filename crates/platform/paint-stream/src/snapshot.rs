@@ -544,6 +544,7 @@ struct Converter<'a> {
     /// The colour behind everything, for what is drawn over a box to hide it.
     canvas: Color,
     asks: Vec<(u64, String)>,
+    login_names: HashSet<i64>,
     passwords: Vec<u64>,
     /// The family lists text is set in that the engine has not said the
     /// class of.
@@ -561,7 +562,7 @@ pub struct Told {
     /// show. Until it has said, such a field is drawn empty: what it holds is
     /// not what its page shows.
     pub asking: bool,
-    /// Fields that were password fields: a page that shows a password on
+    /// Fields that showed login names or passwords: a page that shows a password on
     /// request turns its field into plain text, and what it holds is no less
     /// a secret for that.
     pub secret: HashSet<u64>,
@@ -580,7 +581,7 @@ pub struct Converted {
     /// the words on a button the page gave none. Only the engine can say what
     /// they show.
     pub asks: Vec<(u64, String)>,
-    /// The password fields, for [`Told::secret`].
+    /// The password and account fields, for [`Told::secret`].
     pub passwords: Vec<u64>,
     /// The family lists the page's text is set in that [`Told::classes`]
     /// does not hold: only the engine can say what class of face it sets
@@ -1184,6 +1185,7 @@ pub fn convert_with(
     let doc = parse(snapshot)?;
     let zoom = doc.zoom();
     let mut c = Converter {
+        login_names: doc.login_names(),
         doc,
         doc_scroll,
         layer_of_node: HashMap::new(),

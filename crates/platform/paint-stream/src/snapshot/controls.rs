@@ -14,6 +14,80 @@ use super::{
     PART_CHOICE_FILL, PART_FIELD, PART_LINE, PLACEHOLDER, S, SLOT_CENTRE, SLOT_END, css_color, px,
 };
 use crate::model::{Color, Item, ItemKey, Rect, Shape};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FormOwner<'a> {
+    Named(&'a str),
+    Ancestor(i64),
+}
+
+impl super::Doc<'_> {
+    /// A form can own a field outside its subtree through the HTML form attribute.
+    fn field_form(&self, node: i64) -> Option<FormOwner<'_>> {
+        if let Some(id) = self.attr(node, "form") {
+            return (!id.is_empty()).then_some(FormOwner::Named(id));
+        }
+        let mut at = self.parent_of(node);
+        for _ in 0..64 {
+            if at < 0 {
+                break;
+            }
+            if self.name(at) == "FORM" {
+                return Some(
+                    self.attr(at, "id")
+                        .filter(|id| !id.is_empty())
+                        .map_or(FormOwner::Ancestor(at), FormOwner::Named),
+                );
+            }
+            at = self.parent_of(at);
+        }
+        None
+    }
+
+    /// Mask a declared username and the unambiguous account field a browser
+    /// can fill alongside a password. Leave ordinary text outside the login alone.
+    pub(super) fn login_names(&self) -> HashSet<i64> {
+        let mut names = HashSet::new();
+        let mut passwords = HashSet::new();
+        let mut candidates = HashMap::new();
+        for &node in &self.layout_node {
+            if self.name(node) != "INPUT" {
+                continue;
+            }
+            if self.attr(node, "autocomplete").is_some_and(|value| {
+                value
+                    .split_ascii_whitespace()
+                    .any(|token| token.eq_ignore_ascii_case("username"))
+            }) {
+                names.insert(node);
+            }
+            let Some(form) = self.field_form(node) else {
+                continue;
+            };
+            let kind = self.attr(node, "type").unwrap_or("");
+            if kind.eq_ignore_ascii_case("password") {
+                passwords.insert(form);
+            } else if (kind.is_empty()
+                || kind.eq_ignore_ascii_case("text")
+                || kind.eq_ignore_ascii_case("email"))
+                && self.attr(node, "disabled").is_none()
+                && self.attr(node, "readonly").is_none()
+            {
+                candidates
+                    .entry(form)
+                    .and_modify(|only| *only = None)
+                    .or_insert(Some(node));
+            }
+        }
+        names.extend(
+            passwords
+                .into_iter()
+                .filter_map(|form| candidates.get(&form).copied().flatten()),
+        );
+        names
+    }
+}
 
 /// The edge the engine's theme draws a control with.
 const EDGE: Color = Color([118, 118, 118, 255]);
@@ -106,6 +180,7 @@ impl Converter<'_> {
     /// draws as dots. The rule is the one the tab's record keeps.
     fn secret(&self, node: i64, li: usize) -> bool {
         if self.input_kind(node) == "password"
+            || self.login_names.contains(&node)
             || self.told.secret.contains(&self.doc.node_key(node))
         {
             return true;
@@ -376,7 +451,7 @@ impl Converter<'_> {
     fn shown(&mut self, node: i64, li: usize, kind: (&str, bool), held: &str) -> Option<String> {
         let (kind, select) = kind;
         let node_key = self.doc.node_key(node);
-        if kind == "password" {
+        if kind == "password" || self.login_names.contains(&node) {
             self.passwords.push(node_key);
         }
         // A secret never leaves the host: viewers see a dot for each
