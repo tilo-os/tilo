@@ -2506,15 +2506,15 @@ fn a_fields_own_keys_edit_its_text_before_any_action_declares_them() {
     );
 }
 
-/// Exercise the page window's real focused field rather than calling its
-/// clipboard provider directly. A declined cut leaves the field alone, and
-/// the answer to an old paste cannot overwrite a more recent edit.
+/// Refuse copies and wait for the test to release each paste so it can
+/// deliver more input while the session is busy.
 #[cfg(target_os = "linux")]
-#[test]
-fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
+fn delayed_page_clipboard(
+    requests: std::sync::mpsc::Sender<&'static str>,
+    paste: std::sync::mpsc::Receiver<String>,
+) -> crate::window::PageClipboard {
     use std::sync::{Arc, Mutex, mpsc};
     use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget};
-    use tilo_process_services::process;
 
     struct Clipboard {
         requests: mpsc::Sender<&'static str>,
@@ -2545,13 +2545,7 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
         }
     }
 
-    let _scope = process::enter(
-        &process::ProcessServices::null()
-            .with_clipboard(tilo_process_services::clipboard::unavailable()),
-    );
-    let (requests, observed) = mpsc::channel();
-    let (offer, paste) = mpsc::channel();
-    let clipboard = crate::window::PageClipboard::new(
+    crate::window::PageClipboard::new(
         Arc::new(Clipboard {
             requests,
             paste: Mutex::new(paste),
@@ -2561,7 +2555,25 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
             Some(9) => None,
             other => other,
         },
+    )
+}
+
+/// Exercise the page window's real focused field rather than calling its
+/// clipboard provider directly. A declined cut leaves the field alone, and
+/// the answer to an old paste cannot overwrite a more recent edit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
+    use std::sync::mpsc;
+    use tilo_process_services::process;
+
+    let _scope = process::enter(
+        &process::ProcessServices::null()
+            .with_clipboard(tilo_process_services::clipboard::unavailable()),
     );
+    let (requests, observed) = mpsc::channel();
+    let (offer, paste) = mpsc::channel();
+    let clipboard = delayed_page_clipboard(requests, paste);
     let field = bound_page(
         "ui.TextInput",
         &[
