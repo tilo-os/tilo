@@ -369,6 +369,10 @@ pub fn read_allow(path: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// Check every app of `options`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "validates scenario filter, runs parallel layout checks, and assembles report"
+)]
 pub fn check(options: &Options) -> Result<Report, String> {
     let started = std::time::Instant::now();
     // Every worker below takes a core, so a second check at the same time only slows both: the
@@ -400,7 +404,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
             .map(|name| format!("`{name}`"))
             .collect();
         let more = if available.len() > 12 {
-            format!(" (+{} more)", available.len() - 12)
+            format!(" (+{} more)", available.len().saturating_sub(12))
         } else {
             String::new()
         };

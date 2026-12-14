@@ -3,6 +3,10 @@
 //! instance's own connection, takes it back on the person's Undo, publishes the app's actions on
 //! that connection and runs what the broker delivers there as its invoker's step. An instance ends
 //! when its window closes.
+#![allow(
+    clippy::needless_borrow,
+    reason = "integration test submodules pass &host uniformly to sole_hosted helpers"
+)]
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -4686,6 +4690,10 @@ fn deliver_with(
 ///   `ToUi::Bound` to clear the composer.
 /// - A repeated submit afterwards sends only the fresh text.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end composer foreign send, failure retention, and clear sequence"
+)]
 fn a_composer_foreign_send_observes_completion_keeps_draft_on_failure_and_clears_on_success() {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let chat_source = r#"
