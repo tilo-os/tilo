@@ -81,10 +81,9 @@ fn window_json(value: serde_json::Value) -> JsValue {
     match value {
         Value::Null => JsValue::NULL,
         Value::Bool(value) => value.into(),
-        Value::Number(value) => value.as_u64().map_or_else(
-            || value.as_f64().expect("finite JSON number").into(),
-            window_integer,
-        ),
+        Value::Number(value) => value
+            .as_u64()
+            .map_or_else(|| value.as_f64().unwrap_or(0.0).into(), window_integer),
         Value::String(value) => value.into(),
         Value::Array(items) => items
             .into_iter()

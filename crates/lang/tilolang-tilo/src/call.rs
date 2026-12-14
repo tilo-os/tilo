@@ -631,6 +631,10 @@ fn snake_to_camel(s: &str) -> String {
 
 /// A plain JSON value of `ty`, as the package that declares `ty` reads it: its fields by name
 /// (or by id), a case by its variant's name.
+#[allow(
+    clippy::too_many_lines,
+    reason = "decodes every tilolang runtime value variant from plain JSON"
+)]
 fn declared_value(
     apps: &HashMap<String, Meta>,
     meta: &Meta,

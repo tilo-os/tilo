@@ -606,6 +606,10 @@ impl Driver {
 
     /// Allow `invocation` with `approval` when it is the call that waits for the person's yes: what
     /// a caller that confirmed the call has the person answer on its card. Whether it waited.
+    #[allow(
+        dead_code,
+        reason = "driver peer inspection helper used in tests and referenced in docs"
+    )]
     pub(super) fn allow_asked(
         &mut self,
         invocation: tilo_actions::InvocationId,
@@ -724,6 +728,10 @@ impl Driver {
 
     /// Why the peer refused the app's own call `invocation`, as its caller hears it: none when
     /// it admitted the call.
+    #[allow(
+        dead_code,
+        reason = "driver peer inspection helper used in tests and referenced in docs"
+    )]
     pub(crate) fn own_refusal(
         &self,
         invocation: tilo_actions::InvocationId,
@@ -737,6 +745,10 @@ impl Driver {
 
     /// What the provider the app handed its call `invocation` to answered it, as the app's
     /// receipt carries it: none while it has not, or when the call was the app's own.
+    #[allow(
+        dead_code,
+        reason = "driver peer inspection helper used in tests and referenced in docs"
+    )]
     pub(super) fn provider_answer(
         &self,
         invocation: tilo_actions::InvocationId,

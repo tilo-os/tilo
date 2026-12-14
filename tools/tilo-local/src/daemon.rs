@@ -100,9 +100,9 @@ const FOUNDING_STEP_MS: u64 = 55_000;
 
 /// How long a fresh daemon may take to answer: it opens its stores, its stores' locks and its
 /// endpoint, on a machine that may be busy with the build it just ran.
-const STARTING: Duration = Duration::from_secs(180);
+const STARTING: Duration = Duration::from_mins(3);
 /// How long founding the profile's person may take: it starts their services first.
-const FOUNDING: Duration = Duration::from_secs(300);
+const FOUNDING: Duration = Duration::from_mins(5);
 /// How long a daemon told to stop may take before it is killed. It gives up on each of its steps
 /// in turn, and its own waits add up to less than this.
 const STOPPING: Duration = Duration::from_secs(45);
@@ -861,7 +861,7 @@ fn device_info(repo: &Path, state: &Path, profile: &Path) -> Result<Vec<String>,
 /// takes the endpoint over after founding: until it does, the daemon answers nothing there.
 fn wait_status(repo: &Path, state: &Path, profile: &Path) -> Result<String, String> {
     let began = Instant::now();
-    let limit = Duration::from_secs(300);
+    let limit = Duration::from_mins(5);
     loop {
         match run_cli(repo, state, profile, "status", &["--daemon"]) {
             Ok(said) => return Ok(said),

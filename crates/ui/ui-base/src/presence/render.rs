@@ -710,8 +710,6 @@ const CHAT_PAD_X: f64 = 10.0;
 const CHAT_PAD_Y: f64 = 6.0;
 /// Gap between the name and the message inside a bubble.
 const CHAT_NAME_GAP: f64 = 1.0;
-/// Workspace after a message for the caret being typed at its end.
-const CARET_GAP: f32 = 12.0;
 
 /// The size of the name tag of `peer`, or of the bubble carrying its message
 /// under its name while it talks.

@@ -6,9 +6,12 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use taffy::style_helpers::{length, percent};
 use taffy::{NodeId, Size, Style, TaffyTree};
+#[cfg(test)]
 use vello::Scene;
-use vello::kurbo::{Affine, Arc, Cap, Circle, Join, Point, Rect, RoundedRect, Stroke, Vec2};
-use vello::peniko::{Brush, Color, Fill};
+#[cfg(test)]
+use vello::kurbo::Affine;
+use vello::kurbo::{Arc, Cap, Circle, Join, Point, Rect, RoundedRect, Stroke, Vec2};
+use vello::peniko::{Color, Fill};
 
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::{TextRenderer, TextStyle};

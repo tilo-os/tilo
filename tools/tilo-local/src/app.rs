@@ -59,7 +59,7 @@ Examples:
 const PID_FILE: &str = "daemon.pid";
 const LOG_FILE: &str = "logs/app-daemon.log";
 const STATUS_LINE: &str = r#"{"native":"status"}"#;
-const STARTING: Duration = Duration::from_secs(120);
+const STARTING: Duration = Duration::from_mins(2);
 const ASKING: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,12 +86,18 @@ pub fn main(args: Vec<String>) -> Result<ExitCode, String> {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);
     }
-    if args.first().map(String::as_str) == Some("shot") {
-        return shot(&args[1..]);
+    if let Some((first, rest)) = args.split_first()
+        && first == "shot"
+    {
+        return shot(rest);
     }
     open(args)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "CLI argument parsing and standalone daemon/window launch stay together"
+)]
 fn open(args: Vec<String>) -> Result<ExitCode, String> {
     let mut app_arg: Option<String> = None;
     let mut state = state_home("tilo-app-dev");
@@ -195,7 +201,7 @@ fn open(args: Vec<String>) -> Result<ExitCode, String> {
         };
     }
 
-    let (apps_arg, app_id) = match &target {
+    let (requested_apps, app_id) = match &target {
         AppTarget::Tilolang {
             apps_arg, app_id, ..
         } => (apps_arg.as_str(), app_id.as_str()),
@@ -211,7 +217,7 @@ fn open(args: Vec<String>) -> Result<ExitCode, String> {
 
     // Prepare the app store, runtime bundle, trusted publishers and signed app package
     // through the one script that owns them (`dist/dev/nested-session.sh --prepare-only`).
-    prepare_store(&repo, &state, apps_arg, build)?;
+    prepare_store(&repo, &state, requested_apps, build)?;
 
     let runtime = app_runtime_dir(&state);
     let socket = runtime.join("tilo/native.sock");
@@ -258,12 +264,16 @@ fn open(args: Vec<String>) -> Result<ExitCode, String> {
 }
 
 fn shot(args: &[String]) -> Result<ExitCode, String> {
-    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+    let Some((first, rest)) = args.split_first() else {
+        print!("{HELP}");
+        return Ok(ExitCode::SUCCESS);
+    };
+    if matches!(first.as_str(), "-h" | "--help" | "help") {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);
     }
     let repo = repo_root()?;
-    let target = resolve_app(&repo, &args[0])?;
+    let target = resolve_app(&repo, first)?;
     let dir = match target {
         AppTarget::Tilolang { dir, .. } | AppTarget::Rust { dir, .. } => dir,
         AppTarget::PackageId(id) => {
@@ -276,7 +286,7 @@ fn shot(args: &[String]) -> Result<ExitCode, String> {
     let status = Command::new(&tilolang)
         .arg("shot")
         .arg(&dir)
-        .args(&args[1..])
+        .args(rest)
         .status()
         .map_err(|error| format!("{}: {error}", tilolang.display()))?;
     Ok(status

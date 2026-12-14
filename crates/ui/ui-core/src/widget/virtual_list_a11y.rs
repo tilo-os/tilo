@@ -669,13 +669,12 @@ impl VirtualRows {
             if hidden {
                 continue;
             }
-            if mounted.next_if(|m| m.index == index).is_some() {
-                ordinal = ordinal.saturating_add(1);
-            } else if named.contains(&index)
-                && self
-                    .model
-                    .label(index)
-                    .is_some_and(|label| !label.trim().is_empty())
+            if mounted.next_if(|m| m.index == index).is_some()
+                || (named.contains(&index)
+                    && self
+                        .model
+                        .label(index)
+                        .is_some_and(|label| !label.trim().is_empty()))
             {
                 ordinal = ordinal.saturating_add(1);
             }

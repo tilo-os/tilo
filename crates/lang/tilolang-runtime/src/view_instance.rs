@@ -1687,15 +1687,15 @@ impl ViewInstance {
         let pending_thens: Vec<(ActionRef, Option<String>)> = {
             let mut waiting = self.then_waiting.borrow_mut();
             let mut matched = Vec::new();
-            let mut idx = 0;
-            while idx < waiting.len() {
-                if waiting[idx].0 == call_id {
-                    let (_, next, gesture) = waiting.remove(idx);
-                    matched.push((next, gesture));
+            let mut kept = Vec::with_capacity(waiting.len());
+            for entry in std::mem::take(&mut *waiting) {
+                if entry.0 == call_id {
+                    matched.push((entry.1, entry.2));
                 } else {
-                    idx += 1;
+                    kept.push(entry);
                 }
             }
+            *waiting = kept;
             matched
         };
         if !pending_thens.is_empty() {

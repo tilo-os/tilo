@@ -568,8 +568,8 @@ pub fn render_picture(
 ) -> Result<Vec<u8>, String> {
     #[cfg(target_arch = "wasm32")]
     {
-        return cpu::render(scene, width, height, bg)
-            .unwrap_or_else(|| Err(format!("no CPU renderer for a {width}x{height} picture")));
+        cpu::render(scene, width, height, bg)
+            .unwrap_or_else(|| Err(format!("no CPU renderer for a {width}x{height} picture")))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

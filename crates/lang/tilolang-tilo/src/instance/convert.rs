@@ -487,15 +487,15 @@ pub(crate) fn invokes(
                 // address that app publishes it under.
                 let on = match aref.args.first() {
                     Some(Value::Ref(target)) => {
-                        Some(if !package.meta.targets_of(&action.params).is_empty() {
+                        Some(if package.meta.targets_of(&action.params).is_empty() {
+                            crate::naming::package_resource_id(&package.meta.app)
+                        } else {
                             let id = target.target.id_string();
                             if id.starts_with("tl:") {
                                 id
                             } else {
                                 crate::naming::resource_id(&package.meta.app, &id)
                             }
-                        } else {
-                            crate::naming::package_resource_id(&package.meta.app)
                         })
                     }
                     _ => None,

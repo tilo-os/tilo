@@ -39,7 +39,7 @@ pub fn main(args: Vec<String>) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     let repo = repo_root()?;
-    let mut forwarded = Vec::with_capacity(args.len() + 3);
+    let mut forwarded = Vec::with_capacity(args.len().saturating_add(3));
     let mut saw_profile = false;
     let mut saw_build_flag = false;
     let mut force_build = false;

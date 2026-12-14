@@ -1259,6 +1259,10 @@ impl Providers {
     /// grants leave to its person waits for their yes in its asked record, which `work` keeps
     /// and runs it from once they approve; their approve on it is the yes it waited for. `None`
     /// when no provider reaching devices answers it.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "device call admission, grant check, and completion stay together"
+    )]
     pub(super) fn device_call(
         &self,
         caller: &Caller,

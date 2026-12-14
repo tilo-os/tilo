@@ -522,14 +522,16 @@ fn two_members_create_channel_see_visible_names_and_send_first_message() {
                         if row["p"] == id && row["k"] == "tl.so.tilo.chat.Message" {
                             let msg_id = key.strip_prefix("r:").unwrap_or(key.as_str());
                             let inline = &row["f"]["body"];
-                            let body = if !inline.is_null() {
-                                inline.to_string()
-                            } else {
+                            let body = if inline.is_null() {
                                 documents
                                     .iter()
                                     .find(|(record, _)| record.ends_with(&format!("/{msg_id}~0")))
-                                    .map(|(_, content)| content.to_string())
-                                    .unwrap_or_else(|| "missing-content".to_owned())
+                                    .map_or_else(
+                                        || "missing-content".to_owned(),
+                                        |(_, content)| content.to_string(),
+                                    )
+                            } else {
+                                inline.to_string()
                             };
                             messages.push(body);
                         }

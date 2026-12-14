@@ -403,8 +403,10 @@ fn fluent_variables(body: &str) -> std::collections::BTreeSet<String> {
                 {
                     end += 1;
                 }
-                if end > start {
-                    vars.insert(body[start..end].to_owned());
+                if let Some(var) = body.get(start..end)
+                    && !var.is_empty()
+                {
+                    vars.insert(var.to_owned());
                 }
                 i = end;
             }

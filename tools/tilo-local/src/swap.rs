@@ -225,7 +225,7 @@ const RUN_PER_USE: &[&str] = &[
 ];
 
 /// The longest a program restarted alone has to answer again.
-const RESTARTS_WITHIN: Duration = Duration::from_secs(120);
+const RESTARTS_WITHIN: Duration = Duration::from_mins(2);
 
 /// The program `name` built again as the session's build builds it, put in place in that build,
 /// and started again on it: alone where the session restarts it alone, with the whole session
@@ -255,7 +255,7 @@ fn swap_program(repo: &Path, state: &Path, ready: &Path, name: &str) -> Result<(
     std::fs::write(state.join(RESTART_FILE), name).map_err(|error| error.to_string())?;
     let began = Instant::now();
     while !ready.is_file() {
-        if began.elapsed() > Duration::from_secs(600) {
+        if began.elapsed() > Duration::from_mins(10) {
             return Err(format!(
                 "the session did not answer again within {}; see {}/logs/session.log",
                 seconds(began.elapsed()),

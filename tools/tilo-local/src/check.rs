@@ -563,7 +563,7 @@ fn probe(
     host: Option<&HostDesktop>,
     started: Instant,
 ) -> Result<Vec<String>, String> {
-    let text = session::wait_ready(child, ready, Duration::from_secs(600))?;
+    let text = session::wait_ready(child, ready, Duration::from_mins(10))?;
     let mut said = vec![format!(
         "answered {} after start",
         seconds(started.elapsed())

@@ -112,14 +112,14 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
                 .unwrap_or_else(|| crate::naming::resource_id(app, &document))
         })
     };
-    let resource = if !meta.targets_of(&declared.params).is_empty() {
+    let resource = if meta.targets_of(&declared.params).is_empty() {
+        crate::naming::package_resource_id(app)
+    } else {
         match aref.args.first() {
             Some(Value::Ref(on)) => published_root(&on.target)
                 .unwrap_or_else(|| crate::call::address_of(app, &on.target)),
             _ => crate::naming::package_resource_id(app),
         }
-    } else {
-        crate::naming::package_resource_id(app)
     };
     Some(ActionAddress::new(resource, name))
 }

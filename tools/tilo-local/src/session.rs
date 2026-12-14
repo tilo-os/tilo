@@ -344,7 +344,7 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
         let _ = std::fs::remove_file(&starting);
         let mut child = started(repo, options, &starting, build, first)?;
         // A build and first install take minutes; a session that never answers says why in its log.
-        match wait_ready(&mut child, &starting, Duration::from_secs(3 * 3600)) {
+        match wait_ready(&mut child, &starting, Duration::from_hours(3)) {
             Ok(text) => {
                 // A headless session is driven at once: the apps asked for are open, and have
                 // drawn, before it says it is ready.
@@ -427,7 +427,7 @@ fn opened_as(repo: &Path, app: &str) -> String {
 
 /// The longest an app asked for at the start has to open and draw: an app that has not drawn by
 /// then is said not to have, and the session is ready without it.
-pub const APP_OPENS_WITHIN: Duration = Duration::from_secs(60);
+pub const APP_OPENS_WITHIN: Duration = Duration::from_mins(1);
 
 /// Open `app` (a directory name under apps/ or apps/tl) in the session `ready` describes, as a
 /// person's `tilo open` does, unless a window of it is open already (a session started again on

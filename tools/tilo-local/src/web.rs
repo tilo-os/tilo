@@ -39,6 +39,10 @@ Examples:
   cargo web --check
 ";
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "CLI argument parsing, bundle build, and loopback server startup stay together"
+)]
 pub fn main(args: &[String]) -> Result<ExitCode, String> {
     let repo = repo_root()?;
     let (mut release, mut no_build, mut check) = (false, false, false);
@@ -115,16 +119,15 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     let server = {
         let bundle = bundle.clone();
         let tilolang_web = tilolang_web.clone();
-        let host_origin = host_origin.clone();
         let stop = Arc::clone(&stop);
         std::thread::spawn(move || {
             serve_loop(
-                listener,
+                &listener,
                 &bundle,
                 &tilolang_web,
                 host_origin.as_deref(),
                 &stop,
-            )
+            );
         })
     };
 
@@ -214,7 +217,7 @@ fn build_bundle(repo: &Path, release: bool) -> Result<PathBuf, String> {
 
 /// Accept loopback HTTP/1.1 connections and serve static bundle files, `/tilolang-web/*`, and `/entry.json`.
 fn serve_loop(
-    listener: TcpListener,
+    listener: &TcpListener,
     root: &Path,
     tilolang_web: &Path,
     host_origin: Option<&str>,
@@ -422,28 +425,29 @@ fn resolve_bundle_file(root: &Path, request_path: &str) -> Option<PathBuf> {
 }
 
 fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                out.push((hi << 4) | lo);
-                i += 3;
-                continue;
-            }
+    let mut rest = input.as_bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    while let Some((&first, tail)) = rest.split_first() {
+        if first == b'%'
+            && let Some((&hi_byte, after_hi)) = tail.split_first()
+            && let Some((&lo_byte, after_lo)) = after_hi.split_first()
+            && let (Some(hi), Some(lo)) = (hex_val(hi_byte), hex_val(lo_byte))
+        {
+            out.push((hi << 4) | lo);
+            rest = after_lo;
+            continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        out.push(first);
+        rest = tail;
     }
     String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
 }
 
 fn hex_val(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'0'..=b'9' => b.checked_sub(b'0'),
+        b'a'..=b'f' => b.checked_sub(b'a').and_then(|v| v.checked_add(10)),
+        b'A'..=b'F' => b.checked_sub(b'A').and_then(|v| v.checked_add(10)),
         _ => None,
     }
 }

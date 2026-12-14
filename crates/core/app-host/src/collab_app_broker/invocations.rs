@@ -360,8 +360,8 @@ fn is_left_out(resource: &str, leaves_out: &str) -> bool {
 /// `resource` names one.
 fn tl_app_prefix(resource: &str) -> Option<&str> {
     let rest = resource.strip_prefix("tl:")?;
-    let colon = rest.find(':')?;
-    Some(&resource[..3 + colon + 1])
+    let (_, after) = rest.split_once(':')?;
+    resource.strip_suffix(after)
 }
 
 /// Whether `step` is an in-place edit of the turn's own reply message in the same tilolang app as
@@ -814,6 +814,10 @@ mod tests {
     /// the conversation it answers, and not a call of another run. A step read by its own id reads
     /// as itself, never as the turn it is a step of.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end test covering turn steps, reply edits, and direct step reads"
+    )]
     fn a_turn_lists_the_calls_its_run_made_as_its_steps() {
         let mut workspace = Workspace::new(WorkspaceId::from_u128(41), "Home");
         workspace.policy.set_owner("owner");

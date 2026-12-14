@@ -37,12 +37,10 @@ fn tone_class(tone: Tone) -> &'static str {
 fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str {
     match role {
         Some(ButtonRole::Primary) => "primary",
-        Some(ButtonRole::Secondary) => "secondary",
         Some(ButtonRole::Destructive) => "destructive",
         Some(ButtonRole::Plain | ButtonRole::Bar) => "plain",
-        Some(ButtonRole::Key) => "secondary",
         None if icon_only => "plain",
-        None => "secondary",
+        Some(ButtonRole::Secondary | ButtonRole::Key) | None => "secondary",
     }
 }
 
@@ -104,7 +102,7 @@ impl WebRender for Button {
             ""
         };
         let enabled = props.enabled && ctx.has_event("press");
-        let disabled_attr = if !enabled { " disabled" } else { "" };
+        let disabled_attr = if enabled { "" } else { " disabled" };
 
         let _ = write!(
             out,
@@ -188,10 +186,7 @@ impl AndroidRender for Button {
             )
             .flag("enabled", props.enabled && ctx.has_event("press"))
             .flag("iconOnly", props.icon_only)
-            .semantics(
-                "Button",
-                props.accessible_name.or_else(|| Some(props.label)),
-            );
+            .semantics("Button", props.accessible_name.or(Some(props.label)));
         if let Some(icon) = props.icon {
             node = node.prop("icon", PlatformProp::Icon(icon.name().to_owned()));
         }
@@ -471,7 +466,7 @@ impl WebRender for Checkbox {
         let checked = ctx
             .binding_bool()
             .unwrap_or_else(|| props.value.state.get());
-        let disabled = if !props.enabled { " disabled" } else { "" };
+        let disabled = if props.enabled { "" } else { " disabled" };
         out.push_str("<label class=\"w-checkbox\"");
         ctx.write_key_attr(out);
         out.push('>');
@@ -833,7 +828,7 @@ impl WebRender for CodeEditor {
             .unwrap_or_else(|| props.value.state.get());
         let rows = props
             .min_lines
-            .unwrap_or_else(|| code.lines().count().clamp(4, 24) as i64);
+            .unwrap_or_else(|| i64::try_from(code.lines().count().clamp(4, 24)).unwrap_or(24));
         out.push_str("<div class=\"w-code-editor\"");
         ctx.write_key_attr(out);
         out.push('>');

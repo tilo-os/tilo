@@ -13,13 +13,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(test)]
 use vello::Scene;
-use vello::kurbo::{Affine, Point, Rect, Shape};
-use vello::peniko::{
-    BlendMode, Brush, Color, Extend, Fill, Gradient, ImageBrush, ImageData, ImageFormat,
-};
+use vello::kurbo::{Affine, Rect};
+#[cfg(test)]
+use vello::kurbo::{Point, Shape};
+#[cfg(test)]
+use vello::peniko::{BlendMode, Brush, Extend, Fill, Gradient, ImageBrush};
+use vello::peniko::{Color, ImageData, ImageFormat};
 
+#[cfg(test)]
 use super::material::Material;
+#[cfg(test)]
 use crate::theme::Theme;
 
 const MAX_EDGE: u32 = 512;
@@ -128,6 +133,7 @@ impl Source {
 
 /// What the shell shows under `shape`, blurred: its picture covering the shape, its gradient
 /// (already as smooth as its blur) across it, or `ground` where it shows neither or `blur` is off.
+#[cfg(test)]
 fn paint_shell(
     scene: &mut Scene,
     source: &Source,
@@ -163,6 +169,7 @@ fn paint_shell(
 /// Fill `shape` with the shell itself, blurred as a floating surface blurs it but under no tint: a
 /// ground that stands for the shell rather than a surface over it. `ground` where the theme draws
 /// floating surfaces opaque.
+#[cfg(test)]
 pub(crate) fn shell(
     scene: &mut Scene,
     source: &Source,

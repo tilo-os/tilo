@@ -549,7 +549,7 @@ impl WebRender for Toggle {
             .shown
             .or_else(|| ctx.binding_bool())
             .unwrap_or_else(|| props.value.state.get());
-        let dis = if !props.enabled { " disabled" } else { "" };
+        let dis = if props.enabled { "" } else { " disabled" };
         out.push_str("<label class=\"w-toggle\"");
         ctx.write_key_attr(out);
         out.push('>');
@@ -645,7 +645,7 @@ impl WebRender for ToggleGroup {
         }
         out.push('>');
         for (i, opt) in props.options.iter().enumerate() {
-            let sel = props.selected == Some(i as i64);
+            let sel = props.selected == i64::try_from(i).ok();
             let cls = if sel { "w-seg active" } else { "w-seg" };
             let _ = write!(
                 out,
@@ -682,7 +682,7 @@ impl WebRender for ViewTabs {
         }
         out.push('>');
         for (i, tab) in props.tabs.iter().enumerate() {
-            let sel = props.selected == Some(i as i64);
+            let sel = props.selected == i64::try_from(i).ok();
             let cls = if sel { "w-seg active" } else { "w-seg" };
             let _ = write!(
                 out,
@@ -1251,12 +1251,10 @@ impl WebRender for Stepper {
         ctx.write_key_attr(out);
         out.push('>');
         for (i, step) in props.steps.iter().enumerate() {
-            let cls = if (i as i64) < cur {
-                "w-step done"
-            } else if i as i64 == cur {
-                "w-step active"
-            } else {
-                "w-step"
+            let cls = match i64::try_from(i).unwrap_or(i64::MAX).cmp(&cur) {
+                std::cmp::Ordering::Less => "w-step done",
+                std::cmp::Ordering::Equal => "w-step active",
+                std::cmp::Ordering::Greater => "w-step",
             };
             let _ = write!(
                 out,
@@ -1281,15 +1279,14 @@ impl WebRender for Sheet {
         }
         out.push('>');
         // Formula / active-cell bar
-        let active_text = if !sel.is_empty() {
+        let active_text = if sel.is_empty() {
+            ""
+        } else {
             props
                 .cells
                 .iter()
                 .find(|c| c.cell.eq_ignore_ascii_case(sel))
-                .map(|c| c.text.as_str())
-                .unwrap_or("")
-        } else {
-            ""
+                .map_or("", |c| c.text.as_str())
         };
         let _ = write!(
             out,
@@ -1564,7 +1561,7 @@ impl WebRender for ColorSwatchPicker {
         ctx.write_key_attr(out);
         out.push('>');
         for (i, swatch) in props.swatches.iter().enumerate() {
-            let sel = if props.selected == Some(i as i64) {
+            let sel = if props.selected == i64::try_from(i).ok() {
                 " selected"
             } else {
                 ""
@@ -1600,8 +1597,8 @@ impl WebRender for CurveEditor {
              <line x1=\"0\" y1=\"{h:.1}\" x2=\"{w:.1}\" y2=\"0\" stroke=\"var(--tilo-border)\" stroke-dasharray=\"4 4\" stroke-width=\"1\"/>"
         );
         for g in 1..4 {
-            let gx = w * (g as f64 / 4.0);
-            let gy = h * (g as f64 / 4.0);
+            let gx = w * (f64::from(g) / 4.0);
+            let gy = h * (f64::from(g) / 4.0);
             let _ = write!(
                 out,
                 "<line x1=\"{gx:.1}\" y1=\"0\" x2=\"{gx:.1}\" y2=\"{h:.1}\" stroke=\"var(--tilo-border)\" stroke-opacity=\"0.4\" stroke-width=\"1\"/>\

@@ -365,6 +365,10 @@ impl Roots {
     /// Hand the runtime every new reading of the roots followed, and follow the ones its views
     /// read before they were. Whether a reading moved, which runs those views again, and only
     /// them: a reading is parsed once as it arrives, never per frame.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "drains pending reads, applies arrivals, and subscribes newly requested roots in one pass"
+    )]
     pub fn read(
         &mut self,
         host: &crate::host::Host,

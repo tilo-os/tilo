@@ -1384,6 +1384,10 @@ pub trait AgentEngine: Send + Sync {
     /// (which bypasses a prior `Done` record) and returning structured [`TurnFailure`] so the
     /// scheduler does not retry permanent refusals (missing model, invalid key, etc.).
     #[cfg(feature = "agents")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors answer_reporting with explicit_retry flag"
+    )]
     fn answer_turn(
         &self,
         workspace: String,

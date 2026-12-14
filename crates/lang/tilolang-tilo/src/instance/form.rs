@@ -281,6 +281,10 @@ impl Pending {
 
     /// The field `field` showing `text`: its label and control, and under it why it does not
     /// read, or for a day or a moment, what it reads as.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "renders each form field type with its inline quick controls and validation"
+    )]
     fn field_node(
         &self,
         host: &Host,

@@ -174,7 +174,7 @@ pub(super) struct PartBar {
     /// app's merged header bar (`self.held`).
     pointer: vello::kurbo::Point,
     /// Last left-click on empty ground of the app's merged header bar, for double-click maximize.
-    last_header_click: Option<(std::time::Instant, vello::kurbo::Point)>,
+    last_header_click: Option<(tilo_process_services::time::Instant, vello::kurbo::Point)>,
 }
 
 impl PartBar {
@@ -512,7 +512,7 @@ impl PartBar {
         if !part.row.contains(self.pointer) {
             return false;
         }
-        let now = std::time::Instant::now();
+        let now = tilo_process_services::time::Instant::now();
         let is_double = self.last_header_click.is_some_and(|(at, pos)| {
             now.duration_since(at) <= std::time::Duration::from_millis(400)
                 && pos.distance(self.pointer) <= 6.0

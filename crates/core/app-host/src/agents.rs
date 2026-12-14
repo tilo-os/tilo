@@ -1510,7 +1510,8 @@ impl ServerAgents {
     /// so permanent refusals are recorded done and not re-queued by the scheduler.
     #[allow(
         clippy::too_many_arguments,
-        reason = "mirrors triggered_reporting with explicit retry flag"
+        clippy::too_many_lines,
+        reason = "mirrors triggered_reporting with explicit retry flag and full turn setup"
     )]
     pub async fn triggered_turn(
         &self,
@@ -2774,6 +2775,10 @@ fn field<'a>(read: &'a Value, name: &str) -> Option<&'a Value> {
 
 /// Where a turn's answer is written: a message of Chat that answers the one that asked and
 /// names the turn's invocation, or the agent's comment on the task.
+#[allow(
+    clippy::struct_field_names,
+    reason = "reply_key distinguishes the ReplyCache lookup key from the turn invocation id"
+)]
 struct Reply {
     provider: WorkspaceActionProvider,
     caller: Caller,
@@ -3535,6 +3540,10 @@ impl TurnProgress {
 /// as long as the model calls tools; nothing counts those asks to end the turn.
 /// What its person wrote since reaches it at each step ([`going::Going::take`]): `turn` and
 /// `reply` are then the newest of it, where the answer goes.
+#[allow(
+    clippy::too_many_lines,
+    reason = "drives the agent tool-call loop until completion, budget, or cancellation"
+)]
 async fn work(
     model: Model,
     scope: &TurnScope,

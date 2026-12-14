@@ -1,11 +1,11 @@
 //! Private native construction ownership. It borrows the existing SDK worker;
 //! neither an environment value nor a data capture is a positive authority.
+use super::CollaborationManager;
 #[cfg(feature = "broker-transport")]
 use super::{
-    Backend, BridgeState, BrokerTransport, QueuedSdkCommand, SdkCommand, enqueue_sdk_command,
-    tokio_mpsc,
+    Backend, BridgeState, BrokerTransport, QueuedSdkCommand, RouteSpec, SdkCommand,
+    enqueue_sdk_command, tokio_mpsc,
 };
-use super::{CollaborationManager, RouteSpec};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 thread_local! {static CONSTRUCTION:RefCell<Option<Weak<Construction>>> = const {RefCell::new(None)};}

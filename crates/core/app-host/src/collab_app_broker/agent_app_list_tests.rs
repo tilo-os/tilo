@@ -67,6 +67,10 @@ fn workspace() -> Workspace {
 
 /// A broker hosting `workspaces` with `apps` installed; `attached` says
 /// whether the session's workspaces reach it at all.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "test helper mirrors broker_with's Vec arguments"
+)]
 fn broker(
     workspaces: Vec<Workspace>,
     apps: Vec<&'static str>,

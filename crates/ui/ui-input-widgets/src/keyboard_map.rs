@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_lock::MutexRecover as _;
-use tilo_sort::CompactSort as _;
 use tilo_ui_base::{
     a11y::AccessNode, a11y::AccessState, a11y::Role, text_render::TextRenderer, theme::Theme,
     tokens::TextRole, widget::EventCtx, widget::TaffyTreeExt, widget::Widget,

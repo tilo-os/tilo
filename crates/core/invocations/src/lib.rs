@@ -2212,13 +2212,16 @@ mod tests {
         let fresh = InvocationId(uuid::Uuid::parse_str(fresh_str).unwrap());
         let retried = invocations.get(&asked, &fresh).expect("retried recorded");
         assert_eq!(retried.retries, Some(original));
-        let received = runs.received.lock().unwrap();
-        assert_eq!(received.len(), 1, "provider received the retried request");
-        let facets = &received[0]
-            .context
-            .as_ref()
-            .expect("retry sets context")
-            .facets;
+        let facets = {
+            let received = runs.received.lock().unwrap();
+            assert_eq!(received.len(), 1, "provider received the retried request");
+            received[0]
+                .context
+                .as_ref()
+                .expect("retry sets context")
+                .facets
+                .clone()
+        };
         assert!(
             facets
                 .iter()
