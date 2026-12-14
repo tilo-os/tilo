@@ -154,7 +154,17 @@ travel through workflow artifacts. Configure Forgejo accordingly:
   `write:package` for that owner only, after the usual protected-tag OIDC
   validation.
 
-Publishing a bundle does not enable Full Tilo: builds offer it only when
+Before publishing the internal bundles, `release/internal-cycle-x86_64`
+takes the executable directly from the signed Linux x86-64 tarball. It stages
+the same exported bundle the package job will upload. It checks refusal when
+another system has scheduled a boot, removal, interruption and resume, and a
+full install followed by a cold boot of the retained Fedora system. Compare
+`package.sha256` and each scenario’s `evidence/01-inputs.json` with the
+candidate tarball, executable and manifest. The development check
+`medium/internal-cycle-x86_64` builds a test executable and cannot qualify
+a release. Neither check qualifies Windows or ARM hardware.
+
+Publishing a bundle does not enable Full Tilo. Builds offer it only when
 compiled with `TILO_IMAGER_INTERNAL_INSTALL=1` after the VM round trip
 passes. What export proves offline, and what remains for that round trip, is
 listed in the header of `os/dev/internal-bundle.py`.

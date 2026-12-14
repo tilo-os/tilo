@@ -2,7 +2,7 @@
 """Unprivileged checks for the USB-free VM round trip (design spec §9).
 
 The round trip itself needs KVM, OVMF and a Fedora guest (t's
-installer-internal-cycle-x86_64 check). This
+medium/internal-cycle-x86_64 check). This
 proves the parts that decide its verdict: efivarfs load-option decoding, and
 that every evidence comparison accepts exactly the contract and rejects each
 violation. It also runs the harness far enough to show it fails, rather than
@@ -226,6 +226,28 @@ class HarnessTests(unittest.TestCase):
             env['PATH'] = path
         return subprocess.run([shutil.which('bash'), str(HARNESS)] + list(args), env=env, capture_output=True, text=True,
                               cwd=tempfile.gettempdir())
+
+    def test_release_requires_the_packaged_binary_and_matching_bundle(self):
+        cycle = REPO / 'os/dev/ci-internal-install-cycle.sh'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'bundle').mkdir()
+            (root / 'bundle/tilo-internal-installer-x86_64.json').write_text(
+                json.dumps({'release_id': 'imager-v1.2.2'}))
+            out = root / 'evidence'
+            for scenario, packages, expected in [
+                ('all', [], 'must exercise the packaged Imager'),
+                ('round-trip', [root], 'must exercise the packaged Imager'),
+                ('all', [root], 'wrong release bundle'),
+            ]:
+                with self.subTest(scenario=scenario, packages=packages):
+                    env = dict(os.environ, T_REF='tag:imager-v1.2.3',
+                               TILO_INTERNAL_CYCLE_RELEASE_TAG='imager-v1.2.3', SCENARIO=scenario)
+                    result = subprocess.run(['bash', cycle, root, out, *packages],
+                                            env=env, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
+                    self.assertFalse(out.exists())
 
     def test_harness_requirements(self):
         with self.subTest(phase="inputs_are_required_and_pinned"):

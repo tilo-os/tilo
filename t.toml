@@ -6195,7 +6195,7 @@ name = "publish-internal-bundle-{arch}"
 # Publishes with a stored token, to the forge's package registry.
 egress = { to = ["code.tilo.so:443"] }
 run = "GITHUB_REF_NAME=${T_REF#tag:} FORGEJO_TOKEN=$TILO_PACKAGES_TOKEN bash apps/imager/packaging/publish-internal-bundle.sh /target/imager-medium/{arch}/bundle"
-needs = ["medium/imager-{arch}"]
+needs = ["medium/imager-{arch}", "release/internal-cycle-x86_64"]
 requires = ["arch={arch}"]
 cache = false
 timeout_secs = 3600
@@ -6209,7 +6209,7 @@ arch = ["x86_64", "aarch64"]
 # apps/imager/release-catalog.json.
 [[check]]
 name = "release-catalog/imager"
-run = "GITHUB_REF_NAME=${T_REF#tag:} bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
+run = "TILO_REQUIRE_INTERNAL_BUNDLE=1 GITHUB_REF_NAME=${T_REF#tag:} bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
 # The catalogue names what the release ships, each artifact given by its own need: nothing here is
 # built for the node's architecture.
 requires = ["arch=any"]
@@ -6241,7 +6241,7 @@ bash tools/ci/imager-release/assets.sh gather /target/imager-release/published "
 apps/imager/packaging/publish-github-release.sh /target/imager-release/published
 """
 outputs = ["/target/imager-release/published/**"]
-needs = ["sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "install/linux-x86_64", "install/linux-aarch64", "wine/windows-x86_64-install", "install/macos-x86_64", "install/macos-aarch64"]
+needs = ["release/internal-cycle-x86_64", "publish-internal-bundle-x86_64", "publish-internal-bundle-aarch64", "sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "install/linux-x86_64", "install/linux-aarch64", "wine/windows-x86_64-install", "install/macos-x86_64", "install/macos-aarch64"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { TILO_RELEASE_REPOSITORY = "tilo-os/releases" }
 requires = ["arch=x86_64"]
@@ -7027,7 +7027,7 @@ name = "medium/internal-cycle-x86_64"
 # dnf installs from Fedora's mirrors, the Fedora image is fetched by URL, and the test Imager
 # builds from this tree: no fixed host list names them all.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "FEDORA_URL=https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2 FEDORA_SHA256=28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=imager-v0.0.0 TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} TILO_INTERNAL_CYCLE_STORAGE_ROOT=/var/tmp/tilo-installer-internal-cycle TILO_ACCEL=kvm TILO_MEM=8192 TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/x86_64/disk.qcow2 /target/imager-internal-cycle"
+run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=imager-v0.0.0 TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} TILO_INTERNAL_CYCLE_STORAGE_ROOT=/var/tmp/tilo-installer-internal-cycle TILO_ACCEL=kvm TILO_MEM=8192 TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/x86_64/disk.qcow2 /target/imager-internal-cycle"
 needs = ["medium/imager-x86_64", "tilo-vm-binary-x86_64"]
 env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
@@ -7040,6 +7040,23 @@ timeout_secs = 14400
 heavy = true
 default = false
 on = ["dispatch"]
+
+# Prove the packaged binary can stage the exact bundle that will be published.
+# This check has no signing keys or publishing credentials.
+[[check]]
+name = "release/internal-cycle-x86_64"
+# Fedora Cloud Base and the VM tools are fetched from Fedora's mirrors.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "SCENARIO=all TILO_INTERNAL_CYCLE_RELEASE_TAG=${T_REF#tag:} TILO_INTERNAL_CYCLE_RUN_ID=t-${T_COMMIT:0:12} TILO_INTERNAL_CYCLE_STORAGE_ROOT=/var/tmp/tilo-installer-internal-cycle TILO_ACCEL=kvm TILO_MEM=8192 TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/ci-internal-install-cycle.sh /target/imager-medium/x86_64 /target/imager-release-cycle /target/linux/x86_64/signed"
+needs = ["medium/imager-x86_64", "sign/linux-x86_64", "tilo-vm-binary-x86_64"]
+env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
+isolation = "vm"
+evidence = ["/target/imager-release-cycle/**"]
+cache = false
+timeout_secs = 14400
+heavy = true
+on = ["tag:imager-v*"]
 
 # The signed target policy a preparation host reviews instead of mounting a live medium: one
 # architecture's small boot bundle and the catalog fragment that names it, exported from the

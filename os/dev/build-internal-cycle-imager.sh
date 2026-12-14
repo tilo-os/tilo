@@ -11,7 +11,7 @@
 #     OUTPUT_BINARY  where the built `imager` is copied (never overwritten)
 #
 # Why this exists: the elevated staging helper resolves a request's release
-# ONLY against apps/imager/release-catalog.json, embedded at compile time
+# ONLY against the catalog embedded at compile time
 # (release.rs `include_str!`), and then requires the manifest file's SHA-256
 # to equal that entry. A test bundle is therefore usable only by a binary
 # built with a catalog that names it. This script produces that catalog with
@@ -24,12 +24,9 @@
 #      on the generic x86_64 + aarch64 media matrix; these entries point at
 #      https://code.tilo.so/tilo/internal-cycle-placeholder/... files that do
 #      not exist and are never downloaded (the round trip never writes media);
-#   3. run apps/imager/packaging/build-release-catalog.sh with
-#      GITHUB_REF_NAME=RELEASE_TAG, TILO_RELEASE_SERVER=https://code.tilo.so
-#      (the only origin the Imager accepts) and the same bundle owner;
-#   4. embed it with apps/imager/packaging/release-catalog.py --copy-to, build
-#      `cargo build --release --locked -p imager --bin imager`, and restore the
-#      tracked catalog afterwards.
+#   3. merge the catalog with the production merger and embed it through
+#      TILO_RELEASE_CATALOG, just like a tagged build. Concurrent builds in
+#      this checkout must never see the placeholder catalog.
 #
 # The resulting binary is a test artifact: its catalog carries placeholder
 # media and must never be published.
@@ -57,11 +54,7 @@ manifest_sha256="$(sha256sum "$manifest" | awk '{print $1}')"
 [ "$(jq -r .manifest_sha256 "$fragment")" = "$manifest_sha256" ] || die "fragment does not bind the manifest bytes"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/tilo-internal-cycle-catalog.XXXXXX")"
-catalog="$repo/apps/imager/release-catalog.json"
-backup="$work/release-catalog.json.tracked"
-cp -p "$catalog" "$backup"
-restore() { cp -p "$backup" "$catalog"; rm -rf "$work"; }
-trap restore EXIT
+trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/assets/internal/bundle" "$work/assets/media"
 cp "$fragment" "$work/assets/internal/"
@@ -83,9 +76,9 @@ GITHUB_REF_NAME="$tag" TILO_RELEASE_SERVER="$server" TILO_RELEASE_REPOSITORY="$r
 jq -e --arg sha "$manifest_sha256" --arg arch "$arch" \
   '[.releases[] | select(.purpose == "tilo-internal-installer" and .arch == $arch and .manifest_sha256 == $sha)] | length == 1' \
   "$work/catalog"/tilo-installer-catalog-v*.json >/dev/null || die "merged catalog does not name the bundle"
-python3 "$repo/apps/imager/packaging/release-catalog.py" "$work/catalog" --copy-to "$catalog"
+catalog="$(python3 "$repo/apps/imager/packaging/release-catalog.py" "$work/catalog")"
 
-(cd "$repo" && cargo build --release --locked -p imager --bin imager --features installation)
+(cd "$repo" && TILO_RELEASE_CATALOG="$catalog" cargo build --release --locked -p imager --bin imager --features installation)
 binary="${CARGO_TARGET_DIR:-$repo/target}/release/imager"
 [ -x "$binary" ] || die "cargo did not produce $binary"
 # The embedded catalog is plain JSON inside the binary; prove it is this one.
