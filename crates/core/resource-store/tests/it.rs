@@ -5493,6 +5493,129 @@ mod store {
         );
     }
 
+    #[test]
+    fn an_updated_reader_rule_applies_to_existing_pages_and_their_new_children() {
+        use collab_types::store::wire::Command;
+        use tilo_actions::surface::ReaderRule;
+        use tilo_resource_store::wire::{reads_as, write};
+
+        let mut store = Store::new(crate::WORKSPACE);
+        let rules = |until| Schema {
+            readers: BTreeMap::from([(
+                "Page".to_owned(),
+                ReaderRule::Author { until, here: true },
+            )]),
+            ..Schema::default()
+        };
+        store.declare(rules(Some("shared".to_owned()))).unwrap();
+        let mut page = read_by("", "browser", "a", "First", "open");
+        page.fields
+            .insert("shared".to_owned(), Cell::One(Value::Bool(true)));
+        write(
+            &mut store,
+            Command::Put {
+                kind: "Page".to_owned(),
+                id: "p".to_owned(),
+                resource: page,
+                stamp: stamp("open", "first"),
+            },
+        )
+        .unwrap();
+        assert!(store.get("Page", "p", &reads_as("bo")).is_some());
+        store.declare(rules(None)).unwrap();
+        assert!(store.get("Page", "p", &reads_as("bo")).is_none());
+        assert!(store.get("Page", "p", &reads_as("ada")).is_some());
+
+        // A new note inherits the updated rule even before the old page moves.
+        let notes = write(
+            &mut store,
+            Command::Put {
+                kind: "Note".to_owned(),
+                id: "n".to_owned(),
+                resource: read_by("", "p", "a", "Private note", "open"),
+                stamp: stamp("add", "second"),
+            },
+        )
+        .unwrap();
+        assert!(notes.iter().all(|w| collab_types::stays_on_device(&w.doc)));
+        assert!(store.get("Note", "n", &reads_as("bo")).is_none());
+        assert!(store.get("Note", "n", &reads_as("ada")).is_some());
+    }
+
+    #[test]
+    fn a_closed_device_only_record_is_forgotten_while_another_stays_open() {
+        use collab_types::store::wire::Command;
+        use tilo_actions::surface::ReaderRule;
+        use tilo_resource_store::wire::draft;
+
+        let mut store = Store::new(crate::WORKSPACE);
+        let mut page = record_type("Page");
+        page.nested.push(("notes".to_owned(), "Note".to_owned()));
+        store
+            .declare(Schema {
+                types: vec![page, record_type("Note")],
+                readers: BTreeMap::from([(
+                    "Page".to_owned(),
+                    ReaderRule::Author {
+                        until: None,
+                        here: true,
+                    },
+                )]),
+                ..Schema::default()
+            })
+            .unwrap();
+        let keep = |store: &mut Store, commands| {
+            let writes = draft(store, Command::Batch(commands)).unwrap();
+            assert!(!writes.is_empty());
+            assert!(writes.iter().all(|w| collab_types::stays_on_device(&w.doc)));
+            store.check_batch(&writes, [1; 32]).unwrap();
+            store.keep_here(&writes, [1; 32]).unwrap();
+        };
+        let add = |kind: &str, id: &str, parent: &str, title: &str| Command::Put {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            resource: read_by("", parent, id, title, "open"),
+            stamp: stamp("open", id),
+        };
+        keep(
+            &mut store,
+            vec![
+                add("Page", "a", "browser", "First"),
+                add("Note", "one", "a", "Private note"),
+                add("Note", "two", "a", "Another note"),
+            ],
+        );
+        keep(&mut store, vec![add("Page", "b", "browser", "Second")]);
+        let remove = |kind: &str, id: &str| Command::Remove {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            stamp: stamp("close", id),
+        };
+        // Read history first so the check covers cached versions as well as fresh reads.
+        for (kind, id) in [
+            ("Page", "a"),
+            ("Note", "one"),
+            ("Note", "two"),
+            ("Page", "b"),
+        ] {
+            assert!(!store.versions(kind, id).is_empty());
+        }
+        keep(&mut store, vec![remove("Note", "one")]);
+        assert!(store.versions("Note", "one").is_empty());
+        assert!(!store.versions("Note", "two").is_empty());
+        keep(&mut store, vec![remove("Note", "two"), remove("Page", "a")]);
+        for (kind, id) in [("Page", "a"), ("Note", "one"), ("Note", "two")] {
+            assert!(store.get(kind, id, &anyone).is_none());
+            assert!(store.versions(kind, id).is_empty());
+            assert!(store.version_end(kind, id, true).is_none());
+            assert!(store.removed(kind, None, &anyone).is_empty());
+        }
+        assert!(store.get("Page", "b", &anyone).is_some());
+        assert!(!store.versions("Page", "b").is_empty());
+        keep(&mut store, vec![remove("Page", "b")]);
+        assert!(store.index().documents().next().is_none());
+    }
+
     /// A store that declares a mailbox every member reads and a draft its author alone reads
     /// until it is sent, the draft nested in the mailbox: what a workspace's store declares of a
     /// mail app's surfaces.

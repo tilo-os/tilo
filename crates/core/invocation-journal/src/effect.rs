@@ -5,6 +5,8 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+const MAX_UPDATE: usize = 256 * 1024;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreparedEffect {
@@ -31,6 +33,42 @@ fn terminal_update<'de, D: serde::Deserializer<'de>>(d: D) -> Result<InvocationU
 }
 
 impl PreparedEffect {
+    /// Before a device-local effect is committed, bind the exact terminal its owner accepted
+    /// without keeping the result. This comparison value lives only in the prepared copy.
+    /// The final answer always comes from `device_status`, including after reconciliation.
+    fn private_terminal(update: &InvocationUpdate) -> Result<InvocationUpdate, String> {
+        let value = serde_json::to_value(update).map_err(|_| "prepared update encoding")?;
+        let mut hash = blake3::Hasher::new_derive_key("tilo device-local prepared terminal v1");
+        let mut length = 0_usize;
+        tilo_canonical_json::write_bytes(&value, |bytes| {
+            hash.update(bytes);
+            length = length.saturating_add(bytes.len());
+        });
+        if length > MAX_UPDATE {
+            return Err("prepared effect exceeds the update limit".to_owned());
+        }
+        let digest = format!("tilo.prepared:{}", hash.finalize().to_hex());
+        let mut status = super::device_status(update);
+        match &mut status {
+            InvocationUpdate::Succeeded { output, .. } => output.value = Some(digest.into()),
+            InvocationUpdate::Failed { error, .. } => error.details = Some(digest.into()),
+            InvocationUpdate::Cancelled { message, .. } => *message = Some(digest),
+            _ => return Err("prepared effect is not terminal".to_owned()),
+        }
+        Ok(status)
+    }
+
+    pub(super) fn matches(
+        &self,
+        intent: &serde_json::Value,
+        update: &InvocationUpdate,
+    ) -> Result<bool, String> {
+        if super::device_only(intent) {
+            return Ok(self.update == Self::private_terminal(update)?);
+        }
+        Ok(self.update == *update)
+    }
+
     pub fn new(
         update: InvocationUpdate,
         workspace: &str,
@@ -63,7 +101,7 @@ impl PreparedEffect {
             || serde_json::to_vec(&self.update)
                 .map_err(|_| "prepared update encoding")?
                 .len()
-                > 256 * 1024
+                > MAX_UPDATE
             || record.intent.get("operation_kind")
                 != Some(
                     &serde_json::to_value(tilo_actions::OperationKind::Effect)
@@ -173,10 +211,15 @@ impl InvocationJournal {
         redacted: &[u8],
     ) -> Result<(PreparedEffect, Durable), String> {
         self.ready()?;
-        let prepared = PreparedEffect::new(update, workspace, invocation, redacted);
         let (at, record) = self
             .document_mut(key)
             .map_err(|_| "unknown prepared invocation")?;
+        let update = if super::device_only(&record.intent) {
+            PreparedEffect::private_terminal(&update)?
+        } else {
+            update
+        };
+        let prepared = PreparedEffect::new(update, workspace, invocation, redacted);
         prepared.validate(record)?;
         if let Some(previous) = &record.prepared_effect {
             if previous != &prepared {
@@ -213,7 +256,14 @@ impl InvocationJournal {
             let record = record.clone();
             return Ok((record, self.in_flight(&key.invocation)));
         }
-        record.update = prepared.update.clone();
+        if super::device_only(&record.intent) {
+            record.update = super::device_status(&prepared.update);
+            if let Some(completed) = &mut record.prepared_effect {
+                completed.update.clone_from(&record.update);
+            }
+        } else {
+            record.update.clone_from(&prepared.update);
+        }
         record.uncertain = false;
         let durable = self.commit(at, Injected::default())?;
         let record = self

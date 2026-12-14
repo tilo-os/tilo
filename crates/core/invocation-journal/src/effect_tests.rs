@@ -3,6 +3,105 @@ use super::{InvocationJournal, InvocationKey, InvocationOwner, InvocationUpdate,
 /// The terminal receipt a prepared effect carries: its workspace and bytes.
 type Receipt = (String, Vec<u8>);
 
+/// The original terminal is compared even after a crash between preparing and committing
+/// the owner's receipt. Its digest is never the answer a retry or a restored call reads.
+#[test]
+fn only_status_survives_restart_for_an_effect_kept_on_this_device() {
+    for end in ["success", "failure", "cancelled", "reconcile"] {
+        effect_on_this_device(end);
+    }
+}
+
+fn effect_on_this_device(end: &str) {
+    const PRIVATE: &str = "sensitive-page-8ec7";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("journal");
+    let mut journal = InvocationJournal::open(&root).unwrap();
+    let invocation = tilo_actions::InvocationId::new();
+    let actor = tilo_actions::Actor::from(tilo_actions::MemberId::person("reader"));
+    let key = InvocationKey {
+        workspace: uuid::Uuid::new_v4().to_string(),
+        host: journal.host(),
+        owner: InvocationOwner::Local {
+            actor: actor.clone(),
+        },
+        invocation,
+    };
+    let context = tilo_actions::ActionContext::default();
+    let intent = serde_json::json!({
+        "device_only": true, "operation_kind": tilo_actions::OperationKind::Effect,
+        "actor": actor, "context": context, "request": {
+            "argument": PRIVATE, "receipt_context": {"signed": PRIVATE, "resource": {"label": PRIVATE}}
+        }
+    });
+    let outcome = |text: &str| match end {
+        "failure" => InvocationUpdate::Failed {
+            invocation,
+            error: tilo_actions::ActionFailure {
+                code: text.to_owned(),
+                message: text.to_owned(),
+                details: Some(serde_json::json!({"url":text})),
+                retryable: true,
+            },
+        },
+        "cancelled" => InvocationUpdate::Cancelled {
+            invocation,
+            message: Some(text.to_owned()),
+        },
+        _ => InvocationUpdate::Succeeded {
+            invocation,
+            output: tilo_actions::ActionOutput {
+                value: Some(serde_json::json!({"path":text})),
+                resources: vec![text.to_owned()],
+            },
+        },
+    };
+    let update = outcome(PRIVATE);
+    let expected = super::device_status(&update);
+    let receipt = tilo_actions::receipt::WorkspaceEffectReceipt::redacted(
+        invocation,
+        &actor,
+        context,
+        tilo_actions::EffectReceiptStatus::from_terminal(&expected).unwrap(),
+        100,
+    );
+    let receipt = (key.workspace.clone(), serde_json::to_vec(&receipt).unwrap());
+    assert!(journal.admit(key.clone(), intent.clone(), 1).unwrap());
+    let prepared = prepare(&mut journal, &key, update.clone(), &receipt).unwrap();
+    let read = || std::fs::read_to_string(root.join("records.json")).unwrap();
+    assert!(!read().contains(PRIVATE));
+    drop(journal);
+    let mut journal = InvocationJournal::open(&root).unwrap();
+    assert!(!journal.admit(key.clone(), intent.clone(), 2).unwrap());
+    assert!(prepare(&mut journal, &key, outcome("different"), &receipt).is_err());
+    assert!(journal.update(&key, outcome("different"), false).is_err());
+    assert_eq!(
+        prepare(&mut journal, &key, update.clone(), &receipt).unwrap(),
+        prepared
+    );
+    if end == "reconcile" {
+        assert_eq!(
+            journal.finish_effect(&key, &prepared).unwrap().update,
+            expected
+        );
+    } else {
+        journal.update(&key, update, false).unwrap();
+    }
+    drop(journal);
+    let mut journal = InvocationJournal::open(&root).unwrap();
+    let record = journal.lookup(&key).unwrap().unwrap();
+    assert!(record.admitted_request_is(&intent["request"]));
+    assert_eq!(record.update, expected);
+    assert!(!record.update.asks_again());
+    assert_eq!(record.prepared_effect.unwrap().update, expected);
+    assert!(!journal.admit(key.clone(), intent.clone(), 3).unwrap());
+    let mut changed = intent;
+    changed["request"]["receipt_context"]["signed"] = "changed".into();
+    assert!(journal.admit(key, changed, 4).is_err());
+    assert!(!read().contains(PRIVATE));
+    assert!(!read().contains("tilo.prepared:"));
+}
+
 /// Prepare `receipt`'s terminal on `journal`, waiting for the write here.
 fn prepare(
     journal: &mut InvocationJournal,

@@ -37,6 +37,34 @@ pub trait RecordReader: Send + Sync {
 }
 
 impl Store {
+    /// A record read by its author cannot follow them to another device when it is an
+    /// item of a collection that lives only here. A command may have just made the holder.
+    /// When checking an edit, the staged index may hold just the item: its existing
+    /// placement still binds it to this device.
+    fn device_parent(
+        &self,
+        rule: &ReaderRule,
+        parent: Option<&str>,
+        id: &str,
+        placed: Option<&HashMap<String, String>>,
+    ) -> Option<String> {
+        if !matches!(
+            rule,
+            ReaderRule::Author {
+                until: None,
+                here: false
+            }
+        ) {
+            return None;
+        }
+        let parent = parent?;
+        placed
+            .and_then(|placed| placed.get(parent).cloned())
+            .or_else(|| self.readers_of_id(parent))
+            .or_else(|| self.readers_of_id(id))
+            .filter(|readers| readers.starts_with(collab_types::DEVICE_READERS))
+    }
+
     /// `command`, each resource it puts of a kind with a reader rule placed with the readers the
     /// rule gives, and each one nested in another without readers of its own placed with its
     /// parent's.
@@ -187,6 +215,7 @@ impl Store {
                         kind,
                         id,
                         self.reader.as_deref(),
+                        self.device_parent(rule, resource.parent.as_deref(), id, Some(placed)),
                     )
                     .map_err(|reason| StoreError::Readers(format!("a {kind}: {reason}")))?;
                 } else if resource.readers.is_empty()
@@ -196,10 +225,11 @@ impl Store {
                         .get(parent)
                         .cloned()
                         .or_else(|| self.readers_of_id(parent))
+                        .filter(|readers| !readers.is_empty())
                         .ok_or_else(|| {
                             StoreError::Readers(format!(
-                                "a {kind} is read by whoever reads what it is in, and there is \
-                                 no `{parent}`"
+                                "a {kind} is read by whoever reads what it is in, and `{parent}` \
+                                 has no known readers"
                             ))
                         })?;
                 }
@@ -231,6 +261,7 @@ impl Store {
             kind,
             id,
             self.reader.as_deref(),
+            self.device_parent(rule, held.parent.as_deref(), id, None),
         )
         .unwrap_or_default();
         self.index.refile(kind, id, &readers);
@@ -272,6 +303,10 @@ impl Store {
         let Some(rule) = self.rules.get(kind) else {
             return collab_types::EVERY_MEMBER.to_owned();
         };
+        let parent = self
+            .removed
+            .get(&(kind.to_owned(), id.to_owned()))
+            .and_then(|held| held.parent.as_deref());
         readers_by_rule(
             rule,
             &self.author(kind, id),
@@ -279,15 +314,16 @@ impl Store {
             kind,
             id,
             self.reader.as_deref(),
+            self.device_parent(rule, parent, id, None),
         )
         .unwrap_or_default()
     }
 
-    /// The readers of the resource `id`, of whatever kind it is.
+    /// A child inherits the parent's current readers, even while the parent is still in a
+    /// document written under a previous rule.
     fn readers_of_id(&self, id: &str) -> Option<String> {
         let kind = self.index.kind_anywhere(id)?;
-        let held = self.index.get(&kind, id)?;
-        self.index.readers(&held.doc).map(str::to_owned)
+        self.index.filed(&kind, id).map(str::to_owned)
     }
 
     /// Whether the reader rule of `kind` places a record of it in a document other than its
@@ -396,6 +432,7 @@ impl Store {
                 &kind,
                 id,
                 self.reader.as_deref(),
+                self.device_parent(rule, resource.parent.as_deref(), id, None),
             )
             .map_err(|reason| Refusal::Underived(format!("a {kind}: {reason}")))?;
             if expected != readers {
@@ -427,6 +464,7 @@ fn readers_by_rule(
     kind: &str,
     id: &str,
     reader: Option<&dyn RecordReader>,
+    device_parent: Option<String>,
 ) -> Result<String, String> {
     let mut people: Vec<String> = match rule {
         ReaderRule::AuthorAnd { role } => {
@@ -446,6 +484,12 @@ fn readers_by_rule(
             let person = author
                 .person()
                 .ok_or("only its author reads it, and no person made it")?;
+            if let Some(parent) = device_parent {
+                if parent.strip_prefix(collab_types::DEVICE_READERS) != Some(person.as_str()) {
+                    return Err("its author cannot read the device-only record holding it".into());
+                }
+                return Ok(parent);
+            }
             // `author here`: theirs on this device, in a document that never leaves it.
             if *here {
                 return Ok(format!("{}{person}", collab_types::DEVICE_READERS));

@@ -75,6 +75,14 @@ fn given(mut state: InvocationState) -> InvocationState {
 /// Where an invocation runs: the provider, and the caller it runs as there.
 pub type Route = (Arc<dyn ActionProvider + Send + Sync>, Caller);
 
+/// A call on a device-only resource remains observable by its caller, but never appears
+/// among the workspace's invocations, even as a child of a listed call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Workspace,
+    Caller,
+}
+
 /// One invocation as the device recorded it.
 #[derive(Clone)]
 pub struct Recorded {
@@ -90,6 +98,7 @@ pub struct Recorded {
     pub sealed: Vec<String>,
     /// The workspace it acts in, when it acts in one.
     pub workspace: Option<String>,
+    visibility: Visibility,
     /// When it was asked for and when it ended, in ms since the epoch.
     pub started_ms: u64,
     pub ended_ms: Option<u64>,
@@ -625,6 +634,7 @@ impl Invocations {
             request: journaled,
             sealed,
             workspace: workspace.map(str::to_owned),
+            visibility: Visibility::Workspace,
             started_ms: tilo_clock::unix_now_ms(),
             ended_ms: None,
             state: None,
@@ -805,7 +815,7 @@ impl Invocations {
         recorded.state
     }
 
-    /// Every invocation this device was asked for in `workspace`, oldest first, each as the
+    /// Every workspace-visible invocation this device was asked for in `workspace`, oldest first, each as the
     /// device last heard it stands: what a listing of the workspace's invocations reads. The
     /// providers are asked behind this answer ([`Self::refresh`]), and a reader following the
     /// workspace hears of what they say through [`Self::watch`].
@@ -820,9 +830,10 @@ impl Invocations {
             kept.order
                 .values()
                 .filter(|id| {
-                    kept.by_id
-                        .get(*id)
-                        .is_some_and(|recorded| recorded.workspace.as_deref() == Some(workspace))
+                    kept.by_id.get(*id).is_some_and(|recorded| {
+                        recorded.visibility == Visibility::Workspace
+                            && recorded.workspace.as_deref() == Some(workspace)
+                    })
                 })
                 .copied()
                 .collect()
@@ -837,7 +848,13 @@ impl Invocations {
                 let kept = self.kept();
                 batch.iter().filter_map(|id| kept.record(id)).collect()
             };
-            listed.extend(records.iter().map(|recorded| self.copied(recorded)));
+            // Admission can resolve a device-only resource while the provider is refreshed.
+            listed.extend(
+                records
+                    .iter()
+                    .filter(|recorded| recorded.visibility == Visibility::Workspace)
+                    .map(|recorded| self.copied(recorded)),
+            );
         }
         listed
     }
@@ -847,6 +864,16 @@ impl Invocations {
     fn copied(&self, recorded: &Recorded) -> Recorded {
         self.past_the_lock();
         recorded.clone()
+    }
+
+    /// The dispatch resolved this call to a resource kept only on its author's device.
+    /// Keep its route and answer for the original caller, outside any workspace listing.
+    pub fn keep_on_device(&self, workspace: &str, id: &InvocationId) {
+        if let Some(recorded) = self.kept().by_id.get_mut(id)
+            && recorded.workspace.as_deref() == Some(workspace)
+        {
+            Arc::make_mut(recorded).visibility = Visibility::Caller;
+        }
     }
 
     /// Note that the model call `id` made cost `spend`: what the model endpoint writes as it
@@ -2610,6 +2637,7 @@ mod tests {
             request,
             sealed: Vec::new(),
             workspace: Some("w1".to_owned()),
+            visibility: Visibility::Workspace,
             started_ms: 0,
             ended_ms: None,
             state: Some(InvocationState::new(

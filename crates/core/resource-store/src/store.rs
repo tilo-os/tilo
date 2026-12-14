@@ -1374,7 +1374,15 @@ impl Store {
             .filled
             .entry((readers.to_owned(), owner.clone()))
             .or_default();
-        if filled.held >= DOCUMENT_LIMIT {
+        // A device-only record must lose its history as soon as it is removed. Automerge
+        // retains the old values until the whole document is dropped, so siblings that can
+        // outlive each other each need their own document.
+        let limit = if readers.starts_with(collab_types::DEVICE_READERS) {
+            1
+        } else {
+            DOCUMENT_LIMIT
+        };
+        if filled.held >= limit {
             filled.newest = filled.newest.saturating_add(1);
             filled.held = 0;
         }
@@ -2620,8 +2628,14 @@ impl Store {
         }
         for doc in &gone {
             self.forget_document(doc);
-            self.refused.remove(doc);
-            self.waiting.remove(doc);
+            if let Some(owner) = collab_types::placed_owner(doc)
+                && let Some(nested) = self.nested_in.get_mut(owner)
+            {
+                nested.remove(doc);
+                if nested.is_empty() {
+                    self.nested_in.remove(owner);
+                }
+            }
         }
         let removed: Vec<(String, String)> = self
             .removed
@@ -2629,10 +2643,14 @@ impl Store {
             .filter(|(_, removed)| gone.contains(&removed.doc))
             .map(|(key, _)| key.clone())
             .collect();
-        for key in removed {
-            self.removed.remove(&key);
-            for under in self.removed_under.values_mut() {
-                under.remove(&key);
+        for (kind, id) in removed {
+            self.unremove(&kind, &id);
+            self.nested_at.remove(&id);
+            if let Some(earlier) = self.held_before.get_mut(&id) {
+                earlier.retain(|doc| !gone.contains(doc));
+                if earlier.is_empty() {
+                    self.held_before.remove(&id);
+                }
             }
         }
         self.removed_under.retain(|_, under| !under.is_empty());
@@ -3703,9 +3721,9 @@ impl Store {
         // What the store holds of a kind whose rule it takes now is read as that rule says.
         let ruled: Vec<String> = schema
             .readers
-            .keys()
-            .filter(|kind| !self.rules.contains_key(kind.as_str()))
-            .cloned()
+            .iter()
+            .filter(|(kind, rule)| self.rules.get(kind.as_str()) != Some(*rule))
+            .map(|(kind, _)| kind.clone())
             .collect();
         Arc::make_mut(&mut self.rules).extend(schema.readers);
         // A kind may be declared by more than one app (the platform's own kinds ship with every

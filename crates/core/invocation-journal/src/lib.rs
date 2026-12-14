@@ -628,15 +628,56 @@ pub enum BarrierFailure {
     Terminal,
 }
 
+/// The broker resolved the action to a resource that lives on this device alone. Its
+/// private context is covered by the request digest. Only the outcome survives a restart.
+pub const DEVICE_ONLY: &str = "device_only";
+
+fn device_only(intent: &serde_json::Value) -> bool {
+    intent.get(DEVICE_ONLY).and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The status an effect receipt or a replay of a device-local action may expose. Neither
+/// an error code supplied by the app nor an id in a successful result is safe to retain.
+#[must_use]
+pub fn device_status(update: &InvocationUpdate) -> InvocationUpdate {
+    let invocation = update.invocation();
+    match update {
+        InvocationUpdate::Succeeded { .. } => InvocationUpdate::Succeeded {
+            invocation,
+            output: tilo_actions::ActionOutput::default(),
+        },
+        InvocationUpdate::Failed { error, .. } if error.code == "action_outcome_unknown" => {
+            unknown(invocation)
+        }
+        InvocationUpdate::Failed { .. } => InvocationUpdate::Failed {
+            invocation,
+            error: tilo_actions::ActionFailure {
+                code: "action_failed".to_owned(),
+                message: "The action failed on this device".to_owned(),
+                details: None,
+                retryable: false,
+            },
+        },
+        InvocationUpdate::Cancelled { .. } => InvocationUpdate::Cancelled {
+            invocation,
+            message: None,
+        },
+        InvocationUpdate::Accepted { .. }
+        | InvocationUpdate::Progress { .. }
+        | InvocationUpdate::Item { .. } => InvocationUpdate::Accepted { invocation },
+    }
+}
+
 /// `update` as the journal keeps a call whose action answers a secret
 /// ([`tilo_actions::SECRET_ANSWER_TAG`]): only that it was given. A record kept before the
 /// declaration carried the tag is rewritten the same way when the store is recovered, so no
 /// credential lies in the file or in the entries it rewrites.
-fn secret_answer_left_out(
-    action: Option<&serde_json::Value>,
-    update: InvocationUpdate,
-) -> InvocationUpdate {
-    let answers = action
+fn retained_update(intent: &serde_json::Value, update: InvocationUpdate) -> InvocationUpdate {
+    if device_only(intent) {
+        return device_status(&update);
+    }
+    let answers = intent
+        .get("action")
         .and_then(serde_json::Value::as_str)
         .is_some_and(tilo_actions::remote::answers_a_secret);
     match update {
@@ -755,8 +796,7 @@ impl InvocationJournal {
         for record in &mut journal.snapshot.records {
             // A record kept before its action's declaration carried the tag keeps none of the
             // answer either: the snapshot it is rewritten into holds no credential.
-            let left_out =
-                secret_answer_left_out(record.intent.get("action"), record.update.clone());
+            let left_out = retained_update(&record.intent, record.update.clone());
             if left_out != record.update {
                 record.update = left_out;
                 redacted = true;
@@ -1011,12 +1051,18 @@ impl InvocationJournal {
             return Err("invocation journal transition rejected".into());
         }
         if let Some(prepared) = &record.prepared_effect
-            && (update != prepared.update || uncertain)
+            && (uncertain || !prepared.matches(&record.intent, &update)?)
         {
             return Err("prepared effect requires its exact owner-accepted terminal".into());
         }
         let terminal = update.is_terminal();
-        record.update = secret_answer_left_out(record.intent.get("action"), update);
+        record.update = retained_update(&record.intent, update);
+        if device_only(&record.intent)
+            && let Some(prepared) = &mut record.prepared_effect
+        {
+            // The owner has accepted this exact terminal. Retire its comparison digest too.
+            prepared.update.clone_from(&record.update);
+        }
         record.uncertain = uncertain;
         if terminal {
             let settled = self
@@ -1112,8 +1158,7 @@ impl InvocationJournal {
         self.before = None;
         self.content_puts = Some(content_puts::ContentPutsStore::read(&self.root)?);
         for record in &mut self.snapshot.records {
-            record.update =
-                secret_answer_left_out(record.intent.get("action"), record.update.clone());
+            record.update = retained_update(&record.intent, record.update.clone());
             if !record.update.is_terminal() {
                 record.update = if record.prepared_effect.is_some() {
                     InvocationUpdate::Accepted {

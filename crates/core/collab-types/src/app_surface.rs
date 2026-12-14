@@ -407,6 +407,21 @@ impl Surfaces {
         self.named.lock_recover().get(app_id)?.file.clone()
     }
 
+    /// Whether this app's declaration keeps the resource on its author's device. Admission
+    /// checks the resolved kind, without copying the package's fields or verb schemas.
+    #[must_use]
+    pub fn kept_on_device(&self, app_id: &str, kind: &str) -> Option<bool> {
+        let file = self.surface_of(app_id)?;
+        let resource = file
+            .resources
+            .iter()
+            .find(|resource| resource.kind == kind)?;
+        Some(matches!(
+            resource.readers,
+            Some(tilo_actions::surface::ReaderRule::Author { here: true, .. })
+        ))
+    }
+
     /// The other apps known here whose surface reads a resource kind of `owner`'s
     /// ([`reads_app`]): the apps whose windows show what `owner` writes.
     #[must_use]
