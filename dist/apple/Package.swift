@@ -1,5 +1,15 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
+
+// An optional local, ASR-only FluidAudio checkout keeps normal package builds offline.
+// Without it, the desktop layer uses the same on-device dictation as the main window.
+let localVoice = Context.environment["TILO_FLUID_AUDIO"]
+let voicePackages: [Package.Dependency] = localVoice.map {
+    [.package(name: "FluidAudio", path: $0, traits: [])]
+} ?? []
+let voiceTargets: [Target.Dependency] = localVoice == nil ? [] : [
+    .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.macOS]))
+]
 
 // Tilo Shell and Tilo Assistant for the Mac and the iPhone: a native shell around Tilo's own
 // page alongside the native SwiftUI Assistant, local macOS context collectors, and TiloLive.
@@ -9,6 +19,7 @@ let package = Package(
     // The page draws with WebGPU and reaches its host over WebTransport. The system web view
     // has the first from OS 26 and the second from OS 26.4, so nothing older can show Tilo.
     platforms: [.macOS("26.4"), .iOS("26.4")],
+    dependencies: voicePackages,
     targets: [
         // What the shell decides without a web view: which site it opens and what of it it
         // shows, which addresses stay inside, what the page's title says, what a share hands over.
@@ -57,7 +68,7 @@ let package = Package(
             .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
         ]),
         // The views, shared by the Mac and the iPhone app. Dictation is the shell's.
-        .target(name: "AssistantUI", dependencies: ["AssistantCore", "AssistantClosed", "ShellCore", "ShellWeb"]),
+        .target(name: "AssistantUI", dependencies: ["AssistantCore", "AssistantClosed", "ShellCore", "ShellWeb"] + voiceTargets),
         // The content of the window's drawing, for tests and pictures. No app links it.
         .target(name: "AssistantDrawing", dependencies: ["AssistantCore"]),
         // Draws every screen to a picture with nothing on screen.
