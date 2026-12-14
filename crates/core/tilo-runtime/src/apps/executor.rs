@@ -358,17 +358,15 @@ impl super::Apps {
     /// connection? A native part, a task, a descendant or a replacement process
     /// gets no page access from sharing the Browser package's name.
     pub(crate) fn has_browser_window(&self, ticket: u64, workspace: &str, pid: u32) -> bool {
-        let held = self.tickets.decided.lock_recover();
-        let Some(launch) = held.get(&ticket) else {
-            return false;
-        };
-        launch.app == tilo_app_id::apps::BROWSER
-            && launch.workspace == workspace
-            && launch.kind == Kind::Package
-            && launch.window.is_some()
-            && !launch.windowless
-            && launch.member.is_none()
-            && matches!(launch.process, Process::Seat { pid: started, .. } if started == pid)
+        self.tickets.decided.lock_recover().get(&ticket).is_some_and(|launch| {
+            launch.app == tilo_app_id::apps::BROWSER
+                && launch.workspace == workspace
+                && launch.kind == Kind::Package
+                && launch.window.is_some()
+                && !launch.windowless
+                && launch.member.is_none()
+                && matches!(launch.process, Process::Seat { pid: started, .. } if started == pid)
+        })
     }
 
     /// Decide `ask`, the person's launch: refused before any process exists unless the app is

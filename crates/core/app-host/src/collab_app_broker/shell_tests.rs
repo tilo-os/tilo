@@ -1713,17 +1713,20 @@ fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
             Ok(Reply::Done),
             "the Browser answers the page and ends its call"
         );
-        let journal =
-            std::fs::read_to_string(asking.host.dir.path().join("invocations/records.json"))
-                .unwrap();
-        assert!(
-            journal.contains(&invocation.0.to_string()),
-            "the admission is durable"
-        );
-        assert!(journal.contains("request_digest"));
-        assert!(!journal.contains("private-title-4c18"));
-        assert!(!journal.contains("meet.example"));
+        check_private_receipt(&asking.host, invocation);
     })
+}
+
+fn check_private_receipt(host: &Device, invocation: tilo_actions::InvocationId) {
+    let journal =
+        std::fs::read_to_string(host.dir.path().join("invocations/records.json")).unwrap();
+    assert!(
+        journal.contains(&invocation.0.to_string()),
+        "the admission is durable"
+    );
+    assert!(journal.contains("request_digest"));
+    assert!(!journal.contains("private-title-4c18"));
+    assert!(!journal.contains("meet.example"));
 }
 
 /// The device, its shell linked to it, the Browser connected with window `window` and its surface
