@@ -609,7 +609,7 @@ impl PackageCache {
     }
 
     /// Whether this device found it cannot run `package` with the repositories `listed`.
-    fn cannot_run_under(&self, package: &str, listed: &str) -> bool {
+    pub(super) fn cannot_run_under(&self, package: &str, listed: &str) -> bool {
         self.writer
             .cannot_run
             .borrow()

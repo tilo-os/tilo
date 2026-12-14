@@ -855,14 +855,12 @@ fn check_native_target(
         .isa
         .for_arch(architecture)
         .map(|isa| isa.wire_label().to_string());
-    // The interfaces a version records are exactly the ones its signed manifest requires: a device
-    // decides what to offer from them before it has the package, so an entry must not understate
-    // them. A version published before versions recorded interfaces records none; entries keep such
-    // versions, and refusing them would refuse every update of their entry. `app` and the
-    // launcher check the signed manifest itself, so such a build still never installs or runs where
-    // its interfaces are not served.
-    let interfaces_bound =
-        target.interfaces.is_empty() || manifest.required_interface_wire() == target.interfaces;
+    // New entries carry every service version the installer checks. A signed entry keeps
+    // earlier versions, which named only the required services or carried no list. Accept
+    // those exact historical forms too. Installation still checks the complete manifest.
+    let interfaces_bound = target.interfaces.is_empty()
+        || manifest.interface_version_wire() == target.interfaces
+        || manifest.required_interface_wire() == target.interfaces;
     if manifest_isa.as_deref() != Some(target.isa.as_str())
         || manifest.package.native_runtime_binding() != target.runtime.as_deref()
         || !interfaces_bound
@@ -930,6 +928,55 @@ mod tests {
     use super::*;
     use tilo_app_package::Manifest;
     use tilo_app_package::pack::{SigningIdentity, pack};
+
+    #[test]
+    fn a_published_app_binds_optional_service_versions_for_selection_before_download() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[17; 32]);
+        let identity = SigningIdentity::from_signing_key(key.clone());
+        let (bytes, _) = signed_tapp_with(
+            &identity,
+            "x86_64 = \"v3\"",
+            "[sandbox.services]\ncollab = \"optional@1\"\ntilo-fs = \"optional@1\"\nsystem = \"required@1\"\n",
+        );
+        let entry = app_registry::publisher::build_entry(
+            &bytes,
+            "https://example.com/app.tapp",
+            &key,
+            app_registry::publisher::Platform::TiloOs,
+            None,
+            None,
+            None,
+            &registry_types::retention::RetentionPolicy::default(),
+        )
+        .unwrap();
+        assert!(registry_types::verify_entry_signature(&entry));
+        let version = &entry.versions[0];
+        let interfaces = &version.target().unwrap().interfaces;
+        let supported = |runtime| {
+            registry_types::ProvidedInterfaces::new(
+                [("system", 1), ("runtime", runtime)],
+                ["collab", "tilo-fs"],
+            )
+        };
+        assert!(supported(1).meets_wire(interfaces));
+        assert!(!supported(2).meets_wire(interfaces));
+        assert!(inspect_bytes(&entry, version, &bytes).is_ok());
+
+        let mut earlier = version.clone();
+        earlier.tapp_mut().unwrap().target.interfaces = vec!["system@1".into()];
+        assert!(inspect_bytes(&entry, &earlier, &bytes).is_ok());
+        for partial in [
+            vec!["collab@1", "system@1"],
+            vec!["collab@1", "system@1", "tilo-fs@2"],
+        ] {
+            earlier.tapp_mut().unwrap().target.interfaces =
+                partial.into_iter().map(str::to_owned).collect();
+            assert!(matches!(
+                inspect_bytes(&entry, &earlier, &bytes),
+                Err(BundleReviewError::TargetMismatch { .. })
+            ));
+        }
+    }
 
     tilo_test_env::scenario! {
         fn artifact_review_binds_what_is_signed;

@@ -59,8 +59,9 @@ pub(crate) fn follow_store(
     tilo_rt::part().spawn(async move {
         let mut stopped = failures.watch();
         let mut cannot_run = cache.watch_cannot_run();
+        let installed = Arc::clone(&cache);
         let stuck: Arc<Stuck> = Arc::new(move |workspace, release| {
-            failures.stopped(workspace, &release.app) || cache.cannot_run(&release.package)
+            failures.stopped(workspace, &release.app) || installed.cannot_run(&release.package)
         });
         tokio::select! {
             answered = serves.wait_for(|serves| *serves) => if answered.is_err() { return; },
@@ -73,7 +74,7 @@ pub(crate) fn follow_store(
         loop {
             let mut left_stuck = false;
             for summary in workspaces.copies().list().await {
-                left_stuck |= follow_store_in(&workspaces, &summary.workspace, &stuck)
+                left_stuck |= follow_store_in(&workspaces, &summary.workspace, &stuck, &cache)
                     .instrument(tracing::info_span!("store check", workspace = %summary.workspace))
                     .await;
             }
@@ -125,6 +126,7 @@ pub(crate) async fn follow_store_in(
     workspaces: &Arc<ServiceWorkspaces>,
     workspace: &str,
     stuck: &Arc<Stuck>,
+    cache: &super::packages::PackageCache,
 ) -> bool {
     let Some(Ok(installed)) = bounded(
         "read the apps",
@@ -159,12 +161,19 @@ pub(crate) async fn follow_store_in(
         "registries": registries.unwrap_or_default(),
     }))
     .unwrap_or_default();
+    let sources = serde_json::to_string(&registries).unwrap_or_default();
     let listed = tokio::task::spawn_blocking(move || {
         app_cli::config::with_registries(registries, app_cli::all_offers)
     });
-    let Some(Ok(listing)) = bounded("list the repositories", LISTING, listed).await else {
+    let Some(Ok(mut listing)) = bounded("list the repositories", LISTING, listed).await else {
         return any_stuck;
     };
+    // An older catalogue may have omitted a service version. If the follower
+    // already found that package unusable here, preserve the working release
+    // in every workspace that would fetch it from the same repositories.
+    listing
+        .apps
+        .retain(|offer| !cache.cannot_run_under(&offer.tapp_root_hash_hex, &sources));
     let mut left_stuck = false;
     for release in running {
         let was_stuck = stuck(workspace, &release);

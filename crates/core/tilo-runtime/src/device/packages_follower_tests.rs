@@ -59,6 +59,17 @@ fn author_bound_to(
     runtime: Option<&str>,
     optional: &[&str],
 ) -> Vec<u8> {
+    author_with_services(app, version, surface, runtime, optional, "")
+}
+
+fn author_with_services(
+    app: &str,
+    version: &str,
+    surface: Option<&str>,
+    runtime: Option<&str>,
+    optional: &[&str],
+    services: &str,
+) -> Vec<u8> {
     let identity = SigningIdentity::from_signing_key(SigningKey::from_bytes(&PUBLISHER));
     let publisher = hex::encode(identity.public_key_bytes());
     let dir = tempfile::tempdir().unwrap();
@@ -104,6 +115,9 @@ landlock = "strict"
 
 [sandbox.net]
 mode = "off"
+
+[sandbox.services]
+{services}
 
 [entrypoint]
 bin = "bin/app"
@@ -1166,7 +1180,7 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
     use crate::device::app_updates::{Stuck, follow_store_in};
 
     const APP: &str = "so.tilo.follows-the-store";
-    let (_dir, _cache, _env) = device();
+    let (_dir, cache, _env) = device();
     let old = author(APP, "0.1.0");
     let current = author(APP, "0.2.0");
     let registry = Registry::start(APP, "0.2.0", &current, current.clone()).listed();
@@ -1209,7 +1223,7 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
             },
         );
         let left_stuck = tilo_rt::app()
-            .block_on(follow_store_in(&workspaces, &workspace, &stuck))
+            .block_on(follow_store_in(&workspaces, &workspace, &stuck, &cache))
             .unwrap();
         let release = tilo_rt::app()
             .block_on(workspaces.copies().app_versions(&workspace))
@@ -1259,6 +1273,65 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
         ("0.2.0".to_owned(), current_package, false),
         "the newest release that runs here is the one to run, older or not"
     );
+}
+
+/// A package published when optional services were absent from the catalogue: an install in
+/// one workspace discovers it speaks an old version, and the automatic update in another
+/// workspace using that repository leaves its working build in place.
+#[test]
+fn a_release_the_device_cannot_run_keeps_out_of_the_next_workspace() {
+    use crate::device::app_updates::{Stuck, follow_store_in};
+
+    const APP: &str = "so.tilo.follows-compatible";
+    let (_dir, cache, _env) = device();
+    let newer = author_with_services(
+        APP,
+        "0.2.0",
+        Some(SPELLED),
+        None,
+        &[],
+        "collab = \"optional@1\"\ntilo-fs = \"optional@1\"",
+    );
+    let registry = Registry::start(APP, "0.2.0", &newer, newer.clone()).listed();
+    let rejected = release_of(APP, "0.2.0", &newer);
+    cache.fetch_offered(&rejected, &TrustLists::default(), &registry);
+    assert!(cache.cannot_run(&rejected.package));
+
+    let id = tilo_desktop_model::WorkspaceId::new();
+    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+        .block_on(crate::device::workspaces::ServiceWorkspaces::test_hosting_person(id))
+        .unwrap();
+    let workspace = id.to_string();
+    let local = &registry.registries[0];
+    ask_completes(
+        &workspaces,
+        &workspace,
+        "registry.add",
+        serde_json::json!({
+            "name": local.name, "url": local.base_url, "owner_key": local.owner_pubkey_hex,
+        }),
+    );
+    let held = release_of(APP, "0.1.0", &author_carrying(APP, "0.1.0", Some(SURFACE)));
+    ask_completes(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::governance::INSTALL_APP,
+        app_cli::device::release(
+            APP,
+            &held.version,
+            &held.surface,
+            &held.package,
+            &held.publisher,
+        ),
+    );
+    let stuck: Arc<Stuck> = Arc::new(|_, _| false);
+    let left_stuck = tilo_rt::app()
+        .block_on(follow_store_in(&workspaces, &workspace, &stuck, &cache))
+        .unwrap();
+    assert!(!left_stuck);
+    let kept = running(&workspaces, &workspace, APP);
+    assert_eq!(kept.package, held.package);
+    assert_eq!(kept.surface, held.surface);
 }
 
 // USER REQUIREMENT: a device that starts behind the store catches up then, not an hour later.

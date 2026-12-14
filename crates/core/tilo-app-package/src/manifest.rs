@@ -1384,10 +1384,7 @@ impl Manifest {
         self
     }
 
-    /// The system interfaces this package cannot work without: each
-    /// `required@N` service, sorted by name. What a registry version records
-    /// as its target's `interfaces`, and what a device checks against the
-    /// versions its OS serves before installing or running the package.
+    /// The services the launcher must connect, each marked `required@N`.
     #[must_use]
     pub fn required_interfaces(&self) -> Vec<registry_types::InterfaceRequirement> {
         self.sandbox
@@ -1419,8 +1416,21 @@ impl Manifest {
             .collect()
     }
 
-    /// [`Manifest::required_interfaces`] in the registry's wire form,
-    /// `<name>@<version>`.
+    /// All the versions the installer and launcher check, in the registry's
+    /// canonical wire order. Even a package whose services are all optional
+    /// speaks a particular version of each.
+    #[must_use]
+    pub fn interface_version_wire(&self) -> Vec<String> {
+        let mut wire: Vec<_> = self
+            .interface_versions()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        wire.sort();
+        wire
+    }
+
+    /// The required-only list in older signed registry entries.
     #[must_use]
     pub fn required_interface_wire(&self) -> Vec<String> {
         self.required_interfaces()

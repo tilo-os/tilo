@@ -493,7 +493,7 @@ fn native_binding(
                 .package
                 .native_runtime_binding()
                 .map(str::to_string),
-            interfaces: checked.manifest.required_interface_wire(),
+            interfaces: checked.manifest.interface_version_wire(),
         },
     })
 }

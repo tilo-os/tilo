@@ -436,9 +436,10 @@ pub struct RegistryTarget {
     /// (`tilo-runtime/<version>+native.<32 hex>`); optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
-    /// System interfaces the build requires, `<name>@<version>`, sorted:
-    /// the required services of its manifest. A device offers the version
-    /// only when its OS serves every one; see [`crate::interfaces`].
+    /// System interfaces the build speaks, `<name>@<version>`, sorted.
+    /// A device offers the version only when its OS serves every one,
+    /// including the versions of optional services. Older publications
+    /// listed only required services or carried no list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<String>,
 }
