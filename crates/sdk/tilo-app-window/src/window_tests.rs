@@ -3944,6 +3944,10 @@ fn a_bound_entry_takes_the_next_typing_after_it_sends() {
 /// unsent edits when a send fails (no clearing `ToUi::Bound`), clears when the app sends an empty
 /// `ToUi::Bound` after success, and sends the next turn without concatenating the previous prompt.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end composer send, failure retention, and clear sequence"
+)]
 fn a_rich_composer_repeats_sends_with_enter_and_ctrl_enter_and_keeps_draft_on_failure() {
     use wire::Event;
     let rich = |text: &str| {

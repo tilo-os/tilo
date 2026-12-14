@@ -164,7 +164,7 @@ pub(super) async fn studio(root: &SigningKey, state: &std::path::Path) -> Studio
     let (laptop_key, laptop_cert) = enrol(root, "laptop", DeviceCapabilities::primary());
     let server = start_kept_server(
         state.join("server"),
-        &root,
+        root,
         server_key.clone(),
         server_cert.clone(),
     )
@@ -1429,7 +1429,7 @@ async fn servers_host(root: &SigningKey) -> ServersHost {
     let server = start_kept_server_with(
         tilo_server_protocol::config::ServerConfig::default(),
         state.path().join("server"),
-        &root,
+        root,
         server_key,
         server_cert.clone(),
     )

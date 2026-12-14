@@ -164,6 +164,10 @@ impl WebWindow {
     }
 
     /// Apply one protocol message from the app instance.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches every ToUi protocol message variant"
+    )]
     pub fn apply(&mut self, msg: ToUi) {
         match msg {
             ToUi::Open {
@@ -452,6 +456,10 @@ impl WebWindow {
 
     /// Render a single [`Node`]: dispatches every `ui.<Name>` component to its co-located
     /// `impl WebRender for W` in `crates/ui/*`, and handles layout primitives & part-only items.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches components and layout primitives to semantic HTML"
+    )]
     pub(crate) fn render_node(&self, level: Level, node: &Node, out: &mut String) {
         if let Some(name) = component_name(&node.kind) {
             if let Some(desc) = catalogue().get(name) {
@@ -474,13 +482,13 @@ impl WebWindow {
                     desc: Some(desc),
                 };
                 let mut ctx = WebRenderCtx::new(&mut host);
-                match components().render_web(name, &mut source, &mut ctx, out) {
-                    Ok(true) => return,
-                    Ok(false) => {}
-                    Err(_) => {
-                        // Part-only component (e.g. ui.NavItem, ui.NavSection, ui.Property,
-                        // ui.Fact, ui.MenuItem) or incomplete props: fall through to part renderer.
-                    }
+                // Part-only components (e.g. ui.NavItem, ui.NavSection, ui.Property,
+                // ui.Fact, ui.MenuItem) or incomplete props return Ok(false)/Err and fall through.
+                if matches!(
+                    components().render_web(name, &mut source, &mut ctx, out),
+                    Ok(true)
+                ) {
+                    return;
                 }
             }
             self.render_part_component(level, name, node, out);
@@ -696,6 +704,10 @@ impl WebWindow {
 
     /// Render slot/part-only components (`ui.NavItem`, `ui.NavSection`, `ui.MenuItem`, `ui.Property`,
     /// `ui.Fact`, `ui.DataTableRow`, `ui.BoardList`, etc.) that stand inside a parent's part slot.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "renders part-only components that stand inside parent part slots"
+    )]
     fn render_part_component(&self, level: Level, name: &str, node: &Node, out: &mut String) {
         match name {
             "NavSection" => {
@@ -836,7 +848,7 @@ impl WebWindow {
                     let _ = write!(
                         out,
                         " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
-                        depth * 20
+                        depth.saturating_mul(20)
                     );
                 }
                 write_node_key(node, out);
@@ -1045,7 +1057,7 @@ impl WebWindow {
                     let _ = write!(
                         out,
                         " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
-                        10 + depth * 18
+                        depth.saturating_mul(18).saturating_add(10)
                     );
                 }
                 write_node_key(node, out);
@@ -1204,7 +1216,7 @@ impl WebWindow {
                 if icon_only {
                     cls.push_str(" icon-only");
                 }
-                let dis = if !enabled { " disabled" } else { "" };
+                let dis = if enabled { "" } else { " disabled" };
                 let _ = write!(out, "<button type=\"button\" class=\"{cls}\"{dis}");
                 write_node_key(node, out);
                 if enabled {
@@ -1663,7 +1675,7 @@ impl Source for WebNodeSource<'_> {
                     desc: cdesc,
                 };
                 read(&mut child_src)?;
-                count += 1;
+                count = count.saturating_add(1);
             }
         }
         Ok(count)
@@ -1871,7 +1883,7 @@ fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     if !is_col && node.props.get("wrap").and_then(wire_bool) == Some(true) {
         css.push_str("flex-wrap:wrap;");
     }
-    if node.props.get("fill").is_some() {
+    if node.props.contains_key("fill") {
         if is_col {
             css.push_str("flex:1 1 0%;");
         } else {
@@ -2161,7 +2173,7 @@ mod tests {
         let thread_html = window.render();
         assert!(thread_html.contains("<textarea"));
         assert!(thread_html.contains(r#"data-record="thread-1""#));
-        assert!(!thread_html.contains(r#"data-field="#));
+        assert!(!thread_html.contains("data-field="));
 
         // Switching between distinct state bindings on the same resource updates `data-field`.
         window.apply(open_composer(
