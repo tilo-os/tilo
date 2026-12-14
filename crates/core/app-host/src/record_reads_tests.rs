@@ -368,6 +368,23 @@ async fn write_with(
     reads.may_write(&caller, &address).await
 }
 
+/// The Notes records `caller`'s listing of `workspace` holds through `reads`, by record.
+async fn listed_with(
+    reads: std::sync::Arc<dyn ResourceReads>,
+    caller: &Caller,
+    workspace: &str,
+) -> Result<Vec<String>, ActionCallError> {
+    let caller = caller.clone();
+    let mut records: Vec<String> = reads
+        .list(&caller, workspace, NOTES)
+        .await?
+        .into_iter()
+        .map(|listed| listed.address.record)
+        .collect();
+    records.sort();
+    Ok(records)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_reads_the_workspace_records_its_grant_and_its_person_allow() {
     let h = host().await;
@@ -993,6 +1010,75 @@ async fn a_grant_that_reads_a_record_alone_changes_nothing_of_it() {
     .await;
     let write = write_with(reads, &bo(NOTES), &h.kitchen, NOTES, SHARED).await;
     assert!(write.is_ok(), "{write:?}");
+    h.server.shutdown().await;
+}
+
+/// A list of the workspace's records holds what its reader may read, and nothing else: a record
+/// the workspace keeps from the reader is simply missing, never shown as refused. The person
+/// sees both of their records; the agent the workspace admits sees the ordinary one and not the
+/// private one; and a computer that is not one of the person's own sees only the one record the
+/// person granted it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_holds_only_the_records_its_caller_may_read() {
+    let h = host().await;
+    h.admit_scribe().await;
+    // Another person's computer, on an operating system Tilo does not control, which this
+    // workspace never admitted: the owner grants its person read of the private record alone.
+    let (_, notebook_cert) = device_cert(
+        &SigningKey::from_bytes(&[6; 32]),
+        "Notebook",
+        DeviceCapabilities {
+            foreign: true,
+            ..DeviceCapabilities::member()
+        },
+    );
+    let notebook_person = hex::encode(notebook_cert.user_public_key);
+    h.grant(
+        &h.kitchen,
+        vec![Grant::new(
+            "notebook:private",
+            Grantee::person(notebook_person),
+            TreePath::workspace(&h.kitchen)
+                .app(NOTES)
+                .resource("private"),
+            KindSet::READ,
+            Answer::Allow,
+            Grantee::person(h.person.clone()),
+        )],
+    )
+    .await;
+    let notebook = Caller::authenticated(
+        notebook_cert.user_public_key,
+        notebook_cert.device_public_key,
+    )
+    .in_workspace(h.kitchen.clone())
+    .from_foreign_device(true);
+    let reads: std::sync::Arc<dyn ResourceReads> = h.workspaces().resource_reads();
+    assert_eq!(
+        listed_with(std::sync::Arc::clone(&reads), &h.person(), &h.kitchen)
+            .await
+            .expect("the person lists their workspace"),
+        ["private", SHARED],
+        "the person lists both records, so a list is not empty for everyone"
+    );
+    assert_eq!(
+        listed_with(
+            std::sync::Arc::clone(&reads),
+            &h.agent("scribe", &h.kitchen),
+            &h.kitchen
+        )
+        .await
+        .expect("the agent lists the workspace it reads"),
+        [SHARED],
+        "the agent lists the record it reads, and the private one it may not is missing"
+    );
+    assert_eq!(
+        listed_with(std::sync::Arc::clone(&reads), &notebook, &h.kitchen)
+            .await
+            .expect("the foreign computer lists the workspace it may read"),
+        ["private"],
+        "it lists the record its person is granted, and the other is missing"
+    );
     h.server.shutdown().await;
 }
 
