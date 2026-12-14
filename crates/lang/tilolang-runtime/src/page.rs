@@ -8,6 +8,12 @@
 
 /// Where a page call reaches: the page the app's window shows, asked one call at a time.
 pub trait PageHost {
+    /// Whether an action on this resource can use the engine. An engine bound to one
+    /// document checks this for every invocation, including a step of a larger action.
+    fn serves(&self, _target: &crate::ResourceRef) -> bool {
+        true
+    }
+
     /// Do `request` (the page protocol's own request, as JSON text) on the page, and answer
     /// what it answered, as JSON text.
     ///

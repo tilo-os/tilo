@@ -239,6 +239,14 @@ impl Package {
         self.meta.views.iter().find(|v| v.id == id)
     }
 
+    pub fn state(&self, id: &str) -> Option<&StateMeta> {
+        self.meta
+            .views
+            .iter()
+            .flat_map(|view| &view.state)
+            .find(|state| state.id == id)
+    }
+
     pub fn fn_(&self, id: &str) -> Option<&FnMeta> {
         self.meta.fns.iter().find(|f| f.id == id)
     }
@@ -555,14 +563,7 @@ impl Registry {
 
     /// The `state` declaration with this id.
     pub fn state_meta(&self, id: &str) -> Option<StateMeta> {
-        self.packages().iter().find_map(|p| {
-            p.meta
-                .views
-                .iter()
-                .flat_map(|v| v.state.iter())
-                .find(|s| s.id == id)
-                .cloned()
-        })
+        self.packages().iter().find_map(|p| p.state(id).cloned())
     }
 
     /// The enum with this type id.

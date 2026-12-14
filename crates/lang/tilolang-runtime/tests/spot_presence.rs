@@ -233,5 +233,55 @@ view board(b: Board) {
                 "a pointer leaves no write in the person's record"
             );
         }
+
+        phase a_bound_kept_input_and_its_delayed_preview_stay_in_the_window;
+        {
+            let app = App::compile(r#"app so.tilo.drafts "Drafts"
+type Board {
+    title: Text
+}
+view board(b: Board) {
+    state draft: Text = "" kept
+    state filter: Text = ""
+    entry(draft)
+    ui.TextInput(bind: filter, placeholder: "Filter")
+}
+view entry(typed: State<Text>) {
+    state preview: Text = "" kept
+    ui.TextInput(bind: typed, placeholder: "Draft")
+    if typed != preview {
+        ui.Timer(after: 0.15, restart: typed) {
+            on tick: set(preview, typed)
+        }
+    }
+    ui.Text(value: "{typed} / {preview}")
+}
+"#, &[]);
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+            app.load(&rt);
+            let board = rt.create("Board").unwrap();
+            let open = |window| rt.open_window(
+                &me(), window, &app.view("board"), vec![Value::resource(&board)]
+            ).unwrap();
+            let mut view = open("first");
+            let input = of_kind(view.tree(), "ui.TextInput")[0].key.clone();
+            view.edit(&input, &Value::text("local")).unwrap();
+            let _ = view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["local / "]);
+            let timer = of_kind(view.tree(), "ui.Timer")[0].key.clone();
+            // The event reads the latest edit even before the window has drawn it.
+            view.edit(&input, &Value::text("private")).unwrap();
+            view.fire(&timer, "tick").unwrap();
+            let _ = view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["private / private"]);
+            assert!(of_kind(view.tree(), "ui.Timer").is_empty());
+            assert_eq!(texts(open("second").tree()), [" / "]);
+            assert!(rt.take_view_writes().is_empty());
+            let persisted = of_kind(view.tree(), "ui.TextInput")[1].key.clone();
+            view.edit(&persisted, &Value::text("ordinary")).unwrap();
+            let writes = rt.take_view_writes();
+            assert_eq!(writes.len(), 1);
+            assert_eq!(writes[0].1, Value::text("ordinary"));
+        }
     }
 }

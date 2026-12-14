@@ -219,17 +219,18 @@ impl ViewStates {
         self.slots.insert(key, (value, self.clock));
     }
 
-    /// Change a slot the person set in a view: kept as [`ViewStates::set`] keeps it, and once
-    /// for the host to write under the person's entries of the workspace's record. A slot that
-    /// already has `value` changed nothing — a view that sets the value it has while it runs is
-    /// no change of the person's — so nothing is handed over for it.
+    /// Update a slot the person edited in a view. A `kept` declaration changes only in this
+    /// window. The host saves other declared slots in the person's record. Writing the same
+    /// value again leaves the slot's generation and the pending writes unchanged.
     pub fn write(&mut self, key: StateKey, value: Value) {
         if matches!(self.slots.get(&key), Some((slot, _)) if *slot == value) {
             return;
         }
         self.restored.remove(&key);
-        self.set(key.clone(), value.clone());
-        self.writes.push((key, value));
+        if key.declared {
+            self.writes.push((key.clone(), value.clone()));
+        }
+        self.set(key, value);
     }
 
     /// Give back what the person changed since this was last asked: what the host keeps in

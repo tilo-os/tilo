@@ -289,6 +289,23 @@ impl Core {
         self.with_view(|vs| Ok(StateKey::view(vs.window.clone(), vs.viewer.clone(), state)))
     }
 
+    /// Bindings and arguments read at the event carry the declaration id alone. Resolve it
+    /// in the view's package, so a `kept` input edits the very slot that `kept_state` reads.
+    fn referenced_state(&self, id: i32) -> HResult<(StateKey, crate::meta::StateMeta)> {
+        let mut key = self.state_key(id)?;
+        let module = self.module_of_frame()?;
+        let Some(state) = self
+            .registry
+            .borrow()
+            .package(&module)
+            .and_then(|package| package.state(&key.state).cloned())
+        else {
+            return trap(format!("no view declares the state `{}`", key.state));
+        };
+        key.declared = !state.kept;
+        Ok((key, state))
+    }
+
     /// `state_shown(address, state)`: what the window showing `address` keeps of its declared
     /// `state`. Nothing until a window keeps one; the host keeps the answer as it moves.
     fn state_shown(&self, address_h: i32, state_h: i32) -> HResult<Option<Wasm>> {
@@ -383,7 +400,7 @@ impl Core {
     /// The view state slot itself, as an argument of an action reference: it is read when the
     /// event fires ([`Value::State`]).
     fn state_at(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
-        let key = self.state_key(a.h(0)?)?;
+        let (key, _) = self.referenced_state(a.h(0)?)?;
         let scalar = a.h(1)? != 0;
         self.ret_h(Value::State { key, scalar })
     }
@@ -408,18 +425,14 @@ impl Core {
     /// `bind: name`, or with `at` `bind: name.at(i)`: the place `at` of the list the state holds.
     fn bind_state(&self, a: &Args<'_>, at: Option<usize>) -> HResult<Option<Wasm>> {
         let node = self.node_index(a.h(0)?)?;
-        let key = self.state_key(a.h(1)?)?;
-        let (name, ty) = self
-            .registry
-            .borrow()
-            .state_meta(&key.state)
-            .map(|s| (s.name, s.ty))
-            .map_or_else(
-                || trap(format!("no view declares the state `{}`", key.state)),
-                Ok,
-            )?;
+        let (key, state) = self.referenced_state(a.h(1)?)?;
         let binding = Binding {
-            target: BindTarget::State { key, name, ty, at },
+            target: BindTarget::State {
+                key,
+                name: state.name,
+                ty: state.ty,
+                at,
+            },
             author: self.module_of_frame()?,
         };
         self.with_view(|vs| {

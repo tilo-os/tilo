@@ -579,6 +579,7 @@ impl Core {
         let meta = pkg
             .action(&aref.action)
             .ok_or_else(|| RuntimeError::NotFound(format!("action {}", aref.action)))?;
+        self.check_page_targets(meta, std::slice::from_ref(aref))?;
         Ok(ActionInfo {
             action: aref.action.clone(),
             app: AppId::from(pkg.meta.app.as_str()),
@@ -589,6 +590,26 @@ impl Core {
             admitted,
             contract: crate::authority::Contract::of(meta),
         })
+    }
+
+    /// A block, a nested action or a batch can name a different page from the one its
+    /// caller targeted. Check every target before any call touches the window's engine.
+    fn check_page_targets(
+        &self,
+        meta: &ActionMeta,
+        calls: &[ActionRef],
+    ) -> Result<(), RuntimeError> {
+        if meta.uses.iter().any(|capability| capability == "page")
+            && let Some(page) = self.page.borrow().as_ref()
+            && calls.iter().any(
+                |call| matches!(call.args.first(), Some(Value::Ref(r)) if !page.serves(&r.target)),
+            )
+        {
+            return Err(RuntimeError::NotFound(
+                "this window does not show that page".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     /// [`Self::decide`] of a call that `admitted` says the dispatch delivered, admitted for its
@@ -1359,6 +1380,7 @@ impl Core {
             .action(&first.action)
             .ok_or_else(|| RuntimeError::NotFound(format!("action {}", first.action)))?
             .clone();
+        self.check_page_targets(&meta, refs)?;
         // `many` is one change over many items: an action that calls another makes a change per
         // call, so it is no action `many` applies.
         if meta.invokes {

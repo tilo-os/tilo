@@ -892,11 +892,12 @@ impl Checker<'_> {
                 None => self.zero_of(&ty, d.name.span),
             };
             let args = vec![Ex::str(&id), Self::handle_of(fallback)];
+            let read = if d.kept { Imp::KeptGet } else { Imp::StateGet };
             let value = if ty.is_scalar() {
                 let boxed = Ty::Option(Box::new(ty.clone()));
-                Self::unwrap_opt(Ex::host(Imp::StateGet, args, boxed), &ty)
+                Self::unwrap_opt(Ex::host(read, args, boxed), &ty)
             } else {
-                Ex::host(Imp::StateGet, args, ty.clone())
+                Ex::host(read, args, ty.clone())
             };
             let local = self.declare(&d.name.name, ty.clone());
             self.emit(Stmt::Set(local, value));
@@ -906,7 +907,7 @@ impl Checker<'_> {
                     id: id.clone(),
                     ty: ty.clone(),
                     local,
-                    kept: false,
+                    kept: d.kept,
                 },
             );
             self.states.push((
@@ -916,7 +917,7 @@ impl Checker<'_> {
                     name: d.name.name.clone(),
                     id,
                     ty,
-                    kept: false,
+                    kept: d.kept,
                 },
             ));
         }
