@@ -267,8 +267,8 @@ pub struct Driver {
     /// press. An act the window completes itself (an assistive activation) is no input and names
     /// none.
     person_input: bool,
-    /// The serial last issued for the person's input; the next is it after one.
-    input_serial: u32,
+    /// The serial of the last press this driver delivered.
+    press_serial: u32,
     /// The window's bar, once the app is shown as a window of its own presents it
     /// ([`Self::present_in_window_bar`]). Boxed: the bar is tens of kilobytes inline, and a driver
     /// a test moves by value through its helpers would carry all of it on the stack.
@@ -318,6 +318,16 @@ const PRESS_FRAMES: usize = 8;
 const ANSWER_WAIT: tilo_process_services::time::Duration =
     tilo_process_services::time::Duration::from_secs(30);
 
+/// The serial the person's next press takes: one count for every window this process drives, as a
+/// compositor issues its serials for every surface of the seat, so two windows' presses never
+/// carry the same serial.
+fn next_input_serial() -> u32 {
+    static ISSUED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    ISSUED
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .wrapping_add(1)
+}
+
 impl Driver {
     /// The driver over `app`, a window the launch built
     /// ([`crate::launch::LaunchSpec::build_window`]), in a surface of `viewport` logical pixels,
@@ -359,7 +369,7 @@ impl Driver {
             root_role: None,
             frames: 0,
             person_input: false,
-            input_serial: 0,
+            press_serial: 0,
             bar: None,
             bar_at_rest: false,
             window: None,
@@ -1303,12 +1313,15 @@ impl Driver {
                 WindowEvent::KeyboardInput { event: key, .. }
                     if key.state == ElementState::Pressed =>
                 {
-                    self.input_serial = self.input_serial.wrapping_add(1);
-                    tilo_ui_base::press::note_event(event, self.input_serial);
+                    // A held key's repeat carries its press's serial, as a compositor sends it.
+                    if !key.repeat {
+                        self.press_serial = next_input_serial();
+                    }
+                    tilo_ui_base::press::note_event(event, self.press_serial);
                 }
                 WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) => {
-                    self.input_serial = self.input_serial.wrapping_add(1);
-                    tilo_ui_base::press::note_event(event, self.input_serial);
+                    self.press_serial = next_input_serial();
+                    tilo_ui_base::press::note_event(event, self.press_serial);
                 }
                 _ => {}
             }

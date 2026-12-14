@@ -121,7 +121,7 @@ fn note(
     let message = RemoteActionMessage::Invoke(request);
     if send(CollabRequest::RemoteAction {
         message,
-        press: tilo_ui_base::press::current(),
+        press: tilo_ui_base::press::take_for_call(),
     }) {
         true
     } else {
@@ -211,7 +211,7 @@ impl PagePrompts {
         let message = RemoteActionMessage::Invoke(request);
         if send(CollabRequest::RemoteAction {
             message,
-            press: tilo_ui_base::press::current(),
+            press: tilo_ui_base::press::take_for_call(),
         }) {
             self.raised.insert(key, Raised { invocation, no });
         } else {
@@ -344,6 +344,31 @@ mod tests {
         assert_eq!(arguments["origin"], "https://meet.example");
         assert_eq!(arguments["wants"], "camera");
         assert_eq!(arguments["id"], 7);
+    }
+
+    /// One click whose page asks for the camera and then the microphone: the first call carries
+    /// the person's press and runs as it, the second carries none and asks as the browser's own
+    /// call. A click in another window is a press of its own, which its first call carries.
+    #[test]
+    fn a_click_whose_page_asks_twice_carries_its_press_on_the_first_ask_only() {
+        let microphone = serde_json::json!({"raised": "permission", "id": 8,
+            "facts": {"origin": "https://meet.example", "wants": "microphone"}});
+        let mut prompts = PagePrompts::default();
+        let mut pressed = |prompt: &serde_json::Value| match raise(&mut prompts, prompt).as_slice()
+        {
+            [CollabRequest::RemoteAction { press, .. }] => *press,
+            sent => panic!("one call: {sent:?}"),
+        };
+        tilo_ui_base::press::note(5);
+        assert_eq!((pressed(&camera()), pressed(&microphone)), (Some(5), None));
+        tilo_ui_base::press::note(6);
+        let again =
+            serde_json::json!({"raised": "permission", "id": 9, "facts": {"wants": "camera"}});
+        assert_eq!(
+            pressed(&again),
+            Some(6),
+            "another window's click is a press of its own"
+        );
     }
 
     /// A call kept for the person is followed while it waits; once they decline it, it ends

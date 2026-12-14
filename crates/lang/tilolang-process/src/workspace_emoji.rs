@@ -384,7 +384,7 @@ impl FollowedEmoji {
         };
         if !manager.send(CollabRequest::RemoteAction {
             message: RemoteActionMessage::Invoke(request),
-            press: tilo_ui_base::press::current(),
+            press: tilo_ui_base::press::take_for_call(),
         }) {
             return Err(tilo_ui_base::i18n::widget_text(
                 "workspace-emoji-unavailable",

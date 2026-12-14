@@ -1192,6 +1192,11 @@ impl AppWindow {
         self.events.press()
     }
 
+    /// [`Self::input_press`] for the call made now, which it goes on alone.
+    pub(crate) fn take_input_press(&self) -> Option<u32> {
+        self.events.take_press()
+    }
+
     /// The person chose `address` from the window's command palette with `argument`, or pressed a
     /// control the app published the action for: the app runs it as their own step. `argument` is
     /// the palette's collected text or canonical JSON arguments, as a prompt or typed form encodes
@@ -3770,6 +3775,7 @@ impl AppWindow {
         // event: the window presses it as a control of its own, and the app runs it as the
         // person's own step, asking them where it must.
         if let Some(address) = self.hands_the_press_to_the_app(&event) {
+            let press = press.and_then(tilo_actions::remote::press_points::take);
             self.invoke_action(address, None, press);
             return;
         }
@@ -6743,7 +6749,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             // A key the window answers for an action no control of its tree declares: the action
             // runs from its address, as choosing it in the palette does.
             Press::RunAction(address) => {
-                let press = self.events.press();
+                let press = self.events.take_press();
                 self.invoke_action(address, None, press);
                 self.take_events();
             }

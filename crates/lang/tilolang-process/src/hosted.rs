@@ -3055,7 +3055,7 @@ impl Hosted {
         };
         if !self.connection.manager().send(CollabRequest::RemoteAction {
             message: RemoteActionMessage::Invoke(request),
-            press: tilo_ui_base::press::current(),
+            press: tilo_ui_base::press::take_for_call(),
         }) {
             tracing::warn!(%anchor, "a window was not asked to show a place");
         }
@@ -7274,13 +7274,11 @@ impl CallLink for WindowLink {
             None => Some(request),
         };
         if let Some(request) = request {
+            let press = tilo_ui_base::press::take_for(&request);
             let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
             self.manager
                 .borrow_mut()
-                .try_send(CollabRequest::RemoteAction {
-                    message,
-                    press: tilo_ui_base::press::current(),
-                })
+                .try_send(CollabRequest::RemoteAction { message, press })
                 .map_err(|error| error.to_string())?;
         }
         Ok(())

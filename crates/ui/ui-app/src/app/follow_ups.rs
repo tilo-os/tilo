@@ -42,7 +42,7 @@ impl App {
         if let Some(continuation) = self.actions.acting_for.get_mut(&running) {
             continuation.outstanding.insert(request_id);
         }
-        self.send_own_invocation(request);
+        self.send_own_invocation(request, None);
         Ok(tilo_ui_base::widget::ResourceOperationStart::Accepted)
     }
 

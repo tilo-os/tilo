@@ -84,3 +84,47 @@ fn deferred_server_preferred_client_routes_address_without_minting() {
     )));
     assert_eq!(counter(&app), 0);
 }
+
+/// A control's action the window does not offer here goes to the device's dispatch as the call the person's
+/// press made: the press the window routed to the control goes with it, though routing it marked
+/// it taken.
+#[test]
+fn a_routed_press_goes_with_the_call_the_dispatch_runs() {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut app = App::new_with_controlled_inputs(
+        State::new(),
+        Box::new(CounterCard::with_lazy_resource(deferred_counter_resource(
+            calls, true,
+        ))),
+    );
+    app.action_registry_mut()
+        .register::<CounterAction>(COUNTER_TYPE);
+    app.init_layout();
+    let sent = std::rc::Rc::new(RefCell::new(vec![]));
+    app.collaboration.manager =
+        CollaborationManager::with_peer_transport(HostedModelTransport(sent.clone()));
+    let create = tilo_actions::ActionAddress::new("test.counter", "create");
+    tilo_ui_base::press::forget();
+    tilo_ui_base::press::note(7);
+    let routed = tilo_ui_base::press::routing(Some(7), || {
+        tilo_ui_base::press::reached([create.clone()]);
+        tilo_ui_base::press::routed(&create)
+    });
+    let actor = tilo_actions::Actor::Member(app.local_author.clone());
+    app.invoke_resource_action(
+        ResourceInvocation::new(&create, &actor)
+            .approval(Some(&crate::app_core::TEST_APPROVAL))
+            .press(routed),
+    )
+    .unwrap();
+    tilo_ui_base::press::forget();
+    let presses: Vec<_> = sent
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            CollabRequest::RemoteAction { press, .. } => Some(*press),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(presses, [Some(7)]);
+}

@@ -9,8 +9,8 @@
 //! The serial is kept per thread: the window's events, and the controls that answer them, are
 //! that thread's.
 
-pub use tilo_actions::remote::press_points::current;
 use tilo_actions::remote::press_points::pressing;
+pub use tilo_actions::remote::press_points::{current, take_for, take_for_call};
 
 /// The window is handling a press delivered with `serial`: an invocation made while it handles
 /// it names it. Every other event leaves the press it follows where it was.
@@ -23,7 +23,12 @@ pub fn note_event(event: &winit::event::WindowEvent, serial: u32) {
         _ => false,
     };
     if press {
-        pressing(Some(serial));
+        // A held key's repeat comes with its press's serial: it is that press, not a new one.
+        if matches!(event, WindowEvent::KeyboardInput { event, .. } if event.repeat) {
+            pressing(Some(serial));
+        } else {
+            tilo_actions::remote::press_points::pressed_anew(serial);
+        }
         TOUCH.set(match event {
             WindowEvent::Touch(touch) => Some((touch.id, serial)),
             _ => None,
@@ -166,7 +171,8 @@ pub fn reached(actions: impl IntoIterator<Item = tilo_action_types::ActionAddres
 /// The press an invocation of `address` queued now was made in: while the window routes the
 /// person's input, the first invocation of an action the reached control is bound to is the
 /// press's, and every other invocation of that routing names none. `None` outside such a
-/// routing: a request a program, an agent or a timer makes inherits nothing.
+/// routing: a request a program, an agent or a timer makes inherits nothing. A press another
+/// call took already ([`take_for_call`]) is named by none.
 #[must_use]
 pub fn routed(address: &tilo_action_types::ActionAddress) -> Option<u32> {
     ROUTING.with(|routing| {
@@ -179,12 +185,12 @@ pub fn routed(address: &tilo_action_types::ActionAddress) -> Option<u32> {
         }
         let press = *press;
         *routing = Routing::Named;
-        press
+        press.and_then(tilo_actions::remote::press_points::take)
     })
 }
 
 pub fn forget() {
-    pressing(None);
+    tilo_actions::remote::press_points::forget();
 }
 
 #[cfg(test)]
@@ -226,6 +232,110 @@ mod tests {
         assert_eq!(of_touch(0), None, "a touch noted no serial for");
         forget();
         assert_eq!(current(), None);
+    }
+
+    /// An edit an effect submits for the invocation it runs, while the person's click waits:
+    /// the edit goes as that invocation's step, and the click's own call still carries the press.
+    #[test]
+    fn a_call_continuing_an_invocation_leaves_the_press_to_the_persons_call() {
+        forget();
+        note(9);
+        let target = tilo_actions::remote::RemoteActionTarget {
+            provider: "app".into(),
+            address: tilo_actions::ActionAddress::new("doc", "edit"),
+        };
+        let mut call = tilo_actions::remote::InvokeRequest::plain(target, Default::default());
+        call.on_behalf_of = Some(tilo_actions::InvocationId::new());
+        assert_eq!(take_for(&call), None, "the step takes no press");
+        call.on_behalf_of = None;
+        assert_eq!(take_for(&call), Some(9), "the click's call takes it");
+        forget();
+    }
+
+    /// One press that reaches two calls: the control's action the window routes it to takes the
+    /// press, and a call its code makes after carries none, so it is asked as the app's own, as
+    /// any call no press made, never refused as a press used twice. Whichever call comes first
+    /// takes it. A new press is the next call's, though it carries the serial the last one did.
+    #[allow(
+        unsafe_code,
+        reason = "winit's dummy device is how a test names no device"
+    )]
+    #[test]
+    fn one_press_goes_on_one_call_however_the_call_reaches_it() {
+        let open = tilo_action_types::ActionAddress::new("doc", "open");
+        for routed_first in [true, false] {
+            forget();
+            note(9);
+            let (first, second) = routing(Some(9), || {
+                reached([open.clone()]);
+                if routed_first {
+                    (routed(&open), take_for_call())
+                } else {
+                    (take_for_call(), routed(&open))
+                }
+            });
+            assert_eq!(
+                (first, second),
+                (Some(9), None),
+                "routed first: {routed_first}"
+            );
+        }
+        note_event(
+            &WindowEvent::MouseInput {
+                device_id: winit::event::DeviceId::dummy(),
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+            },
+            9,
+        );
+        assert_eq!(
+            take_for_call(),
+            Some(9),
+            "the new press goes on its first call"
+        );
+        let click = |serial| {
+            note_event(
+                &WindowEvent::MouseInput {
+                    device_id: winit::event::DeviceId::dummy(),
+                    state: ElementState::Pressed,
+                    button: MouseButton::Left,
+                },
+                serial,
+            );
+        };
+        click(10);
+        assert_eq!(take_for_call(), Some(10));
+        click(11);
+        assert_eq!(take_for_call(), Some(11));
+        // The earlier press, held and handed on after the newer one: its call went already.
+        note(10);
+        assert_eq!(
+            take_for_call(),
+            None,
+            "a press noted again goes on no second call"
+        );
+        forget();
+    }
+
+    /// A held key repeats with the serial of its press: the repeats are that press, already on
+    /// its call, so a call a repeat makes carries none and is asked as the app's own, as it is
+    /// for any call no press made, never refused as a press used twice.
+    #[test]
+    fn a_held_keys_repeat_is_its_press_not_a_new_one() {
+        use crate::synthetic_input::{key_event, keyboard_input};
+        use winit::keyboard::{Key, NamedKey};
+        forget();
+        let key = |repeat| {
+            let mut event = key_event(Key::Named(NamedKey::Enter), None, ElementState::Pressed);
+            event.repeat = repeat;
+            note_event(&keyboard_input(event), 20);
+        };
+        key(false);
+        assert_eq!(take_for_call(), Some(20), "the press goes on its call");
+        key(true);
+        assert_eq!(take_for_call(), None, "its repeat goes on no second call");
+        assert_eq!(current(), Some(20), "a repeat is still the press");
+        forget();
     }
 
     #[test]

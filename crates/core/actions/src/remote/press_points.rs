@@ -32,10 +32,66 @@ pub fn pressing(serial: Option<u32>) {
     NEWEST.with(|newest| newest.set(serial));
 }
 
-/// The newest press this thread handled: what a call made now names as the press it followed.
+/// The newest press this thread handled: the press it handles now, which routes input and
+/// places what the press opens. A call carries it only through [`take_for_call`].
 #[must_use]
 pub fn current() -> Option<u32> {
     NEWEST.with(std::cell::Cell::get)
+}
+
+/// How many of the latest presses this thread remembers a call took: enough for a press noted
+/// again after newer ones (input held and handed on, an assistive activation put back).
+const TAKEN_KEPT: usize = 16;
+
+thread_local! {
+    static TAKEN: std::cell::RefCell<std::collections::VecDeque<u32>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// The press a call made now carries: the one this thread handles, for the first call made under
+/// it only. Every later call under that press carries none and is decided as a call no press
+/// made, even once the press is noted again (input held and handed on as it).
+#[must_use]
+pub fn take_for_call() -> Option<u32> {
+    current().and_then(take)
+}
+
+/// The press of `serial` for the call made now, unless a call made earlier on this thread took
+/// it: the one rule by which a press goes on one call, however the call reaches it.
+#[must_use]
+pub fn take(serial: u32) -> Option<u32> {
+    TAKEN.with_borrow_mut(|taken| {
+        if taken.contains(&serial) {
+            return None;
+        }
+        if taken.len() == TAKEN_KEPT {
+            taken.pop_front();
+        }
+        taken.push_back(serial);
+        Some(serial)
+    })
+}
+
+/// [`take_for_call`] for `request`: a call continuing another invocation is decided as that
+/// invocation's step, never by a press, so it takes none and leaves the press to the call the
+/// person's press makes.
+#[must_use]
+pub fn take_for(request: &super::InvokeRequest) -> Option<u32> {
+    request.on_behalf_of.is_none().then(take_for_call).flatten()
+}
+
+/// The person pressed anew, and the press was delivered with `serial`: no call took this press yet,
+/// even where an earlier one carried the same serial, as after the compositor started over.
+pub fn pressed_anew(serial: u32) {
+    pressing(Some(serial));
+    TAKEN.with_borrow_mut(|taken| taken.retain(|took| *took != serial));
+}
+
+/// Forget the press this thread handles and the one a call took, so a test's press does not
+/// outlive it on a reused thread.
+pub fn forget() {
+    pressing(None);
+    TAKEN.with_borrow_mut(std::collections::VecDeque::clear);
 }
 
 /// The press of `serial` answered the control standing at `at` in its window.

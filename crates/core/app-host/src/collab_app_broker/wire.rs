@@ -863,26 +863,14 @@ impl JoinedChannel {
             let pressed = match &pressed_by {
                 Some(super::presses::Pressed::Here) => true,
                 Some(super::presses::Pressed::Signed(..)) => signed_press.is_some(),
-                // The member signed the press for another call than this one: the press is spent,
-                // and this call is refused rather than run as theirs or asked as the app's.
-                Some(super::presses::Pressed::Elsewhere) => {
+                // The press the call names proves no call of its: used by another, signed for
+                // another, or pressed past. The call is refused, never run as theirs or asked as
+                // the app's.
+                Some(super::presses::Pressed::Refused(reason)) => {
                     return match refusal(
                         &request.message,
                         tilo_actions::remote::ActionCallError::Refused {
-                            reason: "the press was for another action".to_owned(),
-                        },
-                    ) {
-                        Ok(answer) => answer.await,
-                        Err(error) => Err(error),
-                    };
-                }
-                // The compositor pressed past the serial in this window: the press this call says
-                // made it will never be attested, so the call is refused rather than held open.
-                Some(super::presses::Pressed::Never) => {
-                    return match refusal(
-                        &request.message,
-                        tilo_actions::remote::ActionCallError::Refused {
-                            reason: "the press never reached this window".to_owned(),
+                            reason: (*reason).to_owned(),
                         },
                     ) {
                         Ok(answer) => answer.await,
@@ -1083,8 +1071,11 @@ impl JoinedChannel {
                 // no longer a page that could receive its person's answer.
                 Some(_) if asking_route.is_some_and(|route| route.upgrade().is_none()) => answer,
                 Some((provider, caller, invoke)) => {
-                    // A call the person's press in this connection's window made asks there.
-                    let pressed = if super::app_asks::waits_for_yes(&answer) {
+                    // A call the person's press in this connection's window made asks there; a
+                    // call continuing another invocation asks where that one stands.
+                    let pressed = if super::app_asks::waits_for_yes(&answer)
+                        && (press.is_some() || invoke.on_behalf_of.is_none())
+                    {
                         state
                             .pressed_in_window(peer_id, press)
                             .map(|(window, at)| (window, at, press_control))

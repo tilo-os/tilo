@@ -1801,7 +1801,6 @@ struct PressedAsking {
 /// presses its window and another saw.
 fn pressed_asking(window: u64) -> Driven<'static, PressedAsking> {
     Box::pin(async move {
-        use runtime_collab::wire::shell::{ShellCall, ShellReply};
         let home = device_identity();
         let host = device_with_shell().await;
         let workspaces = host.record_host.workspaces().clone();
@@ -1829,26 +1828,9 @@ fn pressed_asking(window: u64) -> Driven<'static, PressedAsking> {
         let store = workspaces
             .asked_store()
             .expect("the daemon keeps asked records");
-        // The compositor saw the person press the Browser's window at (140, 62), press a key in
-        // it, and press in another window.
+        // The compositor saw the person press the Browser's window at (140, 62).
         let point = PressPoint { x: 140, y: 62 };
-        for (pressed_window, serial, at) in [
-            (window, 5, Some(point)),
-            (window, 7, None),
-            (window.saturating_add(1), 6, None),
-        ] {
-            assert_eq!(
-                host.shell
-                    .call(ShellCall::Press {
-                        window: pressed_window,
-                        serial,
-                        at,
-                    })
-                    .await
-                    .expect("the shell link takes the press"),
-                ShellReply::Pressed
-            );
-        }
+        attest(&host, (window, 5), Some(point)).await;
         PressedAsking {
             _home: home,
             host,
@@ -1860,6 +1842,14 @@ fn pressed_asking(window: u64) -> Driven<'static, PressedAsking> {
             point,
         }
     })
+}
+
+/// The compositor attests the person's press of `serial` in `window`, at `at` in it.
+async fn attest(host: &Device, (window, serial): (u64, u32), at: Option<PressPoint>) {
+    use runtime_collab::wire::shell::{ShellCall, ShellReply};
+    let call = ShellCall::Press { window, serial, at };
+    let reply = host.shell.call(call).await;
+    assert_eq!(reply.expect("the link takes it"), ShellReply::Pressed);
 }
 
 /// Raise the Browser's call for the page's prompt `prompt` naming the press `press`, its window
@@ -1912,8 +1902,9 @@ fn pressed_prompt<'a>(
 }
 
 /// Each prompt the Browser raises keeps where the compositor says its press was and the control
-/// the press answered, which its window says; a call no press proved, or one naming another
-/// window's press, stands in the Browser's window with no point of its own.
+/// the press answered, which its window says; one with no press stands at the person's latest
+/// press in the Browser's window. Once they press elsewhere, a call no press proved, or one naming
+/// another window's press, stands in the Browser's window with no point of its own.
 fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
     Box::pin(async move {
         let in_window = |at, control| {
@@ -1948,20 +1939,27 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
             in_window(Some(asking.point), None),
             "the question keeps the press in the Browser's window"
         );
+        // The page asks again under the same click: the press went with the first call, so this
+        // one carries none, and still stands where the person pressed, as the app's own call.
+        let (stands, by) = pressed_prompt(
+            &mut asking.browser,
+            &asking.channel,
+            &asking.host,
+            &asking.store,
+            (10, "https://meet.example", "microphone"),
+            (None, Some(control)),
+        )
+        .await;
         assert_eq!(
-            pressed_prompt(
-                &mut asking.browser,
-                &asking.channel,
-                &asking.host,
-                &asking.store,
-                (10, "https://meet.example", "camera"),
-                (Some(5), Some(control)),
-            )
-            .await
-            .0,
+            stands,
             in_window(Some(asking.point), Some(control)),
-            "a pointer's press keeps both where it landed and the control it answered"
+            "a second prompt of one click stands where it landed, by the control it answered"
         );
+        assert!(matches!(
+            &by,
+            tilo_actions::remote::asked::AskedBy::App { .. }
+        ));
+        attest(&asking.host, (asking.window, 7), None).await;
         assert_eq!(
             pressed_prompt(
                 &mut asking.browser,
@@ -1976,6 +1974,8 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
             in_window(None, Some(control)),
             "a key press has no point: it keeps the control its window says the key answered"
         );
+        // The person presses in another window: a call with no press stands at none of theirs.
+        attest(&asking.host, (asking.window.saturating_add(1), 6), None).await;
         let (stands, by) = pressed_prompt(
             &mut asking.browser,
             &asking.channel,

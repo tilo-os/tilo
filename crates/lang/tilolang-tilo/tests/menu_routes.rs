@@ -227,12 +227,22 @@ fn a_menu_rows_a_view_binds_are_their_actions_places() {
         panic!("the row is the action's one route: {routes:?}");
     };
     let bounds = route.bounds.expect("the row is laid out");
+    harness.note_person_input(true);
     harness.click_at(bounds.center().x, bounds.center().y);
+    // The instance runs on a thread of its own, which never saw the window take the press.
+    let serial = tilo_actions::remote::press_points::current().expect("the person pressed");
+    tilo_actions::remote::press_points::pressed_anew(serial);
     exchange(&mut instance, &mut harness);
+    let chosen = instance.take_chosen().expect("the press runs the action");
     assert_eq!(
-        instance.take_chosen().map(|chosen| chosen.address),
-        Some(unfile.address.clone()),
+        chosen.address, unfile.address,
         "one press runs the action once, through the API"
     );
     assert!(instance.take_chosen().is_none(), "and not a second action");
+    // The press went with that call: one the app makes after it carries none.
+    assert_eq!(
+        chosen.by,
+        tilo_render_protocol::patch::InvokedBy::Pressed(serial)
+    );
+    assert_eq!(tilo_actions::remote::press_points::take_for_call(), None);
 }

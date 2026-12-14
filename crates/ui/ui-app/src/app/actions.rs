@@ -524,13 +524,20 @@ impl App {
     /// behind any invocation made before it, while the route cannot carry
     /// that surface yet.
     #[cfg(feature = "model")]
-    fn send_own_invocation(&mut self, request: tilo_actions::remote::InvokeRequest) {
+    fn send_own_invocation(
+        &mut self,
+        request: tilo_actions::remote::InvokeRequest,
+        press: Option<u32>,
+    ) {
+        // The press the invocation was made with, which the window routed to it, goes with it;
+        // one made with none takes the press only where no other call took it.
+        let press = press.or_else(|| tilo_ui_base::press::take_for(&request));
         self.actions
             .held_own_invocations
             .push_back(HeldOwnInvocation {
                 request,
                 since: tilo_process_services::time::now(),
-                press: tilo_ui_base::press::current(),
+                press,
             });
         self.publish_action_surface();
         // Still waiting, and the first to wait: a route that never opens brings
@@ -890,7 +897,7 @@ impl App {
         address: &tilo_actions::ActionAddress,
         typed_arguments: Option<&serde_json::Map<String, serde_json::Value>>,
         argument: Option<&str>,
-        asks: bool,
+        (asks, press): (bool, Option<u32>),
     ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
         let mut made = None;
         // A window opens at once on its local replica and joins its workspace in the
@@ -917,7 +924,7 @@ impl App {
             self.actions
                 .broker_requests
                 .insert(BrokerReply::Receipt(request.invocation), request_id);
-            self.send_own_invocation(request);
+            self.send_own_invocation(request, press);
         }
         Ok(started)
     }
@@ -1040,7 +1047,12 @@ impl App {
             && spec.locus == tilo_actions::ExecutionLocus::ServerPreferred
             && !broker_admitted
         {
-            return self.invoke_via_broker(address, broker_arguments, broker_argument, false);
+            return self.invoke_via_broker(
+                address,
+                broker_arguments,
+                broker_argument,
+                (false, press),
+            );
         }
         let source_invocation = broker_admitted.then_some(invocation).flatten();
         debug_assert!(
@@ -1060,7 +1072,12 @@ impl App {
             ));
         }
         if action.locus() == tilo_actions::ExecutionLocus::ServerPreferred && !broker_admitted {
-            return self.invoke_via_broker(address, broker_arguments, broker_argument, false);
+            return self.invoke_via_broker(
+                address,
+                broker_arguments,
+                broker_argument,
+                (false, press),
+            );
         }
         // Only admitted local document execution owns a new change boundary.
         // Encoding failures and broker routing must leave the caller's pending
@@ -1356,7 +1373,12 @@ impl App {
             && !broker_admitted
             && self.collaboration.manager.is_connected()
         {
-            return self.invoke_via_broker(address, typed_arguments.as_ref(), argument, false);
+            return self.invoke_via_broker(
+                address,
+                typed_arguments.as_ref(),
+                argument,
+                (false, press),
+            );
         }
         if kind == tilo_actions::OperationKind::Document {
             let request = ResourceInvocation::new(address, actor)
@@ -2464,9 +2486,10 @@ impl crate::session_api::SessionApi for BrokerApi<'_> {
         self.admit(request_id, operation)?;
         self.broker_requests
             .insert(BrokerReply::Receipt(request.invocation), request_id);
+        let press = tilo_ui_base::press::take_for(&request);
         self.manager.send(CollabRequest::RemoteAction {
             message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
-            press: tilo_ui_base::press::current(),
+            press,
         });
         Ok(tilo_ui_base::widget::ResourceOperationStart::Accepted)
     }

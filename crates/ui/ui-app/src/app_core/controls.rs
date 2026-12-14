@@ -74,7 +74,8 @@ impl crate::app::App {
         match self.invoke_chosen_address(&request) {
             Err(ApiError::ConfirmationRequired) => {
                 let (arg, typed) = pending.api_arguments();
-                self.invoke_via_broker(&pending.address, typed.as_ref(), arg.as_deref(), true)
+                let asks = (true, pending.press);
+                self.invoke_via_broker(&pending.address, typed.as_ref(), arg.as_deref(), asks)
             }
             started => started,
         }
@@ -86,9 +87,10 @@ impl crate::app::App {
         &mut self,
         address: &ActionAddress,
         arguments: &serde_json::Map<String, serde_json::Value>,
+        press: Option<u32>,
     ) -> bool {
         let arg = json_argument(arguments);
-        match self.invoke_via_broker(address, Some(arguments), Some(arg.as_str()), true) {
+        match self.invoke_via_broker(address, Some(arguments), Some(arg.as_str()), (true, press)) {
             Ok(_) => true,
             Err(error) => {
                 self.refuse_visibly(&error);
@@ -167,7 +169,7 @@ impl crate::app::App {
                     &intent.address,
                     Some(&intent.arguments),
                     Some(arg.as_str()),
-                    asks,
+                    (asks, intent.press),
                 );
                 if let Err(error) = &started {
                     self.refuse_visibly(error);
@@ -238,7 +240,7 @@ impl crate::app::App {
         match result {
             Ok(_) => true,
             Err(ApiError::ConfirmationRequired) if acting.is_none() && says_refusal => {
-                self.press_through_device(&intent.address, &intent.arguments)
+                self.press_through_device(&intent.address, &intent.arguments, intent.press)
             }
             Err(error) => {
                 tracing::warn!(resource = %intent.address.resource, action = %intent.address.action, %error, ?origin, "action-bound control invocation refused");

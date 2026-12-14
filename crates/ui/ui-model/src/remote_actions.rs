@@ -851,11 +851,13 @@ impl RemoteActions {
                     Some((Arc::clone(provider), caller.clone()))
                 }
             };
-            // Only an invocation can run as the person: what a call names is the press behind it.
-            let press = matches!(message, RemoteActionMessage::Invoke(_))
-                .then(tilo_ui_base::press::current)
-                .flatten();
             if served.is_none() {
+                // Only an invocation sent on can run as the person: what it names is the press
+                // behind it. A call served here never reaches the dispatch, and takes none.
+                let press = match &message {
+                    RemoteActionMessage::Invoke(request) => tilo_ui_base::press::take_for(request),
+                    _ => None,
+                };
                 inner.outbox.push((message, press));
                 inner.wake.wake();
                 return;

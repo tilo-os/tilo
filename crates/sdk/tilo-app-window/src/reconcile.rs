@@ -106,6 +106,18 @@ impl Reports {
         }
     }
 
+    /// The press a call made now goes with, as [`Self::press`] names it, once: a press the
+    /// window is handling goes on one call, so a later call it reaches carries none and is
+    /// asked as the app's own.
+    pub(crate) fn take_press(&self) -> Option<u32> {
+        if self.input.get() {
+            tilo_ui_base::press::take_for_call()
+        } else {
+            tilo_actions::remote::press_points::handled()
+                .and_then(tilo_actions::remote::press_points::take)
+        }
+    }
+
     /// The components of the view `adapter` builds report to `reports` too, each as it reports,
     /// with the press it came from then: a press the shell makes for the person ends before the
     /// window takes its reports in.

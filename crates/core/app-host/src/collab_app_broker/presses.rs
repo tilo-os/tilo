@@ -88,12 +88,10 @@ pub(super) enum Pressed {
         Arc<tilo_user_identity::DeviceCert>,
         Option<Arc<tilo_actions::remote::SignedCall>>,
     ),
-    /// The member signed the press for another call: it is spent, and proves nothing.
-    Elsewhere,
-    /// The compositor pressed past the serial the call named in that window: its serials are
-    /// ordered, so the press the call says made it will never be attested, and the call is
-    /// refused rather than left waiting for one that cannot come.
-    Never,
+    /// The call names a press that proves no call of its, and is refused for the reason given:
+    /// one another call used, one a member signed for another call, or one the compositor
+    /// pressed past in that window, whose attestation will never come.
+    Refused(&'static str),
 }
 
 /// What [`Presses::look`] found in its window: no press of that serial at all, or the answer
@@ -124,6 +122,10 @@ pub(super) struct Presses {
     /// Its serials are ordered on that link, so a call naming an older serial there that was
     /// never attested is refused: the press it says made it will never come.
     newest: Mutex<BTreeMap<u64, (PressLink, u32)>>,
+    /// The person's latest press a compositor attested, the window it landed in and where in it:
+    /// a question a call with no press of its own asks in that window stands there, until the
+    /// person presses again, there or elsewhere, or the window goes. It places; it proves nothing.
+    latest: Mutex<Option<(PressLink, u64, Option<PressPoint>)>>,
     /// The person's own calls a press on the shell's own surfaces proved, by invocation and the
     /// person, and when: what the app the call is delivered to runs as their act.
     proved: Mutex<VecDeque<(tilo_actions::InvocationId, String, Instant)>>,
@@ -221,6 +223,9 @@ impl Presses {
             .insert(press.link.unwrap_or(SIGNED_LINK));
         let now = tilo_clock::now();
         let (link, window, serial) = (press.link, press.window, press.serial);
+        if link.is_some() {
+            *self.latest.lock_recover() = Some((link, window, press.point));
+        }
         // A press the compositor issued too long ago proves no call: the app's call naming it is
         // answered no rather than waited on forever.
         let stale = now.saturating_duration_since(press.at) > MAX_PRESS_AGE;
@@ -269,6 +274,7 @@ impl Presses {
         self.seen.lock_recover().retain(|press| press.link != link);
         self.stale.lock_recover().retain(|_, by| *by != link);
         self.newest.lock_recover().retain(|_, (by, _)| *by != link);
+        self.latest.lock_recover().take_if(|(by, ..)| *by == link);
     }
 
     /// The window `window` went away: a call waiting for the person's press in it waits no more.
@@ -276,6 +282,9 @@ impl Presses {
         if let Ok(mut gone) = self.gone.lock() {
             gone.insert(window);
         }
+        self.latest
+            .lock_recover()
+            .take_if(|(_, on, _)| *on == window);
         self.departed.notify_waiters();
     }
 
@@ -285,15 +294,16 @@ impl Presses {
     /// does one older than the window or already taken. A serial not attested yet is waited for
     /// until it is, so a call the app makes before the shell link carries the press it names is
     /// not decided against it; a window that goes away ends the wait, and one the compositor
-    /// pressed past in that window is refused at once ([`Pressed::Never`]).
+    /// pressed past in that window is refused at once ([`Pressed::Refused`]).
     pub(super) async fn take(&self, window: Option<u64>, serial: Option<u32>) -> bool {
         matches!(self.taken(window, serial, None).await, Some(Pressed::Here))
     }
 
     /// [`Self::take`] for the call that hashes to `call` ([`tilo_actions::remote::press_call`]),
     /// answering who pressed. A press a member signed on a page is for the one call they signed
-    /// it for: named by any other, it is spent and answers [`Pressed::Elsewhere`]. A serial the
-    /// compositor pressed past answers [`Pressed::Never`]. `None` where it proves nothing.
+    /// it for: named by any other, it is spent. A press another call used, or a serial the
+    /// compositor pressed past, is refused too ([`Pressed::Refused`]). `None` where it proves
+    /// nothing.
     async fn taken(
         &self,
         window: Option<u64>,
@@ -303,7 +313,7 @@ impl Presses {
         match self
             .wait_for(window, serial, |press| {
                 if press.used {
-                    return None;
+                    return Some(Pressed::Refused("the press already ran another action"));
                 }
                 press.used = true;
                 Some(match &press.signer {
@@ -311,13 +321,13 @@ impl Presses {
                     Some(signer) if press.call.as_deref() == call && call.is_some() => {
                         Pressed::Signed(Arc::clone(signer), press.proof.clone())
                     }
-                    Some(_) => Pressed::Elsewhere,
+                    Some(_) => Pressed::Refused("the press was for another action"),
                 })
             })
             .await
         {
             Looked::Answered(found) => found,
-            Looked::PressedPast => Some(Pressed::Never),
+            Looked::PressedPast => Some(Pressed::Refused("the press never reached this window")),
             Looked::NotThere => None,
         }
     }
@@ -345,6 +355,18 @@ impl Presses {
             Looked::Answered(found) => found,
             Looked::NotThere | Looked::PressedPast => None,
         }
+    }
+
+    /// Where in `window` the person's latest press was, while it is their latest and the window
+    /// is there: where a question a call with no press asks there stands. `None` once they
+    /// pressed elsewhere since.
+    #[expect(
+        clippy::option_option,
+        reason = "three states, as in `find`: not the window's, a key's press, a press at a point"
+    )]
+    fn latest_in(&self, window: u64) -> Option<Option<PressPoint>> {
+        let latest = *self.latest.lock_recover();
+        latest.filter(|(_, on, _)| *on == window).map(|(.., at)| at)
     }
 
     /// What `answer` makes of the press in `window` issued `serial`, once the compositor attests
@@ -587,15 +609,19 @@ impl super::AppBrokerState {
 
     /// The window connection `peer_id` is and where in it the person's press issued `serial`
     /// was, when the compositor attested that press to that window: where a question the call
-    /// naming it raises stands. `None` when the connection names no window, the call names no
-    /// serial, or the serial was issued to no press in that window.
+    /// naming it raises stands. A call naming no serial stands at the person's latest press there
+    /// while it is their latest. `None` when the connection names no window, or the press is no
+    /// press in that window.
     pub(super) fn pressed_in_window(
         &self,
         peer_id: u64,
         serial: Option<u32>,
     ) -> Option<(u64, Option<PressPoint>)> {
         let window = self.window_of_peer(peer_id)?;
-        let point = self.presses.find(Some(window), serial)?;
+        let point = match serial {
+            Some(_) => self.presses.find(Some(window), serial)?,
+            None => self.presses.latest_in(window)?,
+        };
         Some((window, point))
     }
 }
@@ -791,26 +817,26 @@ mod tests {
             "its signer's: {taken:?}"
         );
         assert!(
-            presses
-                .taken(Some(7), Some(3), Some(&review))
-                .await
-                .is_none(),
-            "replayed, it proves nothing"
+            matches!(
+                presses.taken(Some(7), Some(3), Some(&review)).await,
+                Some(Pressed::Refused(_))
+            ),
+            "replayed, it is refused"
         );
         presses.noted(press(4));
         assert!(
             matches!(
                 presses.taken(Some(7), Some(4), Some(&forget)).await,
-                Some(Pressed::Elsewhere)
+                Some(Pressed::Refused(_))
             ),
             "spent on another action, it is refused"
         );
         assert!(
-            presses
-                .taken(Some(7), Some(4), Some(&review))
-                .await
-                .is_none(),
-            "and proves nothing after"
+            matches!(
+                presses.taken(Some(7), Some(4), Some(&review)).await,
+                Some(Pressed::Refused(_))
+            ),
+            "and is refused after"
         );
         presses.noted(press(5));
         assert!(
@@ -998,7 +1024,7 @@ mod tests {
         });
         let taken = presses.taken(Some(5), Some(33), None).await;
         assert!(
-            matches!(taken, Some(Pressed::Never)),
+            matches!(taken, Some(Pressed::Refused(_))),
             "the press the call named can never come: {taken:?}"
         );
         noting.await.expect("the note lands");

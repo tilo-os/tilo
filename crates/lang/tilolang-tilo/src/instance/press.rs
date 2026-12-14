@@ -292,7 +292,10 @@ pub(super) fn begin(
     let address = address(host, &owner, aref)?;
     calls
         // The press the window said the control's event came with.
-        .begin(&address, tilo_actions::remote::press_points::current())
+        .begin(
+            &address,
+            tilo_actions::remote::press_points::take_for_call(),
+        )
         .map(|invocation| (invocation, address, argument(host, &owner, aref)))
 }
 

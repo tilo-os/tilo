@@ -3390,7 +3390,7 @@ impl Instance {
                 address,
                 argument: Some(argument),
                 // The press the window said this control's event came with.
-                by: tilo_actions::remote::press_points::current()
+                by: tilo_actions::remote::press_points::take_for_call()
                     .map_or(InvokedBy::Unproven, InvokedBy::Pressed),
             };
             self.asked.chosen.push_back((chosen, call));
@@ -3606,6 +3606,11 @@ impl Instance {
             return;
         }
         let call = self.asked.window.clone();
+        // The window said which press this call is, by the one rule every call takes its press
+        // by: no later call the app makes takes that press again.
+        if let InvokedBy::Pressed(serial) = by {
+            let _ = tilo_actions::remote::press_points::take(serial);
+        }
         let chosen = Chosen {
             fired,
             address,
@@ -3722,7 +3727,7 @@ impl Instance {
                 address,
                 argument: Some(argument),
                 // The press the window said this control's event came with.
-                by: tilo_actions::remote::press_points::current()
+                by: tilo_actions::remote::press_points::take_for_call()
                     .map_or(InvokedBy::Unproven, InvokedBy::Pressed),
             };
             self.asked.chosen.push_back((chosen, call));

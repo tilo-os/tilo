@@ -195,6 +195,46 @@ fn press_named(told: &[ToApp], action: &str) -> Vec<wire::InvokedBy> {
         .collect()
 }
 
+/// One press that reaches two controls the window hands to its app (held input handed on): the
+/// first call goes with the press, and the second is asked as the app's own, never sent as the
+/// press used twice.
+#[test]
+fn a_press_the_window_hands_its_app_goes_with_one_call() {
+    let mut batch = page(
+        vec![button("New note", "new"), button("Rename", "rename")],
+        &[],
+    );
+    // Effects: the window hands their presses to the app rather than binding the controls.
+    let effect = |id: &str, label: &str| {
+        tilo_actions::ActionSpec::operation(
+            id,
+            label,
+            tilo_actions::OperationKind::Effect,
+            "test.create",
+            &serde_json::json!({}),
+        )
+        .expect("a test action")
+    };
+    let spec = tilo_actions::ResourceSpec::new(ON, "test.tasks", "Tasks")
+        .with_action(effect("new", "New"))
+        .with_action(effect("rename", "Rename"));
+    batch.push(ToUi::Actions(crate::catalogue::whole(
+        &tilo_actions::api::survey(&[spec]),
+    )));
+    let (mut app, mut harness) = shown(&batch);
+    tilo_actions::remote::press_points::forget();
+    tilo_ui_base::press::note(13);
+    let told = press(&mut app, &mut harness, "New note");
+    assert_eq!(press_named(&told, "new"), [wire::InvokedBy::Pressed(13)]);
+    let told = press(&mut app, &mut harness, "Rename");
+    assert_eq!(
+        press_named(&told, "rename"),
+        [wire::InvokedBy::Unproven],
+        "the press went with the first call: {told:?}"
+    );
+    tilo_actions::remote::press_points::forget();
+}
+
 /// A call is the person's press only when the window was handling that press as the control
 /// reported it: a click names the serial the compositor issued for it, and what is asked of the
 /// window after that click's turn (a program acting on the control, an assistive technology's
