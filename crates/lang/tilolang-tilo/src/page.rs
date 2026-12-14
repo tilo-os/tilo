@@ -393,6 +393,27 @@ impl PageStation {
     pub fn waiting(&self) -> Vec<ToApp> {
         self.waiting.borrow_mut().drain(..).collect()
     }
+
+    /// The station already read messages the instance must take on its next turn, even if
+    /// nothing else will arrive on the transport to wake it.
+    pub(crate) fn has_waiting(&self) -> bool {
+        !self.waiting.borrow().is_empty()
+    }
+
+    /// A press looks ahead to see if the person moved on while it ran. If a page call took
+    /// some of that input, keep the rest behind it for the same turn, in arrival order.
+    pub(crate) fn look_ahead(
+        &self,
+        later: &mut Vec<ToApp>,
+        moved_on: impl Fn(&ToApp) -> bool,
+    ) -> bool {
+        let mut waiting = self.waiting.borrow_mut();
+        if waiting.is_empty() {
+            return false;
+        }
+        waiting.extend(std::mem::take(later));
+        waiting.iter().any(moved_on)
+    }
 }
 
 /// The station as the runtime's host: each call is one message to the window and its answer.

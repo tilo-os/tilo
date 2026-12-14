@@ -3,11 +3,14 @@
 //! holding when a page's shell showed "This couldn't be shown": one batch named a node the
 //! window's tree did not have, so the window stopped taking its app's views.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use tilo_render_protocol::WireError;
 use tilo_render_protocol::patch::local::{End, pair};
-use tilo_render_protocol::patch::{self as ui, Level, Node, ToUi, Transport as _};
+use tilo_render_protocol::patch::{self as ui, Level, Node, ToApp, ToUi, Transport};
 use tilolang_runtime::{Actor, Value};
 use tilolang_tilo::background::Waker;
 use tilolang_tilo::host::{Host, RootView};
@@ -69,6 +72,150 @@ view draft_form(f: Form) {
             "the field and its acknowledgement should agree: {reply:?}"
         );
     }
+}
+
+/// A window can send input both while the app waits for its page and immediately after
+/// answering it. The latter batch is still on the transport when the action resumes.
+#[derive(Default)]
+struct DuringCall {
+    before: Vec<ToApp>,
+    after: Vec<ToApp>,
+}
+
+struct InterruptedPage {
+    link: End,
+    next: Rc<RefCell<DuringCall>>,
+    incoming: VecDeque<Vec<u8>>,
+}
+
+impl Transport for InterruptedPage {
+    fn send(&mut self, batch: Vec<u8>) -> Result<(), WireError> {
+        for message in ui::decode_batch::<ToUi>(&batch)? {
+            if let ToUi::Page { request_id, .. } = message {
+                let DuringCall { mut before, after } = self.next.take();
+                before.push(ToApp::PageAnswer {
+                    request_id,
+                    answer: br#"{"ok":true}"#.to_vec(),
+                });
+                self.incoming.push_back(ui::encode_batch(&before)?);
+                if !after.is_empty() {
+                    self.incoming.push_back(ui::encode_batch(&after)?);
+                }
+            }
+        }
+        self.link.send(batch)
+    }
+
+    fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError> {
+        if let Some(batch) = self.incoming.pop_front() {
+            return Ok(Some(batch));
+        }
+        self.link.recv()
+    }
+}
+
+#[test]
+fn typing_during_a_page_call_stays_ahead_of_the_next_batch() {
+    use crate::common::{Alone, StaticPlatform};
+    use crate::window_reads::sent;
+
+    const FORM: &str = r#"app t.form "Form"
+type Form {
+    title: Text
+}
+root Form
+action inspect(f: Form, typed: Text) -> Text uses page {
+    page.call(typed)
+}
+default view draft_form for Form
+view draft_form(f: Form) {
+    state draft: Text = "" kept
+    ui.TextInput(bind: draft, placeholder: "Address") {
+        on changed(typed: Text): inspect(f, typed)
+    }
+}
+"#;
+    let (link, mut window) = pair();
+    let next = Rc::new(RefCell::new(DuringCall::default()));
+    let mut instance = Instance::new(
+        Config {
+            app: "t.form".to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: Some(Box::new(tilolang_runtime::MemorySink::new())),
+            link_home: None,
+        },
+        Rc::new(StaticPlatform::single(FORM, "")),
+        Rc::new(Alone),
+        Box::new(InterruptedPage {
+            link,
+            next: Rc::clone(&next),
+            incoming: VecDeque::new(),
+        }),
+    );
+    instance.sync();
+    let target = sent(&mut window)
+        .into_iter()
+        .find_map(|message| match message {
+            ToUi::Open { target, .. } => Some(target),
+            _ => None,
+        })
+        .unwrap();
+    let key = instance.root_tree().unwrap().of_kind("ui.TextInput")[0]
+        .key
+        .clone();
+    let splice = |seq, shown: &str, insert: &str| ToApp::Splice {
+        level: Level::Root,
+        target: target.clone(),
+        key: key.clone(),
+        seq,
+        at: u32::try_from(shown.len()).unwrap(),
+        delete: 0,
+        insert: insert.to_owned(),
+        shown: shown.to_owned(),
+        taken_at: None,
+    };
+    let prompt = |n| ToApp::PagePrompt { prompt: vec![n] };
+    // The first change is itself input a page call received. Its handler asks the page again.
+    next.borrow_mut().before = vec![
+        splice(1, "", "/cut-"),
+        ToApp::Fire {
+            level: Level::Root,
+            key: key.clone(),
+            event: "changed".to_owned(),
+            value: Some(ui::Value::Text("/cut-".to_owned())),
+            gesture: None,
+        },
+        prompt(1),
+    ];
+    instance.ask_page("first").unwrap();
+    *next.borrow_mut() = DuringCall {
+        before: vec![splice(2, "/cut-", "back-"), prompt(2)],
+        after: vec![splice(3, "/cut-back-", "n"), prompt(3)],
+    };
+    instance.update();
+    assert_eq!(
+        instance.take_page_prompts(),
+        [vec![1]],
+        "nested input waits one turn"
+    );
+    assert!(instance.owes_a_frame());
+    window
+        .send(ui::encode_batch(&[splice(4, "/cut-back-n", "ormal"), prompt(4)]).unwrap())
+        .unwrap();
+    instance.update();
+    assert_eq!(instance.take_page_prompts(), [vec![2], vec![3], vec![4]]);
+    let reply = sent(&mut window);
+    assert!(
+        reply.iter().any(|message| matches!(message,
+            ToUi::Bound { key: field, value: ui::Value::Text(text), acked: 4, .. }
+                if field == &key && text == "/cut-back-normal"
+        )),
+        "the window must hear the final value in typing order: {reply:?}"
+    );
 }
 
 /// A desk whose view calls another view: in a branch of a field, and as the row of a list. A

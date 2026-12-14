@@ -2590,19 +2590,14 @@ impl Instance {
     /// Take what the window sent and do it. Whether anything was.
     fn receive(&mut self) -> bool {
         let mut changed = false;
-        // What arrived while a page call waited for its answer, in the order it came.
-        let waited = self
+        // Take one snapshot before running any handler. A change handler can itself ask
+        // the page and receive more typing while it waits. That typing goes first next turn.
+        let mut arrived = self
             .page
             .as_ref()
             .map(|page| page.waiting())
             .unwrap_or_default();
-        for message in waited {
-            changed = true;
-            self.event(message);
-        }
-        // Everything the window sent by now, taken together: the typing it sent while the
-        // instance was busy is taken as the changes it makes, not replayed key by key.
-        let arrived = self.take_arrived();
+        arrived.extend(self.take_arrived());
         self.ahead.extend(self.rich_chains.coalesced(arrived));
         while let Some((message, gestures)) = self.ahead.pop_front() {
             changed = true;
@@ -2786,9 +2781,15 @@ impl Instance {
             // view: the page beside the list shows the item the press opened, and what they
             // type into it is that item's. What the person did after the press while it ran
             // is read first: one who moved on keeps their page ([`Self::moved_on_after`]).
-            let arrived = self.take_arrived();
+            let mut arrived = self.take_arrived();
+            // Input already taken by a synchronous page call must precede any later batch.
+            // Leave both for the next turn so another page call cannot keep this turn alive.
+            let moved_while_waiting = self
+                .page
+                .as_ref()
+                .is_some_and(|page| page.look_ahead(&mut arrived, moves_on));
             self.ahead.extend(self.rich_chains.coalesced(arrived));
-            if self.ahead.iter().any(|(message, _)| moves_on(message)) {
+            if moved_while_waiting || self.ahead.iter().any(|(message, _)| moves_on(message)) {
                 self.moved_on_after = self.fired;
             }
             self.take_open_requests();
@@ -4185,6 +4186,7 @@ impl Instance {
     #[must_use]
     pub fn owes_a_frame(&self) -> bool {
         self.moved
+            || self.page.as_ref().is_some_and(|page| page.has_waiting())
             || self.settle_owed()
             || self.pending()
             || self
