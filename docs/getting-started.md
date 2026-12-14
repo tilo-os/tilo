@@ -6,17 +6,16 @@ Connected folders are unavailable.
 Tilo can be used in three ways. Pick the least invasive route that answers your
 question; a virtual machine is the right first stop for most people.
 
-The website's download page is the authority for current public availability. At
-the time of writing, the targets below pass the release build and install
-matrices, but the first public Imager, installer image, and Linux package
-registries have not been promoted. Do not substitute unsigned CI artifacts or
+The website's download page is the authority for current public availability. The
+table describes the intended installation routes. Check that the signed
+download for your route is available before preparing a disk. Do not substitute unsigned CI artifacts or
 guess a release URL.
 
 | Goal                             | What changes                                    | Supported hosts or systems                                                                                      |
 | -------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Try Tilo in a virtual machine    | One new virtual disk                            | Linux, Windows, or macOS; x86-64 and ARM64 guests                                                               |
 | Add the Tilo Desktop session     | Packages and a sign-in option                   | Ubuntu 24.04, Debian 13, Fedora 44, Arch, or NixOS; x86-64 currently (releases build and install-test ARM64, but ARM64 is not a qualified public platform yet) |
-| Install the complete Tilo system | A selected physical disk or prepared partitions | x86-64 and ARM64 computers with UEFI                                                                            |
+| Install the complete Tilo system | A selected physical disk or prepared partitions | Qualified UEFI computers with a matching installer                                                                            |
 
 The exact release platform contract lives in
 [`docs/install-contract.json`](install-contract.json). The website consumes the
@@ -24,6 +23,27 @@ same contract during a release, so a new target cannot silently appear in only
 one set of instructions. A release job that builds and install-tests an
 architecture is a workflow fact, not a support claim: the contract stays the
 one place that says which combinations are qualified for public release.
+
+## Which computer will run Tilo?
+
+Choose Imager for the computer preparing the drive. Choose the system image
+for the computer that will boot it. These can be different computers.
+
+- **Snapdragon X Elite**. Windows on Arm runs the ARM64 version of Imager.
+  Look for an image that names your exact laptop model before preparing any
+  partitions. The Yoga Slim 7x (83ED) has a development profile. It cannot
+  stand in for another Snapdragon laptop.
+- **Apple silicon (M1 through M4)**. Use the ARM64 guest in a virtual machine
+  to try Tilo. The macOS download runs Imager. It does not enable native
+  installation on your Mac.
+- **Single-board computers**. Check the model and board revision printed on
+  the board. Raspberry Pi 4 Model B, Raspberry Pi 5 and Orange Pi 3B v2.1
+  have development profiles. Wait for an image and boot instructions for
+  your exact board before writing a card.
+
+A [hardware profile](../os/hardware/README.md) describes build inputs. Only
+a published release for that model establishes availability. If the model is
+missing, leave the disk alone. A generic ARM64 image is no substitute.
 
 ## Before you start
 

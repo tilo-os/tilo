@@ -49,7 +49,7 @@ api_call() {
 # fork or attempting to open another pull request.
 accepted="$work/accepted.json"
 api_call "$accepted" \
-  "$api/repos/microsoft/winget-pkgs/contents/manifests/q/Tilo/Imager/$version?ref=master"
+  "$api/repos/microsoft/winget-pkgs/contents/manifests/t/Tilo/Imager/$version?ref=master"
 case "$API_CODE" in
   200)
     if python3 - "$accepted" "$manifest_source" <<'PY'
@@ -131,7 +131,7 @@ done
 
 branch="tilo-imager-${version}"
 git -C "$work/repo" switch -c "$branch"
-destination="$work/repo/manifests/q/Tilo/Imager/$version"
+destination="$work/repo/manifests/t/Tilo/Imager/$version"
 [ ! -e "$destination" ] || { printf 'WinGet already contains Tilo.Imager %s\n' "$version"; exit 0; }
 mkdir -p "$destination"
 cp "$manifest_source"/*.yaml "$destination/"

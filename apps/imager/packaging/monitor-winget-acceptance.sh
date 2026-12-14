@@ -60,4 +60,4 @@ release_repository="${BASH_REMATCH[2]}"
 # release contract/build, and pushes only when the state actually advances.
 GITHUB_REF_NAME="$tag" TILO_RELEASE_SERVER="$release_server" \
   TILO_RELEASE_REPOSITORY="$release_repository" TILO_LINUX_SIGNING_FINGERPRINT="$fingerprint" \
-  apps/imager/packaging/publish-site-release.sh
+  apps/imager/packaging/publish-site-release.sh --reconcile-winget

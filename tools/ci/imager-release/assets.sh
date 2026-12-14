@@ -62,7 +62,10 @@ gather() {
     fi
   done
   # The release key's public half, which verify-linux-release.sh and the site read.
-  [ "$signed" = 0 ] || cp -- /target/linux/x86_64/signed/tilo-release-key.* "$out/"
+  if [ "$signed" = 1 ]; then
+    cp -- /target/linux/x86_64/signed/tilo-release-key.* \
+      /target/imager-medium-signed/x86_64/tilo-installer-catalog-v2.json{,.sha256,.asc} "$out/"
+  fi
   python3 "$repo/apps/imager/packaging/generate-winget.py" "$out" --version "$version" \
     --base-url "https://github.com/tilo-os/releases/releases/download/imager-v$version"
   python3 "$repo/apps/imager/packaging/validate-winget.py" "$out/winget"

@@ -8,6 +8,7 @@ set -euo pipefail
 : "${TILO_SITE_GIT_TOKEN:?missing short-lived website token}"
 : "${TILO_LINUX_SIGNING_FINGERPRINT:?missing protected Linux signing fingerprint}"
 
+assets="${1:-release-assets}"
 release_server="${TILO_RELEASE_SERVER:-https://github.com}"
 release_repository="${TILO_RELEASE_REPOSITORY:-tilo-os/releases}"
 [[ "$release_repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
@@ -46,7 +47,7 @@ esac
 SH
 chmod 0700 "$askpass"
 
-GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git clone \
+GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git -c filter.lfs.required=true -c filter.lfs.process="git-lfs filter-process" clone --depth 1 \
   "$GITHUB_SERVER_URL/tilo/site.git" "$work/site"
 manifest="$work/site/src/data/imager-release.json"
 contract="$work/site/src/data/install-contract.json"
@@ -94,7 +95,7 @@ fi
 # of this idempotent promotion can advance the same release to "available".
 winget_state=submitted
 winget_manifest="$work/Tilo.Imager.yaml"
-winget_url="https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/q/Tilo/Imager/${version}/Tilo.Imager.yaml"
+winget_url="https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/t/Tilo/Imager/${version}/Tilo.Imager.yaml"
 winget_http="$(curl --silent --show-error --location \
     --retry 3 --retry-all-errors --retry-max-time 45 \
     --connect-timeout 10 --max-time 20 \
@@ -105,91 +106,106 @@ if [ "$winget_http" = 200 ] \
   winget_state=available
 fi
 
-# The install contract is the canonical statement of which hosts, architectures
-# and downloads the release carries, and the workflow publishes one artifact set
-# for each of them. Every page entry is derived from it rather than from a
-# second list kept in step by hand: an architecture the release job stops
-# building fails below, and one it starts building is published instead of
-# silently missing from the page. Each declaration names the release file it
-# links and the page entry that links it, so neither is read off its label, and
-# only artifacts a host downloads directly appear here: a package-manager
-# install routes through the Homebrew and WinGet channels stated separately.
-declared_downloads="$(jq -r '
-  .imager.hosts[] | .os as $os | .downloads[]
-  | [$os, .name, .asset, .pageKey] | @tsv' docs/install-contract.json)"
+if [ "$assets" = --reconcile-winget ]; then
+  # Re-read the site after the monitor's probe. A concurrent promotion must
+  # never inherit acceptance of an older version or be rolled back.
+  jq -e --arg tag "$GITHUB_REF_NAME" --arg root "$release_root" --arg key "$fingerprint" '
+    .published == true and .tag == $tag and .releaseRoot == $root and
+    .linuxSigningFingerprint == $key and .channels.winget == "submitted"
+  ' "$manifest" >/dev/null || { printf 'site changed during reconciliation\n' >&2; exit 1; }
+  if [ "$winget_state" != available ]; then
+    printf 'WinGet submission still pending for %s\n' "$GITHUB_REF_NAME"
+    exit 0
+  fi
+  jq '.channels.winget = "available"' "$manifest" >"$manifest.next"
+  mv "$manifest.next" "$manifest"
+else
+  # The install contract is the canonical statement of which hosts, architectures
+  # and downloads the release carries, and the workflow publishes one artifact set
+  # for each of them. Every page entry is derived from it rather than from a
+  # second list kept in step by hand: an architecture the release job stops
+  # building fails below, and one it starts building is published instead of
+  # silently missing from the page. Each declaration names the release file it
+  # links and the page entry that links it, so neither is read off its label, and
+  # only artifacts a host downloads directly appear here: a package-manager
+  # install routes through the Homebrew and WinGet channels stated separately.
+  declared_downloads="$(jq -r '
+    .imager.hosts[] | .os as $os | .downloads[]
+    | [$os, .name, .asset, .pageKey] | @tsv' docs/install-contract.json)"
 
-# An empty contract would otherwise publish a page with no download on it.
-jq -e '.imager.hosts | length > 0' docs/install-contract.json >/dev/null \
-  || { printf 'install contract declares no Imager host\n' >&2; exit 1; }
+  # An empty contract would otherwise publish a page with no download on it.
+  jq -e '.imager.hosts | length > 0' docs/install-contract.json >/dev/null \
+    || { printf 'install contract declares no Imager host\n' >&2; exit 1; }
 
-entries='{}'
-while IFS=$'\t' read -r host download asset entry_template; do
-  [ -n "$host" ] || continue
-  architectures="$(jq -r --arg os "$host" \
-    '.imager.hosts[] | select(.os == $os) | .architectures[]' docs/install-contract.json)"
-  [ -n "$architectures" ] \
-    || { printf 'install contract declares no architecture for %s\n' "$host" >&2; exit 1; }
-  for arch in $architectures; do
-    case "$arch" in x86_64) arch_key=X64 ;; aarch64) arch_key=Arm64 ;; *)
-      printf 'install contract declares an unsupported Imager architecture: %s\n' "$arch" >&2; exit 1 ;; esac
-    entry_asset="${asset//\{arch\}/$arch}"
-    key="${entry_template//\{archKey\}/$arch_key}"
-    [ "$key" != "$entry_template" ] \
-      || { printf 'install contract declares no page entry for %s on %s\n' "$download" "$host" >&2; exit 1; }
-    # A second declaration of one page entry would quietly replace the first.
-    [ "$(jq -r --arg key "$key" 'has($key)' <<<"$entries")" = false ] \
-      || { printf '%s is declared twice\n' "$key" >&2; exit 1; }
-    # Publishing a link the release does not carry is the failure this page
-    # exists to avoid: require the published file beside a verified digest.
-    test -s "release-assets/$entry_asset" && test -s "release-assets/$entry_asset.sha256" \
-      || { printf 'release does not carry the %s artifact for %s %s\n' \
-             "$download" "$host" "$arch" >&2; exit 1; }
-    entries="$(jq --arg key "$key" --arg asset "$entry_asset" '. + {($key): $asset}' \
-      <<<"$entries")"
+  entries='{}'
+  while IFS=$'\t' read -r host download asset entry_template; do
+    [ -n "$host" ] || continue
+    architectures="$(jq -r --arg os "$host" \
+      '.imager.hosts[] | select(.os == $os) | .architectures[]' docs/install-contract.json)"
+    [ -n "$architectures" ] \
+      || { printf 'install contract declares no architecture for %s\n' "$host" >&2; exit 1; }
+    for arch in $architectures; do
+      case "$arch" in x86_64) arch_key=X64 ;; aarch64) arch_key=Arm64 ;; *)
+        printf 'install contract declares an unsupported Imager architecture: %s\n' "$arch" >&2; exit 1 ;; esac
+      entry_asset="${asset//\{arch\}/$arch}"
+      key="${entry_template//\{archKey\}/$arch_key}"
+      [ "$key" != "$entry_template" ] \
+        || { printf 'install contract declares no page entry for %s on %s\n' "$download" "$host" >&2; exit 1; }
+      # A second declaration of one page entry would quietly replace the first.
+      [ "$(jq -r --arg key "$key" 'has($key)' <<<"$entries")" = false ] \
+        || { printf '%s is declared twice\n' "$key" >&2; exit 1; }
+      # Publishing a link the release does not carry is the failure this page
+      # exists to avoid: require the published file beside a verified digest.
+      test -s "$assets/$entry_asset" && test -s "$assets/$entry_asset.sha256" \
+        || { printf 'release does not carry the %s artifact for %s %s\n' \
+               "$download" "$host" "$arch" >&2; exit 1; }
+      entries="$(jq --arg key "$key" --arg asset "$entry_asset" '. + {($key): $asset}' \
+        <<<"$entries")"
+    done
+  done <<<"$declared_downloads"
+  # The page also links the release trust anchor and the installer catalog, which
+  # are not host downloads.
+  for asset_key in releaseKey releaseFingerprint installerCatalog installerX64 installerArm64; do
+    asset="$(jq -r --arg key "$asset_key" '.assets[$key] // empty' "$manifest")"
+    [ -n "$asset" ] \
+      || { printf 'landing page manifest is missing required release asset %s\n' "$asset_key" >&2; exit 1; }
+    test -s "$assets/$asset" && test -s "$assets/$asset.sha256" \
+      || { printf 'release does not carry the %s artifact\n' "$asset_key" >&2; exit 1; }
+    entries="$(jq --arg key "$asset_key" --arg asset "$asset" '. + {($key): $asset}' <<<"$entries")"
   done
-done <<<"$declared_downloads"
-# The page also links the release trust anchor and the installer catalog, which
-# are not host downloads.
-for asset_key in releaseKey releaseFingerprint installerCatalog; do
-  asset="$(jq -r --arg key "$asset_key" '.assets[$key] // empty' "$manifest")"
-  [ -n "$asset" ] \
-    || { printf 'landing page manifest is missing required release asset %s\n' "$asset_key" >&2; exit 1; }
-  test -s "release-assets/$asset" \
-    || { printf 'release does not carry the %s artifact\n' "$asset_key" >&2; exit 1; }
-  entries="$(jq --arg key "$asset_key" --arg asset "$asset" '. + {($key): $asset}' <<<"$entries")"
-done
 
-jq --arg tag "$GITHUB_REF_NAME" --arg fingerprint "$fingerprint" \
-   --arg release_root "$release_root" \
-   --arg winget_state "$winget_state" \
-   --argjson entries "$entries" \
-  '.tag = $tag
-   | .published = true
-   | .releaseRoot = $release_root
-   | .linuxSigningFingerprint = $fingerprint
-   | .assets = $entries
-   | .channels.homebrew = "available"
-   | .channels.winget = $winget_state' \
-  "$manifest" >"$manifest.next"
-mv "$manifest.next" "$manifest"
-cp docs/install-contract.json "$contract"
-# The contract carries the Homebrew destination the page prints, so it has to
-# describe the tap this promotion actually updates.
-contract_tap="$(jq -r '.imager.homebrew.tap.command // empty' "$contract")"
-contract_tap_name="$(jq -r '.imager.homebrew.tap.name // empty' "$contract")"
-contract_tap_repository="$(jq -r '.imager.homebrew.tap.repository // empty' "$contract")"
-[ "$contract_tap_repository" = "$tap_repository" ] \
-  || { printf 'install contract expects Homebrew tap %s but this release publishes %s\n' \
-         "$contract_tap_repository" "$tap_repository" >&2; exit 1; }
-[ "$contract_tap_name" = "$tap_name" ] \
-  || { printf 'install contract expects Homebrew tap name %s but this release taps %s\n' \
-         "$contract_tap_name" "$tap_name" >&2; exit 1; }
-[ "$contract_tap" = "$tap_command" ] \
-  || { printf 'install contract Homebrew tap command does not match the release tap\n' >&2; exit 1; }
+  jq --arg tag "$GITHUB_REF_NAME" --arg fingerprint "$fingerprint" \
+     --arg release_root "$release_root" \
+     --arg winget_state "$winget_state" \
+     --argjson entries "$entries" \
+    '.tag = $tag
+     | .published = true
+     | .releaseRoot = $release_root
+     | .linuxSigningFingerprint = $fingerprint
+     | .assets = $entries
+     | .channels.homebrew = "available"
+     | .channels.winget = $winget_state' \
+    "$manifest" >"$manifest.next"
+  mv "$manifest.next" "$manifest"
+  cp docs/install-contract.json "$contract"
+  # The contract carries the Homebrew destination the page prints, so it has to
+  # describe the tap this promotion actually updates.
+  contract_tap="$(jq -r '.imager.homebrew.tap.command // empty' "$contract")"
+  contract_tap_name="$(jq -r '.imager.homebrew.tap.name // empty' "$contract")"
+  contract_tap_repository="$(jq -r '.imager.homebrew.tap.repository // empty' "$contract")"
+  [ "$contract_tap_repository" = "$tap_repository" ] \
+    || { printf 'install contract expects Homebrew tap %s but this release publishes %s\n' \
+           "$contract_tap_repository" "$tap_repository" >&2; exit 1; }
+  [ "$contract_tap_name" = "$tap_name" ] \
+    || { printf 'install contract expects Homebrew tap name %s but this release taps %s\n' \
+           "$contract_tap_name" "$tap_name" >&2; exit 1; }
+  [ "$contract_tap" = "$tap_command" ] \
+    || { printf 'install contract Homebrew tap command does not match the release tap\n' >&2; exit 1; }
+
+fi
 
 npm --prefix "$work/site" ci
-npm --prefix "$work/site" run test:release
-npm --prefix "$work/site" run build
+npm --prefix "$work/site" run test:downloads
 
 # The manifest is the release-origin contract. Refuse to publish a manifest a
 # site build ignores: that would turn every attractive download action into an

@@ -6157,7 +6157,7 @@ default = false
 name = "imager-winget-acceptance"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "[[ -n ${TILO_SITE_TOKEN:-} ]] || {\n  echo 'TILO_SITE_TOKEN is not set: the server config must give this check the site bot token' >&2\n  exit 1\n}\ncommand -v npm >/dev/null || dnf -y -q install --setopt=install_weak_deps=False nodejs-npm >/dev/null\nGITHUB_SERVER_URL=https://code.tilo.so TILO_SITE_GIT_TOKEN=$TILO_SITE_TOKEN \\\n  bash apps/imager/packaging/monitor-winget-acceptance.sh\n"
+run = "[[ -n ${TILO_SITE_TOKEN:-} ]] || {\n  echo 'TILO_SITE_TOKEN is not set: the server config must give this check the site bot token' >&2\n  exit 1\n}\ncommand -v npm >/dev/null && command -v git-lfs >/dev/null || dnf -y -q install --setopt=install_weak_deps=False nodejs-npm git-lfs >/dev/null\nGITHUB_SERVER_URL=https://code.tilo.so TILO_SITE_GIT_TOKEN=$TILO_SITE_TOKEN \\\n  bash apps/imager/packaging/monitor-winget-acceptance.sh\n"
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 requires = ["arch=x86_64"]
 cache = false
@@ -6237,9 +6237,10 @@ name = "publish-github-release"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = """set -eu
 export GITHUB_REF_NAME="${T_REF#tag:}" GITHUB_SHA="{commit}"
-bash tools/ci/imager-release/assets.sh gather "$TMPDIR/imager-release" "${T_REF#tag:imager-v}"
-apps/imager/packaging/publish-github-release.sh "$TMPDIR/imager-release"
+bash tools/ci/imager-release/assets.sh gather /target/imager-release/published "${T_REF#tag:imager-v}"
+apps/imager/packaging/publish-github-release.sh /target/imager-release/published
 """
+outputs = ["/target/imager-release/published/**"]
 needs = ["sign/linux-x86_64", "sign/linux-aarch64", "sign/windows-x86_64", "sign/windows-aarch64", "sign/macos-x86_64", "sign/macos-aarch64", "sign/medium-x86_64", "sign/medium-aarch64", "install/linux-x86_64", "install/linux-aarch64", "wine/windows-x86_64-install", "install/macos-x86_64", "install/macos-aarch64"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { TILO_RELEASE_REPOSITORY = "tilo-os/releases" }
@@ -6255,17 +6256,9 @@ name = "publish-winget"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = '''set -eu
 export GITHUB_REF_NAME="${T_REF#tag:}"
-assets=$TMPDIR/release-assets
-rm -rf "$assets" && mkdir -p "$assets"
-cp /target/windows/x86_64/package/tilo-imager-setup-windows-x86_64.exe* \
-   /target/windows/aarch64/package/tilo-imager-setup-windows-aarch64.exe* "$assets/"
-python3 apps/imager/packaging/generate-winget.py "$assets" \
-  --version "${GITHUB_REF_NAME#imager-v}" \
-  --base-url "${TILO_RELEASE_SERVER%/}/${TILO_RELEASE_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-python3 apps/imager/packaging/validate-winget.py "$assets/winget"
-bash apps/imager/packaging/publish-winget.sh "$assets"
+bash apps/imager/packaging/publish-winget.sh /target/imager-release/published
 '''
-needs = ["package/windows-x86_64", "package/windows-aarch64", "publish-github-release"]
+needs = ["publish-github-release"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { TILO_RELEASE_SERVER = "https://github.com", TILO_RELEASE_REPOSITORY = "tilo-os/releases", TILO_HOMEBREW_TAP_REPOSITORY = "tilo-os/homebrew-tilo", TILO_HOMEBREW_TAP_NAME = "tilo/tilo" }
 requires = ["arch=x86_64"]
@@ -6336,12 +6329,14 @@ name = "publish-site-downloads"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = '''set -eu
 export GITHUB_REF_NAME="${T_REF#tag:}"
-bash apps/imager/packaging/publish-site-release.sh
+command -v npm >/dev/null && command -v git-lfs >/dev/null || dnf -y -q install --setopt=install_weak_deps=False nodejs-npm git-lfs >/dev/null
+export TILO_LINUX_SIGNING_FINGERPRINT="$TILO_LINUX_EXPECTED_FINGERPRINT"
+bash apps/imager/packaging/publish-site-release.sh /target/imager-release/published
 '''
-needs = ["homebrew-formula-x86_64", "homebrew-formula-aarch64", "homebrew-cask-x86_64", "homebrew-cask-aarch64", "publish-winget"]
+needs = ["publish-github-release", "homebrew-formula-x86_64", "homebrew-formula-aarch64", "homebrew-cask-x86_64", "homebrew-cask-aarch64", "publish-winget"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 env = { GITHUB_SERVER_URL = "https://code.tilo.so", TILO_RELEASE_SERVER = "https://github.com", TILO_RELEASE_REPOSITORY = "tilo-os/releases", TILO_HOMEBREW_TAP_REPOSITORY = "tilo-os/homebrew-tilo", TILO_HOMEBREW_TAP_NAME = "tilo/tilo" }
-secrets = ["TILO_SITE_GIT_TOKEN"]
+secrets = ["TILO_SITE_GIT_TOKEN", "TILO_LINUX_EXPECTED_FINGERPRINT"]
 requires = ["arch=x86_64"]
 cache = false
 timeout_secs = 1800
@@ -6935,8 +6930,8 @@ arch = ["x86_64", "aarch64"]
 # sign step's, on x86_64, so a person verifies the medium with the same release key.
 [[check]]
 name = "sign/medium-{arch}"
-run = "bash tools/ci/linux-imager/sign-medium.sh {arch} /target/imager-medium/{arch} /target/imager-medium-signed/{arch}"
-needs = ["medium/imager-{arch}"]
+run = "bash tools/ci/linux-imager/sign-medium.sh {arch} /target/imager-medium/{arch} /target/imager-medium-signed/{arch} /target/imager-release/catalog"
+needs = ["medium/imager-{arch}", "release-catalog/imager"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 requires = ["arch={arch}"]
 outputs = ["/target/imager-medium-signed/{arch}/*"]
