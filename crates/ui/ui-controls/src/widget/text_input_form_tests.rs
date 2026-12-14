@@ -495,6 +495,32 @@ tilo_test_env::scenario! {
                 "changed target must cancel delayed paste"
             );
         }
+
+        // The same field, text and selection survive both leaving the window
+        // and pressing the field's select-all shortcut again.
+        input.select_all();
+        for reselect in [false, true] {
+            drive(&mut input, &mut document, &char_key("v"), mods(true, false));
+            let reply = clipboard.0.lock().unwrap().take().unwrap();
+            if reselect {
+                input.select_all();
+            } else {
+                input.window_focus_changed(false);
+                input.window_focus_changed(true);
+            }
+            let _ = reply.send(Some("stale".into()));
+            Widget::sync(&mut input, &document, &automerge::ROOT);
+            assert!(input.is_focused());
+            assert_eq!(input.selection_range_public(), Some((0, 3)));
+            assert_eq!(input.value(), "abc");
+            assert_eq!(&*changes.borrow(), &["abc"]);
+        }
+        drive(&mut input, &mut document, &char_key("v"), mods(true, false));
+        let fresh = clipboard.0.lock().unwrap().take().unwrap();
+        fresh.send(Some("fresh".into())).unwrap();
+        Widget::sync(&mut input, &document, &automerge::ROOT);
+        assert_eq!(input.value(), "fresh");
+        assert_eq!(&*changes.borrow(), &["abc", "fresh"]);
     }
 
 }

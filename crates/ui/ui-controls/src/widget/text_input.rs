@@ -4778,6 +4778,9 @@ impl TextInput {
     }
 
     fn do_select_all(&mut self) {
+        // A shortcut handled by the window can reselect the same range without
+        // delivering a key to the field. The previous paste no longer owns it.
+        self.pending_paste = None;
         if !self.text.is_empty() {
             self.core.select_all(&self.text);
         }
@@ -5938,6 +5941,16 @@ impl Widget for TextInput {
         }
         self.refused |= invalid && !self.invalid;
         self.invalid = invalid;
+    }
+    fn window_focus_changed(&mut self, focused: bool) {
+        // The window keeps its focused editor and selection across a tab switch.
+        // A clipboard reply belongs only to the activation that requested it.
+        if !focused {
+            self.pending_paste = None;
+        }
+        for child in self.children_mut() {
+            child.window_focus_changed(focused);
+        }
     }
     fn set_focus(&mut self, focused: bool) {
         let left = !focused && self.is_focused;

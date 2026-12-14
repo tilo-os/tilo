@@ -1339,7 +1339,12 @@ impl HostedWindow {
                         && !self.visitor
                         && super::bound().is_some()
                     {
-                        view.set_page_clipboard(tilo_clipboard::system());
+                        use tilo_app_window::window::PageClipboard;
+                        static CLIPBOARD: std::sync::LazyLock<PageClipboard> =
+                            std::sync::LazyLock::new(|| {
+                                PageClipboard::new(tilo_clipboard::system())
+                            });
+                        view.set_page_clipboard(CLIPBOARD.clone());
                     }
                 }
                 // Only the person's windows may ask where to save a download or choose a file

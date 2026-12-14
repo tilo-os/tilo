@@ -2551,26 +2551,29 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
     );
     let (requests, observed) = mpsc::channel();
     let (offer, paste) = mpsc::channel();
-    let clipboard = Arc::new(Clipboard {
+    let clipboard = crate::window::PageClipboard::new(Arc::new(Clipboard {
         requests,
         paste: Mutex::new(paste),
-    });
-    let (mut app, mut driver) = drawn(&bound_page(
+    }));
+    let field = bound_page(
         "ui.TextInput",
         &[
             ("key", Value::text("Ctrl+L")),
             ("select_on_key", Value::Bool(true)),
         ],
         Value::text("Original"),
-    ));
-    let window = drawn_window(&mut driver);
-    window.set_page_clipboard(clipboard);
-    window
-        .page
-        .borrow_mut()
-        .replace(tilo_page_engine::PageSession::new(
-            tilo_webview::test_engine::TestEngine::new(),
-        ));
+    );
+    let (mut app, mut driver) = drawn(&field);
+    let (_second_app, mut second) = drawn(&field);
+    for window in [drawn_window(&mut driver), drawn_window(&mut second)] {
+        window.set_page_clipboard(clipboard.clone());
+        window
+            .page
+            .borrow_mut()
+            .replace(tilo_page_engine::PageSession::new(
+                tilo_webview::test_engine::TestEngine::new(),
+            ));
+    }
     let key = |driver: &mut ui::headless::Driver, serial, letter| {
         tilo_ui_base::press::note(serial);
         press(driver, &["command"], letter);
@@ -2588,6 +2591,12 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
     assert_eq!(shown_value(&driver, "Field").as_deref(), Some("Original"));
     key(&mut driver, 3, "v");
     assert_eq!(heard(), "paste");
+    // The first window still awaits a reply. A cut in a second one using
+    // the same session cannot take that reply or discard the other text.
+    key(&mut second, 4, "l");
+    key(&mut second, 5, "x");
+    assert_eq!(shown_value(&second, "Field").as_deref(), Some("Original"));
+    assert!(observed.try_recv().is_err());
     driver.type_text("New typing");
     driver.relayout();
     offer.send("Stale paste".to_owned()).unwrap();
@@ -2602,8 +2611,8 @@ fn a_page_field_drops_a_late_paste_and_keeps_text_when_a_cut_is_refused() {
         .replace(tilo_page_engine::PageSession::unavailable_private(
             "Private engine unavailable".to_owned(),
         ));
-    key(&mut driver, 4, "l");
-    key(&mut driver, 5, "x");
+    key(&mut driver, 6, "l");
+    key(&mut driver, 7, "x");
     assert_eq!(heard(), "private");
     assert_eq!(shown_value(&driver, "Field").as_deref(), Some("New typing"));
     assert!(observed.try_recv().is_err());

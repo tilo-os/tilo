@@ -19,6 +19,8 @@ use keys::{
     Press, field_after_enter, field_press, focus_field, level_of, node_at, rect_of,
     shortcut_action_where, shortcut_declared, takes_typing,
 };
+#[cfg(target_os = "linux")]
+pub use page_clipboard::PageClipboard;
 mod moved;
 pub(crate) mod rebind;
 
@@ -485,7 +487,7 @@ pub struct AppWindow {
     /// place a person chooses a file, and a window the host gave none answers no chooser.
     page_picker: Option<std::sync::Arc<dyn PagePicker>>,
     #[cfg(target_os = "linux")]
-    page_clipboard: Option<page_clipboard::Session>,
+    page_clipboard: Option<PageClipboard>,
     /// What signs each press of the person at the window as theirs ([`Self::sign_presses`]).
     signs_presses: Option<Box<PressSigner>>,
     /// What opens the person's website accounts on profiles of their own: the host's, which

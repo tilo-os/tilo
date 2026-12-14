@@ -7,13 +7,24 @@ use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget};
 use tilo_process_services::process;
 use ui::winit::event::{ElementState, WindowEvent};
 
-pub(super) type Session = Arc<Mutex<Arc<dyn ClipboardBackend>>>;
+/// The session replies in request order. Windows sharing its connection
+/// must take turns until the outstanding request has an answer.
+#[derive(Clone)]
+pub struct PageClipboard(Arc<Mutex<Arc<dyn ClipboardBackend>>>);
+
+impl PageClipboard {
+    /// Wrap the connection once, then give each window a clone.
+    #[must_use]
+    pub fn new(clipboard: Arc<dyn ClipboardBackend>) -> Self {
+        Self(Arc::new(Mutex::new(clipboard)))
+    }
+}
 
 impl AppWindow {
     /// The clipboard the session handed this page's native controls. A viewer,
     /// a visitor and the web document itself never receive this connection.
-    pub fn set_page_clipboard(&mut self, clipboard: Arc<dyn ClipboardBackend>) {
-        self.page_clipboard = Some(Arc::new(Mutex::new(clipboard)));
+    pub fn set_page_clipboard(&mut self, clipboard: PageClipboard) {
+        self.page_clipboard = Some(clipboard);
     }
 
     pub(super) fn clipboard_press(&self, event: &WindowEvent) -> Option<process::ProcessScope> {
@@ -32,7 +43,7 @@ impl AppWindow {
             || self.held.alt
             || self.held.shift
             || self.keys.composing
-            || self.input_press().is_none()
+            || self.input_press().is_none_or(|serial| serial == 0)
         {
             return None;
         }
@@ -53,7 +64,7 @@ impl AppWindow {
             return None;
         }
         let once = Press {
-            session: Arc::clone(session),
+            session: session.clone(),
             operation,
             private: self.capture_protected(),
             used: std::sync::atomic::AtomicBool::new(false),
@@ -71,7 +82,7 @@ enum Operation {
 }
 
 struct Press {
-    session: Session,
+    session: PageClipboard,
     operation: Operation,
     private: bool,
     used: std::sync::atomic::AtomicBool,
@@ -92,7 +103,7 @@ impl ClipboardBackend for Press {
         }
         // The acknowledgement decides whether the field may cut its selection.
         // Never wait behind a paste from another process or use a local fallback.
-        let Ok(session) = self.session.try_lock() else {
+        let Ok(session) = self.session.0.try_lock() else {
             return false;
         };
         if self.private {
@@ -112,7 +123,7 @@ impl ClipboardBackend for Press {
             // The window may move, lose focus or close before the clipboard
             // owner answers. The field then drops the receiver and no later
             // press can receive this text.
-            let session = Arc::clone(&self.session);
+            let session = Arc::clone(&self.session.0);
             let wake = tilo_process_services::wake::WakeHandle::new();
             let started = std::thread::Builder::new()
                 .name("tilo-page-paste".to_owned())
