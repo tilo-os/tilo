@@ -13,8 +13,8 @@ image's. The disk space check reads the manifest from the booted repository.
 It prints how long the copy took, beside the install's other steps.
 ---
  crates/lib/src/bootc_composefs/repo.rs | 74 +++++++++++++++++++++++++++++++++-
- crates/lib/src/install.rs              | 66 +++++++++++++++++++++++++++++-
- 2 files changed, 137 insertions(+), 3 deletions(-)
+ crates/lib/src/install.rs              | 69 +++++++++++++++++++++++++++++-
+ 2 files changed, 140 insertions(+), 3 deletions(-)
 
 diff --git a/crates/lib/src/bootc_composefs/repo.rs b/crates/lib/src/bootc_composefs/repo.rs
 index 9a12624..5193cfc 100644
@@ -109,7 +109,6 @@ index 9a12624..5193cfc 100644
  /// needed to reconstruct image metadata from the local composefs repo.
  pub(crate) struct PullRepoResult {
 diff --git a/crates/lib/src/install.rs b/crates/lib/src/install.rs
-index 13d12c1..ad95854 100644
 --- a/crates/lib/src/install.rs
 +++ b/crates/lib/src/install.rs
 @@ -306,6 +306,13 @@ pub(crate) struct InstallSourceOpts {
@@ -136,52 +135,55 @@ index 13d12c1..ad95854 100644
  }
  
  // Shared read-only global state
-@@ -839,6 +849,44 @@ impl SourceInfo {
+@@ -839,6 +849,47 @@ impl SourceInfo {
          Self::new(imageref, Some(digest), root, true)
      }
  
 +    /// The image this system booted, in the booted composefs repository.
 +    #[context("Gathering source info from the booted image")]
-+    pub(crate) async fn from_booted(root: &Dir) -> Result<Self> {
-+        let storage = crate::cli::get_storage().await?;
-+        let crate::store::BootedStorageKind::Composefs(booted) = storage.kind()? else {
-+            anyhow::bail!("--source-booted needs a system booted from a composefs image");
-+        };
-+        let host = crate::bootc_composefs::status::get_composefs_status(&storage, &booted).await?;
-+        let entry = host
-+            .status
-+            .booted
-+            .as_ref()
-+            .ok_or_else(|| anyhow!("No booted deployment"))?;
-+        let image = entry
-+            .image
-+            .as_ref()
++    pub(crate) fn from_booted(root: &Dir) -> Result<Self> {
++        use crate::composefs_consts::{ORIGIN_KEY_IMAGE, ORIGIN_KEY_MANIFEST_DIGEST};
++
++        // A staged UKI boots directly. There need not be a boot loader
++        // entry for it, and the first ESP may belong to another OS.
++        // Resolve the running deployment from the mounted composefs root
++        // without running status or its boot-entry migration.
++        let booted = crate::bootc_composefs::status::composefs_booted()?
++            .ok_or_else(|| anyhow!("--source-booted needs a booted composefs image"))?;
++        let verity = &booted.digest;
++        ensure!(
++            !verity.is_empty() && verity.bytes().all(|b| b.is_ascii_hexdigit()),
++            "Invalid booted composefs digest"
++        );
++        let sysroot = root.open_dir(crate::store::SYSROOT)?;
++        let origin = crate::bootc_composefs::state::read_origin(&sysroot, verity)?
++            .ok_or_else(|| anyhow!("No origin for the booted deployment"))?;
++        let image = origin
++            .get::<String>("origin", ostree_container::deploy::ORIGIN_CONTAINER)
 +            .ok_or_else(|| anyhow!("The booted deployment names no image"))?;
-+        let verity = &entry.require_composefs()?.verity;
-+        let (_, manifest_digest) =
-+            crate::bootc_composefs::status::get_imginfo(&storage, verity)?;
++        let imageref = image.parse::<ostree_container::OstreeImageReference>()?.imgref;
++        let manifest_digest = origin
++            .get::<String>(ORIGIN_KEY_IMAGE, ORIGIN_KEY_MANIFEST_DIGEST)
++            .ok_or_else(|| anyhow!("No manifest digest for the booted image"))?;
 +        let manifest_digest = if manifest_digest.starts_with("sha256:") {
 +            manifest_digest
 +        } else {
 +            format!("sha256:{manifest_digest}")
 +        };
-+        let imageref = ostree_container::ImageReference {
-+            transport: ostree_container::Transport::try_from(image.image.transport.as_str())?,
-+            name: image.image.image.clone(),
-+        };
++        let repo = format!("/{}/{}", crate::store::SYSROOT, crate::store::COMPOSEFS);
++        crate::bootc_composefs::repo::composefs_image_manifest_and_config(
++            &repo,
++            &manifest_digest,
++        )?;
 +        let mut source = Self::new(imageref, Some(manifest_digest), root, false)?;
-+        source.composefs_repo = Some(format!(
-+            "/{}/{}",
-+            crate::store::SYSROOT,
-+            crate::store::COMPOSEFS
-+        ));
++        source.composefs_repo = Some(repo);
 +        Ok(source)
 +    }
 +
      #[context("Creating source info from a given imageref")]
      pub(crate) fn from_imageref(imageref: &str, root: &Dir) -> Result<Self> {
          let imageref = ostree_container::ImageReference::try_from(imageref)?;
-@@ -878,6 +926,7 @@ impl SourceInfo {
+@@ -878,6 +929,7 @@ impl SourceInfo {
              digest,
              selinux,
              in_host_mountns,
@@ -189,7 +191,7 @@ index 13d12c1..ad95854 100644
          })
      }
  }
-@@ -1554,8 +1603,15 @@ async fn prepare_install(
+@@ -1554,8 +1606,15 @@ async fn prepare_install(
          .context("Opening /")?;
  
      let host_is_container = crate::containerenv::is_container(&rootfs);
@@ -198,7 +200,7 @@ index 13d12c1..ad95854 100644
      let (source, target_rootfs) = match source_opts.source_imgref {
 +        None if source_opts.source_booted => {
 +            crate::cli::require_root(false)?;
-+            let source = SourceInfo::from_booted(&rootfs).await?;
++            let source = SourceInfo::from_booted(&rootfs)?;
 +            // Only the composefs backend stores images in a composefs repository.
 +            composefs_options.composefs_backend = true;
 +            (source, None)
@@ -206,7 +208,7 @@ index 13d12c1..ad95854 100644
          None => {
              ensure!(
                  host_is_container,
-@@ -2025,7 +2081,13 @@ async fn install_to_filesystem_impl(
+@@ -2025,7 +2084,13 @@ async fn install_to_filesystem_impl(
          // Pre-flight disk space check for native composefs install path.
          {
              let imgref = &state.source.imageref;
