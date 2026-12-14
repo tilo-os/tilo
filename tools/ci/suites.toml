@@ -614,6 +614,14 @@ suite = "crates/core/tilo-browser-runtime/web/voice-video-page.test.mjs"
 check = "web-page-tests"
 
 [[covered]]
+suite = "crates/core/tilo-browser-runtime/web/shell/field-page.test.mjs"
+check = "web-page-tests"
+
+[[covered]]
+suite = "crates/core/tilo-browser-runtime/web/shell/shell.test.mjs"
+check = "web-page-tests"
+
+[[covered]]
 suite = "crates/core/tilo-browser-runtime/web/peer-files-page.test.mjs"
 check = "web-peer-store"
 
@@ -662,6 +670,9 @@ suites = [
   "crates/core/tilo-browser-runtime/web/runtime-surface.test.mjs",
   "crates/core/tilo-browser-runtime/web/page-calls.test.mjs",
   "crates/core/tilo-browser-runtime/web/native-host.test.mjs",
+  "crates/core/tilo-browser-runtime/web/native-agents.test.mjs",
+  "crates/core/tilo-browser-runtime/web/native-chat.test.mjs",
+  "crates/core/tilo-browser-runtime/web/native-tasks.test.mjs",
   "crates/core/tilo-browser-runtime/web/webtransport-guard.test.mjs",
 ]
 
@@ -1839,6 +1850,7 @@ inputs = [
   "crates/desktop/settings/locales/de-DE.ftl",
   # The page the page-track tests' engine shows: a snapshot the paint stream's own tests keep.
   "crates/engines/paint-stream/tests/fixtures/layers.top.json",
+  "crates/engines/paint-stream/tests/fixtures/layers.scrolled.json",
   # The settings sections' committed surface, which the session's own API types their
   # setters by.
   "crates/desktop/settings-sections/published.json",
@@ -1854,6 +1866,7 @@ readers = [
   "crates/desktop/session/tests/own_api.rs",
   "crates/desktop/session/src/page_track.rs",
   "crates/desktop/session/src/window_share/tests/page.rs",
+  "crates/desktop/session/src/window_share/tests/page/updates.rs",
   "crates/desktop/session/src/window_share/tests/watching.rs",
   "crates/desktop/session/src/services/mod.rs",
   "crates/desktop/session/src/shell/mod.rs",
