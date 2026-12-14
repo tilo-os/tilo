@@ -321,7 +321,17 @@ impl Initiative {
             }
             decision => {
                 self.forget_change(&asked.owner, item)?;
-                Ok(matches!(decision, tracker::Withdrawal::Retired))
+                let retired = matches!(decision, tracker::Withdrawal::Retired);
+                if retired && let Some(link) = &item.linked_task {
+                    crate::agents::task_work::withdraw_draft_notices(
+                        &self.inner.workspaces,
+                        &asked.owner.0,
+                        asked.person,
+                        &link.task_id,
+                    )
+                    .await;
+                }
+                Ok(retired)
             }
         }
     }

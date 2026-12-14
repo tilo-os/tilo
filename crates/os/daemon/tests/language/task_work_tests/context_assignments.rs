@@ -216,6 +216,34 @@ fn a_new_snapshot_while_discovery_is_busy_does_not_wait_for_an_hourly_check() {
     });
 }
 
+/// An away device should find one current update, or none after completion.
+/// The earlier updates remain readable in history.
+async fn check_draft_notices(host: &Host, task: &str, history: usize, active: usize) {
+    let workspaces = host.daemon().workspaces().clone();
+    let person = workspaces.device_cert().user_public_key;
+    let services = PersonServices::of(&workspaces);
+    let issue = format!("tl:{TASKS}:{task}");
+    let mut changes = services.told_changes();
+    tilo_test_env::within("the assistant's draft notices to catch up", async {
+        loop {
+            let log = services.told_after(&person, 0);
+            let notes = log.told.iter().filter(|note| {
+                note.id.starts_with("draft:")
+                    && note.task.as_ref().is_some_and(|link| link.issue == issue)
+            });
+            let live = notes
+                .clone()
+                .filter(|note| note.withdrawn_at_ms.is_none() && note.acknowledged.is_none())
+                .count();
+            if notes.count() >= history && live == active {
+                return;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await;
+}
+
 #[test]
 fn signed_notes_continue_after_the_client_disconnects() {
     host::run(|host| async move {
@@ -268,6 +296,7 @@ fn signed_notes_continue_after_the_client_disconnects() {
         .await;
         let first = on_return(host, "in_review", None).await;
         assert_eq!(first["finding"], "Order 10 workbooks.");
+        check_draft_notices(host, first["task"].as_str().unwrap(), 2, 1).await;
 
         let change =
             "Order one workbook per Cedar workshop guest. Now eleven guests and two spares.";
@@ -283,6 +312,7 @@ fn signed_notes_continue_after_the_client_disconnects() {
         .await;
         let revised = on_return(host, "in_review", first["generation"].as_str()).await;
         assert_eq!(revised["finding"], "Order 13 workbooks.");
+        check_draft_notices(host, revised["task"].as_str().unwrap(), 4, 1).await;
         for field in ["task", "anchor", "worker"] {
             assert_eq!(first[field], revised[field], "{field}");
         }
@@ -305,6 +335,7 @@ fn signed_notes_continue_after_the_client_disconnects() {
         let mut expected = revised;
         expected["state"] = json!("cancelled");
         assert_eq!(closed, expected);
+        check_draft_notices(host, closed["task"].as_str().unwrap(), 4, 0).await;
         let comments = host
             .daemon()
             .workspaces()

@@ -1917,7 +1917,7 @@ impl ServerAgents {
         let workspace = scope.workspace.clone();
         let trace = shortcuts::TurnTrace::default();
         scope.provider = scope.provider.clone().with_trace(trace.clone());
-        team::join_with(self, turn, stop, scope, budget).await;
+        Box::pin(team::join_with(self, turn, stop, scope, budget)).await;
         across::join(&self.workspaces, self.placed.as_ref(), turn, scope).await;
         // What the turn's tools reach beside the workspace's resources, each a provider of the
         // turn's own ([`TurnProvider`]): what its workspace keeps for the person who asked it
@@ -2069,7 +2069,15 @@ impl ServerAgents {
             None
         };
         if let Some(person) = draft_person {
-            task_work::tell_draft(&self.workspaces, workspace, person, &turn, None).await;
+            task_work::tell_draft(
+                &self.workspaces,
+                workspace,
+                person,
+                &turn,
+                context_draft,
+                None,
+            )
+            .await;
         }
         let day = today();
         // A sub-agent spends on the day of the person's own agent it works under.
@@ -2240,6 +2248,7 @@ impl ServerAgents {
                 workspace,
                 person,
                 &turn,
+                context_draft,
                 Some((&outcome, settlement)),
             )
             .await;

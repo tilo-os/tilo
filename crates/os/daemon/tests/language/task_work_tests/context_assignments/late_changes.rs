@@ -14,7 +14,9 @@ use tilo_person_services::model_answers::{Events, ModelProvider, ProviderCall, P
 use tilo_workspace_service::agent_shortcuts::TASK;
 use tokio::sync::Notify;
 
-use super::{Host, call, enable_drafts, host, on_return, review, sync_note, task_action};
+use super::{
+    Host, call, check_draft_notices, enable_drafts, host, on_return, review, sync_note, task_action,
+};
 
 const INITIAL: &str = "Order eight Cedar workshop workbooks and two spares.";
 const CHANGED: &str = "Order eleven Cedar workshop workbooks and two spares.";
@@ -189,6 +191,11 @@ async fn late_change(host: &Host, completed: bool) {
         release_and_return(host, &model, "in_review", generation.as_text()).await
     };
     assert_eq!(status["task"], link.task_id);
+    if completed {
+        check_draft_notices(host, &link.task_id, 1, 0).await;
+    } else {
+        check_draft_notices(host, &link.task_id, 3, 1).await;
+    }
     assert_eq!(status["anchor"], original.id);
     let receipts = attempts(host).await;
     assert_eq!(receipts.len(), if completed { 1 } else { 2 });

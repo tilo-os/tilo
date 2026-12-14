@@ -31,6 +31,8 @@ use tilo_automation::dispatch::DocumentEvent;
 
 use super::triggered;
 use super::{Outcome, invoke_named, money};
+use tilo_person_services::PersonServices;
+use tilo_person_services::person_telling::{Kind, TaskRef, Told};
 use tilo_workspace_service::agent_shortcuts::{TASK, TASKS};
 use tilo_workspace_service::workspaces::Workspaces;
 
@@ -348,7 +350,11 @@ impl ActiveAssignment {
         self.waiting.load(Ordering::Acquire)
     }
 
-    pub(super) async fn current(&self) -> bool {
+    /// Read a task and its one matching receipt from the same index generation.
+    async fn matches_receipt(
+        &self,
+        check: impl FnOnce(&collab_types::store::Indexed, &collab_types::store::Indexed) -> bool,
+    ) -> bool {
         use collab_types::store::{Filter, PARENT, Query, Value as Scalar};
         let (Some(ws), Some((agent, owner)), Some(generation)) = (
             self.workspaces.upgrade(),
@@ -379,26 +385,67 @@ impl ActiveAssignment {
         let [(_, receipt)] = receipts.resources.as_slice() else {
             return false;
         };
-        let active = receipt.scalar("run").as_text() == Some(self.run.as_str())
-            && receipt.scalar("finished") == Scalar::Null
-            && receipt.scalar("stopped") == Scalar::Null
+        receipt.scalar("run").as_text() == Some(self.run.as_str())
             && receipt
                 .scalar("worker")
                 .as_text()
                 .and_then(|s| triggered::participant(&json!(s)))
                 .as_ref()
-                == Some(&self.worker);
-        if active
-            && (task
+                == Some(&self.worker)
+            && check(task, receipt)
+    }
+
+    pub(super) async fn current(&self) -> bool {
+        use collab_types::store::Value as Scalar;
+        self.matches_receipt(|task, receipt| {
+            if receipt.scalar("finished") != Scalar::Null
+                || receipt.scalar("stopped") != Scalar::Null
+            {
+                return false;
+            }
+            if task
                 .scalar("waiting_for")
                 .as_text()
                 .is_some_and(|w| !w.is_empty())
-                || task.scalar("resume_after_run").as_text() == Some(self.run.as_str()))
-        {
-            self.waiting.store(true, Ordering::Release);
-            return false;
+                || task.scalar("resume_after_run").as_text() == Some(self.run.as_str())
+            {
+                self.waiting.store(true, Ordering::Release);
+                return false;
+            }
+            true
+        })
+        .await
+    }
+
+    async fn notice_current(&self, phase: &str) -> bool {
+        use collab_types::store::Value as Scalar;
+        if phase == "working" {
+            return self.current().await;
         }
-        active
+        self.matches_receipt(|task, receipt| {
+            if receipt.scalar("finished") == Scalar::Null {
+                return false;
+            }
+            if receipt.scalar("stopped") != Scalar::Null {
+                return phase == "stopped";
+            }
+            let waiting = task.scalar("waiting_for");
+            match phase {
+                "question" => {
+                    task.scalar("status").as_text() == Some("in_progress")
+                        && receipt.scalar("answer") == Scalar::Null
+                        && waiting.as_text().is_some_and(|w| !w.is_empty())
+                        && receipt.scalar("question") == waiting
+                }
+                "review" => {
+                    task.scalar("status").as_text() == Some("in_review")
+                        && waiting.as_text().is_none_or(str::is_empty)
+                        && receipt.scalar("finding") != Scalar::Null
+                }
+                _ => false,
+            }
+        })
+        .await
     }
 }
 
@@ -409,6 +456,77 @@ pub(super) enum Settlement {
     NeedsAnswer,
 }
 
+/// The person's log spans workspaces. The visible task address alone cannot
+/// distinguish two workspaces that use the same record and item ids.
+struct DraftNotices {
+    prefix: String,
+    task: TaskRef,
+}
+
+impl DraftNotices {
+    fn new(workspace: &str, task_id: &str) -> Self {
+        let key = format!("{workspace}\0{task_id}");
+        Self {
+            prefix: format!("draft:{}:", blake3::hash(key.as_bytes()).to_hex()),
+            task: TaskRef {
+                record: task_id
+                    .split_once('/')
+                    .map_or("", |(root, _)| root)
+                    .to_owned(),
+                issue: triggered::published(TASKS, task_id),
+            },
+        }
+    }
+
+    fn id(&self, run: &str, phase: &str) -> String {
+        let key = format!("{run}\0{phase}");
+        format!("{}{}", self.prefix, blake3::hash(key.as_bytes()).to_hex())
+    }
+
+    fn pending(&self, notice: &Told) -> bool {
+        // News doesn't require an answer, so Told::waits would miss it.
+        notice.acknowledged.is_none()
+            && notice.withdrawn_at_ms.is_none()
+            && !notice.outside
+            && notice.from.is_none()
+            && notice.cause.is_none()
+            && notice.actions.is_empty()
+            && matches!(notice.kind, Kind::News | Kind::Question)
+            && notice.task.as_ref() == Some(&self.task)
+            && notice
+                .id
+                .strip_prefix(&self.prefix)
+                .is_some_and(|suffix| blake3::Hash::from_hex(suffix).is_ok())
+    }
+
+    fn withdraw_before(&self, services: &PersonServices, person: &[u8; 32], latest: Option<&Told>) {
+        for notice in services.told_after(person, 0).told {
+            if self.pending(&notice)
+                && latest.is_none_or(|new| notice.id != new.id && notice.seq < new.seq)
+                && services.withdraw_told(person, &notice.id).is_err()
+            {
+                tracing::warn!("could not withdraw an earlier draft notice");
+            }
+        }
+    }
+}
+
+pub(super) async fn withdraw_draft_notices(
+    workspaces: &Workspaces,
+    workspace: &str,
+    person: [u8; 32],
+    task_id: &str,
+) {
+    let notices = DraftNotices::new(workspace, task_id);
+    let services = PersonServices::of(workspaces);
+    if tokio::task::spawn_blocking(move || notices.withdraw_before(&services, &person, None))
+        .await
+        .is_err()
+    {
+        tracing::warn!("could not clear the retired draft's notices");
+    }
+}
+
 /// Tell the person only after Tasks has accepted the change. A broken notice
 /// must never roll back a claim, lose a result or cause a second model call.
 pub(super) async fn tell_draft(
@@ -416,9 +534,10 @@ pub(super) async fn tell_draft(
     workspace: &str,
     person: [u8; 32],
     turn: &super::Turn,
+    context_draft: bool,
     result: Option<(&Outcome, Settlement)>,
 ) {
-    use tilo_person_services::person_telling::{Kind, TaskRef, ToTell};
+    use tilo_person_services::person_telling::ToTell;
 
     let (Some(task), Some(run)) = (&turn.task, turn.invocation.as_deref()) else {
         return;
@@ -446,28 +565,55 @@ pub(super) async fn tell_draft(
     if !super::turn_context::owns_workspace(workspaces, &person, workspace).await {
         return;
     }
-    let key = format!("{workspace}\0{}\0{run}\0{phase}", task.id);
+    let assignment = if context_draft {
+        let Some(active) = ActiveAssignment::for_turn(workspaces, workspace, turn) else {
+            return;
+        };
+        if active.place.item != task.id || !active.notice_current(phase).await {
+            return;
+        }
+        Some(active)
+    } else {
+        None
+    };
+    let notices = DraftNotices::new(workspace, &task.id);
     let note = ToTell {
-        id: Some(format!("draft:{}", blake3::hash(key.as_bytes()).to_hex())),
+        id: Some(notices.id(run, phase)),
         kind,
         words: words.to_owned(),
         words_stay: true,
-        task: Some(TaskRef {
-            record: task
-                .id
-                .split_once('/')
-                .map_or("", |(root, _)| root)
-                .to_owned(),
-            issue: task.address(),
-        }),
+        task: Some(notices.task.clone()),
         ..ToTell::default()
     };
-    let services = tilo_person_services::PersonServices::of(workspaces);
-    if !matches!(
-        tokio::task::spawn_blocking(move || services.tell(&person, note)).await,
-        Ok(Ok(_))
-    ) {
+    let services = PersonServices::of(workspaces);
+    let Ok(Ok(saved)) = tokio::task::spawn_blocking(move || services.tell(&person, note)).await
+    else {
         tracing::warn!(phase, "could not save a draft update");
+        return;
+    };
+    if !notices.pending(&saved) {
+        return;
+    }
+    // A newer generation or a withdrawal may have won while the log was
+    // being written. In that case retract this notice only.
+    let stale = match assignment {
+        Some(active) => !active.notice_current(phase).await,
+        None => false,
+    };
+    let services = PersonServices::of(workspaces);
+    if tokio::task::spawn_blocking(move || {
+        if stale {
+            if services.withdraw_told(&person, &saved.id).is_err() {
+                tracing::warn!("could not withdraw a superseded draft notice");
+            }
+        } else {
+            notices.withdraw_before(&services, &person, Some(&saved));
+        }
+    })
+    .await
+    .is_err()
+    {
+        tracing::warn!(phase, "could not update the draft's earlier notices");
     }
 }
 
@@ -1359,6 +1505,70 @@ pub async fn task(workspaces: &Workspaces, workspace: &str, id: &str) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_draft_only_replaces_its_own_earlier_unacknowledged_notices() {
+        use tilo_person_services::person_telling::ToTell;
+        use tilo_workspace_service::workspaces::fixtures::{hosting_device, test_host};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let host = test_host(dir.path(), &key, &cert).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = [8; 32];
+        let other = [9; 32];
+        let draft = DraftNotices::new("workspace-a", "root/item");
+        let tell = |person: &[u8; 32], scope: &DraftNotices, run, phase| {
+            services
+                .tell(
+                    person,
+                    ToTell {
+                        id: Some(scope.id(run, phase)),
+                        task: Some(scope.task.clone()),
+                        words: "Update".into(),
+                        words_stay: true,
+                        ..ToTell::default()
+                    },
+                )
+                .unwrap()
+        };
+        let old = tell(&person, &draft, "one", "working");
+        let seen = tell(&person, &draft, "one", "review");
+        let seen = services
+            .acknowledge_told(&person, &seen.id, "phone", "opened")
+            .unwrap();
+        let sibling = tell(
+            &person,
+            &DraftNotices::new("workspace-a", "root/other"),
+            "one",
+            "working",
+        );
+        let elsewhere = tell(
+            &person,
+            &DraftNotices::new("workspace-b", "root/item"),
+            "one",
+            "working",
+        );
+        let theirs = tell(&other, &draft, "one", "working");
+        let latest = tell(&person, &draft, "two", "working");
+        draft.withdraw_before(&services, &person, Some(&latest));
+        let next = tell(&person, &draft, "two", "review");
+        let duplicate = tell(&person, &draft, "two", "working");
+        draft.withdraw_before(&services, &person, Some(&duplicate));
+        let log = services.told_after(&person, 0).told;
+        assert!(
+            log.iter()
+                .any(|n| n.id == old.id && n.withdrawn_at_ms.is_some())
+        );
+        assert!(log.contains(&latest) && log.contains(&next));
+
+        withdraw_draft_notices(host.workspaces(), "workspace-a", person, "root/item").await;
+        let log = services.told_after(&person, 0).told;
+        assert!(log.contains(&seen) && log.contains(&sibling) && log.contains(&elsewhere));
+        assert!(!log.iter().any(|n| draft.pending(n)));
+        assert_eq!(services.told_after(&other, 0).told, [theirs]);
+        host.shutdown().await;
+    }
 
     #[test]
     fn direct_replacements_must_be_grounded_in_the_edit() {
