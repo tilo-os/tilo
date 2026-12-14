@@ -30,8 +30,8 @@ use tilo_actions::remote::{ActionCallError, Caller, InvokeArgument, InvokeReques
 use tilo_actions::{ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
 use tilo_remote_actions::asked::{AskedStore, device_adding, device_may_add};
 use tilo_server_protocol::workspaces::{
-    CREATE_OWN_WORKSPACE, CreatedWorkspace, HOST_ACTIONS_PROVIDER, HOST_WORKSPACES_RESOURCE,
-    WorkspaceLabels, WorkspaceSummary,
+    CREATE_OWN_WORKSPACE, CREATE_WORKSPACE, CreatedWorkspace, HOST_ACTIONS_PROVIDER,
+    HOST_WORKSPACES_RESOURCE, WorkspaceLabels, WorkspaceSummary,
 };
 use tilo_user_identity::DeviceCert;
 
@@ -125,7 +125,7 @@ pub fn let_work(agent: &str) -> String {
     format!("Let {agent} work in it")
 }
 
-/// What a host's `workspace.create-own` asks for, as its arguments name it.
+/// What the host asks the device holding the person's root to make or enter.
 #[derive(Debug, Default)]
 pub(crate) struct Asked {
     /// The name of a new workspace.
@@ -137,12 +137,17 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// What `request` asks, where it is a host's `workspace.create-own`.
+    /// A named create from a person's session reaches the same founder as
+    /// create-own. Keep the signed action unchanged. Invitations and transfers
+    /// are separate operations and must never be silently reduced to a make.
     pub(crate) fn of(request: &InvokeRequest) -> Option<Self> {
         let target = &request.target;
         if target.provider != HOST_ACTIONS_PROVIDER
             || target.address.resource != HOST_WORKSPACES_RESOURCE
-            || target.address.action != CREATE_OWN_WORKSPACE
+            || !matches!(
+                target.address.action.as_str(),
+                CREATE_OWN_WORKSPACE | CREATE_WORKSPACE
+            )
         {
             return None;
         }
@@ -157,6 +162,11 @@ impl Asked {
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned)
         };
+        if target.address.action == CREATE_WORKSPACE
+            && (arguments.len() != 1 || text("name").is_none())
+        {
+            return None;
+        }
         let labels = match arguments.get("labels") {
             None | Some(Value::Null) => None,
             Some(labels) => Some(serde_json::from_value(labels.clone()).ok()?),
@@ -180,6 +190,10 @@ impl Asked {
 /// person's own device does, once they say yes there.
 #[must_use]
 pub fn kept_for_root(certificate: Option<&DeviceCert>, request: &InvokeRequest) -> bool {
+    // Only create-own can request more access on behalf of an agent.
+    if request.target.address.action != CREATE_OWN_WORKSPACE {
+        return false;
+    }
     let Some(certificate) = certificate.filter(|certificate| held_to_its_workspace(certificate))
     else {
         return false;
@@ -354,7 +368,9 @@ fn asked_at_root(
             .facts
             .extend(site_facts(&place.site(&made_or_named(request))?));
     }
-    if !Asked::of(request).is_some_and(|asked| asked.enters()) {
+    if request.target.address.action == CREATE_OWN_WORKSPACE
+        && !Asked::of(request).is_some_and(|asked| asked.enters())
+    {
         facts.choices = vec![let_work(&agent)];
         facts.many = true;
     }
@@ -971,7 +987,8 @@ impl AtRoot {
         // Picked among the choices the person was shown with the question, and only then.
         let let_in = asked.enters()
             || approval.is_some_and(|approval| {
-                approval.chosen.contains(&LET_WORK)
+                request.target.address.action == CREATE_OWN_WORKSPACE
+                    && approval.chosen.contains(&LET_WORK)
                     && answered
                         .as_ref()
                         .is_some_and(|ask| ask.facts.many && ask.facts.choices.len() > LET_WORK)
@@ -1138,17 +1155,33 @@ fn signed_by_the_agent(
     let signed = request.signed.as_ref().ok_or_else(|| {
         refused("the ask carries no signature of the agent that asked: nothing was made")
     })?;
-    let agent = tilo_server_protocol::invocation::verify_host_invocation(
-        request,
-        &tilo_user_identity::RevocationList::new(),
-        signed.statement().issued_at_ns,
-    )
+    let revocations = tilo_user_identity::RevocationList::new();
+    let issued = signed.statement().issued_at_ns;
+    // A session signs a named create in the person's own workspace. Never
+    // use the scope supplied by the message as the expected workspace.
+    let agent = if request.target.address.action == CREATE_WORKSPACE
+        && !signed.statement().workspace.is_empty()
+    {
+        tilo_server_protocol::invocation::verify_invocation(
+            &person_workspace_id(&certificate.user_public_key),
+            request,
+            &revocations,
+            issued,
+        )
+    } else {
+        tilo_server_protocol::invocation::verify_host_invocation(request, &revocations, issued)
+    }
     .map_err(|error| {
         refused(&format!(
             "the ask is not the call the agent signed ({error}): nothing was made"
         ))
     })?;
-    if agent.device_public_key != certificate.device_public_key {
+    if agent.device_public_key != certificate.device_public_key
+        || agent.user_public_key != certificate.user_public_key
+        || (request.target.address.action == CREATE_WORKSPACE
+            && (agent.capabilities.agent.is_some()
+                || agent.capabilities.workspace_name().is_some()))
+    {
         return Err(refused(
             "the ask was signed by another key than the agent's: nothing was made",
         ));

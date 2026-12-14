@@ -575,3 +575,58 @@ async fn a_make_run_again_after_a_restart_makes_one_workspace() {
         "nothing more is founded: {counted:?}"
     );
 }
+
+/// The server relays the laptop's original request. Neither the server's own key
+/// nor a signature made in a different workspace authorizes it at the founder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_founder_checks_the_device_key_and_workspace_of_a_named_create() {
+    use super::at_root::{Asked, AtRoot, make_context};
+    use tilo_actions::remote::Caller;
+    use tilo_server_protocol::workspaces::CREATE_WORKSPACE;
+
+    let state = tempfile::tempdir().unwrap();
+    let desk = desk(state.path()).await;
+    let workspaces = desk.workspaces();
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let founder = AtRoot::new(
+        &workspaces.asked_store().unwrap(),
+        workspaces,
+        std::sync::Arc::new(crate::workspaces::fixtures::RootIn(root.clone())),
+    );
+    let laptop_state = tempfile::tempdir().unwrap();
+    let (key, cert) = device_cert(&root, "laptop", DeviceCapabilities::primary());
+    let laptop = test_host(laptop_state.path(), &key, &cert).await;
+    let own = tilo_action_policy::roles::person_workspace_id(&cert.user_public_key);
+    let caller = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+        .in_workspace(own.clone());
+    let context = make_context(&cert, None).unwrap();
+    let other = make_context(workspaces.device_cert(), None).unwrap();
+    let (mut request, _) = site_make(&laptop, tilo_actions::InvocationId::new()).await;
+    request.target.address.action = CREATE_WORKSPACE.to_owned();
+    let wrong = uuid::Uuid::new_v4().to_string();
+    for scope in [&wrong, &own] {
+        request.signed = None;
+        request.signed = Some(Box::new(
+            tilo_server_protocol::invocation::sign_invocation(
+                scope,
+                &request,
+                &cert,
+                laptop.workspaces().signer(),
+                tilo_clock::unix_now_ns(),
+            )
+            .await
+            .unwrap(),
+        ));
+        let make = |context| founder.make(&caller, &request, Asked::of(&request).unwrap(), context);
+        assert!(make(&other).is_err());
+        if scope == &wrong {
+            assert!(make(&context).is_err());
+        } else {
+            let result = make(&context).unwrap().await;
+            assert!(
+                matches!(result, tilo_actions::InvocationUpdate::Succeeded { .. }),
+                "{result:?}"
+            );
+        }
+    }
+}

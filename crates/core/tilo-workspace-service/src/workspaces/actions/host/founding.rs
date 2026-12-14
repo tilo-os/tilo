@@ -80,7 +80,7 @@ impl Workspaces {
         } else {
             None
         };
-        let context = crate::workspaces::at_root::make_context(here, place.as_ref())
+        let context = crate::workspaces::at_root::make_context(device, place.as_ref())
             .map_err(ActionCallError::refused)?;
         let own = tilo_server_protocol::servers::person_workspace_id(&person);
         let asking =
