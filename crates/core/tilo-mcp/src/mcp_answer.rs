@@ -1,7 +1,7 @@
 //! What an agent tool answers typed: one answer for a call that ran, one
 //! for a call that did not, and the rows a listing and a refusal carry.
 use super::render::render_value;
-use super::{Failure, Reply, Value, json};
+use super::{Failure, Reply, ToolProgress, Value, json};
 use crate::UNTRUSTED;
 use std::fmt::Write as _;
 
@@ -31,6 +31,7 @@ pub(super) fn text_result(
             failed,
             images,
             text,
+            ..
         }) => {
             // A caller that asked for no typed answer reads the words beside the typed fields; the
             // typed answer itself holds none, and a typed caller's text is that answer exactly.
@@ -334,11 +335,7 @@ fn asked_record(value: &Value) -> Option<&str> {
 
 /// What an agent reads of an invocation whose person is asked to allow it: the record it
 /// waits in, what to do meanwhile, and the id that says how it went.
-fn asked_words(value: &Value) -> String {
-    let id = value
-        .get("invocation_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+fn asked_words(value: &Value, id: &str) -> String {
     let record = asked_record(value)
         .map(|record| format!(" It waits in {record}."))
         .unwrap_or_default();
@@ -382,6 +379,10 @@ pub(super) fn outcome(value: &Value) -> Reply {
         .pointer("/update/state")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let id = value
+        .get("invocation_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let asked = says_asked(value);
     let mut text = match state {
         "succeeded" => {
@@ -413,7 +414,7 @@ pub(super) fn outcome(value: &Value) -> Reply {
             text
         }
         // Its person is asked to allow it, which is no failure and nothing to wait for.
-        "progress" if asked => asked_words(value),
+        "progress" if asked => asked_words(value, id),
         "failed" => {
             let code = value
                 .pointer("/update/error/code")
@@ -427,10 +428,6 @@ pub(super) fn outcome(value: &Value) -> Reply {
         }
         "cancelled" => "cancelled".to_owned(),
         "item" | "progress" => {
-            let id = value
-                .get("invocation_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
             // What it waits on, where the host said (the person's answer,
             // say), else that it runs.
             let doing = value
@@ -462,10 +459,6 @@ pub(super) fn outcome(value: &Value) -> Reply {
             text
         }
         _ => {
-            let id = value
-                .get("invocation_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
             format!(
                 "pending {id}: not finished yet; tilo_status {{invocation_id}} says how it went"
             )
@@ -478,6 +471,11 @@ pub(super) fn outcome(value: &Value) -> Reply {
     // how to follow it. Only an action that says it failed, or was cancelled, answers an error.
     Reply {
         failed: matches!(state, "failed" | "cancelled"),
+        progress: match state {
+            "succeeded" => ToolProgress::Complete,
+            _ if asked => ToolProgress::Asked,
+            _ => ToolProgress::Incomplete,
+        },
         text,
         structured: None,
         images: Vec::new(),

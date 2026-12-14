@@ -15,12 +15,23 @@ fn check_batch_paths(paths: &[String]) -> Result<(), Failure> {
     Ok(())
 }
 
-fn finish_batch(any_ok: bool, text: String, structured: bool, key: &str, typed: &[Value]) -> Reply {
-    let mut reply = if any_ok {
+fn finish_batch(
+    ok: usize,
+    total: usize,
+    text: String,
+    structured: bool,
+    key: &str,
+    typed: &[Value],
+) -> Reply {
+    let mut reply = if ok != 0 {
         Reply::ok(text)
     } else {
         Reply::failed(text)
     };
+    // Preserve useful partial results while withholding a final success.
+    if ok != total {
+        reply.progress = ToolProgress::Incomplete;
+    }
     if structured {
         reply.structured = Some(json!({ key: typed }));
     }
@@ -104,14 +115,15 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         .await;
         let mut text = String::new();
         let mut typed = Vec::with_capacity(paths.len());
-        let mut any_ok = false;
+        let total = paths.len();
+        let mut ok = 0_usize;
         for (path, res) in paths.into_iter().zip(results) {
             if !text.is_empty() {
                 text.push_str("\n\n");
             }
             match res {
                 Ok(r) if !r.failed => {
-                    any_ok = true;
+                    ok = ok.saturating_add(1);
                     text.push_str(&r.text);
                     if structured {
                         typed.push(
@@ -134,7 +146,9 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 }
             }
         }
-        Ok(finish_batch(any_ok, text, structured, "listings", &typed))
+        Ok(finish_batch(
+            ok, total, text, structured, "listings", &typed,
+        ))
     }
 
     pub(super) async fn agent_read_batch(
@@ -167,7 +181,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         .await;
         let mut text = String::new();
         let mut typed = Vec::with_capacity(paths.len());
-        let mut any_ok = false;
+        let total = paths.len();
+        let mut ok = 0_usize;
         let mut any_outside = false;
         for (path, res) in paths.into_iter().zip(results) {
             if !text.is_empty() {
@@ -176,7 +191,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             match res {
                 Ok((r, outside)) => {
                     any_outside |= outside;
-                    any_ok |= !r.failed;
+                    ok = ok.saturating_add(usize::from(!r.failed));
                     let _ = write!(text, "== {path} ==\n{}", r.text);
                     if structured {
                         typed.push(r.structured.unwrap_or_else(
@@ -192,7 +207,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 }
             }
         }
-        let reply = finish_batch(any_ok, text, structured, "reads", &typed);
+        let reply = finish_batch(ok, total, text, structured, "reads", &typed);
         Ok(if any_outside { reply.labelled() } else { reply })
     }
 }

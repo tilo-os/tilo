@@ -25,6 +25,28 @@ use tilo_lock::MutexRecover as _;
 
 use crate::McpServer;
 
+/// Whether a tool's reply can end a hosted round. A pending invocation is
+/// not a tool error, but cannot establish that the work was done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolProgress {
+    Complete,
+    Asked,
+    Incomplete,
+}
+
+impl ToolProgress {
+    /// A batch completes only if every step completed. A real question can
+    /// finish with a waiting reply only when nothing else is outstanding.
+    pub(crate) fn together(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Incomplete, _) | (_, Self::Incomplete) => Self::Incomplete,
+            (Self::Asked, _) | (_, Self::Asked) => Self::Asked,
+            _ => Self::Complete,
+        }
+    }
+}
+
 impl<H: ActionProvider + Send + Sync + 'static> tilo_agent_turn::Tools for McpServer<H> {
     async fn list(&self) -> Result<Vec<ToolDefinition>, String> {
         let listed = self
@@ -55,26 +77,59 @@ impl<H: ActionProvider + Send + Sync + 'static> tilo_agent_turn::Tools for McpSe
     }
 
     async fn call(&self, name: &str, arguments: Value) -> Answer {
+        self.call_with_progress(name, arguments).await.0
+    }
+}
+
+impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
+    /// Keep the host's decision alongside the compact content the model sees.
+    /// A document or action result that contains words like “asked” cannot
+    /// supply this metadata.
+    pub async fn call_with_progress(&self, name: &str, arguments: Value) -> (Answer, ToolProgress) {
         let answer = self
             .handle(json!({
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
-                "params": {"name": name, "arguments": arguments},
+                "params": {"name": name, "arguments": arguments, "_meta":{"so.tilo.mcp":{"progress":true}}},
             }))
             .await;
         let Some(answer) = answer else {
-            return Answer::failed("the tool did not answer");
+            return (
+                Answer::failed("the tool did not answer"),
+                ToolProgress::Incomplete,
+            );
         };
         if let Some(error) = answer.get("error") {
-            return Answer::failed(
-                error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .map_or_else(|| error.to_string(), str::to_owned),
+            return (
+                Answer::failed(
+                    error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map_or_else(|| error.to_string(), str::to_owned),
+                ),
+                ToolProgress::Incomplete,
             );
         }
-        answer_of(&answer.get("result").cloned().unwrap_or(Value::Null))
+        let Some(result) = answer.get("result") else {
+            return (
+                Answer::failed("the tool returned no result"),
+                ToolProgress::Incomplete,
+            );
+        };
+        let answer = answer_of(result);
+        let progress = if answer.is_error {
+            ToolProgress::Incomplete
+        } else if crate::put::is_put_tool(name) || crate::get::is_get_tool(name) {
+            // Transfers return synchronously without an action receipt.
+            ToolProgress::Complete
+        } else {
+            result
+                .pointer("/_meta/so.tilo.mcp/progress")
+                .and_then(|state| serde_json::from_value(state.clone()).ok())
+                .unwrap_or(ToolProgress::Incomplete)
+        };
+        (answer, progress)
     }
 }
 

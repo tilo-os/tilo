@@ -115,9 +115,17 @@ pub(super) struct TiloArgs {
 
 pub use tilo_action_services::task_programs::Go;
 
+// A preview or a suspended program can produce useful output despite
+// leaving its actual task unfinished. History and undo have no program body.
+fn mark_unfinished(reply: &mut Reply, answer: Option<&Value>) {
+    if answer.is_some_and(|value| value.get("state").and_then(Value::as_str) != Some("done")) {
+        reply.progress = super::ToolProgress::Incomplete;
+    }
+}
+
 /// What the `tilo` tool answers for a program that waits for its person's yes: nothing of it ran,
 /// and the asked record it waits in (`<workspace>/<record>`) once the device kept one.
-fn waiting(record: Option<&str>, structured: bool) -> Reply {
+fn waiting(record: Option<&str>, structured: bool, progress: super::ToolProgress) -> Reply {
     let text = match record {
         Some(record) => format!(
             "waiting for your person's yes: {record}. Nothing ran yet; it runs once they approve. \
@@ -128,6 +136,7 @@ fn waiting(record: Option<&str>, structured: bool) -> Reply {
             .to_owned(),
     };
     let mut reply = Reply::ok(text.clone());
+    reply.progress = progress;
     if structured {
         reply.structured = Some(json!({
             "status": "waiting",
@@ -907,6 +916,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             return Box::pin(self.tilo_on_device(args, structured)).await;
         }
         let (mut reply, answer, _) = Box::pin(self.own_program(&args.program)).await?;
+        mark_unfinished(&mut reply, answer.as_ref());
         if structured {
             reply.structured = Some(self.program_answer(answer.as_ref(), &reply));
         }
@@ -950,7 +960,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         {
             Ok(receipt) => receipt,
             Err(tilo_actions::remote::ActionCallError::ConfirmationRequired(_)) => {
-                return Ok(waiting(None, structured));
+                return Ok(waiting(None, structured, super::ToolProgress::Incomplete));
             }
             Err(error) => return Err(Failure::from(error)),
         };
@@ -969,7 +979,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     Ok(InvocationUpdate::Progress { phase, message, .. })
                         if phase == tilo_actions::remote::asked::ASKED_PHASE =>
                     {
-                        return Ok(waiting(message.as_deref(), structured));
+                        return Ok(waiting(
+                            message.as_deref(),
+                            structured,
+                            super::ToolProgress::Asked,
+                        ));
                     }
                     _ => return Err(waited_for_the_task("the device's answer").into()),
                 }
@@ -984,6 +998,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         } else {
             Reply::ok(answer.text)
         };
+        mark_unfinished(&mut reply, answer.answer.as_ref());
         if structured {
             reply.structured = Some(self.program_answer(answer.answer.as_ref(), &reply));
         }

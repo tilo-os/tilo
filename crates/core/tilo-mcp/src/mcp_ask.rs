@@ -111,6 +111,9 @@ fn asked_reply(value: &Value, structured: bool) -> Reply {
              tilo_status with this invocation_id answers once they did"
         )),
     };
+    // Only an actual answer returned above completed the question. A
+    // declined or unanswered question still has useful text for the model.
+    reply.progress = super::ToolProgress::Incomplete;
     if structured {
         reply.structured = Some(value.clone());
     }

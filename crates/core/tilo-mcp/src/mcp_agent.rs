@@ -22,6 +22,7 @@ use super::{
     McpServer, OneCall, RemoteActionTarget, Value, batch_invocation, invocation_id, json, page,
     parse,
 };
+use crate::agent_tools::ToolProgress;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use tilo_actions::ActionDescriptor;
@@ -126,6 +127,7 @@ enum Done {
 pub(super) struct Reply {
     text: String,
     failed: bool,
+    progress: ToolProgress,
     /// The typed answer, for a caller that asked for it (a structured read).
     structured: Option<Value>,
     /// The pictures the answer shows, as MCP image content: what a view the agent looked
@@ -156,6 +158,7 @@ impl Reply {
         Self {
             text,
             failed: false,
+            progress: ToolProgress::Complete,
             structured: None,
             images: Vec::new(),
         }
@@ -165,6 +168,7 @@ impl Reply {
         Self {
             text,
             failed: true,
+            progress: ToolProgress::Incomplete,
             structured: None,
             images: Vec::new(),
         }
@@ -276,15 +280,27 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// Answer one agent tool call.
     /// `structured` when the caller asked for typed answers
     /// (`_meta["so.tilo.mcp"].structured`): a read answers its
-    /// [`Resource`].
-    pub(super) async fn agent_call(&self, name: &str, args: Value, structured: bool) -> Value {
+    /// [`Resource`]. A hosted turn asks for `progress` separately to
+    /// decide whether its round may finish while keeping the compact text.
+    pub(super) async fn agent_call(
+        &self,
+        name: &str,
+        args: Value,
+        structured: bool,
+        report_progress: bool,
+    ) -> Value {
+        let reply = self.agent_reply(name, args, structured).await;
+        let progress = match &reply {
+            Ok(reply) if !reply.failed => reply.progress,
+            _ => ToolProgress::Incomplete,
+        };
         // A program may have run steps before the one refused: running it
         // again would run them twice.
-        text_result(
-            self.agent_reply(name, args, structured).await,
-            structured,
-            name != "tilo",
-        )
+        let mut result = text_result(reply, structured, name != "tilo");
+        if report_progress && let Some(fields) = result.as_object_mut() {
+            fields.insert("_meta".into(), json!({"so.tilo.mcp":{"progress":progress}}));
+        }
+        result
     }
 
     /// One agent tool call's typed result, or its typed refusal: what a program reads, never
@@ -863,6 +879,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let mut text = String::new();
         let mut steps: Vec<Value> = Vec::new();
         let mut outputs: Vec<chain::StepOutput> = Vec::new();
+        let mut progress = ToolProgress::Complete;
         for (index, step) in calls.into_iter().enumerate() {
             let invocation = batch_invocation(invocation_id.as_deref(), index)?;
             let step_id = invocation.clone();
@@ -896,6 +913,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         )
                     }
                 };
+            progress = progress.together(reply.progress);
             let mut typed = reply.structured.clone().or(refusal).unwrap_or_else(|| {
                 if reply.failed {
                     json!({"status": "failed", "error": {
@@ -944,6 +962,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             }
         }
         let mut reply = Reply::ok(text);
+        reply.progress = progress;
         if structured {
             let links = link::step_links(&steps);
             reply.structured = Some(json!({"status":"ok","steps":steps,"links":links}));
@@ -980,7 +999,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             return Err(failure);
         }
         let mut reply = Reply::ok(String::from(failure));
-        reply.failed = false;
+        reply.progress = ToolProgress::Incomplete;
         reply.structured = Some(json!({
             "status": "pending",
             "invocation_id": id,
@@ -1034,6 +1053,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 opened_path,
             } => {
                 self.invocations_moved();
+                if not_shown.is_some()
+                    || value.pointer("/opened/error").is_some_and(Value::is_string)
+                {
+                    reply.progress = ToolProgress::Incomplete;
+                }
                 let mut shown = self.opened_link(&value).await;
                 shown.not_shown = not_shown;
                 let typed = structured.then(|| answer_of(&value));

@@ -1738,6 +1738,97 @@ fn a_call_waiting_at_the_persons_root_is_answered_at_once() {
     );
 }
 
+/// The hosted agent asks the same tools as the ordinary MCP client. The
+/// decision about a one-round reply must survive the conversion to model text.
+#[test]
+fn hosted_progress_preserves_questions_pending_work_and_cancellation() {
+    let notes = Notes::new(true).asking();
+    let server = agent(&notes);
+    waited(async {
+        let (ok, progress) = server
+            .call_with_progress("tilo_do", rename(&json!({})))
+            .await;
+        assert_eq!(progress, ToolProgress::Complete);
+        assert!(!ok.is_error && ok.text.starts_with("ok"));
+        let (rejected, progress) = server
+            .call_with_progress("tilo_do", json!({"path":"notes/Todo#delete"}))
+            .await;
+        assert!(rejected.is_error);
+        assert_eq!(progress, ToolProgress::Incomplete);
+
+        let id = tilo_actions::InvocationId::new().0.to_string();
+        let (pending, progress) = server
+            .call_with_progress(
+                "tilo_do",
+                json!({"path":"notes/Todo#slow","wait_ms":30,"invocation_id":id}),
+            )
+            .await;
+        assert!(!pending.is_error && pending.text.starts_with("pending "));
+        assert_eq!(progress, ToolProgress::Incomplete);
+        let (_, progress) = server
+            .call_with_progress("tilo_status", json!({"invocation_id":id}))
+            .await;
+        assert_eq!(progress, ToolProgress::Incomplete);
+        let (cancelled, progress) = server
+            .call_with_progress("tilo_status", json!({"invocation_id":id, "cancel":true}))
+            .await;
+        assert!(cancelled.is_error);
+        assert_eq!(progress, ToolProgress::Incomplete);
+        *notes.at_root.lock().unwrap() = Some("slow");
+        let (asked, progress) = server
+            .call_with_progress("tilo_do", json!({"path":"notes/Todo#slow","wait_ms":30}))
+            .await;
+        assert_eq!(progress, ToolProgress::Asked);
+        assert!(!asked.is_error && asked.text.starts_with("asked: "));
+    });
+}
+
+#[test]
+fn hosted_progress_keeps_the_unfinished_step_of_a_batch() {
+    let notes = Notes::new(true);
+    let server = agent(&notes);
+    waited(async {
+        let slow = json!({"path":"notes/Todo#slow"});
+        let renamed = rename(&json!({}));
+        for (at_root, steps, expected) in [
+            (
+                None,
+                vec![renamed.clone(), renamed.clone()],
+                ToolProgress::Complete,
+            ),
+            (
+                None,
+                vec![slow.clone(), renamed.clone()],
+                ToolProgress::Incomplete,
+            ),
+            (
+                Some("slow"),
+                vec![renamed, slow.clone()],
+                ToolProgress::Asked,
+            ),
+            (
+                Some("slow"),
+                vec![slow, json!({"path":"notes/Todo#rename"})],
+                ToolProgress::Incomplete,
+            ),
+        ] {
+            *notes.at_root.lock().unwrap() = at_root;
+            let (_, progress) = server
+                .call_with_progress("tilo_do", json!({"calls":steps, "wait_ms":30}))
+                .await;
+            assert_eq!(progress, expected);
+        }
+        let (partial, progress) = server
+            .call_with_progress(
+                "tilo_read",
+                json!({"paths":["notes/Todo", "notes/No such page"]}),
+            )
+            .await;
+        assert!(!partial.is_error, "the successful read is still available");
+        assert_eq!(progress, ToolProgress::Incomplete);
+    });
+}
+
 /// `tilo_status` naming no invocation says what the caller ran and how each stands, as the
 /// workspace's invocations record lists it, the calls that named no id of their own among them,
 /// rather than refusing the call for a missing field.

@@ -1363,6 +1363,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .and_then(|metadata| metadata.pointer(SURFACE_STRUCTURED))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let progress = metadata
+            .and_then(|metadata| metadata.pointer("/so.tilo.mcp/progress"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         // The tool the call names: what its record at the host is titled, where the host keeps
         // one.
         let tool = params
@@ -1374,7 +1378,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             step,
             STEP_INVOCATION.scope(
                 declared,
-                self.call_named(parse::<ToolCall>(params), structured),
+                self.call_named(parse::<ToolCall>(params), structured, progress),
             ),
         );
         // A step that calls actions or asks its person is those calls' invocation already: it is
@@ -1442,6 +1446,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         &self,
         call: Result<ToolCall, String>,
         structured: bool,
+        progress: bool,
     ) -> Result<Value, String> {
         match call {
             Ok(call) if put::is_put_tool(&call.name) => {
@@ -1456,7 +1461,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     .any(|definition| definition["name"].as_str() == Some(call.name.as_str())) =>
             {
                 // Boxed: each agent tool's own future is no part of every request's.
-                Ok(Box::pin(self.agent_call(&call.name, call.arguments, structured)).await)
+                Ok(
+                    Box::pin(self.agent_call(&call.name, call.arguments, structured, progress))
+                        .await,
+                )
             }
             Ok(_) => Err("Unknown tool".into()),
             Err(e) => Err(e),
