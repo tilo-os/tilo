@@ -1320,8 +1320,14 @@ action refresh_page(p: Page) -> Answer uses page (
     }
     p.dialog = dialog_of(value)
     p.menu = menu_of(value)
-    p.loading = json_flag(value, "loading")
-    p.progress = json_number(value, "progress")
+    // An empty engine also reports its startup as a completed load. There
+    // is no page progress to record until the person opens an address.
+    p.loading = p.url != "" and json_flag(value, "loading")
+    p.progress = if p.loading { json_number(value, "progress") } else { 0.0 }
+    let title = json_text(value, "title").trim()
+    if p.url != "" and title != "" and title != p.url and title != p.title and not p.loading {
+        p.title = title
+    }
     // An engine that reports no zoom has none to tell: the page keeps the size it had.
     let asked_zoom = json_number(value, "zoom")
     if asked_zoom > 0.0 {
@@ -2143,11 +2149,17 @@ action remember_credential(
     if isolated(p) or late {
         return
     }
-    if did == "reset" {
+    if did == "reset" or success and (did == "cancel" or did == "fill") {
         reset_page_logins(p)
         return
     }
-    p.login_notice = message
+    p.login_notice = if success and did == "discover" and message == "Ready" {
+        ""
+    } else if success and did == "list" and login_accounts_of(accounts).is_empty() {
+        std.say("No saved logins for this site.")
+    } else if not success and message.contains("does not include Passwords") {
+        std.say("Your workspace role doesn’t include Passwords. Ask an owner for access.")
+    } else { message }
     if not success {
         if did == "list" and not p.login_accounts.is_empty() {
             p.login_accounts.remove_where(a -> true)
@@ -2156,15 +2168,34 @@ action remember_credential(
     }
     if did == "discover" {
         let found = login_forms_of(forms)
-        p.login_forms.remove_where(f -> true)
+        p.login_forms.remove_where(f -> not found.any(next -> next.form == f.form))
         for f in found {
-            p.login_forms.insert(f)
+            if let existing = p.login_forms.find(old -> old.form == f.form) {
+                if existing.username != f.username {
+                    existing.username = f.username
+                }
+                if existing.kind != f.kind {
+                    existing.kind = f.kind
+                }
+            } else { p.login_forms.insert(f) }
         }
     } else if did == "list" or did == "delete" {
         let found = login_accounts_of(accounts)
-        p.login_accounts.remove_where(a -> true)
+        // A refresh can arrive while a person presses Fill. Keep the same
+        // login's row and action while its permission and details are updated.
+        p.login_accounts.remove_where(a -> not found.any(next -> next.account == a.account))
         for a in found {
-            p.login_accounts.insert(a)
+            if let existing = p.login_accounts.find(old -> old.account == a.account) {
+                if existing.username != a.username {
+                    existing.username = a.username
+                }
+                if existing.title != a.title {
+                    existing.title = a.title
+                }
+                if existing.own != a.own {
+                    existing.own = a.own
+                }
+            } else { p.login_accounts.insert(a) }
         }
     } else if did == "capture" {
         p.capture = capture
@@ -2669,7 +2700,10 @@ action arrived_at(b: Browser, url: Text) uses time {
 /// person's history unless the page's window paused it.
 action went_to(p: Page, url: Text) uses time {
     let url = normalized(url)
-    if url != p.url { reset_page_logins(p) }
+    if url != p.url {
+        reset_page_logins(p)
+        p.title = ""
+    }
     if url == "" {
         return
     }
@@ -3579,7 +3613,7 @@ view page_window(b: Browser) {
 /// how the page is read.
 view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
     ui.MenuButton("Page", icon: .menu) {
-        ui.MenuItem("New page", icon: .plus) {
+        ui.MenuItem("New page", icon: .plus, key: "Ctrl+T") {
             on choose: new_related_page(p)
         }
         ui.MenuItem("New private window", icon: .eye_off, key: "Ctrl+Shift+P") {
@@ -3612,35 +3646,24 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
             ui.MenuItem("Extensions", icon: .puzzle) {
                 on choose: open_library(b, "extensions").then(open(p, view: library))
             }
-            ui.MenuItem("Find this page’s logins", icon: .key) {
-                on choose: discover_logins(p)
+            ui.MenuItem(
+                if p.paused { "Resume history" } else { "Pause history" },
+                icon: .clock,
+                checked: .some(p.paused),
+            ) {
+                on choose: toggle_pause(p)
             }
-            ui.MenuItem("Saved logins", icon: .key) {
-                on choose: list_saved_logins(p)
+            if p.url != "" {
+                ui.MenuItem("Find this page’s logins", icon: .key) {
+                    on choose: discover_logins(p)
+                }
+                ui.MenuItem("Saved logins", icon: .key) {
+                    on choose: list_saved_logins(p)
+                }
             }
-        }
-        ui.MenuItem("Page activity", icon: .clock) {
-            on choose: open(p, view: page_activity)
-        }
-        ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
-            on choose: print_page(p)
         }
         ui.MenuItem("Browser settings", icon: .settings) {
             on choose: open(b, view: browser_settings)
-        }
-        if not isolated(p) and p.url != "" {
-            ui.MenuItem("Bookmark this page", icon: .star) {
-                on choose: bookmark(b, p.url, .some(p.title))
-            }
-        }
-        ui.MenuItem("Reader view", icon: .book_open) {
-            on choose: set(reading, not reading).then(reader(p, not reading))
-        }
-        ui.MenuItem(
-            if p.muted { "Unmute the page" } else { "Mute the page" },
-            icon: .headphone_off,
-        ) {
-            on choose: mute(p, not p.muted)
         }
         if let video = p.media {
             ui.MenuItem(
@@ -3650,12 +3673,6 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
             ) {
                 on choose: float_page_video(p, not p.pip)
             }
-        }
-        ui.MenuItem("Earlier pages", icon: .arrow_left) {
-            on choose: read_back_history(p)
-        }
-        ui.MenuItem("Later pages", icon: .arrow_right) {
-            on choose: read_forward_history(p)
         }
         for e in p.back {
             ui.MenuItem(e.title, icon: .arrow_left) {
@@ -3667,22 +3684,6 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
                 on choose: go_history_entry(p, e.entry)
             }
         }
-        ui.MenuItem("Zoom in", icon: .plus) {
-            on choose: zoom(p, zoomed_in(level)).then(set(level, zoomed_in(level)))
-        }
-        ui.MenuItem("Zoom out", icon: .minus) {
-            on choose: zoom(p, zoomed_out(level)).then(set(level, zoomed_out(level)))
-        }
-        let percent = (level * 100.0).round()
-        ui.MenuItem(
-            if percent == 100 { "Actual size" } else { "Actual size ({percent}%)" },
-            icon: .zoom_in,
-        ) {
-            on choose: zoom(p, 1.0).then(set(level, 1.0))
-        }
-        ui.MenuItem("Site information", icon: .shield) {
-            on choose: read_site(p)
-        }
         for e in b.extensions {
             if not isolated(p) and e.enabled and e.side_panel {
                 ui.MenuItem("Open {e.name}’s side panel", icon: .panel_right) {
@@ -3690,31 +3691,86 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
                 }
             }
         }
-        ui.MenuItem("Developer tools", icon: .code) {
-            on choose: developer_tools(p)
-        }
-        if not isolated(p) and origin_of(p.url) != "" {
-            let site = origin_of(p.url)
-            if b.sites_without_protection.contains(site) {
-                ui.MenuItem("Turn tracker protection on for this site", icon: .shield) {
-                    on choose: set_site_protection(b, site, true).then(sync_site_exceptions(p))
-                }
-            } else {
-                ui.MenuItem("Turn tracker protection off for this site", icon: .shield) {
-                    on choose: set_site_protection(b, site, false).then(sync_site_exceptions(p))
+        if p.url != "" {
+            ui.MenuItem("Page activity", icon: .clock) {
+                on choose: open(p, view: page_activity)
+            }
+            ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
+                on choose: print_page(p)
+            }
+            if not isolated(p) and p.url != "" {
+                ui.MenuItem("Bookmark this page", icon: .star) {
+                    on choose: bookmark(b, p.url, .some(p.title))
                 }
             }
-            ui.MenuItem("Forget this site’s forms", icon: .trash) {
-                on choose: forget_site_forms(b, site)
+            ui.MenuItem("Reader view", icon: .book_open) {
+                on choose: set(reading, not reading).then(reader(p, not reading))
+            }
+            ui.MenuItem(
+                if p.muted { "Unmute the page" } else { "Mute the page" },
+                icon: .headphone_off,
+            ) {
+                on choose: mute(p, not p.muted)
+            }
+            ui.MenuItem("Earlier pages", icon: .arrow_left) {
+                on choose: read_back_history(p)
+            }
+            ui.MenuItem("Later pages", icon: .arrow_right) {
+                on choose: read_forward_history(p)
+            }
+            ui.MenuItem("Zoom in", icon: .plus) {
+                on choose: zoom(p, zoomed_in(level)).then(set(level, zoomed_in(level)))
+            }
+            ui.MenuItem("Zoom out", icon: .minus) {
+                on choose: zoom(p, zoomed_out(level)).then(set(level, zoomed_out(level)))
+            }
+            let percent = (level * 100.0).round()
+            ui.MenuItem(
+                if percent == 100 { "Actual size" } else { "Actual size ({percent}%)" },
+                icon: .zoom_in,
+            ) {
+                on choose: zoom(p, 1.0).then(set(level, 1.0))
+            }
+            ui.MenuItem("Site information", icon: .shield) {
+                on choose: read_site(p)
+            }
+            ui.MenuItem("Developer tools", icon: .code) {
+                on choose: developer_tools(p)
+            }
+            if not isolated(p) and origin_of(p.url) != "" {
+                let site = origin_of(p.url)
+                if b.sites_without_protection.contains(site) {
+                    ui.MenuItem("Turn tracker protection on for this site", icon: .shield) {
+                        on choose: set_site_protection(b, site, true).then(sync_site_exceptions(p))
+                    }
+                } else {
+                    ui.MenuItem("Turn tracker protection off for this site", icon: .shield) {
+                        on choose: set_site_protection(b, site, false).then(sync_site_exceptions(p))
+                    }
+                }
+                ui.MenuItem("Forget this site’s forms", icon: .trash) {
+                    on choose: forget_site_forms(b, site)
+                }
+            }
+            ui.MenuItem("Check page requests", icon: .refresh) {
+                on choose: refresh_page(p)
             }
         }
     }
 }
 
+/// What the address field offers to copy or edit when no draft is in progress.
+fn page_location(p: Page) -> Text {
+    if p.retry_address != "" { p.retry_address } else { p.url }
+}
+
 /// A page's own window: the page itself, with its address and navigation, whether its history
 /// is paused, and what was done in it.
 view page_view(p: Page) {
-    state address: Text = "" kept
+    // The address and a half-typed edit belong only to this window. A navigation
+    // can finish while someone is already typing the next place to go.
+    state address: Text = page_location(p) kept
+    state drafting: Bool = false kept
     // What the address bar's suggestions answer: what was typed, once the typing paused.
     state settled: Text = "" kept
     state failed: Text = "" kept
@@ -3723,68 +3779,68 @@ view page_view(p: Page) {
     state answer_text: Text = "" kept
     let b = root Browser
     if p.fullscreen {
-        page_presented(p, failed)
+        page_presented(p, address, drafting, failed)
     } else {
-        ui.NavShell(content_kind: .canvas, title: if p.title == "" { p.url } else { p.title }) {
-            // The window's search is the page's find: the words are found in the page as they are
-            // typed, and cleared, the marks go with them.
+        ui.NavShell(
+            content_kind: .canvas,
+            title: if p.title != "" {
+                p.title
+            } else if p.url != "" { panel_site(p.url) } else { "" },
+        ) {
             on search(typed: Text): find_in_page(p, typed)
-            actions: {
-                std.header {
-                    ui.Button("Back", icon: .arrow_left, role: .plain) {
-                        on press: back(p).then(refresh_page(p))
-                    }
-                    ui.Button("Forward", icon: .arrow_right, role: .plain) {
-                        on press: forward(p).then(refresh_page(p))
-                    }
-                    ui.Button("Reload", icon: .refresh, role: .plain) {
-                        on press: reload(p).then(refresh_page(p))
-                    }
-                    if let video = p.media {
-                        ui.Button(
-                            if p.pip {
-                                "Return from picture in picture"
-                            } else { "Picture in picture" },
-                            icon: .picture_in_picture_2,
-                            role: .plain,
-                            toggled: p.pip,
-                            description: if video.label == "" {
-                                .none
-                            } else { .some(video.label) },
-                        ) {
-                            on press: float_page_video(p, not p.pip)
-                        }
-                    }
-                    if not isolated(p) {
-                        ui.Button("Pause history", icon: .clock, toggled: p.paused) {
-                            on press: toggle_pause(p)
-                        }
-                    }
-                }
+            leading: {
+                page_address(b, p, address, drafting, settled, zoom, reading, failed)
             }
             content: {
                 stack(fill: 1.0, gap: .none) {
                     page_banners(p)
-                    page_address(b, p, address, settled, zoom, reading, failed)
-                    page_extension_bar(b, p)
-                    page_suggestions(b, p, address, settled, failed)
-                    page_find(p)
-                    page_progress(p)
-                    page_body(b, p, failed)
-                    page_dialog(p, answer_text)
-                    if not isolated(p) {
-                        page_logins(p)
-                    }
-                    if p.print_notice != "" {
-                        ui.Banner("Printing", message: p.print_notice, kind: .warning)
-                    }
-                    page_site(p)
-                    if not isolated(p) {
-                        page_downloads(b, p)
-                    }
+                    page_content(b, p, address, drafting, settled, failed, answer_text)
                 }
             }
         }
+    }
+}
+
+/// Suggestions follow typing after a short pause. The document, dialogs and
+/// controls use the same page when the address first opens and while it loads.
+view page_content(
+    b: Browser,
+    p: Page,
+    address: State<Text>,
+    drafting: State<Bool>,
+    settled: State<Text>,
+    failed: State<Text>,
+    answer_text: State<Text>,
+) {
+    if drafting and not isolated(p) and settled != address {
+        ui.Timer(after: 0.15, restart: address) {
+            on tick: set(settled, address)
+        }
+    }
+    if let om = p.omnibox {
+        stack(padding: .related) {
+            ui.Section(if om.name == "" { "From the address" } else { om.name }) {
+                for r in om.rows {
+                    omnibox_row(p, r)
+                }
+            }
+        }
+    }
+    page_extension_bar(b, p)
+    page_suggestions(b, p, address, drafting, settled, failed)
+    page_find(p)
+    page_progress(p)
+    page_body(b, p, address, drafting, failed)
+    page_dialog(p, answer_text)
+    if not isolated(p) {
+        page_logins(p)
+    }
+    if p.print_notice != "" {
+        ui.Banner("Printing", message: p.print_notice, kind: .warning)
+    }
+    page_site(p)
+    if not isolated(p) {
+        page_downloads(b, p)
     }
 }
 
@@ -3815,30 +3871,77 @@ view page_address(
     b: Browser,
     p: Page,
     address: State<Text>,
+    drafting: State<Bool>,
     settled: State<Text>,
     zoom: State<Float>,
     reading: State<Bool>,
     failed: State<Text>,
 ) {
-    row(gap: .tight, align: .center, padding: .related) {
+    row(gap: .tight, align: .center, fill: 1.0) {
+        if p.url != "" {
+            ui.Button(
+                "Previous web page",
+                icon: .chevron_left,
+                role: .plain,
+                icon_only: true,
+                key: "Alt+ArrowLeft",
+            ) {
+                on press: back(p).then(refresh_page(p))
+            }
+            ui.Button(
+                "Next web page",
+                icon: .chevron_right,
+                role: .plain,
+                icon_only: true,
+                key: "Alt+ArrowRight",
+            ) {
+                on press: forward(p).then(refresh_page(p))
+            }
+            if p.loading {
+                ui.Button("Stop loading", icon: .x, role: .plain, icon_only: true) {
+                    on press: stop_loading(p).then(refresh_page(p))
+                }
+            } else {
+                ui.Button(
+                    "Reload page",
+                    icon: .refresh,
+                    role: .plain,
+                    icon_only: true,
+                    key: "Ctrl+R",
+                ) {
+                    on press: reload(p).then(refresh_page(p))
+                }
+            }
+        }
         ui.TextInput(
             bind: address,
-            placeholder: if p.retry_address != "" {
-                p.retry_address
-            } else if p.url == "" { "Address and search" } else { p.url },
-            key: "l",
+            name: "Address and search",
+            placeholder: "Address and search",
+            key: "Ctrl+L",
+            select_on_key: true,
+            verbatim: true,
             fill: 1.0,
         ) {
-            on changed(typed: Text): typed_address(p, typed)
+            on changed(typed: Text): set(drafting, true).then(typed_address(p, typed))
+            on cancel: set(drafting, false)
+                .then(set(address, page_location(p)))
+                .then(set(settled, ""))
+                .then(address_left(p))
             on blur: address_left(p)
             on submit(typed: Text): set(failed, "")
+                .then(set(drafting, false))
+                .then(set(settled, ""))
                 .then(submit_address(p, typed))
-                .then(set(address, ""))
         }
-        // What the bar offers follows the typing once it pauses, not every key.
-        if settled != address {
-            ui.Timer(after: 0.15, restart: address) {
-                on tick: set(settled, address)
+        if not isolated(p) and p.paused {
+            ui.Button(
+                "Resume history",
+                icon: .clock,
+                role: .plain,
+                icon_only: true,
+                toggled: true,
+            ) {
+                on press: toggle_pause(p)
             }
         }
         if not isolated(p) and p.url != "" {
@@ -3851,19 +3954,19 @@ view page_address(
                 on press: install_store_extension(p, p.url).then(list_extensions(p))
             }
         }
-        ui.Button("Questions", icon: .triangle_alert, role: .plain, icon_only: true) {
-            on press: refresh_page(p)
-        }
-        page_menu(b, p, zoom, reading)
-    }
-    if let om = p.omnibox {
-        stack(padding: .related) {
-            ui.Section(if om.name == "" { "From the address" } else { om.name }) {
-                for r in om.rows {
-                    omnibox_row(p, r)
-                }
+        if let video = p.media {
+            ui.Button(
+                if p.pip { "Return from picture in picture" } else { "Picture in picture" },
+                icon: .picture_in_picture_2,
+                role: .plain,
+                icon_only: true,
+                toggled: p.pip,
+                description: if video.label == "" { .none } else { .some(video.label) },
+            ) {
+                on press: float_page_video(p, not p.pip)
             }
         }
+        page_menu(b, p, zoom, reading)
     }
 }
 
@@ -3908,15 +4011,16 @@ view page_suggestions(
     b: Browser,
     p: Page,
     address: State<Text>,
+    drafting: State<Bool>,
     settled: State<Text>,
     failed: State<Text>,
 ) {
-    if not isolated(p) and address.trim() != "" {
+    if drafting and not isolated(p) and address.trim() != "" {
         let found = suggestions(b, settled)
         if not found.is_empty() {
             stack(padding: .related) {
                 ui.Section("Suggestions") {
-                    // Choosing one opens what it names, and the bar empties.
+                    // Choosing one keeps its address available and dismisses suggestions.
                     for s in found {
                         ui.ListRow(
                             title: s.title,
@@ -3926,8 +4030,10 @@ view page_suggestions(
                             } else if s.kind == .search { .search } else { .clock },
                         ) {
                             on activate: set(failed, "")
+                                .then(set(drafting, false))
+                                .then(set(settled, ""))
+                                .then(set(address, s.url))
                                 .then(navigate(p, s.url))
-                                .then(set(address, ""))
                         }
                     }
                 }
@@ -3963,7 +4069,13 @@ view page_progress(p: Page) {
 
 /// The page itself, with its menu and the extension panel beside it, or why it could not be
 /// shown.
-view page_body(b: Browser, p: Page, failed: State<Text>) {
+view page_body(
+    b: Browser,
+    p: Page,
+    address: State<Text>,
+    drafting: State<Bool>,
+    failed: State<Text>,
+) {
     if p.retry_address != "" or failed != "" {
         let why = if p.retry_address == "" { failed } else { p.load_error }
         ui.EmptyState(
@@ -4009,7 +4121,14 @@ view page_body(b: Browser, p: Page, failed: State<Text>) {
                     pip: p.pip,
                     continuable: not isolated(p) and p.account == "" and not p.paused,
                 ) {
-                    on navigate(address: Text): went_to(p, address).then(refresh_page(p))
+                    on navigate(landed: Text): set(
+                            address,
+                            if drafting or normalized(landed) == "" {
+                                address
+                            } else { normalized(landed) },
+                        )
+                        .then(went_to(p, landed))
+                        .then(refresh_page(p))
                     on fail(why: Text): set(failed, why)
                     on picture_in_picture_closed: float_page_video(p, false)
                 }
@@ -4093,8 +4212,25 @@ view page_dialog(p: Page, answer_text: State<Text>) {
 
 /// The current document's forms, saved logins and notices.
 view page_logins(p: Page) {
-    if p.login_notice != "" {
-        ui.Banner("Logins", message: p.login_notice, kind: .info)
+    if p.login_notice != ""
+        or p.capture != ""
+        or not p.login_accounts.is_empty()
+        or not p.login_forms.is_empty() {
+        row(gap: .related, align: .center, padding: .related) {
+            if p.login_notice != "" {
+                ui.Text(p.login_notice, fill: 1.0, secondary: true)
+            } else {
+                ui.Text("Logins", role: .subheading, fill: 1.0)
+            }
+            if p.login_forms.is_empty() and not p.login_accounts.is_empty() {
+                ui.Button("Find sign-in forms", icon: .search, role: .plain) {
+                    on press: discover_logins(p)
+                }
+            }
+            ui.Button("Close logins", icon: .x, role: .plain, icon_only: true) {
+                on press: cancel_login(p).then(reset_page_logins(p))
+            }
+        }
     }
     if p.capture != "" {
         row(padding: .related, gap: .related) {
@@ -4107,12 +4243,13 @@ view page_logins(p: Page) {
         stack(padding: .related) {
             ui.Section("Logins on this page") {
                 for f in p.login_forms {
-                    stack(padding: .related) {
+                    row(gap: .related, align: .center) {
                         ui.ListRow(
+                            fill: 1.0,
                             title: if f.username == "" {
                                 login_kind_words(f.kind)
                             } else { f.username },
-                            secondary: login_kind_words(f.kind),
+                            secondary: if f.username == "" { "" } else { login_kind_words(f.kind) },
                             mark: .key,
                         )
                         ui.Button("Save this login", icon: .key, role: .plain) {
@@ -4134,8 +4271,9 @@ view page_logins(p: Page) {
         stack(padding: .related) {
             ui.Section("Saved logins") {
                 for a in p.login_accounts {
-                    stack(padding: .related) {
+                    row(gap: .related, align: .center) {
                         ui.ListRow(
+                            fill: 1.0,
                             title: a.username,
                             secondary: if a.own {
                                 "Saved by Browser in your vault"
@@ -4321,14 +4459,19 @@ view page_activity(p: Page) {
 
 /// The page while it fills the screen: the page alone, with the way out over its leading top
 /// corner. A page that fails to load leaves fullscreen, so its window says why.
-view page_presented(p: Page, failed: State<Text>) {
+view page_presented(p: Page, address: State<Text>, drafting: State<Bool>, failed: State<Text>) {
     ui.Fullscreen(showing: true) {
         ui.WebView(
             title: if p.title == "" { p.url } else { p.title },
             uri: p.url,
             continuable: not isolated(p) and p.account == "" and not p.paused,
         ) {
-            on navigate(address: Text): went_to(p, address).then(refresh_page(p))
+            on navigate(landed: Text): set(
+                    address,
+                    if drafting or normalized(landed) == "" { address } else { normalized(landed) },
+                )
+                .then(went_to(p, landed))
+                .then(refresh_page(p))
             on fail(why: Text): set(failed, why).then(leave_fullscreen(p))
         }
         on exit: leave_fullscreen(p)

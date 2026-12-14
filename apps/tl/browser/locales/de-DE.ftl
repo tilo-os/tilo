@@ -440,11 +440,13 @@ d-vsaswu4a = Seitenansicht
     .w-the-site-did-not-respond-try = Die Website hat nicht geantwortet. Versuche es in einem Moment erneut.
     .w-try-again = Erneut versuchen
     .w-enter-a-web-address-or-search = Gib oben eine Webadresse oder einen Suchbegriff ein.
-    .w-back = Zurück
-    .w-forward = Vorwärts
-    .w-reload = Neu laden
+    .w-previous-web-page = Vorherige Webseite
+    .w-next-web-page = Nächste Webseite
+    .w-stop-loading = Laden stoppen
+    .w-reload-page = Seite neu laden
+    .w-resume-history = Verlauf fortsetzen
     .w-address-and-search = Adresse und Suche
-    .w-questions = Fragen
+    .w-check-page-requests = Seitenanfragen prüfen
     .w-page = Seite
     .w-your-answer = Deine Antwort
     .w-history = Verlauf
@@ -503,6 +505,8 @@ d-dn2zd3gq = Suche auf der Seite
 d-hrrh2wc2 = Ladefortschritt der Seite
 
 d-bhn6ixt3 = Anmeldungen der Seite
+    .w-find-sign-in-forms = Anmeldeformulare suchen
+    .w-close-logins = Anmeldungen schließen
     .w-logins = Anmeldungen
     .w-saved-logins = Gespeicherte Anmeldungen
     .w-save-the-login = Anmeldung speichern
@@ -1558,6 +1562,8 @@ d-2azjviin = Anmeldedaten der Seite zurücksetzen
     .doc = Vergisst die Formulare, Anmeldenamen und noch nicht gespeicherten Anmeldedaten der vorherigen Seite.
 
 d-fnrvkh2d = Anmeldedaten merken
+    .w-no-saved-logins-for-this-site = Für diese Website sind keine Anmeldungen gespeichert.
+    .w-your-workspace-role-doesn-t-include = Mit deiner Rolle im Arbeitsbereich hast du keinen Zugriff auf Passwörter. Bitte einen Eigentümer um Zugriff.
     .doc = Behält die Antworten nur für die aktuelle Seite.
 
 d-fnrvkh2d-did = Tat

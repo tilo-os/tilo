@@ -513,6 +513,38 @@ pub(crate) mod cases {
     }
 
     #[test]
+    fn refreshing_the_same_login_keeps_the_pending_fill_button() {
+        let b = Browser::new();
+        b.page(
+            "went_to",
+            &[("url", Value::text("https://example.org/login"))],
+        );
+        report_site_logins(&b, false);
+        let mut view = b.page_view();
+        let fill = button_key(&view, "Fill");
+        report_site_logins(&b, false);
+        view.poll_patches().unwrap();
+        assert_eq!(button_key(&view, "Fill"), fill);
+        view.fire(&fill, "press").unwrap();
+        assert_eq!(b.page.last()["account"].as_str(), Some("vault.item:a"));
+        b.page("remember_credential", &answered("fill", "", "[]"));
+        no_site_logins(&b);
+
+        report_site_logins(&b, false);
+        let mut denied = login_answer("list", "", "[]", "Access denied", false);
+        for (name, value) in &mut denied {
+            if *name == "success" {
+                *value = Value::Bool(false);
+            }
+        }
+        b.page("remember_credential", &denied);
+        let view = b.page_view();
+        assert!(plain_button(&view, "Fill").is_none());
+        assert!(!dump(view.tree()).contains("ada@example.org"));
+        assert_eq!(b.text(&b.opened, "login_notice"), "Access denied");
+    }
+
+    #[test]
     fn private_child_and_visitor_windows_ignore_login_notes() {
         let mut b = Browser::new();
         let private = returned_ref(b.run("new_private_page", &[("b", Value::resource(&b.root))]));
@@ -656,7 +688,7 @@ pub(crate) mod cases {
     fn address_field(view: &ViewInstance) -> String {
         of_kind(view.tree(), "ui.TextInput")
             .into_iter()
-            .find(|f| f.props.get("key") == Some(&Value::text("l")))
+            .find(|f| f.props.get("key") == Some(&Value::text("Ctrl+L")))
             .unwrap_or_else(|| panic!("no address field in\n{}", dump(view.tree())))
             .key
             .clone()
@@ -681,6 +713,8 @@ pub(crate) mod cases {
     fn type_address(view: &mut ViewInstance, typed: &str) {
         let field = address_field(view);
         view.edit(&field, &Value::text(typed)).unwrap();
+        view.fire_with(&field, "changed", Some(&Value::text(typed)))
+            .unwrap();
         view.poll_patches().unwrap();
         let timer = of_kind(view.tree(), "ui.Timer")
             .into_iter()
@@ -690,6 +724,33 @@ pub(crate) mod cases {
             .clone();
         view.fire(&timer, "tick").unwrap();
         view.poll_patches().unwrap();
+    }
+
+    #[test]
+    fn a_link_updates_the_address_without_replacing_an_unfinished_edit() {
+        let b = Browser::new();
+        let first = "https://example.org/one";
+        let next = "https://example.org/two#details";
+        let draft = "https://example.org/change";
+        b.page("went_to", &[("url", Value::text(first))]);
+        let mut view = b.page_view();
+        let field = address_field(&view);
+        let page = of_kind(view.tree(), "ui.WebView")[0].key.clone();
+        view.fire_with(&page, "navigate", Some(&Value::text(next)))
+            .unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(view.bound_value(&field), Some(Value::text(next)));
+        assert!(offered(&view).is_empty());
+        type_address(&mut view, draft);
+        view.fire_with(&page, "navigate", Some(&Value::text(first)))
+            .unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(b.text(&b.opened, "url"), first);
+        assert_eq!(view.bound_value(&field), Some(Value::text(draft)));
+        view.fire(&field, "cancel").unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(view.bound_value(&field), Some(Value::text(first)));
+        assert!(offered(&view).is_empty());
     }
 
     fn visit_at(b: &Browser, clock: &Rc<RefCell<String>>, at: &str, url: &str, title: &str) {
@@ -707,7 +768,7 @@ pub(crate) mod cases {
 
     /// The address bar offers the person's bookmarks, the pages this browser opened and the ones
     /// another browser's history brought over, each page once, with the search engine's row
-    /// first for words that name no address; choosing a row opens it and empties the bar.
+    /// first for words that name no address; choosing a row opens it and closes suggestions.
     /// A browser with a bookmark, two pages it visited and another browser's history, for the
     /// bar's words and addresses to draw on.
     fn address_bar_world() -> Browser {
@@ -920,7 +981,20 @@ pub(crate) mod cases {
         phase the_window_search_finds_in_the_open_page_and_clearing_it_takes_the_find_away;
         {
             let b = Browser::new();
+            let empty = b.page_view();
+            assert_eq!(text_inputs(&empty).len(), 1);
+            assert!(plain_button(&empty, "Questions").is_none());
+            assert!(plain_button(&empty, "Reload page").is_none());
+            assert!(!of_kind(empty.tree(), "ui.MenuButton").is_empty());
+            b.page("went_to", &[("url", Value::text("https://example.org/"))]);
             let view = b.page_view();
+            assert_eq!(text_inputs(&view), [address_field(&view)]);
+            for command in ["Previous web page", "Next web page", "Reload page"] {
+                let key = plain_button(&view, command).expect("page navigation");
+                let button = of_kind(view.tree(), "ui.Button")
+                    .into_iter().find(|node| node.key == key).unwrap();
+                assert_eq!(button.props.get("icon_only"), Some(&Value::Bool(true)));
+            }
             let shell = of_kind(view.tree(), "ui.NavShell")[0].key.clone();
             view.fire_with(&shell, "search", Some(&Value::text("harbour")))
                 .unwrap();
@@ -1582,8 +1656,8 @@ pub(crate) mod cases {
             let view = b.page_view();
             assert_eq!(
                 row_secondary(&view, "Form"),
-                "Form",
-                "a form kind with no words is a form:\n{}",
+                "",
+                "the row says Form once when the engine has no name:\n{}",
                 dump(view.tree())
             );
         }
@@ -3020,7 +3094,7 @@ pub(crate) mod cases {
                 "https://imported.example.net/kitchen"
             );
             view.poll_patches().unwrap();
-            assert!(offered(&view).is_empty(), "choosing a row empties the bar");
+            assert!(offered(&view).is_empty(), "choosing a row closes suggestions");
 
             // The search row asks the person's search engine for the words.
             type_address(&mut view, "kitchen scales");
