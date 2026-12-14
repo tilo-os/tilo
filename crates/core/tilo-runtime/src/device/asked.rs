@@ -123,6 +123,23 @@ struct Waiting {
     read: Option<Completer<Decided>>,
 }
 
+/// Browser saves originate in a page on this device. A save can carry the site's suggested
+/// name and title even before the person picks a file. A host chooser sees the launching
+/// package but cannot tell which profile its page used, so protect every Browser save here.
+fn browser_save(request: &InvokeRequest, facts: &AskedFacts) -> bool {
+    request.target.provider == "session.asks"
+        && request.target.address.action == "answer"
+        && facts
+            .files
+            .as_ref()
+            .is_some_and(|files| files.mode == asked::FilesMode::Save)
+        && matches!(
+            &facts.by,
+            AskedBy::Program { app_id: Some(app), .. }
+                if tilo_app_id::fleet_id(tilo_app_id::build_of(app)) == tilo_app_id::apps::BROWSER
+        )
+}
+
 /// The asked records of the device's dispatch, and the calls that wait in them.
 pub(crate) struct DeviceAsked {
     me: Weak<Self>,
@@ -604,12 +621,17 @@ impl DeviceAsked {
         }
         let (caller, acting) = (waiting.caller.clone(), waiting.route.1.clone());
         let workspace = waiting.run.workspace().to_owned();
+        let local = browser_save(request, &facts);
         // What an approve sends it again with, there before its record is written.
         self.waiting.lock_recover().insert(invocation, waiting);
-        let record = match self
-            .records
-            .write_asked(&workspace, &acting, request, &facts)
-        {
+        let written = if local {
+            self.store
+                .ask_here(DISPATCH, &workspace, &acting, request, &facts)
+        } else {
+            self.records
+                .write_asked(&workspace, &acting, request, &facts)
+        };
+        let record = match written {
             Ok(record) => record,
             Err(why) => {
                 self.waiting.lock_recover().remove(&invocation);
@@ -632,6 +654,9 @@ impl DeviceAsked {
             Some(&workspace),
             self.route(&acting),
         );
+        if local {
+            self.invocations.keep_on_device(&workspace, &invocation);
+        }
         Standing::stand(&self.standing, &self.invocations, &acting, state);
         self.invocations.note_waiting(&invocation);
         Ok(receipt)

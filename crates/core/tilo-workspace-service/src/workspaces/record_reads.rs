@@ -398,18 +398,28 @@ impl RecordReads {
     ) -> Result<ResourceCopy, ActionCallError> {
         self.may_read_invocations(caller, &address.workspace)?;
         let broker = self.kept_invocations(&address.workspace).await;
-        // The person its asks wait for: a key of theirs, or the person themselves, whose shell
-        // holds none. Another member's asks are never read through this caller.
-        let person = caller
-            .user_public_key()
-            .map(hex::encode)
-            .or_else(|| tilo_actions::remote::asked::asked_person(caller));
+        // An app may act for a person, but the prompts for resources held only by this
+        // device are for that person and their shell alone.
         let asked = self
             .workspaces
             .as_ref()
             .and_then(WeakWorkspaces::upgrade)
             .and_then(|workspaces| workspaces.asked_store())
-            .map(|store| store.waiting_for(&address.workspace, person.as_deref()))
+            .map(|store| {
+                if caller
+                    .acting()
+                    .app()
+                    .is_none_or(|app| app.as_str() == tilo_app_id::apps::SHELL)
+                {
+                    store.waiting_for_caller(&address.workspace, caller)
+                } else {
+                    let person = caller
+                        .user_public_key()
+                        .map(hex::encode)
+                        .or_else(|| tilo_actions::remote::asked::asked_person(caller));
+                    store.waiting_for(&address.workspace, person.as_deref())
+                }
+            })
             .unwrap_or_default();
         // The resource a walk lists them all under reads them whole.
         let record = if address.record == tilo_action_services::workspace_invocations::RESOURCE {

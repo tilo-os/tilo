@@ -801,6 +801,146 @@ fn a_secret_is_answered_only_where_it_was_asked_and_never_kept() {
     );
 }
 
+/// A file save from an app connected to the session chooser. Its call names only a handle.
+/// The title and suggested name are facts returned by the session.
+fn save_question(device: &Device, app: &str) -> InvokeRequest {
+    *device.workspace.asks.lock().unwrap() = Some(AskedFacts {
+        name: "Save from https://private.example/download".into(),
+        files: Some(asked::FilesAsked {
+            mode: asked::FilesMode::Save,
+            many: false,
+            types: Vec::new(),
+            name: Some("suggested.txt".into()),
+            folder: None,
+        }),
+        ..AskedFacts::by(asked::AskedBy::Program {
+            name: app.into(),
+            app_id: Some(app.into()),
+        })
+    });
+    let call = crate::device::test_support::invoke_json(
+        "session.asks",
+        "chooser:1:7",
+        "answer",
+        serde_json::Map::new(),
+    );
+    press(device, &call);
+    call
+}
+
+#[test]
+fn only_the_person_at_the_browser_can_read_and_answer_its_save_chooser() {
+    let kept = Arc::<Kept>::default();
+    let device = Device::start(&kept, &Arc::default());
+    device.store.asks_on(&[3; 32]);
+    let call = save_question(&device, tilo_app_id::apps::BROWSER);
+    let here = device.store.waiting_for_caller(WORKSPACE, &ada());
+    assert_eq!(here.len(), 1);
+    let question = &here[0].asked;
+    assert_eq!(
+        question.facts.files.as_ref().unwrap().name.as_deref(),
+        Some("suggested.txt")
+    );
+    assert!(!question.offers.contains(&Offer::ApproveAndGrant));
+    let unlisted = || {
+        assert!(device.store.asked_of(&ADA).is_empty());
+        assert!(device.store.waiting_in(WORKSPACE).is_empty());
+        assert!(device.invocations.listed(WORKSPACE).is_empty());
+        assert!(kept.0.lock().unwrap().is_empty());
+    };
+    unlisted();
+    let destination = "file:///home/ada/chosen.txt";
+    let choose = |person: &Caller| {
+        device
+            .store
+            .resolve(
+                &question.record,
+                person,
+                &Resolve {
+                    files: vec![destination.into()],
+                    ..Resolve::default()
+                },
+            )
+            .wait_timeout(WAIT)
+            .ok()
+            .flatten()
+            .unwrap()
+    };
+    for other in [
+        Caller::authenticated(ADA, [4; 32]).in_workspace(WORKSPACE),
+        Caller::authenticated([2; 32], [3; 32]).in_workspace(WORKSPACE),
+        ada().from_another_device(),
+        scout(),
+    ] {
+        assert!(
+            device
+                .store
+                .waiting_for_caller(WORKSPACE, &other)
+                .is_empty()
+        );
+        assert!(choose(&other).is_err());
+    }
+    assert!(device.workspace.ran().is_empty());
+    choose(&ada()).unwrap();
+    assert!(choose(&ada()).is_err());
+    let ran = device.workspace.ran();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].approval().unwrap().files, [destination]);
+    let recorded = device.invocations.get(&ada(), &call.invocation).unwrap();
+    assert!(recorded.request.approval().is_none());
+    assert!(
+        device
+            .store
+            .waiting_for_caller(WORKSPACE, &ada())
+            .is_empty()
+    );
+    unlisted();
+}
+
+#[test]
+fn a_browser_save_ends_with_its_chooser_and_other_programs_keep_their_own_questions() {
+    let kept = Arc::<Kept>::default();
+    let workspace = Arc::<Workspace>::default();
+    let browser = "so.tilo.browser.dev.0123456789abcdef";
+    {
+        let device = Device::start(&kept, &workspace);
+        device.store.asks_on(&[3; 32]);
+        let declined = save_question(&device, browser);
+        device.resolve(&declined, &ada(), Offer::Decline).unwrap();
+        let withdrawn = save_question(&device, browser);
+        device
+            .asked
+            .cancel(&ada(), &withdrawn.invocation)
+            .wait_timeout(WAIT)
+            .ok()
+            .flatten()
+            .unwrap()
+            .unwrap();
+        assert!(device.resolve(&withdrawn, &ada(), Offer::Approve).is_err());
+        assert!(
+            device
+                .store
+                .waiting_for_caller(WORKSPACE, &ada())
+                .is_empty()
+        );
+        save_question(&device, browser);
+        assert!(kept.0.lock().unwrap().is_empty());
+        assert!(workspace.ran().is_empty());
+    }
+    let restarted = Device::start(&kept, &workspace);
+    restarted.store.asks_on(&[3; 32]);
+    assert!(
+        restarted
+            .store
+            .waiting_for_caller(WORKSPACE, &ada())
+            .is_empty()
+    );
+    let usual = save_question(&restarted, tilo_app_id::apps::SETTINGS);
+    assert_eq!(restarted.store.asked_of(&ADA).len(), 1);
+    assert_eq!(kept.0.lock().unwrap().len(), 1);
+    restarted.resolve(&usual, &ada(), Offer::Decline).unwrap();
+}
+
 /// Ada's saved shortcut, as the workspace asks for a step of it that needs her yes.
 fn shortcut_asks() -> AskedFacts {
     AskedFacts {

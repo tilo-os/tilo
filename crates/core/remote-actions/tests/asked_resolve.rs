@@ -230,6 +230,75 @@ fn refusal(result: Result<(), ActionCallError>) -> String {
     }
 }
 
+/// The page's question is visible in the local shell while the page waits. Neither an
+/// approval, a refusal nor the page withdrawing its offer writes the question elsewhere.
+#[test]
+fn only_the_person_here_can_answer_a_question_kept_on_this_device() {
+    let kept = Arc::new(State::default());
+    let host = host_on(AskedStore::opened(None, Some(kept.clone()), Vec::new()).unwrap());
+    host.store.asks_on(&[3; 32]);
+    let url = "https://private.example/report.pdf";
+    let ask = || {
+        let target = tilo_actions::remote::application_action_target(
+            WORKSPACE,
+            "browser",
+            "page",
+            "save_download",
+        );
+        let request = InvokeRequest::plain(
+            target,
+            [("id".to_owned(), 42.into()), ("url".to_owned(), url.into())]
+                .into_iter()
+                .collect(),
+        );
+        let facts = AskedFacts::default().with_fact("Address", url);
+        let at = host
+            .store
+            .ask_here("host", WORKSPACE, &ada(), &request, &facts)
+            .unwrap();
+        let visible = host.store.waiting_for_caller(WORKSPACE, &ada());
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible.first().unwrap().asked.facts.facts, facts.facts);
+        assert!(kept.kept().is_empty(), "even while the question waits");
+        assert!(host.store.kept_in(WORKSPACE).is_empty());
+        assert!(host.store.kept_ask(&at).is_none());
+        assert!(host.store.waiting_in(WORKSPACE).is_empty());
+        assert!(host.records.asked_of(&ADA).is_empty());
+        (at, request)
+    };
+    let (at, request) = ask();
+    for reader in [
+        Caller::authenticated(BO, [3; 32]),
+        Caller::authenticated(ADA, [4; 32]),
+        ada().from_another_device(),
+        scout(),
+    ] {
+        assert!(host.store.waiting_for_caller(WORKSPACE, &reader).is_empty());
+        assert!(resolve(&host, &at, &reader, Offer::Approve, None).is_err());
+    }
+    resolve(&host, &at, &ada(), Offer::Decline, None).unwrap();
+    assert!(host.store.waiting_for_caller(WORKSPACE, &ada()).is_empty());
+    assert_eq!(
+        *host.dispatch.0.lock().unwrap(),
+        [Handed::Declined(ada(), request.invocation)]
+    );
+    let (at, _) = ask();
+    host.store.withdraw(&at, "Page closed");
+    assert!(resolve(&host, &at, &ada(), Offer::Approve, None).is_err());
+    let (at, original) = ask();
+    resolve(&host, &at, &ada(), Offer::Approve, None).unwrap();
+    let calls = host.dispatch.0.lock().unwrap();
+    let Some(Handed::Readmit(who, approved)) = calls.last() else {
+        panic!("the local dispatch receives the approved call");
+    };
+    assert_eq!(*who, ada());
+    assert_eq!(approved.argument, original.argument);
+    assert_eq!(approved.approval().unwrap().record, at);
+    drop(calls);
+    assert!(host.store.waiting_for_caller(WORKSPACE, &ada()).is_empty());
+    assert!(kept.kept().is_empty());
+}
+
 /// An agent's call asks Ada; she sees it in her list, approves it, and the dispatch is handed
 /// the same call for the agent again, carrying her approve of that record. A second approve,
 /// or a decline after it, finds nothing to answer, and the record leaves her list.

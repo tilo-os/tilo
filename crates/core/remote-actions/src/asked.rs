@@ -75,6 +75,9 @@ enum Status {
 
 struct Record {
     at: RecordRef,
+    /// A question about a resource that exists on this device alone. Its facts and the call
+    /// waiting behind them never enter the workspace's record or a listing on another device.
+    local: bool,
     invocation: InvocationId,
     /// The person asked, their root key in hex.
     person: String,
@@ -170,8 +173,33 @@ fn edited_arguments(
 }
 
 impl Record {
-    fn kept(&self) -> KeptAsk {
-        KeptAsk {
+    /// A program's key, an agent or a forwarded call cannot stand in for someone at a
+    /// private page. A question that takes a secret or a file also names its own device.
+    fn on_required_device(&self, caller: &Caller) -> bool {
+        if self.local
+            && (caller.is_from_another_device()
+                || caller.is_foreign_device()
+                || caller.forwarder().is_some()
+                || caller.key().is_some()
+                || caller.acting().is_agent()
+                || caller.acting().is_automation()
+                || caller.acting().is_bot())
+        {
+            return false;
+        }
+        self.at.device.as_ref().is_none_or(|device| {
+            caller
+                .device_public_key()
+                .is_none_or(|key| hex::encode(key) == *device)
+        })
+    }
+
+    /// Only a question that may leave this device can be written to the workspace.
+    fn kept(&self) -> Option<KeptAsk> {
+        if self.local {
+            return None;
+        }
+        Some(KeptAsk {
             at: self.at.clone(),
             person: self.person.clone(),
             caller: self.caller.kept(),
@@ -187,7 +215,7 @@ impl Record {
             pressed: self.pressed.clone(),
             sealed: self.sealed.clone(),
             written_by: None,
-        }
+        })
     }
 }
 
@@ -335,6 +363,7 @@ impl AskedStore {
                 continue;
             }
             kept.records.push(Record {
+                local: false,
                 invocation: ask.request.invocation,
                 at: ask.at,
                 person: ask.person,
@@ -445,6 +474,30 @@ impl AskedStore {
             })
     }
 
+    /// Ask about a device-local resource through an already registered dispatch. The person
+    /// sees the same facts and answers through the same admission as any other question. This
+    /// one waits only in memory, and only the device that owns the resource can answer.
+    ///
+    /// # Errors
+    /// The device or dispatch is absent, or the call cannot be asked of its person.
+    pub fn ask_here(
+        &self,
+        name: &str,
+        workspace: &str,
+        caller: &Caller,
+        request: &InvokeRequest,
+        facts: &AskedFacts,
+    ) -> Result<RecordRef, String> {
+        let dispatch = self.dispatch(name);
+        if self.here().is_none()
+            || dispatch.upgrade().is_none()
+            || name == tilo_actions::remote::asked::AT_ROOT
+        {
+            return Err("This question needs the device that asked it".to_owned());
+        }
+        self.write(workspace, caller, request, facts, (name, &dispatch), true)
+    }
+
     fn write(
         &self,
         workspace: &str,
@@ -452,6 +505,7 @@ impl AskedStore {
         request: &InvokeRequest,
         facts: &AskedFacts,
         (name, dispatch): (&str, &Weak<dyn AskedDispatch>),
+        local: bool,
     ) -> Result<RecordRef, String> {
         let person = asked_person(caller).ok_or("the call acts for no person to ask")?;
         // The secret a call carries is held here alone, never kept with its record.
@@ -466,8 +520,7 @@ impl AskedStore {
             workspace: workspace.to_owned(),
             // The invocation's own id: what the workspace's invocations publish it under.
             record: request.invocation.0.to_string(),
-            device: facts
-                .answered_where_asked()
+            device: (local || facts.answered_where_asked())
                 .then(|| self.here.get().cloned())
                 .flatten(),
         };
@@ -501,6 +554,7 @@ impl AskedStore {
                 });
         let record = Record {
             at: at.clone(),
+            local,
             invocation: request.invocation,
             person,
             caller: caller.clone(),
@@ -517,7 +571,9 @@ impl AskedStore {
             held: Held::of(sealed),
             digest: digest_of(sealed),
         };
-        self.keep(&record.kept(), KeptParts::ASKED);
+        if let Some(ask) = record.kept() {
+            self.keep(&ask, KeptParts::ASKED);
+        }
         kept.records.push(record);
         kept.moved();
         drop(kept);
@@ -537,13 +593,19 @@ impl AskedStore {
     ) -> Pending<Result<(), ActionCallError>> {
         // A call run at a device that keeps the person's root stays in its record until how it
         // ended is written there ([`Self::settle`]): a restart in between resumes it.
-        let at_root = self
+        let (at_root, local) = self
             .kept
             .lock_recover()
             .find(at)
-            .is_some_and(|record| record.dispatch == tilo_actions::remote::asked::AT_ROOT);
+            .map(|record| {
+                (
+                    record.dispatch == tilo_actions::remote::asked::AT_ROOT,
+                    record.local,
+                )
+            })
+            .unwrap_or_default();
         let admitted = self.admit(at, answering, answer);
-        if admitted.is_ok() && !at_root {
+        if admitted.is_ok() && !at_root && !local {
             self.forget(at);
         }
         match admitted {
@@ -670,11 +732,7 @@ impl AskedStore {
         }
         // What is typed in secret, or picked from the device's files, reaches the asker only on
         // the device that asked: answered by the person there (a caller of no other device's).
-        if let Some(device) = &record.at.device
-            && answering
-                .device_public_key()
-                .is_some_and(|answering| hex::encode(answering) != *device)
-        {
+        if !record.on_required_device(answering) {
             return Err(refused(ANSWERED_THERE));
         }
         if !Offer::of(&record.facts).contains(&answer.resolution) {
@@ -682,20 +740,7 @@ impl AskedStore {
         }
         admits_what_it_takes(&record.facts, answer)?;
         let edited = edited_arguments(record, answer)?;
-        let choices = record.facts.choices.len();
-        match (answer.resolution, answer.choice) {
-            (Offer::Decline, None) => {}
-            (Offer::Decline, Some(_)) => return Err(refused("A decline picks no choice")),
-            (_, Some(choice)) if choice >= choices => {
-                return Err(refused(&format!(
-                    "This question offers {choices} choices; there is none at {choice}"
-                )));
-            }
-            (_, None) if choices > 0 && !record.facts.many => {
-                return Err(refused("This question is answered with one of its choices"));
-            }
-            _ => {}
-        }
+        admits_choice(&record.facts, answer)?;
         let grant = self
             .grant_answered(record, answer.resolution)?
             .map(|grant| {
@@ -803,14 +848,17 @@ impl AskedStore {
         };
         record.status = Status::Withdrawn;
         record.held = None;
-        let (caller, invocation, dispatch) = (
+        let (caller, invocation, dispatch, local) = (
             record.caller.clone(),
             record.invocation,
             record.dispatch.clone(),
+            record.local,
         );
         kept.moved();
         drop(kept);
-        self.forget(at);
+        if !local {
+            self.forget(at);
+        }
         if let Some(dispatch) = self.dispatch(&dispatch).upgrade() {
             dispatch.withdrawn(&caller, invocation, message);
         }
@@ -919,6 +967,7 @@ impl AskedStore {
                 resumed.push((caller.clone(), request, ask.context.clone()));
             }
             kept.records.push(Record {
+                local: false,
                 invocation: ask.request.invocation,
                 at: ask.at,
                 person: ask.person,
@@ -1023,7 +1072,7 @@ impl AskedStore {
             .records
             .iter()
             .find(|record| record.at == *at)
-            .map(Record::kept)
+            .and_then(Record::kept)
     }
 
     /// Every record kept here in `workspace` that still waits for its person's answer.
@@ -1034,7 +1083,7 @@ impl AskedStore {
             .records
             .iter()
             .filter(|record| record.at.workspace == workspace && record.status == Status::Asked)
-            .map(Record::kept)
+            .filter_map(Record::kept)
             .collect()
     }
 
@@ -1045,7 +1094,7 @@ impl AskedStore {
             .records
             .iter()
             .find(|record| record.invocation == invocation)
-            .map(Record::kept)
+            .and_then(Record::kept)
     }
 
     /// Forget the record `at`, whose call ended where it ran: here and in the workspace.
@@ -1077,7 +1126,9 @@ impl AskedStore {
             let ask = record.kept();
             kept.moved();
             drop(kept);
-            self.keep(&ask, KeptParts::ANSWERED);
+            if let Some(ask) = ask {
+                self.keep(&ask, KeptParts::ANSWERED);
+            }
         }
     }
 }
@@ -1125,6 +1176,25 @@ impl AskedDispatch for Gone {
     fn declined(&self, _: &Caller, _: InvocationId) -> Result<(), ActionCallError> {
         Ok(())
     }
+}
+
+/// Check the optional single answer against the choices offered by the question.
+fn admits_choice(facts: &AskedFacts, answer: &Resolve) -> Result<(), ActionCallError> {
+    let choices = facts.choices.len();
+    match (answer.resolution, answer.choice) {
+        (Offer::Decline, None) => {}
+        (Offer::Decline, Some(_)) => return Err(refused("A decline picks no choice")),
+        (_, Some(choice)) if choice >= choices => {
+            return Err(refused(&format!(
+                "This question offers {choices} choices; there is none at {choice}"
+            )));
+        }
+        (_, None) if choices > 0 && !facts.many => {
+            return Err(refused("This question is answered with one of its choices"));
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Refused where `answer` carries what `facts` does not ask for: typed entries other than one
@@ -1418,9 +1488,34 @@ impl AskedStore {
     /// through its own record; nobody else reads it there.
     #[must_use]
     pub fn waiting_for(&self, workspace: &str, reader: Option<&str>) -> Vec<Waiting> {
+        self.waiting(workspace, reader, None)
+    }
+
+    /// The local person's reading, including questions held only by this device. A call
+    /// forwarded from another device cannot read them even if it acts for the same person.
+    #[must_use]
+    pub fn waiting_for_caller(&self, workspace: &str, caller: &Caller) -> Vec<Waiting> {
+        let person = caller
+            .user_public_key()
+            .map(hex::encode)
+            .or_else(|| asked_person(caller));
+        self.waiting(workspace, person.as_deref(), Some(caller))
+    }
+
+    fn waiting(
+        &self,
+        workspace: &str,
+        reader: Option<&str>,
+        caller: Option<&Caller>,
+    ) -> Vec<Waiting> {
         let answered_here = self.answered_here();
         let kept = self.kept.lock_recover();
         let theirs = |record: &&Record| {
+            if record.local {
+                return record.at.workspace == workspace
+                    && reader == Some(record.person.as_str())
+                    && caller.is_some_and(|caller| record.on_required_device(caller));
+            }
             record.at.workspace == workspace
                 || (record.dispatch == tilo_actions::remote::asked::AT_ROOT
                     && reader == Some(record.person.as_str()))
@@ -1466,7 +1561,9 @@ impl AskedRecords for AskedStore {
         let mut rows: Vec<Asked> = kept
             .records
             .iter()
-            .filter(|record| record.status == Status::Asked && record.person == person)
+            .filter(|record| {
+                !record.local && record.status == Status::Asked && record.person == person
+            })
             .filter(|record| answered_here(record))
             .map(Record::row)
             .collect();
@@ -1496,6 +1593,7 @@ impl AskedRecords for DispatchRecords {
             request,
             facts,
             (&self.name, &self.dispatch),
+            false,
         )
     }
 
