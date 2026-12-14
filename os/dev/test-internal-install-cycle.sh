@@ -358,7 +358,9 @@ request() {
 }
 run_helper() {
   local request_name="$1" progress="$2" rc=0
-  guest "cd $guest_dir && sudo ./imager --tilo-staging-helper $request_name.json $progress.jsonl" \
+  # The elevated helper checks the request's parent and its owner before it
+  # creates the progress log. Supply absolute paths as the desktop does.
+  guest "cd $guest_dir && sudo -n ./imager --tilo-staging-helper $guest_dir/$request_name.json $guest_dir/$progress.jsonl" \
     > "$evidence/$progress.stdout" 2> "$evidence/$progress.stderr" || rc=$?
   guest "cat $guest_dir/$progress.jsonl" > "$evidence/$progress.jsonl" || true
   record_step "$progress" "exit-$rc:$(helper_outcome "$evidence/$progress.jsonl")" "evidence/$progress.jsonl"
@@ -396,8 +398,10 @@ case "$scenario" in
     phase=interrupt
     request 04-request || die "staging request refused (see evidence/04-request-summary.json)"
     operation="$(json_field "$evidence/04-request-summary.json" operation_id)"
-    guest "sudo systemd-run --quiet --collect --unit=tilo-cycle-helper -p Type=exec \
-      -p WorkingDirectory=$guest_dir $guest_dir/imager --tilo-staging-helper \
+    # Keep the whole process group killable while preserving the real calling
+    # user through sudo, just as on the normal and resumed calls.
+    guest "sudo systemd-run --quiet --collect --unit=tilo-cycle-helper --uid=cycle -p Type=exec \
+      -p WorkingDirectory=$guest_dir /usr/bin/sudo -n $guest_dir/imager --tilo-staging-helper \
       $guest_dir/04-request.json $guest_dir/04-progress-killed.jsonl"
     killed=0
     for _ in $(seq 1 1200); do
@@ -419,6 +423,10 @@ sys.exit(1)'; then
       elif [ "$?" -eq 2 ]; then
         die "the helper finished before write-root could be interrupted"
       fi
+      guest "systemctl is-active --quiet tilo-cycle-helper" || {
+        guest "sudo journalctl --no-pager -u tilo-cycle-helper -n 20" > "$evidence/04-interrupt-helper.log" || true
+        die "the helper stopped before write-root could be interrupted"
+      }
       sleep 0.5
     done
     [ "$killed" -eq 1 ] || die "write-root never started"
