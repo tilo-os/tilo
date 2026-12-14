@@ -28,6 +28,50 @@ shot_ocr fresh
             self.assertEqual(result.stdout.strip(), str(Path(temporary) / 'fresh.png'))
             self.assertEqual((Path(temporary) / 'fresh.txt').read_text(), 'ready')
 
+    def test_unlock_requires_a_fresh_disk_prompt_and_types_once_over_stdin(self):
+        library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
+        script = r'''
+set -euo pipefail
+source "$1"
+run="$2"; out="$2"; vm=fixture
+printf 'Unlock Tilo' > "$run/observe.ppm"
+printf 'Unlock Tilo' > "$run/observe.png"
+printf 'Unlock Tilo' > "$out/observe.txt"
+fixture() {
+  case "$1" in
+    shot)
+      n=$(($(cat "$run/count") + 1))
+      echo "$n" > "$run/count"
+      case "$n" in
+        1) return 1 ;;
+        2) return 0 ;;
+        3) printf 'broken' ;;
+        4) printf 'Choose a backup passphrase' ;;
+        5|6) printf 'Unlock\nTilo' ;;
+        7) printf 'Welcome back' ;;
+      esac > "$run/$2.png" ;;
+    status) echo running ;;
+    type)
+      test "$#" = 2 && test "$2" = - && test "$(cat)" = dummy-secret || return 1
+      cat "$run/count" >> "$run/typed" ;;
+    keys) test "$2" = ret ;;
+  esac
+}
+tesseract() {
+  if grep -q broken "$1"; then printf 'Unlock Tilo'; return 1; fi
+  cat "$1"
+}
+sleep() { :; }
+echo 0 > "$run/count"
+unlock_target_to_greeter dummy-secret result
+'''
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(['bash', '-c', script, 'test', str(library), temporary],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((Path(temporary) / 'typed').read_text().splitlines(), ['5'])
+            self.assertNotIn('dummy-secret', result.stderr + result.stdout)
+
     def test_screen_observation_rejects_capture_ocr_and_artifact_failures(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
         with tempfile.TemporaryDirectory() as temporary:

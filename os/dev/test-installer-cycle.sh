@@ -383,31 +383,8 @@ PY
   rm -f -- "$raw"
 }
 
-shot_ocr() {
-  local name="$1"
-  local image="$run/$name.png" text_file="$out/$name.txt"
-  "$vm" shot "$name" >/dev/null
-  tesseract "$image" stdout 2>/dev/null > "$text_file"
-  printf '%s\n' "$image"
-}
-
-wait_screen() {
-  local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
-  for i in $(seq 1 "$attempts"); do
-    if image="$(shot_ocr observe 2>"$out/$saved-shot.txt")" \
-      && grep -Eqi "$pattern" "$out/observe.txt"; then
-      cp -f "$image" "$out/$saved.png"
-      cp -f "$out/observe.txt" "$out/$saved.txt"
-      rm -f -- "$out/$saved-shot.txt"
-      return 0
-    fi
-    "$vm" status | grep -q '^running' || return 1
-    sleep "$delay"
-  done
-  [ ! -f "$run/observe.png" ] || cp -f "$run/observe.png" "$out/$saved-timeout.png"
-  [ ! -f "$out/observe.txt" ] || cp -f "$out/observe.txt" "$out/$saved-timeout.txt"
-  return 1
-}
+# shellcheck source=os/dev/installer-screen.sh
+source "$(dirname "${BASH_SOURCE[0]}")/installer-screen.sh"
 
 die() { printf 'installer cycle: %s\n' "$*" >&2; exit 1; }
 
@@ -749,8 +726,13 @@ fi
 oobe_started=0
 unlock_sent=0
 for attempt in $(seq 1 60); do
-  if image="$(shot_ocr target-observe 2>/dev/null)" \
-    && grep -Eqi 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' "$out/target-observe.txt"; then
+  fresh=0
+  if image="$(shot_ocr target-observe 2>"$out/target-shot.txt")"; then fresh=1; fi
+  if (( attempt == 1 || attempt % 10 == 0 )); then
+    printf 'First boot (%s/60), fresh frame=%s, unlock sent=%s\n' "$attempt" "$fresh" "$unlock_sent"
+  fi
+  if [ "$fresh" -eq 1 ] \
+    && ocr_flat "$out/target-observe.txt" | grep -Eqi 'Back up your Tilo identity'; then
     cp -f "$image" "$out/07-first-boot-oobe.png"
     cp -f "$out/target-observe.txt" "$out/07-first-boot-oobe.txt"
     target_oobe_seen="$(date +%s)"
@@ -760,8 +742,8 @@ for attempt in $(seq 1 60); do
     break
   fi
   "$vm" status | grep -q '^running' || die "installed target exited before unlock"
-  if [ "$unlock_sent" -eq 0 ] \
-    && grep -Eqi 'Unlock[[:space:]]+Tilo|passphrase' "$out/target-observe.txt" 2>/dev/null; then
+  if [ "$fresh" -eq 1 ] && [ "$unlock_sent" -eq 0 ] \
+    && disk_prompt "$out/target-observe.txt"; then
     cp -f "$run/target-observe.png" "$out/06-unlock-prompt.png"
     printf '%s' "$TILO_PASS" | "$vm" type -
     "$vm" keys ret
@@ -805,7 +787,7 @@ if [ "$software_tpm" -eq 1 ]; then
 else
   "$vm" boot-target "$display_arg" --no-tpm
 fi
-wait_screen 10-oobe-backup-resumed 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 120 2 \
+wait_screen 10-oobe-backup-resumed 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 120 2 "$TILO_PASS" \
   || die "OOBE did not resume after an interrupted first boot"
 
 # A fresh identity must either save and verify its encrypted recovery material
@@ -915,7 +897,7 @@ if [ "$software_tpm" -eq 1 ]; then
 else
   "$vm" boot-target "$display_arg" --no-tpm
 fi
-wait_screen 19-reboot-greeter 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 120 2 \
+wait_screen 19-reboot-greeter 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 120 2 "$TILO_PASS" \
   || die "second installed boot bypassed the password greeter"
 target_reboot_greeter_seen="$(date +%s)"
 printf 'cold_reboot_to_greeter_seconds=%s\n' \

@@ -1,43 +1,7 @@
 #!/usr/bin/env bash
-# Framebuffer/OCR helpers for graphical VM cycles, sourced by
-# os/dev/test-internal-install-cycle.sh.
-#
-# The functions follow os/dev/test-installer-cycle.sh exactly (same OCR
-# oracle, same private recovery-key handling, same keyboard routes through
-# the installed Tilo first login). That release check keeps its own inline
-# copies: dozens of source-level invariants in os/tests pin its text, so it is
-# not rewritten to source this file.
-#
-# Callers set: vm (path to os/dev/vm.sh), out (artifact directory), run
-# ($TILO_RUN), and define die().
-
-shot_ocr() {
-  local name="$1"
-  local image="$run/$name.png" text_file="$out/$name.txt"
-  "$vm" shot "$name" >/dev/null || return 1
-  tesseract "$image" stdout 2>/dev/null > "$text_file" || return 1
-  printf '%s\n' "$image"
-}
-
-# OCR text with line breaks folded, so a pattern may span wrapped lines.
-ocr_flat() { tr '\n' ' ' < "$1" | tr -s '[:space:]' ' '; }
-
-wait_screen() {
-  local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
-  for i in $(seq 1 "$attempts"); do
-    if image="$(shot_ocr observe 2>/dev/null)" \
-      && ocr_flat "$out/observe.txt" | grep -Eqi "$pattern"; then
-      cp -f "$image" "$out/$saved.png" || return 1
-      cp -f "$out/observe.txt" "$out/$saved.txt" || return 1
-      return 0
-    fi
-    "$vm" status | grep -q '^running' || return 1
-    sleep "$delay"
-  done
-  [ ! -f "$run/observe.png" ] || cp -f "$run/observe.png" "$out/$saved-timeout.png"
-  [ ! -f "$out/observe.txt" ] || cp -f "$out/observe.txt" "$out/$saved-timeout.txt"
-  return 1
-}
+# First login and recovery checks for the USB-free installation cycle.
+# shellcheck source=os/dev/installer-screen.sh
+source "$(dirname "${BASH_SOURCE[0]}")/installer-screen.sh"
 
 # Observe a screen which contains the recovery key without ever retaining its
 # framebuffer or OCR output (see test-installer-cycle.sh).
@@ -123,24 +87,8 @@ PY
   "$vm" click $coords
 }
 
-# Installed target: type the disk passphrase until the greeter appears.
 unlock_target_to_greeter() {
-  local passphrase="$1" saved="$2" attempt image
-  for attempt in $(seq 1 60); do
-    if image="$(shot_ocr target-observe 2>/dev/null)" \
-      && grep -Eqi 'Welcome[[:space:]]+back|Sign[[:space:]]+in' "$out/target-observe.txt"; then
-      cp -f "$image" "$out/$saved.png" || return 1
-      cp -f "$out/target-observe.txt" "$out/$saved.txt" || return 1
-      return 0
-    fi
-    "$vm" status | grep -q '^running' || return 1
-    if [ "$attempt" -ge 2 ]; then
-      "$vm" type "$passphrase"
-      "$vm" keys ret
-    fi
-    sleep 10
-  done
-  return 1
+  wait_screen "$2" 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 60 10 "$1"
 }
 
 # First graphical login of a fresh installed account, through trusted OOBE and

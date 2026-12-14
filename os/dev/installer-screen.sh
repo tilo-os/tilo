@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Screen observations shared by the graphical and USB-free installer cycles.
+# Callers set vm, run (the current VM directory) and out (the evidence directory).
+shot_ocr() {
+  local name="$1"
+  local image="$run/$name.png" text_file="$out/$name.txt"
+  # A failed monitor command must never make a previous unlock prompt
+  # readable again. vm.sh converts the monitor's PPM into the PNG.
+  rm -f -- "$run/$name.ppm" "$image" "$text_file" || return 1
+  "$vm" shot "$name" >/dev/null || return 1
+  [ -s "$image" ] || return 1
+  local text
+  text="$(tesseract "$image" stdout 2>/dev/null)" || return 1
+  printf '%s' "$text" > "$text_file" || return 1
+  printf '%s\n' "$image"
+}
+
+# OCR text with line breaks folded, so a pattern may span wrapped lines.
+ocr_flat() { tr '\n' ' ' < "$1" | tr -s '[:space:]' ' '; }
+
+# Only the disk prompt owns this input. A backup form also says
+# "passphrase" and the firmware menu can still accept keystrokes.
+disk_prompt() {
+  ocr_flat "$1" | grep -Eqi 'Unlock Tilo|enter passphrase for disk'
+}
+
+wait_screen() {
+  local unlock="${5:-}" sent=0
+  local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
+  for i in $(seq 1 "$attempts"); do
+    if image="$(shot_ocr observe 2>"$out/$saved-shot.txt")"; then
+      if ocr_flat "$out/observe.txt" | grep -Eqi "$pattern"; then
+        cp -f "$image" "$out/$saved.png" || return 1
+        cp -f "$out/observe.txt" "$out/$saved.txt" || return 1
+        rm -f -- "$out/$saved-shot.txt"
+        return 0
+      fi
+      if [ -n "$unlock" ] && [ "$sent" -eq 0 ] && disk_prompt "$out/observe.txt"; then
+        printf '%s' "$unlock" | "$vm" type - || return 1
+        "$vm" keys ret || return 1
+        sent=1
+      fi
+    fi
+    if (( i == 1 || i % 10 == 0 )); then
+      printf 'Waiting for %s (%s/%s), unlock sent=%s\n' "$saved" "$i" "$attempts" "$sent" >&2
+    fi
+    "$vm" status | grep -q '^running' || return 1
+    sleep "$delay"
+  done
+  [ ! -f "$run/observe.png" ] || cp -f "$run/observe.png" "$out/$saved-timeout.png"
+  [ ! -f "$out/observe.txt" ] || cp -f "$out/observe.txt" "$out/$saved-timeout.txt"
+  return 1
+}
