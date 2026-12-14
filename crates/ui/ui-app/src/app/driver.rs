@@ -2656,7 +2656,7 @@ impl Driver {
         if let Some((_control, _event, words, rect)) =
             tilo_ui_base::widget::controls::take_unanswered_press()
         {
-            let reason = super::surface::answered_nothing(&format!("\"{words}\""));
+            let reason = super::surface::answered_nothing(&words);
             #[cfg(feature = "model")]
             self.app.refuse_press_at(reason.clone(), Some(rect));
             #[cfg(not(feature = "model"))]
@@ -2681,7 +2681,7 @@ impl Driver {
             }
             if !took && !queued {
                 self.run_frame();
-                return Err(super::surface::answered_nothing(&format!("{target:?}")));
+                return Err(super::surface::answered_nothing(""));
             }
         }
         self.run_frame();

@@ -304,6 +304,14 @@ fn whole_text(lines: &[String], text: &str) -> bool {
 }
 
 impl super::ToolbarRow {
+    pub(crate) fn strip_opacity(&self) -> f64 {
+        self.strip.appearing.progress()
+    }
+
+    pub(crate) fn strip_moving(&self) -> bool {
+        self.strip.needs_frame()
+    }
+
     /// Where the notice's strip stands while one is up and laid out.
     pub(crate) fn strip_band(&self) -> Option<Rect> {
         self.strip.notice()?;

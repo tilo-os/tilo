@@ -7111,8 +7111,25 @@
           }
         },
         {
+          "name": "section",
+          "doc": "Ordinal of the current section. Moving between sections turns the sheet too.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "flush",
+          "doc": "Extend the paper to the edges of its container, keeping the text inset.",
+          "type": "bool"
+        },
+        {
+          "name": "immersive",
+          "doc": "Let the window fade its controls while the person reads.",
+          "type": "bool"
+        },
+        {
           "name": "page",
-          "doc": "The page shown, counted from 0 (a spread, in two pages side by side); a page past the end shows the last.",
+          "doc": "The page shown, counted from 0 (a spread, in two pages side by side); a page past the end shows the last. Use -1 to enter a section on its last page and receive its index.",
           "type": {
             "option": "int"
           }
@@ -7164,6 +7181,11 @@
           "doc": "The page the reader turned to, by a key or a press: carries the page, counted from 0, and the block the page begins at.",
           "value": "int",
           "at": "int"
+        },
+        {
+          "name": "boundary",
+          "doc": "Navigation beyond the text, -1 before the start or 1 after the end.",
+          "value": "int"
         },
         {
           "name": "moved",

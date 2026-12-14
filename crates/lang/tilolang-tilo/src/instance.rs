@@ -3198,7 +3198,9 @@ impl Instance {
             Err(crate::runtime::RuntimeError::NobodyToAsk) => {
                 Err(Words::phrase("tilolang-ask-nobody"))
             }
-            Err(error) => Err(Words::Plain(error.to_string())),
+            Err(error) => Err(Self::refusal(&error, &|bytes, units| {
+                self.platform.size(bytes, units)
+            })),
         }
     }
 

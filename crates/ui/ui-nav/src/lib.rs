@@ -114,6 +114,7 @@ mod nothing_listed;
 mod notices;
 mod parts;
 mod place;
+mod reading;
 use place::{measure, place_parts};
 pub(crate) mod sidebar_resize;
 mod status_action;
@@ -891,6 +892,7 @@ pub struct NavShell {
     resize_focused: bool,
     edge: sidebar_resize::Edge,
     last_cursor: Point,
+    reading: reading::ReadingControls,
     fade: tilo_ui_base::motion::Presence,
     /// The columns a layout switch brought in fading in: those that appeared or moved where no
     /// slide carries them, and under reduced motion every one of them.
@@ -1049,6 +1051,7 @@ impl NavShell {
             resize_focused: false,
             edge: sidebar_resize::Edge::default(),
             last_cursor: Point::ZERO,
+            reading: reading::ReadingControls::default(),
             fade: tilo_ui_base::motion::Presence::opened(),
             switch_fade: tilo_ui_base::motion::Presence::opened(),
             switch_columns: [false; 4],
@@ -3462,13 +3465,15 @@ impl Widget for NavShell {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
-        self.paint(&mut Frame {
+        let mut frame = Frame {
             scene,
             transform,
             text: text_renderer,
             theme,
             env: &env,
-        });
+        };
+        self.paint(&mut frame);
+        self.paint_reading(&mut frame);
         self.tick(theme);
     }
 
@@ -3491,7 +3496,7 @@ impl Widget for NavShell {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
-        if self.handle_own_event(event, ctx) {
+        if self.reading_input(event, ctx.scale_factor) || self.handle_own_event(event, ctx) {
             *ctx.handled = true;
             return;
         }
@@ -3836,7 +3841,12 @@ impl Widget for NavShell {
     }
 
     fn next_wake_deadline(&self) -> Option<Instant> {
-        let mut earliest = self.notice.deadline();
+        let mut earliest = self
+            .notice
+            .deadline()
+            .into_iter()
+            .chain(self.reading.deadline)
+            .min();
         self.for_each_owned(|child| {
             if let Some(deadline) = child.next_wake_deadline() {
                 earliest = Some(earliest.map_or(deadline, |old| old.min(deadline)));
@@ -3846,7 +3856,7 @@ impl Widget for NavShell {
     }
 
     fn serve_deadline(&mut self, now: Instant) -> bool {
-        let mut served = false;
+        let mut served = self.reading_timeout(now);
         self.for_each_owned_mut(|child| served |= child.serve_deadline(now));
         served
     }
@@ -3857,6 +3867,10 @@ impl Widget for NavShell {
         // owned part.
         self.animating
             || self.settling
+            || self
+                .reading
+                .hidden
+                .is_moving(tilo_ui_base::motion::frame_now())
             || self.fade.is_moving(tilo_ui_base::motion::frame_now())
             || self
                 .content_fade
@@ -3885,6 +3899,10 @@ impl Widget for NavShell {
             || self.status_dirty
             || self.animating
             || self.settling
+            || self
+                .reading
+                .hidden
+                .is_moving(tilo_ui_base::motion::frame_now())
             || self.fade.is_moving(tilo_ui_base::motion::frame_now())
             || self.painted_parts().any(Widget::needs_redraw)
     }
@@ -3904,6 +3922,10 @@ impl Widget for NavShell {
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         if self.paint_dirty
             || self.animating
+            || self
+                .reading
+                .hidden
+                .is_moving(tilo_ui_base::motion::frame_now())
             || self.fade.is_moving(tilo_ui_base::motion::frame_now())
         {
             regions.push(self.rect);

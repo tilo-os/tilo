@@ -27,6 +27,7 @@ use super::model::{Block, ReadingStyle, Span};
 #[derive(Clone, Debug)]
 pub struct LineRun {
     pub x: f32,
+    pub width: f32,
     /// Vertical offset within the line box (used to baseline inline math).
     pub y: f32,
     /// Canonical source text covered by this run.
@@ -922,11 +923,13 @@ fn line_runs(ctx: &mut LineComposition<'_, '_>, line: &ComposedLine) -> (Vec<Lin
                     )
                     .0
                     * line.glyph_scale;
+            previous.width = x - previous.x;
             previous_index = Some(word_index);
             continue;
         }
         runs.push(LineRun {
             x,
+            width: word.w * line.glyph_scale,
             y: word
                 .math
                 .as_ref()

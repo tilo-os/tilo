@@ -94,7 +94,7 @@ pub fn draw_blocks(
             );
         }
         draw_decoration(scene, transform, text, block, start, &y, paint);
-        draw_lines(scene, transform, text, block, start, &y, paint);
+        draw_lines(scene, transform, text, block, start..end, &y, paint);
     }
     scene.pop_layer();
 }
@@ -150,12 +150,17 @@ fn draw_lines(
     transform: Affine,
     text: &mut TextRenderer,
     block: &LaidBlock,
-    start: f32,
+    page: std::ops::Range<f32>,
     y: &impl Fn(f32) -> f64,
     paint: &PagePaint<'_>,
 ) {
     for line in &block.lines {
-        if line.y + block.line_height <= start {
+        // A paragraph may continue on the next page. Clipping alone leaves
+        // a fragment of its next line visible in the bottom margin.
+        if line.y >= page.end {
+            break;
+        }
+        if line.y + block.line_height <= page.start {
             continue;
         }
         let line_y = y(line.y);

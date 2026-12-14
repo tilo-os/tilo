@@ -100,7 +100,11 @@ impl WindowHeader for NavShell {
         let g = &self.geometry;
         (g.window_controls.width() > 0.0).then_some(tilo_ui_chrome::widget::WindowBarPart {
             row: g.window_row,
-            controls: g.window_controls,
+            controls: if self.reading.hidden.is_open() {
+                vello::kurbo::Rect::ZERO
+            } else {
+                g.window_controls
+            },
         })
     }
 }

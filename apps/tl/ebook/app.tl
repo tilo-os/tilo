@@ -370,6 +370,14 @@ action clear_cover(b: Book) (did: "took a book's cover off") {
     b.cover = ""
 }
 
+/// Keep the next chapter's position only when there is a chapter in that direction.
+action cross_chapter(b: Book, chapter: Int, step: Int, paged: Bool) uses time {
+    let target = chapter + step
+    if target >= 0 and target < b.chapters.len() {
+        record_at(b, target, 0, 0, if step < 0 and not paged { 1.0 } else { 0.0 })
+    }
+}
+
 /// Where the person reading is in `b`: their own record, changed in place so its history says
 /// where they read and when.
 action record_at(b: Book, chapter: Int, block: Int, page: Int, place: Float) uses time {
@@ -1584,7 +1592,9 @@ view page_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
 
 /// Quick in-reader typography, layout, margin and theme controls, shown live beside the page.
 view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State<Bool>) {
-    ui.Section("Reading settings") {
+    ui.ModalDialog(title: "Reading settings", open: show_settings, primary: "Done") {
+        on act_primary: set(show_settings, false)
+        on dismiss: set(show_settings, false)
         stack(gap: .related) {
             row(gap: .related, align: .center, wrap: true) {
                 text("Theme", role: .caption, secondary: true)
@@ -1596,18 +1606,38 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
             }
             row(gap: .related, align: .center, wrap: true) {
                 text("Layout", role: .caption, secondary: true)
-                ui.ToggleGroup(selected: mode_index(mode), label: "Reading layout") {
-                    ui.Segment("One page")
-                    ui.Segment("Two pages")
-                    ui.Segment("Scrolled")
-                    on change(i): set(mode, mode_for(i)).then(set_reading_mode_index(lib, i))
+                ui.MenuButton(
+                    if mode == "paged" {
+                        "One page"
+                    } else if mode == "continuous" { "Scrolled" } else { "Two pages" },
+                ) {
+                    for i in [0, 1, 2] {
+                        ui.MenuItem(
+                            if i == 0 {
+                                "One page"
+                            } else if i == 1 { "Two pages" } else { "Scrolled" },
+                            checked: mode_index(mode) == i,
+                        ) {
+                            on choose: set(mode, mode_for(i)).then(set_reading_mode_index(lib, i))
+                        }
+                    }
                 }
+            }
+            row(gap: .related, align: .center, wrap: true) {
                 text("Margins", role: .caption, secondary: true)
-                ui.ToggleGroup(selected: margin_index(lib.margin), label: "Page margins") {
-                    ui.Segment("Narrow")
-                    ui.Segment("Medium")
-                    ui.Segment("Wide")
-                    on change(i): set_margin_index(lib, i)
+                ui.MenuButton(
+                    if lib.margin == "narrow" {
+                        "Narrow"
+                    } else if lib.margin == "wide" { "Wide" } else { "Medium" },
+                ) {
+                    for i in [0, 1, 2] {
+                        ui.MenuItem(
+                            if i == 0 { "Narrow" } else if i == 1 { "Medium" } else { "Wide" },
+                            checked: margin_index(lib.margin) == i,
+                        ) {
+                            on choose: set_margin_index(lib, i)
+                        }
+                    }
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
@@ -1645,9 +1675,6 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                 ui.Button("All settings", icon: .settings, size: .small) {
                     on press: set(show_settings, false).then(open(lib))
                 }
-                ui.Button("Done", icon: .check, size: .small) {
-                    on press: set(show_settings, false)
-                }
             }
         }
     }
@@ -1670,19 +1697,29 @@ view annotations_panel(
     } else if marks_filter == 3 {
         b.marks.filter(m -> m.kind == "bookmark")
     } else { b.marks.filter(m -> m.kind != "comment") }
-    ui.Section("Annotations") {
-        stack(gap: .related) {
-            row(gap: .related, align: .center, wrap: true) {
-                ui.ToggleGroup(selected: marks_filter, label: "Filter annotations") {
-                    ui.Segment("All")
-                    ui.Segment("Highlights")
-                    ui.Segment("Notes")
-                    ui.Segment("Bookmarks")
-                    on change(i): set(marks_filter, i)
+    ui.ModalDialog(title: "Annotations", open: show_marks, secondary: "Close") {
+        on act_secondary: set(show_marks, false)
+        on dismiss: set(show_marks, false)
+        stack(gap: .group) {
+            ui.MenuButton(
+                if marks_filter == 1 {
+                    "Highlights"
+                } else if marks_filter == 2 {
+                    "Notes"
+                } else if marks_filter == 3 { "Bookmarks" } else { "All" },
+                icon: .list,
+            ) {
+                ui.MenuItem("All", checked: marks_filter == 0) {
+                    on choose: set(marks_filter, 0)
                 }
-                spacer()
-                ui.Button("Close", icon: .x, size: .small) {
-                    on press: set(show_marks, false)
+                ui.MenuItem("Highlights", checked: marks_filter == 1) {
+                    on choose: set(marks_filter, 1)
+                }
+                ui.MenuItem("Notes", checked: marks_filter == 2) {
+                    on choose: set(marks_filter, 2)
+                }
+                ui.MenuItem("Bookmarks", checked: marks_filter == 3) {
+                    on choose: set(marks_filter, 3)
                 }
             }
             if filtered.is_empty() {
@@ -1700,7 +1737,8 @@ view annotations_panel(
                             secondary: "Chapter {m.chapter + 1}",
                             icon: .bookmark,
                         ) {
-                            on activate: set(chapter, m.chapter)
+                            on activate: set(show_marks, false)
+                                .then(set(chapter, m.chapter))
                                 .then(set(reveal, m.block))
                                 .then(
                                     show_passage(b, m.chapter, m.block),
@@ -1718,7 +1756,7 @@ view annotations_panel(
                             }
                         }
                     } else {
-                        mark_line(b, m, commenting, comment_text)
+                        mark_line(b, m, commenting, comment_text, chapter, reveal, show_marks)
                     }
                 }
             }
@@ -1730,7 +1768,7 @@ view book_page(b: Book) {
     state chapter: Int = my_chapter(b, invoker)
     state page: Int = my_page(b, invoker)
     state place: Float = my_place(b, invoker)
-    state reveal: Int = my_block(b, invoker)
+    state reveal: Int = -1
     state pages: Int = 1
     // How this window shows the page: a page at a time, one column scrolled, or two pages
     // side by side.
@@ -1763,7 +1801,11 @@ view book_page(b: Book) {
     let bookmarks = b.marks.filter(m -> m.kind == "bookmark")
     let notes = b.marks.filter(m -> m.kind == "note" or m.kind == "comment")
     let total_chapters = b.chapters.len().max(1)
-    let book_share = book_progress(b, chapter, page, pages)
+    let book_share = if mode == "continuous" {
+        (chapter.to_float() + place) / total_chapters.to_float()
+    } else {
+        book_progress(b, chapter, page.max(0), pages)
+    }
     let book_pct = (book_share * 100.0).to_int().clamp(0, 100)
     ui.NavShell(content_kind: .reading, title: b.title, sidebar_title: "Contents") {
         // The window's search is the book's find: the passages of the open chapter that hold
@@ -1855,30 +1897,20 @@ view book_page(b: Book) {
         }
         content: {
             if let open = open_chapter {
-                // The page keeps the content gutter around the column it is read in: the
-                // reading face never runs to the frame's edge, and the progress row under it
-                // stands the same distance from the foot.
+                let compact = space.width < 38.0
+                let layout_mode = if compact and mode == "two_up" { "paged" } else { mode }
+                let paged = layout_mode != "continuous"
+                let previous = (chapter - 1).max(0)
+                let following = (chapter + 1).min(total_chapters - 1)
                 stack(
                     fill,
-                    gap: .related,
-                    padding: if lib.margin == "narrow" {
+                    gap: if compact { .none } else { .related },
+                    padding: if compact {
+                        .none
+                    } else if lib.margin == "narrow" {
                         .related
                     } else if lib.margin == "wide" { .section } else { .group },
                 ) {
-                    if show_settings {
-                        reader_settings_panel(lib, mode, show_settings)
-                    }
-                    if show_marks {
-                        annotations_panel(
-                            b,
-                            marks_filter,
-                            commenting,
-                            comment_text,
-                            chapter,
-                            reveal,
-                            show_marks,
-                        )
-                    }
                     if find.trim() != "" {
                         find_line(b, chapter, find, hit, reveal)
                     }
@@ -1889,7 +1921,14 @@ view book_page(b: Book) {
                         justified: lib.justified,
                         face: face_of(lib),
                         language: b.language,
-                        mode: mode,
+                        mode: layout_mode,
+                        section: chapter,
+                        flush: compact,
+                        immersive: not show_settings
+                            and not show_marks
+                            and not details
+                            and picked.is_empty()
+                            and find.trim() == "",
                         page: page,
                         place: place,
                         reveal: if reveal >= 0 { .some(reveal) } else { .none },
@@ -1904,6 +1943,34 @@ view book_page(b: Book) {
                     ) {
                         on turned(p: Int, top: Int): record_at(b, chapter, top, p, 0.0)
                             .then(set(page, p))
+                            .then(set(reveal, -1))
+                        on boundary(step: Int): cross_chapter(b, chapter, step, paged)
+                            .then(
+                                set(
+                                    page,
+                                    if step < 0 and chapter > 0 and paged {
+                                        -1
+                                    } else if step > 0 and chapter < total_chapters - 1 {
+                                        0
+                                    } else { page },
+                                ),
+                            )
+                            .then(
+                                set(
+                                    place,
+                                    if step < 0 and chapter > 0 and not paged {
+                                        1.0
+                                    } else if step > 0 and chapter < total_chapters - 1 {
+                                        0.0
+                                    } else { place },
+                                ),
+                            )
+                            .then(
+                                set(chapter, (chapter + step).clamp(0, total_chapters - 1)),
+                            )
+                            .then(set(reveal, -1))
+                            .then(set(picked, []))
+                            .then(set(noting, false))
                         on pages(n: Int): set(pages, n)
                         on moved(p: Float): show_place(b, chapter, my_block(b, invoker), page, p)
                             .then(set(place, p))
@@ -1958,116 +2025,83 @@ view book_page(b: Book) {
                             }
                         }
                     }
-                    // Nine reading controls need a wide column: a narrower one holds the way
-                    // through the book and one menu for how it reads, wrapping the menu under
-                    // the page's controls where even those do not fit.
-                    row(gap: .related, align: .center, wrap: space.width < 38.0) {
-                        if mode != "continuous" {
-                            ui.Button(
-                                "Previous",
-                                icon: .chevron_left,
-                                enabled: page > 0 or chapter > 0,
-                                description: "Already at the beginning of the book",
-                            ) {
-                                on press: if page > 0 {
-                                    set(page, page - 1)
-                                } else if chapter > 0 {
-                                    set(chapter, chapter - 1)
-                                        .then(set(page, 0))
-                                        .then(
-                                            set(reveal, -1),
-                                        )
-                                        .then(
-                                            record_at(b, chapter - 1, 0, 0, 0.0),
-                                        )
-                                } else { set(page, 0) }
-                            }
-                            text(
-                                "Page {page + 1} of {pages} · Ch {chapter + 1}/{total_chapters} · {book_pct}%",
-                                role: .caption,
-                            )
-                            ui.Button(
-                                "Next",
-                                icon: .chevron_right,
-                                enabled: page < pages - 1 or chapter < total_chapters - 1,
-                                description: "Already at the end of the book",
-                            ) {
-                                on press: if page < pages - 1 {
-                                    set(page, page + 1)
-                                } else if chapter < total_chapters - 1 {
-                                    set(chapter, chapter + 1)
-                                        .then(set(page, 0))
-                                        .then(
-                                            set(reveal, -1),
-                                        )
-                                        .then(
-                                            record_at(b, chapter + 1, 0, 0, 0.0),
-                                        )
-                                } else { set(page, pages - 1) }
-                            }
-                        } else {
-                            ui.Button(
-                                "Previous chapter",
-                                icon: .chevron_left,
-                                enabled: chapter > 0,
-                                description: "Already at the first chapter",
-                            ) {
-                                on press: set(chapter, (chapter - 1).max(0))
+                    row(
+                        gap: .related,
+                        align: .center,
+                        padding: if compact { .related } else { .none },
+                    ) {
+                        ui.Button(
+                            if paged { "Previous" } else { "Previous chapter" },
+                            icon: .chevron_left,
+                            icon_only: compact,
+                            enabled: paged and page > 0 or chapter > 0,
+                            description: "Already at the beginning of the book",
+                        ) {
+                            on press: if paged and page > 0 {
+                                record_at(b, chapter, 0, page - 1, 0.0).then(set(page, page - 1))
+                            } else {
+                                record_at(b, previous, 0, 0, 0.0)
+                                    .then(
+                                        set(chapter, previous),
+                                    )
+                                    .then(
+                                        set(page, if paged { -1 } else { 0 }),
+                                    )
                                     .then(set(place, 0.0))
                                     .then(set(reveal, -1))
-                                    .then(
-                                        record_at(b, (chapter - 1).max(0), 0, 0, 0.0),
-                                    )
-                            }
-                            text(
-                                "Chapter {chapter + 1} of {total_chapters} · {book_pct}%",
-                                role: .caption,
-                            )
-                            ui.Button(
-                                "Next chapter",
-                                icon: .chevron_right,
-                                enabled: chapter < total_chapters - 1,
-                                description: "Already at the last chapter",
-                            ) {
-                                on press: set(chapter, (chapter + 1).min(total_chapters - 1))
-                                    .then(set(place, 0.0))
-                                    .then(set(reveal, -1))
-                                    .then(
-                                        record_at(
-                                            b,
-                                            (chapter + 1).min(total_chapters - 1),
-                                            0,
-                                            0,
-                                            0.0,
-                                        ),
-                                    )
                             }
                         }
-                        if space.width < 38.0 {
+                        if compact {
+                            spacer()
+                        }
+                        text(
+                            if compact and paged {
+                                "{page.max(0) + 1} / {pages} · {book_pct}%"
+                            } else if paged {
+                                "Page {page.max(0) + 1} of {pages} · Ch {chapter + 1}/{total_chapters} · {book_pct}%"
+                            } else {
+                                "Chapter {chapter + 1} of {total_chapters} · {book_pct}%"
+                            },
+                            role: .caption,
+                        )
+                        if compact {
+                            spacer()
+                        }
+                        ui.Button(
+                            if paged { "Next" } else { "Next chapter" },
+                            icon: .chevron_right,
+                            icon_only: compact,
+                            enabled: paged and page < pages - 1 or chapter < total_chapters - 1,
+                            description: "Already at the end of the book",
+                        ) {
+                            on press: if paged and page < pages - 1 {
+                                record_at(b, chapter, 0, page + 1, 0.0).then(set(page, page + 1))
+                            } else {
+                                record_at(b, following, 0, 0, 0.0)
+                                    .then(
+                                        set(chapter, following),
+                                    )
+                                    .then(set(page, 0))
+                                    .then(set(place, 0.0))
+                                    .then(set(reveal, -1))
+                            }
+                        }
+                        if space.width < 58.0 {
                             screen_options(b, lib, chapter, mode)
                         } else {
                             spacer()
                             page_options(b, lib, chapter, mode)
                         }
                     }
-                    ui.ProgressBar(value: book_share, label: "Reading progress")
-                    if not chapter_marks
-                        .filter(
-                            m -> m.kind == "highlight" or m.kind == "note",
-                        )
-                        .is_empty() {
-                        ui.Section("This chapter's marks") {
-                            for m in chapter_marks.filter(
-                                x -> x.kind == "highlight" or x.kind == "note",
-                            ) {
-                                mark_line(b, m, commenting, comment_text)
-                            }
-                        }
+                    if not compact {
+                        ui.ProgressBar(value: book_share, label: "Reading progress")
                     }
                 }
             }
         }
     }
+    reader_settings_panel(lib, mode, show_settings)
+    annotations_panel(b, marks_filter, commenting, comment_text, chapter, reveal, show_marks)
     ui.ModalDialog(
         title: "Book details",
         open: details,
@@ -2105,7 +2139,15 @@ view book_page(b: Book) {
 
 /// One mark of the open chapter, with its note and the comments on it, and the way to comment
 /// on it, recolour it or delete it.
-view mark_line(b: Book, m: Mark, commenting: State<Option<Mark>>, comment_text: State<RichText>) {
+view mark_line(
+    b: Book,
+    m: Mark,
+    commenting: State<Option<Mark>>,
+    comment_text: State<RichText>,
+    chapter: State<Int>,
+    reveal: State<Int>,
+    show_marks: State<Bool>,
+) {
     state editing: Bool = false
     state draft: RichText = m.text
     stack(gap: .tight) {
@@ -2115,7 +2157,10 @@ view mark_line(b: Book, m: Mark, commenting: State<Option<Mark>>, comment_text: 
             secondary: if m.text.text == "" { m.kind } else { m.text.text },
             icon: if m.kind == "note" { .pencil } else { .highlighter },
         ) {
-            on activate: show_passage(b, m.chapter, m.block)
+            on activate: set(show_marks, false)
+                .then(set(chapter, m.chapter))
+                .then(set(reveal, m.block))
+                .then(show_passage(b, m.chapter, m.block))
         }
         row(gap: .related, align: .center, wrap: true) {
             ui.Button("Comment", icon: .message_square) {

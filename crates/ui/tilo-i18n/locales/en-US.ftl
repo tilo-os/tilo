@@ -1146,6 +1146,8 @@ jobs-steps-one = { $count } step
 jobs-steps = { $count } steps
 
 action-document-replaced = This action did not run because its document was reopened or replaced. Try again in the current document.
+action-unbound = This action is unavailable.
+action-unbound-named = “{ $name }” is unavailable.
 action-own-route-not-open = This action was not carried out because this window has not finished connecting to its workspace. Try again in a moment.
 
 # One-shot action proposals: one model call's answer, before it is written.

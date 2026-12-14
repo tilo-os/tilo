@@ -5,6 +5,9 @@ use crate::store::StoreError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
+    /// The chooser's explanation for the person who requested a file.
+    #[error("{0}")]
+    Chooser(String),
     #[error("package: {0}")]
     Package(String),
     #[error("not found: {0}")]

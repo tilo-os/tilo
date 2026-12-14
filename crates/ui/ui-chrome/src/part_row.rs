@@ -119,6 +119,7 @@ pub struct PartRow {
     scratch: automerge::AutoCommit,
     pointer: Point,
     repaint: bool,
+    painted_strip: Option<(Rect, f64)>,
     search: Box<WindowSearch>,
     controls: WindowControls,
     controls_state: ControlsState,
@@ -163,6 +164,7 @@ impl PartRow {
             scratch: automerge::AutoCommit::new(),
             pointer: Point::ORIGIN,
             repaint: false,
+            painted_strip: None,
             search: Box::new(WindowSearch::new()),
             controls: WindowControls::default(),
             controls_state: ControlsState::default(),
@@ -404,22 +406,46 @@ impl PartRow {
             self.shown = Some((toolbar, rect));
             self.repaint = true;
         }
+        self.place_notice(theme, rect, window_height);
+        self.search.set_app_name(place.app_name);
+        let measured = self.row.measure_views(theme);
+        self.repaint |= measured;
+        self.measure_changed = measured;
+        TOOLBAR_ROW_HEIGHT
+    }
+
+    /// A merged header owns the title and actions. Its window still owns the
+    /// notice strip, including its action buttons and accessibility targets.
+    pub fn refresh_held_notice(&mut self, theme: &tilo_ui_base::theme::Theme, bounds: Rect) {
+        // Keep the row mounted for the whole time the app holds the header,
+        // including the last frame of a departing notice.
+        let toolbar = tilo_ui::window_toolbar::WindowToolbar {
+            notice: tilo_ui::window_toolbar::notice(),
+            ..Default::default()
+        };
+        self.row.set_compact(true);
+        self.row.show(
+            WINDOW,
+            Some(&toolbar),
+            theme.motion(),
+            tilo_ui_base::motion::frame_now(),
+        );
+        self.row.lay_out(Rect::ZERO);
+        self.place_notice(theme, bounds, bounds.height());
+    }
+
+    fn place_notice(&mut self, theme: &tilo_ui_base::theme::Theme, rect: Rect, window_height: f64) {
         let pad = f64::from(theme.tokens.spacing.s3);
         let across = (rect.width() - 2.0 * pad).clamp(0.0, NOTICE_STRIP_MAX_WIDTH);
         self.repaint |= self.row.measure_strip(theme, across);
         let strip = self.row.strip_height();
-        let foot = place.top + window_height - pad;
+        let foot = rect.y0 + window_height - pad;
         let x0 = rect.center().x - across / 2.0;
         self.row.place_strip(if strip > 0.0 {
             Rect::new(x0, foot - strip, x0 + across, foot)
         } else {
             Rect::ZERO
         });
-        self.search.set_app_name(place.app_name);
-        let measured = self.row.measure_views(theme);
-        self.repaint |= measured;
-        self.measure_changed = measured;
-        TOOLBAR_ROW_HEIGHT
     }
 
     fn place_controls(&mut self, rect: Rect) -> Rect {
@@ -554,6 +580,7 @@ impl PartRow {
         (self.shown.is_some()
             && (self.row.needs_animation_frame() || self.search.needs_animation_frame() || lifting))
             || (self.held && lifting)
+            || self.row.strip_moving()
     }
 
     /// The band the row paints, from the host's frame at `left` to the window's end
@@ -579,7 +606,15 @@ impl PartRow {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
-        if self.shown.is_none() {
+        // The overlay paints outside the app's damage, even on a frame
+        // where only the opacity changed or the strip disappeared.
+        let strip = self
+            .row
+            .strip_band()
+            .map(|rect| (rect, self.row.strip_opacity()));
+        self.repaint |= self.painted_strip != strip;
+        self.painted_strip = strip;
+        if self.shown.is_none() && strip.is_none() {
             return;
         }
         let band = self.band(left, theme);
@@ -623,6 +658,9 @@ impl PartRow {
             &on,
             env.clone(),
         ));
+        if self.shown.is_none() {
+            return;
+        }
         self.search.set_ground(theme.tokens.colors.surfaces.content);
         self.search.draw_child(scene, transform, text, &on, &env);
         let controls = self.controls;
@@ -665,6 +703,11 @@ impl PartRow {
                 }
                 return routed;
             }
+            if self.row.strip_band().is_some() && self.route_parts(event, Rect::ZERO) {
+                self.deliver_row_events(host);
+                self.repaint = true;
+                return (true, true);
+            }
             let routed = self.route_window_controls(event).unwrap_or((false, false));
             if routed.0 || routed.1 {
                 self.repaint = true;
@@ -678,7 +721,7 @@ impl PartRow {
         if let WindowEvent::CursorMoved { position, .. } = event {
             self.pointer = Point::new(position.x / input.scale, position.y / input.scale);
         }
-        let over = self.row.strip_rect().contains(self.pointer) || rect.contains(self.pointer);
+
         let mut handled = false;
         let mut focus = None;
         if let Some(opening) = crate::widget::window_search::search_chord(
@@ -742,33 +785,7 @@ impl PartRow {
         {
             true
         } else {
-            match event {
-                WindowEvent::CursorMoved { .. } if over => {
-                    self.row.pointer_moved(self.pointer);
-                    true
-                }
-                WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } => {
-                    self.repaint |= self.row.pointer_left();
-                    false
-                }
-                WindowEvent::MouseInput {
-                    state: ElementState::Pressed,
-                    button: MouseButton::Left,
-                    ..
-                } => {
-                    let took = self.row.press(self.pointer, false);
-                    if !took && self.window_controls && rect.contains(self.pointer) {
-                        self.press_bar_ground();
-                    }
-                    took
-                }
-                WindowEvent::MouseInput {
-                    state: ElementState::Released,
-                    button: MouseButton::Left,
-                    ..
-                } => self.row.release(self.pointer),
-                _ => false,
-            }
+            self.route_parts(event, rect)
         };
         let acted = self.deliver_row_events(host);
         if took || acted {
@@ -776,6 +793,37 @@ impl PartRow {
             redraw = true;
         }
         (took, redraw)
+    }
+
+    fn route_parts(&mut self, event: &WindowEvent, rect: Rect) -> bool {
+        let over = self.row.strip_rect().contains(self.pointer) || rect.contains(self.pointer);
+        match event {
+            WindowEvent::CursorMoved { .. } if over => {
+                self.row.pointer_moved(self.pointer);
+                true
+            }
+            WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } => {
+                self.repaint |= self.row.pointer_left();
+                false
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let took = self.row.press(self.pointer, false);
+                if !took && self.window_controls && rect.contains(self.pointer) {
+                    self.press_bar_ground();
+                }
+                took
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => self.row.release(self.pointer),
+            _ => false,
+        }
     }
 
     /// A press on the bar's ground that no part took: the window moves, or a second press
@@ -887,8 +935,10 @@ impl PartRow {
     /// their pill.
     pub fn accessibility(&self) -> Vec<tilo_ui_base::a11y::AccessNode> {
         let mut nodes = Vec::new();
-        if self.shown.is_some() {
+        if self.shown.is_some() || self.row.strip_band().is_some() {
             nodes.extend(self.row.accessibility());
+        }
+        if self.shown.is_some() {
             nodes.extend(self.search.accessibility());
         } else if !self.held && self.held_new_tab.area() <= 0.0 {
             return nodes;
@@ -967,7 +1017,7 @@ impl PartRow {
             self.repaint = true;
             return true;
         }
-        if self.shown.is_none() {
+        if self.shown.is_none() && self.row.strip_band().is_none() {
             return false;
         }
         if target.starts_with("window-search-") {

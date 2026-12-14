@@ -1788,9 +1788,7 @@ impl ViewInstance {
         let filled_value = {
             let blobs = self.core.blobs.borrow();
             let Some(blobs) = blobs.as_ref() else {
-                return Err(RuntimeError::Package(
-                    "this host chooses no files".to_owned(),
-                ));
+                return self.chooser_answered(then, false, "This device has no file chooser.");
             };
             if matches!(filled, Filled::Folder) {
                 match blobs.choose_folder(&request) {
@@ -1887,7 +1885,7 @@ impl ViewInstance {
             return if refused.is_empty() {
                 Ok(InvokeOutcome::Done(Value::Unit))
             } else {
-                Err(RuntimeError::Package(refused.to_owned()))
+                Err(RuntimeError::Chooser(refused.to_owned()))
             };
         };
         let outcome = Value::Tuple(vec![Value::Bool(cancelled), Value::text(refused)]);

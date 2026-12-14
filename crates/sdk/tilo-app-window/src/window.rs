@@ -1519,6 +1519,9 @@ impl AppWindow {
         let mut detail_closed = false;
         // A view a person's press opened: its first field takes the keyboard.
         let mut opened_for_input = false;
+        // A batch may build or replace the shell that owns its notices.
+        // Deliver them to the resulting view, including on the very first frame.
+        let mut notices = Vec::new();
         for message in messages {
             if self.refuses(&message) {
                 continue;
@@ -1616,7 +1619,7 @@ impl AppWindow {
                     arrived = true;
                 }
                 ToUi::Spaces { level, keys } => self.take_spaces(level, keys),
-                ToUi::Notice { words, kind, undo } => self.notice(&words, kind, undo),
+                ToUi::Notice { words, kind, undo } => notices.push((words, kind, undo)),
                 ToUi::Ask(ask) => self.rebuild_ask(ask.as_ref()),
                 ToUi::Form(form) => self.show_form(form.as_deref()),
                 ToUi::Actions(catalogue) => self.take_actions(&catalogue)?,
@@ -1682,6 +1685,9 @@ impl AppWindow {
         self.check_budget()?;
         if content {
             self.compose();
+        }
+        for (words, kind, undo) in notices {
+            self.notice(&words, kind, undo);
         }
         if detail_closed {
             self.front_after_detail_closed();

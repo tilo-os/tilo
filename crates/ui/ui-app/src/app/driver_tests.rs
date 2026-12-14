@@ -1088,12 +1088,10 @@ fn centre_of_control(driver: &Driver, author: &str) -> (f64, f64) {
     )
 }
 
-/// A pointer press on a control nothing answers is refused at it, as an assistive technology's
-/// activation is: the window says which control answered nothing, rather than swallowing the
-/// press.
+/// A label or drop target has an identity without promising to handle a click.
 #[cfg(feature = "model")]
 #[test]
-fn a_pointer_press_on_a_control_nothing_answers_is_refused() {
+fn clicking_identified_content_is_not_an_activation() {
     use tilo_ui_base::widget::Identified;
     let text = crate::widget::Text::new("Nothing answers this");
     let identified = Identified::new(Box::new(text), "test:nothing");
@@ -1101,13 +1099,7 @@ fn a_pointer_press_on_a_control_nothing_answers_is_refused() {
     let (x, y) = centre_of_control(&driver, "test:nothing");
     driver.click_at(x, y);
     let _ = driver.poll_frame();
-    let refused = driver
-        .refusal()
-        .expect("the window says which control answered nothing");
-    assert!(
-        refused.contains("Nothing answers this") || refused.contains("test:nothing"),
-        "the refusal names the control: {refused}"
-    );
+    assert!(driver.refusal().is_none());
 }
 
 /// A button nothing is bound to and nothing answers takes the press and runs nothing: it refuses

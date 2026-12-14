@@ -270,6 +270,15 @@ d-mjbtpsjr = Buch entfernen
     .doc = Nimmt ein Buch samt seinen Kapiteln und Markierungen aus dem Regal.
     .did = entfernte ein Buch
 
+d-s3xqrlmn = Kapitel wechseln
+    .doc = Die Leseposition nur ändern, wenn in dieser Richtung ein weiteres Kapitel vorhanden ist.
+
+d-s3xqrlmn-chapter = Kapitel
+
+d-s3xqrlmn-step = Schritt
+
+d-s3xqrlmn-paged = Seitenweise
+
 d-xiofub57 = Stelle merken
     .doc = Wo die lesende Person in `b` ist: ihr eigener Eintrag, an Ort und Stelle verändert, sodass seine Geschichte sagt, wo und wann sie gelesen hat.
 
@@ -461,7 +470,7 @@ d-o2c5xprv = Treffer gesagt
 
 d-shnvpmub = Fortschritt von
     .w-finished = Fertig
-    .w-chapter-of = Kapitel { $clamp } von { $total }
+    .w-chapter-of = Kapitel { $ch } von { $total } · { $pct }%
 
 d-oxaurbg7 = Autor von
     .w-unknown-author = Unbekannter Autor
@@ -571,9 +580,7 @@ d-tntic6tx = Buchseite
     .w-annotations = Anmerkungen
     .w-theme = Farbschema
     .w-layout = Layout
-    .w-reading-layout = Leselayout
     .w-margins = Ränder
-    .w-page-margins = Seitenränder
     .w-narrow = Schmal
     .w-medium = Mittel
     .w-wide = Breit
@@ -582,21 +589,18 @@ d-tntic6tx = Buchseite
     .w-font = Schriftart: { $font_family_title }
     .w-all-settings = Alle Einstellungen
     .w-done = Fertig
-    .w-filter-annotations = Anmerkungen filtern
     .w-all = Alle
     .w-highlights = Markierungen
     .w-close = Schließen
     .w-no-annotations-yet-select-a-passage = Noch keine Anmerkungen. Wähle eine Textstelle aus, um sie zu markieren oder eine Notiz zu schreiben.
+    .w-paged = paged
     .w-highlight-colour = Markierungsfarbe
     .w-note-colour = Notizfarbe
     .w-already-at-the-beginning-of-the = Bereits am Anfang des Buches
     .w-already-at-the-end-of-the = Bereits am Ende des Buches
     .w-previous-chapter = Vorheriges Kapitel
-    .w-already-at-the-first-chapter = Bereits beim ersten Kapitel
     .w-chapter-of = Kapitel { $value } von { $total_chapters } · { $book_pct }%
     .w-next-chapter = Nächstes Kapitel
-    .w-already-at-the-last-chapter = Bereits beim letzten Kapitel
-    .w-this-chapter-s-marks = Markierungen dieses Kapitels
     .w-chapter = Kapitel { $value }
     .w-comment = Kommentieren
     .w-delete = Löschen

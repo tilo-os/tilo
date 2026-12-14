@@ -284,6 +284,17 @@ impl PartBar {
             }),
             history,
         );
+        if self.held.is_some() {
+            self.row.refresh_held_notice(
+                &app.theme,
+                vello::kurbo::Rect::new(
+                    area.left,
+                    area.top,
+                    size.0 - area.right,
+                    size.1 - area.bottom,
+                ),
+            );
+        }
         self.row.drive_search(app);
         self.hold_controls();
         if (app.layout.part_bar_inset - height).abs() > f64::EPSILON {
@@ -897,6 +908,11 @@ mod tests {
         );
         assert!(bar.held.is_some(), "the app's header row holds the bar");
         assert!(bar.shows_window_controls());
+        crate::control_notice::say_in_window("The file chooser couldn't be shown.");
+        let _ = bar.refresh(&mut app, &window);
+        assert!(bar.row.toolbar_row().strip_notice().is_some());
+        assert!(!bar.is_shown());
+        crate::window_toolbar::notify(None);
         let controls: Vec<_> = bar
             .parts()
             .into_iter()

@@ -5621,6 +5621,24 @@ fn a_players_sound_reaches_the_host_that_plays_it() {
     assert!(page.take_audio().is_empty(), "the sound is taken once");
 }
 
+#[test]
+fn a_refusal_in_the_opening_batch_reaches_the_new_shell() {
+    let (mut app, mut window) = window();
+    let mut batch = titled_page();
+    let reason = "The file chooser couldn't be shown. Try again.";
+    batch.insert(
+        0,
+        ToUi::Notice {
+            words: Words::Plain(reason.into()),
+            kind: wire::NoticeKind::Error,
+            undo: false,
+        },
+    );
+    send(&mut app, &batch);
+    window.receive();
+    assert_eq!(window.shell_mut().unwrap().toast_text(), Some(reason));
+}
+
 /// What a tilolang app says in passing (`notice`) is the window bar's notice: the bar shows its
 /// words where its location stands, assistive technology hears it without being interrupted, it
 /// leaves by itself after its time or when the app takes it down, and the undo it offers reaches

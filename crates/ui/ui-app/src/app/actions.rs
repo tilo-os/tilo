@@ -1587,10 +1587,7 @@ impl App {
         if let Some((_control, _event, words, rect)) =
             tilo_ui_base::widget::controls::take_unanswered_press()
         {
-            self.refuse_press_at(
-                crate::app::surface::answered_nothing(&format!("\"{words}\"")),
-                Some(rect),
-            );
+            self.refuse_press_at(crate::app::surface::answered_nothing(&words), Some(rect));
         }
         // Input framework chrome took (a press on the window's own History) runs no control a
         // widget queued, here or in the model pass: the entry it asks for seals what was queued

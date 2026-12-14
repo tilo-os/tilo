@@ -283,7 +283,7 @@ view shelf(s: Shelf) {
             let refused = view
                 .press(&button)
                 .expect_err("a host that chooses no files refuses the press");
-            assert!(refused.to_string().contains("chooses no files"), "{refused}");
+            assert_eq!(refused.to_string(), "This device has no file chooser.");
         }
 
         phase a_chooser_fills_a_list_of_files_or_the_one_file_an_action_asks_for;

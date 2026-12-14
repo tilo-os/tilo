@@ -22,6 +22,13 @@ use std::ptr::NonNull;
 
 use super::Widget;
 
+/// A surface that can be read with the window controls out of sight.
+/// The page keeps its measure while the surrounding controls fade.
+pub trait ReadingSurface: Widget {
+    /// The page bounds and paper while the reader allows distraction-free reading.
+    fn reading_surface(&self) -> Option<(vello::kurbo::Rect, vello::peniko::Color)>;
+}
+
 /// A control that can stand in a narrower form than its natural width — a strip of choices that
 /// folds into a picker of the choice it shows. A row that holds one keeps it, making place for the
 /// width it stands in rather than naming it in a menu of actions, which a control is not: a menu

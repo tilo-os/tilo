@@ -67,8 +67,14 @@ pub struct ReadingProps {
     /// How the text is shown: `paged` a page at a time, `continuous` one column scrolled, or
     /// `two_up` two pages side by side.
     pub mode: Option<String>,
+    /// Ordinal of the current section. Moving between sections turns the sheet too.
+    pub section: Option<i64>,
+    /// Extend the paper to the edges of its container, keeping the text inset.
+    pub flush: bool,
+    /// Let the window fade its controls while the person reads.
+    pub immersive: bool,
     /// The page shown, counted from 0 (a spread, in two pages side by side); a page past the end
-    /// shows the last.
+    /// shows the last. Use -1 to enter a section on its last page and receive its index.
     pub page: Option<i64>,
     /// How far down the column stands in the continuous mode, `0` its top to `1` its foot.
     pub place: Option<f64>,
@@ -91,6 +97,9 @@ pub struct ReadingProps {
     /// and the block the page begins at.
     #[component(event(value = i64, at = i64))]
     pub turned: Event,
+    /// Navigation beyond the text, -1 before the start or 1 after the end.
+    #[component(event(value = i64))]
+    pub boundary: Event,
     /// How far down the column the reader scrolled in the continuous mode: carries `0`..`1`.
     #[component(event(value = f64))]
     pub moved: Event,
@@ -117,6 +126,12 @@ pub struct Reading {
     face: String,
     language: String,
     mode: ReadingMode,
+    section: Option<i64>,
+    flush: bool,
+    immersive: bool,
+    wheel_travel: f64,
+    wheel_consumed: bool,
+    boundary: Event,
     page: usize,
     place: f64,
     paper: Option<Color>,
@@ -167,6 +182,7 @@ struct Turn {
     dir: f64,
     /// The first page of the spread that left.
     from_page: usize,
+    previous: Option<Laid>,
 }
 
 const PAGE_TURN_KEYS: [NamedKey; 8] = [
@@ -291,12 +307,21 @@ impl Reading {
             height: h,
             layout,
         });
+        self.dirty = true;
+    }
+
+    /// Resolve navigation only against the final column. A layout probe may
+    /// be wider or taller, and can never change a person's reading position.
+    fn present_page(&mut self) {
+        if self.laid.is_none() {
+            return;
+        }
         if self.page >= self.page_count() {
-            self.page = self.page_count().saturating_sub(1);
+            self.page = self.bound();
+            self.report_turn();
         }
         self.reveal_page();
         self.note_page_start();
-        self.dirty = true;
     }
 
     /// Show the page the block `reveal` names stands on, where the view asked for one it has
@@ -327,19 +352,18 @@ impl Reading {
         };
         let leaving = self.first_page();
         self.page = page.min(self.page_count().saturating_sub(1));
-        self.pending_turn = if self.page >= leaving { 1.0 } else { -1.0 };
+        self.pending_turn = if self.first_page() >= leaving {
+            1.0
+        } else {
+            -1.0
+        };
         self.turn = Some(Turn {
             anim: Presence::closed(),
             dir: self.pending_turn,
             from_page: leaving,
+            previous: None,
         });
-        if !self.turned.is_none() {
-            let block = self.block_of(self.first_page());
-            self.turned.fire(Some(Value::List(vec![
-                Value::Int(i64::try_from(self.page).unwrap_or(0)),
-                Value::Int(i64::try_from(block).unwrap_or(0)),
-            ])));
-        }
+        self.report_turn();
     }
 
     /// The block the page beginning at `page` starts at.
@@ -402,43 +426,125 @@ impl Reading {
         hasher.finish()
     }
 
-    fn turn_to(&mut self, page: usize, report: bool) {
+    fn advance(&mut self, distance: f64) -> bool {
+        let forward = distance > 0.0;
+        if self.mode == ReadingMode::Continuous {
+            let extent = self.laid.as_ref().map_or(0.0, |laid| {
+                f64::from(laid.layout.total_height) - self.content_rect().height()
+            });
+            if extent > 0.0
+                && (if forward {
+                    self.place < 1.0
+                } else {
+                    self.place > 0.0
+                })
+            {
+                self.scroll_to(self.place + distance / extent);
+                return true;
+            }
+        } else if (forward && self.page < self.bound()) || (!forward && self.page > 0) {
+            self.turn_to(if forward {
+                self.page + 1
+            } else {
+                self.page - 1
+            });
+            return true;
+        }
+        if self.boundary.is_none() {
+            return false;
+        }
+        self.boundary
+            .fire(Some(Value::Int(if forward { 1 } else { -1 })));
+        true
+    }
+
+    fn wheel(
+        &mut self,
+        delta: &winit::event::MouseScrollDelta,
+        phase: winit::event::TouchPhase,
+        scale: f64,
+    ) -> bool {
+        use winit::event::{MouseScrollDelta, TouchPhase};
+        let line = tilo_ui_base::widget::line_of_wheel();
+        match delta {
+            MouseScrollDelta::LineDelta(_, y) => *y != 0.0 && self.advance(-f64::from(*y) * line),
+            MouseScrollDelta::PixelDelta(position) => {
+                if phase != TouchPhase::Moved {
+                    self.wheel_travel = 0.0;
+                    self.wheel_consumed = false;
+                }
+                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) || position.y == 0.0 {
+                    return false;
+                }
+                if self.wheel_consumed {
+                    return true;
+                }
+                let travel = -position.y / scale.max(f64::EPSILON);
+                if self.mode == ReadingMode::Continuous {
+                    let before = self.place;
+                    let handled = self.advance(travel);
+                    self.wheel_consumed = handled && self.place == before;
+                    return handled;
+                }
+                self.wheel_travel += travel;
+                if self.wheel_travel.abs() < line {
+                    return true;
+                }
+                self.wheel_consumed = true;
+                self.advance(self.wheel_travel)
+            }
+        }
+    }
+
+    fn turn_to(&mut self, page: usize) {
         let page = page.min(self.page_count().saturating_sub(1));
         if page == self.page {
             return;
         }
         let leaving = self.first_page();
         self.page = page;
-        self.pending_turn = if page >= leaving { 1.0 } else { -1.0 };
+        self.pending_turn = if self.first_page() >= leaving {
+            1.0
+        } else {
+            -1.0
+        };
         self.turn = Some(Turn {
             anim: Presence::closed(),
             dir: self.pending_turn,
             from_page: leaving,
+            previous: None,
         });
         self.dirty = true;
         self.note_page_start();
-        if report && !self.turned.is_none() {
+        self.report_turn();
+    }
+
+    fn report_turn(&self) {
+        if !self.turned.is_none() {
             let block = self.block_of(self.first_page());
             self.turned.fire(Some(Value::List(vec![
-                Value::Int(i64::try_from(page).unwrap_or(i64::MAX)),
+                Value::Int(i64::try_from(self.page).unwrap_or(i64::MAX)),
                 Value::Int(i64::try_from(block).unwrap_or(i64::MAX)),
             ])));
         }
     }
 
-    fn scroll_to(&mut self, place: f64, report: bool) {
+    fn scroll_to(&mut self, place: f64) {
         let place = place.clamp(0.0, 1.0);
         if (place - self.place).abs() < 1e-6 {
             return;
         }
         self.place = place;
         self.dirty = true;
-        if report && !self.moved.is_none() {
+        if !self.moved.is_none() {
             self.moved.fire(Some(Value::Float(place)));
         }
     }
 
     fn report_pages(&mut self) -> bool {
+        if self.laid.is_none() {
+            return false;
+        }
         let count = self.page_count();
         if self.reported == Some(count) {
             return false;
@@ -455,40 +561,32 @@ impl Reading {
     fn word_at(&self, point: vello::kurbo::Point) -> Option<Band> {
         let laid = self.laid.as_ref()?;
         let content = self.content_rect();
-        let mut block = None;
-        for b in &laid.layout.blocks {
-            let first = b.lines.first()?;
-            let last = b.lines.last()?;
-            let top = f64::from(first.y - self.offset(laid));
-            let bottom = f64::from(last.y + b.line_height - self.offset(laid));
-            if point.y >= content.y0 + top && point.y <= content.y0 + bottom {
-                block = Some((b, top));
-                break;
-            }
+        if !content.contains(point) {
+            return None;
         }
-        let (b, _) = block?;
+        let mut page = self.first_page();
+        let mut x = point.x - content.x0;
+        if self.mode == ReadingMode::TwoUp && x >= content.width() / 2.0 {
+            page += 1;
+            x -= content.width() / 2.0 + 24.0;
+        }
+        let start = *laid.layout.pages.get(page)?;
+        let y = point.y - content.y0 + f64::from(start + self.offset(laid));
+        let b = laid
+            .layout
+            .blocks
+            .iter()
+            .find(|block| y >= f64::from(block.top) && y < f64::from(block.bottom))?;
         let line = b
             .lines
             .iter()
-            .find(|l| {
-                let ly = content.y0 + f64::from(l.y - self.offset(laid));
-                point.y >= ly && point.y <= ly + f64::from(b.line_height)
-            })
-            .or_else(|| b.lines.first())?;
-        let x = point.x - content.x0 - f64::from(b.indent);
-        let mut chars = 0usize;
-        for run in &line.runs {
-            let start = run.char_start;
-            let next = line.runs.iter().find(|r| r.char_start > start).map_or(
-                f64::from(run.x) + f64::from(b.size) * run.char_len as f64,
-                |r| f64::from(r.x),
-            );
-            if x >= f64::from(run.x) && x < next {
-                chars = run.char_start;
-                break;
-            }
-            chars = start;
-        }
+            .find(|line| y >= f64::from(line.y) && y < f64::from(line.y + b.line_height))?;
+        let x = x - f64::from(b.indent);
+        let chars = line
+            .runs
+            .iter()
+            .find(|run| x >= f64::from(run.x) && x < f64::from(run.x + run.width))?
+            .char_start;
         let text = &b.text;
         let mut from = chars.min(text.chars().count());
         let mut to = from;
@@ -587,7 +685,11 @@ impl Reading {
         if let Some(paper) = self.paper {
             let sheet = vello::kurbo::RoundedRect::from_rect(
                 self.rect,
-                f64::from(theme.tokens.radii.panel),
+                if self.flush {
+                    0.0
+                } else {
+                    f64::from(theme.tokens.radii.panel)
+                },
             );
             scene.fill(vello::peniko::Fill::NonZero, transform, paper, None, &sheet);
         }
@@ -619,7 +721,16 @@ impl Reading {
                 ink_dim,
                 bands: &bands,
             };
-            self.draw_spread(scene, transform, text, &spread, from, leaving, laid);
+            let previous = self.turn.as_ref().and_then(|turn| turn.previous.as_ref());
+            self.draw_spread(
+                scene,
+                transform,
+                text,
+                &spread,
+                from,
+                leaving,
+                previous.unwrap_or(laid),
+            );
             self.draw_spread(
                 scene,
                 transform,
@@ -680,7 +791,7 @@ impl Reading {
         }
         let posed = transform * pose.transform;
         let layered = pose.opacity < 0.999;
-        let clip = self.rect.inflate(64.0, 0.0);
+        let clip = self.rect;
         if layered {
             scene.push_layer(
                 vello::peniko::Fill::NonZero,
@@ -779,6 +890,12 @@ impl Described for Reading {
             ink: None,
             highlights: Vec::new(),
             pages: Event::None,
+            section: None,
+            flush: false,
+            immersive: false,
+            wheel_travel: 0.0,
+            wheel_consumed: false,
+            boundary: Event::None,
             turned: Event::None,
             moved: Event::None,
             selected: Event::None,
@@ -817,6 +934,10 @@ impl Described for Reading {
             highlights,
             pages,
             turned,
+            section,
+            flush,
+            immersive,
+            boundary,
             moved,
             selected,
             showing,
@@ -874,27 +995,49 @@ impl Described for Reading {
         self.highlights = highlights;
         self.pages = pages;
         self.turned = turned;
+        self.boundary = boundary;
+        self.dirty |= self.flush != flush;
+        self.flush = flush;
+        self.immersive = immersive;
         self.moved = moved;
         self.selected = selected;
         self.showing = showing;
         if reveal != self.reveal {
             self.shown_reveal = None;
+            self.dirty = true;
         }
         self.reveal = reveal;
-        let page = page.and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
+        let page = match page {
+            Some(-1) => usize::MAX,
+            _ => page.and_then(|p| usize::try_from(p).ok()).unwrap_or(0),
+        };
         let place = place.unwrap_or(0.0).clamp(0.0, 1.0);
-        if page != self.page {
+        let changed = self.section.zip(section).filter(|(old, new)| old != new);
+        self.section = section;
+        if page != self.page || changed.is_some() {
             let leaving = self.first_page();
-            self.pending_turn = if page >= self.page { 1.0 } else { -1.0 };
+            let forward = changed.map_or(page >= self.page, |(old, new)| new > old);
+            self.pending_turn = if forward { 1.0 } else { -1.0 };
             self.turn = Some(Turn {
                 anim: Presence::closed(),
                 dir: self.pending_turn,
                 from_page: leaving,
+                previous: if changed.is_some() {
+                    self.laid.take()
+                } else {
+                    None
+                },
             });
             self.dirty = true;
         }
         if (place - self.place).abs() > 1e-6 {
             self.dirty = true;
+        }
+        if changed.is_some() {
+            self.pressed = None;
+            self.drawn.clear();
+            self.focused = None;
+            self.shown_reveal = None;
         }
         self.page = page;
         self.place = place;
@@ -903,7 +1046,15 @@ impl Described for Reading {
     }
 }
 
+impl tilo_ui_base::widget::capability::ReadingSurface for Reading {
+    fn reading_surface(&self) -> Option<(Rect, Color)> {
+        self.immersive.then_some((self.rect, self.paper?))
+    }
+}
+
 impl Widget for Reading {
+    tilo_ui_base::provides!(dyn tilo_ui_base::widget::capability::ReadingSurface);
+
     fn build_layout(
         &mut self,
         taffy: &mut taffy::TaffyTree<()>,
@@ -930,7 +1081,7 @@ impl Widget for Reading {
         &mut self,
         known: taffy::Size<Option<f32>>,
         available: taffy::Size<taffy::AvailableSpace>,
-        text: &mut TextRenderer,
+        _text: &mut TextRenderer,
     ) -> taffy::Size<f32> {
         let width = known.width.unwrap_or(match available.width {
             taffy::AvailableSpace::Definite(width) => width,
@@ -940,7 +1091,7 @@ impl Widget for Reading {
             taffy::AvailableSpace::Definite(height) => height,
             taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => 900.0,
         });
-        self.lay_out(width, height, text);
+
         taffy::Size { width, height }
     }
 
@@ -968,6 +1119,7 @@ impl Widget for Reading {
             tilo_ui_base::num::f32_of_f64(content.height()),
             text,
         );
+        self.present_page();
         self.paint(scene, transform, text, theme);
     }
 
@@ -1029,38 +1181,16 @@ impl Widget for Reading {
                     },
                 ..
             } => {
-                if self.mode == ReadingMode::Continuous {
-                    let step = 0.2;
-                    let Key::Named(key) = logical_key else {
-                        return;
-                    };
-                    let target = match key {
-                        NamedKey::ArrowRight | NamedKey::ArrowDown | NamedKey::PageDown => {
-                            self.place + step
-                        }
-                        NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::PageUp => {
-                            self.place - step
-                        }
-                        _ => return,
-                    };
-                    self.scroll_to(target, true);
-                    *ctx.handled = true;
-                    return;
-                }
-                let Key::Named(key) = logical_key else {
-                    return;
-                };
+                let Key::Named(key) = logical_key else { return };
                 if !PAGE_TURN_KEYS.contains(key) {
                     return;
                 }
-                let target = match key {
-                    NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::PageUp => {
-                        self.page.saturating_sub(1)
-                    }
-                    _ => (self.page + 1).min(self.bound()),
-                };
-                self.turn_to(target, true);
-                *ctx.handled = true;
+                let back = matches!(
+                    key,
+                    NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::PageUp
+                );
+                let step = self.content_rect().height().max(1.0) * 0.9;
+                *ctx.handled = self.advance(if back { -step } else { step });
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = ctx.logical(position);
@@ -1123,34 +1253,10 @@ impl Widget for Reading {
                 if self.mode == ReadingMode::Continuous {
                     return;
                 }
-                let target = if point.x < third {
-                    self.page.saturating_sub(1)
-                } else {
-                    (self.page + 1).min(self.bound())
-                };
-                self.turn_to(target, true);
-                *ctx.handled = true;
+                *ctx.handled = self.advance(if point.x < third { -1.0 } else { 1.0 });
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let down = match delta {
-                    winit::event::MouseScrollDelta::LineDelta(_, y) => *y < 0.0,
-                    winit::event::MouseScrollDelta::PixelDelta(position) => position.y < 0.0,
-                };
-                if self.mode == ReadingMode::Continuous {
-                    let target = if down {
-                        self.place + 0.1
-                    } else {
-                        self.place - 0.1
-                    };
-                    self.scroll_to(target, true);
-                    return;
-                }
-                let target = if down {
-                    (self.page + 1).min(self.bound())
-                } else {
-                    self.page.saturating_sub(1)
-                };
-                self.turn_to(target, true);
+            WindowEvent::MouseWheel { delta, phase, .. } if self.rect.contains(self.cursor) => {
+                *ctx.handled = self.wheel(delta, *phase, ctx.scale_factor);
             }
             _ => {}
         }
@@ -1257,11 +1363,42 @@ fn mark_range(entry: &str) -> Option<(usize, usize, usize, Color)> {
 #[cfg(test)]
 mod tests {
     use tilo_ui_base::{component::Fired, component::Intent};
-    use tilo_ui_controls::{testing::dispatch, testing::lay_out};
+    use tilo_ui_controls::testing::dispatch;
     use tilo_ui_graph::rich::{Block as WireBlock, RichText};
     use winit::keyboard::NamedKey;
 
     use super::*;
+
+    fn lay_out(
+        reading: &mut Reading,
+        width: f32,
+        height: f32,
+    ) -> Result<(), tilo_ui_base::widget::WidgetLayoutError> {
+        tilo_ui_controls::testing::lay_out(reading, width, height)?;
+        reading.draw(&mut tilo_ui_base::DrawCtx::new(
+            &mut vello::Scene::new(),
+            Affine::IDENTITY,
+            &mut TextRenderer::new(),
+            &tilo_ui_base::theme::Theme::dark(),
+            tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn measuring_a_larger_column_cannot_turn_the_page() {
+        let (mut reading, queue) = reader(&long_text(), None);
+        lay_out(&mut reading, 320.0, 480.0).unwrap();
+        dispatch(
+            &mut reading,
+            &tilo_ui_base::synthetic_input::named_key(NamedKey::PageDown),
+        );
+        let _ = queue.take();
+        tilo_ui_controls::testing::lay_out(&mut reading, 3000.0, 4000.0).unwrap();
+        lay_out(&mut reading, 320.0, 480.0).unwrap();
+        assert_eq!(reading.page, 1);
+        assert!(queue.take().is_empty());
+    }
 
     fn reader(text: &str, scale: Option<f64>) -> (Reading, tilo_ui_base::Intents<Fired>) {
         let queue = tilo_ui_base::Intents::default();
@@ -1286,6 +1423,56 @@ mod tests {
     fn long_text() -> String {
         "A reading page breaks its words into pages as the column it is given holds them. "
             .repeat(80)
+    }
+
+    #[test]
+    fn wheel_crosses_a_short_section_in_either_layout() {
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_wheel};
+        for mode in [ReadingMode::Paged, ReadingMode::Continuous] {
+            let (mut reading, queue) = reader("Title", None);
+            reading.mode = mode;
+            reading.boundary = Event::View(Intent::new(&queue, "r", "boundary"));
+            lay_out(&mut reading, 480.0, 320.0).unwrap();
+            let _ = queue.take();
+            dispatch(&mut reading, &cursor_moved(40.0, 40.0));
+            assert!(!dispatch(&mut reading, &mouse_wheel(1.0, 0.0)));
+            for y in [-1_i16, 1] {
+                assert!(dispatch(&mut reading, &mouse_wheel(0.0, f32::from(y))));
+                let events = queue.take();
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].event, "boundary");
+                assert_eq!(events[0].value, Some(Value::Int(i64::from(-y))));
+            }
+        }
+    }
+
+    #[test]
+    fn a_trackpad_gesture_turns_once_and_lifting_does_not_turn_back() {
+        use winit::event::{MouseScrollDelta, TouchPhase};
+        let (mut reading, queue) = reader(&long_text(), None);
+        lay_out(&mut reading, 480.0, 320.0).unwrap();
+        let _ = queue.take();
+        dispatch(
+            &mut reading,
+            &tilo_ui_base::synthetic_input::cursor_moved(40.0, 40.0),
+        );
+        for (phase, y) in [
+            (TouchPhase::Started, -2.0),
+            (TouchPhase::Moved, -120.0),
+            (TouchPhase::Moved, -120.0),
+            (TouchPhase::Ended, 0.0),
+        ] {
+            dispatch(
+                &mut reading,
+                &WindowEvent::MouseWheel {
+                    device_id: winit::event::DeviceId::dummy(),
+                    delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, y)),
+                    phase,
+                },
+            );
+        }
+        assert_eq!(queue.take().len(), 1);
+        assert_eq!(reading.page, 1);
     }
 
     #[test]
