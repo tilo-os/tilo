@@ -1,3 +1,4 @@
+#if os(macOS)
 import AssistantCore
 import AssistantDrawing
 @testable import AssistantUI
@@ -114,3 +115,4 @@ final class FieldStyleTests: XCTestCase {
         v.wrapSelection(with: "`"); XCTAssertEqual(v.string, "check `status`")
     }
 }
+#endif

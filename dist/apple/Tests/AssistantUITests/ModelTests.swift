@@ -24,6 +24,7 @@ private func until(_ holds: () -> Bool, file: StaticString = #filePath, line: UI
 
 @MainActor
 final class ModelTests: XCTestCase {
+    #if os(macOS)
     /// Choosing the main chat's model is one ask of the person's server, for the answering and
     /// the working together: with two, the app said ready after the first.
     func testChoosingTheMainChatsModelIsOneAsk() async throws {
@@ -37,6 +38,7 @@ final class ModelTests: XCTestCase {
         await started.drive.settle(300)
         XCTAssertEqual(started.source.calls("choose").count, 1, "\(started.source.calls("choose"))")
     }
+    #endif
 
     func testTheAppStartsEmptyAtTheWayIn() async {
         let model = AssistantModel(source: MemorySource(), snapshots: cacheOfTheCheck())
@@ -557,16 +559,17 @@ final class LookTests: XCTestCase {
     }
 
     func testTheColoursAreTheDrawings() throws {
-        func parts(_ colour: NSColor) throws -> [Int] {
-            let rgb = try XCTUnwrap(colour.usingColorSpace(.sRGB))
-            return [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { Int(($0 * 255).rounded()) }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        func parts(_ colour: PlatformColor) throws -> [Int] {
+            let rgb = try XCTUnwrap(colour.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components)
+            return rgb.prefix(3).map { Int(($0 * 255).rounded()) }
         }
         // `--asst` is written in the drawing as it is here; the others were turned from OKLCH once.
         XCTAssertEqual(try parts(Token.asst.platform(.light)), [0x2a, 0x3f, 0xd1])
         XCTAssertEqual(try parts(Token.asst.platform(.dark)), [0x7f, 0x90, 0xff])
         XCTAssertEqual(try parts(Token.ink.platform(.light)), [0x14, 0x16, 0x19])
         XCTAssertEqual(try parts(Token.content.platform(.dark)), [0x14, 0x16, 0x19])
-        XCTAssertEqual(Token.clear.platform(.light).alphaComponent, 0)
+        XCTAssertEqual(Token.clear.platform(.light).cgColor.alpha, 0)
     }
 
     func testAChatIsNamedAndFoundAgainForANotification() {
