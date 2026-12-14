@@ -560,18 +560,26 @@ async fn a_member_whose_role_leaves_passwords_out_is_not_released_the_password()
         "the vault's next keys leave the member's device out"
     );
 
-    // Once the member's device reads the rule, it is refused, in the words its person sees.
+    // Wait on the rule itself. Reading the password while the old policy is
+    // still in effect can write a usage entry to the vault being rekeyed.
     let member = members.member.clone();
     let by = members.member_caller();
-    let refused = tilo_test_env::within("the member's device reads the rule", async {
-        loop {
-            match member.account_secret(&workspace, &by, MAIL, &named).await {
-                Err(error) if error == MAY_NOT_USE_PASSWORDS => return error,
-                _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
-            }
+    tilo_test_env::within("the member's device reads the rule", async {
+        while !member.policy_of(&workspace).await.is_some_and(|policy| {
+            policy.grants.iter().any(|grant| {
+                grant.id.0 == "no-passwords-for-the-member"
+                    && grant.answer == tilo_action_policy::Answer::Deny
+            })
+        }) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await;
+    // The very first read after that decision must be refused.
+    let Err(refused) = member.account_secret(&workspace, &by, MAIL, &named).await else {
+        panic!("a member denied Passwords received the password");
+    };
+    assert_eq!(refused, MAY_NOT_USE_PASSWORDS);
     assert!(!refused.contains(PASSWORD));
     assert!(
         members
