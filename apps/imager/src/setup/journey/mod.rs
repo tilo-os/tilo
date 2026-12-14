@@ -651,8 +651,16 @@ impl InstallerPreview {
         let destination = self.journey.destination;
         match id {
             "set-preview-password" | "set-preview-confirmation" => page == Page::Password,
-            "set-migrate-ticket" | "set-migrate-name" => page == Page::Migrate,
-            "sign-in-for-migration" | "open-migrations" => page == Page::Migrate && self.live,
+            "choose-preview" | "choose-and-continue-preview" if page == Page::Migrate => {
+                !self.sign_in.signed_in
+            }
+            "set-migrate-ticket" | "set-migrate-name" => {
+                page == Page::Migrate && !self.sign_in.signed_in
+            }
+            "sign-in-for-migration" => {
+                page == Page::Migrate && self.live && !self.sign_in.signed_in
+            }
+            "open-migrations" => page == Page::Migrate && self.live,
             "set-preview-device-name" => page == Page::Devices || page == Page::Machine,
             "set-target-identity-field"
             | "set-target-architecture"
@@ -801,6 +809,7 @@ impl InstallerPreview {
                     | InstallerPreviewEffect::SetMigrateTicket { .. }
                     | InstallerPreviewEffect::SetMigrateName { .. }
                     | InstallerPreviewEffect::SignInForMigration
+                    | InstallerPreviewEffect::OpenMigrations
             )
         {
             return Err("installer-migrate-busy");
@@ -1804,6 +1813,21 @@ impl InstallerPreview {
                 "installation_unavailable",
                 t("installer-preview-storage-unavailable"),
             ));
+        }
+        if self.effect_page_admitted("open-migrations") {
+            if self.sign_in.busy() {
+                statuses.push(EffectStatus::unavailable(
+                    InstallerPreviewEffect::OPEN_MIGRATIONS,
+                    "signing_in",
+                    t("installer-migrate-busy"),
+                ));
+            } else if !self.sign_in.signed_in {
+                statuses.push(EffectStatus::unavailable(
+                    InstallerPreviewEffect::OPEN_MIGRATIONS,
+                    "sign_in_required",
+                    t("installer-migrate-login-required"),
+                ));
+            }
         }
         if self.sign_in.busy() {
             statuses.push(EffectStatus::unavailable(

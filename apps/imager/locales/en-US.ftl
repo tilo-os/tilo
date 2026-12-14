@@ -231,6 +231,9 @@ installer-migrate-name-required = Enter the name people will see.
 
 installer-migrate-arrival-required = Say whether you’ve used Tilo before.
 
+installer-migrate-login-required = Sign in before opening Migrations.
+installer-migrate-next = Choose what to bring over now, or continue setup and come back later.
+installer-migrate-review = Check who can access the destination workspace before copying personal files.
 installer-migrate-open = Open migrations
 
 installer-migrate-signing-in = Signing in…

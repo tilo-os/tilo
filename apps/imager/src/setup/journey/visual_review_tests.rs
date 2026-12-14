@@ -89,6 +89,12 @@ fn current_migrate_password_and_review_raster_matrix() {
                     theme.clone().with_text_scale(text_scale),
                 );
                 evidence(app.harness(), &format!("migrate-{tag}"));
+                app.edit(|preview| {
+                    preview.live = true;
+                    preview.sign_in.complete_login();
+                });
+                evidence(app.harness(), &format!("migrate-ready-{tag}"));
+                app.edit(|preview| preview.live = false);
                 app.effect(&InstallerPreviewEffect::ContinuePreview)
                     .unwrap();
                 app.with_widget::<InstallerPreview, _>(|preview| {

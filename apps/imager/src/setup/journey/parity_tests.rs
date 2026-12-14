@@ -323,7 +323,6 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
             "choose-and-continue-preview",
             "choose-preview",
             "continue-preview",
-            "open-migrations",
             "read-preview",
             "restart-preview",
             "set-migrate-name",
@@ -339,9 +338,14 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
             t("installer-preview-identity-heading"),
             t("installer-preview-new-title"),
             t("installer-preview-returning-title"),
-            t("installer-migrate-open"),
             t("installer-preview-continue"),
         ],
+    );
+    assert_refused(
+        &mut app,
+        &InstallerPreviewEffect::OpenMigrations,
+        "sign_in_required",
+        &t("installer-migrate-login-required"),
     );
     // Someone new to Tilo names the identity this computer makes for them; until they do, there
     // is nothing to make.
@@ -380,6 +384,30 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         &[
             t("installer-preview-ticket-label"),
             t("installer-migrate-sign-in"),
+        ],
+    );
+
+    app.with_widget::<InstallerPreview, _>(|preview| {
+        preview.sign_in.complete_login();
+        preview.dirty = true;
+    })
+    .unwrap();
+    assert_shows(
+        &mut app,
+        &[
+            t("installer-migrate-signed-in"),
+            t("installer-migrate-open"),
+            t("installer-migrate-review"),
+        ],
+    );
+    assert_offered(
+        &mut app,
+        &[
+            "back-in-preview",
+            "continue-preview",
+            "open-migrations",
+            "read-preview",
+            "restart-preview",
         ],
     );
 

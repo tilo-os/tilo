@@ -25,6 +25,8 @@ impl InstallerPreview {
         };
         let intro = if j.page == Page::Destination && !self.guided_host_available() {
             t("installer-guided-host-unavailable")
+        } else if j.page == Page::Migrate && self.sign_in.signed_in {
+            t("installer-migrate-next")
         } else if j.page == Page::Devices && j.destination == Some(Destination::Another) {
             t("installer-preview-devices-another-intro")
         } else if j.page == Page::Password && j.destination == Some(Destination::Desktop) {

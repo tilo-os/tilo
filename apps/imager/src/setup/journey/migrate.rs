@@ -50,7 +50,7 @@ pub(super) struct SignIn {
     pub name: String,
     signing_in: Option<Receiver<Result<(), String>>>,
     opening: Option<tilo_process_services::portal::LaunchChannel>,
-    signed_in: bool,
+    pub(super) signed_in: bool,
     /// What the last sign-in or opening answered, shown on the page.
     status: Option<String>,
     status_is_error: bool,
@@ -163,9 +163,14 @@ impl SignIn {
     }
 
     pub(super) fn open_migrations(&mut self) -> Result<(), &'static str> {
-        if self.opening.is_some() {
+        if self.busy() {
             return Err("installer-migrate-busy");
         }
+        if !self.signed_in {
+            return Err("installer-migrate-login-required");
+        }
+        self.status = None;
+        self.status_is_error = false;
         self.opening = Some(tilo_process_services::portal::send_open_uri(MIGRATIONS));
         Ok(())
     }
@@ -230,6 +235,15 @@ impl SignIn {
         changed
     }
 
+    #[cfg(test)]
+    pub(super) fn complete_login(&mut self) {
+        assert!(self.choose("returning"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.signing_in = Some(receiver);
+        sender.send(Ok(())).unwrap();
+        assert!(self.poll());
+    }
+
     pub(super) fn projection(&self) -> serde_json::Value {
         serde_json::json!({
             "arrival": self.arrival.map(Arrival::key),
@@ -247,6 +261,48 @@ impl InstallerPreview {
     /// the migration app.
     pub(super) fn migrate_content(&self) -> ui::widget::Column {
         let busy = self.sign_in.busy();
+        let mut content = if self.sign_in.signed_in {
+            layout::related()
+        } else {
+            self.migration_login()
+        };
+        if let Some(status) = &self.sign_in.status {
+            let mut text = Text::new(status)
+                .with_id("installer.migrate.status")
+                .with_live(if self.sign_in.status_is_error {
+                    tilo_ui_base::a11y::Politeness::Assertive
+                } else {
+                    tilo_ui_base::a11y::Politeness::Polite
+                });
+            if !self.sign_in.status_is_error {
+                text = text.with_role(if self.sign_in.signed_in {
+                    TextRole::Title
+                } else {
+                    TextRole::Caption
+                });
+            }
+            content = content.push(Box::new(text));
+        }
+        if self.sign_in.signed_in {
+            let mut card = self.migration_card(
+                Icon::Layers,
+                &t("installer-migrate-open"),
+                &t("installer-migrate-review"),
+            );
+            if self.live && !busy {
+                let commands = self.commands.clone();
+                card = card.on_activate("installer.migrate.open", move || {
+                    commands
+                        .borrow_mut()
+                        .push(InstallerPreviewEffect::OpenMigrations);
+                });
+            }
+            content = content.push(Box::new(card));
+        }
+        content
+    }
+
+    fn migration_login(&self) -> ui::widget::Column {
         let arrival = self.sign_in.arrival;
         let mut content = layout::related()
             .push(Box::new(
@@ -273,39 +329,15 @@ impl InstallerPreview {
         if let Some(field) = field {
             content = content.push(Box::new(field));
         }
-        let mut buttons = Row::new().with_rhythm(Rhythm::Related);
         if arrival.is_some() {
-            buttons = buttons.push(Box::new(
+            content = content.push(Box::new(
                 self.button(
                     "installer.migrate.sign-in",
                     sign_in,
                     InstallerPreviewEffect::SignInForMigration,
                 )
-                .with_enabled(self.live && !busy && self.sign_in.ready()),
+                .with_enabled(self.live && !self.sign_in.busy() && self.sign_in.ready()),
             ));
-        }
-        buttons = buttons.push(Box::new(
-            self.button(
-                "installer.migrate.open",
-                "installer-migrate-open",
-                InstallerPreviewEffect::OpenMigrations,
-            )
-            .role(ButtonRole::Plain)
-            .with_enabled(self.live && self.sign_in.signed_in && !busy),
-        ));
-        content = content.push(Box::new(buttons));
-        if let Some(status) = &self.sign_in.status {
-            let mut text = Text::new(status)
-                .with_id("installer.migrate.status")
-                .with_live(if self.sign_in.status_is_error {
-                    tilo_ui_base::a11y::Politeness::Assertive
-                } else {
-                    tilo_ui_base::a11y::Politeness::Polite
-                });
-            if !self.sign_in.status_is_error {
-                text = text.with_role(TextRole::Caption);
-            }
-            content = content.push(Box::new(text));
         }
         content
     }
@@ -319,9 +351,32 @@ impl InstallerPreview {
             Arrival::New => Icon::UserPlus,
             Arrival::Returning => Icon::MonitorSmartphone,
         };
+        let commands = self.commands.clone();
+        self.migration_card(icon, &title, &description)
+            .selected(selected)
+            .on_activate(format!("installer.choice.{key}"), move || {
+                commands
+                    .borrow_mut()
+                    .push(InstallerPreviewEffect::ChoosePreview {
+                        choice: key.to_owned(),
+                    });
+            })
+    }
+
+    fn migration_card(&self, icon: Icon, title: &str, description: &str) -> Card {
+        let compact = self.rect.width() < self.profile_breakpoint;
+        let title_role = if compact {
+            TextRole::Heading
+        } else {
+            TextRole::Title
+        };
         let copy = layout::related()
-            .push(Box::new(Text::new(&title).with_role(TextRole::Title)))
-            .push(Box::new(Text::new(&description)));
+            .push(Box::new(Text::new(title).with_role(title_role)))
+            .push(Box::new(Text::new(description)));
+        let label = format!("{title}. {description}");
+        if compact {
+            return Card::new(Box::new(copy)).with_accessible_name(label);
+        }
         let contents = Row::new()
             .with_rhythm(Rhythm::Group)
             .push(Box::new(
@@ -335,17 +390,7 @@ impl InstallerPreview {
                     .with_flex_grow()
                     .with_child(Box::new(copy)),
             ));
-        let commands = self.commands.clone();
-        Card::new(Box::new(contents))
-            .with_accessible_name(format!("{title}. {description}"))
-            .selected(selected)
-            .on_activate(format!("installer.choice.{key}"), move || {
-                commands
-                    .borrow_mut()
-                    .push(InstallerPreviewEffect::ChoosePreview {
-                        choice: key.to_owned(),
-                    });
-            })
+        Card::new(Box::new(contents)).with_accessible_name(label)
     }
 }
 
