@@ -50,6 +50,24 @@ pub struct WindowServices {
     pub page: Option<RawFd>,
 }
 
+impl WindowServices {
+    /// The environment and the sandbox must name the same open descriptors.
+    fn for_window(
+        &self,
+        app: Option<&crate::manifest::ManifestView>,
+    ) -> impl Iterator<Item = (&'static str, RawFd)> + Clone {
+        [
+            (tilo_render_protocol::broker::SERVICE, self.render),
+            (
+                crate::services::NATIVE_SERVICE,
+                self.page.filter(|_| browser_window(app)),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, fd)| fd.map(|fd| (name, fd)))
+    }
+}
+
 /// A page window is started for the signed Browser package. A spare has no app
 /// and an app's code runs in another process, neither of which gets this link.
 fn browser_window(app: Option<&crate::manifest::ManifestView>) -> bool {
@@ -116,12 +134,8 @@ pub fn bwrap_argv(
     ] {
         argv.extend(["--setenv".to_owned(), name, value]);
     }
-    let page = services.page.filter(|_| browser_window(app));
-    for (name, fd) in [
-        (tilo_render_protocol::broker::SERVICE, services.render),
-        (crate::services::NATIVE_SERVICE, page),
-    ] {
-        let Some(fd) = fd else { continue };
+    let connections = services.for_window(app);
+    for (name, fd) in connections.clone() {
         argv.extend([
             "--setenv".to_owned(),
             crate::sandbox::svc_env_var(name),
@@ -184,7 +198,7 @@ pub fn bwrap_argv(
     if !share_net {
         argv.push("--net-restricted".to_owned());
     }
-    for fd in [services.render, page].into_iter().flatten() {
+    for (_, fd) in connections {
         argv.extend(["--keep-fd".to_owned(), fd.to_string()]);
     }
     argv.extend([
