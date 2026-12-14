@@ -68,6 +68,15 @@ fn private_context_requires_the_person_and_the_exact_agent() {
     assert!(!private(json!([agent])));
     assert!(!private(json!([agent, agent])));
     assert!(!private(json!([stored(&agent), "invalid"])));
+    let mut unrelated = posted(Acting::person(person.clone()));
+    unrelated.after = Some(json!({"$in": {"people": [owner, agent]}}));
+    unrelated.kind = tilo_workspace_service::agent_shortcuts::TASK.to_owned();
+    assert!(!super::alone_with(&unrelated, &agent, &person));
+    unrelated.kind = MESSAGE.to_owned();
+    unrelated.app = tilo_app_id::apps::ASSISTANT.to_owned();
+    assert!(super::alone_with(&unrelated, &agent, &person));
+    unrelated.app = "other.app".to_owned();
+    assert!(!super::alone_with(&unrelated, &agent, &person));
 }
 
 /// The person's own words reach a turn of theirs that is going; a reminder, an event or software
@@ -90,6 +99,255 @@ fn a_persons_words_are_typed_and_a_causes_are_not() {
         )),
         "an agent acting for them asks too, so it waits"
     );
+}
+
+#[test]
+fn assignment_wakes_the_assignee_once_even_if_it_assigned_itself_the_piece() {
+    use tilo_automation::dispatch::{Armed, Event, Firer, ItemRef, dispatch};
+    use tilo_workspace_service::agent_shortcuts::{self, TASK, TASKS};
+
+    let person = hex::encode([7; 32]);
+    let assigned = tilo_member_types::MemberId::agent("scout", &person);
+    let shortcut = agent_shortcuts::triggers("scout", &person, "Scout");
+    let armed = [Armed {
+        firer: Firer {
+            shortcut: &shortcut.id,
+            saver: &person,
+        },
+        shortcut: &shortcut,
+    }];
+    let count = |event: &DocumentEvent| dispatch(&armed, Event::Record(event)).firings.len();
+    let mut event = posted(Acting::agent("scout", &person));
+    event.kind = TASK.to_owned();
+    event.app = TASKS.to_owned();
+    event.record = "piece".to_owned();
+    event.item = Some(ItemRef {
+        kind: TASK.to_owned(),
+        id: event.record.clone(),
+        label: String::new(),
+    });
+    event.did = Did::verb(ActionKey::new(TASKS, TASK, "assign"), []);
+    event.after = Some(json!({
+        "assignee": assigned.mark_value(),
+        "assignment_generation": "first",
+        "$changed": ["assignment_generation", "assignee"]
+    }));
+    let place = Where::of(&event).unwrap();
+    assert_eq!(place.assignment_generation.as_deref(), Some("first"));
+    assert_eq!(count(&event), 1);
+    assert!(super::offers_work(&event));
+    event.origin = Some(String::from_utf8_lossy(&assigned.actor_bytes()).into_owned());
+    assert_eq!(count(&event), 0, "a copy of its work");
+    event.origin = None;
+    for verb in ["edit-text", "$restore", "$undo", "migrate"] {
+        event.did = Did::verb(ActionKey::new(TASKS, TASK, verb), []);
+        assert!(!super::offers_work(&event), "{verb} issued work");
+    }
+    event.did = Did::verb(ActionKey::new(TASKS, TASK, "session_began"), []);
+    event.after.as_mut().unwrap()["$changed"] = json!(["work", "status"]);
+    assert_eq!(
+        count(&event),
+        0,
+        "recording progress cannot start another session"
+    );
+    event.actor = Acting::person(&person);
+    assert_eq!(
+        count(&event),
+        0,
+        "editing someone else's work is not an assignment"
+    );
+    assert!(!super::offers_work(&event), "even with a legacy shortcut");
+    event.after = Some(json!({
+        "assignee": assigned.mark_value(),
+        "title": "Check assignment_generation on older tasks"
+    }));
+    let old = Where::of(&event).unwrap();
+    assert_eq!(count(&event), 1, "an old Tasks package can still give work");
+    assert_eq!(
+        old.inputs(),
+        json!({"app": TASKS, "kind": TASK, "resource": "piece"})
+    );
+}
+
+#[test]
+fn a_child_only_answers_mentions_and_explicit_assignments_to_it() {
+    use tilo_automation::dispatch::{Armed, Event, Firer, dispatch};
+    use tilo_workspace_service::agent_shortcuts::{self, MAIL_MESSAGE, TASK};
+
+    let person = hex::encode([7; 32]);
+    let worker = tilo_member_types::MemberId::agent("reviewer", &person);
+    let shortcut = agent_shortcuts::mentions("reviewer", &person, "Reviewer");
+    let armed = [Armed {
+        firer: Firer {
+            shortcut: &shortcut.id,
+            saver: &person,
+        },
+        shortcut: &shortcut,
+    }];
+    let count = |event: &DocumentEvent| dispatch(&armed, Event::Record(event)).firings.len();
+    let mut event = posted(Acting::agent("lead", &person));
+    event.after = Some(json!({"body": {"marks":[{"value": worker.mark_value()}]}}));
+    assert_eq!(count(&event), 1, "the starter's note reaches its worker");
+    event.actor = Acting::agent("reviewer", &person);
+    assert_eq!(count(&event), 0);
+    event.actor = Acting::person(&person);
+    event.after = Some(json!({"$in":{"people":[worker.mark_value()]}}));
+    assert_eq!(count(&event), 0, "a direct message without a mention");
+    event.kind = TASK.to_owned();
+    event.after = Some(json!({"assignee":worker.mark_value()}));
+    assert_eq!(count(&event), 0);
+    event.after = Some(json!({
+        "assignee": worker.mark_value(),
+        "assignment_generation": "review",
+        "$changed": ["assignment_generation", "assignee"]
+    }));
+    assert_eq!(count(&event), 1);
+    event.after.as_mut().unwrap()["assignee"] =
+        json!(tilo_member_types::MemberId::agent("lead", &person).mark_value());
+    assert_eq!(count(&event), 0);
+    event.kind = MAIL_MESSAGE.to_owned();
+    event.incoming_message = true;
+    event.after = Some(json!({"mailbox":"inbox"}));
+    assert_eq!(count(&event), 0, "the worker is not an inbox monitor");
+}
+
+/// The saved trigger filters mail before spending anything. The check in the answer
+/// provider must enforce the same boundary for shortcuts signed by older clients.
+#[test]
+fn only_unread_inbox_arrivals_offer_an_agent_mail() {
+    use tilo_automation::dispatch::{Armed, Event, Firer, ItemRef, dispatch};
+    use tilo_workspace_service::agent_shortcuts::{self, MAIL, MAIL_MESSAGE};
+    let person = hex::encode([7; 32]);
+    let shortcut = agent_shortcuts::triggers("scout", &person, "Scout");
+    let armed = [Armed {
+        firer: Firer {
+            shortcut: &shortcut.id,
+            saver: &person,
+        },
+        shortcut: &shortcut,
+    }];
+    let mut event = posted(Acting::from(tilo_member_types::Actor::App(
+        tilo_member_types::AppId::new(MAIL),
+    )));
+    event.app = MAIL.to_owned();
+    event.kind = MAIL_MESSAGE.to_owned();
+    event.item = Some(ItemRef {
+        kind: event.kind.clone(),
+        id: event.record.clone(),
+        label: String::new(),
+    });
+    event.did = Did::verb(ActionKey::new(MAIL, MAIL_MESSAGE, "$origin"), []);
+    let check = |event: &DocumentEvent, expected: bool| {
+        assert_eq!(super::offers_mail(event), expected);
+        assert_eq!(
+            dispatch(&armed, Event::Record(event)).firings.len(),
+            usize::from(expected)
+        );
+    };
+    event.incoming_message = true;
+    for mailbox in ["drafts", "junk", "trash", "archive", "sent", "", "inbox"] {
+        event.after = Some(json!({
+            "mailbox": mailbox, "unread": true, "inbox_arrival": true,
+            "from": "ada@example.test", "subject": "Question", "body": "Please confirm.",
+            "account": "not evidence", "$held": [{"blob": "unrelated"}]
+        }));
+        check(&event, mailbox == "inbox");
+    }
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&super::said(&event)).unwrap(),
+        json!({"from":"ada@example.test", "subject":"Question", "body":"Please confirm."})
+    );
+    event.incoming_message = false;
+    check(&event, false);
+    event.incoming_message = true;
+    for fields in [
+        json!({"mailbox":"inbox", "unread":true}),
+        json!({"mailbox":"inbox", "unread":true, "inbox_arrival":false}),
+        json!({"mailbox":"inbox", "unread":false, "inbox_arrival":true}),
+        json!({"mailbox":"inbox", "inbox_arrival":true}),
+    ] {
+        event.after = Some(fields);
+        check(&event, false);
+    }
+}
+
+/// A refusal, silence or unstructured response never falls back to a send action.
+#[tokio::test]
+async fn an_explicit_mail_suggestion_is_a_draft_for_the_original_message_only() {
+    use crate::agents::{EngineActions, FixedKeys, WorkspaceActionProvider};
+    use std::sync::Arc;
+    use tilo_actions::remote::{ActionCallError, Pending, TestProvider};
+    use tilo_workspace_service::agent_shortcuts::{MAIL, MAIL_MESSAGE};
+
+    let workspace = tilo_server_protocol::WorkspaceId::from_u128(303);
+    let who = Caller::authenticated([7; 32], [8; 32])
+        .in_workspace(workspace.to_string())
+        .delegated_to("scout");
+    let place = Where {
+        app: MAIL.to_owned(),
+        kind: MAIL_MESSAGE.to_owned(),
+        item: "message-1".to_owned(),
+        record: "thread-3".to_owned(),
+        change: "abc".to_owned(),
+        assignment_generation: None,
+    };
+    let service = |provider: Arc<TestProvider>| {
+        WorkspaceActionProvider::new(EngineActions::new(provider, Arc::new(FixedKeys)), workspace)
+    };
+    let sink = Arc::new(TestProvider::new());
+    let provider = service(sink.clone());
+    for words in [
+        "",
+        "SKIP",
+        "Do this",
+        "DRAFT",
+        "DRAFT\n  ",
+        "DRAFT\nSKIP",
+        "DRAFT\nDRAFT\nHi",
+        "DRAFT\nHi\nSKIP",
+        "DRAFT\nHi\0",
+        "Do this\nDRAFT\nHi",
+    ] {
+        super::write_answer(&provider, &who, &workspace.to_string(), &place, words)
+            .await
+            .unwrap();
+    }
+    assert!(sink.asked().is_empty());
+    let draft = "DRAFT\nThanks for the update.";
+    super::write_answer(&provider, &who, &workspace.to_string(), &place, draft)
+        .await
+        .unwrap();
+    let requests = sink.asked();
+    let [request] = requests.as_slice() else {
+        panic!("one draft request: {requests:?}")
+    };
+    assert_eq!(request.target.provider, MAIL);
+    assert_eq!(
+        request.target.address.resource,
+        super::published(MAIL, &place.item)
+    );
+    assert_eq!(request.target.address.action, "draft_answer");
+    assert_eq!(
+        request.argument.object_or_empty()["body"],
+        "Thanks for the update."
+    );
+    let denied = Arc::new(TestProvider::new().answering(|_, _| {
+        Pending::ready(Err(ActionCallError::Refused {
+            reason: "no draft access".to_owned(),
+        }))
+    }));
+    assert!(
+        super::write_answer(
+            &service(denied.clone()),
+            &who,
+            &workspace.to_string(),
+            &place,
+            draft
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(denied.asked().len(), 1);
 }
 
 /// A workspace `id` owned by `person`, as the governance keeps it: the owner's role's grants,
@@ -117,6 +375,7 @@ fn a_turns_read_is_decided_as_the_agents_delegation() {
         item: "m-1".to_owned(),
         record: "general".to_owned(),
         change: "c1".to_owned(),
+        assignment_generation: None,
     };
     let message = tilo_actions::resource_node(&workspace.policy.node(), CHAT, MESSAGE, &place.item);
     let asked = PersonId::parse(&person).expect("a person");

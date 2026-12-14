@@ -66,6 +66,10 @@ pub const ASK_FIRST: &str = "ask-first";
 /// Let a kind that was turned down be proposed again ([`OfKind`]),
 /// answering [`Proposals`]. The person's alone.
 pub const PROPOSE_AGAIN: &str = "propose-again";
+/// Choose whether to suggest work from connected sources and how much time to
+/// spend preparing a first draft. This does not schedule scans or outside actions.
+/// Takes [`ContextSuggestions`] and answers [`Proposals`].
+pub const SET_CONTEXT_SUGGESTIONS: &str = "set-context-suggestions";
 
 /// How often it looks round when nobody said: every half hour.
 pub const DEFAULT_WHEN: &str = "every 1800 seconds";
@@ -250,6 +254,17 @@ pub struct OfKind {
     pub kind: String,
 }
 
+/// Change the suggestion preference for this host, workspace and person.
+/// The boolean is required so a partial or malformed request cannot opt in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextSuggestions {
+    pub enabled: bool,
+    /// Omitted by older clients which asked only for suggestions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_seconds: Option<u32>,
+}
+
 /// Where a proposal stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -289,6 +304,10 @@ pub struct Proposal {
     pub kind: String,
     pub title: String,
     pub why: String,
+    /// This is an observation from the person's synced context. It always
+    /// waits for an explicit decision, even for a normally preapproved kind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_context: bool,
     /// The task it stands as, for a proposed piece of work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<ProposedTask>,
@@ -329,6 +348,13 @@ pub struct Kind {
 pub struct Proposals {
     pub proposals: Vec<Proposal>,
     pub kinds: Vec<Kind>,
+    /// Whether this host has the person's permission for suggestions from
+    /// device context. The current assistant, grants and membership still apply.
+    #[serde(default)]
+    pub context_suggestions: bool,
+    /// Zero means suggest only. Existing installations start there.
+    #[serde(default)]
+    pub draft_seconds: u32,
 }
 
 /// `kind` as it is kept: trimmed, lower case, what is neither a letter nor
@@ -351,6 +377,32 @@ pub fn kind_word(kind: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_suggestions_require_an_explicit_boolean_and_default_off_on_old_hosts() {
+        let list: Proposals = serde_json::from_value(serde_json::json!({
+            "proposals": [{"id":"p", "kind":"review", "title":"Check the plan",
+                "why":"Something changed", "state":"proposed", "proposedAtMs":5}],
+            "kinds": []
+        }))
+        .unwrap();
+        assert!(!list.context_suggestions && !list.proposals[0].from_context);
+        for wrong in [
+            serde_json::json!({}),
+            serde_json::json!({"enabled":"true"}),
+            serde_json::json!({"enabled":true, "always":true}),
+        ] {
+            assert!(serde_json::from_value::<ContextSuggestions>(wrong).is_err());
+        }
+        assert_eq!(
+            serde_json::to_value(ContextSuggestions {
+                enabled: true,
+                draft_seconds: None
+            })
+            .unwrap(),
+            serde_json::json!({"enabled":true})
+        );
+    }
 
     #[test]
     fn a_kind_is_one_word_however_it_was_written() {

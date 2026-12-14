@@ -22,6 +22,102 @@ use tilo_workspace_service::workspaces::fixtures::{
 };
 
 use tilo_peer_state::fixture::labelled_with;
+
+/// Two items in one admitted change are two turns, even with one worker, one
+/// title and one timestamp. Replaying the same change gives each its own id back.
+#[cfg(feature = "agents")]
+#[test]
+fn one_change_assigning_two_items_keeps_both_turns_in_their_workspace() {
+    use tilo_automation::dispatch::ItemRef;
+    use tilo_server_protocol::WorkspaceId;
+
+    let person = hex::encode([5; 32]);
+    let agent = tilo_member_types::MemberId::agent("scout", &person);
+    let arm = |id: WorkspaceId| Armed {
+        workspace: id.to_string(),
+        shortcut: agent_shortcuts::triggers("scout", &person, "Scout"),
+        saver: person.clone(),
+        agent: None,
+        starter: [7; 32],
+        described: tilo_desktop_model::Workspace::new(id, "Home"),
+    };
+    let workspace = WorkspaceId::from_u128(41);
+    let armed = [arm(workspace), arm(WorkspaceId::from_u128(42))];
+    let mut ordinary = arm(workspace);
+    ordinary.shortcut.steps.clear();
+    ordinary.shortcut.id = "record-activity".to_owned();
+    let context = ActionContext::for_app(TASKS, "Tasks")
+        .with_invoker(tilo_actions::ActionInvoker::person(&person))
+        .with_described(tilo_actions::Described::new(tilo_actions::Did::verb(
+            tilo_actions::ActionKey::new(TASKS, TASK, "assign_many"),
+            [],
+        )));
+    let hash = "ae".repeat(32);
+    let issue = |id: &str, now| {
+        let mut event = event_of(&workspace.to_string(), id, TASK, &hash, &context);
+        event.item = Some(ItemRef {
+            kind: TASK.to_owned(),
+            id: id.to_owned(),
+            label: "Review".to_owned(),
+        });
+        event.after = Some(json!({
+            "assignee": agent.mark_value(), "assignment_generation": format!("generation-{id}"),
+            "$changed": ["assignment_generation", "assignee"],
+            "number": 31, "title": "Review", "notes": "Check the figures",
+            "work": {"budget_micros": 500},
+            "$in": {"$id": "tasks", "$kind": "tl.so.tilo.tasks.Tasks"}
+        }));
+        let expected = event.clone();
+        event.before = Some(json!({"handoff": {"snapshot": "private-before"}}));
+        event
+            .arguments
+            .insert("snapshot".into(), json!("private-argument"));
+        let held = event.after.as_mut().unwrap();
+        held["handoff"] = json!({"snapshot": "private-selection"});
+        held["attempts"] = json!([{"finding":"private-receipt"}]);
+        held["$held"] = json!([{"finding":"private-nested"}]);
+        held["$in"]["handoff"] = json!({"snapshot":"private-parent"});
+        let mut waiting = dispatched(&armed, Event::Record(&event), now);
+        assert_eq!(
+            waiting.len(),
+            1,
+            "only the assignment's own workspace may answer"
+        );
+        let offer = waiting.pop().unwrap();
+        assert_eq!(offer.firing.workspace, workspace.to_string());
+        let received: DocumentEvent =
+            serde_json::from_value(offer.firing.inputs[tilo_automation::EVENT_INPUT].clone())
+                .unwrap();
+        assert_eq!(
+            received, expected,
+            "only its address and work belong in the notification"
+        );
+        let [usual]: [Waiting; 1] =
+            dispatched(std::slice::from_ref(&ordinary), Event::Record(&event), now)
+                .try_into()
+                .unwrap();
+        let received: DocumentEvent =
+            serde_json::from_value(usual.firing.inputs[tilo_automation::EVENT_INPUT].clone())
+                .unwrap();
+        assert_eq!(received, event, "ordinary trigger delivery is unchanged");
+        (
+            offer.firing.invocation,
+            offer.turn.lease(),
+            usual.firing.invocation,
+        )
+    };
+    let first = issue("a", 10);
+    let second = issue("b", 10);
+    assert_ne!(first.0, second.0);
+    assert_ne!(first.1, second.1);
+    assert_eq!(
+        first.2, second.2,
+        "a whole-change trigger fires once per batch"
+    );
+    assert_eq!(first, issue("a", 20));
+    assert_eq!(second, issue("b", 20));
+}
+
 tilo_test_env::scenario! {
     fn a_committed_change_is_a_record_event_only_with_its_entry;
 

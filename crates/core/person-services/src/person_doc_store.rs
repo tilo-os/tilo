@@ -73,6 +73,24 @@ pub(crate) fn read_json_bounded<T: DeserializeOwned>(
         .map_err(|e| format!("invalid JSON at line {}, column {}", e.line(), e.column()))
 }
 
+/// For metadata that authorizes access to separate blobs, only a genuinely
+/// absent file can mean a new store. Never substitute a cached copy on failure.
+pub(crate) fn read_json_strict<T: DeserializeOwned>(
+    path: &Path,
+    max_bytes: u64,
+    err_too_large: &str,
+) -> Result<Option<T>, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+        Ok(meta) if !meta.is_file() => return Err("Invalid metadata file.".to_owned()),
+        Ok(_) => {}
+    }
+    read_json_bounded(path, max_bytes, err_too_large)?
+        .map(Some)
+        .ok_or_else(|| "The metadata disappeared while it was being read.".to_owned())
+}
+
 /// Write a bounded JSON file atomically with private (`0600`) permissions.
 pub(crate) fn write_json_bounded<T: Serialize + ?Sized>(
     path: &Path,
@@ -150,19 +168,47 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
         (tag, err_too_large): (&str, &str),
         change: impl FnOnce(&mut S) -> Result<(R, bool), String>,
     ) -> Result<(R, S, bool), String> {
-        let write_guard = self.writing.lock_recover();
-        let cached = self.entries.read_recover().get(person).cloned();
-        let mut current = match cached {
-            Some(s) => s,
-            None => match read_json_bounded::<S>(path, max_bytes, err_too_large) {
-                Ok(Some(state)) => state,
-                Ok(None) => S::default(),
+        let load = || {
+            let cached = self.entries.read_recover().get(person).cloned();
+            if let Some(cached) = cached {
+                return Ok(cached);
+            }
+            match read_json_bounded::<S>(path, max_bytes, err_too_large) {
+                Ok(state) => Ok(state.unwrap_or_default()),
                 Err(error) => {
                     tracing::warn!(store = tag, %error, "person store could not be read before mutation");
-                    S::default()
+                    Ok(S::default())
                 }
-            },
+            }
         };
+        self.mutate_from(person, path, max_bytes, err_too_large, load, change)
+    }
+
+    /// Recheck the persisted revision under the writer lock even on a cache hit.
+    pub(crate) fn mutate_strict<R>(
+        &self,
+        person: &[u8; 32],
+        path: &Path,
+        max_bytes: u64,
+        err_too_large: &str,
+        change: impl FnOnce(&mut S) -> Result<(R, bool), String>,
+    ) -> Result<(R, S, bool), String> {
+        let load =
+            || Ok(read_json_strict::<S>(path, max_bytes, err_too_large)?.unwrap_or_default());
+        self.mutate_from(person, path, max_bytes, err_too_large, load, change)
+    }
+
+    fn mutate_from<R>(
+        &self,
+        person: &[u8; 32],
+        path: &Path,
+        max_bytes: u64,
+        err_too_large: &str,
+        load: impl FnOnce() -> Result<S, String>,
+        change: impl FnOnce(&mut S) -> Result<(R, bool), String>,
+    ) -> Result<(R, S, bool), String> {
+        let write_guard = self.writing.lock_recover();
+        let mut current = load()?;
         let (result, changed) = change(&mut current)?;
         if changed {
             write_json_bounded(path, &current, max_bytes, err_too_large)?;

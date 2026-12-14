@@ -1,6 +1,6 @@
 //! Persisted per-person initiative state (event id, daily cap, look log, seen cursor, proposals, drops).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,14 @@ use super::{Initiative, LookStepError, NAME, look, look_round_spender, proposals
 const FILE: &str = "initiative.json";
 pub(super) const LOOK_NOW_INSTALLATION: &str = "look-now";
 pub(super) type Owner = (String, String);
+
+/// An assistant replacement cannot inherit a person's earlier choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ContextGrant {
+    pub(super) assistant: tilo_actions::MemberId,
+    pub(super) created_at: i64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +40,21 @@ pub(super) struct Kept {
     pub(super) looks: VecDeque<KeptLook>,
     pub(super) seen: look::Seen,
     pub(super) book: proposals::Book,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) context_suggestions: Option<ContextGrant>,
+    pub(super) draft_seconds: u32,
+    /// One pending change per busy task. The record holds only fingerprints.
+    /// The source and observation stay in the person's sealed context.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) after_work: BTreeMap<String, Deferred>,
     #[serde(default, skip_serializing_if = "screening::DropLog::is_empty")]
     pub(super) drops: screening::DropLog,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Deferred {
+    pub(super) source: String,
+    pub(super) observation: String,
 }
 
 impl Kept {

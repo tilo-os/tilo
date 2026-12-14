@@ -174,6 +174,7 @@ async fn an_agent_installs_with_its_triggers_pauses_resumes_and_leaves_with_them
         record: "general".to_owned(),
         item: item.to_owned(),
         change: item.to_owned(),
+        assignment_generation: None,
     };
 
     // Paused, its trigger is still saved, and the turn that trigger starts is refused: the

@@ -19,10 +19,10 @@ use serde_json::Value;
 use tilo_actions::remote::person_device_context::{
     self, ClearDeviceContext, ContextSource, DeviceContextRead, DeviceContextSearchResult,
     DeviceContextSections, DeviceContextStatus, DeviceContextView, DeviceSummary,
-    DistillDeviceContext, MAX_DEVICE_NAME_BYTES, MAX_DEVICES, MAX_HASH_BYTES, MAX_OS_VERSION_BYTES,
+    DistillDeviceContext, MAX_DEVICE_NAME_BYTES, MAX_DEVICES, MAX_OS_VERSION_BYTES,
     MAX_PLATFORM_BYTES, MAX_QUERY_BYTES, MAX_SEARCH_HITS, MAX_SECTION_JSON_BYTES,
-    MAX_SUMMARY_BYTES, OpenLoopsQuery, ReadDeviceContext, ResolveLoopRequest, ResolveLoopResult,
-    SearchDeviceContext, SyncDeviceContext, is_valid_device_id, truncate_utf8,
+    MAX_SUMMARY_BYTES, OpenLoopItem, OpenLoopsQuery, ReadDeviceContext, ResolveLoopRequest,
+    ResolveLoopResult, SearchDeviceContext, SyncDeviceContext, is_valid_device_id, truncate_utf8,
 };
 use tilo_actions::remote::{ActionCallError, Caller, CatalogueRow, InvokeRequest};
 use tilo_lock::MutexRecover as _;
@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 
 use crate::PersonServices;
 use crate::person_caller::{CallerAuth, PersonCaller, argument_or_default};
-use crate::person_doc_store::PersonJsonCache;
+use crate::person_doc_store::{PersonJsonCache, read_json_strict, write_json_bounded};
 use crate::person_settings::{answer, argument};
 
 pub const KIND: &str = person_device_context::RESOURCE;
@@ -38,6 +38,8 @@ const MAX_DEVICE_SECTIONS_BYTES: usize = 16 * 1024 * 1024;
 const MAX_META_STORE_BYTES: u64 = 512 * 1024;
 const ONBOARDING_HOLD_TTL_MS: i64 = 30 * 60 * 1000;
 const ERR_META_TOO_LARGE: &str = "device context metadata exceeds storage limit";
+const ERR_STALE_ANALYSIS: &str = "The device context changed before analysis finished.";
+const ERR_META_UNAVAILABLE: &str = "The saved device context metadata is unavailable.";
 /// The context the sealed device-context store's key is derived in: no other key of a device's
 /// is derived in it.
 const DEVICE_CONTEXT_KEY_CONTEXT: &str = "tilo device context store key v1";
@@ -45,11 +47,68 @@ const DEVICE_CONTEXT_KEY_CONTEXT: &str = "tilo device context store key v1";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DeviceContextStore {
-    #[serde(default)]
     devices: BTreeMap<String, DeviceSummary>,
+    /// An analysis may combine several devices. Any committed change invalidates its inputs.
+    #[serde(default)]
+    generation: u64,
+    /// Per-source retirement watermarks commit with the device metadata, so an
+    /// interrupted rewrite of the sealed ledger cannot revive withdrawn evidence.
+    #[serde(default)]
+    withdrawn_at: BTreeMap<ContextSource, u64>,
+    /// Prepare the next sealed version in the inactive slot, then atomically switch it
+    /// with the metadata. A missing entry is a legacy blob without a server digest.
+    #[serde(default)]
+    slots: BTreeMap<String, bool>,
+    #[serde(default)]
+    receipts: BTreeMap<String, uploads::Receipt>,
 }
 
 impl DeviceContextStore {
+    fn validate(&mut self) -> Result<(), String> {
+        if self.devices.len() > MAX_DEVICES
+            || self.devices.iter().any(|(id, device)| {
+                !is_valid_device_id(id)
+                    || device.device_id != *id
+                    || (self.slots.contains_key(id)
+                        && blake3::Hash::from_hex(&device.content_hash).is_err())
+            })
+            || self
+                .slots
+                .keys()
+                .chain(self.receipts.keys())
+                .any(|id| !self.devices.contains_key(id))
+            || self.withdrawn_at.values().any(|&at| at > self.generation)
+        {
+            return Err(ERR_META_UNAVAILABLE.to_owned());
+        }
+        // Older hosts wrote intermediate uploads into the live slot. Those
+        // bytes have no completed revision and are not a valid delta base.
+        self.devices
+            .retain(|_, device| device.content_hash != person_device_context::PARTIAL_UPLOAD_HASH);
+        Ok(())
+    }
+
+    fn alternate(&self, device_id: &str) -> bool {
+        self.slots.get(device_id).copied().unwrap_or_default()
+    }
+
+    fn input_version(&self, dev: &DeviceSummary) -> String {
+        let key = format!("{}:{}:{}", self.generation, dev.device_id, dev.content_hash);
+        blake3::hash(key.as_bytes()).to_hex().to_string()
+    }
+
+    fn has_version(&self, device_id: &str, version: &str) -> bool {
+        self.devices.get(device_id).is_some_and(|dev| {
+            !dev.present_sources.is_empty() && self.input_version(dev) == version
+        })
+    }
+
+    fn forget(&mut self, device_id: &str) {
+        self.devices.remove(device_id);
+        self.slots.remove(device_id);
+        self.receipts.remove(device_id);
+    }
+
     fn status(&self) -> DeviceContextStatus {
         let mut devices: Vec<DeviceSummary> = self.devices.values().cloned().collect();
         devices.sort_by(|l, r| {
@@ -77,6 +136,8 @@ struct PersonDeviceRuntime {
     detail: Option<String>,
     briefing_ready: bool,
     last_live_reconcile_ms: i64,
+    /// Wake-up hint only. The sealed observations are checked again before use.
+    next_review_ms: Option<i64>,
 }
 
 impl PersonDeviceRuntime {
@@ -127,6 +188,10 @@ impl DeviceContextRuntime {
             status.distillation_detail.clone_from(&e.detail);
             status.briefing_ready = e.briefing_ready;
         }
+        if !status.distillation_pending && status.distillation_stage.as_deref() == Some("queued") {
+            status.distillation_stage = None;
+            status.distillation_detail = None;
+        }
         if !status.distillation_pending
             && status.distillation_stage.is_none()
             && !status.life_summary.trim().is_empty()
@@ -143,9 +208,27 @@ pub struct PendingDeviceDistillation {
     pub device_id: String,
     pub device_name: String,
     pub content_hash: String,
+    /// Opaque generation of the complete input, including other contributing devices.
     pub record_hash: String,
     pub is_live_reconcile: bool,
     pub sections: DeviceContextSections,
+}
+
+/// Holds publication and source withdrawal while a local write is in progress.
+/// Never hold this across a provider call or while waiting for a model.
+#[must_use]
+pub struct DeviceContextWrite {
+    person: [u8; 32],
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl DeviceContextWrite {
+    async fn acquire(person: &[u8; 32]) -> Self {
+        Self {
+            person: *person,
+            _guard: person_sections_lock(person).lock_owned().await,
+        }
+    }
 }
 
 type PersonLockMap = Mutex<HashMap<[u8; 32], Arc<tokio::sync::Mutex<()>>>>;
@@ -306,11 +389,27 @@ fn check_section_size<T: Serialize>(value: Option<&T>) -> Result<(), String> {
 
 macro_rules! for_section_fields {
     ($cb:ident) => {
-        $cb!(
+        $cb! {
             profile, contacts, calendar, reminders, messages, notes, mail, browsing, apps, files,
             ai_chats
-        );
+        }
     };
+}
+
+mod uploads;
+
+/// Legacy devices used their own id for the sealed file. Escape dotted ids and
+/// the separately stored ledger's reserved name into a namespace longer than a
+/// device id can be.
+fn blob_name(device_id: &str) -> String {
+    if device_id.contains('.') || device_id == open_loops::OPEN_LOOPS_BLOB_KEY {
+        format!(
+            "device-context-id-{}",
+            blake3::hash(device_id.as_bytes()).to_hex()
+        )
+    } else {
+        device_id.to_owned()
+    }
 }
 
 fn validate_incoming_sections(s: &DeviceContextSections) -> Result<(), String> {
@@ -339,12 +438,41 @@ fn clear_section_field(s: &mut DeviceContextSections, source: ContextSource) {
     }
 }
 
+/// The Mac stores cross-source analysis inside Profile. Its source membership
+/// cannot be reconstructed from the free text, so keep only the profile fields
+/// that can stand on their own until the next authorized scan.
+fn retire_mixed_reports(sections: &mut DeviceContextSections) {
+    if let Some(profile) = &mut sections.profile {
+        profile.longitudinal_report.clear();
+        profile.company_signals.clear();
+    }
+}
+
+fn withdrawn_sources(
+    previous: &DeviceSummary,
+    present: &[ContextSource],
+    enabled: &[ContextSource],
+) -> Vec<ContextSource> {
+    ContextSource::ALL
+        .into_iter()
+        .filter(|s| {
+            !present.contains(s)
+                && (previous.present_sources.contains(s)
+                    || (previous.enabled_sources.contains(s) && !enabled.contains(s)))
+        })
+        .collect()
+}
+
 fn merge_sections(
     existing: &mut DeviceContextSections,
     incoming: &DeviceContextSections,
     enabled: &[ContextSource],
     clear_disabled: bool,
 ) {
+    macro_rules! copy_some {
+        ($($f:ident),+) => { $(if let Some(v) = &incoming.$f { existing.$f = Some(v.clone()); })+ };
+    }
+    for_section_fields!(copy_some);
     if clear_disabled {
         for src in ContextSource::ALL {
             if !enabled.contains(&src) {
@@ -352,10 +480,6 @@ fn merge_sections(
             }
         }
     }
-    macro_rules! copy_some {
-        ($($f:ident),+) => { $(if let Some(v) = &incoming.$f { existing.$f = Some(v.clone()); })+ };
-    }
-    for_section_fields!(copy_some);
 }
 
 fn extend_unique<T>(dst: &mut Option<Vec<T>>, src: Option<Vec<T>>, same: impl Fn(&T, &T) -> bool) {
@@ -391,52 +515,167 @@ impl PersonServices {
         accounts::sealed_blob::key_from_bytes(hasher.finalize().as_bytes())
     }
 
-    fn load_device_context_store(&self, person: &[u8; 32]) -> DeviceContextStore {
-        self.inner.device_context.read_or_load(
-            person,
+    fn load_device_context_store(&self, person: &[u8; 32]) -> Result<DeviceContextStore, String> {
+        let Some(mut store) = read_json_strict::<DeviceContextStore>(
             &self.device_context_meta_path(person),
             MAX_META_STORE_BYTES,
-            "device-context",
-        )
+            ERR_META_TOO_LARGE,
+        )?
+        else {
+            // A missing index alongside sealed snapshots is a recovery case.
+            // Treating it as a first sync could overwrite the only good slot.
+            for alternate in [false, true] {
+                let entries = match std::fs::read_dir(self.sections_dir(person, alternate)) {
+                    Ok(entries) => entries,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.to_string()),
+                };
+                for entry in entries {
+                    let path = entry.map_err(|e| e.to_string())?.path();
+                    if path.extension().is_some_and(|ext| ext == "enc")
+                        && path
+                            .file_stem()
+                            .is_none_or(|name| name != open_loops::OPEN_LOOPS_BLOB_KEY)
+                    {
+                        return Err(ERR_META_UNAVAILABLE.to_owned());
+                    }
+                }
+            }
+            return Ok(DeviceContextStore::default());
+        };
+        store.validate()?;
+        Ok(store)
+    }
+
+    fn sections_dir(&self, person: &[u8; 32], alternate: bool) -> PathBuf {
+        let dir = self.device_context_blob_dir(person);
+        if alternate { dir.join("next") } else { dir }
+    }
+
+    fn committed_sections(
+        &self,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+        device_id: &str,
+    ) -> Result<DeviceContextSections, String> {
+        let Some(device) = state.devices.get(device_id) else {
+            return Ok(DeviceContextSections::default());
+        };
+        if device.present_sources.is_empty() {
+            return Ok(DeviceContextSections::default());
+        }
+        let dir = self.sections_dir(person, state.alternate(device_id));
+        let bytes = accounts::sealed_blob::read(
+            &dir,
+            &self.device_context_key(person),
+            &blob_name(device_id),
+            MAX_DEVICE_SECTIONS_BYTES,
+        )?
+        .ok_or("The device's last complete context is unavailable.")?;
+        if state.slots.contains_key(device_id)
+            && blake3::hash(&bytes).to_hex().as_str() != device.content_hash
+        {
+            return Err("The device context does not match its committed hash.".to_owned());
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|_| "The device context could not be decoded.".to_owned())
     }
 
     fn read_sealed_sections(&self, person: &[u8; 32], device_id: &str) -> DeviceContextSections {
-        let dir = self.device_context_blob_dir(person);
-        let key = self.device_context_key(person);
-        match accounts::sealed_blob::read(&dir, &key, device_id, MAX_DEVICE_SECTIONS_BYTES) {
-            Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                tracing::warn!("sealed device context payload failed to decode");
+        self.load_device_context_store(person)
+            .and_then(|state| self.committed_sections(person, &state, device_id))
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "sealed device context could not be read");
                 DeviceContextSections::default()
-            }),
-            Ok(None) => DeviceContextSections::default(),
-            Err(_) => {
-                tracing::warn!("sealed device context payload could not be opened");
-                DeviceContextSections::default()
-            }
-        }
+            })
     }
 
-    fn write_sealed_sections(
+    /// Write a complete device snapshot to the unused slot. The old metadata
+    /// and sections still agree if the process stops before publication.
+    fn prepare_sections(
         &self,
         person: &[u8; 32],
+        next: &mut DeviceContextStore,
         device_id: &str,
         sections: &DeviceContextSections,
-    ) -> Result<String, String> {
-        let dir = self.device_context_blob_dir(person);
-        if sections.present_sources().is_empty() {
-            accounts::sealed_blob::remove(&dir, device_id)?;
-            return Ok(String::new());
-        }
+    ) -> Result<Option<DeviceSummary>, String> {
         let bytes = serde_json::to_vec(sections).map_err(|e| e.to_string())?;
         let hash = blake3::hash(&bytes).to_hex().to_string();
-        let key = self.device_context_key(person);
-        accounts::sealed_blob::write(&dir, &key, device_id, &bytes, MAX_DEVICE_SECTIONS_BYTES)?;
-        Ok(hash)
+        let previous = next.devices.get(device_id);
+        if let Some(dev) = previous
+            && next.slots.contains_key(device_id)
+            && dev.content_hash == hash
+        {
+            return Ok(Some(dev.clone()));
+        }
+        let present = sections.present_sources();
+        let alternate = previous.is_some() && !next.alternate(device_id);
+        if present.is_empty() {
+            next.forget(device_id);
+            return Ok(None);
+        }
+        accounts::sealed_blob::write(
+            &self.sections_dir(person, alternate),
+            &self.device_context_key(person),
+            &blob_name(device_id),
+            &bytes,
+            MAX_DEVICE_SECTIONS_BYTES,
+        )?;
+        next.slots.insert(device_id.to_owned(), alternate);
+        Ok(Some(DeviceSummary {
+            device_id: device_id.to_owned(),
+            device_name: String::new(),
+            platform: String::new(),
+            os_version: String::new(),
+            content_hash: hash,
+            updated_at_ms: DeviceContextRuntime::now_ms(),
+            present_sources: present,
+            enabled_sources: Vec::new(),
+            item_counts: sections.item_counts(),
+            distilled_hash: String::new(),
+            distilled_at_ms: 0,
+            distilled_facts_count: 0,
+            distillation_pending: true,
+            life_summary: truncate_utf8(&sections.fallback_summary(), MAX_SUMMARY_BYTES),
+        }))
     }
 
     #[must_use]
     pub fn device_context_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.inner.device_context.changes()
+    }
+
+    /// A sync can arrive while the previous model call still holds the
+    /// device. Recheck after releasing it, without retrying a failed version.
+    pub fn wake_newer_device_context(&self, person: &[u8; 32], device: &str, version: &str) {
+        if self.load_device_context_store(person).is_ok_and(|state| {
+            state.devices.values().any(|next| {
+                next.distillation_pending
+                    && (next.device_id != device || state.input_version(next) != version)
+            })
+        }) {
+            self.inner.device_context.notify();
+        }
+    }
+
+    /// Idle ticks only touch memory. On a restart the ordinary first scan
+    /// reconstructs this hint from outstanding, verified promises.
+    pub fn take_due_device_reviews(&self) -> bool {
+        let now = DeviceContextRuntime::now_ms();
+        let mut due = false;
+        for runtime in self
+            .inner
+            .device_context_runtime
+            .people
+            .lock_recover()
+            .values_mut()
+        {
+            if runtime.next_review_ms.is_some_and(|when| when <= now) {
+                runtime.next_review_ms = None;
+                due = true;
+            }
+        }
+        due
     }
 
     pub fn set_device_onboarding_hold(&self, person: &[u8; 32], held: bool) {
@@ -486,17 +725,24 @@ impl PersonServices {
         self.inner.device_context.notify();
     }
 
+    fn device_status(&self, person: &[u8; 32]) -> Result<DeviceContextStatus, String> {
+        let mut status = self.load_device_context_store(person)?.status();
+        self.inner
+            .device_context_runtime
+            .overlay(person, &mut status);
+        Ok(status)
+    }
+
     #[must_use]
     pub fn person_device_context_status(
         &self,
         person: &[u8; 32],
         _workspace: Option<&str>,
     ) -> DeviceContextStatus {
-        let mut status = self.load_device_context_store(person).status();
-        self.inner
-            .device_context_runtime
-            .overlay(person, &mut status);
-        status
+        self.device_status(person).unwrap_or_else(|error| {
+            tracing::warn!(%error, "device context unavailable for enrichment");
+            DeviceContextStatus::default()
+        })
     }
 
     #[must_use]
@@ -553,26 +799,36 @@ impl PersonServices {
 
     #[must_use]
     pub fn read_device_open_loops(&self, person: &[u8; 32]) -> OpenLoopsBook {
+        self.load_device_open_loops(person).unwrap_or_else(|error| {
+            tracing::warn!(%error, "open loops unavailable for context enrichment");
+            OpenLoopsBook::default()
+        })
+    }
+
+    /// An absent ledger is new. A damaged or unreadable one must survive untouched
+    /// until it can be recovered, even when a background analysis finishes meanwhile.
+    fn load_device_open_loops(&self, person: &[u8; 32]) -> Result<OpenLoopsBook, String> {
         let key = self.device_context_key(person);
-        match accounts::sealed_blob::read(
+        let sealed = accounts::sealed_blob::read(
             &self.device_context_blob_dir(person),
             &key,
             open_loops::OPEN_LOOPS_BLOB_KEY,
             open_loops::MAX_OPEN_LOOPS_BYTES,
-        ) {
-            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
-                Ok(book) => book,
-                Err(error) => {
-                    tracing::warn!(%error, "could not decode device open-loops blob; starting fresh");
-                    OpenLoopsBook::default()
-                }
-            },
-            Ok(None) => OpenLoopsBook::default(),
-            Err(error) => {
-                tracing::warn!(%error, "could not read device open-loops blob; starting fresh");
-                OpenLoopsBook::default()
-            }
+        )?;
+        let mut book = if let Some(bytes) = sealed {
+            serde_json::from_slice::<OpenLoopsBook>(&bytes)
+                .map_err(|_| "The saved commitments could not be decoded.".to_owned())?
+        } else {
+            OpenLoopsBook::default()
+        };
+        // Also applied to an empty ledger, so the first post-withdrawal edit
+        // is born at the correct watermark.
+        let state = self.load_device_context_store(person)?;
+        if book.withdrawn_through > state.generation {
+            return Err(ERR_META_UNAVAILABLE.to_owned());
         }
+        book.retire_sources(&state.withdrawn_at);
+        Ok(book)
     }
 
     fn write_device_open_loops(
@@ -591,15 +847,28 @@ impl PersonServices {
         )
     }
 
-    async fn mutate_open_loops<R>(
+    /// Checking the revision before waiting for the lock would allow a queued
+    /// clear to finish just before an obsolete analysis writes its findings.
+    pub async fn device_distillation_write(
         &self,
         person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
+    ) -> Result<DeviceContextWrite, String> {
+        let write = DeviceContextWrite::acquire(person).await;
+        if !self.is_current_device_distillation(person, pending) {
+            return Err(ERR_STALE_ANALYSIS.to_owned());
+        }
+        Ok(write)
+    }
+
+    fn mutate_open_loops<R>(
+        &self,
+        write: &DeviceContextWrite,
         notify: bool,
         f: impl FnOnce(&mut OpenLoopsBook, i64) -> Result<(R, bool), String>,
     ) -> Result<R, String> {
-        let lock = person_sections_lock(person);
-        let guard = lock.lock().await;
-        let mut book = self.read_device_open_loops(person);
+        let person = &write.person;
+        let mut book = self.load_device_open_loops(person)?;
         let (res, save) = f(&mut book, DeviceContextRuntime::now_ms())?;
         if save {
             self.write_device_open_loops(person, &book)?;
@@ -607,52 +876,78 @@ impl PersonServices {
                 self.inner.device_context.notify();
             }
         }
-        drop(guard);
         Ok(res)
     }
 
     pub async fn reconcile_device_open_loops(
         &self,
         person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
         workspace: Option<&str>,
         incoming: &[DistilledOpenLoop],
         explicit_resolved: &[DistilledResolution],
     ) -> Result<ReconciledOpenLoops, String> {
-        let reconciled = self
-            .mutate_open_loops(person, true, |b, now| {
-                Ok((
-                    b.reconcile_distillation(incoming, explicit_resolved, now),
-                    true,
-                ))
-            })
-            .await?;
+        let write = self.device_distillation_write(person, pending).await?;
+        let mut reconciled = self.mutate_open_loops(&write, true, |b, now| {
+            Ok((
+                b.reconcile_distillation(incoming, explicit_resolved, now),
+                true,
+            ))
+        })?;
+        // The ledger belongs to the person, but only the workspace where the
+        // original task was accepted may continue it.
+        for item in reconciled
+            .active
+            .iter_mut()
+            .chain(&mut reconciled.newly_resolved)
+        {
+            open_loops::scope_link(item, workspace);
+        }
+        reconciled.follow_up.retain(|it| {
+            it.linked_task
+                .as_ref()
+                .is_some_and(|task| Some(task.workspace.as_str()) == workspace)
+        });
+        // Preserve the backlog for its owner without repeatedly projecting stale
+        // observations into the graph as if this pass had confirmed them.
+        let confirmed: Vec<_> = reconciled
+            .active
+            .iter()
+            .filter(|it| it.state != person_device_context::OpenLoopState::NeedsVerification)
+            .cloned()
+            .collect();
+        if confirmed.is_empty() {
+            return Ok(reconciled);
+        }
         if let Err(error) = self.project_distillation_into_knowledge(
             person,
             workspace,
             &crate::person_knowledge::DistillationProjection {
-                open_loops: &reconciled.active,
+                open_loops: &confirmed,
                 ..crate::person_knowledge::DistillationProjection::default()
             },
         ) {
             tracing::warn!(%error, "could not project open loops into assistant.knowledge");
         }
+        // A withdrawal must wait until projection has finished too.
+        drop(write);
         Ok(reconciled)
     }
 
     pub async fn reconcile_device_operational_intel(
         &self,
         person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
         workspace: Option<&str>,
         plans: &[DistilledPlan],
         blockers: &[DistilledBlocker],
         pulse_headline: &str,
     ) -> Result<(), String> {
-        let (saved_plans, saved_blockers) = self
-            .mutate_open_loops(person, true, |b, now| {
-                b.reconcile_operational_intel(plans, blockers, pulse_headline, now);
-                Ok(((b.plans.clone(), b.blockers.clone()), true))
-            })
-            .await?;
+        let write = self.device_distillation_write(person, pending).await?;
+        let (saved_plans, saved_blockers) = self.mutate_open_loops(&write, true, |b, now| {
+            b.reconcile_operational_intel(plans, blockers, pulse_headline, now);
+            Ok(((b.plans.clone(), b.blockers.clone()), true))
+        })?;
         if let Err(error) = self.project_distillation_into_knowledge(
             person,
             workspace,
@@ -670,6 +965,7 @@ impl PersonServices {
     pub async fn reconcile_device_executive_intel(
         &self,
         person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
         workspace: Option<&str>,
         sorted_universe: Option<
             tilo_actions::remote::person_device_context::Stage2SortSummaryRecord,
@@ -681,23 +977,22 @@ impl PersonServices {
             tilo_actions::remote::person_device_context::ExecutiveDossierRecord,
         >,
     ) -> Result<(), String> {
-        let (s2, co, ex) = self
-            .mutate_open_loops(person, true, |b, _| {
-                b.reconcile_executive_intelligence(
-                    sorted_universe,
-                    company_blueprint,
-                    executive_dossier,
-                );
-                Ok((
-                    (
-                        b.sorted_universe.clone(),
-                        b.company_blueprint.clone(),
-                        b.executive_dossier.clone(),
-                    ),
-                    true,
-                ))
-            })
-            .await?;
+        let write = self.device_distillation_write(person, pending).await?;
+        let (s2, co, ex) = self.mutate_open_loops(&write, true, |b, _| {
+            b.reconcile_executive_intelligence(
+                sorted_universe,
+                company_blueprint,
+                executive_dossier,
+            );
+            Ok((
+                (
+                    b.sorted_universe.clone(),
+                    b.company_blueprint.clone(),
+                    b.executive_dossier.clone(),
+                ),
+                true,
+            ))
+        })?;
         if let Err(error) = self.project_distillation_into_knowledge(
             person,
             workspace,
@@ -716,29 +1011,93 @@ impl PersonServices {
     pub async fn merge_ai_chat_decision_scores(
         &self,
         person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
         scores: &BTreeMap<String, u8>,
     ) -> Result<(), String> {
         if scores.is_empty() {
             return Ok(());
         }
-        self.mutate_open_loops(person, false, |b, _| {
+        let write = self.device_distillation_write(person, pending).await?;
+        self.mutate_open_loops(&write, false, |b, _| {
             b.merge_ai_chat_decision_scores(scores);
             Ok(((), true))
         })
-        .await
     }
 
     pub async fn bind_device_open_loop_proposal(
         &self,
         person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
         loop_id: &str,
         proposal_id: &str,
     ) -> Result<bool, String> {
-        self.mutate_open_loops(person, false, |b, _| {
+        let write = self.device_distillation_write(person, pending).await?;
+        self.mutate_open_loops(&write, false, |b, _| {
             let c = b.bind_proposal(loop_id, proposal_id);
             Ok((c, c))
         })
-        .await
+    }
+
+    /// Check the stored observation again before asking Tasks to work on it.
+    /// An explicit resolution or snooze supersedes a previously matched loop.
+    #[must_use]
+    pub fn is_current_open_loop(
+        &self,
+        person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
+        item: &OpenLoopItem,
+    ) -> bool {
+        self.is_current_device_distillation(person, pending)
+            && self
+                .load_device_open_loops(person)
+                .is_ok_and(|book| book.current_open_loop(item))
+    }
+
+    /// Record an already committed Tasks receipt. A new upload can land during
+    /// dispatch. It must not orphan the task if its exact observation still
+    /// exists. A withdrawn source or a changed decision invalidates that match.
+    pub async fn bind_device_open_loop_task(
+        &self,
+        person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
+        workspace: &str,
+        item: &OpenLoopItem,
+        task_id: &str,
+    ) -> Result<bool, String> {
+        let write = DeviceContextWrite::acquire(person).await;
+        self.mutate_open_loops(&write, false, |book, _| {
+            if !self.is_current_device_distillation(person, pending)
+                && !book.current_open_loop(item)
+            {
+                return Err(ERR_STALE_ANALYSIS.to_owned());
+            }
+            Ok(book.bind_task(workspace, item, task_id))
+        })
+    }
+
+    /// Reopen just the generation that was approved for a pending revision.
+    /// Its source indices have no meaning in a newer upload.
+    pub async fn context_for_revision(
+        &self,
+        person: &[u8; 32],
+        version: &str,
+    ) -> Option<PendingDeviceDistillation> {
+        let lock = person_sections_lock(person);
+        let _guard = lock.lock().await;
+        let state = self.load_device_context_store(person).ok()?;
+        let chosen = state
+            .devices
+            .values()
+            .find(|d| state.has_version(&d.device_id, version))?;
+        let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
+        Some(PendingDeviceDistillation {
+            device_id: chosen.device_id.clone(),
+            device_name: chosen.device_name.clone(),
+            content_hash: version.to_owned(),
+            record_hash: version.to_owned(),
+            is_live_reconcile: false,
+            sections,
+        })
     }
 
     pub async fn resolve_device_open_loop(
@@ -747,33 +1106,42 @@ impl PersonServices {
         req: &ResolveLoopRequest,
         actor: &str,
     ) -> Result<ResolveLoopResult, String> {
-        self.mutate_open_loops(person, true, |b, now| {
+        let write = DeviceContextWrite::acquire(person).await;
+        self.mutate_open_loops(&write, true, |b, now| {
             Ok((b.resolve(req, actor, now)?, true))
         })
-        .await
     }
 
-    #[allow(
-        clippy::unused_async,
-        reason = "async API symmetry across PersonServices"
-    )]
+    /// The model's inputs can have been replaced or withdrawn while it ran.
+    #[must_use]
+    pub fn is_current_device_distillation(
+        &self,
+        person: &[u8; 32],
+        pending: &PendingDeviceDistillation,
+    ) -> bool {
+        self.load_device_context_store(person)
+            .is_ok_and(|store| store.has_version(&pending.device_id, &pending.record_hash))
+    }
+
     pub async fn person_pending_device_distillation(
         &self,
         person: &[u8; 32],
         _workspace: Option<&str>,
     ) -> Option<PendingDeviceDistillation> {
-        let state = self.load_device_context_store(person);
+        let lock = person_sections_lock(person);
+        let _guard = lock.lock().await;
+        let state = self.load_device_context_store(person).ok()?;
         let chosen = state
             .devices
             .values()
             .filter(|d| d.distillation_pending)
             .max_by_key(|d| d.updated_at_ms)?;
-        let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id);
+        let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
         (!sections.present_sources().is_empty()).then(|| PendingDeviceDistillation {
             device_id: chosen.device_id.clone(),
             device_name: chosen.device_name.clone(),
-            content_hash: chosen.content_hash.clone(),
-            record_hash: chosen.content_hash.clone(),
+            content_hash: state.input_version(chosen),
+            record_hash: state.input_version(chosen),
             is_live_reconcile: false,
             sections,
         })
@@ -785,52 +1153,99 @@ impl PersonServices {
         workspace: Option<&str>,
         min_interval_ms: i64,
     ) -> Option<PendingDeviceDistillation> {
-        let state = self.load_device_context_store(person);
-        let chosen = state.devices.values().max_by_key(|d| d.updated_at_ms)?;
-        let live = self
-            .person_live_connections_summary(person, workspace)
-            .await;
-        if chosen.distillation_pending
-            || (live.mail_accounts.is_empty()
-                && live.calendar_accounts.is_empty()
-                && live.mcp_ready.is_empty())
+        if self
+            .load_device_context_store(person)
+            .ok()?
+            .devices
+            .is_empty()
         {
             return None;
         }
+        let live = self
+            .person_live_connections_summary(person, workspace)
+            .await;
+        let lock = person_sections_lock(person);
+        let _guard = lock.lock().await;
+        let state = self.load_device_context_store(person).ok()?;
+        let chosen = state.devices.values().max_by_key(|d| d.updated_at_ms)?;
+        if chosen.distillation_pending {
+            return None;
+        }
         let now_ms = DeviceContextRuntime::now_ms();
-        let has_active = !self
+        let active = self
             .read_device_open_loops(person)
             .view(false, now_ms)
-            .active
-            .is_empty();
-        let gap = if has_active {
+            .active;
+        let next = active
+            .iter()
+            .filter(|item| {
+                item.provenance == "source-verified"
+                    && item
+                        .linked_task
+                        .as_ref()
+                        .is_none_or(|t| Some(t.workspace.as_str()) == workspace)
+            })
+            .filter_map(|item| item.review_at_ms)
+            .filter(|when| *when > chosen.distilled_at_ms)
+            .min();
+        let promised = next.is_some_and(|when| when <= now_ms);
+        self.inner
+            .device_context_runtime
+            .with(person, |runtime, _| {
+                runtime.next_review_ms = next.filter(|_| !promised);
+            });
+        if !promised
+            && live.mail_accounts.is_empty()
+            && live.calendar_accounts.is_empty()
+            && live.mcp_ready.is_empty()
+        {
+            return None;
+        }
+        let gap = if promised {
+            // A promised update can fall between hourly live checks.
+            60_000
+        } else if !active.is_empty() {
             min_interval_ms
         } else {
             min_interval_ms.saturating_mul(4)
         };
-        if chosen.distilled_at_ms > 0 && now_ms.saturating_sub(chosen.distilled_at_ms) < gap {
+        if !promised
+            && chosen.distilled_at_ms > 0
+            && now_ms.saturating_sub(chosen.distilled_at_ms) < gap
+        {
             return None;
         }
-        let claimed_ms = self
+        let Some(claimed_ms) = self
             .inner
             .device_context_runtime
-            .claim_live_reconcile_slot(person, gap)?;
-        let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id);
+            .claim_live_reconcile_slot(person, gap)
+        else {
+            if promised {
+                self.inner
+                    .device_context_runtime
+                    .with(person, |runtime, _| {
+                        runtime.next_review_ms =
+                            Some(runtime.last_live_reconcile_ms.saturating_add(gap));
+                    });
+            }
+            return None;
+        };
+        let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
         if sections.present_sources().is_empty() {
             return None;
         }
         let bucket = claimed_ms
             .checked_div(min_interval_ms.max(60_000))
             .unwrap_or(0);
-        let record_hash = if chosen.distilled_hash.is_empty() {
-            chosen.content_hash.clone()
-        } else {
-            chosen.distilled_hash.clone()
-        };
+        let record_hash = state.input_version(chosen);
         Some(PendingDeviceDistillation {
             device_id: chosen.device_id.clone(),
             device_name: chosen.device_name.clone(),
-            content_hash: format!("live-reconcile-{bucket}"),
+            content_hash: if let Some(time) = next.filter(|_| promised) {
+                format!("promise-{time}-{record_hash}")
+            } else {
+                format!("live-reconcile-{bucket}-{record_hash}")
+            },
             record_hash,
             is_live_reconcile: true,
             sections,
@@ -842,9 +1257,9 @@ impl PersonServices {
         person: &[u8; 32],
         state: &DeviceContextStore,
         primary_id: &str,
-    ) -> DeviceContextSections {
+    ) -> Option<DeviceContextSections> {
         let (mut base, primary_ts) = (
-            self.read_sealed_sections(person, primary_id),
+            self.committed_sections(person, state, primary_id).ok()?,
             state.devices.get(primary_id).map_or(0, |d| d.updated_at_ms),
         );
         let mut others: Vec<&DeviceSummary> = state
@@ -854,7 +1269,9 @@ impl PersonServices {
             .collect();
         others.sort_by_key(|d| std::cmp::Reverse(d.updated_at_ms));
         for other_meta in others.into_iter().take(3) {
-            let o = self.read_sealed_sections(person, &other_meta.device_id);
+            let o = self
+                .committed_sections(person, state, &other_meta.device_id)
+                .ok()?;
             if let Some(op) = o.profile {
                 match &mut base.profile {
                     Some(bp) => {
@@ -910,7 +1327,7 @@ impl PersonServices {
                 base.ai_chats.or(o.ai_chats),
             );
         }
-        base
+        Some(base)
     }
 
     fn format_imminent_meetings_for_turn(
@@ -970,43 +1387,45 @@ impl PersonServices {
         out
     }
 
-    #[allow(
-        clippy::unused_async,
-        reason = "async API symmetry across PersonServices"
-    )]
     pub async fn record_device_context_distillation(
         &self,
         person: &[u8; 32],
         _workspace: Option<&str>,
         device_id: &str,
-        distilled_hash: &str,
+        record_hash: &str,
         life_summary: &str,
         facts_count: u32,
     ) -> Result<DeviceContextStatus, String> {
+        let lock = person_sections_lock(person);
+        let guard = lock.lock().await;
         let now_ms = DeviceContextRuntime::now_ms();
         let path = self.device_context_meta_path(person);
-        let ((), store, _) = self.inner.device_context.mutate(
+        let ((), store, _) = self.inner.device_context.mutate_strict(
             person,
             &path,
             MAX_META_STORE_BYTES,
-            ("device-context", ERR_META_TOO_LARGE),
+            ERR_META_TOO_LARGE,
             |store| {
-                let Some(dev) = store.devices.get_mut(device_id) else {
-                    return Ok(((), false));
-                };
-                dev.distilled_hash = truncate_utf8(distilled_hash.trim(), MAX_HASH_BYTES);
+                store.validate()?;
+                if !store.has_version(device_id, record_hash) {
+                    return Err(ERR_STALE_ANALYSIS.to_owned());
+                }
+                let dev = store
+                    .devices
+                    .get_mut(device_id)
+                    .ok_or("The device was removed.")?;
+                dev.distilled_hash.clone_from(&dev.content_hash);
                 dev.distilled_at_ms = now_ms;
                 dev.distilled_facts_count = facts_count;
                 let trimmed = life_summary.trim();
                 if !trimmed.is_empty() {
                     dev.life_summary = truncate_utf8(trimmed, MAX_SUMMARY_BYTES);
                 }
-                dev.distillation_pending = dev.content_hash != dev.distilled_hash
-                    && dev.content_hash != person_device_context::PARTIAL_UPLOAD_HASH
-                    && !dev.present_sources.is_empty();
+                dev.distillation_pending = false;
                 Ok(((), true))
             },
         )?;
+        drop(guard);
         let mut status = store.status();
         self.inner
             .device_context_runtime
@@ -1047,16 +1466,18 @@ impl PersonServices {
                 let sections = match filter_source {
                     None => DeviceContextSections::default(),
                     Some(None) => {
-                        bounded_all_sections_overview(&self.read_sealed_sections(person, id))
+                        bounded_all_sections_overview(&self.committed_sections(person, state, id)?)
                     }
-                    Some(Some(src)) => self.read_sealed_sections(person, id).filtered(Some(src)),
+                    Some(Some(src)) => self
+                        .committed_sections(person, state, id)?
+                        .filtered(Some(src)),
                 };
-                DeviceContextView {
+                Ok(DeviceContextView {
                     summary: summary.clone(),
                     sections,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         views.sort_by(|l, r| {
             r.summary
                 .updated_at_ms
@@ -1084,7 +1505,7 @@ impl PersonServices {
             .clamp(1, MAX_SEARCH_HITS);
         let (mut hits, mut total_matches) = (Vec::new(), 0_u32);
         for (id, summary) in &state.devices {
-            let (found, total) = self.read_sealed_sections(person, id).search(
+            let (found, total) = self.committed_sections(person, state, id)?.search(
                 &summary.device_name,
                 query,
                 req.source,
@@ -1102,10 +1523,94 @@ impl PersonServices {
         })
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "atomic sealed-section merge, metadata update, and progress notification"
-    )]
+    /// The private metadata file is the commit point for every prepared slot.
+    /// Replaying an upload changes neither the generation nor the analysis queue.
+    fn publish_context(
+        &self,
+        person: &[u8; 32],
+        current: &DeviceContextStore,
+        mut next: DeviceContextStore,
+    ) -> Result<bool, String> {
+        if *current == next {
+            return Ok(false);
+        }
+        let changed = current.devices != next.devices;
+        if changed {
+            next.generation = current.generation.saturating_add(1);
+            for (id, old) in &current.devices {
+                let (present, enabled) = next
+                    .devices
+                    .get(id)
+                    .map(|new| {
+                        (
+                            new.present_sources.as_slice(),
+                            new.enabled_sources.as_slice(),
+                        )
+                    })
+                    .unwrap_or_default();
+                for source in withdrawn_sources(old, present, enabled) {
+                    next.withdrawn_at.insert(source, next.generation);
+                }
+            }
+            if current.withdrawn_at != next.withdrawn_at {
+                // Each summary can mention evidence supplied by another device.
+                for device in next.devices.values_mut().filter(|d| d.distilled_at_ms != 0) {
+                    device.life_summary.clear();
+                    device.distilled_at_ms = 0;
+                    device.distilled_facts_count = 0;
+                    device.distilled_hash.clear();
+                    device.distillation_pending = true;
+                }
+            }
+        }
+        let ((), published, _) = self.inner.device_context.mutate_strict(
+            person,
+            &self.device_context_meta_path(person),
+            MAX_META_STORE_BYTES,
+            ERR_META_TOO_LARGE,
+            |store| {
+                store.validate()?;
+                if store != current {
+                    return Err(
+                        "Device context changed during upload. Retry the upload.".to_owned()
+                    );
+                }
+                *store = next;
+                Ok(((), true))
+            },
+        )?;
+        if current.withdrawn_at != published.withdrawn_at {
+            // Erase retired evidence eagerly. The metadata check on every read
+            // protects the interval after publication and survives failed cleanup.
+            if let Err(error) = self
+                .load_device_open_loops(person)
+                .and_then(|book| self.write_device_open_loops(person, &book))
+            {
+                tracing::warn!(%error, "could not compact withdrawn evidence in the sealed ledger");
+            }
+        }
+        if changed && published.devices.values().any(|d| d.distillation_pending) {
+            self.set_device_distillation_progress(
+                person,
+                Some("queued"),
+                Some("Preparing Mac & backup analysis…"),
+                false,
+            );
+        } else if changed && published.devices.is_empty() {
+            self.set_device_distillation_progress(person, None, None, false);
+        }
+        for id in current.devices.keys() {
+            let old_slot = current.alternate(id);
+            if !published.devices.contains_key(id) || old_slot != published.alternate(id) {
+                accounts::sealed_blob::remove(
+                    &self.sections_dir(person, old_slot),
+                    &blob_name(id),
+                )?;
+            }
+        }
+        Ok(changed)
+    }
+
     pub async fn sync_device_context(
         &self,
         (person, workspace): (&[u8; 32], Option<&str>),
@@ -1117,114 +1622,76 @@ impl PersonServices {
         validate_incoming_sections(&args.sections)?;
         let lock = person_sections_lock(person);
         let guard = lock.lock().await;
-        let mut merged = self.read_sealed_sections(person, &args.device_id);
+        let current = self.load_device_context_store(person)?;
+        let Some((args, receipt)) = self.receive_context(person, workspace, &current, args)? else {
+            return self.device_status(person);
+        };
+        let id = &args.device_id;
+        // Both a delta and a scan unable to read an enabled source may omit
+        // sections. Only an explicit empty value or a withdrawal clears one.
+        let mut merged = self.committed_sections(person, &current, id)?;
         merge_sections(
             &mut merged,
             &args.sections,
             &args.enabled_sources,
             args.clear_disabled,
         );
-        let computed_hash = self.write_sealed_sections(person, &args.device_id, &merged)?;
-        let content_hash = if args.content_hash.trim().is_empty() {
-            computed_hash
-        } else {
-            truncate_utf8(args.content_hash.trim(), MAX_HASH_BYTES)
-        };
-        let is_partial = content_hash == person_device_context::PARTIAL_UPLOAD_HASH;
-        let counts = merged.item_counts();
-        let present = merged.present_sources();
-        let fallback_summary = truncate_utf8(&merged.fallback_summary(), MAX_SUMMARY_BYTES);
-        let maybe_zone = args
-            .sections
-            .profile
-            .as_ref()
-            .map(|p| p.timezone.trim().to_owned())
-            .filter(|z| !z.is_empty());
-        let now_ms = DeviceContextRuntime::now_ms();
-        let path = self.device_context_meta_path(person);
-        let ((), store, changed) = self.inner.device_context.mutate(
-            person,
-            &path,
-            MAX_META_STORE_BYTES,
-            ("device-context", ERR_META_TOO_LARGE),
-            |store| {
-                let device_id = args.device_id.clone();
-                if !store.devices.contains_key(&device_id)
-                    && store.devices.len() >= MAX_DEVICES
-                    && let Some(oldest) = store
-                        .devices
-                        .iter()
-                        .min_by_key(|(_, d)| d.updated_at_ms)
-                        .map(|(k, _)| k.clone())
-                {
-                    store.devices.remove(&oldest);
-                }
-                let prev = store.devices.get(&device_id).cloned();
-                let distilled_hash = prev
-                    .as_ref()
-                    .map(|d| d.distilled_hash.clone())
-                    .unwrap_or_default();
-                let distilled_at_ms = prev.as_ref().map_or(0, |d| d.distilled_at_ms);
-                let distilled_facts_count = prev.as_ref().map_or(0, |d| d.distilled_facts_count);
-                let prev_summary = prev
-                    .as_ref()
-                    .map(|d| d.life_summary.clone())
-                    .unwrap_or_default();
-                let life_summary = if prev_summary.trim().is_empty() || distilled_at_ms == 0 {
-                    fallback_summary
-                } else {
-                    prev_summary
-                };
-                let distillation_pending =
-                    !present.is_empty() && !is_partial && content_hash != distilled_hash;
-                let summary = DeviceSummary {
-                    device_id: device_id.clone(),
-                    device_name: truncate_utf8(args.device_name.trim(), MAX_DEVICE_NAME_BYTES),
-                    platform: truncate_utf8(args.platform.trim(), MAX_PLATFORM_BYTES),
-                    os_version: truncate_utf8(args.os_version.trim(), MAX_OS_VERSION_BYTES),
-                    updated_at_ms: now_ms,
-                    content_hash,
-                    distilled_hash,
-                    distilled_at_ms,
-                    distilled_facts_count,
-                    distillation_pending,
-                    enabled_sources: args.enabled_sources,
-                    present_sources: present,
-                    item_counts: counts,
-                    life_summary,
-                };
-                store.devices.insert(device_id, summary);
-                Ok(((), true))
-            },
-        )?;
-        drop(guard);
-
-        if changed && !is_partial {
-            if !merged.present_sources().is_empty()
-                && let Err(error) =
-                    self.seed_knowledge_from_device_context(person, workspace, &merged)
-            {
-                tracing::warn!(%error, "device context sync could not seed assistant.knowledge");
-            }
-            self.set_device_distillation_progress(
-                person,
-                Some("queued"),
-                Some("Preparing Mac & backup analysis…"),
-                false,
-            );
+        if let Some(previous) = current.devices.get(id)
+            && !withdrawn_sources(previous, &merged.present_sources(), &args.enabled_sources)
+                .is_empty()
+        {
+            retire_mixed_reports(&mut merged);
         }
-        if let Some(zone) = maybe_zone
-            && let Err(error) = self
-                .set_device_zone_if_unset(person, workspace, &zone)
-                .await
+        if current == DeviceContextStore::default() && !merged.present_sources().is_empty() {
+            // Establish the empty baseline before sealing the first candidate.
+            // A crash before its publication can now be retried without
+            // mistaking the uncommitted candidate for a lost index.
+            let meta = self.device_context_meta_path(person);
+            if !meta.try_exists().map_err(|e| e.to_string())? {
+                write_json_bounded(&meta, &current, MAX_META_STORE_BYTES, ERR_META_TOO_LARGE)?;
+            }
+        }
+        let mut next = current.clone();
+        if let Some(mut summary) = self.prepare_sections(person, &mut next, id, &merged)? {
+            if !next.devices.contains_key(id)
+                && next.devices.len() >= MAX_DEVICES
+                && let Some(oldest) = next.devices.values().min_by_key(|d| d.updated_at_ms)
+            {
+                let evicted = oldest.device_id.clone();
+                next.forget(&evicted);
+                accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(&evicted))?;
+            }
+            summary.device_name = truncate_utf8(args.device_name.trim(), MAX_DEVICE_NAME_BYTES);
+            summary.platform = truncate_utf8(args.platform.trim(), MAX_PLATFORM_BYTES);
+            summary.os_version = truncate_utf8(args.os_version.trim(), MAX_OS_VERSION_BYTES);
+            summary.enabled_sources = args.enabled_sources;
+            next.devices.insert(id.clone(), summary);
+            if let Some(receipt) = receipt {
+                next.receipts.insert(id.clone(), receipt);
+            } else {
+                next.receipts.remove(id);
+            }
+        }
+        let changed = self.publish_context(person, &current, next)?;
+        accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
+        if changed
+            && !merged.present_sources().is_empty()
+            && let Err(error) = self.seed_knowledge_from_device_context(person, workspace, &merged)
+        {
+            tracing::warn!(%error, "device context sync could not seed assistant.knowledge");
+        }
+        if changed
+            && let Some(zone) = merged
+                .profile
+                .as_ref()
+                .map(|p| p.timezone.trim())
+                .filter(|z| !z.is_empty())
+            && let Err(error) = self.set_device_zone_if_unset(person, workspace, zone).await
         {
             tracing::warn!(%error, "device context sync could not record device time zone");
         }
-        let mut status = store.status();
-        self.inner
-            .device_context_runtime
-            .overlay(person, &mut status);
-        Ok(status)
+        drop(guard);
+        self.device_status(person)
     }
 
     pub async fn clear_device_context(
@@ -1232,7 +1699,6 @@ impl PersonServices {
         (person, _workspace): (&[u8; 32], Option<&str>),
         args: ClearDeviceContext,
     ) -> Result<DeviceContextStatus, String> {
-        type ClearedSectionMeta = (Vec<ContextSource>, BTreeMap<String, u32>, String);
         if let Some(dev_id) = args.device_id.as_deref()
             && !is_valid_device_id(dev_id)
         {
@@ -1240,65 +1706,65 @@ impl PersonServices {
         }
         let lock = person_sections_lock(person);
         let guard = lock.lock().await;
-        let current = self.load_device_context_store(person);
-        let dir = self.device_context_blob_dir(person);
-        let mut updated_sections: BTreeMap<String, ClearedSectionMeta> = BTreeMap::new();
-        if let Some(src) = args.source {
-            let ids: Vec<String> = match args.device_id.as_deref() {
-                Some(id) => vec![id.to_owned()],
-                None => current.devices.keys().cloned().collect(),
-            };
-            for dev_id in ids {
-                let mut s = self.read_sealed_sections(person, &dev_id);
-                clear_section_field(&mut s, src);
-                let hash = self.write_sealed_sections(person, &dev_id, &s)?;
-                updated_sections.insert(dev_id, (s.present_sources(), s.item_counts(), hash));
-            }
-        } else if let Some(dev_id) = args.device_id.as_deref() {
-            accounts::sealed_blob::remove(&dir, dev_id)?;
+        let current = self.load_device_context_store(person)?;
+        let mut next = current.clone();
+        // A late final batch must not bring a withdrawn source back.
+        if let Some(id) = &args.device_id {
+            accounts::sealed_blob::remove(&self.uploads_dir(person), &blob_name(id))?;
         } else {
-            accounts::sealed_blob::remove_all(&dir)?;
-            self.inner
-                .device_context_runtime
-                .people
-                .lock_recover()
-                .remove(person);
+            accounts::sealed_blob::remove_all(&self.uploads_dir(person))?;
         }
-        let path = self.device_context_meta_path(person);
-        let ((), store, _) = self.inner.device_context.mutate(
-            person,
-            &path,
-            MAX_META_STORE_BYTES,
-            ("device-context", ERR_META_TOO_LARGE),
-            |store| {
-                if let Some(src) = args.source {
-                    for (dev_id, (present, counts, hash)) in updated_sections {
-                        if let Some(dev) = store.devices.get_mut(&dev_id) {
-                            dev.enabled_sources.retain(|s| *s != src);
-                            dev.present_sources = present;
-                            dev.item_counts = counts;
-                            dev.content_hash = hash;
-                            if dev.present_sources.is_empty() {
-                                dev.life_summary.clear();
-                                dev.distillation_pending = false;
-                            }
-                        }
-                    }
-                    store.devices.retain(|_, d| !d.present_sources.is_empty());
-                } else if let Some(dev_id) = args.device_id.as_deref() {
-                    store.devices.remove(dev_id);
-                } else {
-                    store.devices.clear();
+        for (id, dev) in &current.devices {
+            if args
+                .device_id
+                .as_ref()
+                .is_some_and(|selected| selected != id)
+            {
+                continue;
+            }
+            next.receipts.remove(id);
+            if let Some(src) = args.source {
+                let mut sections = self.committed_sections(person, &current, id)?;
+                clear_section_field(&mut sections, src);
+                if dev.present_sources.contains(&src) || dev.enabled_sources.contains(&src) {
+                    retire_mixed_reports(&mut sections);
                 }
-                Ok(((), true))
-            },
-        )?;
+                if let Some(mut updated) =
+                    self.prepare_sections(person, &mut next, id, &sections)?
+                {
+                    updated.device_name.clone_from(&dev.device_name);
+                    updated.platform.clone_from(&dev.platform);
+                    updated.os_version.clone_from(&dev.os_version);
+                    updated.enabled_sources.clone_from(&dev.enabled_sources);
+                    updated.enabled_sources.retain(|s| *s != src);
+                    next.devices.insert(id.clone(), updated);
+                }
+            } else {
+                next.forget(id);
+            }
+        }
+        self.publish_context(person, &current, next)?;
+        if args.source.is_none() {
+            for slot in [false, true] {
+                if let Some(id) = &args.device_id {
+                    accounts::sealed_blob::remove(
+                        &self.sections_dir(person, slot),
+                        &blob_name(id),
+                    )?;
+                } else {
+                    accounts::sealed_blob::remove_all(&self.sections_dir(person, slot))?;
+                }
+            }
+            if args.device_id.is_none() {
+                self.inner
+                    .device_context_runtime
+                    .people
+                    .lock_recover()
+                    .remove(person);
+            }
+        }
         drop(guard);
-        let mut status = store.status();
-        self.inner
-            .device_context_runtime
-            .overlay(person, &mut status);
-        Ok(status)
+        self.device_status(person)
     }
 
     async fn invoke_device_context_action(
@@ -1313,21 +1779,27 @@ impl PersonServices {
             request.target.address.action.as_str(),
         );
         match act {
-            person_device_context::STATUS => answer(&Ok::<_, String>(
-                self.person_device_context_status(person, workspace),
-            )),
+            person_device_context::STATUS => answer(&self.device_status(person)),
             person_device_context::READ => {
                 let args: ReadDeviceContext =
                     argument_or_default(request, "optional device id and section")?;
-                answer(&self.read_sections_view(
-                    person,
-                    &self.load_device_context_store(person),
-                    &args,
-                ))
+                let lock = person_sections_lock(person);
+                let _guard = lock.lock().await;
+                answer(
+                    &self
+                        .load_device_context_store(person)
+                        .and_then(|state| self.read_sections_view(person, &state, &args)),
+                )
             }
             person_device_context::SEARCH => {
                 let args: SearchDeviceContext = argument(request, "a search query")?;
-                answer(&self.search_state(person, &self.load_device_context_store(person), &args))
+                let lock = person_sections_lock(person);
+                let _guard = lock.lock().await;
+                answer(
+                    &self
+                        .load_device_context_store(person)
+                        .and_then(|state| self.search_state(person, &state, &args)),
+                )
             }
             person_device_context::SYNC => answer(
                 &self
@@ -1348,22 +1820,28 @@ impl PersonServices {
             person_device_context::DISTILL => {
                 let args: DistillDeviceContext =
                     argument_or_default(request, "optional onboarding hold flag")?;
-                if let Some(held) = args.hold_intro {
-                    self.set_device_onboarding_hold(person, held);
-                } else {
-                    self.inner.device_context.notify();
-                }
-                answer(&Ok::<_, String>(
-                    self.person_device_context_status(person, workspace),
-                ))
+                answer(&self.load_device_context_store(person).map(|state| {
+                    if let Some(held) = args.hold_intro {
+                        self.set_device_onboarding_hold(person, held);
+                    } else {
+                        self.inner.device_context.notify();
+                    }
+                    let mut status = state.status();
+                    self.inner
+                        .device_context_runtime
+                        .overlay(person, &mut status);
+                    status
+                }))
             }
             person_device_context::OPEN_LOOPS => {
                 let args: OpenLoopsQuery =
                     argument_or_default(request, "optional includeClosed filter")?;
-                answer(&Ok::<_, String>(
-                    self.read_device_open_loops(person)
-                        .view(args.include_closed, DeviceContextRuntime::now_ms()),
-                ))
+                answer(&self.load_device_open_loops(person).map(|mut book| {
+                    for item in &mut book.items {
+                        open_loops::scope_link(item, workspace);
+                    }
+                    book.view(args.include_closed, DeviceContextRuntime::now_ms())
+                }))
             }
             person_device_context::RESOLVE_LOOP => answer(
                 &self
@@ -1375,7 +1853,11 @@ impl PersonServices {
                         )?,
                         by.unwrap_or("person"),
                     )
-                    .await,
+                    .await
+                    .map(|mut result| {
+                        open_loops::scope_link(&mut result.item, workspace);
+                        result
+                    }),
             ),
             _ => Err(ActionCallError::UnknownAction),
         }
@@ -1450,7 +1932,7 @@ mod tests {
         assert!(parse_iso_utc_epoch_ms("not-a-date").is_none());
     }
 
-    fn a_synced_device(device_id: &str) -> SyncDeviceContext {
+    pub(super) fn a_synced_device(device_id: &str) -> SyncDeviceContext {
         SyncDeviceContext {
             device_id: device_id.to_owned(),
             device_name: "Mac".to_owned(),
@@ -1459,6 +1941,8 @@ mod tests {
             content_hash: String::new(),
             enabled_sources: vec![ContextSource::Notes],
             clear_disabled: false,
+            transfer: None,
+            base_hash: None,
             sections: DeviceContextSections {
                 notes: Some(vec![person_device_context::NoteItem {
                     title: "The plan".to_owned(),
@@ -1469,6 +1953,1088 @@ mod tests {
                 ..DeviceContextSections::default()
             },
         }
+    }
+
+    #[tokio::test]
+    async fn a_promised_update_wakes_once_without_a_client_or_live_connection() {
+        use std::future::{Future, poll_fn};
+
+        async fn at<T>(ms: u64, work: impl Future<Output = T>) -> T {
+            let mut work = std::pin::pin!(work);
+            poll_fn(|cx| tilo_clock::with_wall_ms(ms, || work.as_mut().poll(cx))).await
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        services
+            .sync_device_context((person, None), a_synced_device("laptop"))
+            .await
+            .unwrap();
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        let due = tilo_clock::unix_now_ms().saturating_add(300_000);
+        let request = DistilledOpenLoop {
+            title: "Report on the documents".into(),
+            state: person_device_context::OpenLoopState::WaitingOnOther,
+            source_refs: vec!["src:note-001".into()],
+            opened_evidence: "I promised an update even if the documents have not arrived.".into(),
+            provenance: "source-verified".into(),
+            review_at_ms: Some(i64::try_from(due).unwrap()),
+            ..Default::default()
+        };
+        services
+            .reconcile_device_open_loops(person, &pending, None, &[request], &[])
+            .await
+            .unwrap();
+        let record = || {
+            services.record_device_context_distillation(
+                person,
+                None,
+                &pending.device_id,
+                &pending.record_hash,
+                "Waiting",
+                0,
+            )
+        };
+        record().await.unwrap();
+        let check = || services.person_live_reconciliation_due(person, None, 3_600_000);
+        assert!(at(due - 1, check()).await.is_none());
+        assert!(!tilo_clock::with_wall_ms(due - 1, || services.take_due_device_reviews()));
+        assert!(tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
+        assert!(!tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
+        let follow_up = at(due, check()).await.expect("the promised update is due");
+        assert!(follow_up.is_live_reconcile);
+        assert_eq!(follow_up.record_hash, pending.record_hash);
+        assert_ne!(follow_up.content_hash, pending.content_hash);
+        assert_eq!(follow_up.sections, pending.sections);
+        assert!(at(due, check()).await.is_none());
+        at(due, record()).await.unwrap();
+        // Dropping transient hints simulates the next server's first scan.
+        services
+            .inner
+            .device_context_runtime
+            .people
+            .lock_recover()
+            .clear();
+        assert!(at(due + 3_600_000, check()).await.is_none());
+        assert!(!tilo_clock::with_wall_ms(due + 3_600_000, || services.take_due_device_reviews()));
+    }
+
+    fn transfer(id: &str) -> (SyncDeviceContext, SyncDeviceContext) {
+        let first = SyncDeviceContext {
+            device_id: "mac-1".to_owned(),
+            device_name: "Mac".to_owned(),
+            enabled_sources: vec![ContextSource::Reminders, ContextSource::Notes],
+            clear_disabled: true,
+            content_hash: person_device_context::PARTIAL_UPLOAD_HASH.to_owned(),
+            transfer: Some(person_device_context::DeviceContextTransfer {
+                id: id.to_owned(),
+                index: 0,
+                count: 2,
+            }),
+            sections: DeviceContextSections {
+                reminders: Some(vec![person_device_context::ReminderItem {
+                    title: "Check the invoices".to_owned(),
+                    ..Default::default()
+                }]),
+                ..DeviceContextSections::default()
+            },
+            ..SyncDeviceContext::default()
+        };
+        let last = SyncDeviceContext {
+            enabled_sources: first.enabled_sources.clone(),
+            content_hash: "client-supplied".to_owned(),
+            transfer: Some(person_device_context::DeviceContextTransfer {
+                id: id.to_owned(),
+                index: 1,
+                count: 2,
+            }),
+            ..a_synced_device("mac-1")
+        };
+        (first, last)
+    }
+
+    #[tokio::test]
+    async fn competing_deltas_use_the_server_base_and_only_the_winner_can_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, Some("work"));
+        let mut original = a_synced_device("mac");
+        original.content_hash = "local-scan-fingerprint".into();
+        let initial = services
+            .sync_device_context(target, original.clone())
+            .await
+            .unwrap();
+        let base = &initial.devices[0].content_hash;
+        assert_ne!(base, &original.content_hash);
+        let delta = |label: &str| {
+            let mut update = original.clone();
+            update.sections.notes.as_mut().unwrap()[0].title = label.to_owned();
+            update.base_hash = Some(base.clone());
+            update
+        };
+        let mut wrong = delta("Obsolete");
+        wrong.base_hash = Some(original.content_hash.clone());
+        assert_eq!(
+            services
+                .sync_device_context(target, wrong)
+                .await
+                .unwrap_err(),
+            uploads::STALE_BASE
+        );
+        let (left, right) = (delta("Left"), delta("Right"));
+        let (first, second) = tokio::join!(
+            services.sync_device_context(target, left.clone()),
+            services.sync_device_context(target, right.clone()),
+        );
+        let (winner, accepted, conflict) = match (first, second) {
+            (Ok(status), Err(reason)) => (left, status, reason),
+            (Err(reason), Ok(status)) => (right, status, reason),
+            _ => panic!("exactly one delta should win"),
+        };
+        assert_eq!(conflict, uploads::STALE_BASE);
+        assert_ne!(&accepted.devices[0].content_hash, base);
+        let watch = services.device_context_changes();
+        assert_eq!(
+            services
+                .sync_device_context(target, winner.clone())
+                .await
+                .unwrap(),
+            accepted
+        );
+        assert_eq!(
+            services.read_sealed_sections(person, "mac"),
+            winner.sections
+        );
+        assert_eq!(
+            services
+                .sync_device_context((person, Some("other")), winner.clone())
+                .await
+                .unwrap_err(),
+            uploads::STALE_BASE
+        );
+        assert!(!watch.has_changed().unwrap());
+        services
+            .clear_device_context(target, ClearDeviceContext::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            services
+                .sync_device_context(target, winner)
+                .await
+                .unwrap_err(),
+            uploads::STALE_BASE
+        );
+        assert!(!services.device_status(person).unwrap().has_context);
+    }
+
+    #[tokio::test]
+    async fn all_delta_batches_require_the_same_base_until_commit_and_exact_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, Some("work"));
+        let (mut first, mut last) = transfer("delta");
+        let mut original = a_synced_device("mac-1");
+        original.enabled_sources.clone_from(&first.enabled_sources);
+        let initial = services
+            .sync_device_context(target, original)
+            .await
+            .unwrap();
+        let base = initial.devices[0].content_hash.clone();
+        first.base_hash = Some(base.clone());
+        last.base_hash = Some(base.clone());
+        assert!(
+            services
+                .sync_device_context(target, first.clone())
+                .await
+                .is_err()
+        );
+        first.clear_disabled = false;
+        assert_eq!(
+            services
+                .sync_device_context(target, first.clone())
+                .await
+                .unwrap(),
+            initial
+        );
+        let mut missing = last.clone();
+        missing.base_hash = None;
+        assert!(services.sync_device_context(target, missing).await.is_err());
+        let mut stale = last.clone();
+        stale.base_hash = Some("stale".into());
+        assert_eq!(
+            services
+                .sync_device_context(target, stale)
+                .await
+                .unwrap_err(),
+            uploads::STALE_BASE
+        );
+        assert_eq!(services.device_status(person).unwrap(), initial);
+        let committed = services
+            .sync_device_context(target, last.clone())
+            .await
+            .unwrap();
+        assert_ne!(committed.devices[0].content_hash, base);
+        let watch = services.device_context_changes();
+        for part in [first.clone(), last.clone()] {
+            assert_eq!(
+                services.sync_device_context(target, part).await.unwrap(),
+                committed
+            );
+        }
+        let mut changed = last;
+        changed.sections.notes = Some(Vec::new());
+        assert!(services.sync_device_context(target, changed).await.is_err());
+        assert!(!watch.has_changed().unwrap());
+
+        // Removing the new section restores the original bytes. Its withdrawn
+        // consent still prevents a replay, even if the offered source list is edited.
+        let cleared = services
+            .clear_device_context(
+                target,
+                ClearDeviceContext {
+                    device_id: Some("mac-1".into()),
+                    source: Some(ContextSource::Reminders),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(cleared.devices[0].content_hash, base);
+        assert_eq!(
+            services
+                .sync_device_context(target, first.clone())
+                .await
+                .unwrap_err(),
+            uploads::STALE_BASE
+        );
+        first.enabled_sources = vec![ContextSource::Notes];
+        assert_eq!(
+            services
+                .sync_device_context(target, first)
+                .await
+                .unwrap_err(),
+            uploads::STALE_BASE
+        );
+        assert_eq!(services.device_status(person).unwrap(), cleared);
+    }
+
+    #[tokio::test]
+    async fn context_batches_commit_together_across_restart_and_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let person = owner.user_public_key;
+        let target = (&person, None);
+        let (first, last) = transfer("one");
+        let before = {
+            let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+            let services = PersonServices::of(host.workspaces());
+            let mut old = a_synced_device("mac-1");
+            old.content_hash.clone_from(&last.content_hash);
+            services.sync_device_context(target, old).await.unwrap();
+            let pending = services
+                .person_pending_device_distillation(&person, None)
+                .await
+                .unwrap();
+            let before = services
+                .record_device_context_distillation(
+                    &person,
+                    None,
+                    &pending.device_id,
+                    &pending.record_hash,
+                    "The original briefing",
+                    1,
+                )
+                .await
+                .unwrap();
+            let watch = services.device_context_changes();
+            assert_eq!(
+                services
+                    .sync_device_context(target, first.clone())
+                    .await
+                    .unwrap(),
+                before
+            );
+            assert!(!watch.has_changed().unwrap());
+            assert!(
+                services
+                    .person_pending_device_distillation(&person, None)
+                    .await
+                    .is_none()
+            );
+            assert!(
+                services
+                    .read_sealed_sections(&person, "mac-1")
+                    .reminders
+                    .is_none()
+            );
+            let staged = std::fs::read(services.uploads_dir(&person).join("mac-1.enc")).unwrap();
+            assert!(!staged.windows(8).any(|bytes| bytes == b"invoices"));
+            drop(services);
+            host.shutdown().await;
+            before
+        };
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        assert_eq!(
+            services
+                .sync_device_context(target, first.clone())
+                .await
+                .unwrap(),
+            before
+        );
+        let mut conflict = first;
+        conflict.sections.reminders = Some(Vec::new());
+        assert!(
+            services
+                .sync_device_context(target, conflict)
+                .await
+                .is_err()
+        );
+        let after = services
+            .sync_device_context(target, last.clone())
+            .await
+            .unwrap();
+        assert_ne!(
+            before.devices[0].content_hash,
+            after.devices[0].content_hash
+        );
+        assert!(after.distillation_pending);
+        assert!(!after.life_summary.contains("original briefing"));
+        let pending = services
+            .person_pending_device_distillation(&person, None)
+            .await
+            .unwrap();
+        assert!(pending.sections.notes.is_some());
+        assert!(pending.sections.reminders.is_some());
+        let watch = services.device_context_changes();
+        assert_eq!(
+            services.sync_device_context(target, last).await.unwrap(),
+            after
+        );
+        assert!(!watch.has_changed().unwrap());
+    }
+
+    #[tokio::test]
+    async fn context_batches_are_scoped_and_clearing_rejects_late_arrivals() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = owner.user_public_key;
+        let target = (&person, Some("a"));
+        let (first, last) = transfer("one");
+        assert!(
+            services
+                .sync_device_context(target, last.clone())
+                .await
+                .is_err()
+        );
+        services.sync_device_context(target, first).await.unwrap();
+        assert!(
+            services
+                .sync_device_context((&person, Some("b")), last.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            services
+                .sync_device_context((&[9; 32], Some("a")), last.clone())
+                .await
+                .is_err()
+        );
+        let mut other = last.clone();
+        other.device_id = "mac-2".into();
+        assert!(services.sync_device_context(target, other).await.is_err());
+        let (replacement, end) = transfer("two");
+        services
+            .sync_device_context(target, replacement)
+            .await
+            .unwrap();
+        assert!(services.sync_device_context(target, last).await.is_err());
+        let cleared = services
+            .clear_device_context(
+                target,
+                ClearDeviceContext {
+                    source: Some(ContextSource::Reminders),
+                    device_id: Some("mac-1".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!cleared.has_context);
+        assert!(services.sync_device_context(target, end).await.is_err());
+        assert!(
+            !services
+                .person_device_context_status(&person, None)
+                .has_context
+        );
+    }
+
+    #[tokio::test]
+    async fn source_withdrawal_retires_merged_summaries_and_stale_analysis() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = owner.user_public_key;
+        let target = (&person, None);
+        let (mut first, mut last) = transfer("legacy");
+        first.transfer = None;
+        last.transfer = None;
+        assert!(
+            !services
+                .sync_device_context(target, first)
+                .await
+                .unwrap()
+                .has_context
+        );
+        services.sync_device_context(target, last).await.unwrap();
+        let pending = services
+            .person_pending_device_distillation(&person, None)
+            .await
+            .unwrap();
+        assert!(pending.sections.reminders.is_some());
+        let done = services
+            .record_device_context_distillation(
+                &person,
+                None,
+                &pending.device_id,
+                &pending.record_hash,
+                "Old reminder summary",
+                2,
+            )
+            .await
+            .unwrap();
+        assert!(!done.distillation_pending);
+        assert!(done.distillation_stage.is_none());
+        let again = services
+            .sync_device_context(
+                target,
+                SyncDeviceContext {
+                    enabled_sources: done.devices[0].enabled_sources.clone(),
+                    ..a_synced_device("mac-1")
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(again, done);
+        let phone = a_synced_device("phone.2");
+        services.sync_device_context(target, phone).await.unwrap();
+        let analyzing = services
+            .person_pending_device_distillation(&person, None)
+            .await
+            .unwrap();
+        assert!(analyzing.sections.reminders.is_some());
+        assert!(services.is_current_device_distillation(&person, &analyzing));
+        let cleared = services
+            .clear_device_context(
+                target,
+                ClearDeviceContext {
+                    source: Some(ContextSource::Reminders),
+                    device_id: Some("mac-1".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!cleared.life_summary.contains("Old reminder summary"));
+        assert!(!services.is_current_device_distillation(&person, &analyzing));
+        assert!(
+            services
+                .record_device_context_distillation(
+                    &person,
+                    None,
+                    &analyzing.device_id,
+                    &analyzing.record_hash,
+                    "Old reminder summary",
+                    1,
+                )
+                .await
+                .is_err()
+        );
+        let next = services
+            .person_pending_device_distillation(&person, None)
+            .await
+            .unwrap();
+        assert!(next.sections.reminders.is_none());
+        assert!(next.sections.notes.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_chat_only_scan_uses_files_consent_and_withdrawal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, None);
+        let upload = SyncDeviceContext {
+            device_id: "mac".into(),
+            device_name: "Mac".into(),
+            enabled_sources: vec![ContextSource::Files],
+            clear_disabled: true,
+            sections: DeviceContextSections {
+                ai_chats: Some(vec![person_device_context::AiChatCandidateItem {
+                    content_hash: "chat".into(),
+                    preview: "Time for a review".into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let status = services.sync_device_context(target, upload).await.unwrap();
+        assert_eq!(status.devices[0].present_sources, [ContextSource::Files]);
+        assert_eq!(status.devices[0].item_counts["files"], 1);
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            pending.sections.ai_chats.as_ref().unwrap()[0].content_hash,
+            "chat"
+        );
+        services
+            .merge_ai_chat_decision_scores(person, &pending, &BTreeMap::from([("chat".into(), 95)]))
+            .await
+            .unwrap();
+
+        let cleared = services
+            .clear_device_context(
+                target,
+                ClearDeviceContext {
+                    source: Some(ContextSource::Files),
+                    device_id: Some("mac".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!cleared.has_context);
+        assert!(
+            services
+                .read_device_open_loops(person)
+                .ai_chat_decision_scores
+                .is_empty()
+        );
+        assert!(
+            services
+                .person_pending_device_distillation(person, None)
+                .await
+                .is_none()
+        );
+        assert!(
+            services
+                .merge_ai_chat_decision_scores(
+                    person,
+                    &pending,
+                    &BTreeMap::from([("chat".into(), 96)])
+                )
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn withdrawal_discards_mixed_profile_reports_on_both_clear_and_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, None);
+        let mut scan = a_synced_device("mac");
+        scan.enabled_sources.push(ContextSource::Profile);
+        scan.sections.profile = Some(person_device_context::ProfileData {
+            full_name: "Ada".to_owned(),
+            longitudinal_report: "A pattern from notes".into(),
+            company_signals: "A team inferred from notes".into(),
+            ..Default::default()
+        });
+        for explicit in [true, false] {
+            services
+                .sync_device_context(target, scan.clone())
+                .await
+                .unwrap();
+            assert!(
+                !services
+                    .read_sealed_sections(person, "mac")
+                    .profile
+                    .unwrap()
+                    .company_signals
+                    .is_empty()
+            );
+            if explicit {
+                services
+                    .clear_device_context(
+                        target,
+                        ClearDeviceContext {
+                            device_id: Some("mac".into()),
+                            source: Some(ContextSource::Notes),
+                        },
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                let mut update = scan.clone();
+                update.enabled_sources = vec![ContextSource::Profile];
+                update.clear_disabled = true;
+                update.sections.notes = None;
+                services.sync_device_context(target, update).await.unwrap();
+            }
+            let stored = services.read_sealed_sections(person, "mac");
+            let profile = stored.profile.unwrap();
+            assert_eq!(profile.full_name, "Ada");
+            assert!(stored.notes.is_none());
+            assert!(profile.longitudinal_report.is_empty());
+            assert!(profile.company_signals.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn withdrawn_evidence_stays_retired_if_ledger_cleanup_is_interrupted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, None);
+        let (first, last) = transfer("both");
+        services.sync_device_context(target, first).await.unwrap();
+        services.sync_device_context(target, last).await.unwrap();
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        let observed = |title: &str, source: &str| DistilledOpenLoop {
+            title: title.into(),
+            source_refs: vec![source.into()],
+            ..Default::default()
+        };
+        let inputs = [
+            observed("Send expense report", "src:rem-001"),
+            observed("Confirm meeting time", "src:note-001"),
+        ];
+        services
+            .reconcile_device_open_loops(person, &pending, None, &inputs, &[])
+            .await
+            .unwrap();
+        services
+            .resolve_device_open_loop(
+                person,
+                &ResolveLoopRequest {
+                    loop_ref: "Reserve tickets".into(),
+                    ..Default::default()
+                },
+                "person",
+            )
+            .await
+            .unwrap();
+        services
+            .reconcile_device_executive_intel(
+                person,
+                &pending,
+                None,
+                None,
+                None,
+                Some(person_device_context::ExecutiveDossierRecord::default()),
+            )
+            .await
+            .unwrap();
+        let old = services.load_device_open_loops(person).unwrap();
+        assert_eq!(old.items.len(), 3);
+        assert!(old.executive_dossier.is_some());
+        services
+            .clear_device_context(
+                target,
+                ClearDeviceContext {
+                    source: Some(ContextSource::Reminders),
+                    device_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Simulate a stop after the metadata commit, before rewriting the
+        // separately sealed ledger. Ordinary reads and new writes must agree.
+        services.write_device_open_loops(person, &old).unwrap();
+        let kept = services.read_device_open_loops(person);
+        assert!(kept.executive_dossier.is_none());
+        assert_eq!(kept.items.len(), 2);
+        assert!(
+            kept.items
+                .iter()
+                .any(|item| item.title == "Confirm meeting time")
+        );
+        assert!(
+            kept.items
+                .iter()
+                .any(|item| item.title == "Reserve tickets" && item.state.is_closed())
+        );
+        let current = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        services
+            .reconcile_device_open_loops(person, &current, None, &inputs[1..], &[])
+            .await
+            .unwrap();
+        assert_eq!(services.read_device_open_loops(person).items.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_queued_clear_prevents_an_obsolete_analysis_from_publishing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let target = (person, None);
+        services
+            .sync_device_context(target, a_synced_device("mac"))
+            .await
+            .unwrap();
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        let incoming = [DistilledOpenLoop {
+            title: "Obsolete observation".into(),
+            source_refs: vec!["src:note-001".into()],
+            ..Default::default()
+        }];
+        // Poll both requests while the preceding write holds the lock. The
+        // analysis sees valid inputs when it queues behind the clear.
+        let write = DeviceContextWrite::acquire(person).await;
+        let (clear, analysis, ()) = tokio::join!(biased;
+            services.clear_device_context(target, ClearDeviceContext::default()),
+            services.reconcile_device_open_loops(person, &pending, None, &incoming, &[]),
+            async { drop(write); }
+        );
+        assert!(!clear.unwrap().has_context);
+        assert_eq!(analysis.unwrap_err(), ERR_STALE_ANALYSIS);
+        assert!(
+            services
+                .reconcile_device_operational_intel(person, &pending, None, &[], &[], "obsolete")
+                .await
+                .is_err()
+        );
+        assert!(
+            services
+                .reconcile_device_executive_intel(
+                    person,
+                    &pending,
+                    None,
+                    None,
+                    None,
+                    Some(person_device_context::ExecutiveDossierRecord::default())
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            services
+                .bind_device_open_loop_proposal(person, &pending, "loop", "proposal")
+                .await
+                .is_err()
+        );
+        let book = services.read_device_open_loops(person);
+        assert!(
+            book.items.is_empty() && book.pulses.is_empty() && book.executive_dossier.is_none()
+        );
+        assert!(
+            services
+                .recall_knowledge_for_turn(person, None, "Obsolete observation", 1024, 1)
+                .is_none_or(|report| !report.contains("Obsolete observation"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delegated_agent_cannot_finish_its_persons_context_transfer() {
+        use crate::fixtures::{asking, caller, hosted, settled};
+        use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let (workspace, id, actions) = hosted(host.workspaces()).await;
+        let provider = actions.device_page(id, &owner);
+        let person = caller(&owner).in_workspace(&workspace);
+        let agent = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(&workspace)
+            .delegated_to("helper");
+        let sync = |batch: &SyncDeviceContext| {
+            let mut request = asking("", serde_json::to_value(batch).unwrap());
+            request.target = person_device_context::target(person_device_context::SYNC);
+            request
+        };
+        let (first, last) = transfer("authorized");
+        let status = |receipt: ReceiptStatus| match receipt {
+            ReceiptStatus::Completed { output } => {
+                serde_json::from_value::<DeviceContextStatus>(output.value.unwrap()).unwrap()
+            }
+            other => panic!("expected a completed device context sync, got {other:?}"),
+        };
+        let start = settled(provider.invoke(&person, sync(&first)))
+            .await
+            .unwrap();
+        assert!(!status(start.status).has_context);
+        assert!(matches!(
+            settled(provider.invoke(&agent, sync(&last))).await,
+            Err(ActionCallError::UnknownAction)
+        ));
+        let finish = settled(provider.invoke(&person, sync(&last)))
+            .await
+            .unwrap();
+        assert_eq!(status(finish.status).devices[0].present_sources.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_scan_retains_an_unavailable_enabled_source_and_clears_explicit_withdrawals() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = owner.user_public_key;
+        let target = (&person, None);
+        let (first, last) = transfer("initial");
+        services.sync_device_context(target, first).await.unwrap();
+        services
+            .sync_device_context(target, last.clone())
+            .await
+            .unwrap();
+        let mut update = last;
+        update.transfer = None;
+        update.clear_disabled = true;
+        let unchanged = services
+            .sync_device_context(target, update.clone())
+            .await
+            .unwrap();
+        assert!(
+            unchanged.devices[0]
+                .present_sources
+                .contains(&ContextSource::Reminders)
+        );
+        update
+            .enabled_sources
+            .retain(|s| *s != ContextSource::Reminders);
+        let reduced = services
+            .sync_device_context(target, update.clone())
+            .await
+            .unwrap();
+        assert_eq!(reduced.devices[0].present_sources, [ContextSource::Notes]);
+        update.sections.notes = Some(Vec::new());
+        let empty = services.sync_device_context(target, update).await.unwrap();
+        assert!(!empty.has_context && !empty.distillation_pending);
+        assert!(empty.life_summary.is_empty() && empty.distillation_stage.is_none());
+    }
+
+    #[tokio::test]
+    async fn corrupt_metadata_never_authorizes_reads_or_writes_even_after_a_cache_hit() {
+        use crate::fixtures::{asking, caller, hosted, settled};
+        use tilo_actions::remote::ActionProvider as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let (workspace, id, actions) = hosted(host.workspaces()).await;
+        let provider = actions.device_page(id, &owner);
+        let person = &owner.user_public_key;
+        let who = caller(&owner).in_workspace(&workspace);
+        let target = (person, Some(workspace.as_str()));
+        let before = services
+            .sync_device_context(target, a_synced_device("mac-1"))
+            .await
+            .unwrap();
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        let (first, last) = transfer("new");
+        services.sync_device_context(target, first).await.unwrap();
+        let meta = services.device_context_meta_path(person);
+        let saved = std::fs::read(&meta).unwrap();
+        let raw = services.device_context_blob_dir(person).join("mac-1.enc");
+        let sealed = std::fs::read(&raw).unwrap();
+        let watch = services.device_context_changes();
+        std::fs::write(&meta, br#"{"devices":"private invalid metadata"}"#).unwrap();
+        for (action, args) in [
+            (person_device_context::STATUS, serde_json::json!({})),
+            (
+                person_device_context::READ,
+                serde_json::json!({"section":"all"}),
+            ),
+            (
+                person_device_context::SEARCH,
+                serde_json::json!({"query":"plan"}),
+            ),
+            (person_device_context::OPEN_LOOPS, serde_json::json!({})),
+            (
+                person_device_context::DISTILL,
+                serde_json::json!({"holdIntro":true}),
+            ),
+            (
+                person_device_context::SYNC,
+                serde_json::to_value(&last).unwrap(),
+            ),
+            (person_device_context::CLEAR, serde_json::json!({})),
+        ] {
+            let mut request = asking("", args);
+            request.target = person_device_context::target(action);
+            assert!(
+                matches!(
+                    settled(provider.invoke(&who, request)).await,
+                    Err(ActionCallError::Refused { reason }) if !reason.contains("private invalid metadata")
+                ),
+                "{action} must refuse damaged metadata without quoting it"
+            );
+        }
+        assert!(!services.is_device_onboarding_held(person));
+        assert!(!services.is_current_device_distillation(person, &pending));
+        assert!(
+            services
+                .person_device_context_for_turn(person, None)
+                .is_none()
+        );
+        assert!(
+            services
+                .person_pending_device_distillation(person, None)
+                .await
+                .is_none()
+        );
+        assert!(
+            services
+                .record_device_context_distillation(
+                    person,
+                    None,
+                    &pending.device_id,
+                    &pending.record_hash,
+                    "obsolete summary",
+                    1
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(&meta).unwrap(),
+            br#"{"devices":"private invalid metadata"}"#
+        );
+        assert_eq!(std::fs::read(&raw).unwrap(), sealed);
+        assert!(!watch.has_changed().unwrap());
+
+        std::fs::write(&meta, saved).unwrap();
+        assert_eq!(services.device_status(person).unwrap(), before);
+        let recovered = services.sync_device_context(target, last).await.unwrap();
+        assert_eq!(recovered.devices[0].present_sources.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn unindexed_snapshots_survive_restart_and_an_unreadable_or_missing_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let person = &owner.user_public_key;
+        let target = (person, None);
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        services
+            .sync_device_context(target, a_synced_device("mac"))
+            .await
+            .unwrap();
+        let meta = services.device_context_meta_path(person);
+        let saved = std::fs::read(&meta).unwrap();
+        let raw = services.device_context_blob_dir(person).join("mac.enc");
+        let sealed = std::fs::read(&raw).unwrap();
+        drop(services);
+        host.shutdown().await;
+        std::fs::write(&meta, b"{").unwrap();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        for damaged in [b"{".as_slice(), b"{}", b"[]"] {
+            std::fs::write(&meta, damaged).unwrap();
+            assert!(
+                services
+                    .sync_device_context(target, a_synced_device("mac"))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(&meta).unwrap(), damaged);
+        }
+        std::fs::remove_file(&meta).unwrap();
+        assert!(
+            services
+                .sync_device_context(target, a_synced_device("mac"))
+                .await
+                .is_err()
+        );
+        assert!(!meta.exists());
+        assert_eq!(std::fs::read(&raw).unwrap(), sealed);
+        std::fs::write(&meta, saved).unwrap();
+        assert!(services.device_status(person).unwrap().has_context);
+    }
+
+    #[tokio::test]
+    async fn a_failed_snapshot_commit_keeps_the_previous_revision_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = owner.user_public_key;
+        let target = (&person, None);
+        let before = services
+            .sync_device_context(target, a_synced_device("mac-1"))
+            .await
+            .unwrap();
+        let (first, last) = transfer("interrupted");
+        services.sync_device_context(target, first).await.unwrap();
+        // Reject an unreadable metadata path before even preparing the inactive slot.
+        let meta = services.device_context_meta_path(&person);
+        let prior = meta.with_extension("previous");
+        std::fs::rename(&meta, &prior).unwrap();
+        std::fs::create_dir(&meta).unwrap();
+        assert!(
+            services
+                .sync_device_context(target, last.clone())
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir(&meta).unwrap();
+        std::fs::rename(&prior, &meta).unwrap();
+        // Also force failure after sealing but before the publication point.
+        let mut oversized = a_synced_device("mac-1");
+        oversized.enabled_sources = vec![ContextSource::Notes; 80_000];
+        oversized.sections.notes.as_mut().unwrap()[0].title = "Unpublished".into();
+        assert_eq!(
+            services
+                .sync_device_context(target, oversized)
+                .await
+                .unwrap_err(),
+            ERR_META_TOO_LARGE
+        );
+        assert!(
+            services
+                .sections_dir(&person, true)
+                .join("mac-1.enc")
+                .is_file()
+        );
+        assert_eq!(services.person_device_context_status(&person, None), before);
+        assert!(
+            services
+                .read_sealed_sections(&person, "mac-1")
+                .reminders
+                .is_none()
+        );
+        let recovered = services.sync_device_context(target, last).await.unwrap();
+        assert_eq!(recovered.devices[0].present_sources.len(), 2);
     }
 
     /// A person's device context is sealed under the key of the device serving it, which the
@@ -1513,6 +3079,16 @@ mod tests {
         let elsewhere = other.person_settings_root(&person).join("device-context");
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::fs::copy(blobs.join("mac-1.enc"), elsewhere.join("mac-1.enc")).unwrap();
+        std::fs::copy(blobs.join("meta.json"), elsewhere.join("meta.json")).unwrap();
+        assert!(
+            other
+                .committed_sections(
+                    &person,
+                    &services.load_device_context_store(&person).unwrap(),
+                    "mac-1"
+                )
+                .is_err()
+        );
         assert!(other.read_sealed_sections(&person, "mac-1").notes.is_none());
     }
 }

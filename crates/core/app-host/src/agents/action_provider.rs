@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tilo_action_services::workspace_activity;
 use tilo_actions::remote::{
     ActionCallError, Caller, CatalogueProvider, CatalogueQuery, InvokeRequest, Pending,
-    RemoteActionTarget, pending, person_device_context,
+    RemoteActionTarget, pending, person_device_context, person_knowledge,
 };
 use tilo_actions::{ActionOutput, InvocationUpdate};
 use tilo_person_services::PersonServices;
@@ -30,6 +30,21 @@ pub struct TurnAssistant {
     workspace: String,
     workspace_id: WorkspaceId,
     initiative: Option<Arc<Initiative>>,
+    private_context: Option<PrivateContext>,
+}
+
+#[derive(Clone)]
+struct PrivateContext {
+    owner: [u8; 32],
+    agent: tilo_member_types::MemberId,
+    conversation: String,
+}
+
+fn is_personal_context(resource: &str) -> bool {
+    matches!(
+        resource,
+        person_device_context::RESOURCE | person_knowledge::RESOURCE
+    )
 }
 
 impl TurnAssistant {
@@ -39,13 +54,33 @@ impl TurnAssistant {
         workspace: &str,
         workspace_id: WorkspaceId,
         initiative: Option<Arc<Initiative>>,
+        turn: &Turn,
     ) -> Arc<Self> {
         Arc::new(Self {
             workspaces: workspaces.clone(),
             workspace: workspace.to_owned(),
             workspace_id,
             initiative,
+            private_context: turn.context_owner().map(|owner| PrivateContext {
+                owner,
+                agent: turn.agent.member(),
+                conversation: turn.conversation.clone(),
+            }),
         })
+    }
+
+    async fn may_recall(&self, caller: &Caller) -> bool {
+        let Some(access) = &self.private_context else {
+            return false;
+        };
+        caller.is_engine_turn_here()
+            && caller.acting().member_id() == Some(&access.agent)
+            && caller.workspace() == Some(self.workspace.as_str())
+            && caller
+                .turn()
+                .is_some_and(|at| at.conversation == access.conversation)
+            && super::turn_context::owns_workspace(&self.workspaces, &access.owner, &self.workspace)
+                .await
     }
 
     async fn take(
@@ -53,6 +88,12 @@ impl TurnAssistant {
         caller: &Caller,
         request: &InvokeRequest,
     ) -> Result<InvocationUpdate, ActionCallError> {
+        if request.target.provider == ASSISTANT_PROVIDER
+            && is_personal_context(&request.target.address.resource)
+            && !self.may_recall(caller).await
+        {
+            return Err(ActionCallError::UnknownAction);
+        }
         let services = PersonServices::of(&self.workspaces);
         let policy = self.agent_policy(caller).await;
         let hosted = HostedTurn {
@@ -69,9 +110,8 @@ impl TurnAssistant {
                 serde_json::from_value::<person_device_context::ResolveLoopResult>(value.clone())
         {
             let ids: Vec<String> = res.item.linked_proposal_id.into_iter().collect();
-            let titles = vec![res.item.title];
             let resolved = initiative
-                .resolve_context_proposals(self.workspace_id, caller, &ids, &titles)
+                .resolve_context_proposals(self.workspace_id, caller, &ids)
                 .await;
             if resolved > 0 {
                 tracing::debug!(
@@ -140,8 +180,9 @@ impl TurnProvider for TurnAssistant {
                 caller: &caller,
                 policy: policy.as_ref(),
             };
+            let include_context = wanted == ASSISTANT_PROVIDER && this.may_recall(&caller).await;
             let rows: Vec<_> = PersonServices::of(&this.workspaces)
-                .hosted_assistant_rows(&hosted)
+                .hosted_assistant_rows(&hosted, include_context)
                 .await
                 .into_iter()
                 .filter(|r| r.provider == wanted)
@@ -180,6 +221,7 @@ pub(super) fn attach_turn_providers(
         &scope.workspace,
         scope.workspace_id,
         initiative.clone(),
+        turn,
     );
     scope.provider = scope.provider.clone().answering(assistant);
     if let Some(skills) = TurnSkills::for_turn(
@@ -200,9 +242,99 @@ pub(super) fn attach_turn_providers(
         trace,
     );
     scope.provider = scope.provider.clone().answering(shortcuts);
-    if let Some(init) = initiative {
-        let provider =
-            super::initiative::TurnInitiative::new(init, &scope.workspace, scope.workspace_id);
+    if let Some(init) = initiative
+        && let Some(provider) =
+            super::initiative::TurnInitiative::for_turn(init, scope.workspace_id, turn)
+    {
         scope.provider = scope.provider.clone().answering(Arc::new(provider));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "fixture assertions")]
+
+    use crate::agents::{
+        Ask, FixedKeys, ServerAgents, assistant, device_turn_tests, going, invocation_of,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use tilo_actions::remote::{
+        ActionProvider, InvokeArgument, ReceiptStatus, TestProvider,
+        person_device_context as context, person_knowledge as knowledge,
+    };
+    use tilo_workspace_service::workspaces::fixtures::admit;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn personal_tools_require_private_scope_at_each_call() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (host, workspace, person) = device_turn_tests::scout_on_a_device(scratch.path()).await;
+        let ws = host.workspaces();
+        let broker = Arc::new(TestProvider::new());
+        let engine = ServerAgents::on_device(ws.clone(), broker.clone(), Arc::new(FixedKeys));
+        let mut turn = going::tests::wrote("What do I need to know?");
+        turn.person = person;
+        turn.agent = assistant::assistant_of(ws, &workspace, &ws.device_cert().user_public_key)
+            .await
+            .unwrap()
+            .unwrap();
+        let Ask::Triggered(place) = &turn.ask;
+        turn.conversation = place.conversation();
+        // Start a private turn and a public turn with the same owner and agent.
+        // Calling a hidden address directly must not grant access.
+        let mut public = engine.scope(&workspace, &turn).await.unwrap();
+        engine
+            .attach_tools(&mut public, &turn, Arc::new(AtomicBool::default()), None)
+            .await;
+        let public_caller = public.reply(&turn).caller;
+        turn.private = true;
+        let mut private = engine.scope(&workspace, &turn).await.unwrap();
+        engine
+            .attach_tools(&mut private, &turn, Arc::new(AtomicBool::default()), None)
+            .await;
+        let private_caller = private.reply(&turn).caller;
+        let targets = [
+            context::target(context::STATUS),
+            knowledge::target(knowledge::STATUS),
+        ];
+        for target in &targets {
+            let req = || invocation_of(target.clone(), InvokeArgument::None);
+            let denied = public
+                .provider
+                .invoke(&public_caller, req())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(denied.status, ReceiptStatus::Rejected { .. }),
+                "{denied:?}"
+            );
+            let admitted = private
+                .provider
+                .invoke(&private_caller, req())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(admitted.status, ReceiptStatus::Completed { .. }),
+                "{admitted:?}"
+            );
+        }
+        admit(ws, &workspace, ws.device_cert(), 89).await;
+        for target in targets {
+            let req = invocation_of(target, InvokeArgument::None);
+            let denied = private
+                .provider
+                .invoke(&private_caller, req)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(denied.status, ReceiptStatus::Rejected { .. }),
+                "{denied:?}"
+            );
+        }
+        assert!(broker.asked().is_empty());
+        host.shutdown().await;
     }
 }

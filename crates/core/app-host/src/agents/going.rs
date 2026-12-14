@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tilo_lock::MutexRecover as _;
+use tilo_workspace_agent::{Agent, Stands, WorkspaceAgents};
 
 use super::{Ask, Turn};
 
@@ -55,6 +56,9 @@ pub(super) struct Going {
     person: String,
     /// Set by that person's stop: the cancel of the invocation that began the turn.
     stop: Arc<AtomicBool>,
+    /// A note can start an agent again after it was stopped. Seeing that same stop
+    /// in the roster while the new job starts does not stop the new job.
+    previous_stop: Option<i64>,
     /// The stops of the invocations whose asks it went on with: a cancel of any of them stops it
     /// at its next step.
     stops: Mutex<Vec<Arc<AtomicBool>>>,
@@ -255,6 +259,31 @@ impl Turns {
         self.going() == 0
     }
 
+    /// The roster has accepted a stop for this worker. Cancel only its turns in this
+    /// workspace, including a model request currently in flight.
+    pub(super) fn stop_agent(&self, workspace: &str, agent: &str) {
+        for ((held_in, by, _), turn) in self.going.lock_recover().iter() {
+            if held_in == workspace && by == agent {
+                turn.stop.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// The stop may have been made through another device or by a person directly.
+    pub(super) fn follow_stops(&self, workspace: &str, roster: &WorkspaceAgents) {
+        let held = self.going.lock_recover();
+        for ((held_in, by, _), turn) in held.iter() {
+            if held_in == workspace
+                && let Some(since) = roster
+                    .get(&tilo_resource::Id::from_raw(by.clone()))
+                    .and_then(stopped_since)
+                && turn.previous_stop != Some(since)
+            {
+                turn.stop.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
     /// Begin `turn` in `workspace`, unless a turn of its agent goes in its place already.
     #[cfg(test)]
     pub(super) fn enter(self: &Arc<Self>, workspace: &str, turn: &Turn) -> Entered {
@@ -281,6 +310,7 @@ impl Turns {
             ask: Mutex::new(turn.ask.clone()),
             person: turn.person.clone(),
             stop,
+            previous_stop: stopped_since(&turn.agent),
             stops: Mutex::default(),
             over: AtomicBool::new(false),
             ended: tokio::sync::Notify::new(),
@@ -299,14 +329,17 @@ impl Turns {
     }
 }
 
+fn stopped_since(agent: &Agent) -> Option<i64> {
+    let sub = agent.sub.as_ref()?;
+    (sub.stands == Stands::Stopped).then_some(sub.since)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     #![allow(
         clippy::panic,
         reason = "in a test this is the assertion, not a hazard"
     )]
-
-    use tilo_workspace_agent::Agent;
 
     use super::*;
 
@@ -324,6 +357,7 @@ pub(super) mod tests {
                 record: "ada with scout".to_owned(),
                 item: message.to_owned(),
                 change: message.to_owned(),
+                assignment_generation: None,
             }),
             conversation: "ada with scout".to_owned(),
             cause: message.to_owned(),
@@ -353,6 +387,50 @@ pub(super) mod tests {
             Entered::Goes(going) => going,
             Entered::Began(_) | Entered::Closed => panic!("no turn goes in its place"),
         }
+    }
+
+    #[test]
+    fn a_team_stop_reaches_the_worker_here_only_and_a_later_job_can_start() {
+        let turns = Arc::new(Turns::default());
+        let job = wrote("look up a result");
+        let here = begun(&turns, &job);
+        let mut elsewhere = job.clone();
+        elsewhere.conversation = "another conversation".to_owned();
+        let also_here = begun(&turns, &elsewhere);
+        let mut other_worker = job.clone();
+        other_worker.agent.id.0 = "another-agent".to_owned();
+        let other = begun(&turns, &other_worker);
+        let Entered::Began(there) = turns.enter("other-workspace", &job) else {
+            panic!("the same worker name is independent in another workspace")
+        };
+        let model_stop = here.stop_flag();
+        turns.stop_agent("w", "scout");
+        assert!(model_stop.load(Ordering::SeqCst));
+        assert!(here.stopped() && also_here.stopped());
+        assert!(!other.stopped() && !there.stopped());
+        drop(here);
+        let next = begun(&turns, &job);
+        assert!(!next.stopped());
+    }
+
+    #[test]
+    fn a_remote_stop_does_not_stop_a_new_turn_that_already_saw_it() {
+        let turns = Arc::new(Turns::default());
+        let mut job = wrote("review");
+        let first = begun(&turns, &job);
+        let mut roster = WorkspaceAgents::default();
+        job.agent.sub = Some(tilo_workspace_agent::Sub {
+            stands: Stands::Stopped,
+            since: 157,
+            ..Default::default()
+        });
+        roster.agents.push(job.agent.clone());
+        turns.follow_stops("w", &roster);
+        assert!(first.stopped());
+        drop(first);
+        let next = begun(&turns, &job);
+        turns.follow_stops("w", &roster);
+        assert!(!next.stopped());
     }
 
     /// A stopping server begins no turn, still hands a going one what its person wrote, and is

@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::Value;
 use tilo_agent_session::model::{CallCause, CauseKind};
 use tilo_agent_turn::Answer;
 use tilo_lock::MutexRecover as _;
@@ -108,17 +107,7 @@ impl TurnLoopState {
 
     #[must_use]
     pub fn can_run_in_parallel(&self, call: &ToolCall) -> bool {
-        self.reads.lock_recover().contains(&call.name)
-            || (call.name == "tilo_do"
-                && call.input.get("calls").is_none()
-                && call.input.get("reply_if_ok").is_none()
-                && call.input.get("reply_if_asked").is_none()
-                && call
-                    .input
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .is_some_and(offered::is_read_only_action_path))
-            || offered::can_run_in_parallel(call)
+        offered::can_run_in_parallel(&self.reads.lock_recover(), call)
     }
 
     pub fn note_hint(&self, reply_if_ok: Option<String>, reply_if_asked: Option<String>) {
@@ -165,7 +154,7 @@ impl TurnLoopState {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -187,10 +176,9 @@ mod tests {
 
         let state = TurnLoopState::new(HashSet::from(["custom_read".to_owned()]));
         assert!(state.can_run_in_parallel(&call("custom_read", json!({}))));
-        assert!(state.can_run_in_parallel(&call(
-            "tilo_do",
-            json!({"path": "mail/inbox#list-messages"})
-        )));
+        state.set_reads(HashSet::from(["tilo_read".to_owned()]));
+        assert!(!state.can_run_in_parallel(&call("custom_read", json!({}))));
+        assert!(state.can_run_in_parallel(&call("tilo_read", json!({"path": "mail/inbox"}))));
         assert!(!state.can_run_in_parallel(&call("tilo_do", json!({"path": "mail/inbox#send"}))));
 
         state.on_round_calls_start();

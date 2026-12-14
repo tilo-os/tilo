@@ -30,7 +30,36 @@ pub const MESSAGE: &str = "tl.so.tilo.chat.Message";
 pub const TASKS: &str = "so.tilo.tasks";
 /// The kind of a task of [`TASKS`].
 pub const TASK: &str = "tl.so.tilo.tasks.Task";
-/// tilolang Mail, whose received messages an agent answers.
+/// The token Tasks replaces only when assigning work or resuming it.
+pub const ASSIGNMENT: &str = "assignment_generation";
+
+/// Replaying a change reuses its assignment. A task written by an older package has
+/// no token and keeps its original, per-item turn identity.
+#[must_use]
+pub fn assignment_generation(event: &tilo_automation::dispatch::DocumentEvent) -> Option<&str> {
+    if event.kind != TASK {
+        return None;
+    }
+    event
+        .after
+        .as_ref()?
+        .get(ASSIGNMENT)?
+        .as_str()
+        .filter(|token| !token.is_empty())
+}
+
+/// The agent shortcut's only step, including the form older devices saved. Other
+/// automations on the same task still fire once for a batch as a whole.
+#[must_use]
+pub fn answers_change(shortcut: &Shortcut) -> bool {
+    matches!(shortcut.steps.as_slice(),
+        [Step { kind: StepKind::Invoke { action, .. }, .. }]
+        if action.app == tilo_workspace_agent::OWNER
+            && action.kind == AGENT_KIND
+            && action.action == ANSWER)
+}
+
+/// tilolang Mail, where a new arrival can receive an unsent draft.
 pub const MAIL: &str = "so.tilo.mail";
 /// The kind of a message of [`MAIL`].
 pub const MAIL_MESSAGE: &str = "tl.so.tilo.mail.Message";
@@ -66,6 +95,12 @@ pub fn shortcut_id(agent: &str) -> String {
     format!("agent-{agent}")
 }
 
+/// A worker's own trigger, for direct mentions and explicit assignments.
+#[must_use]
+pub fn mention_shortcut_id(agent: &str) -> String {
+    format!("sub-agent-{agent}")
+}
+
 /// The id of the shortcut that makes `agent` watch a workspace's chat.
 #[must_use]
 pub fn moderation_shortcut_id(agent: &str) -> String {
@@ -80,6 +115,51 @@ pub const DISCUSSION: &str = "so.tilo.lang.discussion";
 /// task's assignee, the person of a direct conversation), each kept as JSON text.
 fn named(agent: &str, person: &str) -> String {
     names(&tilo_member_types::MemberId::agent(agent, person))
+}
+
+fn mention(who: (&str, &str)) -> TriggerSpec {
+    watch(
+        who,
+        MESSAGE,
+        "item.body",
+        Test::Has(json!(named(who.0, who.1))),
+    )
+}
+
+/// An explicit new assignment or resume is allowed to come from the agent itself. This
+/// lets an agent delegate a piece to itself, without following its own session bookkeeping.
+/// The store's change, not a verb's spelling or the current value alone, decides what was
+/// written. A copy of the agent's own work must still not ask it to do the work again.
+fn assignment((agent, person): (&str, &str)) -> TriggerSpec {
+    let member =
+        String::from_utf8_lossy(&tilo_member_types::MemberId::agent(agent, person).actor_bytes())
+            .into_owned();
+    TriggerSpec::ResourceChanged {
+        kind: TASK.to_owned(),
+        actions: Vec::new(),
+        fields: Vec::new(),
+        by: ActorFilter::Anyone,
+        filter: ChangeFilter::of([
+            ("origin", Test::IsNot(json!(member))),
+            ("item.assignee", Test::Has(json!(named(agent, person)))),
+            ("item.$changed", Test::Has(json!(ASSIGNMENT))),
+            ("item.assignment_generation", Test::IsNot(json!(""))),
+            ("item.done", Test::IsNot(json!(true))),
+        ]),
+    }
+}
+
+/// A sub-agent answers jobs and notes addressed to it in Chat, and tasks handed
+/// explicitly to it. It has no standing inbox or direct conversation trigger.
+#[must_use]
+pub fn mentions(agent: &str, person: &str, name: &str) -> Shortcut {
+    let who = (agent, person);
+    answering(
+        who,
+        mention_shortcut_id(agent),
+        name.to_owned(),
+        vec![mention(who), assignment(who)],
+    )
 }
 
 /// What names `member` inside an actor a field holds, kept as JSON text: its id without the
@@ -98,10 +178,9 @@ pub fn names(member: &tilo_member_types::MemberId) -> String {
 
 /// The triggers a new agent comes with, as one shortcut named after it whose one step starts
 /// the agent's turn on the change that fired it: a message that mentions it, a message in its
-/// direct conversation, a task assigned to it, and a message that arrived in the workspace's
-/// mailbox. Each leaves out the agent's own changes and a copy of one carried back from
-/// elsewhere, so its answer never starts it again; a message its person's host hands it, written
-/// as the event's own step and not as the agent, does.
+/// direct conversation, a task assigned to it, and new unread mail in the workspace's
+/// mailbox. Only an explicit assignment or resume asks it to answer its own work. An
+/// event's instruction from its person's host also starts it.
 #[must_use]
 pub fn triggers(agent: &str, person: &str, name: &str) -> Shortcut {
     let who = (agent, person);
@@ -111,12 +190,7 @@ pub fn triggers(agent: &str, person: &str, name: &str) -> Shortcut {
         name.to_owned(),
         vec![
             // A message whose text mentions it, in any conversation.
-            watch(
-                who,
-                MESSAGE,
-                "item.body",
-                Test::Has(json!(named(agent, person))),
-            ),
+            mention(who),
             // A message in its direct conversation: it is one of the conversation's people,
             // kept as the set's actor text. Its own answer, made by the agent, leaves it out; an
             // event's instruction, made by the event's own run, is a message to answer.
@@ -134,25 +208,32 @@ pub fn triggers(agent: &str, person: &str, name: &str) -> Shortcut {
                 "item.$in.$in.people",
                 Test::Has(json!(named(agent, person))),
             ),
-            // A task given to it.
-            watch(
+            // Keep the original index (and therefore the firing identity) for older packages.
+            watching(
                 who,
                 TASK,
-                "item.assignee",
-                Test::Has(json!(named(agent, person))),
+                Vec::new(),
+                vec![
+                    ("item.assignee", Test::Has(json!(named(agent, person)))),
+                    // Every text token contains the empty string. Check this field alone,
+                    // so a task mentioning the field's name in its notes is still offered.
+                    ("item.assignment_generation", Test::Lacks(json!(""))),
+                ],
             ),
-            // A message that arrived in the workspace's mailbox: written by Mail's outside
-            // origin, not by anyone here, and not the account's own copy of what it sent, which
-            // an answer of the agent's comes back as once the server keeps it.
+            // The connector distinguishes a delivery from a replay, import or backfill.
+            // Never ask an agent to process drafts, junk or sent mail on this trigger.
             watching(
                 who,
                 MAIL_MESSAGE,
                 Vec::new(),
                 vec![
                     ("incoming_message", Test::Is(json!(true))),
-                    ("item.mailbox", Test::IsNot(json!("sent"))),
+                    ("item.mailbox", Test::Is(json!("inbox"))),
+                    ("item.unread", Test::Is(json!(true))),
+                    ("item.inbox_arrival", Test::Is(json!(true))),
                 ],
             ),
+            assignment(who),
         ],
     )
 }
@@ -328,6 +409,7 @@ mod tests {
         for shortcut in [
             triggers("scout", "person", "Scout"),
             moderates("scout", "person", "Scout"),
+            mentions("scout", "person", "Scout"),
         ] {
             let [step] = shortcut.steps.as_slice() else {
                 panic!("one step: {:?}", shortcut.steps);

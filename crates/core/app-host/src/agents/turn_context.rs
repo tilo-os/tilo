@@ -6,9 +6,9 @@ use std::sync::Mutex;
 
 use tilo_actions::remote::person_day::{self, Day, DayTime, DayWindow, TimeZone};
 use tilo_actions::remote::person_device_context::ContextSource;
-use tilo_actions::remote::person_events::EventView;
 use tilo_actions::remote::person_telling::Importance;
 use tilo_automation::Shortcut;
+use tilo_broker_core::services::WorkspaceAuthority as _;
 use tilo_lock::ttl_map::TtlMap;
 use tilo_person_services::PersonServices;
 use tilo_workspace_agent::Agent;
@@ -18,6 +18,7 @@ use super::Turn;
 use super::device_context::{
     self, DISTILL_ATTEMPT_TTL, DistillAttemptKey, MAX_DISTILL_ATTEMPT_ENTRIES,
 };
+use super::events;
 use super::intro::{
     INTRO_ATTEMPT_TTL, IntroAttemptKey, MAX_INTRO_ATTEMPT_ENTRIES, MAX_NO_MODEL_ENTRIES,
     NO_MODEL_RECHECK, NoModelKey, OFFER_FOLLOWUP_TTL,
@@ -135,17 +136,26 @@ pub const ACTIVITY_TOLD: &str = " When your person asks what happened while they
      decided, call `tilo_do` on `tilo.activity/workspace.activity#explain`. When they ask what \
      teammates are working on, call `tilo_do` on `tilo.activity/workspace.activity#ambient` (`{}`).";
 
-pub const EVENTS_TOLD: &str = " Scheduled reminders and recurring assistant wakes live on \
-     `tilo.events/events` (`#set-up({name, when, instruction, onlyIf?, every?, toldAs?})`, \
-     `#change({event, name?, when?, instruction?, onlyIf?, every?, toldAs?})`, \
-     `#remove({event})`, `#list({})`). `when` accepts `in 10 minutes`, \
-     `once at 2026-11-17T15:00:00Z`, `every day at 09:00`, `every Monday, Thursday at 17:30`, \
-     etc. Existing reminders with their IDs are listed in `Active assistant setup`; call the verb \
-     directly with `reply_if_ok` in 1 round.";
+pub const EVENTS_TOLD: &str = " When your person gives you an ongoing responsibility, keep its \
+     purpose and when to check back in `tilo.events/events#set-up({name, purpose, when, instruction, \
+     onlyIf?, every?, toldAs?})`. Prefer a relevant change to a timer. Use `in 10 minutes` or \
+     `every day at 09:00` for a timed check. Check existing events in Active assistant setup \
+     or `#list({})` before creating one. Update it with `#change({event, when?, instruction?, \
+     purpose?, kept?})`. Use `#pause({event})`, `#resume({event})` or `#remove({event})` as \
+     requested. Respect pauses, refusals and cancellations. When it fires, check \
+     what changed in authorized sources. Look for opportunities to advance the goal, follow \
+     up on unfinished tasks and record progress in `kept`. Say what you couldn't verify. \
+     Do reversible work within the agreed budget. Ask before sending, publishing, making \
+     irreversible changes or incurring extra costs.";
 
-pub const INITIATIVE_TOLD: &str = " Background watches and proactive proposals live on \
-     `tilo.initiative` (`tilo.initiative/look-round#{read,set}` and \
-     `tilo.initiative/proposals#{list,propose}`).";
+pub const INITIATIVE_TOLD: &str = " Start useful reversible work when the next step is clear. \
+     Give the person a draft, calculation or concrete change to review. For a separate first pass \
+     use `so.tilo.tasks#submit_assignment` with yourself as who, a stable submission key, source, \
+     revision, snapshot, goal and independent=true. Keep the task ID and check assignment_status \
+     before claiming work started. Pause before contacting anyone, making an irreversible change \
+     or spending beyond the agreed limit. If the person wants approval before work starts, use \
+     `tilo.initiative/proposals#list` and `tilo.initiative/proposals#propose({kind,title,why})`. \
+     Don't make a second task for the same work.";
 
 pub const KNOWLEDGE_TOLD: &str = " Your person's controlled, folder-backed, bi-temporal \
      knowledge graph lives on `so.tilo.assistant/assistant.knowledge` (`#recall`, `#graph`, \
@@ -220,10 +230,23 @@ pub fn root_agent_of(turn: &Turn) -> Option<String> {
         .then(|| root.id.0.clone())
 }
 
-/// Whether `person` is the owner/governor of `workspace` on this device.
-#[must_use]
-pub fn owns_workspace(workspaces: &Workspaces, person: &[u8; 32], _workspace: &str) -> bool {
-    workspaces.device_cert().user_public_key == *person
+/// A private conversation can be in a shared workspace. Only load a person's
+/// private context where this host serves them and they are the sole active owner
+/// with no other people holding the records. Unknown membership is never private.
+pub async fn owns_workspace(workspaces: &Workspaces, person: &[u8; 32], workspace: &str) -> bool {
+    if !PersonServices::of(workspaces).owns_for_person(person, workspace) {
+        return false;
+    }
+    let Ok((_, people)) = workspaces.membership(workspace).await else {
+        return false;
+    };
+    let person = hex::encode(person);
+    people
+        .get(&person)
+        .is_some_and(|mark| !mark.removed && !mark.banned && mark.role == "owner")
+        && people
+            .iter()
+            .all(|(who, mark)| *who == person || mark.removed)
 }
 
 const fn weekday_name(weekday: jiff::civil::Weekday) -> &'static str {
@@ -395,7 +418,8 @@ pub type OwnedInitiativeSnapshot = (bool, Vec<InitiativeProposalSummary>);
 pub struct SnapshotData<'a> {
     pub now_ms: u64,
     pub day: &'a Day,
-    pub events: Option<&'a [EventView]>,
+    /// The person's events for this assistant, including those they paused.
+    pub events: &'a [SavedEvent],
     pub importance: &'a Importance,
     pub shortcuts: &'a [Shortcut],
     pub team: &'a [TeamMemberSnapshot],
@@ -464,18 +488,27 @@ pub fn format_workspace_snapshot(data: &SnapshotData<'_>) -> Option<String> {
     if !sched.is_empty() {
         lines.push(format!("- Day schedule: {}", sched.join("; ")));
     }
-    if let Some(list) = data.events.filter(|l| !l.is_empty()) {
+    if !data.events.is_empty() {
         lines.push(format!(
-            "- Scheduled reminders/routines: {}",
-            format_capped(list, 12, "; ", Some("tilo.events/events#list"), |ev| {
-                format!(
-                    "{} ({}: {} [{}])",
-                    ev.name,
-                    ev.id,
-                    ev.when,
-                    if ev.on { "on" } else { "paused" }
-                )
-            })
+            "- Your saved responsibilities and reminders (data): {}",
+            format_capped(
+                data.events,
+                12,
+                "; ",
+                Some("tilo.events/events#list"),
+                |event| {
+                    let d = &event.kept.definition;
+                    let state = if event.paused { "paused" } else { "on" };
+                    let purpose: String =
+                        event.kept.note.purpose.trim().chars().take(160).collect();
+                    let summary = format!("{:?} [{:?}] {:?} ({state})", d.name, d.id, d.when);
+                    if purpose.is_empty() {
+                        summary
+                    } else {
+                        format!("{summary} for {purpose:?}")
+                    }
+                },
+            )
         ));
     }
     if !data.importance.lines.is_empty() {
@@ -546,10 +579,118 @@ pub struct LiveTurnDay {
     pub time: Option<String>,
     pub device_context: Option<(String, Vec<ContextSource>)>,
     pub knowledge_recall: Option<String>,
-    pub live_connections: Option<String>,
+    pub connections: tilo_person_services::live_summary::LiveConnectionsSummary,
     pub workspace_snapshot: Option<String>,
     pub has_events: bool,
     pub has_telling: bool,
+}
+
+impl LiveTurnDay {
+    pub(super) fn connection_summary(&self) -> Option<String> {
+        let c = &self.connections;
+        (!c.mail_accounts.is_empty()
+            || !c.calendar_accounts.is_empty()
+            || !c.mcp_ready.is_empty()
+            || !c.vault_services.is_empty())
+        .then(|| c.format_for_turn())
+    }
+}
+
+/// Event metadata as shown to the assistant, without fabricating its run history.
+pub struct SavedEvent {
+    kept: events::Kept,
+    paused: bool,
+}
+
+/// Show an event once, as a responsibility of its recipient. A shortcut's
+/// description is data. Only its current proof identifies who saved it.
+fn saved_work(
+    workspace: &str,
+    keeper: &[u8; 32],
+    assistant: Option<&str>,
+    shortcuts: Vec<Shortcut>,
+    revocations: Option<&tilo_user_identity::RevocationList>,
+) -> (Vec<SavedEvent>, Vec<Shortcut>) {
+    let (Some(assistant), Some(revocations)) = (assistant, revocations) else {
+        return (Vec::new(), Vec::new());
+    };
+    let person = hex::encode(keeper);
+    let now = tilo_clock::unix_now_ns();
+    let mut listed = Vec::new();
+    let mut manual = Vec::new();
+    for shortcut in shortcuts {
+        if shortcut.saved_by.as_deref() != Some(person.as_str()) {
+            continue;
+        }
+        let kept = events::kept_of(&shortcut);
+        if kept.is_none() && !shortcut.triggers.is_empty() {
+            continue;
+        }
+        let Some(saver) =
+            tilo_peer_state::workspace::proven(workspace, &shortcut, revocations, now)
+        else {
+            continue;
+        };
+        if saver
+            .agent
+            .as_deref()
+            .is_some_and(|agent| agent != assistant)
+        {
+            continue;
+        }
+        if let Some(event) = kept {
+            if event.person == person
+                && event.assistant == assistant
+                && event.definition.id == shortcut.id
+                && let [trigger] = shortcut.triggers.as_slice()
+                && event.definition.trigger().as_ref() == Ok(trigger)
+            {
+                listed.push(SavedEvent {
+                    kept: event,
+                    paused: shortcut.paused,
+                });
+            }
+        } else {
+            manual.push(shortcut);
+        }
+    }
+    listed.sort_by_key(|event| std::cmp::Reverse(event.kept.definition.set_up_at_ms));
+    (listed, manual)
+}
+
+/// Give background checks the same signed, current responsibilities as a
+/// conversation. Timers and reminders still run through the normal shortcut.
+pub(super) async fn active_purposes(
+    workspaces: &Workspaces,
+    workspace: &str,
+    person: &[u8; 32],
+    assistant: &str,
+) -> Vec<String> {
+    let Some(ws) = workspaces
+        .described()
+        .await
+        .into_iter()
+        .find(|d| d.id().to_string() == workspace)
+    else {
+        return Vec::new();
+    };
+    let revoked = workspaces.workspace_revocations(workspace);
+    let (events, _) = saved_work(
+        workspace,
+        person,
+        Some(assistant),
+        tilo_automation::decode_saved(&ws.shortcuts),
+        revoked.as_ref(),
+    );
+    events
+        .into_iter()
+        .filter(|event| !event.paused)
+        .filter_map(|event| {
+            let purpose = event.kept.note.purpose.trim();
+            (!purpose.is_empty()).then(|| purpose.chars().take(512).collect())
+        })
+        .take(24)
+        .collect()
 }
 
 /// Read live per-turn day, device context, knowledge recall, connections summary, and workspace snapshot for a private turn.
@@ -562,7 +703,7 @@ pub async fn read_live_turn_day(
     workspace: &str,
     keeper: [u8; 32],
     turn_query: &str,
-    listed_events: Option<Vec<EventView>>,
+    assistant: Option<&str>,
     workspace_shortcuts: Vec<Shortcut>,
     team: Vec<TeamMemberSnapshot>,
     initiative_snapshot: Option<OwnedInitiativeSnapshot>,
@@ -572,10 +713,13 @@ pub async fn read_live_turn_day(
     let connections_summary = services
         .person_live_connections_summary(&keeper, Some(workspace))
         .await;
-    let live_connections = Some(connections_summary.format_for_turn());
 
     let ws_owned = workspace.to_owned();
     let query_owned = turn_query.to_owned();
+    let assistant = assistant.map(str::to_owned);
+    let revocations = assistant
+        .as_ref()
+        .and_then(|_| workspaces.workspace_revocations(workspace));
     let services_bg = services.clone();
     let blocking = tokio::task::spawn_blocking(move || {
         let day_zone = services_bg.person_day_and_zone_in(&keeper, Some(&ws_owned));
@@ -583,18 +727,30 @@ pub async fn read_live_turn_day(
         let knowledge_recall =
             services_bg.recall_knowledge_for_turn(&keeper, Some(&ws_owned), &query_owned, 3_072, 1);
         let importance = services_bg.importance_of(&keeper);
-        let personal_shortcuts = services_bg.person_shortcuts(&keeper, &ws_owned);
+        // As in TurnShortcuts::visible_shortcuts, a workspace id shadows a
+        // personal shortcut even when we omit the corresponding event.
+        let mut personal = services_bg.person_shortcuts(&keeper, &ws_owned);
+        personal.retain(|p| !workspace_shortcuts.iter().any(|s| s.id == p.id));
+        let (listed_events, mut shortcuts) = saved_work(
+            &ws_owned,
+            &keeper,
+            assistant.as_deref(),
+            workspace_shortcuts,
+            revocations.as_ref(),
+        );
+        shortcuts.append(&mut personal);
         (
             day_zone,
             mac_context,
             knowledge_recall,
             importance,
-            personal_shortcuts,
+            listed_events,
+            shortcuts,
         )
     })
     .await;
 
-    let ((day, zone), device_context, knowledge_recall, importance, personal_shortcuts) =
+    let ((day, zone), device_context, knowledge_recall, importance, listed_events, shortcuts) =
         match blocking {
             Ok(data) => data,
             Err(error) => {
@@ -605,22 +761,17 @@ pub async fn read_live_turn_day(
                     None,
                     Importance::default(),
                     Vec::new(),
+                    Vec::new(),
                 )
             }
         };
 
-    let has_events = listed_events.as_ref().is_some_and(|l| !l.is_empty());
+    let has_events = !listed_events.is_empty();
     let has_telling = !importance.lines.is_empty() || !importance.through_quiet.is_empty();
-    let mut shortcuts = workspace_shortcuts;
-    for p in personal_shortcuts {
-        if !shortcuts.iter().any(|s| s.id == p.id) {
-            shortcuts.push(p);
-        }
-    }
     let workspace_snapshot = format_workspace_snapshot(&SnapshotData {
         now_ms: u64::try_from(now_ms).unwrap_or(0),
         day: &day,
-        events: listed_events.as_deref(),
+        events: &listed_events,
         importance: &importance,
         shortcuts: &shortcuts,
         team: &team,
@@ -637,7 +788,7 @@ pub async fn read_live_turn_day(
         time,
         device_context,
         knowledge_recall,
-        live_connections,
+        connections: connections_summary,
         workspace_snapshot,
         has_events,
         has_telling,
@@ -711,6 +862,9 @@ mod tests {
 
     use tilo_actions::remote::person_day::{DEFAULT_WORKDAYS, DayWindow, Intro, Origin};
     use tilo_actions::remote::person_telling::{Fact, Importance, Line};
+    use tilo_peer_state::workspace::{sign_saved_shortcut, sign_saved_shortcut_as_agent};
+    use tilo_user_identity::{AgentScope, DeviceCapabilities, RevocationList};
+    use tilo_workspace_service::workspaces::fixtures::{device_cert, guest_device, hosting_device};
 
     use super::*;
 
@@ -720,6 +874,130 @@ mod tests {
 
     fn ms(iso: &str) -> i64 {
         iso.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+    }
+
+    fn responsibility(person: &str, assistant: &str, id: &str) -> Shortcut {
+        events::event_shortcut(&events::Kept {
+            definition: events::Definition {
+                id: id.to_owned(),
+                name: format!("Review {id}"),
+                when: "every 3600 seconds".into(),
+                only_if: None,
+                every: None,
+                instruction: "Use the latest records.".into(),
+                told_as: None,
+                set_up_at_ms: 1,
+            },
+            note: events::Note {
+                purpose: "Find work that has stalled".into(),
+                kept: serde_json::json!({"private": "last check details"}),
+                ..events::Note::default()
+            },
+            person: person.to_owned(),
+            assistant: assistant.to_owned(),
+            by: tilo_actions::MemberId::person(person),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn only_the_intended_assistant_sees_a_proven_responsibility_once() {
+        let workspace = "0b5c3f1e-7d2a-4c1b-9e8f-6a5d4c3b2a19";
+        let (key, cert) = hosting_device();
+        let keeper = cert.user_public_key;
+        let person = hex::encode(keeper);
+        let (other_key, other) = guest_device();
+        let mut mine = responsibility(&person, "scout", "outstanding");
+        mine.paused = true;
+        let mut elsewhere = responsibility(&person, "other", "elsewhere");
+        let mut changed = responsibility(&person, "scout", "altered");
+        for shortcut in [&mut mine, &mut elsewhere, &mut changed] {
+            sign_saved_shortcut(workspace, shortcut, &cert, &key).unwrap();
+        }
+        changed.name = "Changed without a new signature".into();
+        let mut foreign = responsibility(&person, "scout", "foreign");
+        sign_saved_shortcut(workspace, &mut foreign, &other, &other_key).unwrap();
+        let shortcuts = vec![mine, elsewhere, changed, foreign];
+        let current = RevocationList::new();
+        for (assistant, revocations) in [(None, Some(&current)), (Some("scout"), None)] {
+            let (events, manual) = saved_work(
+                workspace,
+                &keeper,
+                assistant,
+                shortcuts.clone(),
+                revocations,
+            );
+            assert!(events.is_empty() && manual.is_empty());
+        }
+        let (events, manual) =
+            saved_work(workspace, &keeper, Some("scout"), shortcuts, Some(&current));
+        let snapshot = format_workspace_snapshot(&SnapshotData {
+            now_ms: 1_000,
+            day: &Day::default(),
+            events: &events,
+            importance: &Importance::default(),
+            shortcuts: &manual,
+            team: &[],
+            initiative: None,
+        })
+        .unwrap();
+        assert_eq!(snapshot.matches("Review outstanding").count(), 1);
+        assert!(snapshot.contains("paused") && snapshot.contains("Find work that has stalled"));
+        for hidden in [
+            "elsewhere",
+            "altered",
+            "foreign",
+            "last check details",
+            "#run",
+        ] {
+            assert!(!snapshot.contains(hidden), "{snapshot}");
+        }
+    }
+
+    #[test]
+    fn a_signed_event_for_my_assistant_cannot_be_substituted_by_another_agent() {
+        let workspace = uuid::Uuid::new_v4();
+        let root = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
+        let keeper = root.verifying_key().to_bytes();
+        let person = hex::encode(keeper);
+        let saved = |agent: &str| {
+            let scope = AgentScope::agent_in(*workspace.as_bytes(), agent);
+            let (key, cert) = device_cert(&root, agent, DeviceCapabilities::agent_grant(scope));
+            let mut shortcut = responsibility(&person, "scout", agent);
+            sign_saved_shortcut_as_agent(&workspace.to_string(), &mut shortcut, agent, &cert, &key)
+                .unwrap();
+            (shortcut, cert.device_public_key)
+        };
+        let (mine, key) = saved("scout");
+        let (events, shortcuts) = saved_work(
+            &workspace.to_string(),
+            &keeper,
+            Some("scout"),
+            vec![mine.clone(), saved("other").0],
+            Some(&RevocationList::new()),
+        );
+        assert!(shortcuts.is_empty());
+        assert_eq!(events.len(), 1);
+        assert_eq!(events.first().unwrap().kept.definition.id, "scout");
+
+        let mut revocations = RevocationList::new();
+        let mut lost = tilo_user_identity::RevocationEntry {
+            user_public_key: keeper,
+            revoked_device_public_key: key,
+            revoked_at_ns: tilo_clock::unix_now_ns(),
+            reason: tilo_user_identity::RevocationReason::Lost,
+            signature: [0; 64],
+        };
+        tilo_user_identity::sign_revocation_entry(&mut lost, &root).unwrap();
+        revocations.insert(lost).unwrap();
+        let (events, shortcuts) = saved_work(
+            &workspace.to_string(),
+            &keeper,
+            Some("scout"),
+            vec![mine],
+            Some(&revocations),
+        );
+        assert!(events.is_empty() && shortcuts.is_empty());
     }
 
     fn scheduled_day(zone_name: &str) -> Day {
@@ -860,7 +1138,7 @@ mod tests {
         let snap = format_workspace_snapshot(&SnapshotData {
             now_ms: 1_000,
             day: &day,
-            events: None,
+            events: &[],
             importance: &importance,
             shortcuts: &[],
             team: &team,

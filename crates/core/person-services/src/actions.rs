@@ -558,19 +558,22 @@ impl PersonServices {
     pub async fn hosted_assistant_rows(
         &self,
         turn: &crate::hosted_use::HostedTurn<'_>,
+        include_context: bool,
     ) -> Vec<CatalogueRow> {
         let auth = CallerAuth::HostedTurn(turn);
         let workspace = Some(turn.workspace);
         let mut rows = Vec::new();
         rows.extend(self.day_catalogue_rows(workspace, turn.caller, auth).await);
-        rows.extend(
-            self.device_context_catalogue_rows(workspace, turn.caller, auth)
-                .await,
-        );
-        rows.extend(
-            self.knowledge_catalogue_rows(workspace, turn.caller, auth)
-                .await,
-        );
+        if include_context {
+            rows.extend(
+                self.device_context_catalogue_rows(workspace, turn.caller, auth)
+                    .await,
+            );
+            rows.extend(
+                self.knowledge_catalogue_rows(workspace, turn.caller, auth)
+                    .await,
+            );
+        }
         rows.extend(
             self.imessage_catalogue_rows(workspace, turn.caller, auth)
                 .await,

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use tilo_action_policy::WorkspacePolicy;
 use tilo_action_services::workspace_events::{self, EventView, Events};
 use tilo_actions::remote::person_initiative::{self, Look, LookEnded, LookRound, Settings, TurnOn};
 use tilo_actions::remote::{
@@ -14,13 +15,15 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{ActionOutput, InvocationUpdate};
 use tilo_automation::{Schedule, TriggerSpec};
+use tilo_person_services::PersonServices;
 use tilo_server_protocol::WorkspaceId;
 
-use super::catalogue::rows;
+use super::manual::permitted;
 use super::store::{Kept, LOOK_NOW_INSTALLATION, Owner};
 use super::{Asker, Initiative, NAME, PURPOSE, TOLD, look, look_round_spender};
 use crate::agents::events::Asker as EventsAsker;
 use crate::agents::turn_provider::{Ending, Rows, TurnProvider};
+use crate::agents::{Turn, turn_context};
 
 #[must_use]
 pub fn addresses(message: &RemoteActionMessage) -> bool {
@@ -36,6 +39,7 @@ pub fn addresses(message: &RemoteActionMessage) -> bool {
 pub(super) struct Asked<'a> {
     pub(super) workspace_id: WorkspaceId,
     pub(super) caller: &'a Caller,
+    pub(super) device: Option<&'a super::manual::VerifiedOwner>,
     pub(super) owner: Owner,
     pub(super) person: [u8; 32],
     pub(super) asker: Asker,
@@ -68,25 +72,61 @@ pub struct TurnInitiative {
     initiative: Arc<Initiative>,
     workspace: String,
     workspace_id: WorkspaceId,
+    agent: tilo_workspace_agent::Agent,
+    cause: tilo_action_policy::turn::Turn,
 }
 
 impl TurnInitiative {
     #[must_use]
-    pub fn new(
+    pub(in crate::agents) fn for_turn(
         initiative: Arc<Initiative>,
-        workspace: impl Into<String>,
         workspace_id: WorkspaceId,
-    ) -> Self {
-        Self {
-            initiative,
-            workspace: workspace.into(),
-            workspace_id,
+        turn: &Turn,
+    ) -> Option<Self> {
+        let place = turn.ask.message()?;
+        if !initiative.private_request(turn) {
+            return None;
         }
+        Some(Self {
+            initiative,
+            workspace: workspace_id.to_string(),
+            workspace_id,
+            agent: turn.agent.clone(),
+            cause: tilo_action_policy::turn::Turn::new(place.conversation(), place.item.clone()),
+        })
+    }
+
+    fn bound(&self, caller: &Caller) -> bool {
+        caller.is_engine_turn_here()
+            && caller.workspace() == Some(self.workspace.as_str())
+            && caller.turn() == Some(&self.cause)
+            && caller.roster_created_at() == Some(self.agent.created_at)
+            && caller.acting().member_id() == Some(&self.agent.member())
+            && caller.acting().acted_for_person() == Some(self.agent.acts_for.as_str())
+    }
+
+    async fn policy(&self, caller: &Caller) -> Option<WorkspacePolicy> {
+        if !self.bound(caller) {
+            return None;
+        }
+        let asked = PersonServices::of(&self.initiative.inner.workspaces)
+            .asked_turn_of(self.workspace_id, caller)
+            .await
+            .ok()?;
+        if asked.agent != self.agent.member() {
+            return None;
+        }
+        self.initiative
+            .assistant_policy(&self.workspace, &asked.person, &self.agent)
+            .await
     }
 }
 
 impl TurnProvider for TurnInitiative {
     fn providers(&self, caller: &Caller) -> Vec<CatalogueProvider> {
+        if !self.bound(caller) {
+            return Vec::new();
+        }
         self.initiative
             .provider(self.workspace_id, caller)
             .into_iter()
@@ -97,23 +137,45 @@ impl TurnProvider for TurnInitiative {
         if query.provider.as_deref() != Some(person_initiative::PROVIDER) {
             return None;
         }
-        let rows = Initiative::asker(self.workspace_id, caller)
-            .map(rows)
-            .unwrap_or_default();
-        Some(Pending::ready(Ok(rows)))
+        let Ok(runtime) = tilo_rt::asked_runtime() else {
+            return Some(Pending::ready(Ok(Vec::new())));
+        };
+        let (done, answer) = pending();
+        let (this, caller) = (self.clone(), caller.clone());
+        runtime.spawn(async move {
+            let Some(policy) = this.policy(&caller).await else {
+                return done.complete(Ok(Vec::new()));
+            };
+            let mut rows = this.initiative.rows_for(Asker::Assistant);
+            rows.retain(|row| {
+                row.action.as_ref().is_some_and(|a| {
+                    let target = person_initiative::target(&a.address.resource, &a.address.action);
+                    permitted(&policy, &this.workspace, &this.agent, &target)
+                })
+            });
+            done.complete(Ok(rows));
+        });
+        Some(answer)
     }
 
     fn takes(&self, target: &RemoteActionTarget) -> bool {
         target.provider == person_initiative::PROVIDER
     }
 
+    fn carries_untrusted(&self, _: &RemoteActionTarget) -> bool {
+        true
+    }
+
     fn invoke(self: Arc<Self>, caller: Caller, request: InvokeRequest) -> Ending {
-        let init = Arc::clone(&self.initiative);
-        let workspace_id = self.workspace_id;
-        let _workspace = self.workspace.clone();
         Box::pin(async move {
-            let receipt = init
-                .invoking(workspace_id, &caller, request)
+            if self.policy(&caller).await.is_none_or(|policy| {
+                !permitted(&policy, &self.workspace, &self.agent, &request.target)
+            }) {
+                return Err(ActionCallError::UnknownAction);
+            }
+            let receipt = self
+                .initiative
+                .invoking(self.workspace_id, &caller, request)
                 .await
                 .ok_or_else(|| unavailable("initiative action did not complete".into()))?;
             match receipt.status {
@@ -162,10 +224,6 @@ impl Initiative {
     }
 
     #[must_use]
-    #[allow(
-        clippy::unused_self,
-        reason = "keeps method receiver consistent with Initiative service API"
-    )]
     pub fn catalogue(
         &self,
         workspace_id: WorkspaceId,
@@ -173,7 +231,7 @@ impl Initiative {
         query: &CatalogueQuery,
     ) -> CataloguePage {
         let rows = Self::asker(workspace_id, caller)
-            .map(rows)
+            .map(|asker| self.rows_for(asker))
             .unwrap_or_default();
         let mut page = CataloguePage::from_rows(String::from("0"), rows, query);
         if query.provider.is_none() {
@@ -222,8 +280,26 @@ impl Initiative {
         let (completer, answered) = pending();
         let (init, caller) = (self.clone(), caller.clone());
         runtime.spawn(async move {
+            let Ok(asked) = Self::asked(workspace_id, &caller) else {
+                return completer.complete(receipt(inv, Err(ActionCallError::UnknownAction)));
+            };
+            if request.target.provider != person_initiative::PROVIDER
+                || !init.rows_for(asked.asker).iter().any(|row| {
+                    row.action
+                        .as_ref()
+                        .is_some_and(|a| a.address == request.target.address)
+                })
+                || !turn_context::owns_workspace(
+                    &init.inner.workspaces,
+                    &asked.person,
+                    &asked.owner.0,
+                )
+                .await
+            {
+                return completer.complete(receipt(inv, Err(ActionCallError::UnknownAction)));
+            }
             let ans = if request.target.address.resource == person_initiative::PROPOSALS {
-                init.proposing(workspace_id, &caller, &request).await
+                init.proposing(workspace_id, &caller, &request, None).await
             } else if request.target.address.resource == person_initiative::LOOK_ROUND
                 && request.target.address.action == person_initiative::LOOK_NOW
             {
@@ -253,6 +329,11 @@ impl Initiative {
         workspace_id: WorkspaceId,
         caller: &Caller,
     ) -> Result<Asked<'_>, ActionCallError> {
+        if caller.workspace().and_then(WorkspaceId::parse) != Some(workspace_id)
+            || caller.key().is_some()
+        {
+            return Err(ActionCallError::UnknownAction);
+        }
         let actor = tilo_broker_core::BrokerActor::for_caller(caller);
         let events_asker = EventsAsker::of(&actor).ok_or_else(|| {
             refused("initiative is a person's, or their assistant's, to use".into())
@@ -261,12 +342,24 @@ impl Initiative {
             .ok()
             .and_then(|b| b.try_into().ok())
             .ok_or_else(|| refused("caller names no known person".into()))?;
-        let asker = if events_asker.agent.is_some() {
+        let asker = if let Some(agent) = &events_asker.agent {
+            if agent
+                .agent_person()
+                .is_none_or(|p| p.as_str() != events_asker.person)
+            {
+                return Err(ActionCallError::UnknownAction);
+            }
             Asker::Assistant
         } else {
+            if !caller.acting().is_person()
+                || actor.direct_person() != Some(events_asker.person.as_str())
+            {
+                return Err(ActionCallError::UnknownAction);
+            }
             Asker::Person
         };
         Ok(Asked {
+            device: None,
             workspace_id,
             caller,
             owner: (workspace_id.to_string(), events_asker.person),

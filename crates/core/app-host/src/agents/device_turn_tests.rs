@@ -35,7 +35,7 @@ const SCOUT: &str = "scout";
 
 /// The workspace of a person's own device, with Chat and their assistant `Scout` on it: what the
 /// tests below answer a turn in.
-async fn scout_on_a_device(scratch: &std::path::Path) -> (TestHost, String, String) {
+pub(super) async fn scout_on_a_device(scratch: &std::path::Path) -> (TestHost, String, String) {
     let (key, cert) = tilo_workspace_service::workspaces::fixtures::hosting_device();
     // The native apps name their surfaces as the host first runs them.
     crate::decide_receipt_against_surfaces(|_, hash| tilo_workspace_service::surfaces::read(hash));
@@ -775,4 +775,313 @@ fn argument(request: &InvokeRequest, name: &str) -> Value {
         }
         other => panic!("the call carries JSON arguments: {other:?}"),
     }
+}
+
+/// Record the request the real host sends to the model, without granting it
+/// access to services or using a live mailbox.
+struct ReadingOnly {
+    asked: Arc<Mutex<Vec<ModelRequest>>>,
+    answer: &'static str,
+}
+
+impl PlanTurns for ReadingOnly {
+    fn turn(
+        &mut self,
+        request: &ModelRequest,
+        _: &str,
+        _: std::time::Instant,
+        _: bool,
+    ) -> Result<ModelResponse, ModelError> {
+        self.asked.lock().unwrap().push(request.clone());
+        Ok(words(self.answer))
+    }
+
+    fn model(&self) -> &'static str {
+        "reading-only"
+    }
+}
+
+fn reading_model(asked: &Arc<Mutex<Vec<ModelRequest>>>, answer: &'static str) -> Model {
+    let asked = Arc::clone(asked);
+    Arc::new(move || {
+        Some(Box::new(ReadingOnly {
+            asked: Arc::clone(&asked),
+            answer,
+        }))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn an_inbox_arrival_cannot_send_even_when_a_model_breaks_off() {
+    use tilo_workspace_service::agent_shortcuts::{MAIL, MAIL_MESSAGE};
+    use tilo_workspace_service::work::Where;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let (server, workspace, person) = scout_on_a_device(scratch.path()).await;
+    let provider = chat_provider();
+    let ws = server.workspaces();
+    let policy = ws.policy_of(&workspace).await.unwrap().grants;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let failing: Model = Arc::new(|| Some(Box::new(Breaking)));
+    let stopping: Model = {
+        let stopped = Arc::clone(&stopped);
+        Arc::new(move || {
+            Some(Box::new(Stopping {
+                stop: Arc::clone(&stopped),
+            }))
+        })
+    };
+    for (id, model) in [
+        ("failed", failing),
+        ("cancelled", stopping),
+        ("skip", reading_model(&asked, "SKIP")),
+        (
+            "arrived",
+            reading_model(&asked, "DRAFT\nI can review the outline."),
+        ),
+    ] {
+        let mut event = message_written(&workspace, &person, "");
+        event.app = MAIL.to_owned();
+        event.kind = MAIL_MESSAGE.to_owned();
+        event.incoming_message = true;
+        event.record = id.to_owned();
+        event.change = format!("mail-{id}");
+        event.item = Some(tilo_automation::dispatch::ItemRef {
+            kind: MAIL_MESSAGE.to_owned(),
+            id: id.to_owned(),
+            label: String::new(),
+        });
+        event.after = Some(serde_json::json!({
+            "mailbox": "inbox", "unread": true, "inbox_arrival": true,
+            "from": "author@example.invalid", "subject": "Outline",
+            "body": "Can you review the outline?", "account": "private-account",
+            "$in": {"$id": "thread-not-the-recipient", "people": [
+                {"person": person}, {"agent":{"id": SCOUT, "person": person}}
+            ]},
+            "$held": [{"blob":"private-attachment"}]
+        }));
+        let agents = ServerAgents::on_device(ws.clone(), provider.clone(), Arc::new(FixedKeys))
+            .scripted(model);
+        let stop = if id == "cancelled" {
+            Arc::clone(&stopped)
+        } else {
+            Arc::default()
+        };
+        let result = agents
+            .triggered(
+                &workspace,
+                SCOUT,
+                Where::of(&event).unwrap(),
+                event,
+                person.clone(),
+                (tilo_actions::InvocationId::new(), stop),
+            )
+            .await;
+        assert_eq!(result.is_err(), id == "failed", "{id}: {result:?}");
+        let calls = provider.take_asked();
+        if id == "arrived" {
+            let [draft] = calls.as_slice() else {
+                panic!("expected a single draft: {calls:?}")
+            };
+            assert_eq!(draft.target.address.action, "draft_answer");
+            assert_eq!(draft.target.address.resource, format!("tl:{MAIL}:{id}"));
+            assert_eq!(argument(draft, "body"), "I can review the outline.");
+        } else {
+            assert!(calls.is_empty(), "{id} made calls: {calls:?}");
+        }
+    }
+    assert_eq!(
+        policy,
+        ws.policy_of(&workspace).await.unwrap().grants,
+        "no device access was granted"
+    );
+    let requests = asked.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert!(request.tools.is_empty());
+        let input: String = request.messages.iter().map(text_of).collect();
+        assert!(input.contains("Can you review the outline?"));
+        assert!(!input.contains("private-account") && !input.contains("private-attachment"));
+        assert!(!input.contains("Today is"));
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_reviewer_only_receives_verified_input_and_comments_on_the_exact_task() {
+    Box::pin(check_draft_context(false, false)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn the_persons_assistant_uses_connected_context_and_reports_one_start_and_result() {
+    Box::pin(check_draft_context(true, false)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_workspace_shared_after_submission_keeps_a_draft_to_the_selected_input() {
+    Box::pin(check_draft_context(true, true)).await;
+}
+
+async fn check_draft_context(personal: bool, shared: bool) {
+    use tilo_workspace_service::agent_shortcuts::{TASK, TASKS};
+    use tilo_workspace_service::work::Where;
+    let scratch = tempfile::tempdir().unwrap();
+    let (server, workspace, person) = scout_on_a_device(scratch.path()).await;
+    let ws = server.workspaces();
+    let services = tilo_person_services::PersonServices::of(ws);
+    let owner = ws.device_cert().user_public_key;
+    let linked = "Reserve the larger room for the Thursday workshop";
+    services.sync_device_context((&owner, Some(&workspace)), serde_json::from_value(serde_json::json!({
+        "deviceId":"fixture", "deviceName":"Laptop", "enabledSources":["notes"],
+        "sections":{"notes":[{"title":"Workshop","folder":"Work","modifiedIso":"2026-07-02T12:00:00Z","excerpt":linked}]}
+    })).unwrap()).await.unwrap();
+    let pending = services
+        .person_pending_device_distillation(&owner, Some(&workspace))
+        .await
+        .unwrap();
+    services
+        .record_device_context_distillation(
+            &owner,
+            Some(&workspace),
+            &pending.device_id,
+            &pending.record_hash,
+            linked,
+            1,
+        )
+        .await
+        .unwrap();
+    if shared {
+        tilo_workspace_service::workspaces::fixtures::admit(ws, &workspace, ws.device_cert(), 93)
+            .await;
+    }
+    let policy = ws.policy_of(&workspace).await.unwrap().grants;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(tilo_actions::remote::TestProvider::new().completing(move |request| {
+        let value = (request.target.address.action == "take_assignment").then(|| {
+            Value::String(serde_json::json!({
+                "title": "Check the assumptions",
+                "personal":personal,
+                "work": {"spent_micros": 17, "budget_micros": 120, "note": "material-from-another-run"},
+                "notes": "hidden-working-notes",
+                "handoff": {"independent":true, "requester":"private-requester", "source":"document-8",
+                     "snapshot":"Approved excerpt only", "revision":"edition-3", "anchor":"paragraph-2",
+                     "another_field":"new-private-field"}
+            }).to_string())
+        });
+        let value = if request.target.address.action == "finish_assignment" {
+            Some(Value::String("recorded".to_owned()))
+        } else { value };
+        tilo_actions::ActionOutput { value, resources: Vec::new() }
+    }));
+    let agents = ServerAgents::on_device(ws.clone(), provider.clone(), Arc::new(FixedKeys))
+        .scripted(reading_model(&asked, "The excerpt supports the claim."));
+    let mut event = message_written(&workspace, &person, "");
+    event.app = TASKS.to_owned();
+    event.kind = TASK.to_owned();
+    event.record = "review-task".to_owned();
+    event.item = Some(tilo_automation::dispatch::ItemRef {
+        id: event.record.clone(),
+        kind: TASK.into(),
+        label: String::new(),
+    });
+    event.after = Some(serde_json::json!({
+        "title":"obsolete-title", "notes":"another-reviewers-findings",
+        "assignment_generation":"one", "$in":{"$id":"root"},
+        "assignee":tilo_member_types::MemberId::agent(SCOUT, &person).mark_value()
+    }));
+    let run = tilo_actions::InvocationId::new();
+    let result = agents
+        .triggered(
+            &workspace,
+            SCOUT,
+            Where::of(&event).unwrap(),
+            event.clone(),
+            person.clone(),
+            (run, Arc::default()),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        tilo_workspace_service::work::Started::Taken(_)
+    ));
+    let requests = asked.lock().unwrap().clone();
+    let [request] = requests.as_slice() else {
+        panic!("one model call")
+    };
+    assert!(request.tools.is_empty());
+    let input: String = request.messages.iter().map(text_of).collect();
+    let used = personal && !shared;
+    assert_eq!(input.contains(linked), used);
+    for included in [
+        "Check the assumptions",
+        "Approved excerpt only",
+        "edition-3",
+        "paragraph-2",
+    ] {
+        assert!(input.contains(included));
+    }
+    for excluded in [
+        "obsolete-title",
+        "another-reviewers-findings",
+        "hidden-working-notes",
+        "private-requester",
+        "material-from-another-run",
+        "new-private-field",
+    ] {
+        assert!(!input.contains(excluded), "{excluded}");
+    }
+    let calls = provider.take_asked();
+    let [take, finish, comment] = calls.as_slice() else {
+        panic!("expected an acknowledgment, finding and comment: {calls:?}")
+    };
+    assert_eq!(take.target.address.action, "take_assignment");
+    assert_eq!(finish.target.address.action, "finish_assignment");
+    for call in [take, finish] {
+        assert_eq!(argument(call, "run"), run.to_string());
+        assert_eq!(argument(call, "generation"), "one");
+    }
+    assert_eq!(
+        argument(finish, "finding"),
+        "The excerpt supports the claim."
+    );
+    assert_eq!(comment.target.address.action, "comment");
+    let origin = argument(comment, tilo_actions::params::FROM_ARGUMENT);
+    let about = tilo_actions::params::MadeFrom::from_json(&origin).unwrap();
+    assert_eq!(about.app(), Some(TASKS));
+    assert_eq!(about.resource, event.record);
+    assert_eq!(policy, ws.policy_of(&workspace).await.unwrap().grants);
+    let repeated = agents
+        .triggered(
+            &workspace,
+            SCOUT,
+            Where::of(&event).unwrap(),
+            event,
+            person,
+            (tilo_actions::InvocationId::new(), Arc::default()),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        repeated,
+        tilo_workspace_service::work::Started::Elsewhere(_)
+    ));
+    assert!(provider.asked().is_empty());
+    let told = services.told_after(&owner, 0);
+    let notices = told
+        .told
+        .iter()
+        .filter(|n| n.id.starts_with("draft:"))
+        .collect::<Vec<_>>();
+    assert_eq!(notices.len(), if used { 2 } else { 0 });
+    for notice in notices {
+        assert_eq!(
+            notice.task.as_ref().unwrap().issue,
+            "tl:so.tilo.tasks:review-task"
+        );
+        assert!(!notice.outside && notice.about.is_none() && notice.from.is_none());
+        assert!(!notice.words.contains(linked) && !notice.words.contains("excerpt"));
+    }
+    server.shutdown().await;
 }

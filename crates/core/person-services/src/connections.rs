@@ -49,7 +49,7 @@ pub enum HostedOAuthOutcome {
 }
 
 /// How many times in a minute one server root asks services for them.
-const ASKS_A_MINUTE: usize = 30;
+pub(crate) const ASKS_A_MINUTE: usize = 30;
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// Per-service sliding-window rate limiter for outgoing MCP service calls.

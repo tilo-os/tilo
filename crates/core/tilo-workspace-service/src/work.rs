@@ -1502,6 +1502,10 @@ pub struct Where {
     pub record: String,
     /// The change's hash, hex.
     pub change: String,
+    /// The task's assignment or resumption, as named by the action that requested work.
+    /// Absent on other resources and on tasks written before they named their assignments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment_generation: Option<String>,
 }
 
 #[cfg(feature = "agents")]
@@ -1533,14 +1537,26 @@ impl Where {
                 .filter(|id| !id.is_empty())
                 .map_or_else(|| event.record.clone(), str::to_owned),
             change: event.change.clone(),
+            assignment_generation: crate::agent_shortcuts::assignment_generation(event)
+                .map(str::to_owned),
         })
     }
 
-    /// The inputs the turn that answers here is named by: every device that saw the change
-    /// names the same turn, whatever the change said.
+    /// One answer per item, except that each assignment of a task asks for a fresh session.
+    /// Keep the original lease id of older tasks and of messages, even when they are edited.
     #[must_use]
     pub fn inputs(&self) -> serde_json::Value {
-        serde_json::json!({"app": self.app, "kind": self.kind, "resource": self.item})
+        let mut inputs =
+            serde_json::json!({"app": self.app, "kind": self.kind, "resource": self.item});
+        if let Some(generation) = &self.assignment_generation
+            && let Some(fields) = inputs.as_object_mut()
+        {
+            fields.insert(
+                crate::agent_shortcuts::ASSIGNMENT.to_owned(),
+                serde_json::Value::String(generation.clone()),
+            );
+        }
+        inputs
     }
 
     /// The item that asked, as an action's argument that picks an existing resource takes it

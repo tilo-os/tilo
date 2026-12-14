@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use tilo_actions::MemberId;
 use tilo_actions::remote::person_events::SetUp;
 use tilo_actions::remote::person_initiative::{
     self as pi, Kind, Proposal, Proposals, Propose, ProposedTask, State,
@@ -12,21 +13,33 @@ use super::super::events::{Definition, told_as_of};
 
 const MAX_KEPT: usize = 200;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Chosen by the host path. The model cannot mark a proposal as an
+/// observation or remove that provenance on a retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    Assistant,
+    Observation,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Made {
     declined: u32,
-    always: bool,
+    /// A standing decision belongs to the agent the person actually approved.
+    /// An older bare `always` flag names no agent, so requires fresh consent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    always_for: Option<MemberId>,
 }
 
 impl Made {
-    const fn quiet(self) -> bool {
+    const fn quiet(&self) -> bool {
         self.declined >= pi::QUIET_AFTER
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InTracker {
+    Unknown,
     Waits,
     Given,
     Dropped,
@@ -37,6 +50,11 @@ pub(super) enum InTracker {
 pub(super) struct Book {
     proposals: Vec<Proposal>,
     kinds: BTreeMap<String, Made>,
+    /// Who proposed each task, independently of the task's initial (empty) assignment.
+    /// Old books lack this information: never infer an actor from a title or pick a
+    /// different assistant because the one that proposed the task has since retired.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    proposers: BTreeMap<String, MemberId>,
 }
 
 fn one_line(text: &str) -> String {
@@ -97,10 +115,6 @@ pub(super) fn checked(wanted: Propose) -> Result<Propose, String> {
 }
 
 impl Book {
-    fn made(&self, kind: &str) -> Made {
-        self.kinds.get(kind).copied().unwrap_or_default()
-    }
-
     pub(super) fn waiting_summary(&self) -> Vec<(String, String, String)> {
         self.proposals
             .iter()
@@ -110,14 +124,14 @@ impl Book {
     }
 
     pub(super) fn quiet_and_always(&self) -> (Vec<&str>, Vec<&str>) {
-        let of = |f: fn(Made) -> bool| {
+        let of = |f: fn(&Made) -> bool| {
             self.kinds
                 .iter()
-                .filter(|(_, m)| f(**m))
+                .filter(|(_, m)| f(m))
                 .map(|(k, _)| k.as_str())
                 .collect()
         };
-        (of(Made::quiet), of(|m| m.always))
+        (of(Made::quiet), of(|m| m.always_for.is_some()))
     }
 
     pub(super) fn waiting_titles(&self) -> Vec<&str> {
@@ -128,15 +142,33 @@ impl Book {
             .collect()
     }
 
+    pub(super) fn matches(
+        &self,
+        proposal: &Proposal,
+        wanted: &Propose,
+        proposer: &MemberId,
+    ) -> bool {
+        self.proposers.get(&proposal.id) == Some(proposer)
+            && proposal.kind == wanted.kind
+            && proposal.title == wanted.title
+            && proposal.why == wanted.why
+            && proposal.event == wanted.event
+    }
+
     pub(super) fn propose(
         &mut self,
         wanted: Propose,
         id: String,
         look: Option<String>,
         now_ms: i64,
+        proposer: &MemberId,
+        source: Source,
     ) -> Result<Proposal, String> {
-        let made = self.made(&wanted.kind);
-        if made.quiet() {
+        let from_context = source == Source::Observation;
+        if from_context && wanted.event.is_some() {
+            return Err("a context suggestion can only propose an unassigned task".into());
+        }
+        if let Some(made) = self.kinds.get(&wanted.kind).filter(|m| m.quiet()) {
             return Err(format!(
                 "your person turned `{}` down {} times: it is not proposed again until they say so",
                 wanted.kind, made.declined
@@ -145,8 +177,13 @@ impl Book {
         if let Some(waits) = self
             .proposals
             .iter()
-            .find(|p| p.state.waits() && p.kind == wanted.kind && p.title == wanted.title)
+            .find(|p| p.state.waits() && self.matches(p, &wanted, proposer))
         {
+            if waits.from_context != from_context {
+                // Do not link automatic resolution to a task the person asked
+                // for directly, or start an observation as a manual request.
+                return Err("an equivalent proposal is already waiting for a decision".into());
+            }
             return Ok(waits.clone());
         }
         if self.proposals.iter().filter(|p| p.state.waits()).count() >= pi::MAX_WAITING {
@@ -155,30 +192,28 @@ impl Book {
                 pi::MAX_WAITING
             ));
         }
-        let started = made.always && wanted.event.is_none();
         let proposal = Proposal {
             id,
             kind: wanted.kind,
             title: wanted.title,
             why: wanted.why,
+            from_context,
             task: None,
             event: wanted.event,
-            state: if started {
-                State::Started
-            } else {
-                State::Proposed
-            },
+            state: State::Proposed,
             proposed_at_ms: now_ms,
-            decided_at_ms: started.then_some(now_ms),
+            decided_at_ms: None,
             look,
             set_up: None,
         };
+        self.proposers.insert(proposal.id.clone(), proposer.clone());
         self.proposals.push(proposal.clone());
         while self.proposals.len() > MAX_KEPT {
             let Some(oldest) = self.proposals.iter().position(|p| !p.state.waits()) else {
                 break;
             };
-            self.proposals.remove(oldest);
+            let old = self.proposals.remove(oldest);
+            self.proposers.remove(&old.id);
         }
         Ok(proposal)
     }
@@ -188,6 +223,21 @@ impl Book {
             .iter()
             .find(|p| p.id == id)
             .ok_or_else(|| "you keep no such proposal here".into())
+    }
+
+    pub(super) fn proposer(&self, id: &str) -> Option<&MemberId> {
+        self.proposers.get(id)
+    }
+
+    pub(super) fn starts_on_filing(&self, proposal: &Proposal) -> bool {
+        !proposal.from_context
+            && proposal.event.is_none()
+            && proposal.task.is_none()
+            && self
+                .kinds
+                .get(&proposal.kind)
+                .and_then(|m| m.always_for.as_ref())
+                .is_some_and(|approved| self.proposer(&proposal.id) == Some(approved))
     }
 
     fn get_mut(&mut self, id: &str) -> Result<&mut Proposal, String> {
@@ -217,7 +267,7 @@ impl Book {
         let accepted = p.clone();
         if always {
             let made = self.kinds.entry(accepted.kind.clone()).or_default();
-            made.always = true;
+            made.always_for = self.proposers.get(id).cloned();
             made.declined = 0;
         }
         Ok(accepted)
@@ -239,24 +289,14 @@ impl Book {
         let made = self.kinds.entry(declined.kind.clone()).or_default();
         made.declined = made.declined.saturating_add(1);
         if made.quiet() {
-            made.always = false;
+            made.always_for = None;
         }
         Ok(declined)
     }
 
-    pub(super) fn waits_again(&mut self, id: &str) {
-        if let Ok(p) = self.get_mut(id)
-            && p.state == State::Accepted
-        {
-            p.state = State::Proposed;
-            p.decided_at_ms = None;
-            p.set_up = None;
-        }
-    }
-
     pub(super) fn ask_first(&mut self, kind: &str) {
         if let Some(m) = self.kinds.get_mut(kind) {
-            m.always = false;
+            m.always_for = None;
         }
         self.kinds.retain(|_, m| *m != Made::default());
     }
@@ -268,10 +308,22 @@ impl Book {
         self.kinds.retain(|_, m| *m != Made::default());
     }
 
-    pub(super) fn stands_as(&mut self, id: &str, task: ProposedTask) {
-        if let Ok(p) = self.get_mut(id) {
-            p.task = Some(task);
+    pub(super) fn stands_as(
+        &mut self,
+        id: &str,
+        task: ProposedTask,
+        started: bool,
+    ) -> Result<Proposal, String> {
+        let p = self.get_mut(id)?;
+        if started && p.from_context {
+            return Err("a context suggestion needs the person's approval".into());
         }
+        p.task = Some(task);
+        if started {
+            p.state = State::Started;
+            p.decided_at_ms = Some(p.proposed_at_ms);
+        }
+        Ok(p.clone())
     }
 
     pub(super) fn set_up_as(&mut self, id: &str, event: String) {
@@ -282,40 +334,14 @@ impl Book {
 
     pub(super) fn withdraw(&mut self, id: &str) {
         self.proposals.retain(|p| p.id != id);
+        self.proposers.remove(id);
     }
 
-    pub(super) fn withdraw_resolved_waiting(
-        &mut self,
-        ids: &[String],
-        resolved_titles: &[String],
-    ) -> Vec<Proposal> {
-        let lowers: Vec<String> = resolved_titles
-            .iter()
-            .map(|t| t.trim().to_ascii_lowercase())
-            .filter(|t| t.len() >= 4)
-            .collect();
-        let (mut removed, mut kept) = (Vec::new(), Vec::with_capacity(self.proposals.len()));
-        for p in self.proposals.drain(..) {
-            let matches = p.state.waits()
-                && (ids.iter().any(|id| id == &p.id)
-                    || lowers.iter().any(|rt| {
-                        let pt = p.title.to_ascii_lowercase();
-                        pt.contains(rt) || rt.contains(&pt)
-                    }));
-            if matches {
-                removed.push(p);
-            } else {
-                kept.push(p);
-            }
-        }
-        self.proposals = kept;
-        removed
-    }
-
-    pub(super) fn waits_in_tracker(&self) -> bool {
+    pub(super) fn waiting_tasks(&self) -> impl Iterator<Item = (&Proposal, &ProposedTask)> {
         self.proposals
             .iter()
-            .any(|p| p.state.waits() && p.task.is_some())
+            .filter(|p| p.state.waits())
+            .filter_map(|p| Some((p, p.task.as_ref()?)))
     }
 
     pub(super) fn reconcile(
@@ -323,28 +349,28 @@ impl Book {
         in_tracker: impl Fn(&str) -> InTracker,
         now_ms: i64,
     ) -> bool {
-        let decided: Vec<(String, InTracker)> = self
-            .proposals
-            .iter()
-            .filter(|p| p.state.waits())
-            .filter_map(|p| Some((p.id.clone(), in_tracker(&p.task.as_ref()?.issue))))
-            .filter(|(_, s)| *s != InTracker::Waits)
-            .collect();
-        for (id, stands) in &decided {
-            let outcome = match stands {
-                InTracker::Given => self.accept(id, false, now_ms),
-                InTracker::Dropped => self.decline(id, now_ms),
-                InTracker::Waits => continue,
+        let mut changed = false;
+        for p in &mut self.proposals {
+            let Some(task) = p.task.as_ref().filter(|_| p.state.waits()) else {
+                continue;
             };
-            if let Err(error) = outcome {
-                tracing::warn!(proposal = %id, %error, "reconcile proposal transition skipped");
-            }
+            // Cancellation in a shared tracker does not establish a personal preference.
+            // Only an explicit decline should make a kind of proposal quieter.
+            p.state = match in_tracker(&task.issue) {
+                InTracker::Given => State::Accepted,
+                InTracker::Dropped => State::Declined,
+                InTracker::Waits | InTracker::Unknown => continue,
+            };
+            p.decided_at_ms = Some(now_ms);
+            changed = true;
         }
-        !decided.is_empty()
+        changed
     }
 
     pub(super) fn listed(&self) -> Proposals {
         Proposals {
+            context_suggestions: false,
+            draft_seconds: 0,
             proposals: self.proposals.iter().rev().cloned().collect(),
             kinds: self
                 .kinds
@@ -353,7 +379,7 @@ impl Book {
                     kind: k.clone(),
                     declined: m.declined,
                     quiet: m.quiet(),
-                    always: m.always,
+                    always: m.always_for.is_some(),
                 })
                 .collect(),
         }
@@ -376,7 +402,75 @@ mod tests {
     }
 
     fn prop(b: &mut Book, k: &str, t: &str, id: &str) -> Result<Proposal, String> {
-        b.propose(wanted(k, t), id.into(), None, 1)
+        b.propose(
+            wanted(k, t),
+            id.into(),
+            None,
+            1,
+            &scout(),
+            Source::Assistant,
+        )
+    }
+
+    fn scout() -> MemberId {
+        MemberId::agent("scout", hex::encode([1_u8; 32]))
+    }
+
+    #[test]
+    fn an_unknown_projection_neither_accepts_nor_teaches_a_decline() {
+        let mut book = Book::default();
+        for id in ["one", "two"] {
+            prop(&mut book, "review", id, id).unwrap();
+            book.stands_as(
+                id,
+                ProposedTask {
+                    issue: format!("tl:so.tilo.tasks:{id}"),
+                    number: None,
+                },
+                false,
+            )
+            .unwrap();
+        }
+        let before = book.listed();
+        assert!(!book.reconcile(|_| InTracker::Unknown, 2));
+        assert_eq!(book.listed(), before);
+        assert!(book.reconcile(|_| InTracker::Dropped, 3));
+        assert!(book.listed().kinds.is_empty());
+        assert!(prop(&mut book, "review", "next", "next").is_ok());
+    }
+
+    #[test]
+    fn standing_consent_is_bound_to_the_proposer_and_survives_a_restart() {
+        let mut book = Book::default();
+        prop(&mut book, "review", "Review March", "a").unwrap();
+        book.accept("a", true, 2).unwrap();
+        let serialized = serde_json::to_value(&book).unwrap();
+        let mut restored = serde_json::from_value::<Book>(serialized).unwrap();
+        let authorized = prop(&mut restored, "review", "Review April", "b").unwrap();
+        assert!(restored.starts_on_filing(&authorized));
+        let other = MemberId::agent("writer", hex::encode([1_u8; 32]));
+        let independent = restored
+            .propose(
+                wanted("review", "Review April"),
+                "c".into(),
+                None,
+                3,
+                &other,
+                Source::Assistant,
+            )
+            .unwrap();
+        assert_ne!(authorized.id, independent.id);
+        assert!(!restored.starts_on_filing(&independent));
+        restored.ask_first("review");
+        assert!(!restored.starts_on_filing(&authorized));
+
+        let mut legacy: Book = serde_json::from_value(serde_json::json!({
+            "kinds": {"review": {"declined":0, "always":true}},
+            "proposals":[{"id":"prior", "title":"March", "why":"Proof", "kind":"review", "state":"proposed","proposedAtMs":4}]
+        })).unwrap();
+        assert!(legacy.proposer("prior").is_none());
+        let next = prop(&mut legacy, "review", "Review April", "new").unwrap();
+        assert!(!legacy.starts_on_filing(&next));
     }
 
     #[test]
@@ -384,7 +478,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "consolidated proposal lifecycle unit test"
     )]
-    fn silence_always_dedup_caps_reconcile_bounds_and_rollback() {
+    fn silence_always_dedup_caps_reconcile_and_bounds() {
         let mut b = Book::default();
         for id in ["a", "b"] {
             assert_eq!(
@@ -432,25 +526,24 @@ mod tests {
             Ok(Some(5))
         );
         assert!(b2.decline("b", 7).is_err() && b2.decline("nobody", 8).is_err());
-        b2.set_up_as("b", "ev".into());
-        b2.waits_again("b");
-        assert_eq!(
-            (
-                b2.get("b").unwrap().state,
-                b2.get("b").unwrap().set_up.clone()
-            ),
-            (State::Proposed, None)
-        );
-        b2.waits_again("a");
-        assert_eq!(b2.get("a").unwrap().state, State::Declined);
 
         let mut b3 = Book::default();
         prop(&mut b3, "file-receipts", "March", "a").unwrap();
         b3.accept("a", true, 2).unwrap();
-        assert_eq!(
-            prop(&mut b3, "file-receipts", "April", "b").unwrap().state,
-            State::Started
-        );
+        let april = prop(&mut b3, "file-receipts", "April", "b").unwrap();
+        assert!(b3.starts_on_filing(&april));
+        assert_eq!(b3.get("b").unwrap().state, State::Proposed);
+        let filed = b3
+            .stands_as(
+                "b",
+                ProposedTask {
+                    issue: "b-task".into(),
+                    number: None,
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(filed.state, State::Started);
         let ev_p = checked(Propose {
             event: Some(SetUp {
                 name: "R".into(),
@@ -462,7 +555,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            b3.propose(ev_p, "c".into(), None, 3).unwrap().state,
+            b3.propose(ev_p, "c".into(), None, 3, &scout(), Source::Assistant)
+                .unwrap()
+                .state,
             State::Proposed
         );
         b3.ask_first("file-receipts");
@@ -496,7 +591,9 @@ mod tests {
                     issue: format!("issues/{id}"),
                     number: None,
                 },
-            );
+                false,
+            )
+            .unwrap();
         }
         prop(&mut b5, "tidy", "No task", "e").unwrap();
         assert!(b5.reconcile(

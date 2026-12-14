@@ -88,11 +88,12 @@ pub use nodes::{
 /// vault, their accounts and models, the connections made in their name, and the formats they
 /// read). A device of theirs reaches them over the device action service, as the person the
 /// transport certified, and its own dispatch answers nothing of them locally.
-pub const WORKSPACE_KEPT_PROVIDERS: [&str; 6] = [
+pub const WORKSPACE_KEPT_PROVIDERS: [&str; 7] = [
     tilo_actions::remote::ACCOUNTS_PROVIDER,
     tilo_actions::remote::MODELS_PROVIDER,
     crate::vault::VAULT_PROVIDER,
     tilo_actions::remote::TELLING_PROVIDER,
+    tilo_actions::remote::person_initiative::PROVIDER,
     tilo_actions::remote::CONNECTIONS_PROVIDER,
     crate::formats::PROVIDER,
 ];

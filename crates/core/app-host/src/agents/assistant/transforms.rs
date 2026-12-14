@@ -181,12 +181,8 @@ impl tilo_actions::remote::Admits for Transforms {
                 let model = Asked {
                     workspaces: &workspaces,
                     workspace,
-                    spender: spender.as_ref().map(|agent| Spender {
-                        workspace: workspace.to_string(),
-                        agent: agent.id.0.clone(),
-                        name: agent.name.clone(),
-                        day: crate::agents::today(),
-                        limit_micros: agent.spend_limit_micros,
+                    spender: spender.as_ref().map(|agent| {
+                        crate::agents::spending_day(&workspace.to_string(), agent, &crate::agents::today())
                     }),
                     cost: AtomicU64::new(0),
                     stop: stop.as_ref(),
@@ -194,7 +190,7 @@ impl tilo_actions::remote::Admits for Transforms {
                 let outcome = transform::run_until(&call, &model, &stop);
                 let cost = model.cost.load(Ordering::Relaxed);
                 if cost > 0
-                    && let (Some(agent), Some(spender)) = (&spender, &model.spender)
+                    && let (Some(agent), Some((spender, _))) = (&spender, &model.spender)
                     && let Err(error) = runtime.block_on(crate::agents::count_spend(
                         &workspaces,
                         &spender.workspace,
@@ -219,7 +215,7 @@ struct Asked<'a> {
     workspaces: &'a Workspaces,
     workspace: WorkspaceId,
     /// The assistant whose day the answer is counted on, where its person keeps one.
-    spender: Option<Spender>,
+    spender: Option<(Spender, u64)>,
     /// What the answers cost, in millionths of the currency.
     cost: AtomicU64,
     /// Set when the caller cancelled the transform: the call under way ends on it.
@@ -253,8 +249,8 @@ impl TransformModel for Asked<'_> {
         stop: &AtomicBool,
     ) -> Result<String, String> {
         let mut model = PersonServices::of(self.workspaces).workspace_model(self.workspace, kind);
-        if let Some(spender) = &self.spender {
-            model = model.spending_as(spender.clone());
+        if let Some((spender, prior)) = &self.spender {
+            model = model.spending_after(spender.clone(), *prior);
         }
         let now = tilo_clock::now();
         let said = model

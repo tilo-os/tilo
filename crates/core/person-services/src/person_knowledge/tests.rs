@@ -1358,7 +1358,9 @@ async fn distillation_projection_wires_typed_relations_and_bans_synthetic_refs()
             scope: "work".into(),
             trajectory: "cooling".into(),
             subtext: "Waiting on beta retention numbers".into(),
-            // Deliberately empty source_refs -> MUST NOT become synthetic `distillation:*`!
+            // The audit removed an invented citation. The projector must not recover
+            // it from the model's explanation when building the claim.
+            evidence: "Relationship suggested by [src:mcp-invented]".into(),
             source_refs: Vec::new(),
             provenance: "inferred".into(),
             ..StakeholderHealthItem::default()

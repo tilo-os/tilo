@@ -29,6 +29,8 @@ pub const MAX_SECTION_JSON_BYTES: usize = 512 * 1024;
 pub const MAX_SEARCH_HITS: usize = 60;
 pub const MAX_QUERY_BYTES: usize = 200;
 pub const PARTIAL_UPLOAD_HASH: &str = "uploading";
+/// One batch per section at most, including AI chat candidates alongside files.
+pub const MAX_TRANSFER_BATCHES: u32 = 11;
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -203,9 +205,15 @@ wire_structs! {
         mail: Option<Vec<MailThreadItem>>, browsing: Option<BrowsingData>, apps: Option<AppsData>, files: Option<Vec<FileProjectItem>>,
         @opt ai_chats: Option<Vec<AiChatCandidateItem>>,
     }
+    /// The zero-based position of a group of whole sections in one device upload.
+    /// A retry reuses this identity, a replacement starts at zero with a new id.
+    camel_strict DeviceContextTransfer { id: String, index: u32, count: u32 }
+    /// A delta carries the device's last accepted `DeviceSummary.contentHash` as
+    /// `baseHash` on every batch. Full scans and older clients omit it.
     camel SyncDeviceContext {
         device_id: String, device_name: String, @def platform: String, @def os_version: String,
         @def content_hash: String, @def enabled_sources: Vec<ContextSource>, @def clear_disabled: bool, @def sections: DeviceContextSections,
+        @opt transfer: Option<DeviceContextTransfer>, @opt base_hash: Option<String>,
     }
     camel_def ClearDeviceContext { device_id: Option<String>, source: Option<ContextSource> }
     camel_def ReadDeviceContext { device_id: Option<String>, section: Option<String> }
@@ -225,12 +233,17 @@ wire_structs! {
     camel DeviceContextRead { devices: Vec<DeviceContextView> }
     camel SearchHit { device_name: String, source: ContextSource, title: String, detail: String, date_iso: String }
     camel DeviceContextSearchResult { query: String, hits: Vec<SearchHit>, total_matches: u32 }
+    /// The task that accepted this commitment's last delivered observation.
+    camel OpenLoopTask {
+        workspace: String, task_id: String, evidence_hash: String,
+    }
     camel_def OpenLoopItem {
         id: String, fingerprint: String, area: String, @str sub_area: String, title: String, state: OpenLoopState,
         @str source: String, @str opened_evidence: String, @str watch_for: String, @str suggested_action: String,
         @str evidence_date_iso: String, opened_at_ms: i64, updated_at_ms: i64, last_verified_at_ms: i64,
         @opt resolved_at_ms: Option<i64>, @str resolved_evidence: String, @str resolved_by: String,
-        @opt snoozed_until_ms: Option<i64>, @opt linked_proposal_id: Option<String>,
+        @opt snoozed_until_ms: Option<i64>, @opt review_at_ms: Option<i64>,
+        @opt linked_proposal_id: Option<String>, @opt linked_task: Option<OpenLoopTask>,
         @vec source_refs: Vec<String>, @str provenance: String, @str whose_move: String, @str deadline_kind: String,
     }
     camel_def StrategicPlanItem {
@@ -449,6 +462,15 @@ impl SearchSink<'_> {
 }
 
 impl DeviceContextSections {
+    /// Projects and local AI conversations share the Files consent and transfer
+    /// boundary. A device can supply either independently.
+    fn file_items(&self) -> usize {
+        self.files
+            .as_ref()
+            .map_or(0, Vec::len)
+            .saturating_add(self.ai_chats.as_ref().map_or(0, Vec::len))
+    }
+
     #[must_use]
     pub fn present_sources(&self) -> Vec<ContextSource> {
         [
@@ -494,10 +516,7 @@ impl DeviceContextSections {
                 ContextSource::Apps,
                 self.apps.as_ref().is_some_and(|a| !a.apps.is_empty()),
             ),
-            (
-                ContextSource::Files,
-                self.files.as_ref().is_some_and(|v| !v.is_empty()),
-            ),
+            (ContextSource::Files, self.file_items() > 0),
         ]
         .into_iter()
         .filter_map(|(src, ok)| ok.then_some(src))
@@ -541,10 +560,7 @@ impl DeviceContextSections {
                 ContextSource::Apps,
                 self.apps.as_ref().map_or(0, |a| a.apps.len()),
             ),
-            (
-                ContextSource::Files,
-                self.files.as_ref().map_or(0, Vec::len),
-            ),
+            (ContextSource::Files, self.file_items()),
         ]
         .into_iter()
         .filter(|(_, n)| *n > 0)
@@ -1054,6 +1070,25 @@ impl DeviceContextSections {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_sync_accepts_older_payloads_and_preserves_transfer_positions() {
+        let mut request = serde_json::json!({"deviceId":"mac", "deviceName":"Mac"});
+        let old: SyncDeviceContext = serde_json::from_value(request.clone()).unwrap();
+        assert!(old.transfer.is_none() && old.base_hash.is_none());
+        let legacy = serde_json::to_value(old).unwrap();
+        assert!(legacy.get("transfer").is_none() && legacy.get("baseHash").is_none());
+
+        request["baseHash"] = serde_json::json!("accepted-server-hash");
+        request["transfer"] = serde_json::json!({"id":"abc","index":0,"count":3});
+        let first: SyncDeviceContext = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(first.base_hash.as_deref(), Some("accepted-server-hash"));
+        let encoded = serde_json::to_value(first).unwrap();
+        assert_eq!(encoded["baseHash"], request["baseHash"]);
+        assert_eq!(encoded["transfer"], request["transfer"]);
+        request["transfer"] = serde_json::json!({"id":"abc","count":3});
+        assert!(serde_json::from_value::<SyncDeviceContext>(request).is_err());
+    }
 
     #[test]
     fn sources_summary_and_search_cover_sections() {

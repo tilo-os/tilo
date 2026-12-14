@@ -6,6 +6,7 @@ use automerge::{AutoCommit, ChangeHash};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tilo_actions::remote::person_initiative::Found;
+use tilo_person_services::PersonServices;
 use tilo_workspace_service::agent_shortcuts::CHAT;
 use tilo_workspace_service::workspaces::Workspaces;
 
@@ -93,18 +94,20 @@ pub(super) async fn gather(
         next.documents.insert(key, heads);
     }
 
-    if let Ok(filed) = tracker::issues(workspaces, workspace).await {
-        tasks_in(
-            &filed,
-            own,
-            seen,
-            now_ms,
-            &mut found,
-            &mut due,
-            &mut due_lines,
-            &mut next,
-        );
-    }
+    let person =
+        super::store::person_of(&own.person).map_err(|_| "the look-round has no known owner")?;
+    let (_, zone) = PersonServices::of(workspaces).person_day_and_zone_in(&person, Some(workspace));
+    let filed = tracker::issues(workspaces, workspace).await?;
+    tasks_in(
+        &filed,
+        own,
+        seen,
+        (now_ms, &zone),
+        &mut found,
+        &mut due,
+        &mut due_lines,
+        &mut next,
+    );
 
     let batch = screening::LookBatch {
         workspace: workspace.to_owned(),
@@ -182,11 +185,36 @@ fn changes_in(
     (named, lines)
 }
 
+fn due_at(
+    task: &crate::agents::task_work::Held,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Option<i64>, jiff::Error> {
+    if let Some(at) = &task.at {
+        // A timestamp with an offset already identifies an instant. A local
+        // date and time needs the person's time zone.
+        let instant = at.parse::<jiff::Timestamp>().or_else(|_| {
+            let time = at.parse::<jiff::civil::DateTime>()?;
+            time.to_zoned(zone.clone()).map(|zoned| zoned.timestamp())
+        })?;
+        return Ok(Some(instant.as_millisecond()));
+    }
+    // A date without a time is not overdue the moment its day starts.
+    let Some(day) = &task.due else {
+        return Ok(None);
+    };
+    let local = day
+        .parse::<jiff::civil::Date>()?
+        .at(23, 59, 59, 999_000_000);
+    Ok(Some(
+        local.to_zoned(zone.clone())?.timestamp().as_millisecond(),
+    ))
+}
+
 fn tasks_in(
-    issues: &[tracker::Filed],
+    issues: &[crate::agents::task_work::Held],
     own: &Own,
     seen: &Seen,
-    now_ms: i64,
+    (now_ms, zone): (i64, &jiff::tz::TimeZone),
     found: &mut Found,
     due: &mut Vec<Value>,
     due_lines: &mut Vec<screening::DueTaskLine>,
@@ -195,26 +223,26 @@ fn tasks_in(
     let agent_member = own
         .assistant
         .as_deref()
-        .map(|a| tilo_actions::MemberId::agent(a, &own.person).to_string());
+        .map(|a| tilo_actions::MemberId::agent(a, &own.person));
     for issue in issues {
-        if issue.closed {
+        if matches!(issue.status.as_str(), "done" | "cancelled") {
             continue;
         }
-        let assigned_to_us = issue.assignee.as_deref().is_some_and(|a| {
-            a == own.person
-                || own.assistant.as_deref() == Some(a)
-                || agent_member.as_deref() == Some(a)
+        let assigned_to_us = tracker::member(&issue.assignee).is_some_and(|a| {
+            a.person_id() == Some(own.person.as_str()) || agent_member.as_ref() == Some(&a)
         });
         if assigned_to_us {
             found.open = found.open.saturating_add(1);
         }
-        let Some(due_ms) = issue
-            .due_ms
-            .filter(|&d| d <= now_ms.saturating_add(DUE_WITHIN_MS))
-        else {
-            continue;
+        let due_ms = match due_at(issue, zone) {
+            Ok(Some(time)) if time <= now_ms.saturating_add(DUE_WITHIN_MS) => time,
+            Ok(_) => continue,
+            Err(error) => {
+                tracing::warn!(%error, "could not check a task's due date");
+                continue;
+            }
         };
-        let said = format!("{}@{due_ms}", issue.address);
+        let said = format!("{}@{due_ms}", issue.id);
         if seen.looked && !seen.due.contains(&said) {
             found.due = found.due.saturating_add(1);
             due_lines.push(screening::DueTaskLine {
@@ -223,7 +251,7 @@ fn tasks_in(
             });
             if due.len() < MAX_NAMED {
                 due.push(json!({
-                    "issue": issue.address,
+                    "issue": issue.address(),
                     "number": issue.number,
                     "title": issue.title,
                     "dueMs": due_ms,
@@ -233,4 +261,30 @@ fn tasks_in(
         }
         next.due.insert(said);
     }
+}
+
+#[test]
+fn a_due_time_respects_its_offset_and_a_date_runs_to_the_local_days_end() {
+    use crate::agents::task_work::Held;
+    let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let mut task = Held::default();
+    assert_eq!(due_at(&task, &berlin).unwrap(), None);
+    task.due = Some("2026-07-14".into());
+    let millis = |text: &str| Some(text.parse::<jiff::Timestamp>().unwrap().as_millisecond());
+    assert_eq!(
+        due_at(&task, &berlin).unwrap(),
+        millis("2026-07-14T21:59:59.999Z")
+    );
+    task.at = Some("2026-07-14T11:00:00".into());
+    assert_eq!(
+        due_at(&task, &berlin).unwrap(),
+        millis("2026-07-14T09:00:00Z")
+    );
+    task.at = Some("2026-07-14T11:00:00-03:00".into());
+    assert_eq!(
+        due_at(&task, &berlin).unwrap(),
+        millis("2026-07-14T14:00:00Z")
+    );
+    task.at = Some("no time".into());
+    assert!(due_at(&task, &berlin).is_err());
 }

@@ -102,16 +102,33 @@ pub fn invocation_id(
     trigger_index: usize,
     event: Event<'_>,
 ) -> AutomationInvocationId {
+    derive_id(&firer.key(), trigger_index, &event.identity())
+}
+
+impl Firing {
+    /// For a firing that runs independently on each item of a single committed change,
+    /// distinguish them without changing the event's hash or its recorded inputs.
+    #[must_use]
+    pub fn invocation_for_item(&self, item: &str) -> AutomationInvocationId {
+        derive_id(
+            &self.firer,
+            self.trigger_index,
+            &format!("item\0{}\0{item}", self.event),
+        )
+    }
+}
+
+fn derive_id(firer: &str, trigger_index: usize, identity: &str) -> AutomationInvocationId {
     let mut hasher = Sha256::new();
     hasher.update(b"tilo.automation.invocation\0");
-    hasher.update(firer.key().as_bytes());
+    hasher.update(firer.as_bytes());
     hasher.update([0]);
     hasher.update(
         u64::try_from(trigger_index)
             .unwrap_or(u64::MAX)
             .to_be_bytes(),
     );
-    hasher.update(event.identity().as_bytes());
+    hasher.update(identity.as_bytes());
     let digest = hasher.finalize();
     let mut bytes = [0_u8; 16];
     for (byte, digested) in bytes.iter_mut().zip(digest.iter()) {

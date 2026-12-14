@@ -24,6 +24,8 @@ use tilo_workspace_service::workspaces::providers::Reach;
 const NOTES: &str = "tilo.notes";
 /// The kind Notes' records here are of: the one the app manifests in these tests declare.
 const NOTES_KIND: &str = "tilo.notes.Note";
+/// The ordinary note needs a record id so its content document identifies its kind on admission.
+const SHARED: &str = "shopping";
 /// Someone no workspace here admitted.
 const STRANGER: [u8; 32] = [9; 32];
 
@@ -218,7 +220,7 @@ async fn host() -> Host {
         garden,
     };
     for workspace in [host.kitchen.clone(), host.garden.clone()] {
-        for record in ["", "private"] {
+        for record in [SHARED, "private"] {
             host.write(&workspace, record).await;
         }
     }
@@ -241,11 +243,16 @@ impl Host {
         tilo_workspace_service::workspaces::fixtures::runs_app(self.workspaces(), workspace, NOTES)
             .await
             .expect("the workspace runs Notes, whose record it founds");
+        let text = if workspace == self.kitchen {
+            "milk"
+        } else {
+            "seeds"
+        };
         self.workspaces()
             .author_record(workspace, (NOTES, NOTES_KIND, record), |document| {
                 use automerge::transaction::Transactable as _;
                 document
-                    .put(automerge::ROOT, "text", "milk")
+                    .put(automerge::ROOT, "text", text)
                     .map(drop)
                     .map_err(|error| error.to_string())
             })
@@ -361,14 +368,16 @@ async fn an_agent_reads_the_workspace_records_its_grant_and_its_person_allow() {
     let h = host().await;
     h.admit_scribe().await;
     for caller in [h.agent("scribe", &h.kitchen), h.own_key_agent("scribe")] {
-        let read = h.read(&caller, &h.kitchen, "").await;
+        let read = h.read(&caller, &h.kitchen, SHARED).await;
         assert!(document(&read), "{read:?}");
         // A record the workspace denies the agent: its person's authority does not widen it.
         let private = h.read(&caller, &h.kitchen, "private").await;
         assert!(not_read(&private), "{private:?}");
     }
     // An agent the workspace grants nothing reads nothing, whatever its person may.
-    let idle = h.read(&h.agent("idle", &h.kitchen), &h.kitchen, "").await;
+    let idle = h
+        .read(&h.agent("idle", &h.kitchen), &h.kitchen, SHARED)
+        .await;
     assert!(not_read(&idle), "{idle:?}");
     h.server.shutdown().await;
 }
@@ -390,7 +399,7 @@ async fn a_record_this_device_holds_nothing_of_reads_as_none_yet() {
         ResourceCopy::Absent,
         "no app ever wrote the record: the workspace has none yet"
     );
-    let read = h.read(&person, &h.kitchen, "").await;
+    let read = h.read(&person, &h.kitchen, SHARED).await;
     assert!(
         document(&read),
         "a record the workspace holds is read: {read:?}"
@@ -405,11 +414,11 @@ async fn a_grant_revoked_mid_read_cuts_the_copy_under_way_and_the_reads_that_fol
     let h = host().await;
     h.admit_scribe().await;
     let scribe = h.agent("scribe", &h.kitchen);
-    assert!(document(&h.read(&scribe, &h.kitchen, "").await));
+    assert!(document(&h.read(&scribe, &h.kitchen, SHARED).await));
     // The read was decided and the copy taken, as the reader takes it.
     let copy = h
         .workspaces()
-        .resource_document(&h.kitchen, NOTES, "")
+        .resource_document(&h.kitchen, NOTES, SHARED)
         .await
         .expect("the record reads");
     assert!(copy.is_some());
@@ -425,7 +434,7 @@ async fn a_grant_revoked_mid_read_cuts_the_copy_under_way_and_the_reads_that_fol
     let address = ResourceAddress {
         workspace: h.kitchen.clone(),
         app: NOTES.to_owned(),
-        record: String::new(),
+        record: SHARED.to_owned(),
     };
     let handed = h
         .workspaces()
@@ -433,7 +442,7 @@ async fn a_grant_revoked_mid_read_cuts_the_copy_under_way_and_the_reads_that_fol
         .hand_out(h.workspaces(), &scribe, &address, copy)
         .await;
     assert!(not_read(&handed), "the copy under way is cut: {handed:?}");
-    let read = h.read(&scribe, &h.kitchen, "").await;
+    let read = h.read(&scribe, &h.kitchen, SHARED).await;
     assert!(not_read(&read), "and every read after it: {read:?}");
     h.server.shutdown().await;
 }
@@ -443,18 +452,18 @@ async fn a_person_and_who_acts_for_them_read_here_and_nobody_acting_for_nobody()
     let h = host().await;
     h.admit_scribe().await;
     let person = h.person();
-    assert!(document(&h.read(&person, &h.kitchen, "").await));
+    assert!(document(&h.read(&person, &h.kitchen, SHARED).await));
     // The device's reader of its workspaces knows no app's declared grant, so it reads nothing for
     // an app: an app reads through a reader that bounds it by what it declares.
     let messages = Caller::local_app("so.tilo.messages")
         .acting_for(h.person.clone())
         .in_workspace(h.kitchen.clone());
-    assert!(not_read(&h.read(&messages, &h.kitchen, "").await));
+    assert!(not_read(&h.read(&messages, &h.kitchen, SHARED).await));
     // An agent the person's own device handed its session to reads as they do, narrowed by what
     // their answers deny it: `scribe` reads here, but not the record the workspace's answers deny
     // it. An agent the answers name nowhere, or an app acting for nobody, reads nothing.
     let scribe = person.clone().delegated_to("scribe");
-    assert!(document(&h.read(&scribe, &h.kitchen, "").await));
+    assert!(document(&h.read(&scribe, &h.kitchen, SHARED).await));
     assert!(not_read(&h.read(&scribe, &h.kitchen, "private").await));
     for caller in [
         Caller::local_agent("a-stranger", "bo")
@@ -462,7 +471,7 @@ async fn a_person_and_who_acts_for_them_read_here_and_nobody_acting_for_nobody()
             .in_new_execution(),
         Caller::local_app("so.tilo.messages").in_workspace(h.kitchen.clone()),
     ] {
-        let read = h.read(&caller, &h.kitchen, "").await;
+        let read = h.read(&caller, &h.kitchen, SHARED).await;
         assert!(not_read(&read), "{caller:?}: {read:?}");
     }
     h.server.shutdown().await;
@@ -502,6 +511,8 @@ async fn a_watched_record_wakes_its_reader_on_its_next_write_alone() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_is_decided_in_the_workspace_its_address_names() {
+    use automerge::ReadDoc as _;
+
     let h = host().await;
     h.admit_scribe().await;
     // Garden lets the person's agent read its private record, which Kitchen keeps from it.
@@ -518,16 +529,22 @@ async fn a_read_is_decided_in_the_workspace_its_address_names() {
     // Admitted in Kitchen, the agent reads Garden's private record as Garden allows, and
     // Kitchen's as Kitchen does: each decided there, not by the workspace it was admitted to.
     let scribe = h.agent("scribe", &h.kitchen);
-    assert!(document(&h.read(&scribe, &h.garden, "private").await));
+    let garden = h.read(&scribe, &h.garden, "private").await.unwrap();
+    let ResourceCopy::Document(bytes) = garden else {
+        panic!("the agent must receive Garden's private note");
+    };
+    let note = automerge::Automerge::load(&bytes).unwrap();
+    let (text, _) = note.get(automerge::ROOT, "text").unwrap().unwrap();
+    assert_eq!(text.as_str(), Some("seeds"));
     assert!(not_read(&h.read(&scribe, &h.kitchen, "private").await));
     // Admitted in Garden, Kitchen still keeps it.
     let in_garden = h.agent("scribe", &h.garden);
     assert!(not_read(&h.read(&in_garden, &h.kitchen, "private").await));
     // The person reads both of their workspaces, and nothing of one this device does not hold.
     let person = h.person();
-    assert!(document(&h.read(&person, &h.garden, "").await));
+    assert!(document(&h.read(&person, &h.garden, SHARED).await));
     let elsewhere = uuid::Uuid::new_v4().to_string();
-    assert!(not_read(&h.read(&person, &elsewhere, "").await));
+    assert!(not_read(&h.read(&person, &elsewhere, SHARED).await));
     h.server.shutdown().await;
 }
 
@@ -538,8 +555,8 @@ async fn the_admitted_workspace_widens_nothing_for_an_agent() {
     // The agent reads its own workspace, and nothing of one its grants do not reach, though its
     // person may read there.
     let scribe = h.agent("scribe", &h.kitchen);
-    assert!(document(&h.read(&scribe, &h.kitchen, "").await));
-    let garden = h.read(&scribe, &h.garden, "").await;
+    assert!(document(&h.read(&scribe, &h.kitchen, SHARED).await));
+    let garden = h.read(&scribe, &h.garden, SHARED).await;
     assert!(not_read(&garden), "{garden:?}");
     h.server.shutdown().await;
 }
@@ -596,25 +613,25 @@ async fn before_sign_in_the_device_reads_only_where_its_person_governs() {
     let settings = Caller::local_app("so.tilo.settings")
         .in_workspace(h.kitchen.clone())
         .in_new_execution();
-    let read = read_with(std::sync::Arc::clone(&reads), &settings, &h.kitchen, "").await;
+    let read = read_with(std::sync::Arc::clone(&reads), &settings, &h.kitchen, SHARED).await;
     assert!(document(&read), "{read:?}");
     let device = Caller::local_person(h.person.clone()).in_workspace(h.kitchen.clone());
-    let read = read_with(std::sync::Arc::clone(&reads), &device, &h.kitchen, "").await;
+    let read = read_with(std::sync::Arc::clone(&reads), &device, &h.kitchen, SHARED).await;
     assert!(document(&read), "{read:?}");
     // Garden's grants would allow its member's read, but an app that names nobody reads as the
     // device only where the signed member list makes its person owner or administrator. A caller
     // that names the person is decided by Garden's governance, as any other.
-    let read = read_with(std::sync::Arc::clone(&reads), &settings, &h.garden, "").await;
+    let read = read_with(std::sync::Arc::clone(&reads), &settings, &h.garden, SHARED).await;
     assert!(not_read(&read), "{read:?}");
     // Nothing reads as this device but what runs on it: no agent, and no other person.
     let agent = Caller::local_agent("scribe", h.person.clone()).in_workspace(h.kitchen.clone());
     assert!(
-        read_with(std::sync::Arc::clone(&reads), &agent, &h.kitchen, "")
+        read_with(std::sync::Arc::clone(&reads), &agent, &h.kitchen, SHARED)
             .await
             .is_err()
     );
     let stranger = Caller::local_person("someone else").in_workspace(h.kitchen.clone());
-    let read = read_with(reads, &stranger, &h.kitchen, "").await;
+    let read = read_with(reads, &stranger, &h.kitchen, SHARED).await;
     assert!(not_read(&read), "{read:?}");
     h.server.shutdown().await;
 }
@@ -665,7 +682,7 @@ async fn an_app_reads_its_own_records_and_no_kind_it_did_not_declare() {
     };
     // Notes reads its own record, an ordinary one; another app reads it as its person.
     for caller in [app(NOTES), app("so.tilo.messages")] {
-        let read = read_with(std::sync::Arc::clone(&reads), &caller, &h.kitchen, "").await;
+        let read = read_with(std::sync::Arc::clone(&reads), &caller, &h.kitchen, SHARED).await;
         assert!(document(&read), "{read:?}");
     }
     // Mail's mailbox is kept apart under its kind, which this Mail does not declare.
@@ -699,7 +716,7 @@ async fn an_app_changes_its_own_records_and_no_kind_it_did_not_declare() {
         &app(NOTES),
         &h.kitchen,
         NOTES,
-        "",
+        SHARED,
     )
     .await;
     assert!(write.is_ok(), "{write:?}");
@@ -721,12 +738,15 @@ async fn an_app_changes_its_own_records_and_no_kind_it_did_not_declare() {
 /// changed; its own as its person may.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_keeps_open_only_the_records_its_manifest_declares() {
-    static NOTE_KINDS: &[u8] =
-        b"{\"resources\":[{\"kind\":\"tilo.notes.Note\",\"label\":\"Note\",\"version\":1}]}";
-    static READS_NOTES: &[u8] = b"{\"reads\":[\"tilo.notes.Note\"],\"resources\":[{\"kind\":\"test.reader.Card\",\"label\":\"Card\",\"version\":1}]}";
-    collab_types::app_surface::register_package(NOTES, NOTE_KINDS);
-    collab_types::app_surface::register_package("test.notes-reader", READS_NOTES);
     let h = host().await;
+    // The host already installed Notes' surface. Register only the reader so concurrent
+    // workspaces keep seeing the very same declaration for Notes.
+    let reads_notes = collab_types::surface::canonical(&serde_json::json!({
+        "reads": [NOTES_KIND],
+        "resources": [{"kind": "test.reader.Card", "label": "Card", "version": 1}],
+    }));
+    h.workspaces()
+        .declare_package_surface("test.notes-reader", reads_notes.as_bytes());
     let (reads, _broker) = dispatch_reads(&h);
     let app = |app: &str| {
         Caller::local_app(app)
@@ -739,7 +759,7 @@ async fn an_app_keeps_open_only_the_records_its_manifest_declares() {
             ResourceAddress {
                 workspace: h.kitchen.clone(),
                 app: NOTES.to_owned(),
-                record: String::new(),
+                record: SHARED.to_owned(),
             },
         );
         async move { reads.may_read(&caller, &address).await }
@@ -752,7 +772,7 @@ async fn an_app_keeps_open_only_the_records_its_manifest_declares() {
         &app(NOTES),
         &h.kitchen,
         NOTES,
-        "",
+        SHARED,
     )
     .await;
     assert!(write.is_ok(), "{write:?}");
@@ -764,7 +784,7 @@ async fn an_app_keeps_open_only_the_records_its_manifest_declares() {
         &app("test.notes-reader"),
         &h.kitchen,
         NOTES,
-        "",
+        SHARED,
     )
     .await;
     assert!(not_changed(&write), "{write:?}");
@@ -775,7 +795,7 @@ async fn an_app_keeps_open_only_the_records_its_manifest_declares() {
         matches!(&read, Err(ActionCallError::Refused { reason }) if reason.contains("declares no read")),
         "{read:?}"
     );
-    let write = write_with(reads, &app("so.tilo.messages"), &h.kitchen, NOTES, "").await;
+    let write = write_with(reads, &app("so.tilo.messages"), &h.kitchen, NOTES, SHARED).await;
     assert!(not_changed(&write), "{write:?}");
     h.server.shutdown().await;
 }
@@ -804,14 +824,14 @@ async fn a_grant_that_reads_a_record_alone_changes_nothing_of_it() {
     // Bo reads Notes' record through another app, and changes nothing of it, its own app's
     // included.
     for app in ["so.tilo.messages", NOTES] {
-        let read = read_with(std::sync::Arc::clone(&reads), &bo(app), &h.kitchen, "").await;
+        let read = read_with(std::sync::Arc::clone(&reads), &bo(app), &h.kitchen, SHARED).await;
         assert!(document(&read), "{app}: {read:?}");
         let write = write_with(
             std::sync::Arc::clone(&reads),
             &bo(app),
             &h.kitchen,
             NOTES,
-            "",
+            SHARED,
         )
         .await;
         assert!(not_changed(&write), "{app}: {write:?}");
@@ -827,7 +847,7 @@ async fn a_grant_that_reads_a_record_alone_changes_nothing_of_it() {
         )],
     )
     .await;
-    let write = write_with(reads, &bo(NOTES), &h.kitchen, NOTES, "").await;
+    let write = write_with(reads, &bo(NOTES), &h.kitchen, NOTES, SHARED).await;
     assert!(write.is_ok(), "{write:?}");
     h.server.shutdown().await;
 }

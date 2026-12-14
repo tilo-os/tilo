@@ -1558,9 +1558,10 @@ async fn a_revoked_key_asks_no_one_for_more() {
         .into_iter()
         .find(|grant| grant.device == hex::encode(narrow.device_public_key))
         .expect("the workspace records the key");
+    let revoked_at = tilo_clock::unix_now_ns() / 1_000_000;
     assert!(
         workspaces
-            .revoke_grant(&kept, &grant.id, tilo_clock::unix_now_ns() / 1_000_000)
+            .revoke_grant(&kept, &grant.id, revoked_at)
             .await
             .unwrap()
     );
@@ -1571,7 +1572,7 @@ async fn a_revoked_key_asks_no_one_for_more() {
     )
     .await;
     assert!(
-        matches!(&refused, Err(ActionCallError::Refused { reason }) if reason.contains("revoked")),
+        matches!(&refused, Err(ActionCallError::DeviceRemoved { revoked_ms: Some(at) }) if *at == revoked_at),
         "{refused:?}"
     );
     site.server.shutdown().await;

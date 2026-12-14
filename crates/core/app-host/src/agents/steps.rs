@@ -25,7 +25,8 @@ use tilo_lock::MutexRecover as _;
 use tilo_mcp::McpServer;
 use tokio::task::futures::TaskLocalFuture;
 
-/// Query the set of read-only MCP tool names currently exposed by `server` (parallel-safe calls).
+/// Only the built-in tools that read directly can share a step. A generic action or an
+/// external service's read-only hint cannot establish that for the scheduler.
 pub(super) async fn reads<H: ActionProvider + Send + Sync + 'static>(
     server: &McpServer<H>,
 ) -> HashSet<String> {
@@ -36,7 +37,7 @@ pub(super) async fn reads<H: ActionProvider + Send + Sync + 'static>(
         .filter(|tool| {
             matches!(
                 tool.name.as_str(),
-                "tilo_ls" | "tilo_read" | "tilo_find" | "tilo_link" | "tilo_help"
+                "tilo_ls" | "tilo_read" | "tilo_find" | "tilo_link" | "tilo_get"
             )
         })
         .map(|tool| tool.name)

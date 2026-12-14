@@ -48,9 +48,12 @@ use tilo_actions::{
     ActionContract, ActionDescriptor, ActionFailure, ActionKind, ActionOutput, ActionParam,
     InvocationId, InvocationUpdate, ParamType,
 };
+use tilo_automation::{Shortcut, ShortcutChange};
+use tilo_peer_state::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
 use tilo_resource::{Id, Invoke, NonBlank};
 use tilo_workspace_agent::workspace_agents::{NoteSubAgent, StartSubAgent, StopSubAgent};
 use tilo_workspace_agent::{Agent, KIND, NewSubAgent, OWNER, WorkspaceAgents, sub};
+use tilo_workspace_service::agent_shortcuts;
 
 use super::inline_coder::{self, InlineContext};
 use super::supervision::Supervision;
@@ -59,17 +62,22 @@ use super::{ServerAgents, Turn, TurnProvider, TurnScope, WorkspaceId, skills};
 use tilo_workspace_service::workspaces::Workspaces;
 
 /// The provider a turn's tools find its team under.
-const PROVIDER: &str = "tilo.sub-agents";
+pub(super) const PROVIDER: &str = "tilo.sub-agents";
 /// The one resource it holds: the team of the turn's agent.
-const TEAM: &str = "team";
+pub(super) const TEAM: &str = "team";
 /// The read of the team.
 const READ: &str = "read";
 /// The list's own verbs, by the names the list gives them.
-const START: &str = "start-sub-agent";
+pub(super) const START: &str = "start-sub-agent";
 const NOTE: &str = "note-sub-agent";
 const STOP: &str = "stop-sub-agent";
 /// The code of a call the list refused: its words say why.
 const REFUSED: &str = "refused";
+/// Inline coding currently has workspace file actions only. Keep both the
+/// parent's description and the worker's actual tool scope in agreement.
+pub(super) const INLINE_SHELL: bool = false;
+const NO_ROUTE: &str = "A regular sub-agent needs a conversation to receive its assignment. \
+    For a task, give each part its own child task in Tasks.";
 /// The most of a job the read shows, in characters: the whole of it is what its sub-agent was
 /// asked first.
 const JOB_CHARS: usize = 160;
@@ -94,7 +102,7 @@ pub(super) fn told(turn: &Turn) -> String {
         (Some(own), Some(line)) => own.depth < deepest(&line.root),
         (Some(_), None) => false,
     };
-    if may_start {
+    if may_start && turn.ask.message().is_some() {
         format!("\n\n{TOLD}")
     } else {
         String::new()
@@ -108,21 +116,23 @@ pub(super) async fn join_with(
     turn: &Turn,
     stop: Arc<AtomicBool>,
     scope: &mut TurnScope,
+    budget: Option<super::TurnBudget>,
 ) {
-    let inline = InlineContext::new(
+    let mut inline = InlineContext::new(
         agents.clone(),
         scope.workspace.clone(),
         scope.workspace_id,
         turn.clone(),
         scope.agent.clone(),
         stop,
-        false,
+        INLINE_SHELL,
     );
+    inline.budget = budget;
     let team = TurnTeam::for_turn(
         &agents.workspaces,
         turn,
         scope,
-        Some(inline),
+        inline,
         agents.supervision().cloned(),
     )
     .await;
@@ -139,19 +149,20 @@ struct TurnTeam {
     agent: Agent,
     /// Snapshot of the starting turn, for skill handoff and inline coding checks.
     turn: Turn,
-    /// Optional context enabling in-process inline coding sub-agents (`inline: true`).
-    inline: Option<InlineContext>,
+    /// The parent engine and cancellation flag used by its inline jobs and team actions.
+    inline: InlineContext,
     /// Optional supervision store for recording sub-agent acceptance criteria.
     supervision: Option<Arc<Supervision>>,
-    /// Where the turn tells its team, for a turn asked in a conversation: what it answers there,
-    /// and as whom. A sub-agent it starts is told its job there, and each note.
-    telling: Option<(
-        super::WorkspaceActionProvider,
-        Caller,
-        tilo_workspace_service::work::Where,
-    )>,
+    /// Where the turn tells its team, only for a turn with an addressable Chat source.
+    telling: Option<Delivery>,
     /// What the turn is offered: nothing for a caller that is no turn of this agent.
     offered: Vec<CatalogueRow>,
+}
+
+struct Delivery {
+    provider: super::WorkspaceActionProvider,
+    place: tilo_workspace_service::work::Where,
+    rich_text: Arc<dyn tilo_workspace_service::tl_records::RichText>,
 }
 
 /// The sub-agent a note or a stop names.
@@ -172,26 +183,28 @@ impl TurnTeam {
         workspaces: &Workspaces,
         turn: &Turn,
         scope: &TurnScope,
-        inline: Option<InlineContext>,
+        inline: InlineContext,
         supervision: Option<Arc<Supervision>>,
     ) -> Arc<Self> {
-        let mut team = Self {
-            workspaces: workspaces.clone(),
-            workspace: scope.workspace.clone(),
-            workspace_id: scope.workspace_id,
-            agent: turn.agent.clone(),
-            turn: turn.clone(),
-            inline,
-            supervision,
-            telling: None,
-            offered: Vec::new(),
-        };
-        let reply = scope.reply(turn);
-        team.telling = turn
-            .ask
-            .message()
-            .map(|place| (reply.provider.clone(), reply.caller.clone(), place.clone()));
-        let caller = reply.caller;
+        let mut team =
+            Self {
+                workspaces: workspaces.clone(),
+                workspace: scope.workspace.clone(),
+                workspace_id: scope.workspace_id,
+                agent: turn.agent.clone(),
+                turn: turn.clone(),
+                inline,
+                supervision,
+                telling: turn.ask.message().zip(scope.rich_text.as_ref()).map(
+                    |(place, rich_text)| Delivery {
+                        provider: scope.provider.clone(),
+                        place: place.clone(),
+                        rich_text: Arc::clone(rich_text),
+                    },
+                ),
+                offered: Vec::new(),
+            };
+        let caller = scope.reply(turn).caller;
         if team.on_turn(&caller).await.is_ok() {
             team.offered = rows()
                 .into_iter()
@@ -322,12 +335,11 @@ impl TurnTeam {
     /// now; nothing for one that is not of its team.
     async fn one(&self, id: &str) -> Result<Value, String> {
         let list = self.list().await?;
-        Ok(list
-            .team_of(&self.agent)
+        list.team_of(&self.agent)
             .into_iter()
             .find(|member| member.id.0 == id)
             .and_then(|member| self.shown(member))
-            .unwrap_or_else(|| json!({"agent": id})))
+            .ok_or_else(|| "the sub-agent no longer belongs to this team".to_owned())
     }
 
     /// What the turn's agent reads of `member`, one of its team.
@@ -380,6 +392,185 @@ impl TurnTeam {
         Ok(json!({"team": team}))
     }
 
+    /// A roster entry alone does not deliver any work. Resolve the route and the
+    /// signer's current approval before changing the roster.
+    fn delivery_head<'a>(
+        &self,
+        roster: &'a WorkspaceAgents,
+        caller: &Caller,
+    ) -> Result<&'a Agent, String> {
+        if self.telling.is_none() {
+            return Err(NO_ROUTE.to_owned());
+        }
+        let head = super::sub_agents::approved_head(roster, &self.agent)?;
+        if caller.approved_agent() != Some(head.id.0.as_str())
+            || caller.roster_created_at() != Some(head.created_at)
+            || caller.acting().acted_for_person() != Some(head.acts_for.as_str())
+        {
+            return Err("the starter no longer has the approval to send this job".to_owned());
+        }
+        Ok(head)
+    }
+
+    /// Authorize only this worker's mentions and assignments, with the approval the starter's
+    /// current turn carries. A host cannot sign a person's shortcut for them.
+    async fn prepare_trigger(
+        &self,
+        head: &Agent,
+        caller: &Caller,
+        id: &str,
+        name: &str,
+    ) -> Result<Shortcut, String> {
+        let mut trigger = agent_shortcuts::mentions(id, &head.acts_for, name.trim());
+        if self.saved_trigger(&trigger.id).await?.is_some() {
+            return Err("a shortcut already uses this worker id".to_owned());
+        }
+        let key = caller
+            .device_public_key()
+            .ok_or("the starter has no approved signing key here")?;
+        self.inline.agents.roster.sign_shortcut(
+            self.workspace_id,
+            key,
+            &head.id.0,
+            &mut trigger,
+        )?;
+        Ok(trigger)
+    }
+
+    /// An existing trigger is never overwritten, including one a person paused or changed.
+    async fn saved_trigger(
+        &self,
+        id: &str,
+    ) -> Result<Option<(Shortcut, Option<tilo_peer_state::workspace::Saver>)>, String> {
+        let state = self
+            .workspaces
+            .state(&self.workspace)
+            .await
+            .ok_or("the workspace's shortcuts could not be read")?;
+        let Some(saved) = state
+            .workspace()
+            .workspace_shortcuts()
+            .into_iter()
+            .find(|saved| saved.id() == id)
+        else {
+            return Ok(None);
+        };
+        let shortcut = saved.decode()?;
+        let revocations = state
+            .admitted_workspace()
+            .map(tilo_peer_state::workspace::workspace_revocations)
+            .ok_or("the workspace could not verify the worker's trigger")?;
+        let signer = tilo_peer_state::workspace::proven(
+            &self.workspace,
+            &shortcut,
+            &revocations,
+            tilo_clock::unix_now_ns(),
+        );
+        Ok(Some((shortcut, signer)))
+    }
+
+    /// A note needs the trigger its starter installed. A pause, deletion or revocation
+    /// must be respected, even where this device could sign a fresh trigger.
+    async fn note(&self, id: &str, text: NonBlank, caller: &Caller) -> Result<Value, String> {
+        let roster = self.list().await?;
+        let head = self.delivery_head(&roster, caller)?;
+        let child = roster
+            .team_of(&self.agent)
+            .into_iter()
+            .find(|worker| worker.id.0 == id)
+            .ok_or("the sub-agent no longer belongs to this team")?;
+        let leader = super::sub_agents::approved_head(&roster, child)?;
+        if leader.id != head.id {
+            return Err("the worker's approval changed".to_owned());
+        }
+        let (trigger, signer) = self
+            .saved_trigger(&agent_shortcuts::mention_shortcut_id(id))
+            .await?
+            .ok_or("the worker has no mention trigger")?;
+        if trigger.paused
+            || !signer.is_some_and(|saver| {
+                saver.person == head.acts_for && saver.agent.as_deref() == Some(head.id.0.as_str())
+            })
+            || !super::sub_agents::is_mention_trigger(&trigger)
+        {
+            return Err("the worker's mention trigger is paused or unavailable".to_owned());
+        }
+        let said = text.to_string();
+        let noted = WorkspaceAgents::NOTE_SUB_AGENT.with(NoteSubAgent {
+            agent: Id::from_raw(id.to_owned()),
+            text,
+        });
+        self.on_list(noted, caller).await?;
+        self.tell(id, &child.name, &said, caller).await?;
+        self.one(id).await
+    }
+
+    /// Commit the agent-signed trigger through the workspace's ordinary admission path.
+    async fn change_trigger(&self, change: ShortcutChange) -> Result<(), String> {
+        self.workspaces
+            .commit_own_change(
+                &self.workspace,
+                WorkspaceMembershipCommand::Settings(SettingsChange::Shortcuts(change)),
+                None,
+            )
+            .await
+    }
+
+    /// Only the roster can decide whether this caller steers that worker.
+    async fn stop(&self, id: &str, caller: &Caller) -> Result<(), String> {
+        let stopped = WorkspaceAgents::STOP_SUB_AGENT.with(StopSubAgent {
+            agent: Id::from_raw(id.to_owned()),
+        });
+        self.on_list(stopped, caller).await?;
+        self.inline.agents.going.stop_agent(&self.workspace, id);
+        Ok(())
+    }
+
+    /// A delivery error is the outcome of the call, even if cleanup also fails.
+    /// Keep the attempted assignment as stopped history, releasing its place.
+    async fn undelivered(
+        &self,
+        id: &str,
+        caller: &Caller,
+        trigger: &Shortcut,
+        why: String,
+    ) -> Result<Value, String> {
+        let mut failures = vec![why];
+        if let Err(error) = self.stop(id, caller).await {
+            failures.push(format!("I also couldn't stop the worker. {error}"));
+        }
+        match self.saved_trigger(&trigger.id).await {
+            Ok(Some((held, _))) if held == *trigger => {
+                if let Err(error) = self.change_trigger(ShortcutChange::Delete(held.id)).await {
+                    failures.push(format!("I couldn't remove the worker's trigger. {error}"));
+                }
+            }
+            Err(error) => {
+                failures.push(format!("I couldn't check the worker's trigger. {error}"));
+            }
+            _ => {}
+        }
+        Err(failures.join(". "))
+    }
+
+    /// A sub-agent can only hand down a skill that reached it.
+    async fn skill(&self, name: &str) -> Result<skills::Handed, String> {
+        if self.turn.agent.is_sub() {
+            let keeper = super::learned::owner_asking(&self.turn.agent, &self.turn.person)
+                .ok_or(skills::NOT_HANDED)?;
+            skills::handed_on(
+                &self.workspaces,
+                &self.workspace,
+                (&self.turn.agent, &keeper),
+                name,
+            )
+            .await
+        } else {
+            let keeper = skills::keeps(&self.turn).ok_or(skills::NOT_HANDED)?;
+            skills::for_sub_agent(&self.workspaces, &self.workspace, &keeper, name).await
+        }
+    }
+
     /// Start the sub-agent `given` asks for (supporting optional `skill` handoff, supervision
     /// acceptance criteria, and fast `inline: true` execution).
     async fn start(
@@ -388,13 +579,29 @@ impl TurnTeam {
         caller: &Caller,
     ) -> Result<Result<Value, String>, NotTaken> {
         let mut new: NewSubAgent = read_as(given)?;
-        // Named here where the starter gave no id, so it is told the id at once.
-        let id = match new.id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
-            Some(id) => id.to_owned(),
-            None => match self.list().await {
-                Ok(list) => list.free_id(&new.name),
-                Err(why) => return Ok(Err(why)),
-            },
+        if self.telling.is_none() {
+            return Ok(Err(NO_ROUTE.to_owned()));
+        }
+        let list = match self.list().await {
+            Ok(list) => list,
+            Err(why) => return Ok(Err(why)),
+        };
+        let head = match self.delivery_head(&list, caller) {
+            Ok(head) => head,
+            Err(why) => return Ok(Err(why)),
+        };
+        let id = new
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map_or_else(|| list.free_id(&new.name), str::to_owned);
+        if !self.lets(caller, STOP, Some(&id)) {
+            return Err(NotTaken::NotPermitted);
+        }
+        let trigger = match self.prepare_trigger(head, caller, &id, &new.name).await {
+            Ok(trigger) => trigger,
+            Err(why) => return Ok(Err(why)),
         };
         let requested_skill = given
             .get("skill")
@@ -403,25 +610,7 @@ impl TurnTeam {
             .filter(|s| !s.is_empty());
         let mut handed_skill = None;
         if let Some(skill_name) = requested_skill {
-            let resolved = if self.turn.agent.is_sub() {
-                match super::learned::owner_asking(&self.turn.agent, &self.turn.person) {
-                    Some(keeper) => {
-                        skills::handed_on(
-                            &self.workspaces,
-                            &self.workspace,
-                            (&self.turn.agent, &keeper),
-                            skill_name,
-                        )
-                        .await
-                    }
-                    None => Err(skills::NOT_HANDED.to_owned()),
-                }
-            } else if let Some(keeper) = skills::keeps(&self.turn) {
-                skills::for_sub_agent(&self.workspaces, &self.workspace, &keeper, skill_name).await
-            } else {
-                Err(skills::NOT_HANDED.to_owned())
-            };
-            match resolved {
+            match self.skill(skill_name).await {
                 Ok(handed) => {
                     handed.apply_model(&mut new.model);
                     handed_skill = Some(handed);
@@ -429,6 +618,8 @@ impl TurnTeam {
                 Err(why) => return Ok(Err(why)),
             }
         }
+        let name = new.name.trim().to_owned();
+        let job = new.job.trim().to_owned();
         new.id = Some(id.clone());
         let started = self
             .on_list(
@@ -444,7 +635,7 @@ impl TurnTeam {
                 .kept_for(&self.workspaces, &self.workspace, (&id, None))
                 .await
         {
-            tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not hand skill to sub-agent");
+            return Ok(self.undelivered(&id, caller, &trigger, error).await);
         }
         if let Some(supervision) = &self.supervision
             && let Some(criteria) = given
@@ -459,21 +650,16 @@ impl TurnTeam {
                 self.agent.id.0.as_str(),
             )
         {
-            tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not persist sub-agent acceptance criteria");
+            return Ok(self.undelivered(&id, caller, &trigger, error).await);
         }
-        // Its job is told at once, in a message that mentions it: its trigger starts its turn.
-        let name = given
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(&id)
-            .to_owned();
-        let job = given
-            .get("job")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if let Err(error) = self.tell(&id, &name, &job).await {
-            tracing::warn!(workspace = %self.workspace, agent = %id, %error, "a sub-agent was not told its job");
+        if let Err(error) = self
+            .change_trigger(ShortcutChange::Save(Box::new(trigger.clone())))
+            .await
+        {
+            return Ok(self.undelivered(&id, caller, &trigger, error).await);
+        }
+        if let Err(error) = self.tell(&id, &name, &job, caller).await {
+            return Ok(self.undelivered(&id, caller, &trigger, error).await);
         }
         Ok(self.one(&id).await)
     }
@@ -486,18 +672,7 @@ impl TurnTeam {
         let Some(req) = inline_coder::parse_inline_request(given)? else {
             return Ok(None);
         };
-        let Some(ctx) = &self.inline else {
-            return Ok(Some(InvocationUpdate::Failed {
-                invocation,
-                error: ActionFailure {
-                    code: REFUSED.to_owned(),
-                    message: "Inline coding sub-agents are not enabled in this turn context."
-                        .to_owned(),
-                    details: None,
-                    retryable: false,
-                },
-            }));
-        };
+        let ctx = &self.inline;
         let skill_text = if let Some(skill_name) = req.skill.as_deref() {
             let resolved = if let Some(keeper) = skills::keeps(&self.turn) {
                 match skills::for_sub_agent(&self.workspaces, &self.workspace, &keeper, skill_name)
@@ -545,26 +720,19 @@ impl TurnTeam {
     ///
     /// # Errors
     /// Chat refused the message, or the turn answers in no conversation.
-    async fn tell(&self, id: &str, name: &str, text: &str) -> Result<(), String> {
-        let Some((provider, caller, place)) = &self.telling else {
-            return Err("only a turn asked in a conversation tells a sub-agent".to_owned());
-        };
+    async fn tell(&self, id: &str, name: &str, text: &str, caller: &Caller) -> Result<(), String> {
+        let delivery = self.telling.as_ref().ok_or(NO_ROUTE)?;
         let member = self
             .list()
             .await?
             .get(&Id::from_raw(id.to_owned()))
             .map(Agent::member)
             .ok_or("the workspace keeps no such sub-agent")?;
-        let rich_text = self
-            .workspaces
-            .tilolang()
-            .map(|tilolang| tilolang.rich_text)
-            .ok_or("this daemon runs no tilolang runtime: it writes no rich text")?;
         super::sub_agents::tell(
-            (provider, caller),
-            &*rich_text,
+            (&delivery.provider, caller),
+            delivery.rich_text.as_ref(),
             &self.workspace,
-            place,
+            &delivery.place,
             (&member, name),
             text,
         )
@@ -614,43 +782,13 @@ impl TurnTeam {
                     self.start(given, caller).await?
                 }
                 (NOTE, Some(agent)) => match NonBlank::parse(&read_as::<Noted>(given)?.text) {
-                    Some(text) => {
-                        let said = text.to_string();
-                        let noted = WorkspaceAgents::NOTE_SUB_AGENT.with(NoteSubAgent {
-                            agent: Id::from_raw(agent.clone()),
-                            text,
-                        });
-                        match self.on_list(noted, caller).await {
-                            Ok(()) => {
-                                // The note reaches the sub-agent as a message that mentions it.
-                                let name = self
-                                    .list()
-                                    .await
-                                    .ok()
-                                    .and_then(|list| {
-                                        list.get(&Id::from_raw(agent.clone()))
-                                            .map(|its| its.name.clone())
-                                    })
-                                    .unwrap_or_else(|| agent.clone());
-                                if let Err(error) = self.tell(&agent, &name, &said).await {
-                                    tracing::warn!(workspace = %self.workspace, %agent, %error, "a sub-agent was not told its note");
-                                }
-                                self.one(&agent).await
-                            }
-                            Err(why) => Err(why),
-                        }
-                    }
+                    Some(text) => self.note(&agent, text, caller).await,
                     None => Err("a note says something".to_owned()),
                 },
-                (_, Some(agent)) => {
-                    let stopped = WorkspaceAgents::STOP_SUB_AGENT.with(StopSubAgent {
-                        agent: Id::from_raw(agent.clone()),
-                    });
-                    match self.on_list(stopped, caller).await {
-                        Ok(()) => self.one(&agent).await,
-                        Err(why) => Err(why),
-                    }
-                }
+                (_, Some(agent)) => match self.stop(&agent, caller).await {
+                    Ok(()) => self.one(&agent).await,
+                    Err(why) => Err(why),
+                },
                 (_, None) => return Err(NotTaken::UnknownAction),
             }
         };
@@ -844,6 +982,10 @@ fn row(
         },
     )
 }
+
+#[cfg(test)]
+#[path = "team_delivery_tests.rs"]
+mod delivery_tests;
 
 #[cfg(test)]
 mod tests {

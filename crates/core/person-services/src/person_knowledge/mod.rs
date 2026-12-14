@@ -305,10 +305,11 @@ impl PersonServices {
     ) -> Result<(), String> {
         const NO_RAW_SOURCE_REF: &str = "inferred:no-raw-source";
 
+        // The distillation audit already checked the structured references. Never
+        // reconstitute a discarded citation by scanning untrusted model prose.
         fn pick_provenance(
             refs: &[String],
             provenance: &str,
-            evidence: &str,
             default_epistemic: EpistemicKind,
         ) -> (String, EpistemicKind) {
             let is_inferred = provenance.trim().eq_ignore_ascii_case("inferred");
@@ -323,23 +324,6 @@ impl PersonServices {
                     default_epistemic
                 };
                 return (clean_one_line(first_raw, 180), ep);
-            }
-            if let Some(pos) = evidence.find("src:")
-                && let Some(after) = evidence.get(pos..)
-            {
-                let end = after
-                    .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '-' | '_'))
-                    .unwrap_or(after.len());
-                if let Some(tok) = after.get(..end)
-                    && tok.len() > 4
-                {
-                    let ep = if is_inferred && default_epistemic == EpistemicKind::Observed {
-                        EpistemicKind::Inferred
-                    } else {
-                        default_epistemic
-                    };
-                    return (tok.to_ascii_lowercase(), ep);
-                }
             }
             let ep = if default_epistemic == EpistemicKind::Subtext {
                 EpistemicKind::Subtext
@@ -504,12 +488,8 @@ impl PersonServices {
                         );
                         continue;
                     };
-                    let (src, ep) = pick_provenance(
-                        &rel.source_refs,
-                        &rel.provenance,
-                        &rel.explanation,
-                        EpistemicKind::Observed,
-                    );
+                    let (src, ep) =
+                        pick_provenance(&rel.source_refs, &rel.provenance, EpistemicKind::Observed);
                     let subj_kind = kind_or(&rel.subject_kind, EntityKind::Topic);
                     let Some(subj) = add_entity(
                         entities,
@@ -572,12 +552,8 @@ impl PersonServices {
         if let Some(s2) = proj.sorted_universe {
             for ent in &s2.entities {
                 let sphere = sphere_or(&ent.sphere, KnowledgeSphere::General);
-                let (src, ep) = pick_provenance(
-                    &ent.source_refs,
-                    &ent.provenance,
-                    &ent.evidence,
-                    EpistemicKind::Observed,
-                );
+                let (src, ep) =
+                    pick_provenance(&ent.source_refs, &ent.provenance, EpistemicKind::Observed);
                 if let Some(ename) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
@@ -623,7 +599,6 @@ impl PersonServices {
                 let (src, ep) = pick_provenance(
                     &person_item.source_refs,
                     &person_item.provenance,
-                    &person_item.evidence,
                     EpistemicKind::Observed,
                 );
                 if let Some(pname) = add_entity(
@@ -684,7 +659,6 @@ impl PersonServices {
                 let (src, ep) = pick_provenance(
                     &project.source_refs,
                     &project.provenance,
-                    &project.reason,
                     EpistemicKind::Observed,
                 );
                 if let Some(proj_name) = add_entity(
@@ -775,7 +749,6 @@ impl PersonServices {
             let (co_src, co_ep) = pick_provenance(
                 &co.company_profile.source_refs,
                 &co.company_profile.provenance,
-                &co.company_profile.mission_and_product,
                 EpistemicKind::Observed,
             );
             if let Some(cname) = add_entity(
@@ -851,7 +824,6 @@ impl PersonServices {
                 let (src, ep) = pick_provenance(
                     &member.source_refs,
                     &member.provenance,
-                    &member.evidence,
                     EpistemicKind::Observed,
                 );
                 if let Some(mname) = add_entity(
@@ -995,12 +967,8 @@ impl PersonServices {
             }
 
             for goal in &co.company_goals {
-                let (src, ep) = pick_provenance(
-                    &goal.source_refs,
-                    &goal.provenance,
-                    &goal.evidence,
-                    EpistemicKind::Observed,
-                );
+                let (src, ep) =
+                    pick_provenance(&goal.source_refs, &goal.provenance, EpistemicKind::Observed);
                 if let Some(gname) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
@@ -1089,12 +1057,8 @@ impl PersonServices {
             }
 
             for wf in &co.operating_workflows {
-                let (src, ep) = pick_provenance(
-                    &wf.source_refs,
-                    &wf.provenance,
-                    &wf.evidence,
-                    EpistemicKind::Observed,
-                );
+                let (src, ep) =
+                    pick_provenance(&wf.source_refs, &wf.provenance, EpistemicKind::Observed);
                 if let Some(wf_name) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
@@ -1182,7 +1146,6 @@ impl PersonServices {
                 let (src, ep) = pick_provenance(
                     &agent.source_refs,
                     &agent.provenance,
-                    &agent.evidence,
                     EpistemicKind::Inferred,
                 );
                 if let Some(aname) = add_entity(
@@ -1292,12 +1255,8 @@ impl PersonServices {
         if let Some(ex) = proj.executive_dossier {
             for st in &ex.stakeholders {
                 let sphere = sphere_or(&st.scope, KnowledgeSphere::External);
-                let (src, ep) = pick_provenance(
-                    &st.source_refs,
-                    &st.provenance,
-                    &st.evidence,
-                    EpistemicKind::Observed,
-                );
+                let (src, ep) =
+                    pick_provenance(&st.source_refs, &st.provenance, EpistemicKind::Observed);
                 if let Some(sname) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
@@ -1388,12 +1347,8 @@ impl PersonServices {
             }
 
             for ch in &ex.chairman_brief {
-                let (src, _) = pick_provenance(
-                    &ch.source_refs,
-                    &ch.provenance,
-                    &ch.evidence,
-                    EpistemicKind::Subtext,
-                );
+                let (src, _) =
+                    pick_provenance(&ch.source_refs, &ch.provenance, EpistemicKind::Subtext);
                 let subject = primary_company_name
                     .clone()
                     .or_else(|| {
@@ -1432,12 +1387,8 @@ impl PersonServices {
             }
 
             for del in &ex.delegations {
-                let (src, ep) = pick_provenance(
-                    &del.source_refs,
-                    &del.provenance,
-                    &del.evidence,
-                    EpistemicKind::Observed,
-                );
+                let (src, ep) =
+                    pick_provenance(&del.source_refs, &del.provenance, EpistemicKind::Observed);
                 if let Some(owner) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
@@ -1506,12 +1457,8 @@ impl PersonServices {
         // Plans & Blockers
         for plan in proj.plans {
             let sphere = sphere_or(&plan.scope, KnowledgeSphere::PrimaryCompany);
-            let (src, ep) = pick_provenance(
-                &plan.source_refs,
-                &plan.provenance,
-                &plan.evidence,
-                EpistemicKind::Observed,
-            );
+            let (src, ep) =
+                pick_provenance(&plan.source_refs, &plan.provenance, EpistemicKind::Observed);
             if let Some(pname) = add_entity(
                 &mut req.entities,
                 &mut seen_entities,
@@ -1583,12 +1530,8 @@ impl PersonServices {
 
         for blk in proj.blockers {
             let sphere = sphere_or(&blk.scope, KnowledgeSphere::PrimaryCompany);
-            let (src, ep) = pick_provenance(
-                &blk.source_refs,
-                &blk.provenance,
-                &blk.evidence,
-                EpistemicKind::Observed,
-            );
+            let (src, ep) =
+                pick_provenance(&blk.source_refs, &blk.provenance, EpistemicKind::Observed);
             let subj = if blk.area.trim().is_empty() {
                 primary_company_name.clone()
             } else {
@@ -1648,12 +1591,8 @@ impl PersonServices {
             .filter(|l| l.state.is_active())
             .take(16)
         {
-            let (src, ep) = pick_provenance(
-                &lp.source_refs,
-                &lp.provenance,
-                &lp.opened_evidence,
-                EpistemicKind::Observed,
-            );
+            let (src, ep) =
+                pick_provenance(&lp.source_refs, &lp.provenance, EpistemicKind::Observed);
             if let Some(area_ent) = add_entity(
                 &mut req.entities,
                 &mut seen_entities,

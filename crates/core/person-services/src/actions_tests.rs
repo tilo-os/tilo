@@ -332,25 +332,13 @@ async fn no_agent_with_no_device_behind_it_reaches_the_model_providers() {
     let workspaces = &crate::PersonServices::of(server.workspaces());
     let (workspace, workspace_id, host) = hosted(workspaces).await;
     let ada = admit(workspaces, &workspace, &owner, 1).await;
-    let added = ask_own(
-        &host,
-        workspace_id,
-        &ada,
-        model_providers::ADD_PRESET,
-        json!({"preset": "openrouter"}),
-    )
-    .await
-    .expect("Ada adds a provider");
-    let provider = added["id"].as_str().expect("the provider's id").to_owned();
-    ask_own(
-        &host,
-        workspace_id,
-        &ada,
-        model_providers::SET_KEY,
-        json!({"provider": provider, "key": "sk-ada-own-secret"}),
-    )
-    .await
-    .expect("Ada keeps her key");
+    workspaces.call_private_model_addresses(true);
+    let (fake, adding) = provider_of_two_keys();
+    let provider = links_a_provider(&host, workspace_id, &ada, &adding, "sk-ada").await;
+    assert!(
+        !fake.drain_requests().is_empty(),
+        "Ada reached the provider"
+    );
     let before = ask_own(&host, workspace_id, &ada, model_providers::LIST, json!({}))
         .await
         .unwrap();
@@ -390,6 +378,10 @@ async fn no_agent_with_no_device_behind_it_reaches_the_model_providers() {
         .unwrap();
     assert_eq!(after, before);
     assert_eq!(after["providers"][0]["configured"], json!(true), "{after}");
+    assert!(
+        fake.drain_requests().is_empty(),
+        "none of the refused calls reached the provider"
+    );
     server.shutdown().await;
 }
 

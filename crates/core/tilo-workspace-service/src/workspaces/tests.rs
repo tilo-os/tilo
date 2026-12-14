@@ -2541,7 +2541,8 @@ async fn a_workspace_names_its_own_host_to_every_member() {
         WorkspaceDeviceHintV1::from_transport_hint(&hosts[0])
             .unwrap()
             .endpoint_addr,
-        addr
+        tilo_delivery_protocol::workspace_join::reachable(&addr),
+        "the signed hint advertises the host's reachable addresses"
     );
     let hosting_devices = tokio::time::timeout(
         Duration::from_secs(120),

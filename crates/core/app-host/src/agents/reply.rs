@@ -158,6 +158,7 @@ mod tests {
             record: "c1".into(),
             item: "m1".into(),
             change: "ch1".into(),
+            assignment_generation: None,
         });
         let active = ActiveReply::new("ws-1".into(), ask, Vec::new());
         active.note_shown("so.tilo.notes", "n1", "Project Plan\nLine 2", "msg-1");

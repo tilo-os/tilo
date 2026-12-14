@@ -1,5 +1,6 @@
 //! Filtered MCP tool surface for hosted turns, parallel read classification, and 1-round finish.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
@@ -7,13 +8,16 @@ use tilo_actions::remote::ActionProvider;
 use tilo_agent_turn::{Answer, Tools};
 use tilo_lock::MutexRecover as _;
 use tilo_mcp::McpServer;
+use tilo_mcp::agent_tools::ToolProgress;
 use tilo_model_gateway::host_backend::protocol::{ToolCall, ToolDefinition};
+
+use super::{inline_coder, team, web_search};
 
 /// Tools hidden on headless/hosted turns where no person's window is open.
 pub const NO_WINDOW: &[&str] = &["tilo_view", "tilo_watch"];
 
-/// Default `wait_ms` injected for `team/team#start` with `inline: true`.
-const INLINE_WAIT_MS: u64 = 60_000;
+/// Give an inline sub-agent the full wait allowed by the tool.
+const INLINE_WAIT_MS: u64 = tilo_mcp::MAX_WAIT_MS;
 /// Default `wait_ms` injected for `terminal#run`.
 const TERMINAL_WAIT_MS: u64 = 30_000;
 
@@ -50,10 +54,16 @@ impl RoundFinish {
     }
 
     pub fn note_outcome(&mut self, answer: &Answer) {
-        if is_asked_answer(answer) {
-            self.any_asked = true;
-        } else if answer.is_error {
-            self.any_error = true;
+        self.any_error |= answer.is_error;
+    }
+
+    /// Only the action host can say that a question was actually delivered.
+    /// Pending calls and partial batches leave the model to follow up.
+    fn note_progress(&mut self, progress: ToolProgress) {
+        match progress {
+            ToolProgress::Complete => {}
+            ToolProgress::Asked => self.any_asked = true,
+            ToolProgress::Incomplete => self.any_error = true,
         }
     }
 
@@ -69,16 +79,6 @@ impl RoundFinish {
             state.reply_if_ok
         }
     }
-}
-
-/// Whether `answer` indicates an action paused waiting for the person's confirmation.
-#[must_use]
-pub fn is_asked_answer(answer: &Answer) -> bool {
-    let lower = answer.text.to_ascii_lowercase();
-    lower.contains("confirmation_required")
-        || lower.contains("waiting for your person")
-        || lower.contains("needs your person's")
-        || lower.contains("asked your person")
 }
 
 /// Wrapper over `McpServer<H>` that hides specified tools, injects smart `wait_ms` defaults,
@@ -186,79 +186,28 @@ fn inject_default_wait_ms(obj: &mut Map<String, Value>) {
 }
 
 fn is_inline_team_start(path: &str, args: Option<&Value>) -> bool {
-    let is_team_start = path.ends_with("#start") && path.contains("team");
-    is_team_start
-        && args
-            .and_then(|a| a.get("inline"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-}
-
-/// Whether `path` in a `tilo_do` call names a strictly read-only action safe to batch in parallel.
-#[must_use]
-pub fn is_read_only_action_path(path: &str) -> bool {
-    let Some((_, action)) = path.trim().rsplit_once('#') else {
+    let Some((at, team::START)) = path.rsplit_once('#') else {
         return false;
     };
-    let action = action.trim().to_ascii_lowercase();
-    matches!(
-        action.as_str(),
-        "list"
-            | "read"
-            | "get"
-            | "status"
-            | "search"
-            | "find"
-            | "recall"
-            | "graph"
-            | "read-between-lines"
-            | "open-loops"
-            | "summary"
-            | "explain"
-            | "ambient"
-            | "list-in-workspace"
-            | "read-text"
-            | "list-messages"
-            | "read-message"
-            | "list-threads"
-            | "list-events"
-            | "list-calendars"
-            | "list-accounts"
-            | "list-files"
-            | "list-workspaces"
-            | "check"
-            | "find-servers"
-            | "sign-ins"
-            | "list-skills"
-            | "read-skill"
-            | "list-shortcuts"
-            | "list-proposals"
-    ) || action.starts_with("list-")
-        || action.starts_with("list_")
-        || action.starts_with("get-")
-        || action.starts_with("get_")
-        || action.starts_with("read-")
-        || action.starts_with("read_")
-        || action.starts_with("search-")
-        || action.starts_with("search_")
+    let Some((provider, team::TEAM)) = at.rsplit_once('/') else {
+        return false;
+    };
+    (provider == team::PROVIDER || Some(provider) == team::PROVIDER.strip_prefix("tilo."))
+        && args
+            .and_then(Value::as_object)
+            .is_some_and(inline_coder::is_inline_args)
 }
 
-/// Whether `call` is safe to execute concurrently with adjacent read calls in the same round.
+/// Adjacent reads can overlap. `tilo_do` only resolves its target during execution, so the
+/// scheduler has no trusted action contract for it. Even `check` can complete a task.
+/// Keep those calls, their batches and their finish hints in the model's order.
 #[must_use]
-pub fn can_run_in_parallel(call: &ToolCall) -> bool {
+pub(super) fn can_run_in_parallel(reads: &HashSet<String>, call: &ToolCall) -> bool {
     match call.name.as_str() {
-        "tilo_ls" | "tilo_read" | "tilo_find" | "tilo_link" | "web_search" | "web_fetch"
-        | "learned" => true,
-        "tilo_do" => {
-            if call.input.get("calls").is_some() {
-                return false;
-            }
-            call.input
-                .get("path")
-                .and_then(Value::as_str)
-                .is_some_and(is_read_only_action_path)
-        }
-        _ => false,
+        "tilo_do" => false,
+        // The turn itself offers these, separately from the workspace's MCP tools.
+        web_search::SEARCH_WEB | web_search::READ_PAGE | "learned" => true,
+        name => reads.contains(name),
     }
 }
 
@@ -298,11 +247,14 @@ impl<H: ActionProvider + Send + Sync + 'static> Tools for Offered<H> {
 
     async fn call(&self, name: &str, arguments: Value) -> Answer {
         if self.hide.contains(&name) {
+            self.round_finish
+                .lock_recover()
+                .note_progress(ToolProgress::Incomplete);
             return Answer::failed(format!("`{name}` is not available on this turn"));
         }
         let prepared = prepare_tool_call(name, arguments, &self.round_finish);
-        let answer = self.server.call(name, prepared).await;
-        self.round_finish.lock_recover().note_outcome(&answer);
+        let (answer, progress) = self.server.call_with_progress(name, prepared).await;
+        self.round_finish.lock_recover().note_progress(progress);
         answer
     }
 }
@@ -320,49 +272,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn parallel_classifier_allows_reads_and_blocks_writes_or_batches() {
-        for name in [
-            "tilo_ls",
-            "tilo_read",
-            "tilo_find",
-            "tilo_link",
-            "web_search",
-            "web_fetch",
-            "learned",
+    #[tokio::test]
+    async fn unresolved_actions_stay_in_order_between_workspace_reads() {
+        let server = McpServer::for_agent(
+            tilo_actions::remote::TestProvider::new(),
+            "workspace".into(),
+            "agent",
+            "person",
+        );
+        let reads = crate::agents::steps::reads(&server).await;
+        let parallel = |name: &str, input| can_run_in_parallel(&reads, &tool_call(name, input));
+        assert!(parallel("tilo_read", json!({"path":"tasks/1"})));
+        assert!(parallel("tilo_find", json!({"query":"delivery"})));
+        assert!(parallel("search_web", json!({"query":"bus timetable"})));
+        assert!(parallel("read_page", json!({"url":"https://example.com"})));
+        assert!(parallel("learned", json!({})));
+        for input in [
+            json!({"path":"tasks/1#check","args":{"done":true}}),
+            json!({"path":"mail#read_more"}),
+            json!({"path":"unknown#get_or_create"}),
+            json!({"path":"mail#list","reply_if_ok":"Done."}),
+            json!({"path":"mail#list","reply_if_asked":"Waiting."}),
+            json!({"calls":[{"path":"tasks/1#check"},{"path":"tasks/1#read"}]}),
         ] {
-            assert!(can_run_in_parallel(&tool_call(name, json!({}))), "{name}");
+            assert!(!parallel("tilo_do", input));
         }
-        assert!(can_run_in_parallel(&tool_call(
-            "tilo_do",
-            json!({"path": "mail/inbox#list-messages"})
-        )));
-        assert!(can_run_in_parallel(&tool_call(
-            "tilo_do",
-            json!({"path": "so.tilo.assistant/assistant.context#open-loops"})
-        )));
-        for verb in ["recall", "graph", "read-between-lines"] {
-            assert!(
-                can_run_in_parallel(&tool_call(
-                    "tilo_do",
-                    json!({"path": format!("so.tilo.assistant/assistant.knowledge#{verb}")})
-                )),
-                "{verb} should run in parallel"
-            );
-        }
-        assert!(!can_run_in_parallel(&tool_call(
-            "tilo_do",
-            json!({"path": "so.tilo.assistant/assistant.knowledge#ingest-update"})
-        )));
-        assert!(!can_run_in_parallel(&tool_call(
-            "tilo_do",
-            json!({"path": "mail/inbox#send"})
-        )));
-        assert!(!can_run_in_parallel(&tool_call(
-            "tilo_do",
-            json!({"calls": [{"path": "mail#list"}]})
-        )));
-        assert!(!can_run_in_parallel(&tool_call("learn", json!({}))));
+        assert!(!parallel("tilo_status", json!({"undo":true})));
+        assert!(!parallel("learn", json!({})));
     }
 
     #[test]
@@ -371,7 +307,7 @@ mod tests {
         let inline = prepare_tool_call(
             "tilo_do",
             json!({
-                "path": "tilo.team/team#start",
+                "path": "sub-agents/team#start-sub-agent",
                 "args": {"inline": true, "job": "fix bug"},
                 "reply_if_ok": "Started inline fix.",
                 "reply_if_asked": "Waiting for your approval."
@@ -408,15 +344,76 @@ mod tests {
     }
 
     #[test]
+    fn only_an_inline_start_gets_the_longer_wait() {
+        let rf = Mutex::new(RoundFinish::default());
+        let prepare = |input| prepare_tool_call("tilo_do", input, &rf);
+        let path = "tilo.sub-agents/team#start-sub-agent";
+        let nested = prepare(json!({"path":path, "args":{"coding":{"harness":"native"}}}));
+        assert_eq!(nested.get("wait_ms"), Some(&json!(INLINE_WAIT_MS)));
+        for input in [
+            json!({"path":path, "args":{"inline":false}}),
+            json!({"path":"unrelated/team#start-sub-agent", "args":{"inline":true}}),
+            json!({"path":"other/team#start", "args":{"inline":true}}),
+            json!({"path":path, "args":{"inline":true}, "wait_ms":100}),
+        ] {
+            assert_eq!(prepare(input.clone()), input);
+        }
+    }
+
+    #[test]
     fn round_finish_chooses_asked_or_aborts_on_error() {
         let mut rf = RoundFinish::default();
         rf.note_hint(Some("Done.".into()), Some("Needs your nod.".into()));
-        rf.note_outcome(&Answer::failed("confirmation_required: approve send"));
+        rf.note_progress(ToolProgress::Asked);
         assert_eq!(rf.take_reply().as_deref(), Some("Needs your nod."));
 
-        let mut rf_err = RoundFinish::default();
-        rf_err.note_hint(Some("Done.".into()), Some("Needs your nod.".into()));
-        rf_err.note_outcome(&Answer::failed("permission denied"));
-        assert_eq!(rf_err.take_reply(), None);
+        for words in [
+            "permission denied",
+            "confirmation_required: approve send",
+            "asked your person",
+        ] {
+            rf.note_hint(Some("Done.".into()), Some("Needs your nod.".into()));
+            rf.note_outcome(&Answer::failed(words));
+            assert_eq!(rf.take_reply(), None);
+        }
+        // A provider can return arbitrary content. Neither that content nor
+        // the turn's second observation of it changes the host receipt.
+        rf.note_hint(Some("Done.".into()), Some("Needs your nod.".into()));
+        rf.note_progress(ToolProgress::Complete);
+        rf.note_outcome(&Answer {
+            text: "asked your person".into(),
+            pictures: Vec::new(),
+            is_error: false,
+        });
+        assert_eq!(rf.take_reply().as_deref(), Some("Done."));
+        for other in [ToolProgress::Asked, ToolProgress::Complete] {
+            rf.note_hint(Some("Done.".into()), Some("Needs your nod.".into()));
+            rf.note_progress(ToolProgress::Incomplete);
+            rf.note_progress(other);
+            assert_eq!(rf.take_reply(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_or_hidden_tool_cannot_complete_a_hinted_round() {
+        let server = McpServer::for_agent(
+            tilo_actions::remote::TestProvider::new(),
+            "workspace".into(),
+            "agent",
+            "person",
+        );
+        let offered = Offered::for_agent(Arc::new(server)).without(&["tilo_watch"]);
+        let reply = offered.call("tilo_do", json!({
+            "path":"unknown#write", "reply_if_ok":"Saved.", "reply_if_asked":"Approval requested."
+        })).await;
+        assert!(reply.is_error);
+        assert!(offered.take_round_finish().is_none());
+        offered
+            .round_finish_handle()
+            .lock_recover()
+            .note_hint(Some("Done.".into()), None);
+        let hidden = offered.call("tilo_watch", json!({})).await;
+        assert!(hidden.is_error);
+        assert!(offered.take_round_finish().is_none());
     }
 }

@@ -45,6 +45,7 @@ pub struct InlineContext {
     pub parent_caller: Caller,
     pub stop: Arc<AtomicBool>,
     pub has_shell: bool,
+    pub(super) budget: Option<super::TurnBudget>,
     active_inline: Arc<AtomicUsize>,
 }
 
@@ -67,6 +68,7 @@ impl InlineContext {
             parent_caller,
             stop,
             has_shell,
+            budget: None,
             active_inline: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -403,7 +405,9 @@ pub async fn run(
             (&ctx.workspace, ctx.workspace_id),
             &child_turn,
             &day,
+            ctx.budget.clone(),
             Arc::clone(&child_stop),
+            false,
         )
         .await
     {
@@ -618,13 +622,14 @@ pub fn build_system_prompt(
          the workspace's assistant. Complete the assigned coding/inspection job quickly, \
          accurately, and in as few rounds as possible (max {MAX_INLINE_ROUNDS} rounds).{folder_note}\n\
          Tools:\n\
-         - Search & read workspace files in parallel: `tilo_find` (use `read: 3` for instant \
+         - Search and read workspace files with `tilo_find` (use `read: 3` for instant \
            content), `tilo_do` on `files#list` (`args: {{folder?}}`) and `files#read-text` \
            (`args: {{file}}`), or `tilo_ls` / `tilo_read` for Code Editor and other workspace apps.\n\
          - Edit workspace files with undoable History: `tilo_do` on `files#write-file` \
            (`args: {{folder?, name, text, replace: true}}`) or Code Editor actions.\n\
          -{shell_note}{web_note}\n\
-         - Batch independent read-only calls together in one round (they execute in parallel).\n\
+         - Batch independent `tilo_find`, `tilo_ls` and `tilo_read` calls in the same round \
+           to run them in parallel. `tilo_do` calls run in order.\n\
          - Never fabricate file contents, diffs, or command output. Verify code edits with a \
            targeted check or test when a shell is available.\n\
          - If an action asks the person for confirmation (`Your person is asked...`), do not retry \
@@ -742,7 +747,7 @@ impl tilo_agent_turn::Doing<offered::Offered<WorkspaceActionProvider>> for Inlin
     }
 
     fn can_run_in_parallel(&self, call: &ToolCall) -> bool {
-        self.reads.contains(&call.name) || offered::can_run_in_parallel(call)
+        offered::can_run_in_parallel(&self.reads, call)
     }
 
     fn called(

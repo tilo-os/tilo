@@ -11,7 +11,7 @@ use tilo_actions::remote::CatalogueRow;
 use tilo_actions::remote::person_initiative::{self as pi};
 use tilo_actions::{ExecutionLocus, OperationKind};
 
-use super::{Asker, NAME};
+use super::{Asker, Initiative, NAME};
 
 #[derive(Clone, Copy)]
 enum On {
@@ -99,11 +99,24 @@ fn row(
     CatalogueRow::for_action(pi::PROVIDER, pi::PROVIDER, desc)
 }
 
+impl Initiative {
+    /// Only advertise operations this host can finish. In particular the
+    /// manual provider neither creates events nor runs a look-round.
+    pub(super) fn rows_for(&self, asker: Asker) -> Vec<CatalogueRow> {
+        let events = self.inner.events.get().is_some();
+        let mut offered = rows(asker, events);
+        if !events || self.inner.steps.is_none() || asker != Asker::Person {
+            offered.retain(|row| row.resource.id != pi::LOOK_ROUND);
+        }
+        offered
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "declarative initiative action catalogue table"
 )]
-pub(super) fn rows(asker: Asker) -> Vec<CatalogueRow> {
+fn rows(asker: Asker, events: bool) -> Vec<CatalogueRow> {
     let mut out = vec![
         row(
             On::LookRound,
@@ -145,37 +158,57 @@ pub(super) fn rows(asker: Asker) -> Vec<CatalogueRow> {
             Vec::new(),
             ActionKind::Read,
         ),
-        row(
-            On::Proposals,
-            pi::DECLINE,
-            "Turn a proposal down",
-            "Decline a proposal and cancel its task; two declines silence the kind.",
-            vec![
-                proposal_param(),
-                ActionParam::optional("why", ParamType::Text, "Why, in your person's words."),
-            ],
-            ActionKind::Undoable,
-        ),
     ];
     match asker {
-        Asker::Assistant => out.push(row(
-            On::Proposals,
-            pi::PROPOSE,
-            "Propose work",
-            "Propose work (filed as an unstarted task, or started immediately if the kind is always-on) or an event card.",
-            vec![
-                ActionParam::required("kind", ParamType::Text, "Short consistent word for this kind of work."),
+        Asker::Assistant => {
+            let mut params = vec![
+                ActionParam::required(
+                    "kind",
+                    ParamType::Text,
+                    "Short consistent word for this kind of work.",
+                ),
                 ActionParam::required("title", ParamType::Text, "Task title."),
                 ActionParam::required("why", ParamType::Text, "One line of why."),
-                ActionParam::optional(
+            ];
+            if events {
+                params.push(ActionParam::optional(
                     "event",
                     ParamType::Object,
                     "Event to set up (name, when, instruction, optional onlyIf/every/toldAs/purpose/style/guidance).",
-                ),
-            ],
-            ActionKind::Undoable,
-        )),
+                ));
+            }
+            out.push(row(
+                On::Proposals,
+                pi::PROPOSE,
+                "Propose work",
+                "File a task in the workspace for review. It starts only with the person's prior approval for this kind of work.",
+                params,
+                ActionKind::Undoable,
+            ));
+        }
         Asker::Person => out.extend([
+            row(
+                On::Proposals,
+                pi::SET_CONTEXT_SUGGESTIONS,
+                "Suggest tasks from device context",
+                "Let the assistant suggest work from connected sources and optionally prepare one private draft per check. Nothing is sent.",
+                vec![
+                    ActionParam::required("enabled", ParamType::Boolean, "Allow new suggestions here."),
+                    ActionParam::optional("draftSeconds", ParamType::Integer, "Time for a first draft, up to 600 seconds. Omit or use zero to suggest only."),
+                ],
+                ActionKind::Undoable,
+            ),
+            row(
+                On::Proposals,
+                pi::DECLINE,
+                "Turn a proposal down",
+                "Decline a proposal and cancel its task; two declines silence the kind.",
+                vec![
+                    proposal_param(),
+                    ActionParam::optional("why", ParamType::Text, "Why, in your person's words."),
+                ],
+                ActionKind::Undoable,
+            ),
             row(
                 On::LookRound,
                 pi::LOOK_NOW,
@@ -188,7 +221,7 @@ pub(super) fn rows(asker: Asker) -> Vec<CatalogueRow> {
                 On::Proposals,
                 pi::ACCEPT,
                 "Accept a proposal",
-                "Give the task to your assistant or set up the proposed event.",
+                "Approve the exact work proposed by your assistant.",
                 vec![
                     proposal_param(),
                     ActionParam::optional(

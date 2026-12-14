@@ -3237,6 +3237,24 @@ impl Workspaces {
         reading.holder(&self.inner.host.surfaces, app, record)
     }
 
+    /// A host's internal index at one committed revision. Use this for
+    /// related decisions that must agree, such as a task and its worker receipt.
+    /// Like `store_held`, this is an unfiltered local read. A caller's access to
+    /// any resource is still decided by the broker, never by this index.
+    ///
+    /// # Errors
+    /// The workspace is unavailable on this device.
+    #[cfg(feature = "agents")]
+    pub async fn store_index(
+        &self,
+        workspace: &str,
+    ) -> Result<Arc<tilo_resource_store::Index>, String> {
+        self.reading_now(workspace)
+            .await
+            .map(|reading| reading.store.index())
+            .map_err(|why| why.to_string())
+    }
+
     /// Whether `workspace`'s store holds the resource `id` of `kind` now: false for a workspace
     /// not kept here.
     pub async fn store_holds(&self, workspace: &str, kind: &str, id: &str) -> bool {

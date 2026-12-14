@@ -10137,6 +10137,7 @@ fn start_agents(
         .handle()
         .spawn(tilo_app_host::agents::run_on_device(
             workspaces.copies().clone(),
+            broker.clone(),
             Arc::new(super::turn_dispatch::TurnDispatch::new(
                 broker,
                 Arc::clone(asked),

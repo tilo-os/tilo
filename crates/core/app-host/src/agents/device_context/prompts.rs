@@ -140,9 +140,8 @@ SOURCE-OF-TRUTH HIERARCHY & TRUTHFULNESS CONTRACT (NON-NEGOTIABLE):
 exact raw source IDs (e.g. `[\"src:mail-004\", \"src:cal-002\"]`) in `sourceRefs`. If a claim is \
 synthesized without a direct raw item pointer, set `provenance: \"inferred\"` (otherwise `\"source-verified\"`). \
 NEVER treat Stage 2/3/4 items labeled `provenance: \"inferred\"` as verified facts or chain new claims onto derived text without finding a raw `[src:...]` pointer!
-- MATHEMATICAL DIRECTION (`whoseMove`): ALWAYS obey the `Deterministic Truth Ledger`. When the \
-user sent the latest message (`counterparty-owes-reply`), NEVER assign an `\"open\"` CTA telling the \
-user they owe a reply — use `\"waiting-on-other\"` and `whoseMove: \"counterparty-owes-reply\"`.
+- If the user sent the latest message, use `\"waiting-on-other\"` unless they promised a follow-up. \
+  Copy their exact promise into `promised` and check whether that work is now due.
 - CHRONOLOGICAL CLOSURE: NEVER surface items closed by a later signed confirmation, remediated \
 security advisory, payment receipt, or cancellation/reschedule.
 - HARD DEADLINES VS SUGGESTED DATES & IMPERATIVE BAN: Distinguish `deadlineKind: \"hard-external\"` \
@@ -195,7 +194,7 @@ AND OPEN-LOOP AUDIT (`callsToAction` + `resolvedLoopIds`):
   as `high` confidence if receipts/Apple Pay/later visits exist or live Mail/banking is unconnected. \
   Zero forced quotas across ALL sections.
 - Check ALL sources for closing events before keeping any loop; emit proven-closed `[loop-...]` IDs \
-  in `resolvedLoopIds`. Respect `Learned Dismissal Rules`. LASTING FACTS ONLY in `facts`.
+  in `resolvedLoopIds`. Cite the closing [src:...] and copy its decisive sentence verbatim into `quote`. For work that continues, keep the same title and priorLoopId. If a sent message promises a follow-up, copy those exact words into `promised`. Respect `Learned Dismissal Rules`. LASTING FACTS ONLY in `facts`.
 RHYTHM & PRIORITIES:
 - Infer `inferredWorkdays` (7-bit Mon=1..Sun=64), `inferredStartMinute`/`inferredEndMinute` \
 (0..1439; end CAN wrap past midnight when observed and MUST match `lifeSummary`), overnight \
@@ -231,10 +230,10 @@ Verified Key People, Active Work/Projects, Rhythm/Commitments (NO temporary CTAs
 \"blockers\":[{\"kind\":\"current\"|\"predicted\",\"scope\":\"work\"|\"personal\",\"area\":\"\",\
 \"title\":\"<120 chars\",\"impact\":\"\",\"ownerOrDependency\":\"\",\"timeHorizon\":\"now|this week|1-2 weeks|30d+\",\
 \"confidence\":\"high\"|\"medium\"|\"low\",\"evidence\":\"\",\"blindSpots\":\"\",\"preventiveAction\":\"\",\"whoseMove\":\"\",\"deadlineKind\":\"hard-external|soft-suggested|none\",\"sourceRefs\":[\"src:mail-001\"],\"provenance\":\"source-verified|inferred\"}],\
-\"callsToAction\":[{\"area\":\"\",\"subArea\":\"\",\"title\":\"<100 chars\",\
+\"callsToAction\":[{\"priorLoopId\":\"\",\"promised\":\"\",\"area\":\"\",\"subArea\":\"\",\"title\":\"<100 chars\",\
 \"status\":\"open\"|\"waiting-on-other\"|\"needs-verification\"|\"resolved\",\"source\":\"\",\
 \"evidence\":\"\",\"watchFor\":\"\",\"evidenceDateIso\":\"YYYY-MM-DD\",\"suggestedAction\":\"\",\"whoseMove\":\"principal-owes-reply|counterparty-owes-reply\",\"deadlineKind\":\"hard-external|soft-suggested|none\",\"sourceRefs\":[\"src:mail-001\"],\"provenance\":\"source-verified|inferred\"}],\
-\"resolvedLoopIds\":[{\"loopId\":\"loop-...\",\"evidence\":\"\"}],\
+\"resolvedLoopIds\":[{\"loopId\":\"loop-...\",\"evidence\":\"\",\"quote\":\"\"}],\
 \"inferredWorkdays\":null,\"inferredStartMinute\":null,\"inferredEndMinute\":null,\
 \"inferredQuietStartMinute\":null,\"inferredQuietEndMinute\":null,\"inferredQuietLabel\":\"Sleep\",\
 \"inferredFocusStartMinute\":null,\"inferredFocusEndMinute\":null,\"inferredFocusWorkdays\":null,\
@@ -280,9 +279,9 @@ AUDIT & DEBATE RULES:
    `high` confidence. Keep realistic `confidence` and honest `blindSpots`.
 5. SOURCE-OF-TRUTH HIERARCHY, PROVENANCE, DIRECTION, CLOSURES & CONFLICTS: Direct human comms and Live MCPs override Calendar invites/\
    broadcasts — delete any event/milestone/CTA with deferrals, cancellations, reschedules, or opt-outs. \
-   Drop already-done/spam/previously-closed loops (signed contracts, remediated security alerts, paid invoices) and add closed `[loop-...]` IDs to `resolvedLoopIds`. \
+   Drop already-done/spam/previously-closed loops (signed contracts, remediated security alerts, paid invoices) and add only known `[loop-...]` IDs with their closing [src:...] evidence and exact quote to `resolvedLoopIds`. Keep priorLoopId and a verbatim promised follow-up for continuing work. \
    Keep exact raw `[src:...]` pointers in `sourceRefs` on every claim (never let derived Stage 3/4 text override raw evidence; mark unbacked claims `provenance: \"inferred\"`). \
-   Enforce the `Deterministic Truth Ledger`: NEVER flip a `counterparty-owes-reply` thread into an active user-owes-reply CTA, ban fabricated imperatives like `\"sign today\"` unless backed by `deadlineKind: \"hard-external\"`, and emit `sourceConflicts` whenever raw sources disagree!
+   A sent message needs no reply unless the user made a specific promise to follow up. Keep the exact promise. Do not invent deadlines. Record conflicting sources in `sourceConflicts`.
 6. SCHEDULE, PRIORITIES & FACTS: Verify work/sleep windows against `Active local hours (30d)` and \
    Calendar (`inferredEndMinute` CAN wrap past midnight when observed and `lifeSummary` hours MUST match). \
    Remove temporary to-dos/bills from `facts` and `lifeSummary`.

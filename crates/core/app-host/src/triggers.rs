@@ -52,6 +52,8 @@ use tilo_automation::{AutomationInvocationId, InvocationReport, Shortcut, Trigge
 
 use folders::{FolderChange, FolderWatch};
 use tilo_action_services::workspace_invocations::WaitingReason;
+#[cfg(feature = "agents")]
+use tilo_workspace_service::agent_shortcuts::{self, ASSIGNMENT, TASK, TASKS};
 use tilo_workspace_service::work::{
     Actor, Claim, Ineligible, NotTaken, Order, Turn, keep_done, takes_turn_in,
 };
@@ -378,12 +380,56 @@ pub trait ConnectorEvents: Send + Sync {
     fn since(&self, app: &str, cursor: u64) -> Vec<ReportedEvent>;
 }
 
+/// The assignment notification addresses the work. Its frozen input is returned only
+/// by Tasks when the intended worker takes it. Do not copy that input or other workers'
+/// receipts into the agent invocation, its history or a retry. Other automations still
+/// receive the original event under their own grants.
+#[cfg(feature = "agents")]
+fn assignment_inputs(mut inputs: Map<String, Value>) -> Map<String, Value> {
+    if let Some(event) = inputs
+        .get_mut(tilo_automation::EVENT_INPUT)
+        .and_then(Value::as_object_mut)
+    {
+        event.remove("before");
+        if let Some(args) = event.get_mut("arguments").and_then(Value::as_object_mut) {
+            args.retain(|key, _| key == "cause");
+        }
+        if let Some(held) = event.get_mut("after").and_then(Value::as_object_mut) {
+            for field in ["handoff", "attempts", "$held"] {
+                held.remove(field);
+            }
+            if let Some(parent) = held.get_mut("$in").and_then(Value::as_object_mut) {
+                parent.retain(|field, _| matches!(field.as_str(), "$id" | "$kind"));
+            }
+        }
+    }
+    inputs
+}
+
 /// The firings `event` causes among `armed`, through the dispatcher every automation fires
 /// through.
 fn dispatched(armed: &[Armed], event: Event<'_>, came_up_ms: i64) -> Vec<Waiting> {
     let mut firings = Vec::new();
-    // A paused shortcut takes in what happens and answers none of it.
-    for armed in armed.iter().filter(|armed| !armed.shortcut.paused) {
+    // A trigger sees only its own workspace's changes. A connection on the device has
+    // no workspace, and a paused shortcut answers nothing.
+    for armed in armed.iter().filter(|armed| {
+        !armed.shortcut.paused
+            && event
+                .workspace()
+                .is_none_or(|workspace| workspace == armed.workspace)
+    }) {
+        #[cfg(feature = "agents")]
+        let assignment = if let Event::Record(record) = event
+            && record.kind == TASK
+            && agent_shortcuts::answers_change(&armed.shortcut)
+        {
+            if !crate::agents::triggered::offers_work(record) {
+                continue;
+            }
+            agent_shortcuts::assignment_generation(record).map(|_| record.record.as_str())
+        } else {
+            None
+        };
         let fired = dispatch::dispatch(
             &[dispatch::Armed {
                 firer: Firer {
@@ -396,12 +442,25 @@ fn dispatched(armed: &[Armed], event: Event<'_>, came_up_ms: i64) -> Vec<Waiting
         );
         firings.extend(fired.firings.into_iter().map(|fired| {
             let context = event.context(fired.trigger.kind());
+            // One assignment action can give the same agent several tasks in the same
+            // store document. Keep each one's firing distinct even before its turn starts.
+            #[cfg(feature = "agents")]
+            let invocation =
+                assignment.map_or(fired.invocation, |item| fired.invocation_for_item(item));
+            #[cfg(feature = "agents")]
+            let inputs = if assignment.is_some() {
+                assignment_inputs(fired.inputs)
+            } else {
+                fired.inputs
+            };
+            #[cfg(not(feature = "agents"))]
+            let (invocation, inputs) = (fired.invocation, fired.inputs);
             let firing = Firing {
                 workspace: armed.workspace.clone(),
                 shortcut: armed.shortcut.id.clone(),
                 trigger: fired.trigger,
-                invocation: fired.invocation,
-                inputs: fired.inputs,
+                invocation,
+                inputs,
                 context,
                 saver: armed.saver.clone(),
                 agent: armed.agent.clone(),
@@ -500,6 +559,39 @@ pub struct StoreEvent {
     pub event: DocumentEvent,
     pub change: ChangeHash,
     pub write: (String, u64),
+    /// Indexed fields actually written on this resource by this change.
+    pub fields: BTreeSet<String>,
+}
+
+/// One item of a store write, even when it also has a separate content document.
+type WrittenItem = (String, (String, u64), String, String);
+
+fn written_item(event: &DocumentEvent, write: (String, u64)) -> WrittenItem {
+    (
+        event.workspace.clone(),
+        write,
+        event.kind.clone(),
+        event.record.clone(),
+    )
+}
+
+impl StoreEvent {
+    /// A content document can arrive first. Collect the fields touched in every part,
+    /// and emit the item only on the first encounter.
+    fn collect_fields(&mut self, changed: &mut BTreeMap<WrittenItem, BTreeSet<String>>) -> bool {
+        use std::collections::btree_map::Entry;
+
+        match changed.entry(written_item(&self.event, self.write.clone())) {
+            Entry::Occupied(mut prior) => {
+                prior.get_mut().append(&mut self.fields);
+                false
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(std::mem::take(&mut self.fields));
+                true
+            }
+        }
+    }
 }
 
 /// The events of the changes to the resources the store document `record` of `app` keeps,
@@ -515,16 +607,32 @@ pub fn store_events(
     doc: &AutoCommit,
     since: Option<&[ChangeHash]>,
 ) -> Vec<StoreEvent> {
+    use automerge::ReadDoc as _;
+
     let committed = doc.committed_document();
     let heads = committed.get_heads();
     if since.is_some_and(|since| heads == since) {
         return Vec::new();
     }
+    let changes = match since {
+        Some(since) => committed.get_changes(since),
+        None => heads
+            .iter()
+            .filter_map(|hash| committed.get_change_by_hash(hash))
+            .collect(),
+    };
+    store_changes((workspace, app, record), committed, changes)
+}
+
+/// Both live delivery and a recovered assignment replay the same admitted changes,
+/// including their original hash, actor, verb and the fields actually written.
+fn store_changes(
+    (workspace, app, record): (&str, &str, &str),
+    committed: &automerge::Automerge,
+    changes: impl IntoIterator<Item = automerge::Change>,
+) -> Vec<StoreEvent> {
     let mut events = Vec::new();
-    for change in committed.get_changes(since.unwrap_or_default()) {
-        if since.is_none() && !heads.contains(&change.hash()) {
-            continue;
-        }
+    for change in changes {
         let (Some(stamp), Some(touched)) = (
             collab_types::Stamp::of(&change),
             collab_types::touch::touches(committed, record, &change),
@@ -534,6 +642,12 @@ pub fn store_events(
         let mut actor = tilo_actions::Acting::person(String::new());
         if let Some(by) = stamp.invoked_by() {
             actor.by = by;
+        }
+        if !actor.is_person()
+            && let Some(person) = stamp.acted_for.as_deref()
+            && let Ok(person) = tilo_member_types::PersonId::parse(person)
+        {
+            actor = actor.acting_for(tilo_actions::Acting::person(person));
         }
         for (id, touch) in touched.resources {
             let Some(kind) = touch.kind else {
@@ -548,6 +662,7 @@ pub fn store_events(
             events.push(StoreEvent {
                 change: change.hash(),
                 write: (stamp.invocation.clone(), stamp.moment),
+                fields: touch.fields,
                 event: DocumentEvent {
                     workspace: workspace.to_owned(),
                     app: app.to_owned(),
@@ -581,10 +696,13 @@ pub fn store_events(
 /// `event`, of one resource a store write touched, with what the write left it holding
 /// ([`Workspaces::store_wrote`]): its fields and content, under `$in` the resource it is nested
 /// in (its kind as `$kind`, its id as `$id`, and its fields), and the item it names.
+/// `$changed` names its indexed fields written in this action. In particular a trigger can
+/// distinguish giving an agent a task from a later edit of the same, still-assigned task.
 fn with_what_it_holds(
     event: &mut DocumentEvent,
     wrote: tilo_resource_store::Wrote,
     held: Vec<tilo_resource_store::Wrote>,
+    fields: BTreeSet<String>,
 ) {
     let tilo_resource_store::Wrote {
         kind,
@@ -592,6 +710,12 @@ fn with_what_it_holds(
         mut holds,
         parents,
     } = wrote;
+    if !fields.is_empty() {
+        holds.insert(
+            "$changed".to_owned(),
+            Value::Array(fields.into_iter().map(Value::String).collect()),
+        );
+    }
     // The nearest parent is the item's `$in`; each one further up is its own parent's `$in`, so
     // the outermost is wrapped first.
     let mut nested = None;
@@ -664,7 +788,7 @@ pub(super) fn fields_of(held: &collab_types::store::Indexed) -> Map<String, Valu
 /// of one are read with the others wherever their notices fall.
 fn records_written(
     written: &[tilo_workspace_service::workspaces::ResourceWrite],
-) -> BTreeSet<(String, String, String)> {
+) -> Vec<(String, String, String)> {
     let mut beside: BTreeMap<(String, String, String), BTreeSet<String>> = BTreeMap::new();
     for write in written.iter().filter(|write| !write.record.is_empty()) {
         beside
@@ -683,7 +807,204 @@ fn records_written(
             keys.insert((workspace.clone(), app.clone(), doc.clone()));
         }
     }
-    keys
+    // Fire an indexed assignment before the same task's content write so
+    // live delivery and recovery agree on the original change hash.
+    #[cfg(feature = "agents")]
+    {
+        let mut ordered: Vec<_> = keys.into_iter().collect();
+        ordered.sort_by_key(|(_, _, record)| {
+            collab_types::store_content_resource(record).is_some_and(|(kind, _)| kind == TASK)
+        });
+        ordered
+    }
+    #[cfg(not(feature = "agents"))]
+    keys.into_iter().collect()
+}
+
+/// A generation is a scalar register in the store. Its winning operation names the
+/// original assignment even if a later edit of this or another task is at the heads.
+/// Never manufacture an assignment from the last editor or the device doing recovery.
+#[cfg(feature = "agents")]
+fn assignment_hash(doc: &automerge::Automerge, id: &str, generation: &str) -> Option<ChangeHash> {
+    use automerge::ReadDoc as _;
+
+    let key = format!("{}{id}", collab_types::claim::STORE_RECORD);
+    let (_, task) = doc.get(automerge::ROOT, key).ok()??;
+    let (_, fields) = doc.get(&task, "f").ok()??;
+    let (value, op) = doc.get(&fields, ASSIGNMENT).ok()??;
+    if value.as_str()? != generation {
+        return None;
+    }
+    doc.hash_for_opid(&op)
+}
+
+#[cfg(feature = "agents")]
+fn answers_tasks(armed: &Armed) -> bool {
+    !armed.shortcut.paused
+        && agent_shortcuts::answers_change(&armed.shortcut)
+        && armed.shortcut.triggers.iter().any(
+            |trigger| matches!(trigger, TriggerSpec::ResourceChanged {kind, ..} if kind == TASK),
+        )
+}
+
+/// Only assignments without a receipt are outstanding. An interrupted attempt needs
+/// an explicit new generation, just like a stopped one: never silently repeat effects.
+#[cfg(feature = "agents")]
+struct Assignment {
+    generation: String,
+    worker: tilo_member_types::MemberId,
+}
+
+#[cfg(feature = "agents")]
+async fn outstanding_tasks(
+    workspaces: &Workspaces,
+    workspace: &str,
+) -> Result<BTreeMap<String, BTreeMap<String, Assignment>>, String> {
+    use crate::agents::task_work::ATTEMPT;
+    use collab_types::store::Value as Scalar;
+
+    // Join once over a single, immutable index. In particular, avoid one
+    // store query per task and copying the text of every previous finding.
+    let index = workspaces.store_index(workspace).await?;
+    let mut pending = BTreeMap::new();
+    for id in index.ids_of(TASK) {
+        let Some(held) = index.get(TASK, id) else {
+            continue;
+        };
+        let Scalar::Text(generation) = held.scalar(ASSIGNMENT) else {
+            continue;
+        };
+        if generation.is_empty()
+            || held.scalar("done") == Scalar::Bool(true)
+            || held
+                .scalar("waiting_for")
+                .as_text()
+                .is_some_and(|text| !text.is_empty())
+            || matches!(held.scalar("status").as_text(), Some("done" | "cancelled"))
+        {
+            continue;
+        }
+        let Scalar::Text(assignee) = held.scalar("assignee") else {
+            continue;
+        };
+        let Some(worker) = crate::agents::triggered::participant(&Value::String(assignee)) else {
+            continue;
+        };
+        if worker.is_agent() {
+            pending.insert(id, (&held.doc, Assignment { generation, worker }));
+        }
+    }
+    if pending.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    for id in index.ids_of(ATTEMPT) {
+        let Some(receipt) = index.get(ATTEMPT, id) else {
+            continue;
+        };
+        if let Some(parent) = receipt.parent.as_deref()
+            && let Some((_, offer)) = pending.get(parent)
+            && receipt.scalar("generation").as_text() == Some(offer.generation.as_str())
+        {
+            pending.remove(parent);
+            if pending.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+        }
+    }
+    let mut by_document = BTreeMap::<String, BTreeMap<String, Assignment>>::new();
+    for (id, (doc, offer)) in pending {
+        by_document
+            .entry(doc.clone())
+            .or_default()
+            .insert(id.to_owned(), offer);
+    }
+    Ok(by_document)
+}
+
+/// Reconstruct only the live assignments, under the same signed triggers and with
+/// the same invocation and turn leases as a normal delivery. A budget edit or an
+/// unrelated newer change must never become the author of an earlier assignment.
+#[cfg(feature = "agents")]
+async fn recover_assignments(
+    workspaces: &Workspaces,
+    workspace: &str,
+    armed: &[&Armed],
+    now_ms: i64,
+) -> Result<Vec<Waiting>, String> {
+    use crate::agents::{task_work::Work, triggered};
+    use automerge::ReadDoc as _;
+    use tilo_workspace_service::work::{Where, turn_done};
+
+    let mut firings = Vec::new();
+    for (record, tasks) in outstanding_tasks(workspaces, workspace).await? {
+        let Some(bytes) = workspaces
+            .resource_document(workspace, TASKS, &record)
+            .await
+            .map_err(|error| error.to_string())?
+        else {
+            continue;
+        };
+        let doc = AutoCommit::load(&bytes).map_err(|error| error.to_string())?;
+        let committed = doc.committed_document();
+        let hashes: BTreeSet<_> = tasks
+            .iter()
+            .filter_map(|(id, task)| assignment_hash(committed, id, &task.generation))
+            .collect();
+        let changes = hashes
+            .iter()
+            .filter_map(|hash| committed.get_change_by_hash(hash));
+        for item in store_changes((workspace, TASKS, &record), committed, changes) {
+            let mut event = item.event;
+            if event.kind != TASK || !item.fields.contains(ASSIGNMENT) {
+                continue;
+            }
+            let Some(task) = tasks.get(&event.record) else {
+                continue;
+            };
+            let Some((agent, owner)) = task.worker.as_agent() else {
+                continue;
+            };
+            let Some(wrote) = workspaces
+                .store_wrote(workspace, &record, item.change)
+                .await
+                .into_iter()
+                .find(|w| w.id == event.record && w.kind == TASK)
+            else {
+                continue;
+            };
+            if wrote.holds.get(ASSIGNMENT).and_then(Value::as_str) != Some(task.generation.as_str())
+                || wrote
+                    .holds
+                    .get("assignee")
+                    .and_then(triggered::participant)
+                    .as_ref()
+                    != Some(&task.worker)
+                || Work::where_kept(workspaces, workspace, wrote.holds.get("work"))
+                    .await
+                    .stopped
+            {
+                continue;
+            }
+            with_what_it_holds(&mut event, wrote, Vec::new(), item.fields);
+            let Some(place) = Where::of(&event) else {
+                continue;
+            };
+            if turn_done(workspaces, workspace, &triggered::answer_at(agent, &place))
+                .await
+                .is_some()
+            {
+                continue;
+            }
+            for &watch in armed.iter().filter(|watch| watch.saver == owner.as_str()) {
+                firings.extend(dispatched(
+                    std::slice::from_ref(watch),
+                    Event::Record(&event),
+                    now_ms,
+                ));
+            }
+        }
+    }
+    Ok(firings)
 }
 
 /// The daemon's trigger runner over the workspaces this device keeps.
@@ -698,6 +1019,9 @@ pub struct Runner {
     watching: BTreeMap<String, i64>,
     /// The heads each record was last read at, by workspace, app and record.
     cursors: BTreeMap<(String, String, String), Vec<ChangeHash>>,
+    /// Workspaces whose agent triggers have just begun watching, or missed a notice.
+    #[cfg(feature = "agents")]
+    recover_tasks: BTreeSet<String>,
     folders: FolderWatch,
     joined: Option<BTreeSet<String>>,
     /// Firings waiting for their turn, by their turn's lease.
@@ -751,6 +1075,8 @@ impl Runner {
             armed: Vec::new(),
             watching: BTreeMap::new(),
             cursors: BTreeMap::new(),
+            #[cfg(feature = "agents")]
+            recover_tasks: BTreeSet::new(),
             folders: FolderWatch::default(),
             joined: None,
             pending: BTreeMap::new(),
@@ -814,7 +1140,7 @@ impl Runner {
             loop {
                 match writes.try_recv() {
                     Ok(write) => written.push(write),
-                    Err(TryRecvError::Lagged(_)) => {}
+                    Err(TryRecvError::Lagged(_)) => self.missed_writes(),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Closed) => return,
                 }
@@ -841,7 +1167,7 @@ impl Runner {
             tokio::select! {
                 write = writes.recv() => match write {
                     Ok(write) => written.push(write),
-                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Lagged(_)) => self.missed_writes(),
                     Err(RecvError::Closed) => return,
                 },
                 moved = settled.recv() => match moved {
@@ -858,6 +1184,8 @@ impl Runner {
     /// savers this device runs the shortcuts of there
     /// ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
     pub async fn arm(&mut self) {
+        #[cfg(feature = "agents")]
+        let before = self.task_routes();
         let device = self.workspaces.device_cert().device_public_key;
         let described = self.workspaces.described().await;
         // Whether this device takes other members' work at all is read once for every
@@ -930,6 +1258,12 @@ impl Runner {
         let watching = &self.watching;
         self.cursors
             .retain(|(workspace, ..), _| watching.contains_key(workspace));
+        #[cfg(feature = "agents")]
+        self.recover_tasks.extend(
+            self.task_routes()
+                .difference(&before)
+                .map(|(workspace, _, _)| workspace.clone()),
+        );
         self.folders.watch(folders::watched_folders(&self.armed));
         let names: BTreeMap<String, String> = described
             .iter()
@@ -949,7 +1283,10 @@ impl Runner {
             tracing::debug!(writes = written.len(), "triggers read the records written");
         }
         let now_ms = tilo_clock::unix_now_ms_i64();
-        for event in self.read(written).await {
+        let events = self.read(written).await;
+        #[cfg(feature = "agents")]
+        self.recover_assignments(now_ms).await;
+        for event in events {
             let mut firings = dispatched(&self.armed, Event::Record(&event), now_ms);
             if let Some(declared) = AppEvent::of_change(&event) {
                 firings.extend(dispatched(&self.armed, Event::AppEvent(&declared), now_ms));
@@ -972,6 +1309,54 @@ impl Runner {
         self.connections
             .tend(&self.workspaces, self.order, now_ms)
             .await;
+    }
+
+    /// A lost notification is harmless for a task: the outstanding generation is
+    /// still in the store. Do not replay unrelated automations or historical changes.
+    fn missed_writes(&mut self) {
+        #[cfg(feature = "agents")]
+        self.recover_tasks.extend(
+            self.armed
+                .iter()
+                .filter(|armed| answers_tasks(armed))
+                .map(|a| a.workspace.clone()),
+        );
+    }
+
+    #[cfg(feature = "agents")]
+    fn task_routes(&self) -> BTreeSet<(String, String, String)> {
+        self.armed
+            .iter()
+            .filter(|armed| self.agent_engine && answers_tasks(armed))
+            .map(|a| (a.workspace.clone(), a.shortcut.id.clone(), a.saver.clone()))
+            .collect()
+    }
+
+    /// A daemon starting offline receives no notice for tasks already held. A newly
+    /// arrived document can also contain several edits before its first notice. Look
+    /// once on either occasion, then use the normal per-document cursors.
+    #[cfg(feature = "agents")]
+    async fn recover_assignments(&mut self, now_ms: i64) {
+        if !self.agent_engine {
+            return;
+        }
+        for workspace in std::mem::take(&mut self.recover_tasks) {
+            let armed: Vec<_> = self
+                .armed
+                .iter()
+                .filter(|armed| armed.workspace == workspace && answers_tasks(armed))
+                .collect();
+            if armed.is_empty() {
+                continue;
+            }
+            match recover_assignments(&self.workspaces, &workspace, &armed, now_ms).await {
+                Ok(firings) => self.offer(firings),
+                Err(error) => {
+                    tracing::warn!(%workspace, %error, "outstanding assignments could not be read");
+                    self.recover_tasks.insert(workspace);
+                }
+            }
+        }
     }
 
     /// Fire the triggers on every event the connectors this device runs reported
@@ -1030,14 +1415,15 @@ impl Runner {
             Record(Vec<DocumentEvent>),
         }
 
-        let mut seen = BTreeSet::new();
+        let mut changed = BTreeMap::new();
         let mut read = Vec::new();
         // What each store write left the resources it touched holding, by the write: the one
         // action's resources may stand in several documents, and what it nested in a resource
         // is in the document its children are placed in.
-        let mut wrote: Vec<((String, u64), tilo_resource_store::Wrote)> = Vec::new();
-        for key in records_written(&written) {
-            let (workspace, app, record) = &key;
+        let mut wrote = Vec::new();
+        let records = records_written(&written);
+        for key in &records {
+            let (workspace, app, record) = key;
             let Some(&from_s) = self.watching.get(workspace) else {
                 tracing::debug!(%workspace, %app, %record, "a record written here is watched by no shortcut");
                 continue;
@@ -1055,21 +1441,27 @@ impl Runner {
             };
             let heads = doc.committed_heads();
             let since = self.cursors.insert(key.clone(), heads);
+            #[cfg(feature = "agents")]
+            if since.is_none() && app == TASKS && collab_types::placed_owner(record).is_some() {
+                self.recover_tasks.insert(workspace.clone());
+            }
             if collab_types::is_store_document(record) {
                 let mut found = Vec::new();
-                for StoreEvent {
-                    event,
-                    change,
-                    write,
-                } in store_events((workspace, app, record), &doc, since.as_deref())
-                {
-                    // A write that changed a resource and its content is one change of it.
-                    if !seen.insert((write.clone(), event.record.clone())) {
+                for mut item in store_events((workspace, app, record), &doc, since.as_deref()) {
+                    if !item.collect_fields(&mut changed) {
                         continue;
                     }
-                    let holds = self.workspaces.store_wrote(workspace, record, change).await;
-                    wrote.extend(holds.iter().cloned().map(|one| (write.clone(), one)));
-                    found.push((write, event, holds));
+                    let holds = self
+                        .workspaces
+                        .store_wrote(workspace, record, item.change)
+                        .await;
+                    wrote.extend(
+                        holds
+                            .iter()
+                            .cloned()
+                            .map(|one| (workspace.as_str(), item.write.clone(), one)),
+                    );
+                    found.push((item.write, item.event, holds));
                 }
                 read.push(Read::Store(found));
                 continue;
@@ -1095,17 +1487,21 @@ impl Runner {
                         // was started on.
                         let held: Vec<_> = wrote
                             .iter()
-                            .filter(|(at, one)| {
-                                *at == write
+                            .filter(|(workspace, at, one)| {
+                                *workspace == event.workspace
+                                    && *at == write
                                     && one
                                         .parents
                                         .first()
                                         .is_some_and(|(_, parent, _)| parent == &event.record)
                             })
-                            .map(|(_, one)| one.clone())
+                            .map(|(_, _, one)| one.clone())
                             .collect();
                         if let Some(item) = holds.into_iter().find(|one| one.id == event.record) {
-                            with_what_it_holds(&mut event, item, held);
+                            let fields = changed
+                                .remove(&written_item(&event, write))
+                                .unwrap_or_default();
+                            with_what_it_holds(&mut event, item, held, fields);
                         }
                         events.push(event);
                     }
@@ -1410,6 +1806,22 @@ impl Runner {
         }
     }
 
+    /// A task can have waited for an allowed device or for a retry while the
+    /// person changed, removed or paused the shortcut that would deliver it.
+    /// A pending item must not outlive the signed trigger that offered it.
+    #[cfg(feature = "agents")]
+    fn task_trigger_withdrawn(&self, firing: &Firing) -> bool {
+        matches!(&firing.trigger, TriggerSpec::ResourceChanged { kind, .. } if kind == TASK)
+            && !self.armed.iter().any(|armed| {
+                armed.workspace == firing.workspace
+                    && armed.shortcut.id == firing.shortcut
+                    && armed.saver == firing.saver
+                    && armed.agent == firing.agent
+                    && !armed.shortcut.paused
+                    && armed.shortcut.triggers.contains(&firing.trigger)
+            })
+    }
+
     /// Take each waiting firing whose turn is this device's, and start it.
     async fn take_turns(&mut self) {
         let pending = std::mem::take(&mut self.pending);
@@ -1419,6 +1831,11 @@ impl Runner {
                 continue;
             }
             let Waiting { firing, turn } = waiting;
+            #[cfg(feature = "agents")]
+            if self.task_trigger_withdrawn(&firing) {
+                self.forget_waiting(&firing);
+                continue;
+            }
             match takes_turn_in(&self.workspaces, &firing.workspace, &turn, self.order).await {
                 Ok(claim) => {
                     if self.answered_elsewhere(&firing, &turn).await {
@@ -1794,6 +2211,11 @@ impl Runner {
     async fn tend(&mut self, now_ms: i64) {
         let going = std::mem::take(&mut self.going);
         for (lease, mut going) in going {
+            #[cfg(feature = "agents")]
+            if going.run.is_none() && self.task_trigger_withdrawn(&going.firing) {
+                going.claim.release().await;
+                continue;
+            }
             if now_ms.saturating_sub(going.renewed_ms)
                 >= i64::try_from(RENEW.as_millis()).unwrap_or(i64::MAX)
             {

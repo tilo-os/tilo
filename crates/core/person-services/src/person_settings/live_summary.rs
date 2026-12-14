@@ -38,6 +38,10 @@ fn mcp_always_call_scope(
     }
 }
 
+/// Upper bound for a background pass, including failed calls. Leave one fifth of the
+/// shared minute for foreground requests. The connection limiter still decides every call.
+pub const DISTILL_MCP_BUDGET: usize = connections::ASKS_A_MINUTE * 4 / 5;
+
 /// Read-only MCP tool descriptor verified to have standing `Always` background permission.
 #[derive(Clone, Debug)]
 pub struct StandingMcpTool {
@@ -53,6 +57,23 @@ pub struct StandingMcpServer {
     pub slug: String,
     pub name: String,
     pub tools: Vec<StandingMcpTool>,
+}
+
+impl StandingMcpServer {
+    /// Reads the service can answer before the model has supplied any arguments.
+    /// These go through the same live permission check as every later, planned read.
+    pub fn initial_reads(&self) -> Vec<(&str, serde_json::Map<String, serde_json::Value>)> {
+        let mut candidates = self
+            .tools
+            .iter()
+            .filter_map(|tool| {
+                safe_distill_mcp_arguments(&tool.name, &tool.schema)
+                    .map(|args| (tool.name.as_str(), args))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(name, _)| (mcp_command_priority(name), *name));
+        candidates
+    }
 }
 
 fn server_slug(name: &str, address: &str) -> String {
@@ -229,121 +250,6 @@ impl PersonServices {
         }
     }
 
-    /// Snapshot standing read-only MCP signals for background distillation.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "formats all live MCP and service connections for distillation"
-    )]
-    pub async fn format_live_mcp_for_distillation(
-        &self,
-        person: &[u8; 32],
-        workspace: &str,
-        agent_id: &str,
-        agent_name: &str,
-    ) -> String {
-        let summary = self
-            .person_live_connections_summary(person, Some(workspace))
-            .await;
-        let mut out = format!(
-            "\n## LIVE Connected Workflows, MCPs & Blind Spots\n{}\n",
-            summary.format_for_turn()
-        );
-        let ws_root = self.workspace_root(workspace);
-        let Ok(listed) = connections::list(&ws_root) else {
-            return out;
-        };
-        let reach = self.connections_reach();
-        let asker = self.acting_or_own(None);
-        let vault = self.vault_for(workspace, &asker);
-        let (mut snippets, mut ungranted, mut calls_made) = (Vec::new(), Vec::new(), 0_usize);
-        for conn in listed
-            .connections
-            .into_iter()
-            .filter(|c| c.state == workspace_connections::State::Ready)
-        {
-            if calls_made >= 64 {
-                break;
-            }
-            let label = if conn.name.trim().is_empty() {
-                conn.address.as_str()
-            } else {
-                conn.name.as_str()
-            };
-            let mut cands: Vec<_> = conn
-                .commands
-                .iter()
-                .filter_map(|cmd| {
-                    safe_distill_mcp_arguments(&cmd.name, cmd.read_only, &cmd.schema)
-                        .map(|a| (mcp_command_priority(&cmd.name), cmd, a))
-                })
-                .collect();
-            cands.sort_by_key(|(p, c, _)| (*p, c.name.as_str()));
-            let (mut per_conn, mut granted_any) = (0_usize, false);
-            for (_, cmd, arguments) in cands {
-                if calls_made >= 64 || per_conn >= 16 {
-                    break;
-                }
-                let Ok(found) = connections::callable(&ws_root, &reach, &conn.id, &cmd.name) else {
-                    continue;
-                };
-                let Some(perm) = self.stands(
-                    person,
-                    &mcp_always_call_scope(
-                        workspace,
-                        agent_id,
-                        &conn.id,
-                        (&cmd.name, &found.digest),
-                    ),
-                ) else {
-                    continue;
-                };
-                granted_any = true;
-                calls_made = calls_made.saturating_add(1);
-                let allowed = Calling::Allowed {
-                    by: agent_name,
-                    leave: workspace_connections::Leave::Always,
-                    digest: &found.digest,
-                };
-                let call = workspace_connections::Call {
-                    connection: conn.id.clone(),
-                    command: cmd.name.clone(),
-                    arguments,
-                };
-                if let Ok(Ok(called)) = tokio::time::timeout(
-                    Duration::from_secs(10),
-                    connections::call((&ws_root, vault), &reach, allowed, call),
-                )
-                .await
-                    && !called.is_error
-                {
-                    self.permission_used(person, &perm);
-                    per_conn = per_conn.saturating_add(1);
-                    let snippet = extract_mcp_called_preview(&called, 2_400);
-                    if !snippet.is_empty() {
-                        snippets.push(format!("- [LIVE MCP: {label} / {}] {snippet}", cmd.name));
-                    }
-                }
-            }
-            if !granted_any {
-                ungranted.push(label.to_owned());
-            }
-        }
-        if !ungranted.is_empty() {
-            let _ = writeln!(
-                out,
-                "Blind spot note: Connected MCPs without standing read-only background access (cannot be checked automatically yet): {}",
-                ungranted.join(", ")
-            );
-        }
-        if !snippets.is_empty() {
-            out.push_str("\n## LIVE Connected MCP Signals (Authoritative — Standing Read-Only Operational Snapshot)\n");
-            for line in snippets {
-                let _ = writeln!(out, "{line}");
-            }
-        }
-        out
-    }
-
     /// List connected Ready MCP servers and ONLY their read-only tools that already hold standing
     /// `Always` background permission for `agent_id`, so multi-hop distillation sweeps never
     /// weaken or bypass capability grants.
@@ -368,23 +274,24 @@ impl PersonServices {
         {
             let mut tools = Vec::new();
             for cmd in &conn.commands {
-                if !cmd.read_only {
+                if !eligible_background_read(cmd) {
                     continue;
                 }
                 let Ok(found) = connections::callable(&ws_root, &reach, &conn.id, &cmd.name) else {
                     continue;
                 };
-                if self
-                    .stands(
-                        person,
-                        &mcp_always_call_scope(
-                            workspace,
-                            agent_id,
-                            &conn.id,
-                            (&cmd.name, &found.digest),
-                        ),
-                    )
-                    .is_none()
+                if found.asks
+                    || self
+                        .stands(
+                            person,
+                            &mcp_always_call_scope(
+                                workspace,
+                                agent_id,
+                                &conn.id,
+                                (&cmd.name, &found.digest),
+                            ),
+                        )
+                        .is_none()
                 {
                     continue;
                 }
@@ -443,10 +350,13 @@ impl PersonServices {
             .iter()
             .find(|c| c.name == command)
             .ok_or_else(|| "MCP command not found".to_owned())?;
-        if !cmd.read_only {
-            return Err("refused non-read-only MCP command in background sweep".to_owned());
+        if !eligible_background_read(cmd) {
+            return Err("The tool is no longer an approved read-only command".to_owned());
         }
         let found = connections::callable(&ws_root, &reach, connection_id, command)?;
+        if found.asks {
+            return Err("The tool requires approval".to_owned());
+        }
         let perm = self
             .stands(
                 person,
@@ -543,9 +453,12 @@ fn mcp_command_priority(name: &str) -> u8 {
     }
 }
 
+fn eligible_background_read(command: &workspace_connections::Command) -> bool {
+    command.read_only && !command.asks && !command.changed
+}
+
 fn safe_distill_mcp_arguments(
     name: &str,
-    read_only: bool,
     schema: &serde_json::Value,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     const TOKENS: &[&str] = &[
@@ -585,7 +498,7 @@ fn safe_distill_mcp_arguments(
         "repo",
     ];
     let lower = name.to_ascii_lowercase();
-    if !read_only || !TOKENS.iter().any(|tok| lower.contains(tok)) {
+    if !TOKENS.iter().any(|tok| lower.contains(tok)) {
         return None;
     }
     let props = schema
@@ -813,6 +726,79 @@ mod tests {
         assert!(!summary.contains("secret-") && !summary.contains("alice"));
     }
 
+    #[tokio::test]
+    async fn background_reads_recheck_the_grant_after_planning() {
+        use crate::asking::Allowing;
+        use crate::connections::stand_in::StandIn;
+        use crate::fixtures::{hosted, hosting_device, test_host};
+        use tilo_actions::remote::asking::Words;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let host = test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        services.call_private_model_addresses(true);
+        let (workspace, _, _) = hosted(host.workspaces()).await;
+        let root = services.workspace_root(&workspace);
+        let person = &owner.user_public_key;
+        let service = StandIn::start("plain");
+        let reach = services.connections_reach();
+        let conn = connections::add(&root, &reach, &service.address())
+            .await
+            .unwrap();
+        let listed =
+            |agent: &str| services.list_standing_read_only_mcp_servers(person, &workspace, agent);
+        assert!(
+            listed("scout").is_empty(),
+            "connection alone grants no background reads"
+        );
+
+        let tool = "find_trees";
+        let command = connections::callable(&root, &reach, &conn.id, tool).unwrap();
+        let permit = services
+            .let_always(
+                person,
+                Allowing {
+                    scope: mcp_always_call_scope(
+                        &workspace,
+                        "scout",
+                        &conn.id,
+                        (tool, &command.digest),
+                    ),
+                    name: "Scout".into(),
+                    words: Words::default(),
+                    asked_by: None,
+                },
+            )
+            .unwrap();
+        let authorized = listed("scout");
+        assert_eq!(authorized.len(), 1);
+        assert_eq!(authorized[0].tools.len(), 1);
+        assert_eq!(authorized[0].tools[0].name, tool);
+        assert!(listed("other-worker").is_empty());
+        let ask = || {
+            services.call_standing_read_only_mcp_tool(
+                person,
+                &workspace,
+                "scout",
+                "Scout",
+                &conn.id,
+                tool,
+                serde_json::Map::from_iter([("orchard".to_owned(), serde_json::json!("garden"))]),
+            )
+        };
+        assert!(ask().await.unwrap().contains("3 trees"));
+        assert!(!service.seen().is_empty());
+        assert!(services.take_back_permission(person, &permit.id).unwrap());
+        // The planner still holds its first catalogue and asks the same read again.
+        assert!(ask().await.is_err());
+        assert!(
+            service.seen().is_empty(),
+            "a withdrawn read cannot reach the service"
+        );
+        assert!(listed("scout").is_empty());
+    }
+
     #[test]
     fn mcp_distill_filter_enforces_read_only_priority_and_safe_defaults() {
         let schema = serde_json::json!({
@@ -820,12 +806,30 @@ mod tests {
             "required": ["state"],
             "properties": { "state": { "type": "string" }, "per_page": { "type": "integer" } }
         });
-        assert!(safe_distill_mcp_arguments("list_issues", false, &schema).is_none());
-        let args = safe_distill_mcp_arguments("list_issues", true, &schema).expect("safe defaults");
+        let mut command = workspace_connections::Command {
+            name: "list_issues".into(),
+            title: None,
+            description: String::new(),
+            read_only: false,
+            asks: false,
+            changed: false,
+            schema,
+        };
+        assert!(!eligible_background_read(&command));
+        command.read_only = true;
+        command.changed = true;
+        assert!(!eligible_background_read(&command));
+        command.changed = false;
+        command.asks = true;
+        assert!(!eligible_background_read(&command));
+        command.asks = false;
+        assert!(eligible_background_read(&command));
+        let args =
+            safe_distill_mcp_arguments(&command.name, &command.schema).expect("safe defaults");
         assert_eq!(args.get("state"), Some(&serde_json::json!("open")));
         assert_eq!(args.get("per_page"), Some(&serde_json::json!(15)));
         let unsafe_req = serde_json::json!({ "required": ["repository_id"], "properties": { "repository_id": { "type": "string" } } });
-        assert!(safe_distill_mcp_arguments("list_issues", true, &unsafe_req).is_none());
+        assert!(safe_distill_mcp_arguments("list_issues", &unsafe_req).is_none());
         assert!(
             mcp_command_priority("list_overdue_blockers")
                 < mcp_command_priority("list_pull_requests")

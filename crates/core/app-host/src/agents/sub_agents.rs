@@ -5,7 +5,7 @@
 //!
 //! - **What it is told.** Its job, and each note its starter gives it later, is a message of
 //!   Chat that mentions it, sent by its starter beside the starter's reply ([`tell`]). The
-//!   mention is what its trigger fires on, as any agent's: nothing else carries work to it.
+//!   trigger also accepts work explicitly assigned to this agent by Tasks.
 //! - **Who pays.** Its model calls are counted on the day of the person's own agent its line
 //!   of starters ends at, within that agent's limit, and are asked of the model its person
 //!   chose for its kind of work ([`payer`], [`kind_of`]).
@@ -24,6 +24,67 @@ use tilo_workspace_agent::{Agent, Stands, WorkspaceAgents, sub};
 
 use super::{CHAT, Outcome, ServerAgents, Turn, WorkspaceActionProvider, invoke_named, triggered};
 use tilo_person_services::model_answers::Interaction;
+
+/// Recognize only the tool-generated trigger, even if an unrelated shortcut has
+/// since taken its id. Its title and pause state belong to the person.
+pub(super) fn is_mention_trigger(shortcut: &tilo_automation::Shortcut) -> bool {
+    use tilo_workspace_service::agent_shortcuts;
+    let prefix = agent_shortcuts::mention_shortcut_id("");
+    let (Some(id), Some(person)) = (
+        shortcut.id.strip_prefix(prefix.as_str()),
+        shortcut.saved_by.as_deref(),
+    ) else {
+        return false;
+    };
+    let mut expected = agent_shortcuts::mentions(id, person, &shortcut.name);
+    expected.paused = shortcut.paused;
+    expected.saved_by.clone_from(&shortcut.saved_by);
+    expected.saved_proof.clone_from(&shortcut.saved_proof);
+    shortcut.saved_proof.is_some() && expected == *shortcut
+}
+
+/// The live roster agent whose key can authorize this worker. An incomplete chain must never
+/// fall back to certifying a sub-agent on its own, or to borrowing another person's key.
+pub(super) fn approved_head<'a>(
+    roster: &'a WorkspaceAgents,
+    agent: &Agent,
+) -> Result<&'a Agent, String> {
+    fn starter(a: &Agent) -> Option<(&str, u8)> {
+        a.sub.as_ref().map(|s| (s.started_by.as_str(), s.depth))
+    }
+    let current = roster
+        .get(&tilo_resource::Id::from_raw(agent.id.0.clone()))
+        .filter(|a| {
+            a.created_at == agent.created_at
+                && a.acts_for == agent.acts_for
+                && starter(a) == starter(agent)
+        })
+        .ok_or("the worker's roster entry changed")?;
+    let active =
+        |a: &Agent| a.is_active() && a.mcp_client.is_none() && a.acts_for == current.acts_for;
+    if !active(current) {
+        return Err("the agent is paused, retired or run by another client".to_owned());
+    }
+    let Some(child) = &current.sub else {
+        return Ok(current);
+    };
+    let ancestors = roster.ancestors_of(current);
+    if ancestors.len() != usize::from(child.depth)
+        || child.depth > sub::MAX_DEPTH
+        || !ancestors.iter().rev().enumerate().all(|(depth, a)| {
+            active(a)
+                && a.sub
+                    .as_ref()
+                    .map_or(depth == 0, |s| depth != 0 && usize::from(s.depth) == depth)
+        })
+    {
+        return Err("the sub-agent has no active line of starters for its person".to_owned());
+    }
+    ancestors
+        .last()
+        .copied()
+        .ok_or_else(|| "the sub-agent has no starter".to_owned())
+}
 
 /// The most of a sub-agent's answer its starter is told, in characters: the rest is in the
 /// sub-agent's reply.
@@ -257,11 +318,15 @@ impl ServerAgents {
         acting: &super::TurnScope,
         turn: &Turn,
         outcome: &Outcome,
+        settlement: super::task_work::Settlement,
     ) {
-        if turn.agent.sub.is_none() {
+        if turn.agent.sub.is_none() || settlement == super::task_work::Settlement::Waiting {
             return;
         }
         let (stands, said) = match outcome {
+            Outcome::Answered(words) if settlement == super::task_work::Settlement::NeedsAnswer => {
+                (Stands::NeedsPerson, words.as_str())
+            }
             Outcome::Answered(words) => (Stands::Done, words.as_str()),
             // It stopped at a limit only its person can raise, or needs to be told how to go on.
             Outcome::Stopped(words) => (Stands::NeedsPerson, words.as_str()),
@@ -334,5 +399,71 @@ impl ServerAgents {
             &text,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_workspace_agent::{AgentState, Sub};
+
+    #[test]
+    fn only_an_unbroken_active_line_of_the_same_person_can_act_as_its_head() {
+        let worker = |id: &str, started_by: &str, depth| Agent {
+            id: tilo_resource::Atom(id.to_owned()),
+            acts_for: "ada".to_owned(),
+            sub: (depth > 0).then(|| Sub {
+                started_by: started_by.to_owned(),
+                depth,
+                ..Sub::default()
+            }),
+            ..Agent::default()
+        };
+        let head = worker("lead", "", 0);
+        let parent = worker("editor", "lead", 1);
+        let child = worker("reviewer", "editor", 2);
+        let roster = |head: Option<Agent>, parent: Agent| {
+            let mut list = WorkspaceAgents::default();
+            if let Some(head) = head {
+                list.agents.push(head);
+            }
+            list.agents.push(parent);
+            list.agents.push(child.clone());
+            list
+        };
+        let live = roster(Some(head.clone()), parent.clone());
+        assert_eq!(approved_head(&live, &child), Ok(&head));
+        let mut replaced = child.clone();
+        replaced.created_at = 1;
+        assert!(approved_head(&live, &replaced).is_err());
+        let orphan = roster(None, parent.clone());
+        assert!(approved_head(&orphan, &child).is_err());
+        for state in [AgentState::Paused, AgentState::Retired] {
+            let list = roster(
+                Some(Agent {
+                    state,
+                    ..head.clone()
+                }),
+                parent.clone(),
+            );
+            assert!(approved_head(&list, &child).is_err());
+            let list = roster(
+                Some(head.clone()),
+                Agent {
+                    state,
+                    ..parent.clone()
+                },
+            );
+            assert!(approved_head(&list, &child).is_err());
+        }
+        let another = Agent {
+            acts_for: "bo".to_owned(),
+            ..head.clone()
+        };
+        assert!(approved_head(&roster(Some(another), parent), &child).is_err());
+        let cycle = roster(Some(head.clone()), worker("editor", "reviewer", 1));
+        assert!(approved_head(&cycle, &child).is_err());
+        let too_deep = roster(Some(head), worker("editor", "lead", 2));
+        assert!(approved_head(&too_deep, &child).is_err());
     }
 }

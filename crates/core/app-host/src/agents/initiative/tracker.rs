@@ -1,120 +1,109 @@
-//! Workspace task-tracker integration for filing, reconciling, giving, and cancelling proposed
-//! tasks against tilolang `so.tilo.tasks`.
+//! The proposals a workspace files in Tasks. Only the package's returned resource identity
+//! can connect a proposal and a task. The title is never an address.
+
+use std::sync::Arc;
 
 use collab_types::DocumentRoute;
 use serde_json::{Map, Value, json};
 use tilo_actions::MemberId;
-use tilo_actions::remote::Caller;
-use tilo_actions::remote::person_initiative::ProposedTask;
-use tilo_server_protocol::WorkspaceId;
-use tilo_workspace_service::agent_shortcuts::TASKS;
+use tilo_actions::remote::person_device_context::{DeviceContextSections, OpenLoopItem};
+use tilo_actions::remote::person_initiative::{Proposal, ProposedTask};
+use tilo_actions::remote::{Caller, InvokeArgument};
+use tilo_workspace_service::agent_shortcuts::{TASK, TASKS};
 use tilo_workspace_service::workspaces::Workspaces;
 
 use super::proposals::InTracker;
-use crate::agents::{EngineActions, WorkspaceActionProvider, invoke_named};
+use crate::agents::{invocation_of, invoke_at, invoke_request, target_named, task_work, triggered};
 
-const TASK_KIND: &str = "tl.so.tilo.tasks.Task";
-
-pub(super) struct Filed {
-    pub(super) address: String,
-    pub(super) title: String,
-    pub(super) number: Option<u64>,
-    pub(super) created_ms: i64,
-    pub(super) assignee: Option<String>,
-    pub(super) given: bool,
-    pub(super) stands: InTracker,
-    pub(super) due_ms: Option<i64>,
-    pub(super) closed: bool,
-}
-
-fn scalar_text(indexed: &collab_types::store::Indexed, field: &str) -> String {
-    indexed
-        .scalar(field)
-        .as_text()
-        .map(str::to_owned)
-        .unwrap_or_default()
-}
-
-fn scalar_int(indexed: &collab_types::store::Indexed, field: &str) -> Option<i64> {
-    match indexed.scalar(field) {
-        collab_types::store::Value::Int(n) => Some(n),
-        _ => None,
-    }
-}
-
-fn stands_of(status: &str, given: bool) -> (InTracker, bool) {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "cancelled" | "canceled" => (InTracker::Dropped, true),
-        "done" | "completed" => (InTracker::Given, true),
-        "in_progress" | "in-progress" | "in progress" | "in_review" | "in-review" | "in review" => {
-            (InTracker::Given, false)
-        }
-        _ if given => (InTracker::Given, false),
-        _ => (InTracker::Waits, false),
-    }
-}
-
-/// Read open and tracked tasks from the workspace's resource store index (zero-model).
-pub(super) async fn issues(workspaces: &Workspaces, workspace: &str) -> Result<Vec<Filed>, String> {
-    let query = collab_types::store::Query::of(TASK_KIND, 500);
-    let found = match workspaces.store_found(workspace, query).await {
-        Ok(found) => found,
-        Err(error) => {
-            tracing::warn!(%workspace, %error, "tasks store query unavailable for initiative");
-            return Ok(Vec::new());
-        }
+/// A task's id in the store. Older versions kept the raw id and newer ones keep the
+/// published address. Never redirect a reference to another app into Tasks.
+fn task_id(address: &str) -> Option<&str> {
+    let id = if let Some(rest) = address.strip_prefix("tl:") {
+        rest.strip_prefix(TASKS)?.strip_prefix(':')?
+    } else {
+        address
     };
-    let mut out = Vec::with_capacity(found.len());
-    for (address, item) in found {
-        let title = scalar_text(&item, "title");
-        let status = scalar_text(&item, "status");
-        let assignee = {
-            let raw = scalar_text(&item, "assignee");
-            (!raw.trim().is_empty()).then_some(raw)
-        };
-        let assigned_ms = scalar_int(&item, "assigned_ms").unwrap_or(0);
-        let assigned_by = scalar_text(&item, "assigned_by");
-        let given =
-            assigned_ms > 0 && !assigned_by.trim().is_empty() && !assigned_by.starts_with("agent:");
-        let (stands, closed) = stands_of(&status, given);
-        let number = scalar_int(&item, "number").and_then(|n| u64::try_from(n).ok());
-        let created_ms = scalar_int(&item, "created_ms").unwrap_or(0);
-        let due_ms = scalar_int(&item, "due_ms");
-        out.push(Filed {
-            address,
-            title,
-            number,
-            created_ms,
-            assignee,
-            given,
-            stands,
-            due_ms,
-            closed,
-        });
-    }
-    Ok(out)
+    (!id.is_empty()).then_some(id)
 }
 
-pub(super) fn in_tracker(issues: &[Filed], address: &str) -> InTracker {
-    issues
-        .iter()
-        .find(|f| f.address == address)
-        .map_or(InTracker::Dropped, |f| f.stands)
+pub(super) fn member(text: &str) -> Option<MemberId> {
+    if text.is_empty() {
+        return None;
+    }
+    triggered::participant(&Value::String(text.to_owned()))
+}
+
+/// `Query::limit` is the page size. The workspace reads all pages. A read failure must not
+/// advance the look-round's cursor.
+pub(super) async fn issues(
+    workspaces: &Workspaces,
+    workspace: &str,
+) -> Result<Vec<task_work::Held>, String> {
+    workspaces
+        .store_found(workspace, collab_types::store::Query::of(TASK, 500))
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(id, item)| task_work::Held::of(id, &item))
+                .collect()
+        })
+}
+
+/// Read exactly the linked task. A missing projection, a deleted task, an unfamiliar status
+/// or a different assignee is no evidence of what this particular person decided.
+pub(super) async fn in_tracker(
+    workspaces: &Workspaces,
+    workspace: &str,
+    address: &str,
+    proposer: &MemberId,
+) -> InTracker {
+    let Some(id) = task_id(address) else {
+        return InTracker::Unknown;
+    };
+    let Some(task) = task_work::task(workspaces, workspace, id).await else {
+        return InTracker::Unknown;
+    };
+    match task.status.as_str() {
+        "cancelled" => InTracker::Dropped,
+        "backlog" | "todo" | "in_progress" | "in_review" | "done" => {
+            if member(&task.assignee).as_ref() == Some(proposer)
+                && let Some(person) = member(&task.assigned_by)
+                && person.as_person() == proposer.agent_person()
+            {
+                InTracker::Given
+            } else if task.status == "backlog" && task.assignee.is_empty() {
+                InTracker::Waits
+            } else {
+                InTracker::Unknown
+            }
+        }
+        _ => InTracker::Unknown,
+    }
+}
+
+/// Only a new assignment consumes the allowance for this check. A pending
+/// human decision or a worker already in progress leaves the update pending.
+pub(super) enum Draft {
+    Offered(String),
+    AlreadySeen(String),
+    Busy,
+    Waiting,
+}
+
+pub(super) enum Withdrawal {
+    Retired,
+    Busy,
+    Kept,
 }
 
 pub(super) struct Tracker {
     pub workspaces: Workspaces,
-    pub actions: EngineActions,
-    pub workspace_id: WorkspaceId,
+    pub dispatch: super::manual::Dispatch,
     pub workspace: String,
     pub caller: Caller,
 }
 
 impl Tracker {
-    fn service(&self) -> WorkspaceActionProvider {
-        WorkspaceActionProvider::new(self.actions.clone(), self.workspace_id)
-    }
-
     fn route(&self) -> DocumentRoute {
         DocumentRoute {
             app_id: TASKS.to_owned(),
@@ -123,93 +112,193 @@ impl Tracker {
         }
     }
 
-    async fn filed(&self, address: &str) -> Result<Filed, String> {
-        issues(&self.workspaces, &self.workspace)
-            .await?
-            .into_iter()
-            .find(|f| f.address == address)
-            .ok_or_else(|| "the task is no longer in the tracker".into())
+    fn submission(&self, item: &OpenLoopItem) -> uuid::Uuid {
+        let key = format!("{}\0{}\0{}", self.workspace, item.id, item.opened_at_ms);
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_bytes())
     }
 
-    pub(super) async fn file(
-        &self,
-        assistant: &str,
-        owner_hex: &str,
-        title: &str,
-        why: &str,
-    ) -> Result<ProposedTask, String> {
-        let assignee = MemberId::agent(assistant, owner_hex).to_string();
-        let mut args = Map::new();
-        args.insert("title".into(), json!(title));
-        args.insert("description".into(), json!(why));
-        args.insert("assignee".into(), json!(assignee));
-        let made = invoke_named(
-            &self.service(),
-            &self.caller,
+    /// The stored link names the last revision Tasks accepted. A newer observation
+    /// may still have been waiting on an unanswered question.
+    pub(super) async fn retire_draft(&self, item: &OpenLoopItem) -> Result<Withdrawal, String> {
+        let linked = item
+            .linked_task
+            .as_ref()
+            .filter(|link| {
+                link.workspace == self.workspace
+                    && !link.task_id.is_empty()
+                    && !link.evidence_hash.is_empty()
+            })
+            .ok_or("missing draft in this workspace")?;
+        let target = target_named(
             &self.route(),
-            TASKS,
-            "create",
-            args,
+            &triggered::published(TASKS, &linked.task_id),
+            "retire_assignment",
+        );
+        let args = Map::from_iter([
+            ("submission".into(), json!(self.submission(item))),
+            ("anchor".into(), json!(item.id)),
+            ("revision".into(), json!(linked.evidence_hash)),
+        ]);
+        let output = invoke_at(
+            Arc::clone(&self.dispatch),
+            &self.caller,
+            target,
+            InvokeArgument::Json(args),
         )
         .await?;
-        if let Some(id) = made
-            .get("resources")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|first| {
-                first
-                    .as_str()
-                    .or_else(|| first.get("id").and_then(Value::as_str))
-            })
-        {
-            return Ok(ProposedTask {
-                issue: id.to_owned(),
-                number: None,
-            });
+        match output.get("value").and_then(Value::as_str) {
+            Some("retired") => Ok(Withdrawal::Retired),
+            Some("busy") => Ok(Withdrawal::Busy),
+            Some("closed" | "kept") => Ok(Withdrawal::Kept),
+            _ => Err("Tasks did not confirm the withdrawal".to_owned()),
         }
-        issues(&self.workspaces, &self.workspace)
-            .await?
-            .into_iter()
-            .filter(|f| f.title == title && !f.given)
-            .max_by_key(|f| f.created_ms)
-            .map(|f| ProposedTask {
-                issue: f.address,
-                number: f.number,
+    }
+
+    /// Use the same frozen input and result as a handoff from a person. The
+    /// first pass can only return text. There is no second task to approve.
+    pub(super) async fn draft(
+        &self,
+        item: &OpenLoopItem,
+        sections: &DeviceContextSections,
+        seconds: u32,
+    ) -> Result<Draft, String> {
+        let agent = self
+            .caller
+            .acting()
+            .member_id()
+            .ok_or("missing assistant")?;
+        let revision = tilo_person_services::person_device_context::open_loops::evidence_hash(item);
+        let selection = json!({
+            "subject": item.title,
+            "evidence": item.opened_evidence,
+            "date": item.evidence_date_iso,
+            "next": item.suggested_action,
+            "references": item.source_refs,
+            "sources": crate::agents::device_context::cited_sources(sections, &item.source_refs),
+        });
+        let mut args = Map::from_iter([
+            ("anchor".into(), json!(item.id)),
+            ("revision".into(), json!(revision)),
+            ("snapshot".into(), json!(selection.to_string())),
+            ("goal".into(), json!(item.title)),
+        ]);
+        if let Some(previous) = &item.linked_task {
+            if previous.workspace != self.workspace || previous.task_id.is_empty() {
+                return Err("the task is outside this workspace".into());
+            }
+            args.insert("previous_revision".into(), json!(previous.evidence_hash));
+            let target = target_named(
+                &self.route(),
+                &triggered::published(TASKS, &previous.task_id),
+                "refresh_assignment",
+            );
+            // A waiting task may become ready between requests, so read its
+            // state again. Tasks compares the previous revision atomically.
+            let output = invoke_at(
+                Arc::clone(&self.dispatch),
+                &self.caller,
+                target,
+                InvokeArgument::Json(args),
+            )
+            .await?;
+            return match output.get("value").and_then(Value::as_str) {
+                Some("updated") => Ok(Draft::Offered(previous.task_id.clone())),
+                Some("current" | "closed") => Ok(Draft::AlreadySeen(previous.task_id.clone())),
+                Some("busy") => Ok(Draft::Busy),
+                Some("waiting") => Ok(Draft::Waiting),
+                _ => Err("Tasks did not confirm the revision".to_owned()),
+            };
+        }
+        let id = self.submission(item);
+        args.extend([
+            ("submission".to_owned(), json!(id)),
+            ("who".to_owned(), json!(agent)),
+            ("source".to_owned(), json!("assistant.context")),
+            ("independent".to_owned(), json!(true)),
+            ("seconds".to_owned(), json!(seconds)),
+        ]);
+        let target = target_named(&self.route(), &format!("tl:{TASKS}"), "submit_assignment");
+        let mut request = invocation_of(target, InvokeArgument::Json(args));
+        request.invocation = tilo_actions::InvocationId(id);
+        let output = invoke_request(Arc::clone(&self.dispatch), &self.caller, request).await?;
+        output
+            .get("value")
+            .filter(|task| {
+                task.get("app").and_then(Value::as_str) == Some(TASKS)
+                    && task.get("kind").and_then(Value::as_str) == Some(TASK)
             })
-            .ok_or_else(|| "the tracker does not show the task it was asked for".into())
+            .and_then(|task| task.get("id")?.as_str())
+            .filter(|id| !id.is_empty())
+            .map(|id| Draft::Offered(id.to_owned()))
+            .ok_or_else(|| "Tasks did not confirm the draft".to_owned())
     }
 
-    pub(super) async fn give(&self, address: &str) -> Result<(), String> {
-        let filed = self.filed(address).await?;
-        let assignee = filed
-            .assignee
-            .clone()
-            .ok_or_else(|| "the task is no longer the assistant's in the tracker".to_owned())?;
-        let mut given = Map::new();
-        given.insert("assignee".into(), json!(assignee));
-        invoke_named(
-            &self.service(),
-            &self.caller,
-            &self.route(),
-            &filed.address,
-            "assign",
-            given,
-        )
-        .await
-        .map(drop)
+    /// While it waits, a proposal has neither an assignee nor a trigger. A kind the person
+    /// previously authorized for immediate work is already started.
+    pub(super) async fn file(
+        &self,
+        proposal: &Proposal,
+        proposer: &MemberId,
+        start: bool,
+    ) -> Result<ProposedTask, String> {
+        if proposal.from_context && (start || proposal.event.is_some()) {
+            return Err("a context suggestion must be filed unassigned".into());
+        }
+        let mut args = Map::new();
+        args.insert("title".into(), json!(proposal.title));
+        args.insert("notes".into(), json!(proposal.why));
+        if start {
+            args.insert("assignee".into(), json!(proposer));
+        }
+        let target = target_named(&self.route(), &format!("tl:{TASKS}"), "new_task");
+        let mut request = invocation_of(target, InvokeArgument::Json(args));
+        // A crash after creation but before saving its address must not create a second
+        // task. The host generated and persisted this UUID before dispatching the write.
+        request.invocation = proposal.id.parse().map_err(|_| "invalid proposal id")?;
+        let made = invoke_request(Arc::clone(&self.dispatch), &self.caller, request).await?;
+        let id = made
+            .get("value")
+            .and_then(|value| task_work::made_by(value, TASKS))
+            .ok_or("Tasks did not return the task it made")?;
+        let number = task_work::task(&self.workspaces, &self.workspace, id)
+            .await
+            .map(|task| task.number)
+            .filter(|n| *n > 0);
+        Ok(ProposedTask {
+            issue: triggered::published(TASKS, id),
+            number,
+        })
     }
 
-    pub(super) async fn cancel(&self, address: &str) -> Result<(), String> {
-        let filed = self.filed(address).await?;
-        let mut cancelled = Map::new();
-        cancelled.insert("status".into(), json!("cancelled"));
-        invoke_named(
-            &self.service(),
-            &self.caller,
+    /// Check the reviewed task and take the decision together, in Tasks. A read of the
+    /// host's index before the call could race a person's reassignment on another device.
+    pub(super) async fn decide(
+        &self,
+        proposal: &Proposal,
+        proposer: &MemberId,
+        accept: bool,
+    ) -> Result<(), String> {
+        let id = proposal
+            .task
+            .as_ref()
+            .and_then(|task| task_id(&task.issue))
+            .ok_or("the proposed task has no usable address")?;
+        let args = Map::from_iter([
+            ("proposer".to_owned(), json!(proposer)),
+            ("title".to_owned(), json!(proposal.title)),
+            ("notes".to_owned(), json!(proposal.why)),
+            ("accept".to_owned(), json!(accept)),
+        ]);
+        let target = target_named(
             &self.route(),
-            &filed.address,
-            "set_status",
-            cancelled,
+            &triggered::published(TASKS, id),
+            "decide_proposal",
+        );
+        invoke_at(
+            Arc::clone(&self.dispatch),
+            &self.caller,
+            target,
+            InvokeArgument::Json(args),
         )
         .await
         .map(drop)

@@ -112,12 +112,37 @@ fn certified_device<'a>(
 }
 
 impl PersonServices {
-    pub(crate) fn owns_for_person(&self, person: &[u8; 32], workspace: &str) -> bool {
+    /// Whose personal services this host may provide in this workspace. Callers
+    /// publishing private material must also check current workspace membership.
+    #[must_use]
+    pub fn owns_for_person(&self, person: &[u8; 32], workspace: &str) -> bool {
         if self.keeps_own_workspaces() {
             self.owns(person, workspace)
         } else {
             self.device_cert().user_public_key == *person
         }
+    }
+
+    /// Personal settings and decisions can arrive on a verified workspace
+    /// connection too. A named key, program, app, or scoped service is not
+    /// the person at their own device. Never infer this from an owner id alone.
+    #[must_use]
+    pub fn direct_person_device(
+        call: tilo_workspace_service::workspaces::providers::WorkspaceCall<'_>,
+    ) -> Option<[u8; 32]> {
+        let caller = call.caller;
+        let device = Self::require_person_device(caller, call.certificate, call.workspace).ok()?;
+        (device.certificate.is_root_signed_device()
+            && caller.key().is_none()
+            && caller.handed_program().is_none()
+            && caller.launched_app().is_none()
+            && caller.turn().is_none()
+            && !caller.is_session_delegated()
+            && !caller.is_system()
+            && caller.acting().acted_for.is_empty()
+            && caller.acting().agent_session.is_none()
+            && caller.acting().person_id() == Some(hex::encode(device.person).as_str()))
+        .then_some(device.person)
     }
 
     pub(crate) fn require_person_device<'a>(

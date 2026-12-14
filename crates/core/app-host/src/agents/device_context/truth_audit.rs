@@ -9,7 +9,7 @@ use tilo_actions::remote::person_device_context::{
     SourceConflictRecord, Stage2SortSummaryRecord, ThreadDirectionRecord, truncate_utf8,
 };
 
-use super::{DistillOutput, ResolvedLoopHint, clean_single_line, normalize_mail_subject_key};
+use super::{DistillOutput, clean_single_line, mcp_sweep, normalize_mail_subject_key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MailDirection {
@@ -48,7 +48,7 @@ struct ChronoEvent {
 #[derive(Clone, Debug, Default)]
 pub(super) struct DeterministicAudit {
     valid_refs: HashMap<String, RawSourceMeta>,
-    pub has_live_mcp: bool,
+    outgoing: HashMap<String, String>,
     pub thread_directions: Vec<ThreadDirectionRecord>,
     pub closed_refs: HashSet<String>,
     pub closed_topics: Vec<(HashSet<String>, String, String)>,
@@ -211,6 +211,45 @@ fn shares_entity_topic(a: &HashSet<String>, b: &HashSet<String>) -> bool {
     let shared = a.intersection(b).count();
     let min_n = a.len().min(b.len());
     shared >= 2 || (shared >= 1 && min_n <= 2)
+}
+
+/// Don't mistake a question, a pending action or a promise for its outcome.
+/// Check the surrounding sentence as well, since a quote can omit a negation.
+fn completion_passage(text: &str, quote: &str) -> bool {
+    let Some((prefix, suffix)) = text.split_once(quote) else {
+        return false;
+    };
+    let boundary = ['.', '!', '?', '\n', '—', '|'];
+    let before = prefix.rsplit(boundary).next().unwrap_or_default();
+    let after = suffix.split_inclusive(boundary).next().unwrap_or_default();
+    let sentence = format!("{before}{quote}{after}")
+        .replace('’', "'")
+        .to_lowercase();
+    if sentence.contains('?') || sentence.contains("n't ") || sentence.contains("'ll ") {
+        return false;
+    }
+    !sentence.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word,
+            "pending"
+                | "awaiting"
+                | "not"
+                | "never"
+                | "until"
+                | "will"
+                | "would"
+                | "should"
+                | "might"
+                | "could"
+                | "if"
+                | "tomorrow"
+                | "noch"
+                | "nicht"
+                | "morgen"
+                | "würde"
+                | "falls"
+        )
+    })
 }
 
 fn is_signing_open_text(low: &str) -> bool {
@@ -445,11 +484,8 @@ impl DeterministicAudit {
         clippy::too_many_lines,
         reason = "builds raw source index, deterministic thread directions, chronological closures, and raw conflicts"
     )]
-    pub(super) fn analyze(sections: &DeviceContextSections, has_live_mcp: bool) -> Self {
-        let mut audit = Self {
-            has_live_mcp,
-            ..Self::default()
-        };
+    pub(super) fn analyze(sections: &DeviceContextSections) -> Self {
+        let mut audit = Self::default();
         let own_emails = own_email_set(sections);
         let mut events: Vec<ChronoEvent> = Vec::new();
         let mut msg_outbounds: Vec<MsgOutbound> = Vec::new();
@@ -689,6 +725,14 @@ impl DeterministicAudit {
 
                 match dir {
                     MailDirection::Outbound => {
+                        let body = if m.body.trim().is_empty() {
+                            &m.snippet
+                        } else {
+                            &m.body
+                        };
+                        audit
+                            .outgoing
+                            .insert(ref_id.clone(), clean_single_line(body, 1_200));
                         if m.date_iso >= acc.last_out_iso {
                             acc.last_out_iso.clone_from(&m.date_iso);
                             acc.last_out_ref = ref_id;
@@ -753,6 +797,9 @@ impl DeterministicAudit {
                     || newest.contains("] Me:")
                     || newest.contains(" Me: ");
                 if me_last {
+                    audit
+                        .outgoing
+                        .insert(ref_id.clone(), clean_single_line(newest, 1_500));
                     msg_outbounds.push(MsgOutbound {
                         counterparty_tokens: topic_tokens(who),
                         topic_tokens: topic_tokens(&combined),
@@ -1042,21 +1089,87 @@ impl DeterministicAudit {
             return String::new();
         }
         format!(
-            "\n## Deterministic Truth Ledger (Computed Mathematically From Raw Message Direction, Timestamps & Chronological Signals)\n\
-             (AUTHORITATIVE: Every claim in your JSON MUST cite exact raw `[src:...]` IDs in `sourceRefs`. \
-             If a claim is built only from model synthesis with no raw pointer, tag `provenance: \"inferred\"`. \
-             Respect `counterparty-owes-reply` and `[CLOSED]` strictly.)\n{}\n",
+            "\n## Latest messages and completed work\n\
+             Cite original [src:...] IDs. Leave [CLOSED] items alone. \
+             A sent message usually means waiting for the other person. Check whether \
+             the sender promised to do something next and quote that promise.\n{}\n",
             lines.join("\n")
         )
     }
 
+    /// References are issued by the grant-checked reader, never by the model, the
+    /// connection catalogue, an empty response or a token embedded in service text.
+    pub(super) fn include_reads(&mut self, sweep: &mcp_sweep::Sweep) {
+        for id in sweep.references() {
+            self.valid_refs.insert(
+                id.to_owned(),
+                RawSourceMeta {
+                    hard_deadline_source: false,
+                },
+            );
+        }
+    }
+
     #[must_use]
     pub(super) fn is_valid_ref(&self, raw: &str) -> bool {
-        let norm = normalize_ref_token(raw);
-        if self.valid_refs.contains_key(&norm) {
-            return true;
+        self.valid_refs.contains_key(&normalize_ref_token(raw))
+    }
+
+    /// A dependency and the person's own obligation to send an update can
+    /// both be outstanding. Only a cited, actual outgoing promise can wake it.
+    pub(super) fn cites_sent_promise(&self, item: &super::CallToAction) -> bool {
+        let words = item.promised.trim();
+        words.chars().count() >= 8
+            && !words.ends_with('?')
+            && item.source_refs.iter().any(|id| {
+                self.outgoing
+                    .get(id)
+                    .is_some_and(|sent| sent.contains(words))
+                    && self.thread_directions.iter().any(|dir| {
+                        &dir.last_outbound_ref == id && dir.whose_move == "counterparty-owes-reply"
+                    })
+            })
+    }
+
+    pub(super) fn promised_review(&self, item: &super::CallToAction) -> Option<i64> {
+        let time = item
+            .review_at
+            .as_deref()?
+            .trim()
+            .parse::<jiff::Timestamp>()
+            .ok()?;
+        self.cites_sent_promise(item).then(|| time.as_millisecond())
+    }
+
+    /// A draft may be retired only with a passage from a newer observation
+    /// about that work. A calendar start or reminder due date is not a receipt.
+    pub(super) fn confirms_completion(
+        &self,
+        sections: &DeviceContextSections,
+        item: &tilo_actions::remote::person_device_context::OpenLoopItem,
+        hint: &super::ResolvedLoopHint,
+        now_ms: i64,
+    ) -> bool {
+        let quote = hint.quote.trim();
+        if quote.chars().count() < 8 || quote.ends_with('?') {
+            return false;
         }
-        self.has_live_mcp && norm.starts_with("src:mcp-")
+        let original = topic_tokens(&format!("{} {}", item.title, item.opened_evidence));
+        scan_src_tokens(&hint.evidence).iter().any(|id| {
+            if !self.is_valid_ref(id) || id.starts_with("src:cal-") || id.starts_with("src:rem-") {
+                return false;
+            }
+            let Some(source) = super::sources::passage(sections, id) else {
+                return false;
+            };
+            let Ok(at) = source.at.parse::<jiff::Timestamp>() else {
+                return false;
+            };
+            at.as_millisecond() > item.updated_at_ms
+                && at.as_millisecond() <= now_ms
+                && completion_passage(&source.text, quote)
+                && shares_entity_topic(&original, &topic_tokens(&source.text))
+        })
     }
 
     #[must_use]
@@ -1069,12 +1182,12 @@ impl DeterministicAudit {
         let mut seen = BTreeSet::new();
         for r in explicit {
             let norm = normalize_ref_token(r);
-            if !norm.is_empty() && self.is_valid_ref(&norm) && seen.insert(norm.clone()) {
+            if self.valid_refs.contains_key(&norm) && seen.insert(norm.clone()) {
                 out.push(norm);
             }
         }
         for tok in scan_src_tokens(evidence_text) {
-            if self.is_valid_ref(&tok) && seen.insert(tok.clone()) {
+            if self.valid_refs.contains_key(&tok) && seen.insert(tok.clone()) {
                 out.push(tok);
             }
         }
@@ -1232,7 +1345,7 @@ impl DeterministicAudit {
     /// Post-Stage-4/5 deterministic truthfulness audit:
     /// 1. Audits every `sourceRefs` against raw `SourceIndex` -> sets `provenance = "source-verified" | "inferred"`.
     /// 2. Enforces mathematical `whoseMove` (never lets model blame user when user sent last!).
-    /// 3. Strips items closed by a later chronological signal (and records closed loop IDs).
+    /// 3. Strips items closed by a later chronological signal without guessing a loop ID.
     /// 4. Separates hard external deadlines from soft suggested dates & sanitizes banned imperatives.
     /// 5. Merges deterministic raw `SourceConflictRecord`s + `ThreadDirectionRecord`s onto `DistillOutput`.
     #[allow(
@@ -1339,19 +1452,28 @@ impl DeterministicAudit {
             true
         });
         // Audit Calls To Action (strip closed, enforce mathematical whoseMove, sanitize imperatives)
-        let mut newly_closed_notes: Vec<ResolvedLoopHint> = Vec::new();
         out.calls_to_action.retain_mut(|item| {
             let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
-            if let Some((by_ref, why)) = self.matches_closed(&refs, &item.title, &item.evidence) {
-                newly_closed_notes.push(ResolvedLoopHint {
-                    loop_id: item.title.clone(),
-                    evidence: format!("{why} ([{by_ref}])"),
-                });
+            // A title can describe many commitments. Suppress the stale suggestion here
+            // without using its words to close a persisted loop.
+            if self.matches_closed(&refs, &item.title, &item.evidence).is_some() {
                 return false;
             }
             if let Some(dir) = self.matching_direction(&refs, &item.title, &item.evidence) {
-                item.whose_move = dir.whose_move.clone();
-                if dir.whose_move == "counterparty-owes-reply"
+                // The last sender can still owe a promised follow-up. Do not
+                // infer that from a model label or a different person's mail.
+                let promise = item.promised.trim();
+                let owes_follow_up = dir.whose_move == "counterparty-owes-reply"
+                    && promise.chars().count() >= 8 && !promise.ends_with('?')
+                    && refs.contains(&dir.last_outbound_ref)
+                    && self.outgoing.get(&dir.last_outbound_ref)
+                        .is_some_and(|sent| sent.contains(promise));
+                item.whose_move = if owes_follow_up {
+                    "principal-owes-reply".to_owned()
+                } else {
+                    dir.whose_move.clone()
+                };
+                if item.whose_move == "counterparty-owes-reply"
                     && item.status.trim().eq_ignore_ascii_case("open")
                 {
                     "waiting-on-other".clone_into(&mut item.status);
@@ -1373,19 +1495,32 @@ impl DeterministicAudit {
             let is_hard = item.deadline_kind == "hard-external";
             item.title = sanitize_imperative(&item.title, is_hard);
             item.suggested_action = sanitize_imperative(&item.suggested_action, is_hard);
+            if refs.is_empty() && super::OpenLoopState::parse(&item.status).is_some_and(super::OpenLoopState::is_active) {
+                super::OpenLoopState::NeedsVerification.as_str().clone_into(&mut item.status);
+            }
             item.provenance = provenance_label(&refs);
             item.source_refs = refs;
             true
         });
-        for h in newly_closed_notes {
-            if !out
-                .resolved_loop_ids
+        out.resolved_loop_ids.retain(|hint| {
+            let refs = scan_src_tokens(&hint.evidence);
+            !hint.loop_id.trim().is_empty()
+                && !refs.is_empty()
+                && refs.iter().all(|id| self.is_valid_ref(id))
+        });
+        out.source_conflicts.retain(|conflict| {
+            self.is_valid_ref(&conflict.source_ref_a)
+                && self.is_valid_ref(&conflict.source_ref_b)
+                && normalize_ref_token(&conflict.source_ref_a)
+                    != normalize_ref_token(&conflict.source_ref_b)
+        });
+        // A lasting fact with a fabricated citation cannot become private memory.
+        out.facts.retain(|fact| {
+            scan_src_tokens(&fact.source)
                 .iter()
-                .any(|r| r.loop_id.eq_ignore_ascii_case(&h.loop_id))
-            {
-                out.resolved_loop_ids.push(h);
-            }
-        }
+                .chain(scan_src_tokens(&fact.text).iter())
+                .all(|token| self.is_valid_ref(token))
+        });
 
         // Audit typed knowledge-graph relations emitted by Stage 4/5
         self.audit_relations(&mut out.relations);
@@ -1554,17 +1689,18 @@ fn normalize_ref_token(raw: &str) -> String {
 
 fn scan_src_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut rest = text;
+    let text = text.to_ascii_lowercase();
+    let mut rest = text.as_str();
     while let Some(pos) = rest.find("src:") {
         let after = rest.get(pos..).unwrap_or("");
         let end = after
             .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '-' | '_'))
             .unwrap_or(after.len());
-        if let Some(tok) = after.get(..end) {
-            let norm = tok.to_ascii_lowercase();
-            if norm.len() > 4 && !out.contains(&norm) {
-                out.push(norm);
-            }
+        if let Some(tok) = after.get(..end)
+            && tok.len() > 4
+            && !out.iter().any(|existing| existing == tok)
+        {
+            out.push(tok.to_owned());
         }
         rest = after.get(end.max(4)..).unwrap_or("");
     }
@@ -1658,6 +1794,107 @@ mod tests {
 
     use super::*;
     use crate::agents::device_context::{CallToAction, DistilledBlockerInput};
+
+    #[test]
+    fn a_partial_quote_cannot_hide_a_negation_promise_or_question() {
+        for (text, quote) in [
+            (
+                "I haven't delivered the supplies yet.",
+                "delivered the supplies",
+            ),
+            (
+                "I’ll deliver the supplies tomorrow.",
+                "deliver the supplies",
+            ),
+            ("Have you delivered the supplies?", "delivered the supplies"),
+            ("Die Lieferung ist noch nicht angekommen.", "angekommen"),
+        ] {
+            assert!(!completion_passage(text, quote));
+        }
+        assert!(completion_passage(
+            "We were not sure before. The supplies arrived! Thank you.",
+            "The supplies arrived!"
+        ));
+    }
+
+    #[test]
+    fn only_the_actual_sent_promise_can_change_who_needs_to_reply() {
+        let sections = DeviceContextSections {
+            mail: Some(vec![MailThreadItem {
+                direction: "outbound".into(),
+                mailbox: "Sent".into(),
+                subject: "Lamp delivery".into(),
+                body: "I will check the stock and get back to you tomorrow.".into(),
+                date_iso: "2026-10-13T10:00:00Z".into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let audit = DeterministicAudit::analyze(&sections);
+        for (promise, expected) in [
+            (
+                "I will check the stock and get back to you tomorrow.",
+                "open",
+            ),
+            ("I will ask the courier.", "waiting-on-other"),
+            ("", "waiting-on-other"),
+        ] {
+            let mut report = DistillOutput {
+                calls_to_action: vec![CallToAction {
+                    title: "Lamp delivery".into(),
+                    status: "open".into(),
+                    promised: promise.into(),
+                    source_refs: vec!["src:mail-001".into()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            audit.audit_distill_output(&mut report);
+            assert_eq!(report.calls_to_action[0].status, expected);
+        }
+    }
+
+    #[test]
+    fn completion_requires_a_new_dated_passage_about_the_same_work() {
+        use tilo_actions::remote::person_device_context::OpenLoopItem;
+        let sections = DeviceContextSections {
+            mail: Some(vec![MailThreadItem {
+                date_iso: "2026-10-13T11:00:00Z".into(),
+                subject: "Greenhouse delivery".into(),
+                body: "Everything arrived intact.".into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let audit = DeterministicAudit::analyze(&sections);
+        let at = "2026-10-13T11:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        let mut item = OpenLoopItem {
+            title: "Verify the greenhouse delivery".into(),
+            updated_at_ms: at - 1,
+            ..Default::default()
+        };
+        let mut hint = super::super::ResolvedLoopHint {
+            loop_id: "loop-1".into(),
+            evidence: "Delivery confirmed [src:mail-001]".into(),
+            quote: "Everything arrived intact.".into(),
+        };
+        let check = |item: &OpenLoopItem, hint: &_, now| {
+            audit.confirms_completion(&sections, item, hint, now)
+        };
+        assert!(check(&item, &hint, at));
+        assert!(!check(&item, &hint, at - 1));
+        item.updated_at_ms = at;
+        assert!(!check(&item, &hint, at));
+        item.updated_at_ms = at - 1;
+        hint.quote = "The courier left it outside.".into();
+        assert!(!check(&item, &hint, at));
+        hint.quote = "Everything arrived intact.".into();
+        item.title = "Replace lawnmower battery".into();
+        assert!(!check(&item, &hint, at));
+    }
 
     /// Person-agnostic golden-truth regression suite covering all 6 failure patterns:
     /// 1. Outbound-last payment vendor email in Archive/All Mail -> `counterparty-owes-reply`, CTA flipped.
@@ -1780,7 +2017,7 @@ mod tests {
             ..DeviceContextSections::default()
         };
 
-        let audit = DeterministicAudit::analyze(&sections, false);
+        let audit = DeterministicAudit::analyze(&sections);
 
         // 1. PayGate direction MUST be counterparty-owes-reply (NOT principal-owes-reply!)
         let paygate = audit
@@ -1887,6 +2124,10 @@ mod tests {
         assert_eq!(draft.blockers[0].title, "Hallucinated unbacked risk");
         assert_eq!(draft.blockers[0].provenance, "inferred");
         assert!(draft.blockers[0].source_refs.is_empty());
+        assert!(
+            draft.resolved_loop_ids.is_empty(),
+            "a closed item cannot supply a loop ID by title"
+        );
 
         // Banned "Sign today" / "Must sign today" sanitized & unbacked hard-external downgraded!
         assert_eq!(draft.decisions[0].deadline_kind, "soft-suggested");
@@ -1947,7 +2188,7 @@ mod tests {
             ..DeviceContextSections::default()
         };
 
-        let audit = DeterministicAudit::analyze(&sections, false);
+        let audit = DeterministicAudit::analyze(&sections);
 
         // 1. Cross-channel reply: inbound Mail on Nov 20 answered by outbound WhatsApp on Nov 21!
         let mail_dir = audit
