@@ -573,7 +573,10 @@ async fn failed_provider_turn_recovers_on_explicit_retry_and_next_message() {
     .expect("automatic re-trigger ends")
     .expect("already-handled turn returns Ok(Elsewhere)");
     assert!(
-        matches!(retriggered, tilo_workspace_service::work::Started::Elsewhere(_)),
+        matches!(
+            retriggered,
+            tilo_workspace_service::work::Started::Elsewhere(_)
+        ),
         "automatic re-trigger must be Elsewhere, got {retriggered:?}"
     );
     assert_eq!(
@@ -682,7 +685,10 @@ async fn failed_provider_turn_recovers_on_explicit_retry_and_next_message() {
     .expect("next message turn ends")
     .expect("next message succeeds after earlier failure");
     assert!(
-        matches!(next_started, tilo_workspace_service::work::Started::Taken(_)),
+        matches!(
+            next_started,
+            tilo_workspace_service::work::Started::Taken(_)
+        ),
         "next message claims a fresh turn: {next_started:?}"
     );
     let sends_after_next: Vec<_> = provider

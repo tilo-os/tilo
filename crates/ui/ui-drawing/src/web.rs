@@ -61,8 +61,8 @@ impl WebRender for DiffGrid {
                 '~' => "w-diff-row mod",
                 _ => "w-diff-row",
             };
-            let l = props.left.get(i).map(String::as_str).unwrap_or("");
-            let r = props.right.get(i).map(String::as_str).unwrap_or("");
+            let l = props.left.get(i).map_or("", String::as_str);
+            let r = props.right.get(i).map_or("", String::as_str);
             let _ = write!(
                 out,
                 "<div class=\"{cls}\"><pre>{}</pre><pre>{}</pre></div>",
@@ -112,12 +112,12 @@ impl WebRender for Drawing {
                     weight,
                 } => {
                     let rx = (rw * w).min(rh * h) * round.clamp(0.0, 0.5);
-                    let f = fill.map(ink_css).unwrap_or("none");
-                    let s = stroke.map(ink_css).unwrap_or("none");
+                    let fill_css = fill.map_or("none", ink_css);
+                    let stroke_css = stroke.map_or("none", ink_css);
                     let sw = weight_px(*weight);
                     let _ = write!(
                         out,
-                        "<rect data-idx=\"{idx}\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{rx:.1}\" fill=\"{f}\" stroke=\"{s}\" stroke-width=\"{sw:.1}\"/>",
+                        "<rect data-idx=\"{idx}\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{rx:.1}\" fill=\"{fill_css}\" stroke=\"{stroke_css}\" stroke-width=\"{sw:.1}\"/>",
                         x * w,
                         y * h,
                         rw * w,
@@ -133,12 +133,12 @@ impl WebRender for Drawing {
                     stroke,
                     weight,
                 } => {
-                    let f = fill.map(ink_css).unwrap_or("none");
-                    let s = stroke.map(ink_css).unwrap_or("none");
+                    let fill_css = fill.map_or("none", ink_css);
+                    let stroke_css = stroke.map_or("none", ink_css);
                     let sw = weight_px(*weight);
                     let _ = write!(
                         out,
-                        "<ellipse data-idx=\"{idx}\" cx=\"{:.1}\" cy=\"{:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" fill=\"{f}\" stroke=\"{s}\" stroke-width=\"{sw:.1}\"/>",
+                        "<ellipse data-idx=\"{idx}\" cx=\"{:.1}\" cy=\"{:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" fill=\"{fill_css}\" stroke=\"{stroke_css}\" stroke-width=\"{sw:.1}\"/>",
                         cx * w,
                         cy * h,
                         rx * w,
@@ -163,7 +163,7 @@ impl WebRender for Drawing {
                     let y0 = cpy + r * a0.sin();
                     let x1 = cpx + r * a1.cos();
                     let y1 = cpy + r * a1.sin();
-                    let large = if (to - from).abs() > 0.5 { 1 } else { 0 };
+                    let large = i32::from((to - from).abs() > 0.5);
                     let _ = write!(
                         out,
                         "<path data-idx=\"{idx}\" d=\"M{x0:.1} {y0:.1} A{r:.1} {r:.1} 0 {large} 1 {x1:.1} {y1:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
@@ -203,16 +203,16 @@ impl WebRender for Drawing {
                     if points.len() < 4 {
                         continue;
                     }
-                    let mut d = String::new();
+                    let mut path_data = String::new();
                     for (i, pair) in points.chunks_exact(2).enumerate() {
                         let cmd = if i == 0 { "M" } else { "L" };
-                        let _ = write!(d, "{cmd}{:.1} {:.1} ", pair[0] * w, pair[1] * h);
+                        let _ = write!(path_data, "{cmd}{:.1} {:.1} ", pair[0] * w, pair[1] * h);
                     }
                     if *closed {
-                        d.push('Z');
+                        path_data.push('Z');
                     }
-                    let f = fill.map(ink_css).unwrap_or("none");
-                    let s = stroke.map(ink_css).unwrap_or("none");
+                    let fill_css = fill.map_or("none", ink_css);
+                    let stroke_css = stroke.map_or("none", ink_css);
                     let sw = weight_px(*weight);
                     let fo = if *wash {
                         0.18
@@ -223,8 +223,8 @@ impl WebRender for Drawing {
                     };
                     let _ = write!(
                         out,
-                        "<path data-idx=\"{idx}\" d=\"{}\" fill=\"{f}\" fill-opacity=\"{fo:.2}\" stroke=\"{s}\" stroke-width=\"{sw:.1}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
-                        d.trim_end()
+                        "<path data-idx=\"{idx}\" d=\"{}\" fill=\"{fill_css}\" fill-opacity=\"{fo:.2}\" stroke=\"{stroke_css}\" stroke-width=\"{sw:.1}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
+                        path_data.trim_end()
                     );
                 }
                 Shape::Text {
@@ -413,7 +413,7 @@ impl WebRender for Drawing {
 
 impl WebRender for GraphCanvas {
     fn render_web(props: GraphCanvasProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let cols = props.columns.unwrap_or(3).max(1) as usize;
+        let cols = usize::try_from(props.columns.unwrap_or(3).max(1)).unwrap_or(1);
         let col_w = props.column_width.unwrap_or(200.0).max(100.0);
         out.push_str("<div class=\"w-graph-canvas\"");
         ctx.write_key_attr(out);
@@ -424,8 +424,13 @@ impl WebRender for GraphCanvas {
         let mut coords: std::collections::BTreeMap<&str, (f64, f64)> =
             std::collections::BTreeMap::new();
         for (i, node) in props.nodes.iter().enumerate() {
-            let nx = node.x.unwrap_or((i % cols) as f64 * (col_w + 40.0) + 20.0);
-            let ny = node.y.unwrap_or((i / cols) as f64 * 100.0 + 20.0);
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "graph node grid layout coordinates"
+            )]
+            let (col_idx, row_idx) = ((i % cols) as f64, (i / cols) as f64);
+            let nx = node.x.unwrap_or(col_idx * (col_w + 40.0) + 20.0);
+            let ny = node.y.unwrap_or(row_idx * 100.0 + 20.0);
             coords.insert(node.id.as_str(), (nx, ny));
         }
         out.push_str("<div class=\"w-graph-stage\">");
@@ -470,7 +475,7 @@ impl WebRender for HexGrid {
         }
         out.push_str("><pre class=\"w-code-pre\"><code>");
         for (i, row) in props.rows.iter().take(64).enumerate() {
-            let _ = write!(out, "{:08x}  {}\n", i * 16, escape(row));
+            let _ = writeln!(out, "{:08x}  {}", i * 16, escape(row));
         }
         out.push_str("</code></pre></div>");
     }

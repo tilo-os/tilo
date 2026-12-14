@@ -155,6 +155,7 @@ pub const SHELL_FILES: &[(&str, &str)] = &[
         "traditional.tl",
         include_str!("../../../../apps/tl/shell/traditional.tl"),
     ),
+    ("web.tl", include_str!("../../../../apps/tl/shell/web.tl")),
     (
         "widgets.tl",
         include_str!("../../../../apps/tl/shell/widgets.tl"),

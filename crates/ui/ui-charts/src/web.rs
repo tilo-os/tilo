@@ -151,10 +151,10 @@ fn render_stat_tile_props(props: &StatTileProps, ctx: &WebRenderCtx<'_>, out: &m
         out.push_str(" type=\"button\"");
     }
     let _ = write!(out, " class=\"w-stat-tile{hero}{sel}\"");
-    if !props.key.is_empty() {
-        let _ = write!(out, " data-k=\"{}\"", escape(&props.key));
-    } else {
+    if props.key.is_empty() {
         ctx.write_key_attr(out);
+    } else {
+        let _ = write!(out, " data-k=\"{}\"", escape(&props.key));
     }
     if interactive {
         ctx.write_event_attrs("activate", out);
@@ -255,7 +255,7 @@ impl WebRender for PieChart {
             } else {
                 let a0 = angle;
                 let a1 = angle + sweep;
-                let large = if sweep > std::f64::consts::PI { 1 } else { 0 };
+                let large = i32::from(sweep > std::f64::consts::PI);
                 let x0 = cx + r_out * a0.cos();
                 let y0 = cy + r_out * a0.sin();
                 let x1 = cx + r_out * a1.cos();
@@ -337,7 +337,7 @@ impl WebRender for Chart {
             .max(1e-6);
         let _ = write!(out, "<svg class=\"w-chart-svg\" viewBox=\"0 0 {w} {h}\">");
         for step in 0..=3 {
-            let y = pad_t + ph * (step as f64 / 3.0);
+            let y = pad_t + ph * (f64::from(step) / 3.0);
             let _ = write!(
                 out,
                 "<line x1=\"{pad_l}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" stroke=\"var(--tilo-border)\" stroke-dasharray=\"2 3\"/>",

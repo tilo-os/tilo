@@ -512,7 +512,7 @@ impl PartBar {
         if !part.row.contains(self.pointer) {
             return false;
         }
-        let now = tilo_process_services::time::Instant::now();
+        let now = tilo_process_services::time::now();
         let is_double = self.last_header_click.is_some_and(|(at, pos)| {
             now.duration_since(at) <= std::time::Duration::from_millis(400)
                 && pos.distance(self.pointer) <= 6.0

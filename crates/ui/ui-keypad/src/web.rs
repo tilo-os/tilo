@@ -16,7 +16,7 @@ impl WebRender for KeyPad {
         }
         out.push('>');
         for key in &props.keys {
-            let dis = if !props.enabled { " disabled" } else { "" };
+            let dis = if props.enabled { "" } else { " disabled" };
             let val = if key.name.is_empty() {
                 key.label.as_str()
             } else {

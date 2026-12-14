@@ -471,7 +471,7 @@ impl WebRender for RichInput {
     fn render_web(props: RichInputProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let text = ctx.binding_text().unwrap_or_default();
         let ph = props.placeholder.as_deref().unwrap_or("Write a message…");
-        let dis = if !props.enabled { " disabled" } else { "" };
+        let dis = if props.enabled { "" } else { " disabled" };
         out.push_str(
             "<textarea class=\"w-input w-rich-input\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-submit=\"1\"",
         );

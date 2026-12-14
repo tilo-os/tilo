@@ -272,8 +272,8 @@ fn split_action_items(html: &str) -> Vec<&str> {
             || single.starts_with("<div class=\"w-col\""))
             && single.ends_with("</div>")
             && let Some(open_end) = single.find('>')
+            && let Some(inner) = single.get(open_end + 1..single.len().saturating_sub(6))
         {
-            let inner = &single[open_end + 1..single.len() - 6];
             let unwrapped = split_top_level_elements(inner);
             if unwrapped.len() > 1 {
                 items = unwrapped;
@@ -300,7 +300,7 @@ fn split_top_level_elements(html: &str) -> Vec<&str> {
             while i < len && bytes[i] != b'<' {
                 i += 1;
             }
-            let chunk = html[start..i].trim();
+            let chunk = html.get(start..i).unwrap_or("").trim();
             if !chunk.is_empty() {
                 out.push(chunk);
             }
@@ -318,7 +318,7 @@ fn split_top_level_elements(html: &str) -> Vec<&str> {
                 {
                     name_end += 1;
                 }
-                let tag = &html[name_start..name_end];
+                let tag = html.get(name_start..name_end).unwrap_or("");
                 let mut j = name_end;
                 let mut in_quote: u8 = 0;
                 while j < len {
@@ -364,7 +364,7 @@ fn split_top_level_elements(html: &str) -> Vec<&str> {
                 i += 1;
             }
         }
-        let elem = html[start..i].trim();
+        let elem = html.get(start..i).unwrap_or("").trim();
         if !elem.is_empty() {
             out.push(elem);
         }

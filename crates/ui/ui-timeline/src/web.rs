@@ -11,12 +11,14 @@ use crate::{
 
 fn tone_class(tone: TimelineTone) -> &'static str {
     match tone {
-        TimelineTone::First => "tone-accent",
+        TimelineTone::First
+        | TimelineTone::Sixth
+        | TimelineTone::Seventh
+        | TimelineTone::Eighth => "tone-accent",
         TimelineTone::Second => "tone-success",
         TimelineTone::Third => "tone-warning",
         TimelineTone::Fourth => "tone-danger",
         TimelineTone::Fifth => "tone-info",
-        TimelineTone::Sixth | TimelineTone::Seventh | TimelineTone::Eighth => "tone-accent",
         TimelineTone::Neutral => "tone-neutral",
     }
 }
@@ -81,8 +83,8 @@ impl WebRender for Timeline {
                     );
                 }
                 for cell in 0..35 {
-                    let day_start =
-                        props.start.0 - (props.start.0.rem_euclid(86_400)) + (cell as i64) * 86_400;
+                    let day_start = props.start.0 - (props.start.0.rem_euclid(86_400))
+                        + i64::from(cell) * 86_400;
                     let day_end = day_start + 86_400;
                     let _ = write!(
                         out,
@@ -130,7 +132,7 @@ impl WebRender for Timeline {
                 // Day columns
                 out.push_str("<div class=\"w-timeline-cols\">");
                 for c in 0..cols {
-                    let col_start = day0 + (c as i64) * 86_400;
+                    let col_start = day0 + i64::from(c) * 86_400;
                     let col_end = col_start + 86_400;
                     out.push_str("<div class=\"w-timeline-col\">");
                     for item in &timed {
@@ -204,8 +206,8 @@ impl WebRender for TrackTimeline {
         out.push_str("<div class=\"w-track-ruler\">");
         let ticks = 8;
         for i in 0..=ticks {
-            let pct = (i as f64 / ticks as f64) * 100.0;
-            let tc = format_tc(total * (i as f64 / ticks as f64));
+            let pct = (f64::from(i) / f64::from(ticks)) * 100.0;
+            let tc = format_tc(total * (f64::from(i) / f64::from(ticks)));
             let _ = write!(
                 out,
                 "<span class=\"w-track-tick\" style=\"left:{pct:.1}%\">{tc}</span>"

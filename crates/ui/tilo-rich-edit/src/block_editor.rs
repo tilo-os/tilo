@@ -11810,9 +11810,9 @@ impl Widget for BlockEditor {
                                     .get(..slash_at)
                                     .and_then(|before| before.chars().next_back())
                                     .is_none_or(char::is_whitespace)
-                                && !now[slash_at + 1..].contains(char::is_whitespace)
+                                && let Some(query) = now.get(slash_at.saturating_add(1)..)
+                                && !query.contains(char::is_whitespace)
                             {
-                                let query = &now[slash_at + 1..];
                                 if !self.slash_menu.is_visible() {
                                     let anchor = self.fallback_popover_anchor(index);
                                     self.slash_menu.set_anchor(anchor);

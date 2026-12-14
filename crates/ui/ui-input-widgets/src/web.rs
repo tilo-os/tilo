@@ -82,6 +82,11 @@ impl WebRender for Countdown {
     fn render_web(props: CountdownProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let label = props.label.as_deref().unwrap_or("");
         let total = props.total.unwrap_or(0.0).max(0.0);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "total is clamped non-negative before rounding to whole seconds"
+        )]
         let secs = total.round() as u64;
         let formatted = tilo_ui_base::format::timecode(secs);
         let circ = 2.0 * std::f64::consts::PI * 34.0;
@@ -241,7 +246,7 @@ impl WebRender for PictureChoice {
         }
         out.push('>');
         for (i, opt) in props.options.iter().enumerate() {
-            let sel = props.selected == Some(i as i64);
+            let sel = props.selected == i64::try_from(i).ok();
             let cls = if sel {
                 "w-pic-opt selected"
             } else {
@@ -268,7 +273,7 @@ impl WebRender for RadioGroup {
         }
         out.push('>');
         for (i, opt) in props.options.iter().enumerate() {
-            let checked = props.selected == Some(i as i64);
+            let checked = props.selected == i64::try_from(i).ok();
             let _ = write!(
                 out,
                 "<label class=\"w-radio\"><input type=\"radio\" name=\"rg-{}\" value=\"{i}\" \
