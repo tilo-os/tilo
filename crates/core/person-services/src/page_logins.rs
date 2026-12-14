@@ -240,6 +240,52 @@ impl<'a> Readers<'a> {
         })
     }
 
+    /// A new login has no item to decide against yet. Its writer must be able
+    /// to add to Passwords. A grant to fill one existing item cannot do that.
+    async fn allow_creation(
+        &self,
+        services: &crate::PersonServices,
+    ) -> Result<(), ActionCallError> {
+        use tilo_workspace_service::workspaces::workspace_stores::Store;
+        let node = Store::VAULT.node(self.workspace, workspace_vault::KEEP_PAGE_LOGIN);
+        let service = Store::VAULT.service_node(self.workspace, workspace_vault::KEEP_PAGE_LOGIN);
+        let cx = Context::at(tilo_clock::unix_now_ms());
+        let mut once = Vec::new();
+        for party in self
+            .people
+            .iter()
+            .chain(self.agent.iter().map(|(_, party)| party))
+        {
+            let decision = party.decide(&node, ActionKind::Undoable, &cx);
+            if decision.answer != Answer::Allow {
+                return Err(ActionCallError::NotPermitted);
+            }
+            if let Some(grant) = decision.grant()
+                && grant.lifetime == Lifetime::Once
+                && !once.contains(&&grant.id)
+            {
+                once.push(&grant.id);
+            }
+        }
+        let app = self.window.decide(&service, ActionKind::Undoable, &cx);
+        if !matches!(app.basis, Basis::NoGrant) && app.answer != Answer::Allow {
+            return Err(ActionCallError::NotPermitted);
+        }
+        if let Some(grant) = app.grant()
+            && grant.lifetime == Lifetime::Once
+            && !once.contains(&&grant.id)
+        {
+            once.push(&grant.id);
+        }
+        for id in once {
+            services
+                .spend_once(self.workspace, id)
+                .await
+                .map_err(refused)?;
+        }
+        Ok(())
+    }
+
     /// A personal denial on the item itself also hides it when a more specific grant names
     /// the fill action. For an app, distinguish an explicit refusal from the absence of a
     /// grant: only the latter lets it use its own login without asking.
@@ -359,7 +405,10 @@ impl crate::PersonServices {
                         self.usable(&readers, item, &place, workspace_vault::KEEP_PAGE_LOGIN)
                             .await?,
                     ),
-                    None => None,
+                    None => {
+                        readers.allow_creation(self).await?;
+                        None
+                    }
                 };
                 let item = NewItem::new(
                     vault_items::ItemKind::Login,

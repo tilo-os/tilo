@@ -115,7 +115,8 @@ impl Store {
     }
 
     /// The node `action` of this store stands at in `workspace`.
-    pub(super) fn node(self, workspace: &str, action: &str) -> TreePath {
+    #[must_use]
+    pub fn node(self, workspace: &str, action: &str) -> TreePath {
         TreePath::workspace(workspace)
             .app(self.app)
             .kind(self.kind)
@@ -127,7 +128,8 @@ impl Store {
     /// service answering it, wherever in that service's tree it publishes the action. The
     /// dispatch admits the app's call of the service at this node too, so one grant of the
     /// app's signed manifest declares the action once.
-    pub(super) fn service_node(self, workspace: &str, action: &str) -> TreePath {
+    #[must_use]
+    pub fn service_node(self, workspace: &str, action: &str) -> TreePath {
         TreePath::workspace(workspace)
             .app(self.service)
             .rest()

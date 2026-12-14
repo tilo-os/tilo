@@ -165,6 +165,31 @@ impl OwnProcess {
             _ => Err(gone()),
         }
     }
+
+    /// A login asks from the page window, while the call itself comes
+    /// from the app's interpreter. If they arrive out of order, the
+    /// broker's delivery is what wakes this request. Recheck both the
+    /// window and the caller after waiting, including any cancellation.
+    async fn login_caller(
+        &self,
+        daemon: &Daemon,
+        running: InvocationId,
+    ) -> Result<Caller, ActionCallError> {
+        let unconfirmed = || {
+            ActionCallError::refused("This page could not confirm the sign-in request. Try again.")
+        };
+        let broker = daemon.app_broker().ok_or_else(unconfirmed)?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            broker.state().wait_for_invocation(running),
+        )
+        .await
+        .map_err(|_| unconfirmed())?;
+        self.process(daemon)?;
+        broker
+            .running_caller(&self.app, &self.workspace, running)
+            .map_err(|_| unconfirmed())
+    }
 }
 
 impl ActionProvider for OwnProcess {
@@ -204,7 +229,27 @@ impl ActionProvider for OwnProcess {
         }
         // Whoever made the running call of the app's action a page's login step continues: the
         // fill is decided as them as well as the app.
-        let asked_by = request.on_behalf_of.and_then(|running| {
+        let from_window = self.window.is_some()
+            && matches!(
+                asked,
+                Some(
+                    workspace_vault::PAGE_LOGINS
+                        | workspace_vault::KEEP_PAGE_LOGIN
+                        | workspace_vault::FORGET_PAGE_LOGIN
+                        | workspace_vault::PAGE_FILL
+                )
+            );
+        let window_call = if from_window {
+            let Some(running) = request.on_behalf_of else {
+                return Pending::ready(Err(ActionCallError::refused(
+                    tilo_person_services::page_logins::ASKED_BY_NOBODY,
+                )));
+            };
+            Some((self.clone(), running))
+        } else {
+            None
+        };
+        let asked_by = request.on_behalf_of.filter(|_| !from_window).and_then(|running| {
             daemon
                 .app_broker()?
                 .running_caller(&self.app, &self.workspace, running)
@@ -224,6 +269,17 @@ impl ActionProvider for OwnProcess {
         }
         let (completer, answer) = pending();
         tilo_rt::part().spawn(async move {
+            let asked_by = if let Some((window, running)) = window_call {
+                match window.login_caller(&daemon, running).await {
+                    Ok(caller) => Some(caller),
+                    Err(refused) => {
+                        completer.complete(Err(refused));
+                        return;
+                    }
+                }
+            } else {
+                asked_by
+            };
             let invocation = request.invocation;
             let at = (app.as_str(), workspace.as_str());
             let services = PersonServices::of(&workspaces);

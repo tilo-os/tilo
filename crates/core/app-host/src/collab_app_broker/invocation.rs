@@ -56,6 +56,28 @@ pub(crate) fn answered<T>(answer: tilo_actions::remote::Pending<T>) -> T {
 }
 
 impl AppBrokerState {
+    /// A window can ask about a press over a second connection while the
+    /// app's original announcement is still in transit. Wait for that id
+    /// to arrive. This does not admit a caller or keep a finished call alive.
+    /// The caller must still be checked against the current invocation.
+    pub async fn wait_for_invocation(&self, running: tilo_actions::InvocationId) {
+        let mut changed = self.invocation_changes();
+        loop {
+            let waiting = self.pending_invocations.lock().is_ok_and(|calls| {
+                !calls
+                    .values()
+                    .any(|call| call.update.invocation() == running)
+            }) && self.completed_invocations.lock().is_ok_and(|calls| {
+                !calls
+                    .values()
+                    .any(|(_, update)| update.invocation() == running)
+            });
+            if !waiting || changed.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
     /// Who an invoke an agent's connection makes continuing a running
     /// invocation is admitted for: that invocation's own caller, with their
     /// grants, reaching no further than it ([`Self::child_caller`]). `None`

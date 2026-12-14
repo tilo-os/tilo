@@ -583,6 +583,7 @@ async fn a_browsers_own_login_still_respects_app_and_agent_rules() {
         )
     };
     assert_eq!(scout(listing()).await.unwrap()["logins"], json!([]));
+    assert!(scout(saving("a new entry", None)).await.is_err());
     given(
         services,
         &workspace,
@@ -599,6 +600,7 @@ async fn a_browsers_own_login_still_respects_app_and_agent_rules() {
         scout(listing()).await.unwrap()["logins"][0]["username"],
         "ada"
     );
+    assert!(scout(saving("a different entry", None)).await.is_err());
     given(
         services,
         &workspace,
