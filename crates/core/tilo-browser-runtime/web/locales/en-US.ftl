@@ -181,3 +181,24 @@ recovery-words-body = These 24 words are the only way back into Tilo if you lose
 recovery-words-copy = Copy
 recovery-words-copied = Copied
 recovery-words-confirm = I’ve written them down
+
+## A Browser page offered by another device
+window-page-from = Browser from { $name }
+window-page-offered = Shared Browser
+window-page-choose = Choose a shared page
+window-page-description = View only · Follow their scrolling
+window-page-watching = Watching live · View only
+window-page-panning = View only · Pan on this device
+window-page-fit = Fit
+window-page-fit-label = Fit the entire shared view
+window-page-actual-label = Show at original size on this device
+window-page-leave = Leave live view
+window-page-back = Back to app
+window-page-watch = Watch live
+window-page-connecting = Connecting…
+window-page-waiting = Waiting for the shared page…
+window-page-late = The shared page hasn’t arrived.
+window-page-retry = Try again
+window-page-ended = Page sharing ended.
+window-page-disconnected = Lost connection to the shared page.
+window-page-failed = This shared page could not be shown.

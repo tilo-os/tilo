@@ -2,12 +2,11 @@
 
 `tilo-browser-runtime` is the web entry: the pages a browser comes in through
 and the WebAssembly module those pages use to get it into a workspace. The
-page reads the link, signs the person in or takes their invitation, makes this
-browser a certified device of the workspace (`admission.mjs`, `peer.mjs`), and
-then hands it to the page the server renders of that workspace at
-`/w/<workspace>/<app>` (`crates/core/tilo-runtime/src/device/keep/web/page.rs`,
-[Widgets as HTML](../../../docs/architecture/html-renderer.md)). No app runs
-in this module, and it draws no desktop.
+page reads the link, signs the person in or takes their invitation, and makes
+this browser a certified device of the workspace (`admission.mjs`, `peer.mjs`).
+Once admitted, `web/entry-page.mjs` mounts the workspace shell from
+`web/shell/host.mjs`. The shell loads apps from the separate
+[`tilolang-web`](../../lang/tilolang-web/build-page.sh) bundle.
 
 The module holds what the pages need to be a device: the link grammar, the
 way-in rules every device takes (`tilo-session-client`), the device key, the
@@ -27,6 +26,24 @@ and a profile that holds accounts loads `accounts` to show them.
 `src/split.rs` names each module's exports, and `loadRuntime(part)` in
 `web/host.mjs` loads one before a caller uses its exports. A development
 bundle is not split: it binds and serves the whole module.
+
+## Watching a shared Browser page
+
+When someone shares a Browser window with the workspace, eligible members see
+**Watch live** above their current app. Choosing it follows the presenter's
+scrolling and navigation. The view is read-only. On a smaller display,
+**100%** lets you pan within the received picture on your device. **Fit**
+shows the whole view again. **Leave live view** (**Back to app** on a phone)
+or Escape returns to the same app. Hiding the tab, switching workspaces, losing the
+connection or losing access closes the view. Joining again takes another click.
+
+`peer.windows.onPages` lists offers from workspace grants without subscribing
+to a page. `web/shell/shared-pages.mjs` calls `peer.windows.watch` for the
+chosen presenter and tab. The peer renews the request while watching.
+`src/window_pages.rs` uses the native viewer's paint-stream decoder to apply
+frames and patches. Only visible drawing operations and verified image bytes
+reach `web/shell/page-canvas.mjs`. A missing patch clears the picture and its
+accessible text while the viewer asks for a whole frame.
 
 ## Building
 
@@ -74,6 +91,10 @@ The crate has no Cargo features. Native builds compile an empty library.
 ```sh
 # every web/*.test.mjs suite, as CI runs them (tools/ci/suites.toml)
 node --test crates/core/tilo-browser-runtime/web/*.test.mjs
+# The live view in a headless Chromium shell, including leave and rejoin.
+node --test crates/core/tilo-browser-runtime/web/shell/field-page.test.mjs
+# The workspace grant checks and paint-stream receiver.
+t cargo test --locked -p tilo-browser-runtime --lib window_pages
 # the wasm32 clippy CI runs for every change these builds depend on
 # (CARGO=<any cargo drop-in> runs it through a remote builder or container)
 tools/ci/check-wasm.sh

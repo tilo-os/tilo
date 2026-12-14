@@ -94,6 +94,7 @@ function presenceSignature(members) {
   return JSON.stringify(members.map(m => [
     m.publisher,
     m.label,
+    m.device,
     m.agent,
     m.activity,
     m.focus,

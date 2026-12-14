@@ -174,3 +174,24 @@ recovery-words-body = Diese 24 Wörter sind der einzige Weg zurück in Tilo, wen
 recovery-words-copy = Kopieren
 recovery-words-copied = Kopiert
 recovery-words-confirm = Ich habe sie aufgeschrieben
+
+## Eine von einem anderen Gerät angebotene Browser-Seite
+window-page-from = Browser von { $name }
+window-page-offered = Geteilter Browser
+window-page-choose = Geteilte Seite auswählen
+window-page-description = Nur Ansicht · Beim Scrollen folgen
+window-page-watching = Live · Nur Ansicht
+window-page-panning = Nur Ansicht · Hier verschieben
+window-page-fit = Einpassen
+window-page-fit-label = Ganze Ansicht einpassen
+window-page-actual-label = Auf diesem Gerät in Originalgröße anzeigen
+window-page-leave = Live-Ansicht verlassen
+window-page-back = Zur App
+window-page-watch = Live ansehen
+window-page-connecting = Verbindung wird hergestellt…
+window-page-waiting = Warten auf die geteilte Seite…
+window-page-late = Die geteilte Seite ist noch nicht angekommen.
+window-page-retry = Erneut versuchen
+window-page-ended = Die Freigabe der Seite wurde beendet.
+window-page-disconnected = Die Verbindung zur geteilten Seite wurde unterbrochen.
+window-page-failed = Die geteilte Seite konnte nicht angezeigt werden.

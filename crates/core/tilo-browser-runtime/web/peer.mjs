@@ -310,32 +310,78 @@ function windowInput(event, width, height) {
 function createWindowViewer(peer, workspace) {
   let watching;
   let renewal;
+  let expiry;
+  let connected = false;
+  let pages = [];
+  let lastPages = '[]';
+  const listeners = new Set();
+  const offer = ({host, tab}) => pages.find(row => row.host === host && row.tab === tab);
   const say = (host, control) => peer()?.shareControl(workspace, host, control);
   const view = views => `{"View":${objectText({
     views, hardware: '[]', software: JSON.stringify(WINDOW_CODECS),
   })}}`;
 
-  function renew() {
+  // A window appears in the chooser only under its admitted grant. Reading
+  // this list never asks another device for a page. Stop even if a disappearing
+  // host never got to say Ended, and discard the frame on connection loss.
+  function refresh() {
+    let reading = '[]';
+    try {
+      if (connected) reading = peer()?.sharedPages?.(workspace) ?? '[]';
+    } catch { /* no current grant */ }
+    if (reading === lastPages) return;
+    lastPages = reading;
+    pages = JSON.parse(reading);
+    if (watching?.page) {
+      const current = offer(watching);
+      if (!current || current.app !== watching.app || current.sharer !== watching.sharer) stop('ended');
+    }
+    for (const listener of listeners) listener(pages);
+  }
+
+  function onPages(listener) {
+    refresh();
+    listeners.add(listener);
+    listener(pages);
+    return () => listeners.delete(listener);
+  }
+
+  // The page host announces the page again on every View renewal, even
+  // for a still document. Discard a frozen page if the owner went away
+  // without getting to send an Ended.
+  function heard(watched) {
+    clearTimeout(expiry);
+    expiry = setTimeout(() => {
+      if (watching === watched) stop('disconnected');
+    }, WINDOW_VIEW_RENEW_MS * 4);
+  }
+
+  function renew(first = false) {
     const current = peer();
     if (!current || !watching) return;
     const {host, tab, width, height} = watching;
     // The session may have opened its live link since the last ask.
     current.showWindows(workspace, `[{"device":${JSON.stringify(host)},"tabs":[${tab}]}]`);
     say(host, view(`[${objectText({tab, width, height})}]`));
+    // A still page whose first frame never arrived may have no patches to
+    // reveal the loss. Ask afresh on the next renewal until a frame arrives.
+    if (!first && watching?.page && watching.lost !== null) {
+      requestKeyframe({host, tab, seq: watching.lost ?? 0});
+    }
   }
 
-  function stop() {
+  function stop(reason = 'left') {
     if (!watching) return;
-    const {host} = watching;
+    const {host, onEnd} = watching;
     watching = undefined;
     clearInterval(renewal);
-    try {
-      peer()?.showWindows(workspace, '[]');
-      say(host, view('[]'));
-    } catch { /* the session may already have closed */ }
+    clearTimeout(expiry);
+    try { peer()?.showWindows(workspace, '[]'); } catch { /* the session may be closed */ }
+    try { say(host, view('[]')); } catch { /* no host left to tell */ }
+    onEnd?.(reason);
   }
 
-  function watch({host, tab, width, height, onFrame, onControl}) {
+  function watch({host, tab, app, sharer, width, height, onFrame, onControl, onPage, onEnd}) {
     host = hexKey(host).toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(host)) throw new TypeError('window host must be a 32-byte device key');
     tab = windowInteger(tab);
@@ -344,24 +390,34 @@ function createWindowViewer(peer, workspace) {
     }
     width = Math.max(1, Math.min(WINDOW_VIEW_MAX_SIDE, Math.round(width)));
     height = Math.max(1, Math.min(WINDOW_VIEW_MAX_SIDE, Math.round(height)));
+    refresh();
+    const grant = offer({host, tab});
+    if (onPage && (!grant || (app && app !== grant.app) || (sharer && sharer !== grant.sharer))) {
+      throw new Error('This page is no longer shared.');
+    }
     stop();
-    const watched = {host, tab, width, height, pictureWidth: width, pictureHeight: height, onFrame, onControl};
+    const watched = {host, tab, width, height, pictureWidth: width, pictureHeight: height,
+      page: Boolean(grant), app: grant?.app, sharer: grant?.sharer,
+      onFrame, onControl, onPage, onEnd, source: peer()};
     watching = watched;
     try {
-      renew();
+      renew(true);
     } catch (error) {
-      stop();
+      stop('disconnected');
       throw error;
     }
     // The host expires a View after six seconds without a renewal.
-    renewal = setInterval(() => { try { renew(); } catch {} }, WINDOW_VIEW_RENEW_MS);
+    renewal = setInterval(() => {
+      if (watching !== watched) return;
+      try { refresh(); renew(); } catch { stop('disconnected'); }
+    }, WINDOW_VIEW_RENEW_MS);
     return () => { if (watching === watched) stop(); };
   }
 
   function sendInput({host, tab, event}) {
     tab = windowInteger(tab);
     host = hexKey(host).toLowerCase();
-    if (watching?.host !== host || watching.tab !== tab) return;
+    if (watching?.host !== host || watching.tab !== tab || watching.page) return;
     for (const input of windowInput(event, watching.pictureWidth, watching.pictureHeight)) {
       say(host, `{"Input":${objectText({tab, event: JSON.stringify(input)})}}`);
     }
@@ -374,28 +430,57 @@ function createWindowViewer(peer, workspace) {
     say(host, `{"Keyframe":${objectText({tab, seq: windowInteger(seq)})}}`);
   }
 
-  function pump() {
-    for (const {from, track, tab, body} of peer()?.takeWindowEvents?.() ?? []) {
+  function pump(snapshot) {
+    connected = snapshot.phase === 'ready'
+      && !['offline', 'failed', 'reconnecting'].includes(snapshot.health?.transport?.phase);
+    if (watching && (!connected || watching.source !== peer())) stop('disconnected');
+    if (watching || listeners.size) refresh();
+    for (const {from, track, tab, sequence, body} of peer()?.takeWindowEvents?.() ?? []) {
       const watched = watching;
       if (!watched || watched.host !== from || watched.tab !== String(tab)) continue;
       try {
-        if (track === 'window') {
+        if (track === 'window' && !watched.page) {
           try {
             const {width, height} = decodeVideoObject(body);
             watched.pictureWidth = width;
             watched.pictureHeight = height;
           } catch { /* the caller still receives the original bytes */ }
           watched.onFrame?.(body);
+        } else if (track === 'page' && watched.page) {
+          // Rust has already checked the envelope, applied every patch, clipped
+          // to the visible viewport and verified the referenced image digests.
+          const drawing = body == null ? null : JSON.parse(body);
+          if (drawing) {
+            heard(watched);
+            watched.lost = null;
+          } else if (watched.lost == null) {
+            watched.lost = sequence;
+            requestKeyframe({host: watched.host, tab, seq: sequence});
+          }
+          watched.onPage?.(drawing, hash => watching === watched
+            ? watched.source.windowPageImage(hash) : undefined);
         } else if (track === 'share') {
+          if (body?.Page) {
+            if (watched.app && body.Page.app_id !== watched.app) continue;
+            watched.page = true;
+            heard(watched);
+          }
+          if (body?.Ended) stop('ended');
           watched.onControl?.(body);
         }
       } catch (error) {
+        if (watching === watched && watched.page) stop('failed');
         (globalThis.reportError ?? console.error)(error);
       }
     }
   }
 
-  return {watch, sendInput, requestKeyframe, stop, pump};
+  function disconnect() {
+    connected = false;
+    stop('disconnected');
+    refresh();
+  }
+  return {watch, onPages, sendInput, requestKeyframe, stop, disconnect, pump};
 }
 
 /** `InvokeArgument` for a JavaScript value: nothing, a prompted text, or a typed object. */
@@ -821,7 +906,7 @@ async function connect({
     if (host.address?.web?.origin) webTransportGuard().haltOrigin(host.address.web.origin);
     actions?.dispose();
     voice?.dispose();
-    windows?.stop();
+    windows?.disconnect();
     stopLive();
     try { peer?.dispose?.(); } catch {}
     forgotRevoked ??= forgetRevokedDevice({
@@ -869,7 +954,7 @@ async function connect({
         live.pump(liveEvents);
       }
       voice?.pump(peer.takeVoiceEvents?.() ?? '[]');
-      windows?.pump();
+      windows?.pump(snapshot);
     }
     announce();
   };
@@ -1457,8 +1542,9 @@ async function connect({
   // not gone.
   const page = typeof globalThis.addEventListener === 'function' ? globalThis : null;
   const leavePage = event => {
-    if (event?.persisted) return;
     windows?.stop();
+    if (event?.persisted) return;
+    windows?.disconnect();
     stopLive();
   };
   page?.addEventListener('pagehide', leavePage);
@@ -1485,7 +1571,7 @@ async function connect({
       unsubscribeStorage?.();
       actions?.dispose();
       voice?.dispose();
-      windows?.stop();
+      windows?.disconnect();
       stopLive();
       if (!haltedPeer) peer?.dispose();
       if (forgotRevoked) await forgotRevoked;
@@ -1643,6 +1729,7 @@ async function connect({
     /** The workspace's remote window viewer, or `undefined` without a workspace. */
     windows: windows && {
       watch: windows.watch,
+      onPages: windows.onPages,
       sendInput: windows.sendInput,
       requestKeyframe: windows.requestKeyframe,
       stop: windows.stop,
@@ -1753,6 +1840,7 @@ async function connect({
         // session, and what that session says of itself, untouched.
         const issued = await certifyNow();
         voice?.reset();
+        windows?.disconnect();
         stopLive();
         // The page stays the same page while the session under it is replaced:
         // its mounts' windows, documents and server all name it by this id.

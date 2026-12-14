@@ -541,6 +541,7 @@ test('hydratePlatformReadings stages settings/governance/devices readings, compu
     workspace: 'ws-9',
     workspaceName: 'Studio',
     userPublicKey: 'pk-ada',
+    live: {publisherId: '42'.repeat(32)},
     member: {label: 'Ada', colour: '#5474d6'},
     membership: {
       async mayInvite() { return allowInvite; },
@@ -585,6 +586,9 @@ test('hydratePlatformReadings stages settings/governance/devices readings, compu
         if (app === 'so.tilo.devices' && record === 'devices') {
           return {records: [{value: {devices: [{id: 'dev-1', label: 'Laptop', online: true, local: false}]}}]};
         }
+        if (app === 'so.tilo.settings' && record === 'devices/' + '42'.repeat(32) + '/settings/continuity') {
+          return {records: [{value: {enabled: true, app_continuations: false}}]};
+        }
         return {records: []};
       },
     },
@@ -602,11 +606,15 @@ test('hydratePlatformReadings stages settings/governance/devices readings, compu
   assert.deepEqual(staged.get('session:invite'), {link: '', ticket: ''});
   assert.ok(Array.isArray(staged.get('session:privacy')?.capabilities));
   assert.ok(staged.has('settings/appearance'));
+  assert.deepEqual(staged.get('devices/{device}/settings/continuity'), {enabled: true, app_continuations: false});
+  assert.equal(staged.has('settings/continuity'), false);
   assert.equal(staged.get('session:devices')?.devices?.[0]?.id, 'dev-1');
 
   // Re-check when mayInvite flips to true.
   allowInvite = true;
+  peer.live.publisherId = '43'.repeat(32);
   await hydratePlatformReadings({engine, handle: 1, client});
+  assert.equal(staged.get('devices/{device}/settings/continuity'), null);
   assert.equal(staged.get('workspace/access')?.governance?.can_invite, true);
   assert.equal(staged.get('session:people')?.may_invite, true);
   client.dispose();

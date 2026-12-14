@@ -2622,7 +2622,6 @@ export async function hydratePlatformReadings({
       }],
       ['settings/text-assistance', {}],
       ['settings/shortcuts-table', {}],
-      ['settings/continuity', {}],
       ['settings/identity', {}],
       ['settings/agent-models', {}],
     ]) {
@@ -2630,6 +2629,18 @@ export async function hydratePlatformReadings({
       pushReading(sec, liveVal ?? fallback);
     }
   } catch {}
+
+  // The engine names this device section with a placeholder. Only the
+  // browser's own certified device key may fill it in a Settings read.
+  const continuity = 'devices/{device}/settings/continuity';
+  const device = client.peer?.live?.publisherId;
+  let deviceReading = null;
+  if (typeof device === 'string' && /^[a-f0-9]{64}$/i.test(device)) {
+    try {
+      deviceReading = extractReadingRecord(await client.read('so.tilo.settings', continuity.replace('{device}', device)));
+    } catch { /* an unreadable setting clears the last reading */ }
+  }
+  pushReading(continuity, deviceReading);
 
   // `so.tilo.devices` -> `session:devices` (properly unwrapping `.records`)
   try {

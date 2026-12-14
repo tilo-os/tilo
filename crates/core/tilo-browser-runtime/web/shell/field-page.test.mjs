@@ -549,3 +549,236 @@ test('slow channel creation retains in-progress draft, routes early first send o
     });
   });
 });
+
+test('a Browser mirror shows the presenter in the shell and leaves the local app untouched', async t => {
+  const tab = await fixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    let list, shown, watches = 0, stops = 0;
+    const host = 'ab'.repeat(32);
+    const offer = {app: 'so.tilo.browser', host, tab: '13876876910581571587'};
+    const peer = {
+      workspace: 'workspace',
+      live: {presenceMembers: () => [{publisher: host, label: 'Val'}]},
+      windows: {
+        onPages(callback) { list = callback; callback([]); return () => { list = null; }; },
+        watch(spec) {
+          ++watches;
+          shown = spec;
+          return () => { ++stops; spec.onEnd('left'); };
+        },
+      },
+    };
+    const shell = mountWebShell({peer});
+    try {
+      const local = document.querySelector('.w-split-stage');
+      const button = document.querySelector('.w-live-pages button');
+      const stage = document.querySelector('.w-live-page');
+      const words = stage.querySelector('[role="document"]');
+      const canvas = stage.querySelector('canvas');
+      const idle = stage.hidden && !local.hidden;
+      list([offer]);
+      const offered = !watches && !local.hidden && button.textContent === 'Watch live';
+      button.click();
+      const watching = local.hidden && !stage.hidden && button.textContent === 'Leave live view'
+        && document.querySelector('.w-live-pages').textContent.includes('Val');
+      const rect = {x: 0, y: 0, w: 200, h: 130};
+      const item = {kind: 'text', text: 'Chapter one', size: 16, family: 'serif',
+        weight: 400, color: [0, 0, 0, 255], align: 'line'};
+      const page = {viewport: {x: 200, y: 130}, background: [240, 255, 230, 255],
+        items: [[{...rect, y: 15, h: 22}, rect, 1, item]]};
+      shown.onPage(page);
+      const pixel = Array.from(canvas.getContext('2d').getImageData(2, 2, 1, 1).data);
+      const first = !canvas.hidden && words.textContent;
+      item.text = 'Scrolled <b>chapter</b>';
+      shown.onPage(page);
+      const scrolled = words.textContent;
+      const noHtml = !words.querySelector('b');
+      const previous = shown;
+      button.click();
+      const left = !local.hidden && !words.textContent && !canvas.width;
+      button.click();
+      previous.onPage(page);
+      const noOld = !words.textContent;
+      shown.onPage(page);
+      const rejoined = words.textContent;
+      list([]);
+      const revoked = stage.hidden && !local.hidden && !canvas.width && !words.textContent;
+      list([offer]);
+      const loose = !local.hidden && watches === 2;
+      button.click();
+      shown.onPage(page);
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+      const escaped = stage.hidden && !local.hidden && !words.textContent;
+      return {idle, offered, watching, pixel, first, scrolled, noHtml, left, noOld,
+        rejoined, revoked, loose, escaped, watches, stops};
+    } finally { shell.dispose(); }
+  })()`);
+  assert.deepEqual(result, {
+    idle: true, offered: true, watching: true, pixel: [240, 255, 230, 255],
+    first: 'Chapter one', scrolled: 'Scrolled <b>chapter</b>', noHtml: true,
+    left: true, noOld: true, rejoined: 'Scrolled <b>chapter</b>',
+    revoked: true, loose: true, escaped: true, watches: 3, stops: 3,
+  });
+});
+
+test('choosing a different presenter or workspace clears pixels, text and delayed images', async t => {
+  const tab = await fixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 360, height: 640, deviceScaleFactor: 2, mobile: false,
+  });
+  const result = await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const first = {host: 'aa'.repeat(32), tab: '608'};
+    const second = {host: 'cc'.repeat(32), tab: '707'};
+    let active = null, subscribed = false, closed = 0, decode;
+    const peer = {
+      workspace: 'old',
+      live: {presenceMembers: () => [first, second].map((row, i) => ({
+        publisher: row.host, label: 'Ada', device: i ? 'Tablet' : 'Laptop',
+      }))},
+      windows: {
+        onPages(fn) { subscribed = true; fn([first, second]); return () => { subscribed = false; }; },
+        watch(spec) { active = spec; return () => { active = null; }; },
+      },
+    };
+    const shell = mountWebShell({peer, switchWorkspace: async () => ({workspace: 'new'})});
+    const oldCreate = globalThis.createImageBitmap;
+    try {
+      const choice = document.querySelector('.w-live-pages select');
+      const button = document.querySelector('.w-live-pages button');
+      const stage = document.querySelector('.w-live-page');
+      const words = stage.querySelector('[role="document"]');
+      const canvas = stage.querySelector('canvas');
+      const labels = [...choice.options].map(o => o.textContent);
+      choice.selectedIndex = 1;
+      button.click();
+      const selected = active.host;
+      const viewport = {x: 800, y: 480};
+      const clip = {x: 0, y: 0, w: 800, h: 480};
+      const whole = {viewport, background: [255, 255, 255, 255], items: [
+        [clip, {...clip, w: 200}, 1, {kind: 'fill', color: [24, 55, 71, 255], radius: 0}],
+        [{...clip, y: 80, h: 20}, clip, 1, {kind: 'text', text: 'Still here', family: 'serif',
+          size: 14, italic: false, weight: 400, color: [0,0,0,255], align: 'line'}],
+        [{x: 201, y: 200, w: 10, h: 10}, clip, 1, {kind: 'image', hash: 'image'}],
+      ]};
+      globalThis.createImageBitmap = () => new Promise(done => { decode = done; });
+      active.onPage(whole, () => Uint8Array.of(1));
+      const read = x => [...canvas.getContext('2d').getImageData(Math.round(x*canvas.width), 2, 1, 1).data];
+      const pixels = [read(.1), read(.75)];
+      active.onPage(null);
+      const cleared = !words.textContent && !canvas.width && !stage.querySelector('[role="status"]').hidden;
+      decode({close() { closed++; }});
+      await Promise.resolve();
+      const text = {...whole, items: [whole.items[1]]};
+      active.onPage(text);
+      const recovered = words.textContent;
+      // On a narrow screen the shell flexes vertically. Constrain the width
+      // itself and wait for the painted canvas to follow the new viewport.
+      stage.style.width = '320px';
+      const began = performance.now();
+      while (canvas.clientWidth > 320 && performance.now() - began < 3000) {
+        await new Promise(done => requestAnimationFrame(done));
+      }
+      const resized = canvas.clientWidth > 0 && canvas.clientWidth <= stage.clientWidth
+        && Math.abs(canvas.clientWidth / canvas.clientHeight - 800 / 480) < .02;
+      const zoom = document.querySelector('.w-live-size');
+      const offeredSize = !zoom.hidden && zoom.textContent === '100%';
+      const back = button.textContent === 'Back to app' && button.title === 'Leave live view';
+      zoom.click();
+      stage.scrollLeft = 115;
+      active.onPage(text);
+      const panned = canvas.clientWidth === 800 && stage.scrollLeft === 115
+        && zoom.textContent === 'Fit';
+      zoom.click();
+      const refit = !stage.scrollLeft && canvas.clientWidth <= stage.clientWidth;
+      const previous = active;
+      await shell.switchWorkspace('new');
+      previous.onPage(text);
+      return {labels, selected, pixels, cleared, closed, recovered, resized,
+        offeredSize, panned, refit, back,
+        moved: !subscribed && !active && !canvas.width && !words.textContent && !stage.isConnected};
+    } finally { globalThis.createImageBitmap = oldCreate; shell.dispose(); }
+  })()`);
+  assert.deepEqual(result, {
+    labels: ['Browser from Ada · Laptop', 'Browser from Ada · Tablet'], selected: 'cc'.repeat(32),
+    pixels: [[24, 55, 71, 255], [255, 255, 255, 255]], cleared: true,
+    closed: 1, recovered: 'Still here', resized: true, moved: true,
+    offeredSize: true, panned: true, refit: true, back: true,
+  });
+});
+
+test('an unavailable page leaves the app usable, supports retry, and stops in a hidden tab', async t => {
+  const tab = await fixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const offer = {host: 'ee'.repeat(32), tab: '103', name: 'June'};
+    let active, timeout, attempts = 0, stops = 0, inputs = 0;
+    const shell = mountWebShell({peer: {
+      workspace: 'here',
+      windows: {
+        onPages(fn) { fn([offer]); return () => {}; },
+        watch(spec) {
+          ++attempts;
+          if (attempts === 1) throw new Error('No page here yet');
+          active = spec;
+          return () => { ++stops; };
+        },
+        sendInput() { ++inputs; },
+      },
+    }});
+    const set = globalThis.setTimeout;
+    try {
+      const button = document.querySelector('.w-live-pages button');
+      const stage = document.querySelector('.w-live-page');
+      const retry = stage.querySelector('button');
+      const words = stage.querySelector('[role="document"]');
+      const local = document.querySelector('.w-split-stage');
+      const canvas = stage.querySelector('canvas');
+      const named = document.querySelector('.w-live-context').innerText.includes('Browser from June');
+      button.click();
+      const usable = !local.hidden && stage.hidden && !canvas.width;
+      // Expire only the wait for a first page. The rest of the shell remains live.
+      globalThis.setTimeout = (callback, delay, ...args) => {
+        if (delay === 10000) { timeout = callback; return 0; }
+        return set(callback, delay, ...args);
+      };
+      button.click();
+      globalThis.setTimeout = set;
+      const late = active;
+      timeout();
+      const retryOffered = !retry.hidden;
+      retry.click();
+      const rect = {x: 0, y: 0, w: 300, h: 180};
+      const frame = {viewport: {x: 300, y: 180}, background: [255, 255, 255, 255], items: [
+        [rect, rect, 1, {kind: 'image', hash: 'photo'}],
+      ]};
+      const photo = document.createElement('canvas');
+      photo.width = photo.height = 4;
+      const pixels = photo.getContext('2d');
+      pixels.fillStyle = '#174b5a';
+      pixels.fillRect(0, 0, 4, 4);
+      const source = await new Promise(done => photo.toBlob(done));
+      const bytes = new Uint8Array(await source.arrayBuffer());
+      active.onPage(frame, () => bytes);
+      const sample = () => canvas.getContext('2d').getImageData(2, 2, 1, 1).data[0];
+      const began = performance.now();
+      while (sample() !== 23 && performance.now() - began < 3000) {
+        await new Promise(done => requestAnimationFrame(done));
+      }
+      late.onPage(null);
+      const restored = sample() === 23 && !canvas.hidden && !stage.hidden;
+      stage.dispatchEvent(new WheelEvent('wheel', {deltaY: 450, bubbles: true}));
+      stage.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
+      Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      const hidden = stage.hidden && !canvas.width && !words.textContent && !local.hidden;
+      return {named, usable, retryOffered, restored, hidden, attempts, stops, inputs};
+    } finally { globalThis.setTimeout = set; shell.dispose(); }
+  })()`);
+  assert.deepEqual(result, {
+    named: true, usable: true, retryOffered: true, restored: true, hidden: true, attempts: 3, stops: 2, inputs: 0,
+  });
+});

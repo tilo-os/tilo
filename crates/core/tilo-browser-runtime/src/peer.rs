@@ -46,12 +46,13 @@ use wasm_bindgen_futures::JsFuture;
 
 use crate::peer_sync::{due, hear, members, release, say, set_label};
 use crate::presence_value::JsPresence;
+use crate::window_pages::{self, Watch};
 
 fn is_window_event(event: &Event) -> bool {
     matches!(
         event,
         Event::LiveSession {
-            track: Track::Window(..) | Track::Share,
+            track: Track::Window(..) | Track::Page(_) | Track::Share,
             ..
         }
     )
@@ -98,6 +99,27 @@ fn window_json(value: serde_json::Value) -> JsValue {
             object.into()
         }
     }
+}
+
+fn window_event(
+    out: &js_sys::Array,
+    from: &[u8; 32],
+    track: &str,
+    tab: u64,
+    sequence: u32,
+    body: JsValue,
+) {
+    let entry = js_sys::Object::new();
+    for (key, value) in [
+        ("from", hex::encode(from).into()),
+        ("track", track.into()),
+        ("tab", window_integer(tab)),
+        ("sequence", sequence.into()),
+        ("body", body),
+    ] {
+        let _ = Reflect::set(&entry, &key.into(), &value);
+    }
+    out.push(&entry);
 }
 
 pub(crate) fn js_error(error: impl std::fmt::Display) -> JsError {
@@ -1234,6 +1256,9 @@ pub struct WasmPeer {
     live_events: Events,
     voice_events: Events,
     window_events: Events,
+    /// The selector belongs to this peer, never to the page the person visits next.
+    window_scope: std::cell::Cell<Option<WorkspaceId>>,
+    window_page: RefCell<Option<Watch>>,
     /// Joined workspaces by workspace, to name them in call events.
     voice_workspaces: RefCell<std::collections::HashMap<WorkspaceId, String>>,
     listeners: Rc<RefCell<Vec<Function>>>,
@@ -1287,6 +1312,49 @@ fn set_member_name(handle: &Link, workspace: &str, name: &str) {
 }
 
 impl WasmPeer {
+    /// An absent or unreadable grant withdraws the offer. Only device keys admitted
+    /// by this workspace can own a window in it.
+    fn page_offers(&self, workspace: &str) -> Vec<window_pages::Offer> {
+        if self.revocation.ensure_active().is_err() {
+            return Vec::new();
+        }
+        let Ok(policy) = self.handle.engine().policy(workspace) else {
+            return Vec::new();
+        };
+        if policy.everyone.is_empty() {
+            return Vec::new();
+        }
+        window_pages::offers(&policy, &self.handle.status(), tilo_clock::unix_now())
+    }
+
+    /// The web viewer shows one window. Other, picture-only clients of showWindows
+    /// can ask for several windows on a track as before.
+    fn select_window_page(&self, workspace: &str, shown: &[PageShown]) {
+        let selection = match shown {
+            [one] => match one.tabs.as_slice() {
+                [tab] => Some((one.device, *tab)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut active = self.window_page.borrow_mut();
+        if let Some((host, tab)) = selection {
+            let offers = self.page_offers(workspace);
+            if active.as_ref().is_some_and(|watch| {
+                watch.matches(workspace, &host, tab) && watch.admitted(&offers)
+            }) {
+                return;
+            }
+            if let Some(watch) = Watch::select(workspace, host, tab, &offers) {
+                // Discard anything queued before the person began this watch.
+                drop(self.window_events.drain());
+                *active = Some(watch);
+                return;
+            }
+        }
+        *active = None;
+    }
+
     /// Ask the host `request`, and resolve to its answer.
     pub(crate) async fn workspaces_request(
         &self,
@@ -1478,6 +1546,8 @@ impl WasmPeer {
             live_events: handle.events_where(|event| is_live(event) && !is_window_event(event)),
             voice_events: handle.events_where(is_voice),
             window_events: handle.events_where(is_window_event),
+            window_scope: std::cell::Cell::new(None),
+            window_page: RefCell::new(None),
             voice_workspaces: RefCell::default(),
             handle,
             device,
@@ -2035,6 +2105,31 @@ impl WasmPeer {
         self.handle.live_note()
     }
 
+    /// Browser windows this workspace currently grants its members. Listing them
+    /// never subscribes to a track or sends a request to a publisher.
+    #[wasm_bindgen(js_name = sharedPages)]
+    pub fn shared_pages(&self, workspace: &str) -> Result<String, JsError> {
+        let offers = self.page_offers(workspace);
+        let mut page = self.window_page.borrow_mut();
+        if page
+            .as_ref()
+            .is_some_and(|watch| watch.workspace == workspace && !watch.admitted(&offers))
+        {
+            *page = None;
+        }
+        serde_json::to_string(&offers).map_err(js_error)
+    }
+
+    /// Only the current watch's digest-checked image bytes. A viewer cannot use
+    /// this path to ask the host to fetch an image.
+    #[wasm_bindgen(js_name = windowPageImage)]
+    pub fn window_page_image(&self, hash: &str) -> Option<Uint8Array> {
+        self.revocation.ensure_active().ok()?;
+        let page = self.window_page.borrow();
+        let image = page.as_ref()?.image(hash)?;
+        Some(Uint8Array::from(image.as_slice()))
+    }
+
     /// The windows this page shows, as JSON `[{device, tabs}]`. The omitted
     /// windows are unsubscribed. Each device is a hex key and each tab a u64.
     ///
@@ -2059,9 +2154,15 @@ impl WasmPeer {
                 })
             })
             .collect::<Result<Vec<_>, JsError>>()?;
-        self.handle
-            .send(Cmd::ShowPages(workspace_id(workspace)?, shown))
-            .map_err(|error| js_error(error).into())
+        let scope = workspace_id(workspace)?;
+        self.window_scope.set((!shown.is_empty()).then_some(scope));
+        self.select_window_page(workspace, &shown);
+        if let Err(error) = self.handle.send(Cmd::ShowPages(scope, shown)) {
+            self.window_scope.set(None);
+            self.window_page.borrow_mut().take();
+            return Err(js_error(error).into());
+        }
+        Ok(())
     }
 
     /// Send a viewer's share control to the device hosting the window.
@@ -2081,6 +2182,15 @@ impl WasmPeer {
         if !control.to_host() || !control.within_bounds() {
             return Err(js_error("invalid share control for a window host").into());
         }
+        if let Control::Input { tab, .. } = &control
+            && self
+                .window_page
+                .borrow()
+                .as_ref()
+                .is_some_and(|watch| watch.matches(workspace, &to, *tab))
+        {
+            return Err(js_error("a shared page is read only").into());
+        }
         self.handle
             .send(Cmd::Share(
                 workspace_id(workspace)?,
@@ -2089,65 +2199,96 @@ impl WasmPeer {
             .map_err(|error| js_error(error).into())
     }
 
-    /// Incoming window pictures and addressed share controls. Each object has
-    /// `from`, `track` (`"window"` or `"share"`), `tab`, `sequence` and `body`.
-    /// The body is a tilo-video/1 byte array or a decoded tilo-share/1 control.
-    /// Tab ids outside the safe integer range are JavaScript bigints.
+    /// Pictures, page drawings and addressed controls from the workspace on
+    /// screen. A page is JSON of visible paint items, or null on a lost patch.
+    /// All of a burst's updates reach the decoder before drawing it once.
     #[wasm_bindgen(js_name = takeWindowEvents)]
     pub fn take_window_events(&self) -> JsValue {
         let out = js_sys::Array::new();
-        for event in self.window_events.drain() {
+        let events = self.window_events.drain();
+        let Some(scope) = self.window_scope.get() else {
+            return out.into();
+        };
+        if events.is_empty() {
+            return out.into();
+        }
+        let mut page = self.window_page.borrow_mut();
+        if page
+            .as_ref()
+            .is_some_and(|watch| !watch.admitted(&self.page_offers(&watch.workspace)))
+        {
+            *page = None;
+        }
+        let mut redraw = None;
+        for event in events {
             let Event::LiveSession {
+                ws,
                 from,
                 track,
                 sequence,
                 body,
-                ..
             } = event
             else {
                 continue;
             };
-            if from == self.device_key {
+            if ws != scope || from == self.device_key {
                 continue;
             }
-            let (name, tab, body) = match track {
-                Track::Window(tab, _) => (
-                    "window",
-                    Some(tab),
-                    Uint8Array::from(body.as_slice()).into(),
-                ),
+            let watched = |watch: &Watch, tab| watch.host == from && watch.tab == tab;
+            match track {
+                Track::Page(tab) => {
+                    if let Some(watch) = page.as_mut()
+                        && watched(watch, tab)
+                        && watch.receive(&body)
+                    {
+                        redraw = Some(sequence);
+                    }
+                }
+                Track::Window(tab, _) => {
+                    if !page.as_ref().is_some_and(|watch| watched(watch, tab)) {
+                        window_event(
+                            &out,
+                            &from,
+                            "window",
+                            tab,
+                            sequence,
+                            Uint8Array::from(body.as_slice()).into(),
+                        );
+                    }
+                }
                 Track::Share => {
                     let Some(Said { to, control }) = Said::decode(&body) else {
                         continue;
                     };
-                    if to != self.device_key {
+                    if to != self.device_key || !control.within_bounds() {
                         continue;
                     }
-                    let Ok(body) = serde_json::to_value(&control) else {
-                        continue;
+                    let tab = match &control {
+                        Control::Page { tab, .. } => *tab,
+                        Control::Ended { tab } => {
+                            if page.as_ref().is_some_and(|watch| watched(watch, *tab)) {
+                                *page = None;
+                            }
+                            *tab
+                        }
+                        _ => continue,
                     };
-                    let tab = match control {
-                        Control::Page { tab, .. }
-                        | Control::Ended { tab }
-                        | Control::Input { tab, .. }
-                        | Control::Keyframe { tab, .. } => Some(tab),
-                        Control::View { .. } => None,
-                    };
-                    ("share", tab, window_json(body))
+                    if let Ok(body) = serde_json::to_value(&control) {
+                        window_event(&out, &from, "share", tab, sequence, window_json(body));
+                    }
                 }
-                _ => continue,
-            };
-            let entry = js_sys::Object::new();
-            for (key, value) in [
-                ("from", hex::encode(from).into()),
-                ("track", name.into()),
-                ("tab", tab.map_or(JsValue::NULL, window_integer)),
-                ("sequence", sequence.into()),
-                ("body", body),
-            ] {
-                let _ = Reflect::set(&entry, &key.into(), &value);
+                _ => {}
             }
-            out.push(&entry);
+        }
+        if let (Some(sequence), Some(watch)) = (redraw, page.as_ref()) {
+            window_event(
+                &out,
+                &watch.host,
+                "page",
+                watch.tab,
+                sequence,
+                watch.drawing().map_or(JsValue::NULL, JsValue::from),
+            );
         }
         out.into()
     }
@@ -2562,6 +2703,8 @@ impl WasmPeer {
     /// lobby disposed beside the workspace's peer leaves the person's identity
     /// and conversations to that one.
     pub fn dispose(&self) {
+        self.window_scope.set(None);
+        self.window_page.borrow_mut().take();
         self.listeners.borrow_mut().clear();
         self.handle.close();
         release(self.id);

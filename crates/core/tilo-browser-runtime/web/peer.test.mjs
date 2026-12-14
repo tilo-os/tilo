@@ -1622,3 +1622,161 @@ test('forgetRevokedDevice rotates the profile namespace, removes browser device 
   const rotated = JSON.parse(map.get(PROFILE_DEVICES));
   assert.match(rotated['tilo-identity:test'], /^tilo-browser-device:[0-9a-f]{32}$/);
 });
+
+test('live pages require a chosen grant, carry only that window, and retire the drawing when it ends', async () => {
+  const runtime = certifiedBySite(fakeRuntime());
+  runtime.hostInfo = async () => siteNamed();
+  const session = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
+  const host = '61'.repeat(32);
+  const tab = '12870792032529797761';
+  const page = {host, tab, app: 'so.tilo.browser', sharer: 'Val'};
+  const peer = runtime.peer;
+  const packets = [], selections = [], controls = [], readings = [];
+  const sent = [], frames = [], retired = [];
+  let grants = [page];
+  peer.sharedPages = workspace => { assert.equal(workspace, WORKSPACE); return JSON.stringify(grants); };
+  peer.showWindows = (workspace, chosen) => { assert.equal(workspace, WORKSPACE); selections.push(chosen); };
+  peer.shareControl = (workspace, device, call) => {
+    assert.equal(workspace, WORKSPACE);
+    assert.equal(device, host);
+    sent.push(call);
+  };
+  peer.takeWindowEvents = () => packets.splice(0);
+  peer.windowPageImage = () => Uint8Array.of(92);
+  const stopOffers = session.windows.onPages(rows => readings.push(rows));
+  const frame = {viewport: {x: 320, y: 240}, items: []};
+  const painted = {from: host, tab: BigInt(tab), track: 'page', sequence: 1, body: JSON.stringify(frame)};
+  let bytes;
+  const watch = () => session.windows.watch({
+    ...page, width: 320, height: 240, onControl: c => controls.push(c),
+    onPage(drawing, readImage) { frames.push(drawing); bytes = readImage; },
+    onEnd: cause => retired.push(cause),
+    onFrame() { assert.fail('a page never falls back to a picture'); },
+  });
+  assert.deepEqual(readings.at(-1), [page]);
+  assert.deepEqual(selections, [], 'an offer subscribes to nothing');
+  packets.push(painted);
+  peer.emit();
+  assert.deepEqual(frames, []);
+  const leave = watch();
+  assert.equal(selections.at(-1), '[{"device":"' + host + '","tabs":[' + tab + ']}]');
+  assert.ok(sent.at(-1).includes('"tab":' + tab));
+  session.windows.sendInput({host, tab, event: {type: 'wheel', deltaX: 0, deltaY: -90}});
+  assert.equal(sent.length, 1, 'a viewer cannot scroll the owner before page announcement');
+  const announcement = {Page: {tab: BigInt(tab), app_id: page.app}};
+  packets.push(
+    {...painted, from: '62'.repeat(32)},
+    {...painted, tab: 1},
+    {...painted, track: 'share', body: announcement},
+    {...painted, track: 'window', body: new Uint8Array()},
+    painted,
+  );
+  peer.emit();
+  assert.deepEqual(controls, [announcement]);
+  assert.deepEqual(frames, [frame]);
+  assert.deepEqual(bytes('hash'), Uint8Array.of(92));
+  packets.push({...painted, sequence: 4, body: null});
+  peer.emit();
+  assert.equal(frames.at(-1), null, 'a missing base clears the displayed page');
+  assert.ok(sent.at(-1).includes('"Keyframe"'));
+  leave();
+  assert.equal(bytes('hash'), undefined, 'even delayed image loads lose access');
+  assert.equal(selections.at(-1), '[]');
+  assert.deepEqual(retired, ['left']);
+  watch();
+  leave(); // a stale close cannot close the new watch
+  packets.push(painted);
+  peer.emit();
+  assert.deepEqual(frames.at(-1), frame);
+  grants = [];
+  packets.push(painted);
+  peer.emit();
+  assert.deepEqual(readings.at(-1), []);
+  assert.equal(frames.length, 3, 'no buffered frame after the grant was revoked');
+  assert.deepEqual(retired, ['left', 'ended']);
+  assert.throws(watch, /no longer shared/);
+  grants = [page];
+  peer.emit();
+  assert.equal(selections.at(-1), '[]', 'a new share never re-subscribes the viewer');
+  watch();
+  packets.push({...painted, track: 'share', body: {Ended: {tab}}}, painted);
+  peer.emit();
+  assert.equal(frames.length, 3);
+  assert.equal(retired.at(-1), 'ended');
+  watch();
+  peer.transport = 'offline';
+  peer.emit();
+  assert.equal(retired.at(-1), 'disconnected');
+  assert.deepEqual(readings.at(-1), []);
+  assert.equal(selections.at(-1), '[]');
+  peer.transport = 'connected';
+  peer.emit();
+  assert.deepEqual(readings.at(-1), [page]);
+  assert.equal(selections.at(-1), '[]');
+  watch();
+  grants = [{...page, sharer: 'Jess'}];
+  packets.push(painted);
+  peer.emit();
+  assert.equal(retired.at(-1), 'ended', 'a different grant on the same window needs a new watch');
+  assert.equal(frames.length, 3);
+  assert.throws(watch, /no longer shared/);
+  stopOffers();
+});
+
+test('a normal video window still routes its picture, host controls and a permitted wheel event', async () => {
+  const runtime = certifiedBySite(fakeRuntime());
+  runtime.hostInfo = async () => siteNamed();
+  const session = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
+  const peer = runtime.peer;
+  const host = '53'.repeat(32);
+  const packets = [], controls = [], frames = [];
+  peer.showWindows = () => {};
+  peer.shareControl = (_workspace, _host, call) => controls.push(JSON.parse(call));
+  peer.takeWindowEvents = () => packets.splice(0);
+  const stop = session.windows.watch({host, tab: 49, width: 500, height: 360, onFrame: bytes => frames.push([...bytes])});
+  packets.push({from: host, tab: 49, track: 'window', body: Uint8Array.of(1, 2, 3)});
+  peer.emit();
+  assert.deepEqual(frames, [[1, 2, 3]]);
+  session.windows.sendInput({host, tab: 49, event: {type: 'wheel', deltaX: 0, deltaY: 200}});
+  assert.equal(controls.at(-1).Input.event.PointerAxis.dy, 200);
+  stop();
+});
+
+test('a quiet page stays visible while its owner answers and clears if the owner disappears', async t => {
+  const runtime = certifiedBySite(fakeRuntime());
+  runtime.hostInfo = async () => siteNamed();
+  const session = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
+  const peer = runtime.peer;
+  const host = '81'.repeat(32);
+  const tab = '97';
+  const offer = {host, tab, app: 'so.tilo.browser'};
+  const packets = [], end = [], drawings = [], requests = [];
+  peer.sharedPages = () => JSON.stringify([offer]);
+  peer.showWindows = () => {};
+  peer.shareControl = (_workspace, _host, control) => requests.push(JSON.parse(control));
+  peer.takeWindowEvents = () => packets.splice(0);
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']});
+  try {
+    session.windows.watch({...offer, width: 640, height: 480, onPage: frame => drawings.push(frame), onEnd: cause => end.push(cause)});
+    const page = {from: host, tab, track: 'share', body: {Page: {tab, app_id: offer.app}}};
+    packets.push(page);
+    peer.emit();
+    t.mock.timers.tick(2000);
+    assert.equal(requests.at(-1).Keyframe.tab, 97, 'the first whole frame can get lost without a patch');
+    packets.push(page, {from: host, tab, track: 'page', body: '{"items":[]}'});
+    peer.emit();
+    for (let i = 0; i < 5; i++) {
+      t.mock.timers.tick(2000);
+      packets.push(page);
+      peer.emit();
+    }
+    assert.deepEqual(drawings, [{items: []}], 'renewals neither clear a still page nor repaint it');
+    assert.equal(requests.filter(control => control.Keyframe).length, 1, 'a still page needs no repeated keyframes');
+    assert.deepEqual(end, []);
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(end, ['disconnected']);
+    packets.push(page);
+    peer.emit();
+    assert.equal(drawings.length, 1, 'a late announcement cannot reopen the watch');
+  } finally { t.mock.timers.reset(); }
+});

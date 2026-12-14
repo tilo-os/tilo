@@ -7,6 +7,7 @@
  */
 
 import {createWorkspaceClient, normalizeAppId} from './client.mjs';
+import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
 import {
   applyAccentToken,
   buildPeopleReading,
@@ -550,6 +551,7 @@ export function mountWebShell({
   const MAX_MOUNTED_APPS = 8;
   const mountedApps = new Map(); // slug -> handle (insertion order = LRU)
   let shellHandle = null;
+  let pageViewer = null;
   let splitHandle = null;
   let splitTarget = null;
   let activeVoiceChannel = null;
@@ -582,7 +584,7 @@ export function mountWebShell({
   doc.body.innerHTML = '';
 
   const splitStyle = doc.createElement('style');
-  splitStyle.textContent = SPLIT_STAGE_CSS;
+  splitStyle.textContent = SPLIT_STAGE_CSS + SHARED_PAGES_CSS;
   doc.head?.appendChild?.(splitStyle);
 
   const railSlot = doc.createElement('div');
@@ -800,6 +802,7 @@ export function mountWebShell({
   }
 
   function openSplitPane(target) {
+    pageViewer?.leave();
     const rawApp = typeof target === 'string'
       ? target
       : (target?.app || target?.slug || target?.id || '');
@@ -1153,6 +1156,7 @@ export function mountWebShell({
   }
 
   function openApp(appKeyOrSlug, {section = '', page = ''} = {}) {
+    pageViewer?.leave();
     const appDir = resolveAppDir(appKeyOrSlug);
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!slug) return;
@@ -1333,6 +1337,8 @@ export function mountWebShell({
   }
 
   function bindClientSubscriptions() {
+    pageViewer?.dispose();
+    pageViewer = sharedPages({container: appSlot, local: splitStage, client, locale, notify: showToast});
     unsubPresence?.();
     unsubNotifChanges?.();
     unsubNotifDurable?.();
@@ -1359,6 +1365,8 @@ export function mountWebShell({
       : (typeof entry?.switchWorkspace === 'function' ? entry.switchWorkspace : null);
 
     // Tear down all workspace-scoped views & caches before re-binding.
+    pageViewer?.dispose();
+    pageViewer = null;
     closeSplitPane();
     for (const h of mountedApps.values()) h.dispose();
     mountedApps.clear();
@@ -1611,6 +1619,9 @@ export function mountWebShell({
       overlayHere = 'none';
       updateRailWidth();
       shellHandle?.setReading('desktop:overlays', {here: 'none', spotlight: ''});
+    } else if (ev.key === 'Escape' && pageViewer?.watching) {
+      ev.preventDefault();
+      pageViewer.leave();
     }
   };
   doc.addEventListener('keydown', onKeyDown, true);
@@ -1649,6 +1660,8 @@ export function mountWebShell({
       const clean = String(nextLocale || '').trim();
       if (!clean) return;
       locale = clean;
+      pageViewer?.dispose();
+      pageViewer = sharedPages({container: appSlot, local: splitStage, client, locale, notify: showToast});
       const engine = await loadTilolangEngine();
       if (typeof engine?.mod?.set_locale === 'function') {
         engine.mod.set_locale(clean);
@@ -1672,6 +1685,7 @@ export function mountWebShell({
       unsubNotifChanges?.();
       unsubNotifDurable?.();
       notificationBridge.dispose();
+      pageViewer?.dispose();
       closeSplitPane();
       shellHandle?.dispose();
       for (const h of mountedApps.values()) h.dispose();

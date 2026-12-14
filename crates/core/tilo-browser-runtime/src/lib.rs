@@ -33,6 +33,8 @@ mod link;
 mod page_person;
 #[cfg(target_arch = "wasm32")]
 mod peer;
+#[cfg(any(target_arch = "wasm32", test))]
+mod window_pages;
 // Device revocation state for the certified peer: its tests run on the host too.
 #[cfg(any(target_arch = "wasm32", test))]
 #[cfg_attr(

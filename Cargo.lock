@@ -16069,6 +16069,7 @@ dependencies = [
  "tilo-device-identity",
  "tilo-key-group",
  "tilo-live",
+ "tilo-paint-stream",
  "tilo-peer-state",
  "tilo-reference",
  "tilo-secrets",
