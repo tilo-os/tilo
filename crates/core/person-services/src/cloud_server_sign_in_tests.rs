@@ -453,7 +453,13 @@ impl FakeFtps {
         );
         let root = tempfile::tempdir().expect("root");
         let certs = tempfile::tempdir().expect("certificates");
-        let port = free_port();
+        // Keep the socket bound from the moment the address is chosen. The
+        // first sign-in can connect even before the accept task is scheduled.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
         let passive = port.saturating_add(1)..=port.saturating_add(40);
         let root_path = root.path().to_owned();
         let generated =
@@ -468,17 +474,21 @@ impl FakeFtps {
             )])
             .expect("tls");
         cloud_source_ftps::trust_for_tests(tls);
-        let server = ServerBuilder::new(Box::new(move || {
-            Filesystem::new(root_path.clone()).expect("filesystem")
-        }))
-        .authenticator(Arc::new(PasswordAuth))
-        .passive_ports(passive)
-        .ftps(cert_path, key_path)
-        .build()
-        .expect("server");
-        let address = format!("127.0.0.1:{port}");
         runtime.spawn(async move {
-            let _ = server.listen(address).await;
+            let listener = tokio::net::TcpListener::from_std(listener).expect("FTPS listener");
+            loop {
+                let (stream, _) = listener.accept().await.expect("FTPS connection");
+                let root = root_path.clone();
+                let server = ServerBuilder::new(Box::new(move || {
+                    Filesystem::new(root.clone()).expect("filesystem")
+                }))
+                .authenticator(Arc::new(PasswordAuth))
+                .passive_ports(passive.clone())
+                .ftps(cert_path.clone(), key_path.clone())
+                .build()
+                .expect("server");
+                tokio::spawn(server.service(stream));
+            }
         });
         Self {
             port,
@@ -491,10 +501,4 @@ impl FakeFtps {
     fn url(&self) -> String {
         format!("ftps://localhost:{}/", self.port)
     }
-}
-
-/// A port nothing is listening on, for the server to take.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
-    listener.local_addr().expect("address").port()
 }
