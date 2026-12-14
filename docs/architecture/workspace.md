@@ -643,6 +643,30 @@ window resumes beyond that (an app's own small, path-free resume state) is
 the app's, and the offer never holds a surface id, local path, file contents
 or credentials.
 
+**Continuing a web page.** Opening Browser on two devices gives each its own
+page, scroll position, form and navigation history. The layout identifies a
+remote Browser window by its app and device. It carries no page title, web
+address or page record. An ordinary page in front can offer **Open here** to
+another certified device of the same person. Choosing it opens a separate
+window with the receiving device's own browser profile. It starts at the web
+address and can be used even after the other window closes. The two readers
+can keep their own pages in front, even when they share a tab group. The
+site must be reachable on the second device. Its sign-ins and the addresses
+that name local services can differ.
+
+For a page, the person's Devices record identifies the source window and
+workspace without storing the web address. When the person takes the offer,
+their receiving device requests the exact address over the authenticated
+link between the two devices. Both ends check the current device certificates
+and the offer. The source checks the foreground window again. A late answer
+or a change of page cannot open a different destination.
+
+Plain web paths, simple article anchors and a single plain search parameter
+can travel this way. Credentials, login callbacks, signed links and more
+complex URL state are excluded. A paused, private, visitor or website-account
+page makes no offer. Both devices must be reachable for the handoff.
+Watching a window gives no right to take the owner's offer.
+
 **Sharing a window.** A window of an outside program (a terminal, any Wayland
 or X client) keeps its state in its process, so its device streams that window
 alone to the members viewing it, end-to-end encrypted, only while someone
@@ -692,8 +716,8 @@ copy of a workspace only when the device holds no governance of that
 workspace: one that lives on that shell alone, which has no other device to
 tell.
 
-Every other device shows the shared window as a window that runs on the
-sharing device, and asks that device for its pictures. Where a shell already
+For a window shared as pictures, every other device shows it as a window
+that runs on the sharing device and asks that device for its pictures. Where a shell already
 lists the window as one that runs on that device, it is pictured in that tab,
 and the tab stays when the share ends: the window still runs there, and its
 tab is the layout's. Otherwise it stands in a tab of its own. Where a shell
@@ -722,25 +746,29 @@ that no longer follows the window. The shares' reading says the same of each
 such window in one word (`hosted`). Nothing here asks the window's device to
 share it: a person shares a window on the device that has it.
 
-A window whose app draws its own page, as the Browser's does, is shared as
-that page and not as a picture of it. Its app hands the session the page as a
-display list while a member's shell shows the window, the list travels the
-live session on a track of its own, sealed as the pictures are, and the device
-showing the window draws it with its own text and vector stack. Nothing of
-such a window is captured or encoded, and the device showing it sends it no
-input. Pictures of it would show a watcher what the page masks, so it is never
-shared as pictures, also not for a while: the session knows that an app draws
-its windows' pages from the app's package (`[entrypoint] window = "device"`
-with `webview` among the capabilities it requires) and from the moment the app
-says so on any of its connections, which is before it knows which window
-speaks there. A share of such a window that is asked for before its page is
-offered waits and says so (`starting`, `awaits_page`); a window of an app this
-device holds no package of, shared as pictures before its app spoke, stops
-going out as pictures in the pass the app does, and is the page's from then
-on. The page goes out in the workspace the window is shared with, whatever
-workspace its app was started in. The tile that draws the page names the page's text, each run where it
-is drawn, so a reader who cannot see the page, and a tool that lists what a
-shell shows, read what is on the screen.
+**Watching a web page.** The person at the source chooses **Share live with
+workspace**. The shell shows when the share is starting, when it is available
+and how many viewers are waiting or watching. Each eligible viewer chooses
+**Watch live** on the remote window. Focusing that window leaves it at the
+offer. The viewer follows the presenter's scroll and navigation in a
+read-only view. Their own Browser windows stay where they left them.
+
+The session publishes `available` separately from `watching`. Its `watch` and
+`unwatch` actions take the local tab and workspace. They apply to this viewer
+alone. **Leave live view** clears the viewer's page and accessible text. The
+offer remains while the share stands, so a viewer can rejoin at the current
+page. **Stop sharing** withdraws the offer for everyone. A stopped share,
+lost access or a broken stream clears the previous page. A viewer needs a
+fresh whole frame before displaying more changes.
+
+Only the window's masked display list travels on the live page track.
+The receiver draws the text and vectors and exposes the visible text at
+its drawn positions to accessibility tools. The session recognizes page
+windows from the fleet, the installed manifest (a device window requiring
+`webview`) and the app's connection. It waits for the right window's page
+while starting and never substitutes a screenshot or video. Private windows
+cannot be shared. Masking protects recognized secret fields. Other visible
+content, including ordinary text a site displays, is shared.
 
 The window's pictures travel the workspace's live session, which the device
 serving the workspace relays for its members. A device is in the live session once

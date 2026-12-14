@@ -473,12 +473,10 @@ else and no other device ever held it, and its versions go with it, so a window 
 nothing of the page behind, and a device killed with the window open leaves nothing either:
 
 ```
-/// A private window closed: its page goes with it.
-closed action close_private_page(p: Page) {
-    if not p.shared {
-        let b = root Browser
-        b.pages.remove(p)
-    }
+/// Closing the window releases its local page and the records owned by that page.
+closed action close_page(p: Page) {
+    let b = root Browser
+    b.pages.remove(p)
 }
 ```
 

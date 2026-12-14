@@ -1,9 +1,9 @@
 # Hosted Browser
 
-A workspace hosted on a server that sells Linux machines (tilo.sh) opens
-Browser like any other app. Its pages run in the workspace's own VM, the one
-its Linux programs run in, and every member sees them live in the workspace.
-Agents drive them through Browser's page actions.
+Hosted Browser is designed to run pages in the workspace's Linux VM. Agents
+drive them through Browser's page actions. The ordinary desktop Browser runs
+each reader's own page and offers an optional read-only view. The confined VM
+still needs the launch and discovery work described in [The paint path](#the-paint-path).
 
 ## Where it runs
 
@@ -49,11 +49,12 @@ person**, the one whose root the deployment holds (its root file): the host
 makes itself that person's stand-in at start and certifies its sessions with
 it. That device sits in the customer's workspace, but the server confines it
 to the one Browser record and its page track; page actions on it still run
-as the calling agent, for the workspace's person. It opens the Browser window
-on the workspace's Browser record, so the window is live, published and
-subscribed like a Browser window on anyone's computer, and its page actions
-(`read_page` and the rest, on the page record `tl:so.tilo.browser:<page-id>` the open
-answered, under the window's provider) are the ones Browser already has.
+as the calling agent, for the workspace's person. The placement record
+identifies the confined window. Its live provider publishes a separate
+`tl:so.tilo.browser:<page-id>` for the page in that window. Opening waits
+for the provider to expose the page and returns its address. Page actions
+such as `read_page` are routed to that provider and page under the original
+caller's grants. A stale page address cannot control a replacement window.
 
 ### git
 
@@ -213,8 +214,8 @@ workspace's Linux turn
    takes it, the open waits and says so once.
 2. The device that takes it opens Browser with the material below, asking its
    hosted-VM service, which wakes the VM and starts the session.
-3. The session joins the workspace and opens the window; opening Browser
-   again attaches to it.
+3. The session joins the workspace and opens the window in a visitor profile.
+   Opening Browser again attaches to it once its page is ready.
 
 ### What the session in the VM is handed
 
@@ -336,12 +337,20 @@ action the person did not allow is never counted.
 
 ## The paint path
 
-A web page is foreign content, so its drawing is the one thing sent to
-viewers: the session publishes the page's paint stream
-(`crates/engines/paint-stream`) as one track per Browser window
-(`tilo-page/1`) on the workspace's live scope, only while someone views it,
-and a member's window draws it with `ui::webview::paint::PageRenderer`. No
-video is streamed.
+On a verified workspace device the presenter chooses **Share live with workspace**
+and each authorized viewer chooses **Watch live**. While someone watches, the session publishes
+the masked display list from `crates/engines/paint-stream` on the window's
+page track. The viewer draws that page locally. Leaving or losing the
+grant clears its contents, including accessible text. A viewer cannot send
+input through this stream. The agent's actions still follow the separate
+permissions on the live provider. A private window cannot offer this view.
+
+The confined VM has two additional requirements. It has no local workspace
+copy, and its shell requests go to the host while its launch queue lives on
+the guest. A viewer also needs a verified association between the placement
+and the publishing device. Until both are available, a successful placement
+or page action alone does not establish that a member can watch that VM.
+Ordinary workspace membership and page grants still apply.
 
 ## Billing
 

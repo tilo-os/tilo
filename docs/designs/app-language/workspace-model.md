@@ -153,6 +153,14 @@ default view note_editor for Note
   Where the documents are items of the workspace's one library (PDFs, artworks), the header
   names the collection, `(document: library.documents)`: the library stays shared and named
   whole, and each window holds one of its items.
+- A page engine can serve a document from a collection whose item type declares
+  `readers: author here`. A fresh window runs the root's single-parameter primary action
+  returning that type. A new tab of the window runs the equivalent primary action on its
+  current item, so the app can carry over the page's mode. A launch on a particular item,
+  file or link skips the fresh document. Reading a catalogue creates none.
+  The root's `on show(item: Page)` selects the document in a `kept` slot. Opening it runs
+  its `opened action` before the engine draws it, and closing the window runs its
+  `closed action`. A second document gets its own window and engine.
 - `open(r)` is an action usable from views and from actions.
 
 ## 9. The layout is a resource

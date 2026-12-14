@@ -11,21 +11,16 @@ The engine's side of it is specified in
 
 ## Where a page lives
 
-A page lives in one engine process on one device: its script heap, cookies
-and storage never leave it. Everything else is a way of reaching that one
-page.
+Each Browser window has its own page engine on one device. Opening Browser
+elsewhere starts a separate window. Two readers can scroll, fill forms and
+follow links independently. The site may still sync its own data when both
+readers are signed into the same account.
 
-- **Seeing it.** Other devices receive what the page looks like: the live
-  picture of its window. Nobody receives a second copy of the page to run.
-- **Acting on it.** Every actor acts through the page's published actions on
-  `browser.page` (read, click, fill, select, press, submit and the rest). An
-  agent on this device, an agent on another of the person's devices and a
-  script all come through that one action API, decided by the person's policy like
-  any other action.
-
-So "two machines in one tab" is not two pages kept in step. It is one page,
-seen from two places and acted on through one API. There is no state to
-merge, and nothing to diverge.
+**Open here** opens a web address on another of the person's devices.
+**Watch live** follows a particular shared window. It draws a masked display
+list and takes no input. Actions on the original page go through the published
+action API under the caller's permissions. Watching grants no authority to
+issue them. See [Other devices](#other-devices).
 
 ## Actors
 
@@ -49,9 +44,9 @@ ones that work from different devices. Nothing in an entry tells apart two
 sessions on one device; the record's history does, where each change is
 authored by the session that did it.
 
-Direct input is not an action. A person typing into the page, at the device
-or through a shared window, is the page's own input and is told apart from
-every actor's actions.
+Typing at the device running the window is direct page input. The engine
+distinguishes that input from an actor's actions. A live viewer has no
+keyboard or pointer control of the page.
 
 ## What the tab guarantees
 
@@ -83,29 +78,12 @@ never in the record, and nor is text the page refused. Reading the page
 takes no place in it. The record answers at once whatever the page is doing,
 so a reviewer is never queued behind the agents they are watching.
 
-**The record is a resource.** It is `browser.page-record`, a record Browser
-keeps in the workspace it is open in, beside its browsing history. Each
-action is one change of it, added after the tab's others as the action ends
-and authored by the actor the action system admitted. Only the tab's window
-adds to it, and only what its engine listed. Setting an action down is the
-Browser's own writing, not an action of the record: no caller is offered it,
-and the record's action API refuses it by name, as a value and in a group, from an
-agent and from the person alike. So nobody sets down an action the engine
-did not list, under their own name or another's. An entry names the device
-the action system gave for the actor it is written as, and no other: one
-that names another device, or a device where the action system gave none,
-is refused. The change that sets an action down carries that device too, so
-the record's history says it of each step. History steps through a tab
-action by action, a
-recording is a stretch of that log ([session replay](session-replay.md)),
-and the person's other devices read the same record. Reading the record
-answers from the resource, so it answers after the engine started again or
-when the engine does not answer; what is running and how many wait still
-come from the engine. A reopened window goes on with its tab's record, and
-the place an answer names is the place in that record. A private window
-keeps none. A tab keeps its newest 1000 actions and the record its 32 most
-recently used tabs; what goes beyond leaves the record's state, counted as
-dropped, and stays in its history.
+**Page activity belongs to the window.** Browser keeps its page and its
+action list in a device-local resource. Page actions go to the window serving
+that page. Closing it removes the resource and its local history, including
+any private download entries owned by it. A new page starts a fresh action
+list. The person's browsing history and the workspace's saved bookmarks have
+separate lifetimes and readers.
 
 **The window knows who an actor is for as long as it needs to.** The engine
 knows an actor by its name alone, so the tab's window keeps whom the action
@@ -421,10 +399,12 @@ its connection offered; one that names another window is refused and
 published as nobody's. A window whose toolkit predates this names no window
 in its frames, which are its connection's page all the same.
 
-**Who is sent it.** The workspace's live session takes any member's ask for
-any window's page track. The session publishes the page of a window shared
-as its page and of no other, and asks no other window's app for one: a
-device that asks for the page of a window nobody shared is sent nothing.
+**Who is sent it.** A share offers a particular window to eligible workspace
+members. A viewer explicitly requests that window in that workspace. The host
+checks the member, current window grant and device before publishing. A
+subscription alone does not start the stream. Private windows never offer
+their pages. Leaving discards the frame, image cache and accessible text on
+that viewer. The next watch starts with a fresh whole page.
 
 **How large a page may be.** The page handed over is the whole document, not
 the part in view. Measured on the engine, in a window of 1280 by 800: a
@@ -523,104 +503,50 @@ remembered is a form's shape, never what anyone answered.
 
 ## Other devices
 
-A Browser window is a window of the device whose engine holds its page, and of
-no other. Browser says so of its windows in its manifest (`[entrypoint] window
-= "device"`), and the session does the rest for any app that says it: the
-device writes the window into the workspace's layout as one that runs on it,
-and every other shell lists it as that device's window and starts no Browser
-for it ([Workspaces](workspace.md), "Sharing a window"). What Browser keeps in
-records (bookmarks, history, the tab's record, continuing a page on another
-device) is unchanged: that is the Browser's records, not its window.
+A Browser window runs on the device that opened it. Other shells can show
+the app and device in the shared layout without opening a browser or learning
+the address. Each window's local page record uses `readers: author here`.
+Browser windows use the system's [continuity and window sharing
+actions](workspace.md), as follows.
 
-Two things carry a tab to other devices, and both are the session's, not the
-Browser's.
+- **Open here** asks the source for the exact HTTP(S) address and opens
+  it in a separate browser on one of the person's own devices. The offer
+  stores no URL. Simple searches and article sections keep their destination.
+  The handoff carries no cookies, form values, navigation stack or scroll
+  offset. A private, visitor, paused or website-account window makes no offer.
+- **Share live with workspace** offers one window. An eligible viewer
+  chooses **Watch live** to follow scroll and navigation. The masked
+  display list travels through the live session to the read-only viewer.
+  Ordinary page content and plain text fields are visible. Masking cannot
+  identify sensitive words that a site prints as ordinary text.
+- **Leave live view** ends one viewer's participation. They can join again
+  while the offer stands. **Stop sharing** ends the offer and clears the
+  page for everyone. These choices leave separate browsers alone.
+- **Actions** still require the authority to act on the source window.
+  A remote agent uses the desktop's MCP server with a verified identity
+  and receives only the permissions granted to it.
 
-- **Seeing and typing.** The person shares the tab's window with the
-  workspace (the session's `share`, which takes the window's tab and
-  finds the window itself). Each member who shows it receives the
-  window's live picture, the engine's own pixels, and their pointer and
-  keys reach the page through a seat of their own while the person
-  allows it. What they type is direct input to the page. Several members
-  view one window at once, each a viewer of its own: one who stops
-  viewing ends their own picture, seat and reach, and nobody else's.
-- **Acting.** An agent on another of the person's devices connects to the
-  desktop's MCP server and works there under a name of its own, as an agent
-  on the desktop itself does. Its page actions take their turn in the tab,
-  are recorded under that name with the device the MCP server verified it came
-  from (see "Actors"), and the person is asked before one that acts on the
-  page unless they let that agent go on.
+A new tab from a private window, whether opened by the page, from the menu
+or by pressing Ctrl+T, gets a disposable profile. Closing that window clears
+its download entries and excludes the page from the shell's reopen list.
 
-So two agents on two machines in one tab are two connections to one
-desktop's MCP server, and a third machine is a third. Nothing is merged.
+For a page download the system asks for approval on the originating device.
+Chromium finishes the original response using that page's profile. Only the
+window receiving it shows progress and can cancel it. Closing the page while
+it is receiving the file or awaiting a destination withdraws the request.
+The system picker receives the completed file. Browser records a save only
+after the picker confirms the write.
 
-What checks this: the session's window share tests run three sessions, one
-sharing a window and two viewing it. The remote end-to-end run
-(`scripts/e2e-remote/run.py`) has an agent on one machine work on another
-through its MCP server under its own name, and carries three steps for the tab:
-two machines, then three, answer one form in one Browser tab while the
-tab's person reads who set each field; and the tab's record and that review
-name, beside each agent that came from another machine, the device it came
-from, by its whole key and its name, and none beside the tab's own agent.
-The device's way to the tab is checked in parts on one machine: the server's
-run keeps the device its connection's certificate names, the broker tells an
-application that device and never one the caller names, and the Browser's
-record, its field review and its review screen keep and show it. The tab
-steps also read that the Browser's window stands live on the device that runs
-it and that no other machine opened a Browser of its own in its tab. A further
-step has one device of the person share the Browser's window by its tab and
-another hold its picture in the tab its shell lists the window in, as a window
-that runs on the sharing device, before the share, during it and after it
-ended.
+An ordinary window's finished download entry belongs to its author, like
+browsing history. A private window shows its own entries until it closes.
+In either case the file stays where the person saved it. A workspace folder
+can make the file available to people who have access to that folder.
 
-On three booted machines the three tab steps pass: two machines, then three,
-answer one form in one tab, and the record and the review name each remote
-agent's device by its key and its name and none beside the tab's own agent.
-The share step has not passed there. When it first ran, the sharing device
-said it shared the window, the other said it watched it, and no picture
-crossed. Two causes were found and are closed in the session: a device that
-did not reach the device relaying the workspace's live session when its session
-started never asked again, and a shell that listed the window as its own view
-of it had no tab to picture the shared window in. The second is held by the
-shares' own tests, which carry the workspace's governance between two
-sessions by hand.
-
-After the session came to open another device's window as each device's own
-view of it, the tab steps broke on the machines: every device started a
-Browser of its own for the tab, a second start of a running Browser opened no
-window, and the shells' launches overwrote the tab in the layout until the
-device that ran the page had no window in it. A Browser window is now written
-as a window that runs on its device, which no other device opens. The shell
-model's, the session's and the shares' own tests hold that; the machines have
-not run it yet.
-
-When it ran again the pictures crossed and then stopped: the device relaying
-the live session turned the sharing device away, and went on doing so through a
-restart of either session. A relay turns away a device whose keys are behind
-its own, and the sharing device's were. The host had been stopped and copied
-a second time; back on, it admitted the new copy, which moved the
-workspace's keys one epoch on, and it said that change once, to the members
-linked to it at that moment, before the first copy's link was up again. A
-site that hosts a workspace keeps each channel's newest frame and replays it
-to a member that comes back; a device that hosts one kept none. It now hands
-each member that links what its channels hold of the workspace, so a member
-that was away when the keys moved follows them when it is back, and the
-relay's check is as it was. The relay says why it turned a device away, in
-its journal and in its own reading of the workspace's live session (`turned_away`),
-and the device it turned away says which epoch's keys it presented
-(`presented`): the two side by side name a refusal that read alike on both
-ends before.
-
-That third cause is held by a test of real sessions in the order the
-machines were made and started (`window_share_live`), which fails without
-the change and passes with it on the tree the machines ran. On this tree
-seven of the eight tests that run real sessions do not reach the share: five
-stop where a workspace made on one device should arrive on the person's other
-one, and two where a copied machine waits for its host to take it in. The
-eighth, the one in the machines' order, reached the share and passed in the
-one run made here: the change carries over, and the tree's own tests are not
-yet a hold on it. The step has not been run on booted machines since
-(see "Not built yet"); it now judges by what the two sessions publish of the
-share, when the first picture came and again twenty seconds on.
+The session tests exercise the receiving compositor and its accessible
+text, including a lost update and a fresh whole page. The multi-machine
+scenarios in `scripts/e2e-remote/run.py` check each direction of sharing,
+including explicit watching, a changed form, password masking and clearing
+the viewer's copy when the share ends.
 
 ## The cases
 
@@ -628,9 +554,9 @@ share, when the first picture came and again twenty seconds on.
 | --- | --- |
 | Two agents, one tab | Turns, own reads, told of the other, one record |
 | Two agents, two tabs | Two pages with two records; one profile, so the site's own session (a basket, a sign-in) is shared between them |
-| Two devices, one tab | One page on the device that runs it; the other sees the shared window and types into it, and its agent acts through the desktop's MCP server |
+| Two devices, one tab | A viewer follows a shared page read-only. Opening the address locally starts a separate page. |
 | Two agents and a person | The person's typing is direct input; the review read tells the three apart |
-| Three devices, one tab | As two; each device's actor has its own read and is told of the others, and each viewer of the shared window has its own picture and seat |
+| Three devices, one tab | Each viewer chooses when to join or leave. The presenter controls navigation and scrolling. |
 
 ## Limits
 
@@ -811,10 +737,6 @@ more than it reads.
   there, except in a private window or while history is paused. It knows
   nothing a form does not show: which answer a site wants where is still the
   agent's to learn.
-- **The record across devices.** A window refuses what a caller sends; a
-  change to the record that arrives from another of the person's devices is
-  merged as that device wrote it, and is not checked against that device's
-  engine.
 - **Devices in the record: what is left.** The device is known for an agent
   whose connection works in a run of its own, which is every connection the
   server admits in a workspace that confines its agents to runs. A connection
