@@ -18,6 +18,7 @@ pub(crate) struct Faults {
 pub(crate) struct FakePlatform {
     pub disk: Disk,
     pub volume: Option<SystemVolume>,
+    btrfs: Option<crate::backend::platform::LinuxBtrfsVolume>,
     pub vars: BTreeMap<String, Vec<u8>>,
     pub firmware_available: bool,
     blocks: HashMap<u64, Vec<u8>>,
@@ -39,6 +40,7 @@ impl FakePlatform {
         Self {
             disk,
             volume,
+            btrfs: None,
             vars,
             firmware_available: true,
             blocks: HashMap::new(),
@@ -157,6 +159,10 @@ impl Platform for FakePlatform {
 
     fn system_volume(&self) -> IoResult<Option<SystemVolume>> {
         Ok(self.volume.clone())
+    }
+
+    fn linux_btrfs_volume(&self) -> IoResult<Option<crate::backend::platform::LinuxBtrfsVolume>> {
+        Ok(self.btrfs.clone())
     }
 
     fn shrink_system_volume(&mut self, partition_guid: &str, to_bytes: u64) -> IoResult<()> {
@@ -1139,6 +1145,31 @@ mod tests {
                 .unwrap_or_else(|r| panic!("resume after crash {k}: {r}"));
             assert_staged(&p, &w);
         });
+    }
+
+    #[test]
+    fn elevation_discovers_the_retained_btrfs_root_on_a_free_space_install() {
+        let basis = plan::tests::btrfs_basis();
+        let mut p = FakePlatform::new(basis.disk, None);
+        let original = p.disk.partitions.clone();
+        let w = world(&p);
+        assert!(w.request.plan.shrink.is_none());
+
+        let volume = basis.linux_btrfs_volume.unwrap();
+        let mut changed = volume.clone();
+        changed.kernel_partition_bytes = 0;
+        p.btrfs = Some(changed);
+        assert_eq!(
+            apply(&mut p, &w, Action::Stage).unwrap_err().code,
+            codes::PLAN_STALE
+        );
+        assert_eq!(p.mutations, 0);
+
+        p.btrfs = Some(volume);
+        apply(&mut p, &w, Action::Stage).unwrap();
+        assert_staged(&p, &w);
+        apply(&mut p, &w, Action::Remove).unwrap();
+        assert_eq!(p.disk.partitions, original);
     }
 
     #[test]

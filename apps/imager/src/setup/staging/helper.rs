@@ -950,6 +950,11 @@ impl Engine<'_> {
         }
         match (&current.linux_btrfs_volume, &expected.linux_btrfs_volume) {
             (None, None) => {}
+            // Only the elevated probe can discover a mounted Btrfs root.
+            // The reviewed free-space plan cannot resize it. Require its
+            // geometry to agree with the unchanged GPT above, and still
+            // reproduce the plan from the original review below.
+            (Some(_), None) if plan.shrink.is_none() && current.valid_retained_btrfs() => {}
             (Some(c), Some(e))
                 if same_linux_volume(c, e)
                     && c.size_bytes == e.size_bytes

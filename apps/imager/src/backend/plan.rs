@@ -93,6 +93,15 @@ impl Plan {
 }
 
 impl Basis {
+    /// Check newly visible filesystem facts against the retained partition map
+    /// without using them to choose a different placement.
+    pub(crate) fn valid_retained_btrfs(&self) -> bool {
+        self.linux_btrfs_volume.is_some()
+            && Geometry::of(&self.disk)
+                .and_then(|geometry| Capacity::of(self, geometry))
+                .is_ok()
+    }
+
     /// Only Windows reports `system_volume`: `New-Partition` cannot set a GUID there, `sfdisk`
     /// can.
     ///
