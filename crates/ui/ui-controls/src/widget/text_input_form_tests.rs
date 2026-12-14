@@ -521,6 +521,64 @@ tilo_test_env::scenario! {
         Widget::sync(&mut input, &document, &automerge::ROOT);
         assert_eq!(input.value(), "fresh");
         assert_eq!(&*changes.borrow(), &["abc", "fresh"]);
+
+        // Enter can arrive before another app has served the clipboard.
+        // Never open the previous address. Only a successful paste can submit.
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let edited = events.clone();
+        let sent = events.clone();
+        let address = tilo_ui_base::LocalState::new("old.example".to_owned());
+        let mut field = TextInput::from_state(&address)
+            .on_change(move |value| edited.borrow_mut().push(("edit", value.to_owned())))
+            .on_submit(move |value| sent.borrow_mut().push(("submit", value.to_owned())));
+        field.set_focus(true);
+        let paste_and_enter = |field: &mut TextInput, doc: &mut AutoCommit| {
+            field.select_all();
+            assert!(drive(field, doc, &char_key("v"), mods(true, false)));
+            let reply = clipboard.0.lock().unwrap().take().unwrap();
+            assert!(drive(field, doc, &named_key(NamedKey::Enter), mods(false, false)));
+            Widget::sync(field, doc, &automerge::ROOT);
+            assert!(!field.take_submit());
+            assert!(events.borrow().is_empty());
+            reply
+        };
+        for denied in [None, Some("\r\n".to_owned())] {
+            paste_and_enter(&mut field, &mut document).send(denied).unwrap();
+            Widget::sync(&mut field, &document, &automerge::ROOT);
+            assert_eq!(field.value(), "old.example");
+            assert!(!field.take_submit());
+        }
+        let late = paste_and_enter(&mut field, &mut document);
+        field.window_focus_changed(false);
+        field.window_focus_changed(true);
+        let _ = late.send(Some("stale.example".into()));
+        Widget::sync(&mut field, &document, &automerge::ROOT);
+        assert_eq!(field.value(), "old.example");
+        let late = paste_and_enter(&mut field, &mut document);
+        address.set("changed.example".into());
+        late.send(Some("stale.example".into())).unwrap();
+        Widget::sync(&mut field, &document, &automerge::ROOT);
+        assert_eq!(field.value(), "changed.example");
+
+        let next = paste_and_enter(&mut field, &mut document);
+        next.send(Some("next.example".into())).unwrap();
+        Widget::sync(&mut field, &document, &automerge::ROOT);
+        assert!(field.take_submit());
+        Widget::sync(&mut field, &document, &automerge::ROOT);
+        assert!(!field.take_submit());
+        assert_eq!(field.value(), "next.example");
+        assert_eq!(
+            &*events.borrow(),
+            &[("edit", "next.example".to_owned()), ("submit", "next.example".to_owned())]
+        );
+        events.borrow_mut().clear();
+        let late = paste_and_enter(&mut field, &mut document);
+        drive(&mut field, &mut document, &char_key("x"), mods(false, false));
+        let _ = late.send(Some("stale.example".into()));
+        Widget::sync(&mut field, &document, &automerge::ROOT);
+        assert_eq!(field.value(), "x");
+        assert!(!field.take_submit());
+        assert_eq!(&*events.borrow(), &[("edit", "x".to_owned())]);
     }
 
 }

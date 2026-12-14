@@ -587,6 +587,8 @@ struct PendingPaste {
     text: zeroize::Zeroizing<String>,
     caret: TextPosition,
     anchor: usize,
+    /// Enter was pressed before the clipboard replied. It belongs to this edit.
+    submit: bool,
 }
 
 /// Colours spans of a field's text from the theme: each `(range, colour)`
@@ -3697,6 +3699,7 @@ impl TextInput {
         self.repaint = true;
         self.disabled = on;
         if on {
+            self.pending_paste = None;
             self.is_dragging = false;
             self.is_hovered = false;
         }
@@ -4730,13 +4733,14 @@ impl TextInput {
             text: zeroize::Zeroizing::new(self.text.clone()),
             caret: self.core.caret_position(),
             anchor: self.core.anchor(),
+            submit: false,
         });
         self.poll_pending_paste();
     }
 
-    fn poll_pending_paste(&mut self) -> bool {
+    fn poll_pending_paste(&mut self) {
         let Some(pending) = self.pending_paste.as_ref() else {
-            return false;
+            return;
         };
         if self.disabled
             || self.text != *pending.text
@@ -4745,22 +4749,27 @@ impl TextInput {
             || self.core.has_preedit()
         {
             self.pending_paste = None;
-            return false;
+            return;
         }
         let paste = match pending.result.try_recv() {
             Ok(value) => value,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
+        let submit = pending.submit;
         self.pending_paste = None;
-        if let Some(paste) = paste {
-            let cleaned = self.clean_pasted_text(&paste);
-            if !cleaned.is_empty() {
-                self.insert_str(&cleaned);
-                return true;
-            }
+        let Some(paste) = paste else { return };
+        let cleaned = self.clean_pasted_text(&paste);
+        if cleaned.is_empty() {
+            return;
         }
-        false
+        self.insert_str(&cleaned);
+        // Publish the edit before an action reads it. A refused edit restores
+        // the old text, which must never be submitted in place of the paste.
+        self.notify_user_change(false);
+        if submit && self.is_focused && self.enter_submits && !self.effectively_disabled() {
+            self.fire_submit();
+        }
     }
 
     fn clean_pasted_text(&self, paste: &str) -> String {
@@ -5131,9 +5140,6 @@ impl Widget for TextInput {
     /// that do move (a paste landing, a bound value replaced) are theirs to
     /// raise below.
     fn sync(&mut self, state: &AppModel, root: &ModelPath) {
-        if self.poll_pending_paste() {
-            self.notify_user_change(false);
-        }
         let (state, _) = tilo_ui_base::doc::document_ref(state, root);
         let local_value = self
             .local_state
@@ -5141,15 +5147,6 @@ impl Widget for TextInput {
             .and_then(tilo_ui_base::local_state::LocalBinding::poll);
         if let Some(value) = local_value {
             self.set_text(&value);
-        }
-        if self.action.is_none()
-            && self.dirty
-            && let Some(buffer) = &self.external_buffer
-            && let Ok(mut value) = buffer.lock()
-        {
-            value.zeroize();
-            value.push_str(&self.text);
-            self.dirty = false;
         }
         if let Some(locate) = &self.locate_text {
             let located = locate(state);
@@ -5162,6 +5159,17 @@ impl Widget for TextInput {
         }
         if self.bound_text.is_some() {
             let _ = self.adopt_bound_text(state);
+        }
+        // A concurrent change of the bound value invalidates a waiting paste.
+        self.poll_pending_paste();
+        if self.action.is_none()
+            && self.dirty
+            && let Some(buffer) = &self.external_buffer
+            && let Ok(mut value) = buffer.lock()
+        {
+            value.zeroize();
+            value.push_str(&self.text);
+            self.dirty = false;
         }
     }
 
@@ -5595,9 +5603,7 @@ impl Widget for TextInput {
         {
             self.observe_caps(text, ctx.modifiers.state().shift_key());
         }
-        if matches!(event,
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed
-        ) || matches!(
+        if matches!(
             event,
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,

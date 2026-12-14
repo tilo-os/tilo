@@ -406,6 +406,22 @@ impl TextInput {
             return;
         }
 
+        // A fast paste followed by Enter is one ordered interaction. Keep
+        // that Enter with the reply so moving away cancels both together.
+        if let Some(paste) = self.pending_paste.as_mut() {
+            if matches!(logical_key, Key::Named(NamedKey::Enter))
+                && self.enter_submits
+                && !shift
+                && !self.completion.is_open()
+                && !self.core.has_preedit()
+            {
+                paste.submit = true;
+                *handled = true;
+                return;
+            }
+            self.pending_paste = None;
+        }
+
         // Find, while a find's field has the keyboard: the search asks for its next step rather
         // than the field typing the control character.
         if ctrl
