@@ -426,6 +426,7 @@ d-r7exe3by = Seitenfenster
     .w-new-page = Neue Seite
 
 d-vsaswu4a = Seitenansicht
+    .w-printing = Drucken
     .w-type-your-answer = Antwort eingeben
     .w-downloads = Downloads
     .w-find-this-page-s-logins = Anmeldungen dieser Seite suchen
@@ -503,7 +504,6 @@ d-hrrh2wc2 = Ladefortschritt der Seite
 
 d-bhn6ixt3 = Anmeldungen der Seite
     .w-logins = Anmeldungen
-    .w-printing = Drucken
     .w-saved-logins = Gespeicherte Anmeldungen
     .w-save-the-login = Anmeldung speichern
     .w-logins-on-this-page = Anmeldungen auf dieser Seite
@@ -1554,8 +1554,11 @@ d-y2b7rzoy-f = F
 
 d-y2b7rzoy-a = A
 
+d-2azjviin = Anmeldedaten der Seite zurücksetzen
+    .doc = Vergisst die Formulare, Anmeldenamen und noch nicht gespeicherten Anmeldedaten der vorherigen Seite.
+
 d-fnrvkh2d = Anmeldedaten merken
-    .doc = Schreibt, was der Anmeldespeicher des Motors geantwortet hat, in den Eintrag der Seite: die Formulare und Konten, die er aufgelistet hat, die Aufzeichnung, die er gemacht hat, und seine eigenen Worte.
+    .doc = Behält die Antworten nur für die aktuelle Seite.
 
 d-fnrvkh2d-did = Tat
 

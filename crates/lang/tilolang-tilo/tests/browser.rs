@@ -31,6 +31,7 @@ pub(crate) mod cases {
         asked: Rc<RefCell<Vec<Json>>>,
         asks: Rc<RefCell<Json>>,
         next_navigation: Rc<RefCell<Option<Json>>>,
+        visitor: Rc<std::cell::Cell<bool>>,
     }
 
     impl Page {
@@ -71,6 +72,9 @@ pub(crate) mod cases {
             self.asked.borrow_mut().push(ask);
             if op == "asks" {
                 return Ok(self.asks.borrow().to_string());
+            }
+            if op == "sign_ins" && self.visitor.get() {
+                return Ok(json!({"ok": false, "code": "visitor"}).to_string());
             }
             if op == "navigate"
                 && let Some(answer) = self.next_navigation.take()
@@ -413,10 +417,20 @@ pub(crate) mod cases {
 
     /// The engine's `remember_credential` answer, naming what it did and what it holds.
     fn answered(did: &str, capture: &str, accounts: &str) -> Vec<(&'static str, Value)> {
+        login_answer(did, capture, accounts, "", false)
+    }
+
+    fn login_answer(
+        did: &str,
+        capture: &str,
+        accounts: &str,
+        message: &str,
+        late: bool,
+    ) -> Vec<(&'static str, Value)> {
         vec![
             ("did", Value::text(did)),
             ("success", Value::Bool(true)),
-            ("message", Value::text("")),
+            ("message", Value::text(message)),
             (
                 "forms",
                 Value::text(r#"[{"form":"1","username":"ada","kind":"current-password"}]"#),
@@ -424,8 +438,96 @@ pub(crate) mod cases {
             ("accounts", Value::text(accounts)),
             ("capture", Value::text(capture)),
             ("username", Value::text("ada")),
-            ("late", Value::Bool(false)),
+            ("late", Value::Bool(late)),
         ]
+    }
+
+    fn report_site_logins(b: &Browser, late: bool) {
+        let accounts = r#"[{"account":"vault.item:a","username":"ada@example.org","own":true}]"#;
+        for did in ["discover", "list", "capture"] {
+            b.page(
+                "remember_credential",
+                &login_answer(did, "7", accounts, "Choose a login", late),
+            );
+        }
+    }
+
+    fn no_site_logins(b: &Browser) {
+        for collection in ["login_forms", "login_accounts"] {
+            assert_eq!(b.read(&b.opened, collection), Value::List(Vec::new()));
+        }
+        assert_eq!(b.text(&b.opened, "login_notice"), "");
+        assert_eq!(b.text(&b.opened, "capture"), "");
+        let view = b.page_view();
+        assert!(plain_button(&view, "Fill").is_none());
+        assert!(plain_button(&view, "Save this login").is_none());
+        assert!(!dump(view.tree()).contains("ada@example.org"));
+    }
+
+    #[test]
+    fn login_names_and_captures_belong_only_to_the_current_document() {
+        let b = Browser::new();
+        b.page(
+            "went_to",
+            &[("url", Value::text("https://example.org/login"))],
+        );
+        report_site_logins(&b, false);
+        assert_eq!(b.text(&b.opened, "capture"), "7");
+        assert!(plain_button(&b.page_view(), "Fill").is_some());
+        b.page(
+            "navigate",
+            &[("url", Value::text("https://other.example/login"))],
+        );
+        no_site_logins(&b);
+        report_site_logins(&b, true);
+        no_site_logins(&b);
+
+        // An old save must not spend a capture from the new document.
+        b.page("remember_credential", &answered("capture", "8", "[]"));
+        b.page(
+            "remember_credential",
+            &login_answer("save", "", "[]", "Old result", true),
+        );
+        assert_eq!(b.text(&b.opened, "login_notice"), "");
+        b.page("save_login", &[]);
+        let saved = b.page.last();
+        assert_eq!(saved["capture"], "8");
+        assert_eq!(saved["origin"], "https://other.example");
+        b.page("remember_credential", &answered("save", "", "[]"));
+        no_site_logins(&b);
+
+        // A link, a reload and a replacement document at the same address all end the
+        // previous document's login controls, including a pending capture.
+        report_site_logins(&b, false);
+        b.page(
+            "went_to",
+            &[("url", Value::text("https://other.example/next"))],
+        );
+        no_site_logins(&b);
+        report_site_logins(&b, false);
+        b.page("reload", &[]);
+        no_site_logins(&b);
+        report_site_logins(&b, false);
+        b.page("remember_credential", &answered("reset", "", "[]"));
+        no_site_logins(&b);
+    }
+
+    #[test]
+    fn private_child_and_visitor_windows_ignore_login_notes() {
+        let mut b = Browser::new();
+        let private = returned_ref(b.run("new_private_page", &[("b", Value::resource(&b.root))]));
+        b.opened = returned_ref(b.run("new_related_page", &[("p", Value::resource(&private))]));
+        b.page("opened_page", &[]);
+        assert_eq!(b.read(&b.opened, "private_window"), Value::Bool(true));
+        report_site_logins(&b, false);
+        no_site_logins(&b);
+
+        let b = Browser::new();
+        b.page.visitor.set(true);
+        b.page("opened_page", &[]);
+        assert_eq!(b.read(&b.opened, "visitor"), Value::Bool(true));
+        report_site_logins(&b, false);
+        no_site_logins(&b);
     }
 
     /// The page's login is found, captured and saved under the vault's name.

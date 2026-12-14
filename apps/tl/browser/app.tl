@@ -1369,6 +1369,7 @@ action refresh_page(p: Page) -> Answer uses page (
 /// asks and shows before anyone looks. A window opened for an agent opens none of them, says so,
 /// and the page browses as a visitor from then on, whichever window shows it.
 opened action opened_page(p: Page) uses page {
+    reset_page_logins(p)
     if isolated(p) {
         let _ = page.call(
             json.encode(Ask(op: if p.private_window { "private" } else { "visitor" })),
@@ -2113,9 +2114,21 @@ action note_extension_updates(p: Page, checked: Int, updated: Text, failed: Text
     }
 }
 
-/// Writes what a login action came to into the page's record: the forms the engine found, the
-/// vault's logins for the site, the capture the engine took, and their own words. The window
-/// raises it; a person, agent or script never does.
+/// The previous document's forms, login names and pending capture expire together.
+/// A navigation can report both a new address and a new document.
+agents action reset_page_logins(p: Page) {
+    if not p.login_forms.is_empty() { p.login_forms.remove_where(f -> true) }
+    if not p.login_accounts.is_empty() { p.login_accounts.remove_where(a -> true) }
+    if p.capture != "" {
+        p.capture = ""
+    }
+    if p.login_notice != "" {
+        p.login_notice = ""
+    }
+}
+
+/// Keep answers for the current document alone. The engine also reports a reset
+/// when a different document opens at the same address.
 action remember_credential(
     p: Page,
     did: Text,
@@ -2127,8 +2140,18 @@ action remember_credential(
     username: Text,
     late: Bool,
 ) {
+    if isolated(p) or late {
+        return
+    }
+    if did == "reset" {
+        reset_page_logins(p)
+        return
+    }
     p.login_notice = message
     if not success {
+        if did == "list" and not p.login_accounts.is_empty() {
+            p.login_accounts.remove_where(a -> true)
+        }
         return
     }
     if did == "discover" {
@@ -2144,13 +2167,9 @@ action remember_credential(
             p.login_accounts.insert(a)
         }
     } else if did == "capture" {
-        if success {
-            p.capture = capture
-        }
-    } else if did == "save" or did == "update" {
-        if success {
-            p.capture = ""
-        }
+        p.capture = capture
+    } else if did == "save" or did == "update" or did == "cancel" {
+        p.capture = ""
     }
 }
 
@@ -2650,6 +2669,7 @@ action arrived_at(b: Browser, url: Text) uses time {
 /// person's history unless the page's window paused it.
 action went_to(p: Page, url: Text) uses time {
     let url = normalized(url)
+    if url != p.url { reset_page_logins(p) }
     if url == "" {
         return
     }
@@ -2957,11 +2977,18 @@ fn json_number(value: json.Value, key: Text) -> Float {
 /// page's own report. What was done is written into the page's record; a call that could not be
 /// made answers with its words. Every named page action below is this one, written out.
 action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label: "Ask the page") {
-    let raw = page.call(request)
     let op = match json.parse(request) {
         .ok(value) => json_text(value, "op"),
         .err(_) => "",
     }
+    if op == "navigate"
+        or op == "reload"
+        or op == "back"
+        or op == "forward"
+        or op == "history_entry" {
+        reset_page_logins(p)
+    }
+    let raw = page.call(request)
     if p.steps.len() >= 1000 {
         if let oldest = p.steps.first() { p.steps.remove(oldest) }
     }
@@ -3745,7 +3772,12 @@ view page_view(p: Page) {
                     page_progress(p)
                     page_body(b, p, failed)
                     page_dialog(p, answer_text)
-                    page_logins(p)
+                    if not isolated(p) {
+                        page_logins(p)
+                    }
+                    if p.print_notice != "" {
+                        ui.Banner("Printing", message: p.print_notice, kind: .warning)
+                    }
                     page_site(p)
                     if not isolated(p) {
                         page_downloads(b, p)
@@ -4059,13 +4091,10 @@ view page_dialog(p: Page, answer_text: State<Text>) {
     }
 }
 
-/// The page's logins: those it holds, those saved for it, and what saving and printing said.
+/// The current document's forms, saved logins and notices.
 view page_logins(p: Page) {
     if p.login_notice != "" {
         ui.Banner("Logins", message: p.login_notice, kind: .info)
-    }
-    if p.print_notice != "" {
-        ui.Banner("Printing", message: p.print_notice, kind: .warning)
     }
     if p.capture != "" {
         row(padding: .related, gap: .related) {
