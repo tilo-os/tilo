@@ -125,7 +125,7 @@ struct Serving {
 impl Instances {
     fn chooser_for(&self, app: &str, workspace: &str) -> Option<Descriptor> {
         let serving = tilo_dialogs::chooser_service::Serving {
-            person: Some(Arc::new(MacPerson)),
+            person: Some(Arc::new(PanelPerson)),
             grants: Arc::new(ChosenGrants {
                 chosen: Arc::clone(&self.chosen),
             }),
@@ -139,12 +139,11 @@ impl Instances {
 }
 
 /// The file chooser a hosted instance of `app` in `workspace` reaches on Linux: the desktop
-/// session's own chooser where one serves, which asks the person at their window, and otherwise
-/// a connection this daemon serves where what the person chose already opens again and nobody
-/// is asked for anything new.
+/// session's chooser, or the host portal for a standalone window. Unattended instances can
+/// reopen existing grants but cannot prompt the host desktop.
 #[cfg(target_os = "linux")]
 impl Instances {
-    fn chooser_for(&self, app: &str, workspace: &str) -> Option<Descriptor> {
+    fn chooser_for(&self, app: &str, workspace: &str, host_portal: bool) -> Option<Descriptor> {
         // A session at this computer answers the person's pick: the app reaches its chooser,
         // named for the app and the workspace as the launcher names one.
         match launcher::services::resolve_chooser_bind(app, Some(workspace), false) {
@@ -155,7 +154,8 @@ impl Instances {
             }
         }
         let serving = tilo_dialogs::chooser_service::Serving {
-            person: None,
+            person: host_portal
+                .then(|| Arc::new(PanelPerson) as Arc<dyn tilo_dialogs::chooser_service::Person>),
             grants: Arc::new(ChosenGrants {
                 chosen: Arc::clone(&self.chosen),
             }),
@@ -169,12 +169,12 @@ impl Instances {
 }
 
 /// The person answers in this runtime's own file panel, shown outside the app's sandbox
-/// ([`tilo_dialogs::confined::show_in_helper`]).
-#[cfg(target_os = "macos")]
-struct MacPerson;
+/// ([`tilo_dialogs::chooser_helper::show_in_helper`]).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct PanelPerson;
 
-#[cfg(target_os = "macos")]
-impl tilo_dialogs::chooser_service::Person for MacPerson {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl tilo_dialogs::chooser_service::Person for PanelPerson {
     fn choose(
         &self,
         _caller: &tilo_dialogs::chooser_service::Caller,
@@ -186,16 +186,19 @@ impl tilo_dialogs::chooser_service::Person for MacPerson {
         let mut helper = std::process::Command::new(exe);
         helper.arg(crate::cli::CHOOSER_HELPER_ARG);
         // The helper answers nothing when the person closed the panel without choosing.
-        match tilo_dialogs::confined::show_in_helper(helper, &pick_request(question)) {
+        match tilo_dialogs::chooser_helper::show_in_helper(helper, &pick_request(question)) {
             Ok(Some(paths)) => Ok(paths),
             Ok(None) => Err(Asked::Cancelled),
-            Err(_) => Err(Asked::Failed),
+            Err(error) => {
+                tracing::warn!(%error, "the desktop file chooser failed");
+                Err(Asked::Failed)
+            }
         }
     }
 }
 
 /// The question a chooser asks, as this runtime's panel asks it.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn pick_request(
     question: &tilo_dialogs::chooser_service::Question,
 ) -> tilo_dialogs::portal::PickRequest {
@@ -819,6 +822,11 @@ impl Instances {
             processes.hold_line(instance, app, workspace, line.clone());
         }
         let is_carried = carried.is_some();
+        #[cfg(target_os = "linux")]
+        let host_portal = matches!(shows, Shows::Window)
+            && patch.is_some()
+            && !is_carried
+            && super::runs_local_apps();
         let connected = match carried {
             // Its identity connection is one nobody answers: it signs nothing as anyone here.
             Some(line) => tilo_socket::pair()
@@ -835,7 +843,9 @@ impl Instances {
                 return Err(error);
             }
         };
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(target_os = "linux")]
+        let chooser = self.chooser_for(app, workspace, host_portal);
+        #[cfg(target_os = "macos")]
         let chooser = self.chooser_for(app, workspace);
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let chooser = None;

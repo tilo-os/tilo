@@ -341,7 +341,7 @@ fn prepare(state: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn private_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn private_dir(path: &Path) -> Result<(), String> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

@@ -20,8 +20,7 @@ fn configure_profile(profile: &Path) -> io::Result<()> {
 }
 
 /// Runs this executable as the file chooser a confined app's request is
-/// shown in (macOS): a process of its own, since panels need a main-thread
-/// run loop the daemon does not have.
+/// shown in, outside the daemon that holds the device identity.
 pub const CHOOSER_HELPER_ARG: &str = "--file-chooser";
 
 /// Prints which build this is, whether it honours developer environment overrides and whether it
@@ -125,9 +124,9 @@ fn run() -> io::Result<()> {
     if first_argument_is(&arguments, FOUND_PERSON_ARG) {
         return found_person();
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if first_argument_is(&arguments, CHOOSER_HELPER_ARG) {
-        return tilo_dialogs::confined::run_chooser_helper();
+        return tilo_dialogs::chooser_helper::run_chooser_helper();
     }
     #[cfg(target_os = "macos")]
     if first_argument_is(&arguments, CONSENT_HELPER_ARG) {

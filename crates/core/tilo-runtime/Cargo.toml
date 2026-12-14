@@ -330,7 +330,7 @@ tilo-environment = { path = "../environment" }
 tilo-liveness = { path = "../../platform/liveness" }
 # The file chooser a hosted app asks this daemon for: the files a person chooses for it, kept by
 # reference, and the session's own chooser where one serves at the computer.
-tilo-dialogs = { path = "../../platform/tilo-dialogs" }
+tilo-dialogs = { path = "../../platform/tilo-dialogs", features = ["portal-client"] }
 # The workspace's trust list as a launch is handed it, and as a task's programs read it from
 # the desktop.
 tilo-control = { path = "../../desktop/control-cli" }

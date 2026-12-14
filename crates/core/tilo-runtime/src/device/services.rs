@@ -4067,13 +4067,16 @@ impl Daemon {
                 // An app whose connection stopped coming up says why in its row.
                 cache.watch_app_failures(apps.failures());
                 super::packages::follow(&cache, Arc::clone(&workspaces), serves.subscribe());
-                // What the workspaces run moves to the store's newest releases, as their person.
-                super::app_updates::follow_store(
-                    Arc::clone(&workspaces),
-                    Arc::clone(&cache),
-                    apps.failures(),
-                    serves.subscribe(),
-                );
+                // A store update under a running checkout can replace its app surface and
+                // leave the open window unable to save the files the person just chose.
+                if !crate::apps::runs_local_apps() {
+                    super::app_updates::follow_store(
+                        Arc::clone(&workspaces),
+                        Arc::clone(&cache),
+                        apps.failures(),
+                        serves.subscribe(),
+                    );
+                }
                 // Builds installed while this start ran are installed in the workspace on a
                 // thread of their own. This part keeps them: the cache answers for the process,
                 // and reads them weakly.

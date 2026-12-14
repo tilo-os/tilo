@@ -22,6 +22,11 @@
 use std::sync::{Arc, OnceLock};
 
 mod caps;
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", feature = "portal-client")
+))]
+pub mod chooser_helper;
 #[cfg(unix)]
 pub mod chooser_service;
 #[cfg(unix)]

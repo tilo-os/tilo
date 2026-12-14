@@ -46,6 +46,12 @@ pub(crate) use failures::{Failures, Retry};
 mod executor;
 pub(crate) use executor::DeviceLauncher;
 mod instances;
+
+/// `cargo app` runs the checkout's packages in a private development profile on the host desktop.
+pub(crate) fn runs_local_apps() -> bool {
+    package_store::dev_env::dev_override("TILO_LOCAL_APPS").is_some_and(|value| value == "1")
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) mod presses;
 

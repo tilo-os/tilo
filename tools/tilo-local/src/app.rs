@@ -466,7 +466,7 @@ fn start_local_daemon(repo: &Path, bin: &Path, state: &Path, runtime: &Path) -> 
 
     unmount_state_fuse(state);
     fs::create_dir_all(state.join("logs")).map_err(|error| error.to_string())?;
-    fs::create_dir_all(runtime.join("tilo")).map_err(|error| error.to_string())?;
+    crate::daemon::private_dir(&runtime.join("tilo"))?;
     let socket = runtime.join("tilo/native.sock");
     let _ = fs::remove_file(&socket);
 
@@ -494,6 +494,9 @@ fn start_local_daemon(repo: &Path, bin: &Path, state: &Path, runtime: &Path) -> 
     cmd.env("PATH", path_env)
         .env("HOME", state.join("home"))
         .env("XDG_RUNTIME_DIR", runtime)
+        .env("TILO_LOCAL_APPS", "1")
+        // With no filesystem daemon, this profile serves its own document media.
+        .env("TILO_FS_BLOB_SOCKET", runtime.join("tilo/blobs.sock"))
         .env("XDG_DATA_HOME", state.join("data"))
         .env("XDG_CONFIG_HOME", state.join("config"))
         .env("XDG_STATE_HOME", state.join("state"))
