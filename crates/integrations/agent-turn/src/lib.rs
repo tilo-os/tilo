@@ -60,6 +60,9 @@ const OUTPUT_LIMIT_RETRY: &str = "Your previous reply hit the output token limit
 /// after retrying.
 const OUTPUT_LIMIT_EMPTY: &str = "My model reached its output limit before writing a visible \
      reply. Try again, or pick a lower reasoning effort or different model.";
+const REVIEW_TRUNCATED: &str =
+    "The review reached its output limit before the finding was complete.";
+const REVIEW_EMPTY: &str = "The reviewer returned no finding.";
 /// What its person is told when the turn's spending budget is reached.
 const SPENDING_LIMIT_REACHED: &str = "I stopped: today's spending limit for me is reached. \
      Raise it in the workspace's settings to let me go on.";
@@ -280,6 +283,10 @@ pub struct Asked {
     pub history: Vec<Message>,
     /// The caller's own tools beside the workspace's, answered by [`Doing::own`].
     pub own_tools: Vec<ToolDefinition>,
+    /// An independent assessment of the supplied request alone, with no history or
+    /// follow-ups. No tools are listed or executed. Only a complete, nonempty answer
+    /// counts as a finding, even when `allow_silent` is set.
+    pub input_only: bool,
     /// Whether the model is shown the pictures a tool answers with.
     pub sees: bool,
     /// What the turn may spend, in millionths of the currency; `None` for no limit.
@@ -313,6 +320,7 @@ impl Asked {
             request: request.into(),
             history: Vec::new(),
             own_tools: Vec::new(),
+            input_only: false,
             sees: false,
             budget: None,
             most_rounds: Some(40),
@@ -330,6 +338,15 @@ impl Asked {
     fn compact_low_mark(&self) -> usize {
         self.compact_low_chars
             .unwrap_or_else(|| compact::default_low_mark(self.context_chars))
+    }
+
+    fn initial_messages(&self) -> Vec<Message> {
+        let mut messages = vec![Message::text(Role::System, self.system.clone())];
+        if !self.input_only {
+            messages.extend(self.history.iter().cloned());
+        }
+        messages.push(Message::text(Role::User, self.request.clone()));
+        messages
     }
 }
 
@@ -415,13 +432,30 @@ impl OutputLimitBudget {
         most_rounds.is_some_and(|most| round >= most.saturating_add(self.empty_retries))
     }
 
-    fn request(&self, messages: &[Message], tools: &[ToolDefinition]) -> ModelRequest {
-        ModelRequest {
+    fn request(
+        &self,
+        asked: &Asked,
+        messages: &mut [Message],
+        tools: &[ToolDefinition],
+    ) -> Result<ModelRequest, Outcome> {
+        let tool_choice = if asked.input_only {
+            // A review needs the full selection. There is no tool to recover missing evidence.
+            if messages.iter().map(compact::size).sum::<usize>() > asked.context_chars {
+                return Err(Outcome::Stopped(
+                    "The selected material exceeds this model's context limit.".to_owned(),
+                ));
+            }
+            ToolChoice::None
+        } else {
+            compact::compact_to(messages, asked.context_chars, asked.compact_low_mark());
+            ToolChoice::Auto
+        };
+        Ok(ModelRequest {
             messages: messages.to_vec(),
             tools: tools.to_vec(),
-            tool_choice: ToolChoice::Auto,
+            tool_choice,
             max_output_tokens: self.tokens,
-        }
+        })
     }
 }
 
@@ -449,12 +483,28 @@ fn on_no_calls<T>(
     if doing.stopped() {
         return Some(Outcome::Cancelled);
     }
-    if doing.waiting() {
+    if !asked.input_only && doing.waiting() {
         // Its person wrote while it answered: it goes on with that, not past it.
         return None;
     }
-    let words = words_of(response);
-    if words.is_empty() && !asked.allow_silent && !*asked_for_words {
+    let mut words = words_of(response);
+    if asked.input_only {
+        // Some local models put a reasoning block into the text channel.
+        // Neither an unfinished block nor its contents belong in a receipt.
+        if let Some(reasoning) = words.strip_prefix("<think>") {
+            let Some((_, visible)) = reasoning.split_once("</think>") else {
+                return Some(Outcome::Stopped(REVIEW_TRUNCATED.to_owned()));
+            };
+            words = visible.trim().to_owned();
+        }
+        if words.contains("<think>") || words.contains("</think>") {
+            return Some(Outcome::Stopped(REVIEW_TRUNCATED.to_owned()));
+        }
+    }
+    if words.is_empty() && asked.input_only && *asked_for_words {
+        return Some(Outcome::Stopped(REVIEW_EMPTY.to_owned()));
+    }
+    if words.is_empty() && (asked.input_only || !asked.allow_silent) && !*asked_for_words {
         *asked_for_words = true;
         messages.push(Message::text(Role::User, SAY_WHAT_YOU_DID.to_owned()));
         return None;
@@ -479,9 +529,7 @@ where
         Ok(tools) => tools,
         Err(why) => return (Outcome::Failed(why), 0),
     };
-    let mut messages = vec![Message::text(Role::System, asked.system.clone())];
-    messages.extend(asked.history.iter().cloned());
-    messages.push(Message::text(Role::User, asked.request.clone()));
+    let mut messages = asked.initial_messages();
     let mut cost = 0u64;
     let mut asked_for_words = false;
     let mut unusable = 0usize;
@@ -495,14 +543,18 @@ where
         if doing.stopped() {
             return (Outcome::Cancelled, cost);
         }
-        if let Err(why) = take_went_on(doing, &mut messages, &mut moved).await {
+        if !asked.input_only
+            && let Err(why) = take_went_on(doing, &mut messages, &mut moved).await
+        {
             return (Outcome::Failed(why), cost);
         }
         if asked.budget.is_some_and(|budget| cost >= budget) {
             return (Outcome::Stopped(SPENDING_LIMIT_REACHED.to_owned()), cost);
         }
-        compact::compact_to(&mut messages, asked.context_chars, asked.compact_low_mark());
-        let request = output_limit.request(&messages, &tools);
+        let request = match output_limit.request(asked, &mut messages, &tools) {
+            Ok(request) => request,
+            Err(stopped) => return (stopped, cost),
+        };
         let key = format!("{}:{round}", asked.key);
         let response =
             match hearing::ask(&model, request, key, later(asked.round_time), doing).await {
@@ -514,7 +566,10 @@ where
             cost = cost.saturating_add(response.cost_micros);
             doing.spent(cost);
         }
-        let calls = match read(&response, unusable) {
+        if asked.input_only && doing.stopped() {
+            return (Outcome::Cancelled, cost);
+        }
+        let calls = match read(&response, unusable, asked.input_only) {
             Read::Calls(calls) => calls,
             Read::OutputLimitEmpty if output_limit.retry_after_empty() => {
                 messages.push(Message::text(Role::User, OUTPUT_LIMIT_RETRY));
@@ -554,6 +609,10 @@ where
             return (Outcome::Answered(words), cost);
         }
     }
+    // A summary of work so far is not a finding. Do not spend another round on one.
+    if asked.input_only {
+        return (Outcome::Stopped(REVIEW_EMPTY.to_owned()), cost);
+    }
     said_where_it_got(
         &model,
         asked,
@@ -568,6 +627,9 @@ where
 
 /// The tools the model is offered: `answering`'s and the caller's own, or why there are none.
 async fn listed<T: Tools>(answering: &T, asked: &Asked) -> Result<Vec<ToolDefinition>, String> {
+    if asked.input_only {
+        return Ok(Vec::new());
+    }
     // Boxed: where the tools are answered is the caller's, and its futures stay out of the turn's.
     let mut tools = tokio::time::timeout(TOOL_TIME, Box::pin(answering.list()))
         .await
@@ -650,18 +712,34 @@ enum Read {
 }
 
 /// Read `response`, the `unusable`th answer in a row that could not be used before it.
-fn read(response: &ModelResponse, unusable: usize) -> Read {
+fn read(response: &ModelResponse, unusable: usize, input_only: bool) -> Read {
+    // Refuse even malformed or truncated calls before the ordinary retry prompt can
+    // encourage another one. Some providers send tool blocks with an EndTurn marker.
+    if input_only
+        && (response.stop_reason == StopReason::ToolCalls
+            || response
+                .message
+                .content
+                .iter()
+                .any(|block| matches!(block, Content::ToolCall(_) | Content::ToolResult(_))))
+    {
+        return Read::Ended(Outcome::Failed(
+            "An independent review cannot call tools.".to_owned(),
+        ));
+    }
     if response.stop_reason == StopReason::OutputLimit && !has_calls(response) {
         let words = words_of(response);
         return if words.is_empty() {
             Read::OutputLimitEmpty
+        } else if input_only {
+            Read::Ended(Outcome::Stopped(REVIEW_TRUNCATED.to_owned()))
         } else {
             Read::Ended(Outcome::Answered(words))
         };
     }
     match response.tool_calls() {
         Ok(calls) => Read::Calls(calls.into_iter().cloned().collect()),
-        Err(why) if unusable < MOST_UNUSABLE => Read::Again(format!(
+        Err(why) if !input_only && unusable < MOST_UNUSABLE => Read::Again(format!(
             "{UNUSABLE}: {}. Answer again, shorter: call the tools you need, or say your answer.",
             why.message
         )),
@@ -891,7 +969,8 @@ mod silent_and_output_limit_tests {
 
     use super::{
         Answer, Asked, Doing, MIN_RETRY_OUTPUT_TOKENS, Model, OUTPUT_LIMIT_EMPTY,
-        OUTPUT_LIMIT_RETRY, Outcome, STOPPED_UNFINISHED, Tools, compact, work,
+        OUTPUT_LIMIT_RETRY, Outcome, REVIEW_EMPTY, REVIEW_TRUNCATED, STOPPED_UNFINISHED, Tools,
+        compact, work,
     };
 
     struct StubTools(String);
@@ -992,6 +1071,151 @@ mod silent_and_output_limit_tests {
         )
         .await;
         (out, cost, asked.lock_recover().clone())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_independent_review_refuses_an_unoffered_call() {
+        struct Guarded;
+        impl Tools for Guarded {
+            async fn list(&self) -> Result<Vec<ToolDefinition>, String> {
+                panic!("a review must not discover live tools");
+            }
+
+            async fn call(&self, _: &str, _: Value) -> Answer {
+                panic!("a review must not invoke a workspace tool");
+            }
+        }
+        impl Doing<Guarded> for Guarded {
+            fn stopped(&self) -> bool {
+                false
+            }
+
+            async fn own(&self, _: &ToolCall) -> Option<Answer> {
+                panic!("a review must not invoke the caller's tools");
+            }
+
+            async fn went_on(&self) -> Result<Option<super::WentOn<Guarded>>, String> {
+                panic!("a review must not fetch new context");
+            }
+        }
+        let review = Asked {
+            input_only: true,
+            history: vec![Message::text(
+                Role::Assistant,
+                "Another reviewer's conclusion",
+            )],
+            own_tools: vec![ToolDefinition {
+                name: "other".into(),
+                description: "A tool supplied by the caller".into(),
+                input_schema: json!({"type":"object"}),
+            }],
+            ..Asked::new("Independent review", "Check the evidence")
+        };
+        let disguised = resp(
+            vec![
+                Content::Text {
+                    text: "Done.".into(),
+                },
+                Content::ToolCall(ToolCall {
+                    id: "2".into(),
+                    name: "other".into(),
+                    input: json!({}),
+                    extra_content: None,
+                }),
+            ],
+            StopReason::EndTurn,
+        );
+        for response in [call_resp("1"), disguised, call_resp("")] {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let model = ScriptedModel {
+                responses: VecDeque::from([response]),
+                asked: Arc::clone(&asked),
+            };
+            let (out, cost) = work(&Guarded, Arc::new(Mutex::new(model)), &review, &Guarded).await;
+            assert!(matches!(out, Outcome::Failed(ref why) if why.contains("cannot call tools")));
+            assert_eq!(cost, 10);
+            let requests = asked.lock_recover().clone();
+            let [request] = requests.as_slice() else {
+                panic!("the review has just one round");
+            };
+            assert_eq!(request.tool_choice, ToolChoice::None);
+            assert!(request.tools.is_empty());
+            assert_eq!(request.messages.len(), 2, "no earlier conversation");
+        }
+        let (out, _, _) = run_turn("", [text_resp("The evidence disagrees.")], &review).await;
+        assert_eq!(out, Outcome::Answered("The evidence disagrees.".into()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_independent_finding_needs_a_complete_visible_answer() {
+        let review = Asked {
+            input_only: true,
+            allow_silent: true,
+            ..Asked::new("Independent review", "Check the evidence")
+        };
+        let mut truncated = text_resp("The evidence suggests");
+        truncated.stop_reason = StopReason::OutputLimit;
+        for (script, expected, spent) in [
+            (
+                vec![text_resp("<think>internal</think>\nFinished.")],
+                Outcome::Answered("Finished.".to_owned()),
+                10,
+            ),
+            (
+                vec![text_resp("<think>unfinished")],
+                Outcome::Stopped(REVIEW_TRUNCATED.to_owned()),
+                10,
+            ),
+            (
+                vec![text_resp(" "), text_resp("\n\t")],
+                Outcome::Stopped(REVIEW_EMPTY.to_owned()),
+                20,
+            ),
+            (
+                vec![truncated.clone()],
+                Outcome::Stopped(REVIEW_TRUNCATED.to_owned()),
+                10,
+            ),
+            (
+                vec![reasoning_limit(), truncated.clone()],
+                Outcome::Stopped(REVIEW_TRUNCATED.to_owned()),
+                20,
+            ),
+            (
+                vec![text_resp(""), text_resp("A complete finding.")],
+                Outcome::Answered("A complete finding.".into()),
+                20,
+            ),
+        ] {
+            let (out, cost, requests) = run_turn("", script, &review).await;
+            assert_eq!((out, cost), (expected, spent));
+            assert!(
+                requests
+                    .iter()
+                    .all(|r| r.tool_choice == ToolChoice::None && r.tools.is_empty())
+            );
+        }
+        let mut missing_call = text_resp("A call will follow");
+        let narrow = Asked {
+            input_only: true,
+            context_chars: 12,
+            ..Asked::new("Independent review", "More than will fit")
+        };
+        let (out, cost, calls) = run_turn("", [], &narrow).await;
+        assert!(matches!(out, Outcome::Stopped(_)));
+        assert_eq!(cost, 0);
+        assert!(calls.is_empty());
+        missing_call.stop_reason = StopReason::ToolCalls;
+        let mut declined = text_resp("Declined");
+        declined.stop_reason = StopReason::Refusal;
+        for response in [missing_call, declined] {
+            let (out, cost, _) = run_turn("", [response], &review).await;
+            assert!(matches!(out, Outcome::Failed(_)));
+            assert_eq!(cost, 10);
+        }
+        let ordinary = Asked::new("s", "r");
+        let (out, _, _) = run_turn("", [truncated], &ordinary).await;
+        assert_eq!(out, Outcome::Answered("The evidence suggests".into()));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

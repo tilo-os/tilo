@@ -408,6 +408,14 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Lines {
 /// call wrote and nothing a tool answered stands in the log, at any level.
 #[test]
 fn the_log_names_a_calls_tool_and_arguments_and_holds_no_value() {
+    // Callsite interest is cached process-wide. Other concurrent turns can
+    // register this debug callsite before the scoped subscriber starts.
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "the_log_names_a_calls_tool_and_arguments_and_holds_no_value",
+    ) {
+        return;
+    }
     let lines = Lines::default();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)

@@ -30,7 +30,7 @@ pub(crate) fn low_mark(high: usize, percent: u8) -> usize {
 }
 
 /// The characters `message` carries.
-fn size(message: &Message) -> usize {
+pub(super) fn size(message: &Message) -> usize {
     message
         .content
         .iter()

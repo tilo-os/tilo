@@ -22,6 +22,7 @@ tracing.workspace = true
 workspace-hack = { version = "0.1" }
 
 [dev-dependencies]
+tilo-test-env = { path = "../../../tools/test-env" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tilo-actions = { path = "../../core/actions", features = ["test-support"] }
 tilo-action-calls = { path = "../../core/action-calls" }
