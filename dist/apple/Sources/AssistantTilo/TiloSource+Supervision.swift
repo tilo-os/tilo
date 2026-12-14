@@ -84,8 +84,12 @@ extension TiloSource {
         let targetRoute = Self.workspaceRoute(for: trimmed, beside: ownRoute ?? heldIn)
         chosenWorkspaceRoute = targetRoute; soughtOwn = true; heldIn = targetRoute
         defaults.set(targetRoute, forKey: Self.chosenWorkspaceKey); defaults.set(targetRoute, forKey: Self.routeKey)
-        if let name = switched?.workspaces.first(where: { $0.id == trimmed })?.name, var cur = person {
-            cur.workspace = name; person = cur; defaults.set([cur.id.value, cur.name, cur.workspace], forKey: Self.personKey); sessions.set(.signedIn(cur))
+        if var cur = person {
+            cur.workspaceID = trimmed
+            cur.workspace = switched?.workspaces.first(where: { $0.id == trimmed })?.name ?? ""
+            person = cur
+            defaults.set([cur.id.value, cur.name, cur.workspace], forKey: Self.personKey)
+            sessions.set(.signedIn(cur))
         }
         clearWorkspaceState(); supervisionNow.change { $0.day = nil }; setups.set(.findingAssistant)
         try await taken { try self.engine.open(route: targetRoute) }

@@ -105,7 +105,12 @@ extension TiloSource {
             guard let told = toldByMessage[m.name] ?? answers else { return item }
             if answers != nil, case .message(let said) = item.content, said.author == .assistant {
                 if told.kind == .reminder { item.content = .reminder(said.text) }
-                else if told.kind == .brief { item.content = .brief(Brief(title: told.title, begins: briefBegins(for: m, cause: cause.flatMap { held[$0] }, told: told), text: said.text)); item.task = nil }
+                else if told.kind == .brief {
+                    let begins = briefBegins(for: m, cause: cause.flatMap { held[$0] }, told: told)
+                    item.content = .brief(Brief(title: told.title, begins: begins, text: said.text,
+                                                live: said.live, attachments: said.attachments))
+                    item.task = nil
+                }
             }
             item.isImportant = told.isImportant; Self.mark(&item, as: told, pushKey: closedKey); shown[told.id] = item.id
             if !item.offers.isEmpty { offered[item.id] = told }; if told.reaches, !told.isSettled { waiting[item.id] = told.id }
@@ -197,9 +202,13 @@ extension TiloSource {
     private static func detail(of q: JSON) -> JSON? { q["detail"].flatMap { $0.string.flatMap(JSON.init(text:)) ?? ($0.object == nil ? nil : $0) } }
 
     public func send(_ draft: Draft, to chat: Chat) async throws {
+        let generation = sessionGen
         await tried(); if chat == .main { await found() }
+        try Task.checkCancellation()
+        guard generation == sessionGen else { throw SourceProblem.signedOut }
         let to: ChatRecipient
         switch chat {
+        case .thread(let id): return try await sendToThread(draft, id: id)
         case .main: guard let recipient else { throw person == nil ? SourceProblem.signedOut : reaches.now == .unreachable ? SourceProblem.unreachable : noAssistant }; to = recipient
         case .subAgent(let a): guard let id = feeds[chat]?.conversation else { throw SourceProblem.refused("This sub-agent has no conversation yet") }; to = ChatRecipient(.conversation, id: id, name: a.value)
         }
@@ -207,8 +216,13 @@ extension TiloSource {
         try await taken {
             self.sentRecently = ContinuousClock.now.advanced(by: .seconds(30)); self.engine.expectChanges(for: .seconds(30))
             let carried = try await TiloFiles.carried(draft.files, through: self.engine)
+            try Task.checkCancellation()
+            guard self.sessionGen == generation else { throw SourceProblem.signedOut }
             guard let answered = draft.answers, let conversation else { _ = try await self.engine.chatSend(draft.text, to: to, carrying: carried); return }
-            if try await self.engine.chatKeepsAnswers() { try await self.engine.chatPost(draft.text, in: conversation, answering: Self.name(of: answered.piece), quoted: Self.quote(of: answered), carrying: carried) }
+            let keepsAnswers = try await self.engine.chatKeepsAnswers()
+            try Task.checkCancellation()
+            guard self.sessionGen == generation else { throw SourceProblem.signedOut }
+            if keepsAnswers { try await self.engine.chatPost(draft.text, in: conversation, answering: Self.name(of: answered.piece), quoted: Self.quote(of: answered), carrying: carried) }
             else { _ = try await self.engine.chatSend(Self.quoting(answered, above: draft.text), to: to, carrying: carried) }
         }
         sentRecently = ContinuousClock.now.advanced(by: .seconds(30)); engine.expectChanges(for: .seconds(30)); Task { [weak self] in await self?.look() }

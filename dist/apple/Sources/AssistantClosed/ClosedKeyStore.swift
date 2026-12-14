@@ -53,13 +53,18 @@ public struct ClosedRoute: Equatable, Sendable {
 
     public static func parseChat(_ name: String?) -> Chat? {
         guard let name = cleanIdentifier(name) else { return nil }
-        if name == "main" { return .main }; guard name.hasPrefix("sub-agent:") else { return nil }
+        if name == "main" { return .main }
+        if name.hasPrefix("thread:") {
+            let id = String(name.dropFirst("thread:".count))
+            return id.isEmpty ? nil : .thread(.init(id))
+        }
+        guard name.hasPrefix("sub-agent:") else { return nil }
         let agent = String(name.dropFirst("sub-agent:".count)); return agent.isEmpty ? nil : .subAgent(SubAgent.ID(agent))
     }
 
     private static func orderedChats(of convs: [Chat: [Item]], preferring pref: Chat) -> [Chat] {
         var chats: [Chat] = []; if convs[pref] != nil { chats.append(pref) }; if pref != .main, convs[.main] != nil { chats.append(.main) }
-        let key: (Chat) -> String = { if case .subAgent(let id) = $0 { "sub-agent:\(id.value)" } else { "main" } }
+        let key: (Chat) -> String = { $0.routeName }
         return chats + convs.keys.filter { $0 != pref && $0 != .main }.sorted { key($0) < key($1) }
     }
     private static func shortName(of id: String) -> String { id.split(separator: "/").last.map(String.init) ?? id }

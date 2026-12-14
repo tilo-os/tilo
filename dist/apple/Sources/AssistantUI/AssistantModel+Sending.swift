@@ -6,9 +6,9 @@ extension AssistantModel {
 
     @discardableResult
     func call(_ body: () async throws -> Void) async -> Bool {
-        do { try await body(); problem = nil; return true }
-        catch SourceProblem.refused(let why) { problem = why }
-        catch { problem = AssistantWords.unreachable.said }
+        do { try await body(); try Task.checkCancellation(); problem = nil; return true }
+        catch SourceProblem.refused(let why) { if !Task.isCancelled { problem = why } }
+        catch { if !Task.isCancelled { problem = AssistantWords.unreachable.said } }
         return false
     }
 
@@ -31,7 +31,7 @@ extension AssistantModel {
     public func dismissFailedSend(_ item: Item.ID, in chat: Chat) {
         failedSends[item] = nil
         if var list = sent[chat], let i = list.firstIndex(where: { $0.item.id == item }) {
-            for f in list.remove(at: i).draft.files { f.url.stopAccessingSecurityScopedResource() }
+            for f in list.remove(at: i).draft.files where f.snapshot == nil { f.url.stopAccessingSecurityScopedResource() }
             sent[chat] = list.isEmpty ? nil : list
         }
         conversations[chat]?.apply(.removed(item)); keepSnapshot()
@@ -44,10 +44,15 @@ extension AssistantModel {
     private func dispatchSend(submissionID: UUID, in chat: Chat) {
         guard let sending = sent[chat]?.first(where: { $0.submissionID == submissionID }) else { return }
         let draft = sending.draft, itemID = sending.item.id, previous = sendTail[chat]?.task, tailID = UUID()
-        sendTail[chat] = (tailID, Task { @MainActor in
+        let task = Task { @MainActor in
+            defer {
+                self.sendingTasks[tailID] = nil
+                if self.sendTail[chat]?.id == tailID { self.sendTail[chat] = nil }
+            }
             if let previous { await previous.value }
+            guard !Task.isCancelled else { return }
             let went = await self.call { try await self.source.send(draft, to: chat) }
-            if self.sendTail[chat]?.id == tailID { self.sendTail[chat] = nil }
+            guard !Task.isCancelled else { return }
             if !went {
                 let reason = self.problem ?? AssistantWords.unreachable.said
                 if var list = self.sent[chat], let i = list.firstIndex(where: { $0.submissionID == submissionID }) {
@@ -56,10 +61,12 @@ extension AssistantModel {
                 }
                 self.keepSnapshot(); return
             }
-            for f in draft.files { f.url.stopAccessingSecurityScopedResource() }
+            for f in draft.files where f.snapshot == nil { f.url.stopAccessingSecurityScopedResource() }
             if self.waitsForTurn(chat) { self.awaitTurn(in: chat) }
             Task { @MainActor in try? await Task.sleep(for: Sent.patience); self.reconcilePending(in: chat) }
-        })
+        }
+        sendingTasks[tailID] = task
+        sendTail[chat] = (tailID, task)
     }
 
     private func reconcilePending(in chat: Chat) {
@@ -116,7 +123,40 @@ extension AssistantModel {
         subAgents = []; tasks = []; automations = []; releasePendingFiles(); sent = [:]; failedSends = [:]; liveTitlesByMountKey = [:]; snapshots.forget()
     }
 
-    func releasePendingFiles() { for list in sent.values { for s in list { for f in s.draft.files { f.url.stopAccessingSecurityScopedResource() } } } }
+    func releasePendingFiles() {
+        for task in sendingTasks.values { task.cancel() }
+        sendingTasks = [:]
+        sendTail = [:]
+        for list in sent.values {
+            for submission in list {
+                for file in submission.draft.files where file.snapshot == nil { file.url.stopAccessingSecurityScopedResource() }
+            }
+        }
+    }
+
+    func clearChatSession() {
+        resetDraftOwner = nil
+        releasePendingFiles()
+        for draft in drafts.values {
+            for file in draft.files where file.snapshot == nil { file.url.stopAccessingSecurityScopedResource() }
+        }
+        for task in takeUpWaits.values { task.cancel() }
+        takeUpWaits = [:]
+        notTakenUp = []
+        for id in threads.keys { chats.removeValue(forKey: .thread(id))?.cancel() }
+        drafts = [:]
+        sent = [:]
+        failedSends = [:]
+        threads = [:]
+        conversations = [:]
+        shownItem = nil
+        openReplies = [:]
+        readingReplies = nil
+        putAwayStage()
+        openLiveTabs = []
+        liveTitlesByMountKey = [:]
+        if case .thread = chat { place = .chat(.main) }
+    }
 
     func keepSnapshot() {
         guard let person, case .signedIn = session else { return }; snapshotPerson = person.id

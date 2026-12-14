@@ -231,6 +231,22 @@ final class FileSendingTests: XCTestCase {
         }
     }
 
+    func testWindowSnapshotKeepsItsImageTypeAndNeverNeedsATemporaryFile() async throws {
+        try await start()
+        try await enter()
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let file = Draft.File(snapshot: png, name: "Notes window.png")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        try await source.send(Draft(text: "What changed?", files: [file]), to: .main)
+        let result = try await sent()
+        let image = try XCTUnwrap(result?.array?.first?.array?.last?.array?.first)
+        XCTAssertEqual(image["kind"]?.string, "image")
+        XCTAssertEqual(image["name"]?.string, "Notes window.png")
+        XCTAssertEqual(image["w"]?.number, 1)
+        XCTAssertEqual(image["h"]?.number, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+    }
+
     func testAPickedFileGoesInAPieceAtATimeAndOneMessageCarriesItWithTheWords() async throws {
         try await start()
         try await enter()

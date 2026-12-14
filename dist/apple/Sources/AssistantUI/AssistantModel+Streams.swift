@@ -7,6 +7,13 @@ extension AssistantModel {
         follow(source.session()) { $0.take($1) }; follow(source.setup()) { $0.take(setup: $1); $0.keepSnapshot() }
         follow(source.reach()) { $0.take($1); $0.keepSnapshot() }; follow(source.pairingEnded()) { $0.take(ended: $1) }
         follow(source.pairingEndedDetails()) { $0.endedDetails = $1 }
+        follow(source.threads()) { model, threads in
+            guard model.person != nil else { return }
+            for thread in threads {
+                model.threads[thread.id] = thread
+                model.listen(.thread(thread.id))
+            }
+        }
         follow(source.subAgents()) { m, agents in m.subAgents = agents; for a in agents { m.listen(.subAgent(a.id)) }; m.keepSnapshot() }
         follow(source.tasks()) { $0.tasks = $1; $0.keepSnapshot() }; follow(source.proposals()) { $0.applyProposals($1) }
         follow(source.automations()) { $0.automations = $1; $0.keepSnapshot() }
@@ -37,10 +44,24 @@ extension AssistantModel {
     private func take(ended why: String?) { if let why { problem = why } else if problem == endedSaid { problem = nil }; endedSaid = why }
 
     private func take(_ stands: Session) {
-        #if os(macOS)
-        let nextPerson: Person.ID? = if case .signedIn(let next) = stands { next.id } else { nil }
-        if let current = person, current.id != nextPerson { openedTask.clear() }
-        #endif
+        let nextPerson: Person? = if case .signedIn(let next) = stands { next } else { nil }
+        if let current = person, !current.continuesSession(with: nextPerson) {
+            #if os(macOS)
+            openedTask.clear()
+            #endif
+            // A reset can be followed by the same person re-pairing the workspace.
+            // Keep their typed main draft through that flow, never a quote, file or queued send.
+            let words = stands == .reset ? drafts[.main]?.text : nil
+            clearChatSession()
+            if let words, !words.isEmpty {
+                resetDraftOwner = current
+                drafts[.main] = Draft(text: words)
+            }
+        }
+        if let resetDraftOwner, nextPerson != nil || stands == .signedOut {
+            if !resetDraftOwner.continuesSession(with: nextPerson) { drafts[.main] = nil }
+            self.resetDraftOwner = nil
+        }
         switch stands {
         case .asked(let ask): pairingSaid = Array(ask.said.prefix(2))
         case .signedOut:
@@ -116,6 +137,11 @@ extension AssistantModel {
             else { settled?(item, chat) }
         default: break
         }
+    }
+
+    var recentThreads: [AssistantThread] {
+        let dated = threads.values.map { ($0, conversation(.thread($0.id)).items.last?.at ?? .distantPast) }
+        return dated.sorted { $0.1 == $1.1 ? $0.0.id.value < $1.0.id.value : $0.1 > $1.1 }.map(\.0)
     }
 
     public func conversation(_ chat: Chat) -> Conversation { conversations[chat] ?? Conversation() }

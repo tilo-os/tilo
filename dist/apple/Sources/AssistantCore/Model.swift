@@ -3,10 +3,32 @@ import Foundation
 // What the assistant's window shows, as plain values. Nothing here knows where the values come
 // from: `AssistantSource` hands them over, and the views draw them.
 
-/// Which conversation: the one main chat, or a sub-agent's own.
+/// The main chat, a separate thread in it, or a sub-agent's conversation.
 public enum Chat: Hashable, Sendable {
     case main
     case subAgent(SubAgent.ID)
+    case thread(AssistantThread.ID)
+
+    public var routeName: String {
+        switch self {
+        case .main: "main"
+        case .subAgent(let id): "sub-agent:\(id.value)"
+        case .thread(let id): "thread:\(id.value)"
+        }
+    }
+}
+
+/// A conversation owned by the person's direct chat with their assistant.
+/// The identifier is assigned by the workspace, never by a draft or window.
+public struct AssistantThread: Identifiable, Hashable, Sendable {
+    public typealias ID = Identifier<AssistantThread>
+    public let id: ID
+    public var title: String
+
+    public init(id: ID, title: String) {
+        self.id = id
+        self.title = title
+    }
 }
 
 /// Whose assistant this is.
@@ -16,11 +38,21 @@ public struct Person: Identifiable, Hashable, Sendable {
     public var name: String
     /// The workspace the assistant lives in, as the sidebar's foot names it.
     public var workspace: String
+    /// The stable workspace identity, once this device has rejoined it.
+    public var workspaceID: String?
 
-    public init(id: ID, name: String, workspace: String) {
+    public init(id: ID, name: String, workspace: String, workspaceID: String? = nil) {
         self.id = id
         self.name = name
         self.workspace = workspace
+        self.workspaceID = workspaceID
+    }
+
+    /// During restoration the account is known before the workspace name arrives.
+    public func continuesSession(with next: Person?) -> Bool {
+        guard let next, id == next.id else { return false }
+        if let workspaceID, let nextID = next.workspaceID { return workspaceID == nextID }
+        return workspace.isEmpty || next.workspace.isEmpty || workspace == next.workspace
     }
 
     /// The letters in their picture: the first of the first and of the last word.
@@ -691,10 +723,16 @@ public struct Brief: Equatable, Sendable {
     /// Markdown.
     public var text: String
 
-    public init(title: String, begins: Date? = nil, text: String) {
+    /// Resources shared with the brief, in the order the assistant sent them.
+    public var live: [LiveThing]
+    public var attachments: [Attachment]
+
+    public init(title: String, begins: Date? = nil, text: String, live: [LiveThing] = [], attachments: [Attachment] = []) {
         self.title = title
         self.begins = begins
         self.text = text
+        self.live = live
+        self.attachments = attachments
     }
 }
 

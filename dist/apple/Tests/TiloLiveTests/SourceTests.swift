@@ -540,7 +540,7 @@ final class TiloSourceTests: XCTestCase {
             post({id: 'm2', channel: 'c_elsewhere', author: 'agent-1', text: 'Not of this conversation'});
             post({id: 'm3', channel: 'c_chat', author: 'agent-1', text: 'Good morning, Ada'})
             """)
-        XCTAssertEqual(sessions.last, .signedIn(Person(id: .init(Self.ada), name: "Ada Lovelace", workspace: "Ada's workspace")))
+        XCTAssertEqual(sessions.last, .signedIn(Person(id: .init(Self.ada), name: "Ada Lovelace", workspace: "Ada's workspace", workspaceID: "ws-1")))
         // What the conversation held, oldest first, and only its own pieces.
         guard case .all(let first) = changes.first else { return XCTFail("the first change is not the whole conversation") }
         XCTAssertEqual(first.map(words), ["Good morning", "Good morning, Ada"])
@@ -563,6 +563,85 @@ final class TiloSourceTests: XCTestCase {
         XCTAssertTrue(mine.live.isEmpty)
         // The app keeps where it was paired into, to come back as itself.
         XCTAssertEqual(defaults.string(forKey: "TiloLiveRoute"), "/w/ws-1")
+    }
+
+    func testSeparateAssistantChatsSendOnlyToTheThreadReturnedByTheWorkspace() async throws {
+        try await start()
+        try await enter("window.byKind = true")
+        try await run("""
+        const published = tiloMount.actions, invoke = tiloMount.invokeAction;
+        const root = 'tl:so.tilo.assistant:assistant';
+        const ref = {app:'so.tilo.chat', kind:'tl.so.tilo.chat.Thread', id:'inbox/own/t1', label:''};
+        tiloMount.actions = () => [...published(), ...['new_chat','ask_in_thread'].map(action => ({
+            resource_kind:'tl.so.tilo.assistant.Assistant', address:{resource:root,action}
+        }))];
+        tiloMount.invokeAction = async (resource, action, args) => {
+            if (resource !== root) return invoke(resource, action, args);
+            if (action === 'new_chat') return {state:'completed',output:{value:ref}};
+            if (action !== 'ask_in_thread' || args.thread.id !== ref.id || args.thread.kind !== ref.kind)
+                throw new Error('not a chat of this assistant');
+            post({id:'m-thread',channel:ref.id,author:{person:ADA},text:args.body});
+            return {state:'completed',output:{value:null}};
+        };
+        """)
+        let thread = try await source.newChat(title: "Renewals")
+        XCTAssertEqual(thread.title, "Renewals")
+        let chat = Chat.thread(thread.id)
+        var received = Conversation()
+        listening.append(Task { for await change in source.conversation(chat) { received.apply(change) } })
+        try await source.send(Draft(text: "Summarize renewals"), to: chat)
+        try await until("the message is in its own thread") { received.items.first?.message?.text == "Summarize renewals" }
+        XCTAssertEqual(received.items.count, 1)
+        XCTAssertTrue(held.isEmpty)
+        do {
+            try await source.send(Draft(text: "private"), to: .thread("unknown"))
+            XCTFail("An unknown thread received a message")
+        } catch SourceProblem.refused { }
+        let channels = try await page("return JSON.stringify(messages.map(m => m.channel))")
+        XCTAssertEqual(channels, "[\"inbox/own/t1\"]")
+    }
+
+    func testRecentsReadOnlyActiveThreadsOfThisAssistantAndRestoreTheirContents() async throws {
+        try await start()
+        try await enter("window.byKind = true")
+        try await run("""
+        const published = tiloMount.actions, invoke = tiloMount.invokeAction;
+        const read = (ty, id) => ({resource_kind:'tl.so.tilo.chat.' + ty,
+            address:{resource:'tl:so.tilo.chat:' + id, action:'read'}});
+        tiloMount.actions = () => [...published(), read('Direct','other'), read('Direct','c_chat'),
+            read('Thread','inbox/hidden'), read('Thread','inbox/archive'), read('Thread','inbox/own')];
+        tiloMount.invokeAction = async (resource, action, args) => {
+            const answer = value => ({state:'completed',output:{value}});
+            if (resource === 'tl:so.tilo.chat:other') { window.otherWasRead = true; return answer({threads:[]}); }
+            if (resource === 'tl:so.tilo.chat:c_chat') return answer({threads:[
+                {item:'tl:so.tilo.chat:inbox/archive'}, {item:'tl:so.tilo.chat:inbox/own'}
+            ]});
+            if (resource === 'tl:so.tilo.chat:inbox/archive') return answer({archived:true,name:'Archived'});
+            if (resource === 'tl:so.tilo.chat:inbox/own') return answer({archived:false,name:'Renewals'});
+            return invoke(resource, action, args);
+        };
+        post({id:'m-previous',channel:'inbox/own',author:{person:ADA},text:'Previous question'});
+        """)
+        await source.readThreads()
+        var topics = source.threads().makeAsyncIterator()
+        let visible = await topics.next()
+        XCTAssertEqual(visible, [AssistantThread(id: "inbox/own", title: "Renewals")])
+        guard visible?.first?.id == "inbox/own" else { return }
+        var restored = source.conversation(.thread("inbox/own")).makeAsyncIterator()
+        guard case .all(let previous) = await restored.next() else { return XCTFail("No conversation") }
+        XCTAssertEqual(previous.first?.message?.text, "Previous question")
+        let unrelated = try await page("return String(Boolean(window.otherWasRead))")
+        XCTAssertEqual(unrelated, "false")
+    }
+
+    func testThreadDiscoveryRejectsUnrelatedResourcesAndMismatchedRoots() {
+        let create: JSON = ["resource_kind": "tl.so.tilo.assistant.Assistant",
+                            "address": ["resource": "mine", "action": "byxs7gw6"]]
+        let reply: JSON = ["resource_kind": "tl.so.tilo.assistant.Assistant",
+                           "address": ["resource": "other", "action": "b7madbju"]]
+        XCTAssertNil(ThreadActions([create, reply]))
+        XCTAssertNil(ThreadActions.reference(["app": "so.tilo.chat", "kind": "tl.so.tilo.chat.Direct",
+                                              "id": "main", "label": "Not a separate chat"]))
     }
 
     func testWhatIsTypedGoesThroughChatsOwnSendAndStandsAsThePersons() async throws {

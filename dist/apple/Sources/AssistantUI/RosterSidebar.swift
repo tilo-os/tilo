@@ -20,6 +20,9 @@ struct RosterSidebar: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     row(for: nil).rosterLandmark("sidebar.main")
+                    ForEach(model.recentThreads) { thread in
+                        row(for: nil, thread: thread)
+                    }
                     HStack(spacing: 6) {
                         Text(AssistantWords.subAgents.said).font(.roster(size: 11.5, weight: 600))
                             .accessibilityAddTraits(.isHeader)
@@ -98,14 +101,14 @@ struct RosterSidebar: View {
         .background { Rectangle().fill(.clear).contentShape(Rectangle()).gesture(WindowDragGesture()) }
     }
 
-    private func row(for agent: SubAgent?) -> some View {
-        let chat = agent.map { Chat.subAgent($0.id) } ?? .main
-        let info = RosterChatSummary(agent: agent, conversation: model.conversation(chat), wording: wording)
+    private func row(for agent: SubAgent?, thread: AssistantThread? = nil) -> some View {
+        let chat = agent.map { Chat.subAgent($0.id) } ?? thread.map { Chat.thread($0.id) } ?? .main
+        let info = RosterChatSummary(agent: agent, conversation: model.conversation(chat), wording: wording, thread: thread)
         return RosterRow(info: info, selected: model.place == .chat(chat)) {
             model.open(chat)
             chose()
         }
-        .accessibilityLabel(agent.map { [$0.title, $0.role, wording.state($0)].filter { !$0.isEmpty }.joined(separator: ", ") } ?? AssistantWords.mainChat.said)
+        .accessibilityLabel(agent.map { [$0.title, $0.role, wording.state($0)].filter { !$0.isEmpty }.joined(separator: ", ") } ?? thread?.title ?? AssistantWords.mainChat.said)
         .accessibilityValue(model.isWriting(chat) ? AssistantWords.answering.said : "")
         .accessibilityHint(info.preview)
         .contextMenu {

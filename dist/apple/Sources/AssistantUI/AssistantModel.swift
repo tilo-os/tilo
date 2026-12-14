@@ -21,7 +21,9 @@ public final class AssistantModel {
     @ObservationIgnored let snapshots: SnapshotCache
     @ObservationIgnored var standsFromSnapshot = false
     @ObservationIgnored var snapshotPerson: Person.ID?
+    @ObservationIgnored var resetDraftOwner: Person?
     @ObservationIgnored var sent: [Chat: [Sent]] = [:]
+    @ObservationIgnored var sendingTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var sendTail: [Chat: (id: UUID, task: Task<Void, Never>)] = [:]
 
     public internal(set) var session: Session?
@@ -40,6 +42,7 @@ public final class AssistantModel {
     public internal(set) var supervision = Supervision()
     public internal(set) var macContext: MacContextState = .unsupported
     public internal(set) var conversations: [Chat: Conversation] = [:]
+    public internal(set) var threads: [AssistantThread.ID: AssistantThread] = [:]
     public internal(set) var models: [ModelChoice] = []
     public internal(set) var providers: [ProviderChoice] = []
     public internal(set) var keyStep: KeyStep?

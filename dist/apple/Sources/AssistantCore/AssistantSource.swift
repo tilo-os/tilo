@@ -116,6 +116,12 @@ public protocol AssistantSource: Sendable {
 
     /// Send what the person wrote, with what they attached.
     func send(_ draft: Draft, to chat: Chat) async throws
+
+    /// Separate chats visible in the current direct conversation.
+    func threads() -> AsyncStream<[AssistantThread]>
+
+    /// Start a separate direct thread, with the same workspace membership as the main chat.
+    func newChat(title: String) async throws -> AssistantThread
     /// Stop the answer that is being written in a conversation. Nothing happens where none is.
     func stopAnswering(in chat: Chat) async throws
     /// End the showing of a live thing that says it is the person's to end
@@ -251,6 +257,12 @@ public protocol AssistantSource: Sendable {
 }
 
 extension AssistantSource {
+    public func threads() -> AsyncStream<[AssistantThread]> { AsyncStream { $0.finish() } }
+
+    public func newChat(title: String) async throws -> AssistantThread {
+        throw SourceProblem.refused("This workspace doesn’t offer separate chats yet.")
+    }
+
     public func register(_ address: PushAddress) async {}
     public func unregister() async {}
 
@@ -336,16 +348,31 @@ public enum ConversationChange: Equatable, Sendable {
     /// named anew since it was opened, is held anew by whoever keeps it to open again.
     public var live: [LiveThing] {
         switch self {
-        case .all(let items), .added(let items): items.compactMap(\.message).flatMap(\.live)
-        case .changed(let item): item.message?.live ?? []
+        case .all(let items), .added(let items): items.flatMap(\.live)
+        case .changed(let item): item.live
         case .removed, .answering: []
         }
     }
 }
 
 extension Item {
-    /// The message this piece carries, where it carries one: a report, a question, a card or a
-    /// reminder holds no live view.
+    public var live: [LiveThing] {
+        switch content {
+        case .message(let message): message.live
+        case .brief(let brief): brief.live
+        default: []
+        }
+    }
+
+    public var attachments: [Attachment] {
+        switch content {
+        case .message(let message): message.attachments
+        case .brief(let brief): brief.attachments
+        default: []
+        }
+    }
+
+    /// The message this piece carries, where it carries one.
     public var message: Message? {
         if case .message(let message) = content { return message }
         return nil
@@ -376,6 +403,15 @@ public struct Draft: Equatable, Sendable {
         public var id: URL { url }
         public var url: URL
         public var name: String
+        /// A staged window stays in memory, including through a retry. The URL is only its
+        /// local attachment identity and no file is written to disk.
+        public private(set) var snapshot: Data?
+
+        public init(snapshot: Data, name: String) {
+            self.url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            self.name = name
+            self.snapshot = snapshot
+        }
 
         public init(url: URL, name: String? = nil) {
             self.url = url

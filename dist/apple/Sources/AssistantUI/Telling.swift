@@ -195,10 +195,7 @@ public final class Teller: NSObject {
     static func request(_ item: Item) -> String { item.toldAs ?? "assistant-\(item.id.value)" }
 
     static func name(_ chat: Chat) -> String {
-        switch chat {
-        case .main: "main"
-        case .subAgent(let id): "sub-agent:\(id.value)"
-        }
+        chat.routeName
     }
 
     static func chat(_ name: String?) -> Chat? {

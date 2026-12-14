@@ -186,6 +186,9 @@ public final class TiloSource: AssistantSource {
     }
 
     var feeds: [Chat: Feed] = [.main: Feed()]
+    let threadList = Told<[AssistantThread]>([])
+    var threadReferences: [AssistantThread.ID: JSON] = [:]
+    var threadMount = false
     var looking = false
     /// What this device saw of the turns that write replies.
     var turns = TurnWatch()

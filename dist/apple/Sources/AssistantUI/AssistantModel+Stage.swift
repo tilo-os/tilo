@@ -62,7 +62,7 @@ extension AssistantModel {
     public func liveThings(in chat: Chat) -> [LiveThing] {
         var seen: Set<String> = [], result: [LiveThing] = []
         for item in conversation(chat).items.reversed() {
-            if case .message(let m) = item.content { for t in m.live.reversed() where t.chat == chat && seen.insert(t.mountKey).inserted { result.append(withLiveTitle(t)) } }
+            for t in item.live.reversed() where t.chat == chat && seen.insert(t.mountKey).inserted { result.append(withLiveTitle(t)) }
         }
         return result
     }

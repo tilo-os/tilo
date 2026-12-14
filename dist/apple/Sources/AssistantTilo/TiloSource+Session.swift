@@ -57,6 +57,9 @@ extension TiloSource {
 
     func clearWorkspaceState() {
         sessionGen += 1; assistant = nil; recipient = nil
+        threadList.set([])
+        threadReferences.removeAll()
+        threadMount = false
         dayRefused = false; profilesRefused = false; iMessageRefused = false; proposalsRefused = false
         agentsRefused = 0; keepsNothingLearned = false; learnedInChat = []
         for chat in Array(feeds.keys) { feeds[chat]?.conversation = nil; say([], in: chat, doubting: false) }
@@ -150,7 +153,13 @@ extension TiloSource {
         let read = (try? await engine.view.callAsyncJavaScript(Self.whoAndWhere, arguments: [:], in: nil, contentWorld: .page) as? String).flatMap(JSON.init(text:))
         if let root = root ?? read?["person"]?.string {
             me = root; let ws = read?["workspace"]?.string ?? "", row = try? await ownRow(of: root)
-            take(row: row, of: root, in: ws); if row == nil { nameLater(root, in: ws) }
+            // The session supplies the bare ID. A page without the host bridge supplies
+            // a route instead, with an optional host, as in EngineAddress.isElsewhere.
+            let routedID = EngineAddress.workspace(of: route).flatMap { path in
+                path == "/me" ? nil : path.split(separator: "/").last.map(String.init)
+            }
+            take(row: row, of: root, in: ws, workspaceID: activeWorkspaceID ?? routedID)
+            if row == nil { nameLater(root, in: ws) }
         }
         tell()
         switch mainChat {
@@ -167,6 +176,7 @@ extension TiloSource {
             if mainChat == .assistant, assistant == nil { if setups.now == .findingAssistant, !finding { setups.set(.unknown) } } else { saySetup() }
         }
         toldWanted = true; followTold(); await handAddress()
+        if case .open = engine.state { await readThreads() }
         let wsID = activeWorkspaceID ?? EngineAddress.workspace(of: route) ?? ""
         #if os(macOS)
         macContextCoordinator?.handleSignedIn(personID: me ?? "", workspaceID: wsID)
@@ -190,9 +200,10 @@ extension TiloSource {
 
     private static let whoAndWhere = #"let p=null;try{const k=JSON.parse(localStorage.getItem('tilo-host-memberships')??'{}');const a=Array.isArray(k)?k:Object.values(k);p=(a.find(e=>e?.workspace&&location.hash.includes(e.workspace))??a.find(e=>e?.userPublicKey))?.userPublicKey??null;}catch{}return JSON.stringify({person:p,workspace:globalThis.tiloMount?.state?.()?.workspaceName??''});"#
 
-    private func take(row: JSON?, of root: String, in workspace: String) {
+    private func take(row: JSON?, of root: String, in workspace: String, workspaceID: String?) {
         namesKinds = row?["id"]?.string == nil
-        let known = Person(id: .init(root), name: row?["name"]?.string ?? person?.name ?? "", workspace: workspace)
+        let known = Person(id: .init(root), name: row?["name"]?.string ?? person?.name ?? "",
+                           workspace: workspace, workspaceID: workspaceID)
         person = known; defaults.set([root, known.name, known.workspace], forKey: Self.personKey); forgetApproval()
     }
 
@@ -200,7 +211,7 @@ extension TiloSource {
         naming?.cancel()
         naming = Task { [weak self] in
             guard let self, let row = try? await self.engine.whenPublished(within: .seconds(10), { try await self.ownRow(of: root) }), !Task.isCancelled, self.me == root else { return }
-            let named = self.namesKinds; self.take(row: row, of: root, in: workspace); self.tell(); guard named != self.namesKinds else { return }
+            let named = self.namesKinds; self.take(row: row, of: root, in: workspace, workspaceID: self.person?.workspaceID); self.tell(); guard named != self.namesKinds else { return }
             switch self.mainChat {
             case .agent(let id, _): self.feeds[.main]?.conversation = self.direct(root, id)
             case .assistant: if let a = self.assistant { self.feeds[.main]?.conversation = self.direct(root, a) }

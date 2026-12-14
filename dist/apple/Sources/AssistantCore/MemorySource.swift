@@ -82,6 +82,7 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     private let taskReplies: [AssistantTask.ID: [Item]]
     private let pairingCode: String?
     private let pairingAsk: PairingAsk?
+    private let threadList = Broadcast<[AssistantThread]>([])
     private let setupNow: Broadcast<Setup>
     private let sinceNow: Broadcast<SinceLeft?>
     private let joinStopsNow: Broadcast<Bool>
@@ -403,6 +404,17 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     public func replies(of task: AssistantTask.ID, in chat: Chat) async throws -> [Item] {
         try signedIn()
         return taskReplies[task] ?? []
+    }
+
+    public func threads() -> AsyncStream<[AssistantThread]> { threadList.stream() }
+
+    public func newChat(title: String) async throws -> AssistantThread {
+        await known()
+        try signedIn()
+        let thread = AssistantThread(id: .init(nextName("thread")), title: title)
+        lock.withLock { feeds[.thread(thread.id)] = Feed([]) }
+        threadList.change { $0.append(thread) }
+        return thread
     }
 
     public func send(_ draft: Draft, to chat: Chat) async throws {

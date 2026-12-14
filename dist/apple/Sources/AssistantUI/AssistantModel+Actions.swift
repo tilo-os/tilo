@@ -188,9 +188,8 @@ extension AssistantModel {
         pendingOpen = nil; showsIMessageSetup = false; iMessageClaim = nil; iMessageProblem = nil; isWorkingIMessage = false
         pairingHandoff = .idle; setupBackStep = nil; isLinkingProvider = false; isChoosingModel = false
         snapshots.forget(); standsFromSnapshot = false; snapshotPerson = nil
-        conversations = [:]; releasePendingFiles(); sent = [:]; failedSends = [:]; subAgentModel = nil
+        clearChatSession(); subAgentModel = nil
         subAgents = []; tasks = []; clearProposals(); automations = []; supervision = Supervision()
-        openReplies = [:]; readingReplies = nil; putAwayStage(); openLiveTabs = []; liveTitlesByMountKey = [:]
         fire { await self.source.signOut(); self.place = .chat(.main) }
     }
 

@@ -645,6 +645,7 @@ public struct PhoneRoot: View {
     private func title(_ place: AssistantModel.Place) -> String {
         switch place {
         case .chat(.main): AssistantWords.mainChat.said
+        case .chat(.thread(let id)): model.threads[id]?.title ?? AssistantWords.assistant.said
         case .chat(.subAgent(let id)): model.subAgent(id)?.title ?? AssistantWords.subAgents.said
         case .assistantView: AssistantWords.assistantView.said
         }

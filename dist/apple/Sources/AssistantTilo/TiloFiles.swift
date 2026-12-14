@@ -1,5 +1,6 @@
 import AssistantCore
 import Foundation
+import ImageIO
 import TiloLive
 import UniformTypeIdentifiers
 
@@ -51,7 +52,10 @@ extension TiloFiles {
         guard !files.isEmpty else { return [] }
         guard try await engine.putIsOffered() else { throw SourceProblem.refused(cannotSend) }
         var carried: [JSON] = []
-        for file in files { carried.append(try await put(file, through: engine)) }
+        for file in files {
+            try Task.checkCancellation()
+            carried.append(try await put(file, through: engine))
+        }
         return carried
     }
 
@@ -61,11 +65,20 @@ extension TiloFiles {
     @MainActor
     private static func put(_ file: Draft.File, through engine: TiloEngine) async throws -> JSON {
         let name = file.name
-        let said = try? file.url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard said?.isRegularFile == true, let size = said?.fileSize, let handle = try? FileHandle(forReadingFrom: file.url) else {
-            throw SourceProblem.refused("\(name) cannot be read on this device")
+        let size: Int, handle: FileHandle?
+        if let snapshot = file.snapshot {
+            size = snapshot.count
+            handle = nil
+        } else {
+            let said = try? file.url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard said?.isRegularFile == true, let count = said?.fileSize,
+                  let opened = try? FileHandle(forReadingFrom: file.url) else {
+                throw SourceProblem.refused("\(name) cannot be read on this device")
+            }
+            size = count
+            handle = opened
         }
-        defer { try? handle.close() }
+        defer { try? handle?.close() }
         // Chat takes no file with nothing in it.
         guard size > 0 else { throw SourceProblem.refused("\(name) is empty, and an empty file cannot be sent") }
         let upload: Int
@@ -76,13 +89,24 @@ extension TiloFiles {
         }
         var offset = 0
         while offset < size {
-            guard let piece = try? handle.read(upToCount: min(TiloEngine.mostPieceBytes, size - offset)), !piece.isEmpty else {
+            try Task.checkCancellation()
+            let count = min(TiloEngine.mostPieceBytes, size - offset)
+            let bytes = file.snapshot?.subdata(in: offset..<(offset + count)) ?? (try? handle?.read(upToCount: count))
+            guard let piece = bytes, !piece.isEmpty else {
                 throw SourceProblem.refused("\(name) changed while it was being sent, so it was not sent")
             }
             try await engine.putAppend(piece, to: upload, at: offset)
             offset += piece.count
         }
+        try Task.checkCancellation()
         let kept = try await engine.putFinish(upload)
+        if let snapshot = file.snapshot,
+           let image = CGImageSourceCreateWithData(snapshot as CFData, nil),
+           let metadata = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+           let width = metadata[kCGImagePropertyPixelWidth] as? Int, let height = metadata[kCGImagePropertyPixelHeight] as? Int {
+            return ["kind": "image", "name": .string(name), "blob": .string(kept),
+                    "w": .number(Double(width)), "h": .number(Double(height))]
+        }
         return ["kind": "file", "name": .string(name), "blob": .string(kept), "size": .number(Double(size))]
     }
 

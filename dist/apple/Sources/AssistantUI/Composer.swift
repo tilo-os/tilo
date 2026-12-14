@@ -173,7 +173,7 @@ public struct Composer: View {
     }
 
     private func remove(_ file: Draft.File) {
-        file.url.stopAccessingSecurityScopedResource()
+        if file.snapshot == nil { file.url.stopAccessingSecurityScopedResource() }
         model.drafts[chat]?.files.removeAll { $0.url == file.url }
     }
 }

@@ -10,7 +10,7 @@ struct RosterChatSummary {
     let needsYou, past: Bool
     let action: String?
 
-    init(agent: SubAgent?, conversation: Conversation, wording: Wording) {
+    init(agent: SubAgent?, conversation: Conversation, wording: Wording, thread: AssistantThread? = nil) {
         let latest = conversation.items.last { item in
             guard item.activity == nil else { return false }
             return switch item.content {
@@ -54,8 +54,8 @@ struct RosterChatSummary {
             let justUpdated = (0..<60).contains(wording.now.timeIntervalSince(date))
             time = past ? "" : (working || agent.state == .working) && justUpdated ? String(localized: "now") : Self.clock(date, wording)
         } else {
-            name = AssistantWords.assistant.said
-            role = AssistantWords.mainChat.said
+            name = thread?.title ?? AssistantWords.assistant.said
+            role = thread == nil ? AssistantWords.mainChat.said : AssistantWords.assistant.said
             state = working ? AssistantWords.working.said : String(localized: "idle")
             presence = working ? .mainWorking : .main
             needsYou = false
@@ -81,8 +81,14 @@ struct RosterConversationHeader: View {
         return nil
     }
 
+    private var thread: AssistantThread? {
+        if case .thread(let id) = model.chat { return model.threads[id] }
+        return nil
+    }
+
     var body: some View {
-        let summary = RosterChatSummary(agent: agent, conversation: model.conversation(model.chat ?? .main), wording: wording)
+        let summary = RosterChatSummary(agent: agent, conversation: model.conversation(model.chat ?? .main),
+                                        wording: wording, thread: thread)
         HStack(spacing: 10) {
             if !model.showsSidebar {
                 RosterToolbarButton("i-pl", label: AssistantWords.showSidebar.said) { model.showsSidebar = true }

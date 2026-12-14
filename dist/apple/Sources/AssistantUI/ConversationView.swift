@@ -505,6 +505,10 @@ private struct PieceView: View {
             #endif
         case .brief(let brief):
             BriefView(brief: brief, isImportant: item.isImportant)
+            if !brief.live.isEmpty || !brief.attachments.isEmpty || !item.offers.isEmpty {
+                MessageView(message: Message(.assistant, "", attachments: brief.attachments, live: brief.live),
+                            item: item, answersInPlace: answersInPlace)
+            }
         }
     }
 }
