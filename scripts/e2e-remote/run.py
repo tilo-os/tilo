@@ -29,10 +29,10 @@ What a person does, on real booted boxes (tools/ci/e2e-remote.sh makes the host)
 7. Two agents on two machines work in one Browser tab on B at once: B's person opens the
    Browser from the shell's apps, the agent on A, through B's server, sends its tab to a form B
    serves on its loopback, and an agent on B itself joins it. Each answers its part of the
-   form with `fill-page-form` in the same moment; B's second setting is off again, and B's
+   form with `fill_page_form` in the same moment; B's second setting is off again, and B's
    person allows each agent on B's sheet.
    B's person then reads, through the desktop's own actions, who set each field
-   (`read-page-fields`) and what was done in the tab, in order (`read-page-record`): both
+   (`read_page_fields`) and what was done in the tab, in order (`read_page_record`): both
    agents, each under its own name.
 8. Three machines work in that one tab: A is branched once more into D, a third device of the
    person, and the agents on A and on D, both through B's server, and the agent on B each answer
@@ -46,13 +46,12 @@ What a person does, on real booted boxes (tools/ci/e2e-remote.sh makes the host)
    B's own with neither, and none of them with an environment.
 10. The person's third device lists the second among their devices (their record), as the
     first does, so that `--device <name>` can name it there.
-11. A person at another machine watches that tab: B's person shares the Browser's window with
-    the workspace, naming its tab, and A's shell holds the window's picture in a tab of its own,
-    as a window that runs on B, whatever it lists as its own view of that window. A picture of
-    each screen is kept.
+11. B shares the Browser's window. A chooses Watch live on that tab, sees the form change,
+    leaves, then rejoins to see B's latest change. Leaving and stopping both clear the form
+    from A's screen and its accessible text. A picture of each screen is kept.
 12. The same the other way round: A, the machine that hosts the workspace, opens a Browser of
     its own on the form, served on A's loopback as B serves it, and A's person shares that
-    window. B's shell holds it as a window that runs on A and shows the form's text.
+    window. B's person chooses Watch live and reads A's form in the same tab.
 13. C, another person's device, is refused at B's server.
 
 Every step is a result in report.json / report.md under --out; any failure fails the run.
@@ -124,6 +123,7 @@ ALWAYS_ALLOW = "Always allow"
 SITE_PORT = 8765
 SITE_URL = f"http://127.0.0.1:{SITE_PORT}/"
 SITE = """<!doctype html><title>Apply</title><h1>Apply for a visitor visa</h1>
+<p>__DESK__ <label>Desk code <input type="password" readonly autocomplete="off" value="__DESK_CODE__"></label></p>
 <form action="/sent" method="get">
 <label>Given names <input name="given"></label>
 <label>Family name <input name="family"></label>
@@ -140,8 +140,8 @@ SITE = """<!doctype html><title>Apply</title><h1>Apply for a visitor visa</h1>
 document.getElementById('other').hidden = e.target.value !== 'Other');</script>
 """
 # What the form shows whoever looks at it, on the machine that runs it and on one that watches
-# its window: its heading and three of its labels.
-SITE_TEXT = ("Apply for a visitor visa", "Given names", "Family name", "Passport number")
+# its window. Seeing the code's label locates the masked field on the watched page.
+SITE_TEXT = ("Apply for a visitor visa", "Desk code", "Given names", "Family name", "Passport number")
 # What each of the two agents answers: the one from A the person, the one on B the journey.
 ANSWERS_A = {"Given names": "Maria Elena", "Family name": "Okonkwo-Reyes",
              "Nationality": "Other", "Which country?": "Portugal"}
@@ -184,6 +184,154 @@ class Box:
     @property
     def name(self) -> str:
         return self.vm.vm
+
+    @property
+    def desk(self) -> str:
+        # The same URL serves a different form on each machine's loopback.
+        return f"Application desk {self.letter.upper()}"
+
+    @property
+    def desk_code(self) -> str:
+        return f"masked-{self.letter}-82745"
+
+
+@dataclass
+class BrowserWatch:
+    """Observe one real shared tab from both ends, including the viewer's accessible text."""
+    owner: Box
+    viewer: Box
+    tab: str
+    workspace: str
+    host_label: str
+    res: Result
+    changes: list[str] = field(default_factory=list)
+    local_text: dict[str, int] = field(default_factory=dict)
+
+    def row(self, state: dict, part: str) -> dict | None:
+        rows = (state.get("sharing") or {}).get(part) or []
+        return next((row for row in rows if str(row.get("tab")) == self.tab), None)
+
+    def screen(self, also: str = "") -> dict:
+        """Read the receiving shell, including nodes without bounds when checking for stale
+        text. Count a live form only where it is drawn, inside the named document when present."""
+        def named(target: dict) -> str:
+            return " ".join(str(target.get("name") or "").split())
+
+        def inside(target: dict, tile: dict) -> bool:
+            x, y, w, h = target["rect"]
+            left, top, width, height = tile["rect"]
+            return (left <= x + w / 2 <= left + width
+                    and top <= y + h / 2 <= top + height)
+
+        targets = self.viewer.vm.targets()
+        names = [named(target) for target in targets]
+        accessible = " ".join(names)
+        if self.owner.desk_code in accessible:
+            raise Failed(f"{self.viewer.name} exposed the other device's password as accessible text")
+        placed = [target for target in targets if isinstance(target.get("rect"), list)
+                  and len(target["rect"]) == 4 and min(target["rect"][2:]) > 0]
+        tiles = [target for target in placed
+                 if self.host_label and named(target).endswith(f" on {self.host_label}")]
+        text = " ".join(named(target) for target in placed if target not in tiles
+                        and (not tiles or any(inside(target, tile) for tile in tiles)))
+        waiting = {"From the device running it", f"From {self.host_label}"}
+        return {
+            "tile": [named(tile) for tile in tiles],
+            "scope": "tile" if tiles else "shell",
+            "page": [known for known in SITE_TEXT if known in text],
+            "desk": self.owner.desk in text,
+            "caption": any(name.startswith("Browser on ") for name in names),
+            "placeholder": sorted(set(names) & waiting),
+            "watch": "Watch live" in names,
+            "leave": "Leave live view" in names,
+            "also": bool(also) and also in text,
+            "accessible": [mark for mark in [self.owner.desk, *self.changes] if mark in accessible],
+            "labels": {known: accessible.count(known) for known in SITE_TEXT},
+            "text": text[:400],
+        }
+
+    def page(self, also: str = "") -> dict | None:
+        seen = self.screen(also)
+        if (seen["desk"] and len(seen["page"]) == len(SITE_TEXT)
+                and (seen["scope"] == "tile" or not seen["placeholder"])
+                and seen["leave"] and not seen["watch"] and (not also or seen["also"])):
+            return seen
+        return None
+
+    def share_action(self, row: dict) -> None:
+        reply = self.owner.vm.invoke_row(row, {"tab": self.tab}, wait_ms=30_000)
+        self.res.facts["shared" if address(row)[1] == "share" else "unshared"] = reply
+        completed(reply.status)
+
+    def stop(self, row: dict) -> None:
+        # Always clean up, retaining the original failure if stopping fails as well.
+        failed = sys.exc_info()[0] is not None
+        try:
+            self.share_action(row)
+        except VmError as exc:
+            self.res.facts["unshared"] = str(exc)[:200]
+            if not failed:
+                raise
+
+    def press(self, label: str) -> None:
+        """Use the shell's accessible button. Its binding chooses the local tab and workspace."""
+        answer = self.viewer.vm.raw({"op": "click_named", "name": label})
+        if "ok" not in answer:
+            raise Failed(f"{self.viewer.name} could not choose {label!r}: {answer}")
+
+    def idle(self, phase: str, *, stopped: bool = False) -> None:
+        """A grant alone sends nothing. Leaving keeps the offer, stopping removes it."""
+        def clear() -> bool:
+            dump = self.viewer.vm.state()
+            viewer = dump.get("state") or dump
+            dump = self.owner.vm.state()
+            owner = dump.get("state") or dump
+            available = self.row(viewer, "available")
+            hosted = self.row(viewer, "hosted") or {}
+            watching = self.row(viewer, "watching")
+            received = self.row(viewer, "received")
+            sharing = self.row(owner, "sharing")
+            starting = self.row(owner, "starting")
+            screen = self.screen()
+            self.res.facts[phase] = {
+                "hosted": hosted, "available": available, "watching": watching,
+                "received": received, "sharing": sharing, "starting": starting, "screen": screen,
+            }
+            if phase == "before_watch" and (watching or received or screen["accessible"]):
+                raise Failed(f"{self.viewer.name} followed a page before choosing Watch live")
+            if (watching or received or screen["accessible"] or screen["leave"]
+                    or hosted.get("workspace") != self.workspace):
+                return False
+            # The viewer may also have its own local form visible. Only those pre-existing
+            # labels may remain in the accessible tree when the remote page goes away.
+            if any(screen["labels"][label] > count for label, count in self.local_text.items()):
+                return False
+            if stopped:
+                return (hosted.get("state") == "not-shared" and screen["caption"] and not screen["watch"]
+                        and not available and not sharing and not starting)
+            return (hosted.get("state") == "available" and screen["watch"]
+                    and bool(available) and available.get("workspace") == self.workspace
+                    and available.get("shown_in") == self.tab and available.get("as_page") is True
+                    and bool(sharing) and sharing.get("as_page") is True
+                    and sharing.get("streaming") is False and not sharing.get("viewers"))
+
+        if not wait_until(clear, 60, 2.0):
+            raise Failed(f"{self.viewer.name} did not clear the page at {phase}: "
+                         f"{json.dumps(self.res.facts[phase], ensure_ascii=False)[:1400]}")
+        if phase == "before_watch":
+            self.local_text = self.res.facts[phase]["screen"]["labels"]
+
+    def check_stream(self, owner: dict, viewer: dict) -> None:
+        sent = self.row(owner, "sharing") or {}
+        watch = self.row(viewer, "watching") or {}
+        received = self.row(viewer, "received") or {}
+        if (sent.get("as_page") is not True or sent.get("input_allowed") is not False
+                or sent.get("workspace") != self.workspace or watch.get("workspace") != self.workspace
+                or watch.get("shown_in") != self.tab or watch.get("as_page") is not True
+                or watch.get("pictured") is not True or received.get("app_id") != BROWSER
+                or received.get("codec") != "tilo-paint" or received.get("pictured") is not True):
+            raise Failed(f"Expected a read-only page stream in {self.tab} on {self.viewer.name}, "
+                         f"got owner {sent}, watch {watch}, received {received}")
 
 
 @dataclass
@@ -552,15 +700,14 @@ class Run:
             self.step("E13", "The person's third device lists the second among their devices "
                              "(their record)",
                       lambda res: self.third_lists_second(d, b, res), "E10")
-            self.step("E14", "A's person watches the Browser window B shares, in a tab of its own "
-                             "on A's shell",
-                      lambda res: self.window_watched(a, b, res), "E10")
+            # Sharing needs the two devices, independently of the earlier agents' work.
+            self.step("E14", "A chooses Watch live in the tab for B's Browser window",
+                      lambda res: self.window_watched(a, b, res), "E03")
             self.step("E17", "While B's window is not shared, A's tab for it says where it runs",
-                      lambda res: self.tab_says_where(res), "E10")
-            self.step("E16", "A change B's person makes on the page B shares shows on A's shell",
+                      lambda res: self.tab_says_where(res), "E03")
+            self.step("E16", "A sees changes to B's page, leaves, and rejoins at the latest change",
                       lambda res: self.window_watched(a, b, res, change=True), "E14")
-            self.step("E15", "B's person watches the Browser window A shares: the machine that "
-                             "hosts the workspace shares, and its copy's shell shows the form",
+            self.step("E15", "B chooses Watch live and sees the form shared by the workspace host A",
                       lambda res: self.host_window_watched(a, b, res), "E03")
             self.step("E09", "A device of another person is refused at B's server",
                       lambda res: self.stranger(b, c, res), "E03")
@@ -1083,7 +1230,8 @@ class Run:
 
         if served():
             return
-        b.vm.write_home_file(f"{GUEST_DIR}/site/index.html", SITE.encode())
+        site = SITE.replace("__DESK__", b.desk).replace("__DESK_CODE__", b.desk_code)
+        b.vm.write_home_file(f"{GUEST_DIR}/site/index.html", site.encode())
 
         def serve():
             try:
@@ -1095,7 +1243,26 @@ class Run:
 
         threading.Thread(target=serve, daemon=True).start()
         if not wait_until(served, 60, 2.0):
-            raise Failed("B does not serve the form on its loopback")
+            raise Failed(f"{b.name} does not serve the form on its loopback")
+
+    def navigate_to_form(self, box: Box, res: Result, navigate: dict | None) -> None:
+        """Load the local form in the owner's Browser and read it there before sharing."""
+        if navigate is None:
+            res.facts["page_rows"] = ["#".join(address(row)) for row in self.rows(box, "page")][:40]
+            raise Failed(f"{box.name} lists no action to navigate its Browser page")
+        reply = box.vm.invoke_row(navigate, {"url": SITE_URL}, wait_ms=90_000)
+        res.facts["navigated"] = reply
+        completed(reply.status)
+
+        def ready() -> bool:
+            try:
+                read = self.person_reads(box, "read_page_forms")
+            except (Failed, VmError):
+                return False
+            return "Given names" in json.dumps(read, ensure_ascii=False)
+
+        if not wait_until(ready, 120, 3.0):
+            raise Failed(f"{box.name}'s Browser did not show its form at {SITE_URL}")
 
     def in_one_tab(self, b: Box, parties: list[Party], url: str, res: Result) -> None:
         """Every party's agent answers its part of the form in B's one tab in the same moment,
@@ -1214,8 +1381,8 @@ class Run:
             res.facts[f"fill_window_{who}"] = [t.get("fill_from"), t.get("fill_until")]
             if "Answered" not in text_of(t.get("fill")):
                 raise Failed(f"the agent on {who.upper()} did not answer its part: {t.get('fill')}")
-        fields = self.person_reads(b, "read-page-fields")
-        record = self.person_reads(b, "read-page-record")
+        fields = self.person_reads(b, "read_page_fields")
+        record = self.person_reads(b, "read_page_record")
         self.write(f"tab-fields-{len(parties)}.json", fields)
         self.write(f"tab-record-{len(parties)}.json", record)
         said_fields = json.dumps(fields, ensure_ascii=False)
@@ -1318,32 +1485,36 @@ class Run:
                     raise Failed(f"{where} calls the device of the agent on {who} {name!r}, not "
                                  f"{capped(label)!r} as that device's label reads")
 
-    def person_opens_browser(self, b: Box, res: Result) -> None:
-        """B's person opens the Browser from their shell's list of apps, and it is there once
-        its window stands on the shell and stays: a Browser that ends as it starts shows its
-        window for a moment."""
-        def open_windows() -> bool:
-            return BROWSER in json.dumps(b.vm.raw({"op": "windows"}))
+    def person_opens_browser(self, box: Box, res: Result) -> dict:
+        """Open a live Browser on this machine. The other device's tab may already be listed."""
+        def own_browser() -> dict | None:
+            return next((window for window in box.vm.windows()
+                         if window.get("app_id") == BROWSER and window.get("kind") == "Foreign"
+                         and window.get("window") is not None), None)
 
-        if open_windows():
-            return
+        live = own_browser()
+        if live:
+            return live
         # A session publishes its list of apps a few seconds after it starts: the invocation is
         # the probe, as it is for the person who presses the app's row.
         deadline = time.monotonic() + 45
         while True:
             try:
-                res.facts["person_opened"] = b.vm.open(BROWSER)
+                res.facts["person_opened"] = box.vm.open(BROWSER)
                 break
             except VmError as exc:
                 if "unknown_action" not in str(exc) or time.monotonic() >= deadline:
-                    raise Failed(f"{b.name}'s person cannot open the Browser from the shell's apps: "
+                    raise Failed(f"{box.name}'s person cannot open the Browser from the shell's apps: "
                                  f"{str(exc)[:600]}") from exc
                 time.sleep(0.5)
-        if not wait_until(open_windows, 90, 2.0):
-            raise Failed("the Browser B's person opened never stood on B's shell")
+        if not wait_until(own_browser, 90, 2.0):
+            raise Failed(f"The Browser opened on {box.name} never appeared as a local window: "
+                         f"{json.dumps(box.vm.windows())[:600]}")
         time.sleep(6.0)
-        if not open_windows():
-            raise Failed("the Browser B's person opened did not stay on B's shell")
+        live = own_browser()
+        if not live:
+            raise Failed(f"The Browser opened on {box.name} did not stay open")
+        return live
 
     def two_machines(self, a: Box, b: Box, res: Result, facts: dict) -> None:
         # B's person has the Browser open; the agent on A sends its tab to the form, and the
@@ -1409,22 +1580,10 @@ class Run:
         self.reachable(d, b, res)
 
     def window_watched(self, a: Box, b: Box, res: Result, change: bool = False) -> None:
-        """B's person shares the Browser's window with the workspace, naming it by its tab
-        ("Share a window with the workspace"), and A, their other device, holds its picture in
-        the tab its shell lists the window in: a share is the workspace's, so nobody asks for it
-        on A. A Browser window runs only on the device whose engine holds its page, so A's shell
-        lists B's under the window's own tab as a window that runs on B, before anything is
-        shared, and opens no Browser of its own for it; what B shares is what runs on B, which
-        is what a person reviewing the tab from another machine has to see, and to go on seeing:
-        the step judges by what the two sessions publish of the share and by what A's screen
-        holds, when the window first came and again some seconds later. The Browser's window
-        travels as its page, which A draws itself: A's shell names the page's text where it draws
-        it, as it names every control (`tilo-control list-targets`), so the step reads the form's
-        heading and labels off A's shell, and fails on a tab that shows the card of a window still
-        arriving, whatever the sessions say. When the share ends the window is still B's on both
-        shells. Before the share and after it, the tab A lists the window in holds no picture of
-        it and says so: that the window runs on B, on A's screen, and that it is not shared with
-        the workspace, as A's session reads it."""
+        """B shares its Browser window. A chooses to watch in the tab that already names B
+        as its host. Judge the stream by both sessions and the form drawn on A's shell, once
+        at first and again after a delay. E16 also changes the form while watching and away.
+        Before sharing and after stopping, the same tab explains where the window runs."""
         # How long after the first picture the share is read again: longer than a live session that
         # lost its server takes to say so, and than the wait before it asks the server again.
         stays_live_s = 20
@@ -1437,14 +1596,13 @@ class Run:
                 for strip in workspace.get("strips") or []:
                     for group in strip.get("window_groups") or []:
                         for tab in group.get("tabs") or []:
-                            yield group, tab
+                            yield workspace, group, tab
 
-        def browser_window(state: dict) -> tuple:
-            for group, tab in tabs(state):
-                tile = tab.get("tile") or {}
-                if any((tile.get(kind) or {}).get("app_id") == BROWSER
-                       for kind in ("Foreign", "LocalApp")):
-                    return group.get("id"), tab.get("id")
+        def browser_window(state: dict, wanted) -> tuple:
+            for workspace, group, tab in tabs(state):
+                if tab.get("id") == wanted:
+                    return (group.get("id"),
+                            (workspace.get("policy") or {}).get("workspace") or workspace.get("id"))
             return None, None
 
         def listed(box: Box, query: str) -> list:
@@ -1511,11 +1669,12 @@ class Run:
                         {"state": "absent",
                          "waiting_for": "its session names no live session for the workspace"})
 
-        self.person_opens_browser(b, res)
-        on_b = shell(b)
-        group, tab = browser_window(on_b)
-        workspace = next((held.get("workspace") for held in on_b.get("held_workspaces") or []
-                     if held.get("workspace")), None)
+        tab = self.person_opens_browser(b, res).get("tab")
+        if not change and not self.passed("E10"):
+            # Keep E10's verdict. The person can still load the form without an agent.
+            self.serve_form(b)
+            self.navigate_to_form(b, res, row_of(b, "navigate", "browser") or row_of(b, "navigate", ""))
+        group, workspace = browser_window(shell(b), tab)
         res.facts.update(group=group, tab=tab, workspace=workspace)
         if not group or not tab or not workspace:
             raise Failed(f"B's shell does not hold the Browser's window in a workspace it shares: "
@@ -1525,7 +1684,7 @@ class Run:
         b_key = (b.identity.get("this_device") or {}).get("device", "")
 
         def listed_on_a(state: dict | None = None):
-            return next((held.get("tile") for _, held in tabs(state or shell(a))
+            return next((held.get("tile") for _, _, held in tabs(state or shell(a))
                          if held.get("id") == tab), None)
 
         def runs_on_b(tile) -> bool:
@@ -1556,12 +1715,12 @@ class Run:
             # A device nothing names is another device of the workspace, and a key is no name.
             if len(label) >= 32 and all(ch in "0123456789abcdefABCDEF" for ch in label):
                 label = ""
-            where = f" runs on {label}" if label else " runs on another device of this workspace"
+            where = f"Browser on {label or 'another device'}"
             named = [" ".join(str(target.get("name") or "").split())
                      for target in self.targets(a)]
             return {"state": said.get("state"), "waiting_for": said.get("waiting_for"),
-                    "notice": [name for name in named if name.endswith(where)],
-                    "expected": f"<the app>{where}"}
+                    "notice": [name for name in named if name == where],
+                    "expected": where}
 
         def not_shared_on_a(when: str) -> None:
             """Whether A's tab for B's window says where the window runs, and A's session reads the
@@ -1602,15 +1761,12 @@ class Run:
                                        if "share" in "#".join(address(row))][:40]
             raise Failed("B's session lists no action to share a window with the workspace, or none "
                          "to stop sharing it")
-        res.facts["shared"] = b.vm.invoke_row(share, {"tab": str(tab)})
+        host_label = str(res.facts["listed_on_a_before"]["HostedWindow"].get("host_label") or "")
+        watch = BrowserWatch(b, a, str(tab), workspace, host_label, res)
         try:
-            def held_on_a() -> list:
-                for query in ("peer-surface", "Browser", ""):
-                    rows = [row for row in listed(a, query)
-                            if "desktop.peer-surface" in address(row)[0] + str(row.get("provider"))]
-                    if rows:
-                        return rows
-                return []
+            watch.share_action(share)
+            watch.idle("before_watch")
+            watch.press("Watch live")
 
             def received_on_a(state: dict) -> dict | None:
                 """What A's session says it received of the window: its `received` row for the
@@ -1639,82 +1795,24 @@ class Run:
                 watched = next((row for row in shares(state, "watching")
                                 if str(row.get("tab")) == str(tab)), None) or {}
                 shown_in = str(watched.get("shown_in") or tab)
-                tile = next((held.get("tile") for _, held in tabs(state)
+                tile = next((held.get("tile") for _, _, held in tabs(state)
                              if str(held.get("id")) == shown_in), None)
                 if isinstance(tile, dict) and "HostedWindow" in tile:
                     return {"tab": shown_in, "tile": tile}
                 return None
 
-            host_label = str(((res.facts["listed_on_a_before"] or {}).get("HostedWindow") or {})
-                             .get("host_label") or "")
-
-            def screen_on_a(also: str = "") -> dict:
-                """What A's screen holds of the window, read as `tilo-control list-targets` lists
-                A's shell and with no pointer: every element the shell names, with where it stands.
-                A tile that draws the window's page is a document named "<window> on <device>",
-                and the page's text stands inside it, run by run, where it is drawn. A tile with
-                nothing to draw is the card of something still arriving, which names the device
-                it waits for and no text of the page. `page` is the form's text found there,
-                `placeholder` that card's caption, `scope` whether the text was read inside the
-                tile or, where no tile names itself, anywhere on the shell."""
-                def named(target: dict) -> str:
-                    return " ".join(str(target.get("name") or "").split())
-
-                def inside(target: dict, tile: dict) -> bool:
-                    x, y, w, h = target["rect"]
-                    left, top, width, height = tile["rect"]
-                    return (left <= x + w / 2 <= left + width
-                            and top <= y + h / 2 <= top + height)
-
-                placed = [target for target in self.targets(a)
-                          if isinstance(target.get("rect"), list) and len(target["rect"]) == 4]
-                tiles = [target for target in placed
-                         if host_label and named(target).endswith(f" on {host_label}")]
-                runs = [named(target) for target in placed
-                        if target not in tiles
-                        and (not tiles or any(inside(target, tile) for tile in tiles))]
-                text = " ".join(runs)
-                waiting = {"From the device running it"} | ({f"From {host_label}"} if host_label
-                                                            else set())
-                return {
-                    "tile": [named(tile) for tile in tiles],
-                    "scope": "tile" if tiles else "shell",
-                    "page": [known for known in SITE_TEXT if known in text],
-                    "placeholder": sorted({named(target) for target in placed} & waiting),
-                    # Whether `also`, a text the step itself put on the page, is among it.
-                    "also": bool(also) and also in text,
-                    "text": text[:400],
-                }
-
-            def page_on_a() -> dict | None:
-                """A's screen once it shows the form: every known text of it inside the tile
-                that draws the window. Where no tile names itself the text is looked for on the
-                whole shell, and a card of something still arriving from B counts against it."""
-                seen = screen_on_a()
-                shown = (len(seen["page"]) == len(SITE_TEXT)
-                         and (seen["scope"] == "tile" or not seen["placeholder"]))
-                return seen if shown else None
-
-            # The window's content travels the workspace's live session, on a track of its own that
-            # A's live session asks B's for while A's shell holds the window's tab: its pictures, or for a
-            # window whose app draws its page, as the Browser's does, that page. What A's session
-            # publishes says how far it came: the window's `received` row is there once the first
-            # keyframe or the page's announcement reached A, and says `pictured` once its tile
-            # holds a picture or the page. The rows A lists for the tile (`desktop.peer-surface`)
-            # are its actions, "Move the pointer" and the like: they say nothing of the picture,
-            # and are kept as a fact only.
+            # Wait for the viewer's decoded frame, then read its actual page text.
             pictured = wait_until(pictured_on_a, 120, 2.0)
             # A's person looks at the window: the tab that holds it comes to the front of A's
             # shell, so A's picture below shows the window and not the strip beside it.
             shown_in = (hosted_on_a(shell(a)) or {}).get("tab") or tab
             res.facts["shown_on_a"] = show_tab(a, shown_in)
-            res.facts["peer_surface_rows"] = json.dumps(held_on_a(), ensure_ascii=False)[:1500]
             # What that person sees there is the judge: the form's own text on A's shell. A
             # session that says a window is pictured over a tab that shows a placeholder is wrong,
             # and this is where it is found out. The pictures below are taken after it, so they
             # show what was judged.
-            screen = wait_until(page_on_a, 60, 2.0) if pictured else None
-            held = screen or screen_on_a()
+            screen = wait_until(watch.page, 60, 2.0) if pictured else None
+            held = screen or watch.screen()
             res.facts["screen_on_a"] = json.dumps(held, ensure_ascii=False)[:900]
             # How far the share came, on each end: the governance that names it, and what each
             # session says it shares, watches and received. `received` holds a window from its
@@ -1831,6 +1929,7 @@ class Run:
                              f"shows {what}: of {list(SITE_TEXT)} A's shell names "
                              f"{res.facts['screen_on_a'][:500]}; A received "
                              f"{res.facts['received_on_a'][:300]}")
+            watch.check_stream(on_b, on_a)
             # A share is not a moment. Some seconds on, the window is still received and pictured
             # on A, the workspace's live session reads open on both, and B still sends the window
             # and waits for nothing: a stream that started and died fails here, by what the two
@@ -1870,8 +1969,8 @@ class Run:
                 why = ("A holds the window it received and no longer pictures it: "
                        f"{kept.get('waiting_for') or 'it says no more'}")
             else:
-                still = page_on_a()
-                res.facts["screen_on_a_later"] = json.dumps(still or screen_on_a(),
+                still = watch.page()
+                res.facts["screen_on_a_later"] = json.dumps(still or watch.screen(),
                                                             ensure_ascii=False)[:900]
                 if not still:
                     why = ("A's session says the window is pictured and A's screen no longer "
@@ -1883,49 +1982,54 @@ class Run:
                              f"{res.facts['received_on_a_later'][:300]}; B's live session: "
                              f"{res.facts['live_on_b_later'][:300]}; A's live session: "
                              f"{res.facts['live_on_a_later'][:300]}")
+            watch.check_stream(on_b, on_a)
             if change:
-                # A share carries what changes, not only what stood there when it began. B's
-                # person answers one question of the form again, with the Browser's own action
-                # on its page, and the new answer has to stand in A's tile: a reviewer shown the
-                # first page and nothing typed after it reads what is no longer so.
-                changed = f"Reviewed {int(time.time()) % 100000}"
-                fill = row_of(b, "fill-page-form", "browser") or row_of(b, "fill-page-form", "")
+                # The first edit must reach a running view. The second is made with no viewer,
+                # so seeing it on rejoin also proves that a fresh page replaced the last one.
+                fill = row_of(b, "fill_page_form", "browser") or row_of(b, "fill_page_form", "")
                 if fill is None:
-                    raise Failed("B's shell lists no action that answers the form on its "
-                                 "Browser's page, so nothing could be changed there")
-                reply = b.vm.invoke_row(fill, {"form": "form1", "answers": {"Given names": changed}},
-                                        wait_ms=90_000)
-                res.facts["changed_on_b"] = json.dumps(reply._asdict(), ensure_ascii=False)[:600]
-                try:
+                    raise Failed("B's shell lists no action to answer the form on its page")
+
+                def change_answer(mark: str, key: str) -> None:
+                    args = {"form": "form1", "answers": {"Given names": mark}}
+                    reply = b.vm.invoke_row(fill, args, wait_ms=90_000)
+                    res.facts[key] = json.dumps(reply._asdict(), ensure_ascii=False)[:600]
                     completed(reply.status)
-                except VmError as exc:
-                    raise Failed("B's person could not answer the form again on B's own page, "
-                                 f"so no change was there to carry: {res.facts['changed_on_b']}") from exc
-                arrived = wait_until(lambda: screen_on_a(changed)["also"], 60, 2.0)
-                res.facts["screen_on_a_changed"] = json.dumps(screen_on_a(changed),
-                                                              ensure_ascii=False)[:900]
+                    watch.changes.append(mark)
+
+                changed = f"Reviewed {int(time.time()) % 100000}"
+                change_answer(changed, "changed_on_b")
+                arrived = wait_until(lambda: watch.page(changed), 60, 2.0)
+                res.facts["screen_on_a_changed"] = arrived or watch.screen(changed)
                 if not arrived:
-                    raise Failed(f"B's person changed an answer on the shared page to "
-                                 f"{changed!r} and A's shell went on showing the page as it "
-                                 f"was: {res.facts['screen_on_a_changed'][:500]}; B shares: "
-                                 f"{json.dumps(sharing_on_b(shell(b)), ensure_ascii=False)[:300]}")
+                    raise Failed(f"A did not show B's changed answer {changed!r}: "
+                                 f"{res.facts['screen_on_a_changed']}")
+                watch.press("Leave live view")
+                watch.idle("after_leave")
+                latest = f"Updated {int(time.time()) % 100000}"
+                change_answer(latest, "changed_while_away")
+                watch.idle("while_away")
+                watch.press("Watch live")
+                rejoined = wait_until(lambda: watch.page(latest), 120, 2.0)
+                res.facts["screen_on_a_rejoined"] = rejoined or watch.screen(latest)
+                if not rejoined or changed in rejoined["accessible"]:
+                    raise Failed(f"A did not rejoin at the latest answer {latest!r}: "
+                                 f"{res.facts['screen_on_a_rejoined']}")
+                watch.check_stream(shell(b), shell(a))
         finally:
-            # The share ends with the step: what follows finds B as it was.
-            try:
-                b.vm.invoke_row(stop, {"tab": str(tab)})
-            except VmError as exc:
-                res.facts["unshared"] = str(exc)[:200]
+            watch.stop(stop)
+        watch.idle("after_stop", stopped=True)
         # The share is over and the window is not: B still shows its own live window in the tab,
         # and A still lists it there as a window that runs on B, with no picture of it.
 
         def still_b_s() -> bool:
-            on_b = next((held.get("tile") for _, held in tabs(shell(b))
+            on_b = next((held.get("tile") for _, _, held in tabs(shell(b))
                          if held.get("id") == tab), None)
             return isinstance(on_b, dict) and "Foreign" in on_b and runs_on_b(listed_on_a())
 
         stays = wait_until(still_b_s, 30, 2.0)
         res.facts["listed_on_a_after"] = listed_on_a()
-        res.facts["listed_on_b_after"] = next((held.get("tile") for _, held in tabs(shell(b))
+        res.facts["listed_on_b_after"] = next((held.get("tile") for _, _, held in tabs(shell(b))
                                                if held.get("id") == tab), None)
         if not stays:
             raise Failed("the Browser's window did not stay B's once its share ended: B lists "
@@ -1955,8 +2059,8 @@ class Run:
         """E14 with the machines' parts exchanged. A, the device that hosts the workspace, opens
         a Browser of its own on the form, which A serves on its own loopback as B serves it, and
         A's person shares that window with the workspace by its tab. B, the copy, lists the
-        window under its own tab as one that runs on A before anything is shared, pictures it
-        there once it is, and names the form's text where it draws the page: the step reads the
+        window under its own tab as one that runs on A before anything is shared. B chooses
+        Watch live and reads the form's text where the shell draws the page. The step reads the
         heading and labels off B's shell (`tilo-control list-targets`), when the page first came
         and again some seconds later, and fails on the card of a window still arriving whatever
         the sessions say. What the hosting device shares is a change of the governance it keeps
@@ -1980,14 +2084,6 @@ class Run:
         def tile_of(state: dict, wanted):
             return next((held.get("tile") for _, held in tabs(state)
                          if str(held.get("id")) == str(wanted)), None)
-
-        def own_browser() -> list:
-            """A's own live Browser windows. Its shell lists B's Browser too, as a window that
-            runs on B, so a Browser among A's windows is not yet one A runs."""
-            listed = (a.vm.raw({"op": "windows"}).get("answer") or {}).get("windows") or []
-            return [window for window in listed
-                    if window.get("app_id") == BROWSER and window.get("kind") == "Foreign"
-                    and window.get("window") is not None]
 
         def rows_of(box: Box, query: str) -> list:
             """The rows `box`'s shell lists for `query`. A listing that cannot be read whole is
@@ -2051,50 +2147,15 @@ class Run:
             self.serve_form(a)
         except Failed as exc:
             raise Failed(f"A does not serve the form on its own loopback ({exc})") from exc
-        # A's person opens a Browser of A's own from the shell's apps. Asking for the app on a
-        # shell that lists another device's Browser window opens this device's own.
-        if not own_browser():
-            deadline = time.monotonic() + 45
-            while True:
-                try:
-                    res.facts["person_opened"] = a.vm.open(BROWSER)
-                    break
-                except VmError as exc:
-                    if "unknown_action" not in str(exc) or time.monotonic() >= deadline:
-                        raise Failed("A's person cannot open the Browser from the shell's apps: "
-                                     f"{str(exc)[:600]}") from exc
-                    time.sleep(0.5)
-            if not wait_until(lambda: bool(own_browser()), 90, 2.0):
-                raise Failed("the Browser A's person opened never stood on A's shell as a window "
-                             f"A runs: {json.dumps(a.vm.raw({'op': 'windows'}))[:600]}")
-            time.sleep(6.0)
-        live = own_browser()
-        if not live:
-            raise Failed("the Browser A's person opened did not stay on A's shell")
-        tab = live[0].get("tab")
-        workspace = next((workspace.get("id") or (workspace.get("policy") or {}).get("workspace")
+        tab = self.person_opens_browser(a, res).get("tab")
+        workspace = next(((workspace.get("policy") or {}).get("workspace") or workspace.get("id")
                      for workspace, held in tabs(shell(a)) if str(held.get("id")) == str(tab)), None)
         res.facts.update(tab=tab, workspace=workspace)
         if tab is None or not workspace:
             raise Failed("A's shell does not hold its Browser's window in a tab of a workspace: "
                          f"tab {tab}, workspace {workspace}")
-        # A's person sends that Browser to the form, with the Browser's own action on its page,
-        # and reads the form there before sharing anything.
         navigate = action_row(a, "navigate", "browser") or action_row(a, "navigate", "")
-        if navigate is None:
-            res.facts["page_rows"] = ["#".join(address(row)) for row in rows_of(a, "page")][:40]
-            raise Failed("A's shell lists no action that sends its Browser's page to an address")
-        res.facts["navigated"] = a.vm.invoke_row(navigate, {"url": SITE_URL})
-
-        def form_on_a() -> bool:
-            try:
-                read = self.person_reads(a, "read-page-forms")
-            except (Failed, VmError):
-                return False
-            return "Given names" in json.dumps(read, ensure_ascii=False)
-
-        if not wait_until(form_on_a, 120, 3.0):
-            raise Failed(f"A's Browser did not come to show the form A serves at {SITE_URL}")
+        self.navigate_to_form(a, res, navigate)
 
         # What B lists under the window's own tab before anything is shared: the window that
         # runs on A, as the workspace's layout brought it, and no window of B's own.
@@ -2117,8 +2178,13 @@ class Run:
                                        if "share" in "#".join(address(row))][:40]
             raise Failed("A's session lists no action to share a window with the workspace, or none "
                          "to stop sharing it")
-        res.facts["shared"] = a.vm.invoke_row(share, {"tab": str(tab)})
+        watch = BrowserWatch(a, b, str(tab), workspace, host_label, res)
+        res.facts["shown_on_b_before"] = bring_to_front(b, tab)
         try:
+            watch.share_action(share)
+            watch.idle("before_watch")
+            watch.press("Watch live")
+
             def hosted_on_b(state: dict) -> dict | None:
                 """The tab of B's shell that holds A's window as one running on another device:
                 the tab B's session says it pictures the window in (`shown_in`)."""
@@ -2127,48 +2193,6 @@ class Run:
                 if isinstance(tile, dict) and "HostedWindow" in tile:
                     return {"tab": shown_in, "tile": tile}
                 return None
-
-            def screen_on_b() -> dict:
-                """What B's screen holds of the window, as `tilo-control list-targets` lists B's
-                shell: the tile that draws the window's page is named "<window> on <device>", and
-                the page's text stands inside it, run by run. A tile with nothing to draw is the
-                card of something still arriving, which names the device it waits for and no
-                text of the page."""
-                def named(target: dict) -> str:
-                    return " ".join(str(target.get("name") or "").split())
-
-                def inside(target: dict, tile: dict) -> bool:
-                    x, y, w, h = target["rect"]
-                    left, top, width, height = tile["rect"]
-                    return (left <= x + w / 2 <= left + width
-                            and top <= y + h / 2 <= top + height)
-
-                placed = [target for target in self.targets(b)
-                          if isinstance(target.get("rect"), list) and len(target["rect"]) == 4]
-                tiles = [target for target in placed
-                         if host_label and named(target).endswith(f" on {host_label}")]
-                runs = [named(target) for target in placed
-                        if target not in tiles
-                        and (not tiles or any(inside(target, tile) for tile in tiles))]
-                text = " ".join(runs)
-                waiting = {"From the device running it"} | ({f"From {host_label}"} if host_label
-                                                            else set())
-                return {
-                    "tile": [named(tile) for tile in tiles],
-                    "scope": "tile" if tiles else "shell",
-                    "page": [known for known in SITE_TEXT if known in text],
-                    "placeholder": sorted({named(target) for target in placed} & waiting),
-                    "text": text[:400],
-                }
-
-            def page_on_b() -> dict | None:
-                """B's screen once it shows the form: every known text of it inside the tile
-                that draws the window. Where no tile names itself the text is looked for on the
-                whole shell, and a card of something still arriving from A counts against it."""
-                seen = screen_on_b()
-                shown = (len(seen["page"]) == len(SITE_TEXT)
-                         and (seen["scope"] == "tile" or not seen["placeholder"]))
-                return seen if shown else None
 
             def pictured_on_b() -> dict | None:
                 row = row_for(shell(b), "received")
@@ -2179,8 +2203,8 @@ class Run:
             shown_in = (hosted_on_b(shell(b)) or {}).get("tab") or tab
             res.facts["shown_on_b"] = bring_to_front(b, shown_in)
             # What that person sees there is the judge: the form's own text on B's shell.
-            screen = wait_until(page_on_b, 60, 2.0) if pictured else None
-            held = screen or screen_on_b()
+            screen = wait_until(watch.page, 60, 2.0) if pictured else None
+            held = screen or watch.screen()
             res.facts["screen_on_b"] = json.dumps(held, ensure_ascii=False)[:900]
             on_a, on_b = shell(a), shell(b)
             seen = {
@@ -2255,6 +2279,7 @@ class Run:
                              f"shows {what}: of {list(SITE_TEXT)} B's shell names "
                              f"{res.facts['screen_on_b'][:500]}; B received "
                              f"{res.facts['received_on_b'][:300]}")
+            watch.check_stream(on_a, on_b)
             # A share is not a moment: some seconds on, it is read again on both machines.
             time.sleep(stays_live_s)
             on_a, on_b = shell(a), shell(b)
@@ -2284,8 +2309,8 @@ class Run:
                 why = ("B holds the window it received and no longer pictures it: "
                        f"{kept.get('waiting_for') or 'it says no more'}")
             else:
-                still = page_on_b()
-                res.facts["screen_on_b_later"] = json.dumps(still or screen_on_b(),
+                still = watch.page()
+                res.facts["screen_on_b_later"] = json.dumps(still or watch.screen(),
                                                             ensure_ascii=False)[:900]
                 if not still:
                     why = ("B's session says the window is pictured and B's screen no longer "
@@ -2295,12 +2320,10 @@ class Run:
                              f"{stays_live_s} s: {why}; A shares: "
                              f"{res.facts['sharing_on_a_later'][:300]}; B received: "
                              f"{res.facts['received_on_b_later'][:300]}")
+            watch.check_stream(on_a, on_b)
         finally:
-            # The share ends with the step: what follows finds A as it was.
-            try:
-                a.vm.invoke_row(stop, {"tab": str(tab)})
-            except VmError as exc:
-                res.facts["unshared"] = str(exc)[:200]
+            watch.stop(stop)
+        watch.idle("after_stop", stopped=True)
         # The share is over and the window is not: A still shows its own live window in the tab,
         # B still lists it there as a window that runs on A, and B holds nothing of the share.
 

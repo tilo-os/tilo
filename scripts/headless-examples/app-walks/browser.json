@@ -243,6 +243,181 @@
           "windows": 1
         }
       ]
+    },
+    {
+      "id": "private-window",
+      "said": "Open a private window and check its own download list",
+      "ops": [
+        {
+          "chord": [
+            "Control",
+            "Shift",
+            "p"
+          ]
+        },
+        {
+          "windows": 2
+        },
+        {
+          "must": {
+            "see": [
+              "Private window",
+              "Address and search"
+            ],
+            "within": 15
+          }
+        },
+        {
+          "press_any": [
+            "Page"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "menuitem": "Downloads"
+            }
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Downloads"
+          }
+        },
+        {
+          "must": {
+            "see": [
+              "No downloads in this window",
+              "Back to page"
+            ],
+            "within": 15
+          }
+        },
+        {
+          "press": "Back to page"
+        },
+        {
+          "must": {
+            "see": [
+              "Private window",
+              "Page"
+            ],
+            "within": 15
+          }
+        }
+      ],
+      "dark": true
+    },
+    {
+      "id": "private-children",
+      "said": "Keep both a keyboard tab and a menu tab private",
+      "ops": [
+        {
+          "chord": [
+            "Control",
+            "t"
+          ]
+        },
+        {
+          "windows": 3
+        },
+        {
+          "must": {
+            "see": [
+              "Private window",
+              "Address and search"
+            ],
+            "within": 15
+          }
+        },
+        {
+          "chord": [
+            "Control",
+            "w"
+          ]
+        },
+        {
+          "windows": 2
+        },
+        {
+          "must": {
+            "see": [
+              "Private window",
+              "Page"
+            ],
+            "within": 15
+          }
+        },
+        {
+          "press_any": [
+            "Page"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "menuitem": "New page"
+            }
+          }
+        },
+        {
+          "press": {
+            "menuitem": "New page"
+          }
+        },
+        {
+          "windows": 3
+        },
+        {
+          "must": {
+            "see": [
+              "Private window",
+              "Address and search"
+            ],
+            "within": 15
+          }
+        },
+        {
+          "chord": [
+            "Control",
+            "w"
+          ]
+        },
+        {
+          "windows": 2
+        },
+        {
+          "must": {
+            "see": [
+              "Private window",
+              "Page"
+            ],
+            "within": 15
+          }
+        },
+        {
+          "chord": [
+            "Control",
+            "w"
+          ]
+        },
+        {
+          "windows": 1
+        },
+        {
+          "must_not": [
+            "Private window"
+          ]
+        },
+        {
+          "read": {
+            "app": "so.tilo.browser",
+            "operation": "read_page",
+            "contains": "First section"
+          }
+        }
+      ],
+      "budget_ms": 45000
     }
   ]
 }
