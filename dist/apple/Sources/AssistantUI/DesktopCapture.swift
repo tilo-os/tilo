@@ -86,6 +86,19 @@ package struct WindowSnapshot: Equatable, Sendable {
 
     package enum Failure: Error, Equatable { case permission, unavailable, capture }
 
+    /// The window can be on a different display from the prompt. Use the capture
+    /// filter's scale for the PNG and leave fitting the preview to the view.
+    static func configuration(windowSize: CGSize, pointPixelScale: Float) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        let scale = CGFloat(pointPixelScale)
+        config.width = max(1, Int((windowSize.width * scale).rounded()))
+        config.height = max(1, Int((windowSize.height * scale).rounded()))
+        config.captureResolution = .best
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        return config
+    }
+
     /// Captures only the explicit window. A closed or replaced window cannot silently
     /// broaden this request to a display or to a different document.
     static func capture(_ target: WindowTarget) async throws -> WindowSnapshot {
@@ -103,12 +116,7 @@ package struct WindowSnapshot: Equatable, Sendable {
         let candidates = await CaptureWindow.visible(around: primary, displays: displays)
         try Task.checkCancellation()
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let config = SCStreamConfiguration()
-        let factor = min(CGFloat(filter.pointPixelScale), 2_560 / max(window.frame.width, window.frame.height))
-        config.width = max(1, Int((window.frame.width * factor).rounded()))
-        config.height = max(1, Int((window.frame.height * factor).rounded()))
-        config.showsCursor = false
-        config.ignoreShadowsSingleWindow = true
+        let config = configuration(windowSize: window.frame.size, pointPixelScale: filter.pointPixelScale)
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
         let bytes = NSMutableData()

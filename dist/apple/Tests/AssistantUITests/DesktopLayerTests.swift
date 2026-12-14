@@ -3,6 +3,7 @@ import AppKit
 import AssistantCore
 import AssistantMacContext
 @testable import AssistantUI
+import ScreenCaptureKit
 import SwiftUI
 import XCTest
 
@@ -116,6 +117,23 @@ final class DesktopLayerTests: XCTestCase {
                     row(11, 12, CGRect(x: 80, y: 70, width: 1050, height: 12)), row(11, 7, document)]
         XCTAssertEqual(WindowTarget.select(owner: 11, from: list), 7)
         XCTAssertNil(WindowTarget.select(owner: 42, from: list))
+    }
+
+    func testWindowCaptureRequestsNativePixelsOnEachDisplay() {
+        let windows: [(points: CGSize, scale: Float, width: Int, height: Int)] = [
+            (CGSize(width: 2056, height: 1329), 2, 4112, 2658),
+            (CGSize(width: 5120, height: 1440), 1, 5120, 1440),
+            (CGSize(width: 900, height: 1720), 2, 1800, 3440),
+            (CGSize(width: 810, height: 540), 1, 810, 540),
+        ]
+        for window in windows {
+            let config = WindowSnapshot.configuration(windowSize: window.points, pointPixelScale: window.scale)
+            XCTAssertEqual(config.width, window.width)
+            XCTAssertEqual(config.height, window.height)
+            XCTAssertEqual(config.captureResolution, .best)
+            XCTAssertFalse(config.showsCursor)
+            XCTAssertTrue(config.ignoreShadowsSingleWindow)
+        }
     }
 
     func testCaptureRequiresPermissionAndAnExplicitSendAndCanBeInspectedAndRemoved() async throws {

@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import AssistantCore
 @testable import AssistantTilo
 import ShellCore
@@ -231,20 +232,33 @@ final class FileSendingTests: XCTestCase {
         }
     }
 
-    func testWindowSnapshotKeepsItsImageTypeAndNeverNeedsATemporaryFile() async throws {
+    func testWindowSnapshotsKeepTheirNativePixelsAndBytesWithoutTemporaryFiles() async throws {
         try await start()
         try await enter()
-        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
-        let file = Draft.File(snapshot: png, name: "Notes window.png")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
-        try await source.send(Draft(text: "What changed?", files: [file]), to: .main)
+        let windows = [("Notes window.png", 4112, 2658), ("Slides window.png", 5120, 1440)]
+        let files = try windows.map { name, width, height in
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 1, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            memset(try XCTUnwrap(bitmap.bitmapData), 128, bitmap.bytesPerRow * height)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            return Draft.File(snapshot: png, name: name)
+        }
+        for file in files { XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path)) }
+        try await source.send(Draft(text: "What changed?", files: files), to: .main)
         let result = try await sent()
-        let image = try XCTUnwrap(result?.array?.first?.array?.last?.array?.first)
-        XCTAssertEqual(image["kind"]?.string, "image")
-        XCTAssertEqual(image["name"]?.string, "Notes window.png")
-        XCTAssertEqual(image["w"]?.number, 1)
-        XCTAssertEqual(image["h"]?.number, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        let images = try XCTUnwrap(result?.array?.first?.array?.last?.array)
+        XCTAssertEqual(images.count, windows.count)
+        for (index, image) in images.prefix(windows.count).enumerated() {
+            let (name, width, height) = windows[index]
+            let file = files[index]
+            XCTAssertEqual(image["kind"]?.string, "image")
+            XCTAssertEqual(image["name"]?.string, name)
+            XCTAssertEqual(image["w"]?.number, Double(width))
+            XCTAssertEqual(image["h"]?.number, Double(height))
+            XCTAssertEqual(image["blob"]?.string, kept(try XCTUnwrap(file.snapshot)))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        }
     }
 
     func testWindowTextReachesChatWithOneImageAndOnlyTheTypedWordsAreQuotedInReplies() async throws {
