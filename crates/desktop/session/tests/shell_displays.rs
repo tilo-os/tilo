@@ -52,7 +52,7 @@ fn session(places: &[(i32, i32)]) -> Session {
 use crate::common::helpers::until_ok as until;
 
 /// How many passes in a row the shell must run no view and draw no frame to be at rest.
-const REST: u32 = 10;
+const REST: usize = 10;
 
 /// Run passes until the shell is at rest: its part has drawn, and over [`REST`] more passes its
 /// views ran no turn, it drew no frame and no display owes one. What a display shows then is what

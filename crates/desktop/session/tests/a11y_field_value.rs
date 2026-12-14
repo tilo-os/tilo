@@ -11,7 +11,7 @@
     reason = "test fixtures: a failed step is the assertion"
 )]
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::common::people::{Device, Person};
 

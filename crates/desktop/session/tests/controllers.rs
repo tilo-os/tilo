@@ -27,7 +27,6 @@ use std::time::Duration;
 use crate::common::window::{Client, pump};
 use os_actions::{ForwardedGamepadEvent, GamepadButton};
 use serde_json::json;
-use settings_store::hardware::ShortcutConfig;
 use tilo_compositor::Compositor;
 use tilo_session::controller_nav::NavDirection;
 use tilo_session::controllers::{ControllerId, ControllerWake, GamepadSources, Source};

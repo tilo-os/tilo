@@ -11,9 +11,7 @@
     reason = "test fixtures: a failed step is the assertion"
 )]
 
-use serde_json::{Value, json};
-
-use crate::common::people::{Device, Person};
+use crate::common::people::Person;
 
 /// The app whose sidebar place the person presses.
 const APP: &str = "so.tilo.file-explorer";

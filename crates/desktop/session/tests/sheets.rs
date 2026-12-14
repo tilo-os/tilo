@@ -66,8 +66,6 @@ fn docked() -> Vec<OutputConfig> {
     }]
 }
 
-use crate::common::helpers::key_edge as key;
-
 use crate::common::helpers::tap;
 
 use crate::common::helpers::chord;

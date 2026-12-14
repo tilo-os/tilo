@@ -19,10 +19,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use settings_store::hardware::{KeyChord, ShortcutAction, ShortcutConfig};
-use tilo_actions::ResourceSpec;
 use tilo_compositor::{InputEvent, OutputConfig, Screenshot};
 use tilo_session::{Options, Session, SessionConfig};
-use tilo_session_core::desktop::verbs::{CHROME_RESOURCE, DISPLAY_KIND};
+use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 use tilo_ui_base::{input::KeyLegend, input::KeyboardBinding, input::KeyboardModifier};
 
 const WIDTH: i32 = 1000;
@@ -99,8 +98,6 @@ fn docked() -> Session {
         ],
     )
 }
-
-use crate::common::helpers::key_edge as key;
 
 use crate::common::helpers::tap;
 

@@ -16,10 +16,8 @@
 use std::time::Duration;
 
 use crate::common::window::{Client, KEY_A, KEY_ESCAPE, WINDOW, WINDOW_BYTES, window_of};
-use tilo_actions::ResourceSpec;
 use tilo_compositor::{Compositor, OutputConfig, Screenshot};
 use tilo_session::{Options, Session};
-use tilo_session_core::desktop::verbs::DISPLAY_KIND;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 
 const WIDTH: i32 = 1000;

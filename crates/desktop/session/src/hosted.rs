@@ -14,6 +14,16 @@ pub use tilo_device_surfaces::devices::{
     SoundRoute,
 };
 
+/// One of the person's devices a Bluetooth accessory can move to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffTarget {
+    pub id: String,
+    pub label: String,
+    pub online: bool,
+    /// This device.
+    pub local: bool,
+}
+
 /// What a row offers besides a press on its body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostedActions {
@@ -215,6 +225,21 @@ pub fn remote_audio_rows(
     asks.chain(routes).chain(sounds).collect()
 }
 
+/// The same devices as an accessory's page lists where it can move to, this
+/// device included and marked local.
+#[must_use]
+pub fn handoff_targets(devices: &[PersonalDevice]) -> Vec<HandoffTarget> {
+    devices
+        .iter()
+        .map(|device| HandoffTarget {
+            id: device.id.clone(),
+            label: device.label.clone(),
+            online: device.online,
+            local: device.local,
+        })
+        .collect()
+}
+
 /// The Devices section as the session publishes it: the person's devices as
 /// the device fabric reads them, what plays here that one of them can take,
 /// the sounds the remote audio service sends, receives and is asked for, and
@@ -292,6 +317,12 @@ impl DevicesReading {
             self.chosen.is_some(),
         ));
         rows
+    }
+
+    /// The same devices as an accessory's page lists where it can move to.
+    #[must_use]
+    pub fn targets(&self) -> Vec<HandoffTarget> {
+        handoff_targets(&self.devices)
     }
 
     /// How many devices the fabric knows, this one included.

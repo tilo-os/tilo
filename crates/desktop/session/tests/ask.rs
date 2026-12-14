@@ -16,7 +16,7 @@
 
 use std::time::Duration;
 
-use tilo_compositor::{InputEvent, OutputConfig};
+use tilo_compositor::OutputConfig;
 use tilo_notifications_service::centre::DesktopNotifications;
 use tilo_session::Options;
 use tilo_session::Session;

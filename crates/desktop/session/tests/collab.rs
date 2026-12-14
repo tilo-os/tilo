@@ -25,7 +25,7 @@ use neighbour_wire::NeighbourMsg;
 use runtime_collab::CollabClient;
 use tilo_actions::ApiError;
 use tilo_actions::remote::RemoteActionTarget;
-use tilo_compositor::{InputEvent, OutputConfig};
+use tilo_compositor::OutputConfig;
 use tilo_desktop_model::{
     GroupId, Layout, Strip, StripId, Tab, TabId, TileContent, WindowGroup, WindowWidth, Workspace,
     WorkspaceId,

@@ -20,8 +20,6 @@
     reason = "test fixtures: a failed step is the assertion, and a session lives for its whole test"
 )]
 
-use std::time::Duration;
-
 use serde_json::{Map, Value, json};
 use tilo_compositor::OutputConfig;
 use tilo_session::{Options, Session};
@@ -30,7 +28,7 @@ use crate::common::{HEIGHT, PERSON, WIDTH, notebook as notes, until};
 
 /// How many passes in a row the shell must run no view and draw no frame to be at rest, as
 /// `shell_displays` holds it there.
-const REST: u32 = 10;
+const REST: usize = 10;
 
 fn options() -> Options {
     crate::common::helpers::shell_fixture_options(PERSON)
