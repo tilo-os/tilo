@@ -5888,6 +5888,8 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash apps/imager/packaging/package-windows.sh {arch} /target/windows/{arch}/build/imager.exe /target/windows/{arch}/package"
 needs = ["build/windows-{arch}"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
+# The 32-bit Inno Setup tools need WoW64 in a guest kernel.
+isolation = "vm"
 requires = ["arch=x86_64"]
 outputs = ["/target/windows/{arch}/package/*"]
 default = false
@@ -5907,6 +5909,8 @@ bash apps/imager/packaging/package-windows.sh {arch} /target/windows/{arch}/rele
 """
 needs = ["build/windows-sdk-{arch}", "release-catalog/imager"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
+# The 32-bit Inno Setup tools need WoW64 in a guest kernel.
+isolation = "vm"
 requires = ["arch=x86_64"]
 outputs = ["/target/windows/{arch}/release-build/*", "/target/windows/{arch}/release-package/*"]
 cache = false
@@ -5922,6 +5926,8 @@ run = "bash tools/ci/windows/sign.sh {arch} /target/windows/{arch}/release-build
 needs = ["release/windows-{arch}"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 env = { TILO_AUTHENTICODE_KMS_KEY = "arn:aws:kms:us-east-1:125650147312:alias/tilo-authenticode-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTPackageSigner" }
+# The 32-bit Inno Setup tools need WoW64 in a guest kernel.
+isolation = "vm"
 requires = ["arch=x86_64"]
 outputs = ["/target/windows/{arch}/signed/*"]
 cache = false
@@ -6077,6 +6083,8 @@ name = "wine/windows-x86_64-install"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/windows/wine-test.sh install /target/windows/x86_64/package"
 needs = ["package/windows-x86_64"]
+# The 32-bit Inno Setup tools need WoW64 in a guest kernel.
+isolation = "vm"
 requires = ["arch=x86_64"]
 default = false
 
