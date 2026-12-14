@@ -206,6 +206,8 @@ installer-migrate-arrival-required = Sag, ob du Tilo schon verwendet hast.
 installer-migrate-open = Migrationen öffnen
 installer-migrate-signing-in = Anmeldung läuft…
 installer-migrate-signed-in = Angemeldet.
+installer-migrate-ticket-failed = Die Anmeldung mit diesem Ticket ist fehlgeschlagen. Führe tilo device add auf einem Gerät aus, auf dem du angemeldet bist, und füge das neue Ticket hier ein.
+
 installer-migrate-sign-in-failed = Anmeldung fehlgeschlagen.
 installer-migrate-sign-in-refused = Anmeldung abgelehnt: { $reason }
 installer-migrate-open-failed = Migrationen konnten nicht geöffnet werden.

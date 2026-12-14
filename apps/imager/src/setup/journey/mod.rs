@@ -794,7 +794,8 @@ impl InstallerPreview {
         if self.sign_in.busy()
             && matches!(
                 effect,
-                InstallerPreviewEffect::ContinuePreview
+                InstallerPreviewEffect::ChoosePreview { .. }
+                    | InstallerPreviewEffect::ContinuePreview
                     | InstallerPreviewEffect::BackInPreview
                     | InstallerPreviewEffect::RestartPreview
                     | InstallerPreviewEffect::SetMigrateTicket { .. }
@@ -830,6 +831,7 @@ impl InstallerPreview {
             InstallerPreviewEffect::ChoosePreview { choice }
                 if page == Page::Migrate && self.sign_in.choose(&choice) =>
             {
+                self.field_values[0].set(self.sign_in.ticket.clone());
                 self.error = None;
                 self.dirty = true;
                 return Ok(());
@@ -941,6 +943,7 @@ impl InstallerPreview {
             }
             InstallerPreviewEffect::SignInForMigration => {
                 self.sign_in.start()?;
+                self.field_values[0].set(String::new());
                 self.error = None;
                 self.dirty = true;
                 return Ok(());
@@ -1529,7 +1532,7 @@ impl InstallerPreview {
             TextInput::from_state(&self.field_values[index])
                 .with_id(&format!("installer.{key}"))
                 .with_kind(kind)
-                .with_secret(kind == TextInputKind::Password),
+                .with_secret(key == "ticket" || kind == TextInputKind::Password),
             set,
         );
         let input = if key == "ticket" || key == "name" {

@@ -4,7 +4,10 @@
 //! from `tilo device add`. Either way the migration app then brings over what this computer
 //! holds. Both are optional; installing works without them.
 
+use std::process::Command;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::*;
 
@@ -53,6 +56,28 @@ pub(super) struct SignIn {
     status_is_error: bool,
 }
 
+/// A device ticket must stay out of both the process list and diagnostics.
+fn login(mut command: Command, ticket: Option<&str>) -> Result<(), String> {
+    if ticket.is_some() {
+        command.arg("-");
+    }
+    let output = bounded_command::run_prepared(
+        command,
+        ticket.map(str::as_bytes),
+        64 * 1024,
+        Duration::from_secs(600),
+    )
+    .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else if ticket.is_some() {
+        // Even a partial echo from a failing helper would disclose the ticket.
+        Err(String::new())
+    } else {
+        Err(output.stderr_diagnostic())
+    }
+}
+
 impl SignIn {
     pub(super) fn busy(&self) -> bool {
         self.signing_in.is_some() || self.opening.is_some()
@@ -64,6 +89,11 @@ impl SignIn {
         let Some(arrival) = Arrival::of(choice) else {
             return false;
         };
+        if self.arrival != Some(arrival) {
+            self.signed_in = false;
+            self.status = None;
+            self.ticket.zeroize();
+        }
         self.arrival = Some(arrival);
         true
     }
@@ -94,9 +124,9 @@ impl SignIn {
         if self.busy() {
             return Err("installer-migrate-busy");
         }
-        let mut command = std::process::Command::new("tilo");
+        let mut command = Command::new("tilo");
         command.arg("login");
-        let starting = match self.arrival {
+        let (starting, input) = match self.arrival {
             None => return Err("installer-migrate-arrival-required"),
             Some(Arrival::New) => {
                 let name = self.name.trim();
@@ -104,36 +134,28 @@ impl SignIn {
                     return Err("installer-migrate-name-required");
                 }
                 command.args(["--new-identity", "--name", name]);
-                "installer-migrate-creating"
+                ("installer-migrate-creating", None)
             }
             Some(Arrival::Returning) => {
                 let ticket = self.ticket.trim();
                 if ticket.is_empty() {
                     return Err("installer-migrate-ticket-required");
                 }
-                command.arg(ticket);
-                "installer-migrate-signing-in"
+                (
+                    "installer-migrate-signing-in",
+                    Some(Zeroizing::new(ticket.to_owned())),
+                )
             }
         };
-        command.stdin(std::process::Stdio::null());
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("installer-tilo-login".into())
             .spawn(move || {
-                let result = command
-                    .output()
-                    .map_err(|error| error.to_string())
-                    .and_then(|output| {
-                        if output.status.success() {
-                            Ok(())
-                        } else {
-                            let reason = String::from_utf8_lossy(&output.stderr);
-                            Err(reason.trim().chars().take(400).collect())
-                        }
-                    });
+                let result = login(command, input.as_ref().map(|ticket| ticket.as_str()));
                 let _ = sender.send(result);
             })
             .map_err(|_| "installer-migrate-sign-in-failed")?;
+        self.ticket.zeroize();
         self.signing_in = Some(receiver);
         self.status = Some(t(starting));
         self.status_is_error = false;
@@ -170,7 +192,11 @@ impl SignIn {
                         self.status_is_error = false;
                     }
                     Err(reason) if reason.is_empty() => {
-                        self.status = Some(t("installer-migrate-sign-in-failed"));
+                        self.status = Some(t(if self.arrival == Some(Arrival::Returning) {
+                            "installer-migrate-ticket-failed"
+                        } else {
+                            "installer-migrate-sign-in-failed"
+                        }));
                         self.status_is_error = true;
                     }
                     Err(reason) => {
@@ -321,4 +347,21 @@ impl InstallerPreview {
                     });
             })
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn device_login_keeps_the_ticket_out_of_arguments_and_refusal_messages() {
+    let mut login_cli = Command::new("sh");
+    login_cli.args([
+        "-c",
+        r#"test "$#" = 2 && test "$1" = login && test "$2" = - && test "$(cat)" = one-use"#,
+        "tilo",
+        "login",
+    ]);
+    login(login_cli, Some("one-use")).unwrap();
+
+    let mut refusing = Command::new("sh");
+    refusing.args(["-c", "cat >&2; exit 1", "tilo", "login"]);
+    assert_eq!(login(refusing, Some("one-use")), Err(String::new()));
 }

@@ -237,6 +237,8 @@ installer-migrate-signing-in = Signing in…
 
 installer-migrate-signed-in = Signed in.
 
+installer-migrate-ticket-failed = Couldn’t sign in with this ticket. Run tilo device add on a device where you’re signed in and paste the new ticket here.
+
 installer-migrate-sign-in-failed = Couldn’t sign in.
 
 installer-migrate-sign-in-refused = Sign-in refused: { $reason }
