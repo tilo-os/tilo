@@ -133,10 +133,10 @@ export function sharedPages({container, local, client, locale, notify}) {
     name.textContent = heading.title = shown;
     // A long device name can truncate. The read-only state always stays visible.
     const actual = stage.classList.contains('w-live-actual');
-    caption.textContent = !active ? say('description', 'View only · Follow their scrolling')
+    caption.textContent = !active ? say('description', 'Follow along as they scroll (view only)')
       : !pending.hidden ? say('connecting', 'Connecting…')
-      : actual ? say('panning', 'View only · Pan on this device')
-      : say('watching', 'Watching live · View only');
+      : actual ? say('panning', 'Pan on this device (view only)')
+      : say('watching', 'Live view (read-only)');
     button.title = active ? say('leave', 'Leave live view') : say('watch', 'Watch live');
     button.textContent = active && compact.matches ? say('back', 'Back to app') : button.title;
     zoom.textContent = actual ? say('fit', 'Fit') : '100%';

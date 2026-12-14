@@ -1045,7 +1045,7 @@ pub(crate) mod cases {
             assert_eq!(row_secondary(&other_page(), "report.pdf"), "Cancelled");
             seen("other-window", "complete", "July report.pdf", "chosen/only-this-file");
             let view = b.page_view();
-            assert_eq!(row_secondary(&view, "July report.pdf"), "Saved");
+            assert_eq!(row_secondary(&view, "July report.pdf"), "Download complete");
             assert!(!view_texts(&view).join(" ").contains("chosen/"));
             view.fire(&button_key(&view, "Open"), "press").unwrap();
             assert_eq!(b.files.opened.borrow().as_slice(), ["chosen/only-this-file"]);
@@ -1056,7 +1056,7 @@ pub(crate) mod cases {
             seen("new-download", "choosing", "later.pdf", "");
             b.page("close_page", &[]);
             let other = other_page();
-            assert_eq!(row_secondary(&other, "July report.pdf"), "Saved");
+            assert_eq!(row_secondary(&other, "July report.pdf"), "Download complete");
             assert!(!view_texts(&other).join(" ").contains("later.pdf"));
             assert!(plain_button(&other, "Cancel").is_none());
             assert_eq!(b.rt.project(&b.read(&b.root, "downloads")), downloads);

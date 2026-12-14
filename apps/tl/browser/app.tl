@@ -4912,7 +4912,7 @@ fn download_secondary(now: DownloadJob, picked: Bool) -> Text {
     } else if now.state == "choosing" {
         std.say("Choose where to save the file")
     } else if now.state == "done" and picked {
-        std.say("Saved")
+        std.say("Download complete")
     } else if now.state == "done" {
         std.say("Saved to {now.path}")
     } else if now.state == "failed" {
