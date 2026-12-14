@@ -286,14 +286,9 @@ async fn another_workspace_links_its_own(
     host: &ServiceWorkspaceActions,
     elsewhere_id: WorkspaceId,
     cy: &DeviceCert,
+    endpoint: &str,
 ) {
-    let theirs = link(
-        host,
-        elsewhere_id,
-        cy,
-        ("Cy's own", "https://models.example.com/v1", BO_KEY),
-    )
-    .await;
+    let theirs = link(host, elsewhere_id, cy, ("Cy's own", endpoint, BO_KEY)).await;
     workspaces
         .offer_models_for(&elsewhere_id.to_string(), &theirs, &["open-model"])
         .unwrap();
@@ -330,22 +325,12 @@ async fn a_workspace_is_answered_by_the_one_model_it_linked_and_another_by_its_o
     ]);
     workspaces.answer_models_with(scripted.clone());
 
-    // Ada links the provider her workspace keeps and chooses the model its
-    // work runs on, through the actions Settings asks with. The provider's
-    // own list of models, which the host reads with the key once that
-    // lands; until then a provider added from a page offers none, so the
-    // list is written here.
-    let provider = link(
-        &host,
-        workspace_id,
-        &ada,
-        (
-            "Google",
-            "https://generativelanguage.googleapis.com/v1beta/openai",
-            ADA_KEY,
-        ),
-    )
-    .await;
+    // The scripted provider handles inference. Key validation is a separate
+    // HTTP request to each workspace's own provider.
+    workspaces.call_private_model_addresses(true);
+    let (ours, endpoint) = stand_in(&[ADA_KEY]);
+    let (theirs, other_endpoint) = stand_in(&[BO_KEY]);
+    let provider = link(&host, workspace_id, &ada, ("Google", &endpoint, ADA_KEY)).await;
     workspaces
         .offer_models_for(&workspace_id.to_string(), &provider, &["gemini-main"])
         .unwrap();
@@ -361,7 +346,18 @@ async fn a_workspace_is_answered_by_the_one_model_it_linked_and_another_by_its_o
     assert_eq!(chosen["assignments"][0]["model"], json!("gemini-main"));
 
     // Another workspace's member links its own.
-    another_workspace_links_its_own(workspaces, &host, elsewhere_id, &cy).await;
+    another_workspace_links_its_own(workspaces, &host, elsewhere_id, &cy, &other_endpoint).await;
+    for (provider, key) in [(&ours, ADA_KEY), (&theirs, BO_KEY)] {
+        let requests = provider.drain_requests();
+        assert!(!requests.is_empty(), "the provider was asked about its key");
+        let expected = format!("Bearer {key}");
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.header("authorization") == Some(expected.as_str())),
+            "each provider was shown only its own workspace's key"
+        );
+    }
 
     // The other member of the one workspace reads what it keeps, and one
     // model answers work there for both.

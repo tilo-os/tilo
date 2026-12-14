@@ -106,6 +106,40 @@ fn written(profile: &ProviderProfile, request: &ModelRequest, streaming: bool) -
 }
 
 #[test]
+fn ollama_accepts_omitted_optional_arguments_without_changing_other_providers() {
+    let mut request = turns();
+    let schema = json!({
+        "type":"object", "required":["subject"],
+        "properties":{
+            "subject":{"type":["string","null"]},
+            "note":{"type":["string","null"],"description":"Optional note"},
+            "count":{"type":["null","integer"],"minimum":1},
+            "choice":{"type":["string","integer"]},
+            "tags":{"type":["array","null"],"items":{"type":"string"}}
+        }
+    });
+    request.tools[0].input_schema = schema.clone();
+    let local = crate::presets::Preset::OLLAMA.profile();
+    let body = written(&local, &request, true);
+    let fields = &body["tools"][0]["function"]["parameters"]["properties"];
+    assert_eq!(
+        fields["note"],
+        json!({"type":"string","description":"Optional note"})
+    );
+    assert_eq!(fields["count"], json!({"type":"integer","minimum":1}));
+    assert_eq!(
+        fields["tags"],
+        json!({"type":"array","items":{"type":"string"}})
+    );
+    assert_eq!(fields["subject"], schema["properties"]["subject"]);
+    assert_eq!(fields["choice"], schema["properties"]["choice"]);
+    assert_eq!(
+        written(&chat(), &request, true)["tools"][0]["function"]["parameters"],
+        schema
+    );
+}
+
+#[test]
 fn a_chat_body_carries_tool_turns_signatures_reasoning_and_the_profiles_fields() {
     let body = written(&chat(), &turns(), false);
     assert_eq!(body["model"], "m");

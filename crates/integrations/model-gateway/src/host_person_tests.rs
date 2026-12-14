@@ -95,6 +95,7 @@ async fn ask(
                 model: "m",
                 key: Some("made-up-test-key"),
                 request: &request,
+                json_object: false,
                 timeout: whole,
                 private_addresses: true,
                 quiet,

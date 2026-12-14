@@ -239,6 +239,7 @@ async fn asked(
             provider_call::Carry {
                 resend: true,
                 callers_deadline: true,
+                json_object: false,
             },
         ),
     )

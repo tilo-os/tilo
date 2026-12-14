@@ -105,7 +105,7 @@ pub fn body(
     let streaming = ask.streaming || api.always_streams();
     let mut object = match api {
         Api::Anthropic => anthropic::body(request, model),
-        Api::Chat => chat::body(request)?,
+        Api::Chat => chat::body(profile, request)?,
         Api::Responses | Api::ChatGpt => responses::body(request, api)?,
     };
     if profile.signs_in_with_google() && ends_with_model_turn(request) {

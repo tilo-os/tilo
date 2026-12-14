@@ -4,6 +4,8 @@
 use serde_json::{Map, Value, json};
 
 use super::{Delta, count, extra, put};
+use crate::ProviderProfile;
+use crate::presets::Preset;
 use crate::protocol::{
     Content, Message, ModelError, ModelRequest, ModelResponse, Role, StopReason, ToolCall,
     ToolChoice, Usage,
@@ -19,7 +21,42 @@ const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasonin
 
 mod thought;
 
-pub(super) fn body(request: &ModelRequest) -> Result<Map<String, Value>, ModelError> {
+/// Older Ollama servers reject a whole chat if an optional argument's
+/// `type` is an array. The model can omit the argument instead of sending
+/// null. Keep required parameters, genuine unions and all other constraints.
+fn omit_optional_null(schema: &mut Value) {
+    let required = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (name, property) in properties {
+        if required.iter().any(|r| r.as_str() == Some(name)) {
+            continue;
+        }
+        let Some(value) = property.get_mut("type") else {
+            continue;
+        };
+        if let Some(types) = value.as_array()
+            && let [left, right] = types.as_slice()
+        {
+            let ((Some("null"), Some(kind)) | (Some(kind), Some("null"))) =
+                (left.as_str(), right.as_str())
+            else {
+                continue;
+            };
+            *value = Value::from(kind);
+        }
+    }
+}
+
+pub(super) fn body(
+    profile: &ProviderProfile,
+    request: &ModelRequest,
+) -> Result<Map<String, Value>, ModelError> {
     let mut messages = Vec::new();
     for message in &request.messages {
         messages_of(message, &mut messages)?;
@@ -27,18 +64,23 @@ pub(super) fn body(request: &ModelRequest) -> Result<Map<String, Value>, ModelEr
     let mut object = Map::new();
     object.insert("messages".into(), Value::Array(messages));
     if !request.tools.is_empty() && request.tool_choice != ToolChoice::None {
+        let ollama = Preset::for_endpoint(&profile.endpoint) == Some(&Preset::OLLAMA);
         let tools = request
             .tools
             .iter()
             .map(|tool| {
-                json!({
+                let mut definition = json!({
                     "type": "function",
                     "function": {
                         "name": tool.name,
                         "description": tool.description,
                         "parameters": tool.input_schema,
                     }
-                })
+                });
+                if ollama && let Some(parameters) = definition.pointer_mut("/function/parameters") {
+                    omit_optional_null(parameters);
+                }
+                definition
             })
             .collect();
         object.insert("tools".into(), Value::Array(tools));

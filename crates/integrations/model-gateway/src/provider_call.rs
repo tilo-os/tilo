@@ -628,6 +628,8 @@ const EVENT_REASONING_DELTA: &str = "reasoning_delta";
 /// How a turn is carried besides what its call names.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Carry {
+    /// A structured, tool-free request on the chat completions wire.
+    pub(super) json_object: bool,
     /// Ask again a request the provider provably did not take (it was busy,
     /// or no connection to it could be made), waiting what it asks.
     pub(super) resend: bool,
@@ -662,6 +664,15 @@ pub(super) async fn complete_with(
             .map_err(|_| ModelError::new(neutral::ErrorKind::TimedOut))?
     };
     let signs = std::sync::Arc::clone(&timing.signs);
+    let format = (carry.json_object
+        && request.tools.is_empty()
+        && wire::Api::of(profile) == wire::Api::Chat)
+        .then(|| {
+            serde_json::Map::from_iter([(
+                "response_format".into(),
+                serde_json::json!({"type":"json_object"}),
+            )])
+        });
     let result = turn(
         &Post {
             client,
@@ -674,7 +685,7 @@ pub(super) async fn complete_with(
             signs: Some(&signs),
         },
         request,
-        None,
+        format.as_ref(),
         crate::openai::Target::Standard,
         call.stream.then_some((emit, &mut timing, true)),
     )

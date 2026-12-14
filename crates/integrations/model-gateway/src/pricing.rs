@@ -87,6 +87,12 @@ struct Row {
 /// id contains decides. Prices are list prices in millionths of the currency
 /// per million tokens: input, cache read, cache write, output.
 const PRICES: &[Row] = &[
+    // Standard service, default cache retention. Long input is priced below.
+    // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+    Row {
+        pattern: "gpt-6.2-sol",
+        price: Price::new(2_000_000, 100_000, 2_500_000, 10_000_000),
+    },
     // Anthropic, the current models first: cache writes cost a quarter more
     // than the input, cache reads a tenth of it or what the row says.
     Row {
@@ -178,6 +184,11 @@ const PRICES: &[Row] = &[
     Row {
         pattern: "gpt-5-mini",
         price: Price::new(250_000, 25_000, 250_000, 2_000_000),
+    },
+    // https://developers.openai.com/api/docs/models/gpt-5.4-mini
+    Row {
+        pattern: "gpt-5.4-mini",
+        price: Price::new(750_000, 75_000, 750_000, 4_500_000),
     },
     Row {
         pattern: "gpt-5",
@@ -347,7 +358,12 @@ pub fn priced_cost(id: &str, usage: &Usage) -> PricedCost {
     let Some(row) = PRICES.iter().find(|r| lowered.contains(r.pattern)) else {
         return PricedCost::Unknown;
     };
-    let micros = row.price.of(usage);
+    let price = if row.pattern == "gpt-6.2-sol" && usage.input_tokens > 272_000 {
+        Price::new(4_000_000, 200_000, 5_000_000, 15_000_000)
+    } else {
+        row.price
+    };
+    let micros = price.of(usage);
     if FAMILIES.contains(&row.pattern) {
         PricedCost::FamilyEstimate(micros)
     } else {
@@ -357,7 +373,10 @@ pub fn priced_cost(id: &str, usage: &Usage) -> PricedCost {
 
 #[must_use]
 pub fn known_cost_micros(id: &str, usage: &Usage) -> Option<u64> {
-    price_of(id).map(|p| p.of(usage))
+    match priced_cost(id, usage) {
+        PricedCost::Listed(n) | PricedCost::FamilyEstimate(n) => Some(n),
+        PricedCost::Unknown => None,
+    }
 }
 
 #[must_use]
@@ -374,7 +393,7 @@ pub fn estimated_max_cost_micros(
         cache_write_tokens: 0,
         reasoning_tokens: 0,
     };
-    Some(price_of(id)?.of(&worst))
+    known_cost_micros(id, &worst)
 }
 
 /// What one answer of model `id` costs, in millionths of the currency: zero
@@ -450,6 +469,9 @@ mod tests {
                 150_000
             );
             assert_eq!(cost_micros("gpt-4o", &usage(1_000_000, 0, 0, 0)), 2_500_000);
+            let mixed = usage(1_000_000, 400_000, 0, 100_000);
+            assert_eq!(cost_micros("gpt-5.4-mini", &mixed), 930_000);
+            assert_eq!(cost_micros("gpt-5.4-mini-2026-03-17", &mixed), 930_000);
         }
 
         phase a_cached_prompt_is_charged_what_its_provider_charges;
@@ -486,6 +508,23 @@ mod tests {
             // A reply with no usage counted costs nothing.
             assert_eq!(cost_micros("claude-sonnet-4-5", &Usage::default()), 0);
         }
+    }
+
+    #[test]
+    fn sol_prices_the_full_request_at_the_context_threshold() {
+        let model = "gpt-6.2-sol";
+        let small = usage(100_000, 10_000, 20_000, 1_000);
+        assert_eq!(priced_cost(model, &small), PricedCost::Listed(201_000));
+        assert_eq!(
+            estimated_max_cost_micros(model, 272_000, 1_000),
+            Some(554_000)
+        );
+        assert_eq!(
+            estimated_max_cost_micros(model, 272_001, 1_000),
+            Some(1_103_004)
+        );
+        let large = usage(300_000, 100_000, 50_000, 10_000);
+        assert_eq!(known_cost_micros(model, &large), Some(1_020_000));
     }
 
     /// Only a model's own row is its listed price: a family's row prices a

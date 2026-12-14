@@ -52,6 +52,7 @@ impl ModelProvider for GatewayProvider {
                         model: &call.model.id,
                         key: call.key(),
                         request: call.request,
+                        json_object: call.json_object,
                         timeout,
                         private_addresses: call.private_addresses,
                         quiet: call.quiet,

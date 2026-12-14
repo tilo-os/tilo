@@ -220,6 +220,7 @@ const FAMILIES: &[Family] = &[
     family_row("gpt-4-turbo", true, true),
     family_row("gpt-4", false, true),
     family_row("gpt-5", true, true),
+    family_row("gpt-6.2-sol", true, true),
     family_row("codex", true, true),
     family_row("^o1", true, true),
     family_row("^o3", true, true),

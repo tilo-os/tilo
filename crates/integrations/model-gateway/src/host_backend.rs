@@ -29,6 +29,8 @@ pub struct PersonTurn<'a> {
     pub key: Option<&'a str>,
     /// What is asked.
     pub request: &'a neutral::ModelRequest,
+    /// Ask for a JSON object when the model supports that format.
+    pub json_object: bool,
     /// How long the answer may take.
     pub timeout: Duration,
     /// Whether the provider may be at an address off the public internet:
@@ -182,6 +184,7 @@ impl PersonProviders {
                 provider_call::Carry {
                     resend: true,
                     callers_deadline: true,
+                    json_object: turn.json_object,
                 },
             ),
         )

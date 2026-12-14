@@ -486,6 +486,8 @@ pub struct ProviderCall<'a> {
     pub model: &'a ModelDescriptor,
     /// What is asked.
     pub request: &'a ModelRequest,
+    /// The caller consumes one JSON object, without tools.
+    pub json_object: bool,
     /// When the answer is due.
     pub deadline: Instant,
     /// Whether the host's operator lets the provider be at an address off
@@ -643,6 +645,7 @@ impl crate::PersonServices {
             workspace: Some(workspace),
             spenders: Vec::new(),
             reserve_micros: None,
+            json_object: false,
             quiet: None,
         }
     }
@@ -661,6 +664,7 @@ impl crate::PersonServices {
             workspace: None,
             spenders: Vec::new(),
             reserve_micros: None,
+            json_object: false,
             quiet: None,
         }
     }
@@ -820,6 +824,7 @@ impl crate::PersonServices {
             profile,
             model,
             request,
+            json_object: false,
             deadline,
             // The address is the device's own: a model on its own machine or its network.
             private_addresses: true,
@@ -853,6 +858,7 @@ pub struct ModelAnswerer {
     spenders: Vec<Spender>,
     /// Explicit per-call spend reservation estimate, in micros.
     reserve_micros: Option<u64>,
+    json_object: bool,
     /// How long a provider may show nothing on this model's calls, and
     /// whether one of them timed out already ([`Self::letting_go`]).
     quiet: Option<(Quiet, Arc<AtomicBool>)>,
@@ -867,6 +873,14 @@ impl std::fmt::Debug for ModelAnswerer {
 }
 
 impl ModelAnswerer {
+    /// Ask for a JSON object on providers with that output mode. The caller
+    /// still validates the contents before it acts on them.
+    #[must_use]
+    pub fn json_object(mut self, enabled: bool) -> Self {
+        self.json_object = enabled;
+        self
+    }
+
     /// The kind of work this answers.
     #[must_use]
     pub const fn kind(&self) -> Interaction {
@@ -1462,6 +1476,7 @@ impl ModelAnswerer {
             profile: &resolved.profile,
             model: &resolved.model,
             request,
+            json_object: self.json_object && request.tools.is_empty(),
             deadline,
             private_addresses: self.models.private_addresses.load(Ordering::Acquire),
             quiet: self.quiet_now(),

@@ -809,10 +809,8 @@ async fn a_provider_on_the_hosts_own_network_is_never_dialled() {
         "https://100.64.0.1/v1".to_owned(),
         "https://[::ffff:10.0.0.1]/v1".to_owned(),
     ] {
-        let hashed = blake3::hash(endpoint.as_bytes());
-        let mut first = [0; 16];
-        first.copy_from_slice(&hashed.as_bytes()[..16]);
-        let workspace = WorkspaceId::from_u128(u128::from_le_bytes(first));
+        // A hash of the ephemeral port can fall in the document key group range.
+        let workspace = WorkspaceId::new();
         workspaces
             .create_workspace("Inside", Some(&workspace.to_string()))
             .await
