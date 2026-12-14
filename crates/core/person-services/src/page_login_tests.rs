@@ -422,16 +422,16 @@ async fn a_page_fill_approved_once_is_used_once_and_a_decline_stands() {
     let filled: PageFilled = serde_json::from_value(one.or(two).unwrap()).unwrap();
     assert_eq!(filled.secret, THEIRS);
     let id = accounts::vault_items::ItemId::parse(item.id()).unwrap();
-    let uses = services
+    let fills = services
         .open_vault(&workspace)
         .await
         .unwrap()
         .items()
         .uses(&id)
         .unwrap();
-    assert_eq!(uses.len(), 1);
+    assert_eq!(fills.len(), 1);
     assert_eq!(
-        uses[0].allowed,
+        fills[0].allowed,
         Some(accounts::vault_items::Allowance::Once)
     );
 

@@ -106,6 +106,7 @@ tilo_test_env::scenario! {
             "a launch the seat started is the app the daemon serves"
         );
         assert_eq!(apps.launched.ticket(child.id()), Some(ticket));
+        assert!(!apps.has_browser_window(ticket, WORKSPACE, child.id()));
 
         child.kill().unwrap();
         child.wait().unwrap();
@@ -124,6 +125,32 @@ tilo_test_env::scenario! {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    phase browser_logins_require_the_exact_running_window;
+    {
+        use tilo_app_id::apps::BROWSER;
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(BROWSER, &manifest(BROWSER, "gui", ""), &[("probe", b"binary")]);
+        let apps = Arc::new(apps(&store, &root, Vec::new()).ordering_of_the_seat());
+        let launcher = DeviceLauncher(Arc::clone(&apps));
+        let mut ask = LaunchAsk::package(BROWSER, WORKSPACE);
+        ask.window = Some(7);
+        let ticket = launcher.launch(ask).unwrap().ticket;
+        let mut child = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
+        let pid = child.id();
+        assert!(!apps.has_browser_window(ticket, WORKSPACE, pid));
+        launcher.started(ticket, pid, None, pinned(&child)).unwrap();
+        assert!(apps.has_browser_window(ticket, WORKSPACE, pid));
+        assert!(!apps.has_browser_window(ticket, "another workspace", pid));
+        assert!(!apps.has_browser_window(ticket, WORKSPACE, std::process::id()));
+        assert!(!apps.has_browser_window(ticket.wrapping_add(1), WORKSPACE, pid));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        tilo_test_env::wait_until("the window process to be forgotten", || {
+            !apps.has_browser_window(ticket, WORKSPACE, pid)
+        });
     }
 
     phase a_window_is_started_here_by_a_daemon_of_the_persons_own_account;

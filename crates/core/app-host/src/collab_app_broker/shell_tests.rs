@@ -1648,6 +1648,15 @@ fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
         tilo_test_env::within("the approved call to reach the journal", writing)
             .await
             .unwrap();
+        // The window can arrive over another socket before this call is delivered.
+        // A waiter sees the announcement without granting the window early access.
+        let broker = asking.host.daemon.fanout.app_broker().unwrap();
+        let mut delivered = std::pin::pin!(broker.wait_for_invocation(invocation));
+        tokio::select! {
+            biased;
+            () = &mut delivered => panic!("the journal still holds this call"),
+            () = tokio::task::yield_now() => {}
+        }
         let observed = remote_action(
             &mut asking.browser,
             &asking.channel,
@@ -1660,6 +1669,7 @@ fn approving_a_sites_prompt(asking: &mut PageAsking) -> Driven<'_, ()> {
         )
         .await;
         release.send(()).unwrap();
+        tilo_test_env::within("the window to see its call", delivered).await;
         assert_eq!(
             stands(&observed),
             ReceiptStatus::Accepted,

@@ -400,15 +400,14 @@ impl crate::PersonServices {
                 replacing,
             } => {
                 let place = site(&at)?;
-                let replacing = match &replacing {
-                    Some(item) => Some(
+                let replacing = if let Some(item) = &replacing {
+                    Some(
                         self.usable(&readers, item, &place, workspace_vault::KEEP_PAGE_LOGIN)
                             .await?,
-                    ),
-                    None => {
-                        readers.allow_creation(self).await?;
-                        None
-                    }
+                    )
+                } else {
+                    readers.allow_creation(self).await?;
+                    None
                 };
                 let item = NewItem::new(
                     vault_items::ItemKind::Login,
