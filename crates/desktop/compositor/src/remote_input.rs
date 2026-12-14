@@ -16,6 +16,7 @@
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
+use tilo_session_surface::surface::SurfaceKey;
 
 /// How long the person's own input keeps remote input out.
 pub const PHYSICAL_PRIORITY: Duration = Duration::from_millis(500);
@@ -40,6 +41,8 @@ fn completes_cut(held: &BTreeSet<u32>) -> bool {
 /// The firewall remote input crosses, and the person's own keys that shut it.
 #[derive(Debug, Default)]
 pub(crate) struct Firewall {
+    /// A withheld remote press also withholds its release, even after a focus change.
+    withheld: BTreeSet<u32>,
     /// The person cut remote input; it stays cut until they allow it again.
     cut: bool,
     /// The keys the person's own keyboard holds down.
@@ -49,6 +52,32 @@ pub(crate) struct Firewall {
 }
 
 impl Firewall {
+    /// Withhold clipboard chords in a window that only accepts local ones.
+    /// Match the same Latin key as the toolkit on another keyboard layout.
+    pub(crate) fn withhold(&mut self, key: &SurfaceKey, local_clipboard: bool) -> bool {
+        if !key.pressed {
+            return self.withheld.remove(&key.keycode);
+        }
+        let modifiers = key.modifiers;
+        if !local_clipboard
+            || !(modifiers.ctrl || modifiers.logo)
+            || modifiers.alt
+            || modifiers.shift
+        {
+            return false;
+        }
+        let letter = smithay::input::keyboard::Keysym::new(key.unmodified_keysym).key_char();
+        // With no Latin letter the toolkit falls back to physical X, C and V.
+        if letter.is_some_and(|ch| matches!(ch.to_ascii_lowercase(), 'c' | 'x' | 'v'))
+            || (letter.is_some_and(tilo_ui_base::latin_chord::is_non_latin_letter)
+                && matches!(key.keycode, 45..=47))
+        {
+            self.withheld.insert(key.keycode);
+            return true;
+        }
+        false
+    }
+
     /// Whether remote input is cut.
     pub(crate) fn is_cut(&self) -> bool {
         self.cut

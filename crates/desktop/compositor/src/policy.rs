@@ -195,6 +195,12 @@ pub trait WindowPolicy {
         None
     }
 
+    /// Whether only a key from this device may use the window's clipboard.
+    /// Remote typing still reaches the window.
+    fn local_clipboard(&self, _window: &WindowInfo) -> bool {
+        false
+    }
+
     /// Whether pressing a pointer button on a window focuses and raises it.
     fn focus_on_click(&mut self, _window: &WindowInfo) -> bool {
         true

@@ -1191,7 +1191,7 @@ impl State {
                 // The person's own keyboard, kept so a seat's next event puts their held keys aside
                 // and gives them back.
                 self.seats.hold_person_key(keycode, pressed);
-                if !self.await_window_with_key(keycode, pressed, at) {
+                if !self.await_window_with_key(keycode, pressed, at, person) {
                     // What the person's key press makes the compositor's own surfaces do (a
                     // shortcut, the palette's Enter) is that press's.
                     let press = (pressed && person).then(|| u32::from(serial));
@@ -1248,6 +1248,12 @@ impl State {
         // evdev codes sit 8 below their XKB keycodes.
         let code = keycode.saturating_add(8);
         let moves_caret = Cell::new(false);
+        // Read focus before the keyboard takes its input lock.
+        let local_clipboard = !person
+            && pressed
+            && self
+                .focused_window()
+                .is_some_and(|window| self.policy.local_clipboard(&window));
         let routed = keyboard.input(
             self,
             code.into(),
@@ -1285,6 +1291,9 @@ impl State {
                     text,
                     modifiers,
                 };
+                if !person && state.remote_input.withhold(&key, local_clipboard) {
+                    return FilterResult::Intercept(None);
+                }
                 // Typing and the plain navigation keys move a field's caret; a chord and a
                 // modifier do not. What it moved waits for the field to commit before a surface
                 // opens at it.
@@ -1301,7 +1310,7 @@ impl State {
                         if crate::sticky_keys::is_modifier(keycode) {
                             state.release_beside(&key, surface);
                         }
-                        return FilterResult::Intercept((surface, key));
+                        return FilterResult::Intercept(Some((surface, key)));
                     }
                     // A key no surface took the press of, let go: a surface that takes it now (a
                     // shell's switcher, which opened after Alt went down) hears it, so a held
@@ -1309,7 +1318,7 @@ impl State {
                     // as any release does. A client holding the desktop's shortcuts had the press,
                     // so it has the release too.
                     return match state.release_surface(&key) {
-                        Some(surface) => FilterResult::Intercept((surface, key)),
+                        Some(surface) => FilterResult::Intercept(Some((surface, key))),
                         None => FilterResult::Forward,
                     };
                 }
@@ -1328,10 +1337,13 @@ impl State {
                 else {
                     return FilterResult::Forward;
                 };
-                FilterResult::Intercept((index, key))
+                FilterResult::Intercept(Some((index, key)))
             },
         );
-        if let Some((index, key)) = routed {
+        if let Some(delivery) = routed {
+            let Some((index, key)) = delivery else {
+                return;
+            };
             if pressed {
                 self.note_shell_press(serial.into(), person);
             }

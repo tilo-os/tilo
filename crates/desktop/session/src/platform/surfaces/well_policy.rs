@@ -404,6 +404,12 @@ impl WellPolicy {
 }
 
 impl WindowPolicy for WellPolicy {
+    fn local_clipboard(&self, window: &WindowInfo) -> bool {
+        // The session binds the app identity of a page window. Its address
+        // field uses the person's clipboard only for their own key presses.
+        window.app_id.as_deref() == Some(ui::apps::BROWSER)
+    }
+
     /// The keyboard waits for the window in front of the person while it cannot take keys yet:
     /// a press the shell wrote to it that it has not read (the keys typed after it go where the
     /// press leads, in order), a window the shell placed that has not shown a buffer, or, with no

@@ -20,6 +20,10 @@ struct Launching {
 }
 
 impl WindowPolicy for Launching {
+    fn local_clipboard(&self, window: &WindowInfo) -> bool {
+        window.app_id.as_deref() == Some("local")
+    }
+
     fn initial_size(
         &mut self,
         window: &WindowInfo,
@@ -109,6 +113,131 @@ fn a_chord_typed_before_the_window_shows_reaches_it_once_it_does() {
         clients[0].seen.keys.len() == 6
     });
     assert_eq!(client.seen.presses.last(), Some(&(KEY_N, 0)));
+}
+
+/// A queued key from another device reaches the client in order but cannot prove a local press.
+#[test]
+fn queued_remote_and_local_keys_keep_their_origins() {
+    let waits = Rc::new(Cell::new(None));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let mut client = mapped_client(&mut compositor, "notes", (200, 100), [0, 255, 0, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+
+    waits.set(Some(1));
+    for pressed in [true, false] {
+        compositor
+            .input_remote(InputEvent::Key {
+                keycode: KEY_A,
+                pressed,
+            })
+            .unwrap();
+    }
+    key(&mut compositor, KEY_N, true);
+    pump(&mut compositor, &mut [&mut client], |_, _| true);
+    assert!(client.seen.keys.is_empty());
+
+    waits.set(None);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keys.len() == 3
+    });
+    assert_eq!(
+        client.seen.keys,
+        [(KEY_A, true), (KEY_A, false), (KEY_N, true)]
+    );
+    let window = compositor.focused_window().unwrap().id;
+    let serial = compositor.last_input_serial(window).unwrap();
+    assert_eq!(
+        compositor.person_presses().take(),
+        [PersonPress {
+            window,
+            serial,
+            at: None
+        }],
+        "only the last key was the person's own"
+    );
+    key(&mut compositor, KEY_N, false);
+}
+
+/// An arriving window can keep its clipboard local without losing remote
+/// typing or changing how a second window accepts the same shortcuts.
+#[test]
+fn only_local_keys_reach_a_local_clipboard() {
+    const X: u32 = 45;
+    const C: u32 = 46;
+    const V: u32 = 47;
+    for (app, copied) in [("local", false), ("notes", true)] {
+        let waits = Rc::new(Cell::new(None));
+        let mut compositor = headless(Box::new(Launching {
+            waits: Rc::clone(&waits),
+        }));
+        let mut client = mapped_client(&mut compositor, app, (200, 100), [0, 255, 0, 255]);
+        pump(&mut compositor, &mut [&mut client], |_, clients| {
+            clients[0].seen.keyboard_focused
+        });
+        waits.set(Some(1));
+        for keycode in [KEY_LEFTCTRL, C, X, V] {
+            compositor
+                .input_remote(InputEvent::Key {
+                    keycode,
+                    pressed: true,
+                })
+                .unwrap();
+            if keycode != KEY_LEFTCTRL {
+                compositor
+                    .input_remote(InputEvent::Key {
+                        keycode,
+                        pressed: false,
+                    })
+                    .unwrap();
+            }
+        }
+        compositor
+            .input_remote(InputEvent::Key {
+                keycode: KEY_LEFTCTRL,
+                pressed: false,
+            })
+            .unwrap();
+        compositor
+            .input_remote(InputEvent::Key {
+                keycode: C,
+                pressed: true,
+            })
+            .unwrap();
+        compositor
+            .input_remote(InputEvent::Key {
+                keycode: C,
+                pressed: false,
+            })
+            .unwrap();
+        waits.set(None);
+        pump(&mut compositor, &mut [&mut client], |_, clients| {
+            clients[0].seen.keys.last() == Some(&(C, false))
+        });
+        let mut expected = vec![(KEY_LEFTCTRL, true)];
+        if copied {
+            for code in [C, X, V] {
+                expected.extend([(code, true), (code, false)]);
+            }
+        }
+        expected.extend([(KEY_LEFTCTRL, false), (C, true), (C, false)]);
+        assert_eq!(client.seen.keys, expected, "{app}");
+        for (code, pressed) in [
+            (KEY_LEFTCTRL, true),
+            (V, true),
+            (V, false),
+            (KEY_LEFTCTRL, false),
+        ] {
+            key(&mut compositor, code, pressed);
+        }
+        pump(&mut compositor, &mut [&mut client], |_, clients| {
+            clients[0].seen.keys.len() == expected.len() + 4
+        });
+        assert_eq!(client.seen.presses.last(), Some(&(V, CONTROL_MASK)));
+    }
 }
 
 /// With no press a window has not read, a key is routed in the call it arrives in: the shell

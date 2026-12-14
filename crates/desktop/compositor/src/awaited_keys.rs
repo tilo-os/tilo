@@ -29,11 +29,11 @@ use crate::state::State;
 /// person whose window never comes gets their keys back.
 pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(2);
 
-/// The keys waiting for a window, oldest first: the evdev code, whether it went down, and when the
-/// device says it did.
+/// The keys waiting for a window, oldest first. Keep each key's origin so a remote key
+/// cannot become a press of the person's when the window arrives.
 #[derive(Debug, Default)]
 pub(crate) struct AwaitedKeys {
-    queue: VecDeque<(u32, bool, Instant)>,
+    queue: VecDeque<(u32, bool, Instant, bool)>,
     /// When the oldest key in the queue started waiting.
     since: Option<Instant>,
     /// The window the keys waited for past [`LONGEST_WAIT`]: keys no longer wait for it.
@@ -75,6 +75,7 @@ impl State {
         keycode: u32,
         pressed: bool,
         at: Instant,
+        person: bool,
     ) -> bool {
         self.route_awaited_keys();
         let waits = if self.awaited_keys.queue.is_empty() {
@@ -86,7 +87,9 @@ impl State {
             if self.awaited_keys.queue.is_empty() {
                 self.awaited_keys.since = Some(Instant::now());
             }
-            self.awaited_keys.queue.push_back((keycode, pressed, at));
+            self.awaited_keys
+                .queue
+                .push_back((keycode, pressed, at, person));
         }
         waits
     }
@@ -122,7 +125,7 @@ impl State {
             keys = keys.len(),
             "keys typed for a window on its way reach it"
         );
-        for (keycode, pressed, at) in keys {
+        for (keycode, pressed, at, person) in keys {
             let time = self.now_ms();
             self.key(
                 keycode,
@@ -130,7 +133,7 @@ impl State {
                 SERIAL_COUNTER.next_serial(),
                 time,
                 at,
-                true,
+                person,
             );
         }
     }
