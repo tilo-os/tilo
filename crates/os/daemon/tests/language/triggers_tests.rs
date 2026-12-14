@@ -811,7 +811,11 @@ async fn an_agents_new_mail_trigger_starts_one_turn_on_mail_that_arrived() {
                     .map(|(name, value)| (name, value.to_owned()))
                     .collect(),
                 sets: Vec::new(),
-                edits: Vec::new(),
+                edits: if kind == MESSAGE {
+                    vec![("unread", json!(true)), ("inbox_arrival", json!(true))]
+                } else {
+                    Vec::new()
+                },
             },
         )
         .await;
@@ -871,7 +875,7 @@ async fn an_agents_new_mail_trigger_starts_one_turn_on_mail_that_arrived() {
             place.item.as_str()
         ),
         (MAIL, "thread-1", "message-1"),
-        "the answer goes to the conversation the message arrived in"
+        "the turn knows the original message as well as its conversation"
     );
     assert_eq!(triggered::asker(&event), None, "no member sent it");
     let turn = triggered::started_here(workspaces, "scout", &place);
@@ -1044,7 +1048,11 @@ async fn an_agents_new_mail_trigger_ignores_its_own_sent_mail_and_a_copy() {
                     .map(|(name, value)| (name, value.to_owned()))
                     .collect(),
                 sets: Vec::new(),
-                edits: Vec::new(),
+                edits: if kind == MESSAGE {
+                    vec![("unread", json!(true)), ("inbox_arrival", json!(true))]
+                } else {
+                    Vec::new()
+                },
             },
         )
         .await;

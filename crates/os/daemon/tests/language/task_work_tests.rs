@@ -1,6 +1,11 @@
 //! A task's session: the engine's turn on it runs Tasks' own actions over a device's store, as
 //! a person's device does with the app open, and what the session is told and leaves behind.
+mod context_assignments;
+
 mod session_tests {
+    mod handoff;
+    mod wake;
+
     use std::collections::BTreeMap;
     use std::rc::Rc;
     use std::sync::mpsc;
@@ -85,12 +90,17 @@ mod session_tests {
         };
         opened.send(moved()).unwrap();
         while let Ok(ask) = asks.recv() {
-            // An app's own actions are asked of the app (`tl:<app>`): its root, as the
-            // device publishes it.
-            let resource = roots.get(&ask.resource).unwrap_or(&ask.resource);
+            // A package publishes actions with no single target (such as assigning a
+            // selection) on its own address. Imported apps only publish their records.
+            let mut address = ActionAddress::new(ask.resource.as_str(), ask.action.as_str());
+            if let Some(root) = roots.get(&ask.resource)
+                && record.offered(&address).is_none()
+            {
+                address = ActionAddress::new(root.as_str(), ask.action.as_str());
+            }
             let done = record
                 .invoke_published(
-                    &ActionAddress::new(resource.as_str(), ask.action.as_str()),
+                    &address,
                     &ask.arguments,
                     &ask.invoker,
                     &tilo_actions::ActionContext::default(),
@@ -271,18 +281,21 @@ mod session_tests {
             let route = super::super::record_route(&workspace, TASKS);
             let _ = workspaces.own_route_keys(&route, true).await.unwrap();
             let person = hex::encode(cert.user_public_key);
-            // Scout is a valid assignee. The broker still decides each task write separately.
+            // Two valid assignees can be given independent work. The broker still decides
+            // each task write separately.
             record_grants(
                 &workspaces,
                 &workspace,
-                &[Grant::new(
-                    "agent-member:scout",
-                    Grantee::agent("scout", person.clone()),
-                    TreePath::workspace(&workspace),
-                    KindSet::READ,
-                    Answer::Allow,
-                    Grantee::person(person.clone()),
-                )],
+                &["scout", "critic"].map(|id| {
+                    Grant::new(
+                        format!("agent-member:{id}"),
+                        Grantee::agent(id, person.clone()),
+                        TreePath::workspace(&workspace),
+                        KindSet::READ,
+                        Answer::Allow,
+                        Grantee::person(person.clone()),
+                    )
+                }),
             )
             .await;
             let policy = workspaces
@@ -321,6 +334,17 @@ mod session_tests {
         /// # Panics
         /// Tasks refused it.
         async fn act(&self, resource: &str, action: &str, arguments: Value) -> ActionOutput {
+            self.try_act(resource, action, arguments)
+                .await
+                .unwrap_or_else(|refused| panic!("{action}: {refused}"))
+        }
+
+        async fn try_act(
+            &self,
+            resource: &str,
+            action: &str,
+            arguments: Value,
+        ) -> Result<ActionOutput, String> {
             let Value::Object(arguments) = arguments else {
                 panic!("arguments by name: {arguments}")
             };
@@ -328,7 +352,6 @@ mod session_tests {
             let (workspaces, workspace) = (self.workspaces.clone(), self.workspace.clone());
             let person = self.person.clone();
             let (resource, action) = (resource.to_owned(), action.to_owned());
-            let named = action.clone();
             tokio::task::spawn_blocking(move || {
                 on_device(
                     &Mutex::new(device),
@@ -342,7 +365,6 @@ mod session_tests {
             })
             .await
             .unwrap()
-            .unwrap_or_else(|refused| panic!("{named}: {refused}"))
         }
 
         /// A new task of Tasks titled `title`, with `more` of what a new task is given: its id.
@@ -527,13 +549,7 @@ mod session_tests {
         );
         assert_eq!(
             actions(&broker),
-            [
-                "session_began",
-                "open",
-                "new_note",
-                "set_place",
-                "new-folder"
-            ]
+            ["session_began", "new_note", "set_place", "new-folder"]
         );
         let ended = work
             .ended_as(
@@ -547,11 +563,13 @@ mod session_tests {
             "{ended:?}"
         );
         let asked = broker.asked.lock().unwrap().clone();
-        let (_, counted, stop) = (&asked[5], &asked[5].3, &asked[6].3);
-        assert_eq!(asked[5].2, "session_ended");
+        let [.., (_, _, end_action, counted), (_, _, stop_action, stop)] = asked.as_slice() else {
+            panic!("expected the session usage and its stop")
+        };
+        assert_eq!(end_action, "session_ended");
         assert_eq!(counted["spent_micros"], 750_000);
         assert_eq!(counted["worked_ms"], 3_000);
-        assert_eq!(asked[6].2, "stop");
+        assert_eq!(stop_action, "stop");
         assert_eq!(stop["why"], "budget");
         let after = host.task(&work.task.id).await;
         assert_eq!(after.work.spent_micros, 1_000_000);
@@ -560,7 +578,7 @@ mod session_tests {
         // Every write is the agent's own, on the task it works or the place made for it.
         for (caller, asked_on, action, _) in &asked {
             assert_eq!(caller, &work.caller, "{action}");
-            if !matches!(action.as_str(), "open" | "new_note" | "new-folder") {
+            if !matches!(action.as_str(), "new_note" | "new-folder") {
                 assert_eq!(asked_on, &work.task.address(), "{action}");
             }
         }
@@ -594,5 +612,162 @@ mod session_tests {
                 .all(|(caller, ..)| caller == &work.caller)
         );
         host.end().await;
+    }
+
+    mod proposal_tests {
+        use super::*;
+        use tilo_actions::remote::person_initiative::{self as pi, Proposal, Proposals, State};
+        use tilo_app_host::agents::initiative::Initiative;
+
+        fn open(host: &Host, broker: &Arc<Broker>, dir: &tempfile::TempDir) -> Initiative {
+            let provider: Arc<dyn ActionProvider + Send + Sync> =
+                Arc::new(Provider(Arc::clone(broker)));
+            Initiative::open(
+                host.workspaces.clone(),
+                dir.path().to_owned(),
+                None,
+                Some(EngineActions::new(provider, Arc::new(Keys))),
+                None,
+            )
+        }
+
+        async fn ask(
+            initiative: &Initiative,
+            caller: &Caller,
+            action: &str,
+            args: Value,
+        ) -> Result<Value, String> {
+            let request = InvokeRequest {
+                asks: false,
+                invocation: tilo_actions::InvocationId::new(),
+                target: pi::target(pi::PROPOSALS, action),
+                argument: InvokeArgument::Json(args.as_object().unwrap().clone()),
+                context: None,
+                confirmation: None,
+                revision: None,
+                on_behalf_of: None,
+                wait_ms: None,
+                appearance: None,
+                signed: None,
+            };
+            let workspace = WorkspaceId::parse(caller.workspace().unwrap()).unwrap();
+            let receipt = initiative
+                .invoking(workspace, caller, request)
+                .await
+                .unwrap();
+            match receipt.status {
+                ReceiptStatus::Completed { output } => Ok(output.value.unwrap()),
+                other => Err(format!("{other:?}")),
+            }
+        }
+
+        fn person(host: &Host) -> Caller {
+            Caller::authenticated(host.root, [7; 32]).in_workspace(host.workspace.clone())
+        }
+
+        async fn propose(host: &Host, init: &Initiative, why: &str) -> Proposal {
+            let args = json!({"kind":"review", "title":"Check the draft", "why":why});
+            serde_json::from_value(ask(init, &host.caller(), pi::PROPOSE, args).await.unwrap())
+                .unwrap()
+        }
+
+        async fn listed(host: &Host, init: &Initiative) -> Proposals {
+            serde_json::from_value(ask(init, &person(host), pi::LIST, json!({})).await.unwrap())
+                .unwrap()
+        }
+
+        async fn issued(
+            host: &Host,
+            proposal: &Proposal,
+        ) -> tilo_app_host::agents::task_work::Held {
+            let address = &proposal.task.as_ref().unwrap().issue;
+            let id = address.strip_prefix(&format!("tl:{TASKS}:")).unwrap();
+            task(&host.workspaces, &host.workspace, id).await.unwrap()
+        }
+
+        /// A proposed task belongs to the workspace, but no agent gets it until the person
+        /// approves that exact proposal. A reconnect or simultaneous second reply does not
+        /// create a second assignment. A different request with the same title stays untouched.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_proposal_binds_one_real_unassigned_task_across_restart_and_duplicate_replies() {
+            let host = Host::new().await;
+            let dir = tempfile::tempdir().unwrap();
+            let broker = host.broker(&[]);
+            let init = open(&host, &broker, &dir);
+            let first = propose(&host, &init, "Check the evidence").await;
+            assert_eq!(first, propose(&host, &init, "Check the evidence").await);
+            let other = propose(&host, &init, "Check the budget").await;
+            assert_ne!(first.task, other.task);
+            assert_eq!(first.state, State::Proposed);
+            assert!(issued(&host, &first).await.assignee.is_empty());
+            let args = json!({"proposal": first.id});
+            assert!(
+                ask(&init, &host.caller(), pi::ACCEPT, args.clone())
+                    .await
+                    .is_err()
+            );
+            assert!(
+                ask(&init, &host.caller(), pi::DECLINE, args.clone())
+                    .await
+                    .is_err()
+            );
+            drop(init);
+
+            let init = open(&host, &broker, &dir);
+            let owner = person(&host);
+            let (one, again) = tokio::join!(
+                ask(&init, &owner, pi::ACCEPT, args.clone()),
+                ask(&init, &owner, pi::ACCEPT, args)
+            );
+            let accepted: Proposal = serde_json::from_value(one.unwrap()).unwrap();
+            assert_eq!(accepted.state, State::Accepted);
+            assert_eq!(accepted.task, first.task);
+            assert_eq!(serde_json::to_value(&accepted).unwrap(), again.unwrap());
+            let assigned = issued(&host, &accepted).await;
+            assert!(assigned.assignee.contains("scout"), "{assigned:?}");
+            assert!(assigned.assigned_by.contains(&host.person), "{assigned:?}");
+            assert!(issued(&host, &other).await.assignee.is_empty());
+            assert_eq!(
+                actions(&broker),
+                ["new_task", "new_task", "decide_proposal"]
+            );
+            ask(&init, &owner, pi::DECLINE, json!({"proposal":other.id}))
+                .await
+                .unwrap();
+            assert_eq!(issued(&host, &other).await.status, "cancelled");
+            assert_eq!(listed(&host, &init).await.kinds[0].declined, 1);
+            host.end().await;
+        }
+
+        /// A failed write cannot grant standing consent. A stale decision cannot take a task
+        /// someone has since changed, even when the original proposal is still on this host.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_refused_or_stale_proposal_cannot_start_work_or_learn_a_preference() {
+            let host = Host::new().await;
+            let dir = tempfile::tempdir().unwrap();
+            let broker = host.broker(&[("decide_proposal", "assignment refused")]);
+            let init = open(&host, &broker, &dir);
+            let proposal = propose(&host, &init, "Validate the sources").await;
+            let args = json!({"proposal": proposal.id, "always":true});
+            let denied = ask(&init, &person(&host), pi::ACCEPT, args.clone())
+                .await
+                .unwrap_err();
+            assert!(denied.contains("assignment refused"), "{denied}");
+            assert_eq!(
+                listed(&host, &init).await.proposals.as_slice(),
+                std::slice::from_ref(&proposal)
+            );
+            assert!(listed(&host, &init).await.kinds.is_empty());
+            drop(init);
+            let init = open(&host, &host.broker(&[]), &dir);
+            let assigned = issued(&host, &proposal).await;
+            host.act(&assigned.address(), "set_priority_high", json!({}))
+                .await;
+            assert!(ask(&init, &person(&host), pi::ACCEPT, args).await.is_err());
+            assert!(issued(&host, &proposal).await.assignee.is_empty());
+            assert_eq!(listed(&host, &init).await.proposals, [proposal]);
+            assert!(listed(&host, &init).await.kinds.is_empty());
+            host.end().await;
+        }
     }
 }
