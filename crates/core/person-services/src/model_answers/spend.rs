@@ -1,4 +1,4 @@
-//! Per-person daily model spend accounting with atomic in-flight reservations.
+//! Daily model spend accounting and the running turn's in-flight reservations.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -59,13 +59,66 @@ pub(super) enum ReserveRefusal {
         limit_micros: u64,
         spent_micros: u64,
     },
+    InsufficientBudget {
+        estimated_micros: u64,
+        remaining_micros: u64,
+    },
     Unreadable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReserveEstimate {
-    Explicit(u64),
-    Estimated(Option<u64>),
+/// The allowance left when a turn starts. All of its model calls, including
+/// retries and inline workers, share the same holds. The task keeps the
+/// actual spend across turns, so this balance never goes into the day log.
+#[derive(Clone)]
+pub struct TurnBudget {
+    limit_micros: u64,
+    balance: Arc<Mutex<Balance>>,
+}
+
+#[derive(Default)]
+struct Balance {
+    spent: u64,
+    held: u64,
+}
+
+impl TurnBudget {
+    #[must_use]
+    pub fn new(limit_micros: u64) -> Self {
+        Self {
+            limit_micros,
+            balance: Arc::default(),
+        }
+    }
+
+    /// The cost of completed calls, excluding outstanding reservations.
+    #[must_use]
+    pub fn spent_micros(&self) -> u64 {
+        self.balance.lock_recover().spent
+    }
+
+    fn reserve(&self, estimate: Option<u64>) -> Result<u64, ReserveRefusal> {
+        let mut balance = self.balance.lock_recover();
+        let remaining = self
+            .limit_micros
+            .saturating_sub(balance.spent)
+            .saturating_sub(balance.held);
+        // An unpriced call still counts any cost it reports. Only the day log
+        // takes an exclusive hold for a model without a price.
+        let hold = checked_hold(estimate.unwrap_or(0), remaining)?;
+        balance.held = balance.held.saturating_add(hold);
+        drop(balance);
+        Ok(hold)
+    }
+}
+
+fn checked_hold(estimated_micros: u64, remaining_micros: u64) -> Result<u64, ReserveRefusal> {
+    if remaining_micros == 0 || estimated_micros > remaining_micros {
+        return Err(ReserveRefusal::InsufficientBudget {
+            estimated_micros,
+            remaining_micros,
+        });
+    }
+    Ok(estimated_micros)
 }
 
 #[allow(
@@ -86,16 +139,10 @@ struct Counted {
 
 type Days = BTreeMap<String, Counted>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct InFlight {
-    reserved_micros: u64,
-    active_calls: usize,
-}
-
 #[derive(Default)]
 struct State {
     people: BTreeMap<PathBuf, Days>,
-    in_flight: BTreeMap<(PathBuf, String, String), InFlight>,
+    in_flight: BTreeMap<(PathBuf, String, String), u64>,
 }
 
 #[derive(Default)]
@@ -105,6 +152,42 @@ pub(super) struct Log {
 
 fn day_counted<'a>(days: &'a Days, spender: &Spender) -> Option<&'a Counted> {
     days.get(&spender.key()).filter(|c| c.day == spender.day)
+}
+
+/// Like the workspace's agent counter, this counter only moves forward.
+/// The first reservation on a new day closes the old day to fresh calls,
+/// even before the new day's first answer arrives.
+fn current_day<'a>(days: &'a mut Days, spender: &Spender) -> Option<&'a mut Counted> {
+    let counted = days.entry(spender.key()).or_default();
+    match counted.day.cmp(&spender.day) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less => {
+            *counted = Counted {
+                day: spender.day.clone(),
+                ..Counted::default()
+            };
+        }
+    }
+    Some(counted)
+}
+
+/// The workspace total can include calls from other devices. This host's
+/// log can include calls the workspace has yet to record. Both count the
+/// same day, so keep the higher total and add pending holds separately.
+fn observe_day(days: &mut Days, spender: &Spender, prior: u64) -> Result<u64, ReserveRefusal> {
+    let Some(counted) = current_day(days, spender) else {
+        return if spender.limit_micros.is_some() {
+            Err(ReserveRefusal::InsufficientBudget {
+                estimated_micros: 0,
+                remaining_micros: 0,
+            })
+        } else {
+            Ok(prior)
+        };
+    };
+    counted.micros = counted.micros.max(prior);
+    Ok(counted.micros)
 }
 
 impl Log {
@@ -134,13 +217,14 @@ impl Log {
             .lock_recover()
             .in_flight
             .get(&(root.to_path_buf(), spender.key(), spender.day.clone()))
-            .map_or(0, |f| f.reserved_micros)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(super) fn check_available(
         &self,
         root: &Path,
-        spenders: &[Spender],
+        spenders: &[(Spender, u64)],
     ) -> Result<(), ReserveRefusal> {
         if spenders.is_empty() {
             return Ok(());
@@ -149,20 +233,21 @@ impl Log {
         let State { people, in_flight } = &mut *state;
         let Ok(days) = load_days(people, root) else {
             drop(state);
-            return if spenders.iter().any(|s| s.limit_micros.is_some()) {
+            return if spenders.iter().any(|(s, _)| s.limit_micros.is_some()) {
                 Err(ReserveRefusal::Unreadable)
             } else {
                 Ok(())
             };
         };
-        for spender in spenders {
+        for (spender, prior) in spenders {
             let Some(limit_micros) = spender.limit_micros else {
                 continue;
             };
-            let spent = day_counted(days, spender).map_or(0, |c| c.micros);
+            let spent = observe_day(days, spender, *prior)?;
             let reserved = in_flight
                 .get(&(root.to_path_buf(), spender.key(), spender.day.clone()))
-                .map_or(0, |f| f.reserved_micros);
+                .copied()
+                .unwrap_or_default();
             let committed = spent.saturating_add(reserved);
             if committed >= limit_micros {
                 drop(state);
@@ -180,39 +265,42 @@ impl Log {
     pub(super) fn reserve(
         self: &Arc<Self>,
         root: PathBuf,
-        spenders: Vec<Spender>,
-        estimate: ReserveEstimate,
+        spenders: Vec<(Spender, u64)>,
+        estimate: Option<u64>,
+        turn: Option<&TurnBudget>,
     ) -> Result<Reservation, ReserveRefusal> {
-        let noop = |unreadable| Reservation {
+        let mut reservation = Reservation {
             log: Arc::clone(self),
-            root: root.clone(),
+            root,
             entries: Vec::new(),
-            unreadable,
-            settled: true,
+            turn: None,
+            settled: false,
         };
-        if spenders.is_empty() {
-            return Ok(noop(false));
+        if let Some(turn) = turn {
+            reservation.turn = Some((turn.clone(), turn.reserve(estimate)?));
         }
-        let entries = {
+        if spenders.is_empty() {
+            return Ok(reservation);
+        }
+        let root = &reservation.root;
+        reservation.entries = {
             let mut state = self.state.lock_recover();
             let State { people, in_flight } = &mut *state;
-            let Ok(days) = load_days(people, &root) else {
+            let Ok(days) = load_days(people, root) else {
                 drop(state);
-                return if spenders.iter().any(|s| s.limit_micros.is_some()) {
+                return if spenders.iter().any(|(s, _)| s.limit_micros.is_some()) {
                     Err(ReserveRefusal::Unreadable)
                 } else {
-                    Ok(noop(true))
+                    Ok(reservation)
                 };
             };
             let (mut planned, mut entries) = (
-                BTreeMap::<(String, String), InFlight>::new(),
+                BTreeMap::<(String, String), u64>::new(),
                 Vec::with_capacity(spenders.len()),
             );
-            for spender in spenders {
-                let (key, spent) = (
-                    spender.key(),
-                    day_counted(days, &spender).map_or(0, |c| c.micros),
-                );
+            for (spender, prior) in spenders {
+                let key = spender.key();
+                let spent = observe_day(days, &spender, prior)?;
                 let existing = in_flight
                     .get(&(root.clone(), key.clone(), spender.day.clone()))
                     .copied()
@@ -221,38 +309,25 @@ impl Log {
                     .get(&(key.clone(), spender.day.clone()))
                     .copied()
                     .unwrap_or_default();
-                let committed = spent
-                    .saturating_add(existing.reserved_micros)
-                    .saturating_add(extra.reserved_micros);
-                let active_calls = existing.active_calls.saturating_add(extra.active_calls);
+                let committed = spent.saturating_add(existing).saturating_add(extra);
                 let hold_micros = if let Some(limit_micros) = spender.limit_micros {
-                    let over = || ReserveRefusal::DayLimitReached {
-                        agent: spender.name.clone(),
-                        limit_micros,
-                        spent_micros: committed,
-                    };
                     if committed >= limit_micros {
-                        return Err(over());
+                        return Err(ReserveRefusal::DayLimitReached {
+                            agent: spender.name.clone(),
+                            limit_micros,
+                            spent_micros: committed,
+                        });
                     }
                     let remaining = limit_micros.saturating_sub(committed);
-                    match estimate {
-                        ReserveEstimate::Explicit(est) if est > remaining => return Err(over()),
-                        ReserveEstimate::Explicit(est) => est,
-                        ReserveEstimate::Estimated(Some(est @ 1..)) if est <= remaining => est,
-                        ReserveEstimate::Estimated(Some(1..)) if active_calls > 0 => {
-                            return Err(over());
-                        }
-                        ReserveEstimate::Estimated(_) => remaining,
-                    }
+                    // Only an unpriced call may reserve the entire remainder
+                    // without a known estimate. A priced call must fit in full.
+                    checked_hold(estimate.unwrap_or(remaining), remaining)?
                 } else {
                     0
                 };
                 if hold_micros > 0 {
                     let p = planned.entry((key, spender.day.clone())).or_default();
-                    (p.reserved_micros, p.active_calls) = (
-                        p.reserved_micros.saturating_add(hold_micros),
-                        p.active_calls.saturating_add(1),
-                    );
+                    *p = p.saturating_add(hold_micros);
                 }
                 entries.push(ReservedEntry {
                     spender,
@@ -264,21 +339,12 @@ impl Log {
                     let f = in_flight
                         .entry((root.clone(), e.spender.key(), e.spender.day.clone()))
                         .or_default();
-                    (f.reserved_micros, f.active_calls) = (
-                        f.reserved_micros.saturating_add(e.hold_micros),
-                        f.active_calls.saturating_add(1),
-                    );
+                    *f = f.saturating_add(e.hold_micros);
                 }
             }
             entries
         };
-        Ok(Reservation {
-            log: Arc::clone(self),
-            root,
-            entries,
-            unreadable: false,
-            settled: false,
-        })
+        Ok(reservation)
     }
 }
 
@@ -291,14 +357,23 @@ pub(super) struct Reservation {
     log: Arc<Log>,
     root: PathBuf,
     entries: Vec<ReservedEntry>,
-    unreadable: bool,
+    turn: Option<(TurnBudget, u64)>,
     settled: bool,
 }
 
 impl Reservation {
+    fn settle_turn(&mut self, actual_cost: u64) {
+        if let Some((turn, held)) = self.turn.take() {
+            let mut balance = turn.balance.lock_recover();
+            balance.held = balance.held.saturating_sub(held);
+            balance.spent = balance.spent.saturating_add(actual_cost);
+        }
+    }
+
     pub(super) fn reconcile(mut self, actual_cost: u64, cost_unknown: bool) -> Option<u64> {
         self.settled = true;
-        if self.unreadable || self.entries.is_empty() {
+        self.settle_turn(actual_cost);
+        if self.entries.is_empty() {
             return None;
         }
         let mut state = self.log.state.lock_recover();
@@ -307,20 +382,19 @@ impl Reservation {
             return None;
         };
         let mut first_total = None;
-        for entry in &self.entries {
-            let counted = days.entry(entry.spender.key()).or_default();
-            if counted.day != entry.spender.day {
-                *counted = Counted {
-                    day: entry.spender.day.clone(),
-                    micros: 0,
-                    unknown_calls: 0,
-                };
-            }
+        for (index, entry) in self.entries.iter().enumerate() {
+            // A late answer still costs its turn and releases its own hold.
+            // It cannot reset a newer day or count toward the new limit.
+            let Some(counted) = current_day(days, &entry.spender) else {
+                continue;
+            };
             counted.micros = counted.micros.saturating_add(actual_cost);
             if cost_unknown {
                 counted.unknown_calls = counted.unknown_calls.saturating_add(1);
             }
-            first_total.get_or_insert(counted.micros);
+            if index == 0 {
+                first_total = Some(counted.micros);
+            }
         }
         let write_err = (actual_cost > 0 || cost_unknown)
             .then(|| keep(&self.root, days).err())
@@ -341,6 +415,7 @@ impl Reservation {
             return;
         }
         self.settled = true;
+        self.settle_turn(0);
         if self.entries.iter().any(|e| e.hold_micros > 0) {
             release_entries(
                 &mut self.log.state.lock_recover().in_flight,
@@ -358,7 +433,7 @@ impl Drop for Reservation {
 }
 
 fn release_entries(
-    in_flight: &mut BTreeMap<(PathBuf, String, String), InFlight>,
+    in_flight: &mut BTreeMap<(PathBuf, String, String), u64>,
     root: &Path,
     entries: &[ReservedEntry],
 ) {
@@ -372,9 +447,8 @@ fn release_entries(
             entry.spender.day.clone(),
         );
         if let Some(flight) = in_flight.get_mut(&key) {
-            flight.reserved_micros = flight.reserved_micros.saturating_sub(entry.hold_micros);
-            flight.active_calls = flight.active_calls.saturating_sub(1);
-            if flight.active_calls == 0 && flight.reserved_micros == 0 {
+            *flight = flight.saturating_sub(entry.hold_micros);
+            if *flight == 0 {
                 in_flight.remove(&key);
             }
         }

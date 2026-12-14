@@ -816,6 +816,335 @@ fn scout(day: &str, limit_micros: Option<u64>) -> Spender {
     }
 }
 
+async fn spend_model<const N: usize>(
+    dir: &Path,
+    provider: &Linking<'_>,
+    replies: [Reply; N],
+) -> (
+    crate::fixtures::TestHost,
+    ModelAnswerer,
+    Arc<ScriptedProvider>,
+) {
+    let (key, owner) = hosting_device();
+    let server = test_host(dir, &key, &owner).await;
+    server
+        .workspaces()
+        .create_workspace("Ada", Some(&ADA.to_string()))
+        .await
+        .unwrap();
+    let workspaces = crate::PersonServices::of(server.workspaces());
+    let scripted = ScriptedProvider::answering(replies);
+    workspaces.answer_models_with(scripted.clone());
+    workspaces
+        .link_model_for(&ADA.to_string(), provider, true)
+        .await
+        .unwrap();
+    let model = workspaces.workspace_model(ADA, Interaction::Task);
+    (server, model, scripted)
+}
+
+#[cfg(feature = "agents")]
+const SOL: Linking<'static> = Linking {
+    name: "OpenAI",
+    endpoint: "https://api.openai.com/v1",
+    models: &["gpt-6.2-sol"],
+    ..GOOGLE
+};
+
+/// Even with no calls in flight, a price one micro over either remaining
+/// limit must stop the request. A smaller explicit hold cannot disguise it.
+#[cfg(feature = "agents")]
+#[tokio::test]
+async fn priced_call_must_fit_the_remaining_day_and_turn_before_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, model, scripted) =
+        spend_model(dir.path(), &SOL, [Reply::text("Step").costing(1)]).await;
+    let request = asking("Work");
+    let price =
+        tilo_model_gateway::pricing::estimated_max_cost_micros("gpt-6.2-sol", 1, 256).unwrap();
+    let short_by_one = price.checked_sub(1).unwrap();
+    let too_small = scout("2026-11-17", Some(short_by_one));
+    let exact = scout("2026-11-17", Some(price));
+    let turn = TurnBudget::new(price);
+    let bounded = model.clone().within_budget(Some(turn.clone()));
+    let expected = ModelRefusal::InsufficientBudget {
+        estimated_micros: price,
+        remaining_micros: short_by_one,
+    };
+    for short in [
+        bounded.clone().spending_as(too_small.clone()),
+        bounded.clone().spending_as(too_small).reserving(1),
+        model
+            .clone()
+            .spending_as(exact.clone())
+            .within_budget(Some(TurnBudget::new(short_by_one))),
+    ] {
+        let refused = short
+            .answer(&request, soon(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(refused, expected);
+        assert_eq!(refused.model_error().kind, ErrorKind::PermissionDenied);
+        assert!(refused.words(None).contains(&money(short_by_one)));
+    }
+    assert!(scripted.asked().is_empty());
+    assert_eq!(model.reserved_by(&exact), 0);
+    assert_eq!(turn.spent_micros(), 0);
+
+    let exact_fit = bounded.clone().spending_as(exact.clone());
+    let answer = exact_fit
+        .answer(&request, soon(), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(answer.spent_today_micros, Some(1));
+    assert_eq!(turn.spent_micros(), 1);
+    assert_eq!(model.reserved_by(&exact), 0);
+    // Only the actual charge carries over to another call on this day
+    // or another handle sharing only the turn.
+    for next in [model.spending_as(exact), bounded] {
+        let refused = next
+            .answer(&request, soon(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(refused, expected);
+    }
+    let asked = scripted.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].model, "gpt-6.2-sol");
+    assert_eq!(asked[0].request.max_output_tokens, 256);
+}
+
+#[cfg(feature = "agents")]
+#[tokio::test]
+async fn priced_call_reserves_the_configured_wire_output_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, model, scripted) =
+        spend_model(dir.path(), &SOL, [Reply::text("Done").costing(20)]).await;
+    let root = crate::PersonServices::of(host.workspaces()).workspace_root(&ADA.to_string());
+    let mut config = provider_config(&root);
+    let descriptor = config
+        .profiles
+        .iter_mut()
+        .flat_map(|profile| &mut profile.models)
+        .find(|model| model.id == "gpt-6.2-sol")
+        .unwrap();
+    descriptor.request_limits = Some(agent_provider_config::ModelRequestLimits {
+        max_output_tokens: 512,
+        runtime_context_tokens: None,
+        plan_timeout_ms: None,
+    });
+    save_provider_config(&root, &config).unwrap();
+
+    let price =
+        tilo_model_gateway::pricing::estimated_max_cost_micros("gpt-6.2-sol", 1, 512).unwrap();
+    let left = price.checked_sub(1).unwrap();
+    let short = model.clone().within_budget(Some(TurnBudget::new(left)));
+    let mut request = asking("Work");
+    for asked in [0, 4_096] {
+        request.max_output_tokens = asked;
+        let refused = short
+            .answer(&request, soon(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ModelRefusal::InsufficientBudget {
+                estimated_micros: price,
+                remaining_micros: left,
+            }
+        );
+    }
+    assert!(scripted.asked().is_empty());
+    request.max_output_tokens = 4_096;
+    let exact = model.within_budget(Some(TurnBudget::new(price)));
+    let answered = exact.answer(&request, soon(), &mut |_| {}).await.unwrap();
+    assert_eq!(answered.text(), "Done");
+    assert_eq!(scripted.asked().len(), 1);
+}
+
+#[cfg(feature = "agents")]
+#[tokio::test]
+async fn concurrent_priced_calls_share_holds_and_retries_check_the_new_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, model, scripted) = spend_model(
+        dir.path(),
+        &SOL,
+        [
+            Reply::never(),
+            Reply::failing(ModelError::new(ErrorKind::Unavailable)),
+            Reply::text("Done").costing(20),
+        ],
+    )
+    .await;
+    let person = crate::PersonServices::of(host.workspaces())
+        .model_answerer_for(
+            host.workspaces().device_cert().user_public_key,
+            Interaction::Task,
+        )
+        .working_in(ADA);
+    let price =
+        tilo_model_gateway::pricing::estimated_max_cost_micros("gpt-6.2-sol", 1, 256).unwrap();
+    let short_by_one = price.checked_sub(1).unwrap();
+    let limit = price.checked_add(short_by_one).unwrap();
+    let prior = 1_000_u64;
+    let day = scout("2026-11-17", Some(prior.checked_add(limit).unwrap()));
+    let turn = TurnBudget::new(limit);
+    let parent = model
+        .clone()
+        .spending_after(day.clone(), prior)
+        .within_budget(Some(turn.clone()));
+    let worker = parent.clone();
+    let pending =
+        tokio::spawn(async move { worker.answer(&asking("Work"), soon(), &mut |_| {}).await });
+    tilo_test_env::within("one worker holds the reservation", async {
+        while scripted.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(parent.reserved_by(&day), price);
+    assert_eq!(person.reserved_by(&day), price);
+    // Another turn with a stale workspace total shares only the day. An
+    // inline worker on another model handle shares only the turn.
+    let daily = model.clone().spending_after(day.clone(), 999);
+    for other in [daily, model.within_budget(Some(turn.clone()))] {
+        let refused = other
+            .answer(&asking("Work"), soon(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ModelRefusal::InsufficientBudget {
+                estimated_micros: price,
+                remaining_micros: short_by_one,
+            }
+        );
+    }
+    assert_eq!(scripted.asked().len(), 1);
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    assert_eq!(parent.reserved_by(&day), 0);
+
+    let mut request = asking("Work");
+    let failed = parent
+        .answer(&request, soon(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        failed,
+        ModelRefusal::Provider(ModelError::new(ErrorKind::Unavailable))
+    );
+    assert_eq!(parent.reserved_by(&day), 0);
+    assert_eq!(turn.spent_micros(), 0);
+    request.max_output_tokens = 1024;
+    let enlarged = parent
+        .answer(&request, soon(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(matches!(enlarged, ModelRefusal::InsufficientBudget { .. }));
+    assert_eq!(scripted.asked().len(), 2);
+    parent
+        .answer(&asking("Work"), soon(), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(turn.spent_micros(), 20);
+    assert_eq!(parent.spent_by(&day), 1_020);
+    assert_eq!(person.spent_by(&day), 1_020);
+    assert_eq!(parent.reserved_by(&day), 0);
+    assert_eq!(person.reserved_by(&day), 0);
+}
+
+/// Settle yesterday's calls after today's first charge. The old receipts
+/// still belong to their turn, while today's total and holds stay intact.
+#[test]
+fn late_settlement_preserves_the_newer_day_and_its_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let yesterday = scout("2026-11-17", Some(100));
+    let today = scout("2026-11-18", Some(100));
+    let log = Arc::new(spend::Log::default());
+    let turn = TurnBudget::new(50);
+    let reserve = |spender: &Spender, price| {
+        log.reserve(
+            root.to_path_buf(),
+            vec![(spender.clone(), 0)],
+            Some(price),
+            None,
+        )
+    };
+    let late = log
+        .reserve(
+            root.to_path_buf(),
+            vec![(yesterday.clone(), 40)],
+            Some(30),
+            Some(&turn),
+        )
+        .unwrap();
+    let unknown = reserve(&yesterday, 10).unwrap();
+    let pending = reserve(&today, 30).unwrap();
+    assert!(
+        log.check_available(root, &[(yesterday.clone(), 0)])
+            .is_err()
+    );
+    assert!(reserve(&yesterday, 1).is_err());
+    assert_eq!(reserve(&today, 70).unwrap().reconcile(70, false), Some(70));
+
+    assert_eq!(late.reconcile(25, false), None);
+    assert_eq!(turn.spent_micros(), 25);
+    assert_eq!(unknown.reconcile(0, true), None);
+    assert_eq!(log.reserved(root, &yesterday), 0);
+    assert_eq!(log.reserved(root, &today), 30);
+    assert_eq!(log.spent(root, &today), 70);
+    assert_eq!(log.unknown_calls(root, &today).unwrap(), 0);
+    assert_eq!(spend::Log::default().try_spent(root, &today).unwrap(), 70);
+    assert!(reserve(&today, 1).is_err());
+    assert_eq!(pending.reconcile(30, false), Some(100));
+    assert_eq!(log.reserved(root, &today), 0);
+
+    let reopened = spend::Log::default();
+    assert_eq!(reopened.try_spent(root, &today).unwrap(), 100);
+    assert!(reopened.check_available(root, &[(yesterday, 40)]).is_err());
+    assert!(reopened.check_available(root, &[(today, 0)]).is_err());
+}
+
+#[tokio::test]
+async fn unpriced_calls_still_count_unknown_usage_and_the_full_reported_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, model, scripted) = spend_model(
+        dir.path(),
+        &Linking {
+            models: &["unknown-local-model"],
+            ..GOOGLE
+        },
+        [Reply::text("Unpriced"), Reply::text("Reported").costing(20)],
+    )
+    .await;
+    let day = scout("2026-11-17", Some(100));
+    let turn = TurnBudget::new(10);
+    let model = model
+        .spending_as(day.clone())
+        .within_budget(Some(turn.clone()));
+    let unknown = model
+        .answer(&asking("Work"), soon(), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(unknown.cost, AnswerCost::Unknown);
+    assert_eq!(model.unknown_calls_by(&day).unwrap(), 1);
+    let actual = model
+        .answer(&asking("Work"), soon(), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(actual.spent_today_micros, Some(20));
+    assert_eq!(turn.spent_micros(), 20);
+    assert_eq!(model.reserved_by(&day), 0);
+    let refused = model
+        .answer(&asking("Work"), soon(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "insufficient-budget");
+    assert_eq!(scripted.asked().len(), 2);
+}
+
 /// An agent's day counts every answer, and the call that starts once its
 /// agent's limit is reached is refused before the provider is asked: the
 /// limit stops a run. A new day starts the count again, another agent has

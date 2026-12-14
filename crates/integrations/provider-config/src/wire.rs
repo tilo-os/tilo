@@ -273,7 +273,10 @@ fn ends_with_model_turn(request: &ModelRequest) -> bool {
 
 /// The most output `model` of `profile` is asked for: what the caller asked,
 /// no more than the model's configured allowance.
-fn output_cap(profile: &ProviderProfile, model: &str, asked: u32) -> Result<u32, ModelError> {
+///
+/// # Errors
+/// The configured request limits must fit the model's context window.
+pub fn output_cap(profile: &ProviderProfile, model: &str, asked: u32) -> Result<u32, ModelError> {
     let Some((descriptor, limits)) = profile
         .models
         .iter()

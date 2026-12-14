@@ -52,7 +52,7 @@ mod live;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scripted;
 mod spend;
-pub use spend::{SpendError, Spender};
+pub use spend::{SpendError, Spender, TurnBudget};
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, feature = "agents"))]
@@ -148,6 +148,14 @@ pub enum ModelRefusal {
         /// What it has spent today.
         spent_micros: u64,
     },
+    /// A call's estimated cost at the requested output limit exceeds
+    /// what remains after earlier answers and calls still in flight.
+    InsufficientBudget {
+        /// The estimated charge in millionths of the currency.
+        estimated_micros: u64,
+        /// The amount still available for this call.
+        remaining_micros: u64,
+    },
     /// The spending file could not be read, so capped calls fail closed.
     SpendUnreadable,
     /// The person's settings or their vault could not be read.
@@ -181,6 +189,7 @@ impl ModelRefusal {
             Self::CannotTake { .. } => "cannot-take",
             Self::WorkspaceRefuses { .. } => "workspace-refuses",
             Self::DayLimitReached { .. } => "day-limit",
+            Self::InsufficientBudget { .. } => "insufficient-budget",
             Self::SpendUnreadable => "spend-unreadable",
             Self::SettingsUnreadable => "settings-unreadable",
             Self::Provider(_) | Self::KeyRefused { .. } => "provider",
@@ -274,6 +283,10 @@ impl ModelRefusal {
                 args.set("limit", money(*limit_micros));
                 "model-day-limit"
             }
+            Self::InsufficientBudget {
+                estimated_micros,
+                remaining_micros,
+            } => return budget_refusal(*estimated_micros, *remaining_micros),
             Self::SpendUnreadable => {
                 return "Your spending history could not be read, so capped model calls are paused rather than resetting today's limit.".to_owned();
             }
@@ -312,7 +325,8 @@ impl ModelRefusal {
             Self::NoKey { .. } | Self::SignedOut { .. } => ErrorKind::Authentication,
             Self::AddressRefused { .. }
             | Self::WorkspaceRefuses { .. }
-            | Self::DayLimitReached { .. } => ErrorKind::PermissionDenied,
+            | Self::DayLimitReached { .. }
+            | Self::InsufficientBudget { .. } => ErrorKind::PermissionDenied,
             Self::DeviceOffline { .. } | Self::SpendUnreadable | Self::SettingsUnreadable => {
                 ErrorKind::Unavailable
             }
@@ -346,9 +360,28 @@ const fn provider_failure(kind: ErrorKind) -> Option<&'static str> {
     })
 }
 
+fn budget_refusal(estimated_micros: u64, remaining_micros: u64) -> String {
+    if remaining_micros == 0 {
+        return "I stopped before sending the request because this turn has no remaining budget."
+            .to_owned();
+    }
+    format!(
+        "I stopped before sending the request. At the selected output limit it could cost {}, and only {} is available. Reduce the output limit or raise the budget to continue.",
+        money(estimated_micros),
+        money(remaining_micros),
+    )
+}
+
 /// `micros` millionths of the currency, as a person reads an amount: `$5`,
 /// `$0.42`.
 fn money(micros: u64) -> String {
+    // A refusal can come down to a fraction of a cent. Show both amounts
+    // precisely enough to tell why the request could not be sent.
+    if !micros.is_multiple_of(10_000) {
+        return format!("${}.{:06}", micros / 1_000_000, micros % 1_000_000)
+            .trim_end_matches('0')
+            .to_owned();
+    }
     let cents = micros / 10_000;
     let (units, hundredths) = (cents / 100, cents % 100);
     if hundredths == 0 {
@@ -401,6 +434,13 @@ impl From<spend::ReserveRefusal> for ModelRefusal {
                 agent,
                 limit_micros,
                 spent_micros,
+            },
+            spend::ReserveRefusal::InsufficientBudget {
+                estimated_micros,
+                remaining_micros,
+            } => Self::InsufficientBudget {
+                estimated_micros,
+                remaining_micros,
             },
             spend::ReserveRefusal::Unreadable => Self::SpendUnreadable,
         }
@@ -644,6 +684,7 @@ impl crate::PersonServices {
             named: None,
             workspace: Some(workspace),
             spenders: Vec::new(),
+            turn_budget: None,
             reserve_micros: None,
             json_object: false,
             quiet: None,
@@ -663,6 +704,7 @@ impl crate::PersonServices {
             named: None,
             workspace: None,
             spenders: Vec::new(),
+            turn_budget: None,
             reserve_micros: None,
             json_object: false,
             quiet: None,
@@ -853,9 +895,11 @@ pub struct ModelAnswerer {
     named: Option<String>,
     /// The workspace the work is in, when its caller said.
     workspace: Option<WorkspaceId>,
-    /// Whose days the calls spend: an agent's, and that of any piece of its
-    /// work that keeps a day of its own.
-    spenders: Vec<Spender>,
+    /// Whose days the calls spend, and how much the workspace has already
+    /// recorded on each day.
+    spenders: Vec<(Spender, u64)>,
+    /// One allowance shared across this turn's calls and inline work.
+    turn_budget: Option<TurnBudget>,
     /// Explicit per-call spend reservation estimate, in micros.
     reserve_micros: Option<u64>,
     json_object: bool,
@@ -926,16 +970,58 @@ impl ModelAnswerer {
     /// reached refuses the call, and [`Answer::spent_today_micros`] stays
     /// the first day's.
     #[must_use]
-    pub fn spending_as(mut self, spender: Spender) -> Self {
-        self.spenders.push(spender);
+    pub fn spending_as(self, spender: Spender) -> Self {
+        self.spending_after(spender, 0)
+    }
+
+    /// Like [`Self::spending_as`], with a day total already observed in the
+    /// workspace. The host counts the higher total when the two differ.
+    #[must_use]
+    pub fn spending_after(mut self, spender: Spender, spent_micros: u64) -> Self {
+        self.spenders.push((spender, spent_micros));
         self
     }
 
-    /// Explicitly reserve `micros` against daily budgets while this call is in flight.
+    /// Count every call against the running turn's allowance as well as its
+    /// spenders' days. Cloning the model keeps the same allowance.
+    #[must_use]
+    pub fn within_budget(mut self, budget: Option<TurnBudget>) -> Self {
+        self.turn_budget = budget;
+        self
+    }
+
+    /// Reserve at least `micros` while a call is in flight. An explicit
+    /// reservation cannot reduce the amount required by the model's price.
     #[must_use]
     pub const fn reserving(mut self, micros: u64) -> Self {
         self.reserve_micros = Some(micros);
         self
+    }
+
+    /// Provider settings may come from a person's profile. Calls on behalf
+    /// of the same workspace still share one balance and in-flight holds.
+    fn spending_root(&self) -> PathBuf {
+        self.workspace.map_or_else(
+            || self.root.clone(),
+            |workspace| {
+                tilo_workspace_service::workspaces::workspace_stores::workspace_store_dir(
+                    &self.workspace_dir,
+                    &workspace.to_string(),
+                )
+            },
+        )
+    }
+
+    fn reserve(&self, estimate: Option<u64>) -> Result<spend::Reservation, ModelRefusal> {
+        self.models
+            .spend
+            .reserve(
+                self.spending_root(),
+                self.spenders.clone(),
+                estimate.max(self.reserve_micros),
+                self.turn_budget.as_ref(),
+            )
+            .map_err(ModelRefusal::from)
     }
 
     /// The same model, its calls letting go of a provider that shows
@@ -953,23 +1039,25 @@ impl ModelAnswerer {
     /// counted yet.
     #[must_use]
     pub fn spent_by(&self, spender: &Spender) -> u64 {
-        self.models.spend.spent(&self.root, spender)
+        self.models.spend.spent(&self.spending_root(), spender)
     }
 
     /// What `spender` has spent today, returning an error if the spend log is unreadable.
     pub fn try_spent_by(&self, spender: &Spender) -> Result<u64, SpendError> {
-        self.models.spend.try_spent(&self.root, spender)
+        self.models.spend.try_spent(&self.spending_root(), spender)
     }
 
     /// What `spender` currently has reserved by in-flight model calls today.
     #[must_use]
     pub fn reserved_by(&self, spender: &Spender) -> u64 {
-        self.models.spend.reserved(&self.root, spender)
+        self.models.spend.reserved(&self.spending_root(), spender)
     }
 
     /// How many unpriced/unknown-cost calls `spender` made today.
     pub fn unknown_calls_by(&self, spender: &Spender) -> Result<u64, SpendError> {
-        self.models.spend.unknown_calls(&self.root, spender)
+        self.models
+            .spend
+            .unknown_calls(&self.spending_root(), spender)
     }
 
     /// What would answer now, or why nothing can. It reads the workspace's
@@ -1004,20 +1092,17 @@ impl ModelAnswerer {
             })??;
         let mut resolved = resolved;
         resolved.takes(request)?;
-        let estimate = self.reserve_micros.map_or_else(
-            || {
-                spend::ReserveEstimate::Estimated(estimate_call_cost_micros(
-                    &resolved.model.id,
-                    request,
-                ))
-            },
-            spend::ReserveEstimate::Explicit,
-        );
-        let reservation = self
-            .models
-            .spend
-            .reserve(self.root.clone(), self.spenders.clone(), estimate)
-            .map_err(ModelRefusal::from)?;
+        let output_cap = agent_provider_config::wire::output_cap(
+            &resolved.profile,
+            &resolved.model.id,
+            request.max_output_tokens,
+        )
+        .map_err(ModelRefusal::Provider)?;
+        let reservation = self.reserve(estimate_call_cost_micros(
+            &resolved.model.id,
+            request,
+            output_cap,
+        ))?;
         let workspaces = self
             .workspaces
             .upgrade()
@@ -1167,15 +1252,7 @@ impl ModelAnswerer {
             .unwrap_or(u64::MAX)
             .div_ceil(4)
             .max(1);
-        let reservation = self
-            .models
-            .spend
-            .reserve(
-                self.root.clone(),
-                self.spenders.clone(),
-                spend::ReserveEstimate::Estimated(Some(est_tokens.div_ceil(10).max(1))),
-            )
-            .map_err(ModelRefusal::from)?;
+        let reservation = self.reserve(Some(est_tokens.div_ceil(10).max(1)))?;
         let remaining = deadline.saturating_duration_since(tilo_clock::now());
         let reach = crate::connections::wire::Reach::of(self.models.private_addresses());
         let q_map: serde_json::Map<String, serde_json::Value> = questions
@@ -1522,7 +1599,7 @@ impl ModelAnswerer {
     fn within_day(&self) -> Result<(), ModelRefusal> {
         self.models
             .spend
-            .check_available(&self.root, &self.spenders)
+            .check_available(&self.spending_root(), &self.spenders)
             .map_err(ModelRefusal::from)
     }
 
@@ -1714,7 +1791,11 @@ fn answer_cost(model_id: &str, response: &ModelResponse) -> AnswerCost {
 }
 
 #[cfg(feature = "agents")]
-fn estimate_call_cost_micros(model_id: &str, request: &ModelRequest) -> Option<u64> {
+fn estimate_call_cost_micros(
+    model_id: &str,
+    request: &ModelRequest,
+    output_cap: u32,
+) -> Option<u64> {
     let (mut bytes, mut image_tokens) = (0_u64, 0_u64);
     let add = |b: &mut u64, n: usize| *b = b.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
     for m in &request.messages {
@@ -1740,12 +1821,12 @@ fn estimate_call_cost_micros(model_id: &str, request: &ModelRequest) -> Option<u
     tilo_model_gateway::pricing::estimated_max_cost_micros(
         model_id,
         bytes.div_ceil(4).saturating_add(image_tokens),
-        u64::from(request.max_output_tokens),
+        u64::from(output_cap),
     )
 }
 
 #[cfg(not(feature = "agents"))]
-fn estimate_call_cost_micros(_: &str, _: &ModelRequest) -> Option<u64> {
+fn estimate_call_cost_micros(_: &str, _: &ModelRequest, _: u32) -> Option<u64> {
     None
 }
 
