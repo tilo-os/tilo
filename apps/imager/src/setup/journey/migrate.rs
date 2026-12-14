@@ -11,8 +11,22 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::*;
 
-/// The migration app, shown like any other app of the workspace.
-const MIGRATIONS: &str = "tilo://open#/me/so.tilo.migrate";
+/// The same destinations offered at the end of first boot. Neither link
+/// carries credentials or permission to transfer anything.
+#[derive(Clone, Copy)]
+pub(super) enum DestinationApp {
+    Migrations,
+    Accounts,
+}
+
+impl DestinationApp {
+    fn uri(self) -> &'static str {
+        match self {
+            Self::Migrations => "tilo://open#/me/so.tilo.migrate",
+            Self::Accounts => "settings://accounts",
+        }
+    }
+}
 
 /// Whether the person has used Tilo before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +63,7 @@ pub(super) struct SignIn {
     /// The name a new identity goes by, as workspaces show it.
     pub name: String,
     signing_in: Option<Receiver<Result<(), String>>>,
-    opening: Option<tilo_process_services::portal::LaunchChannel>,
+    opening: Option<(DestinationApp, tilo_process_services::portal::LaunchChannel)>,
     pub(super) signed_in: bool,
     /// What the last sign-in or opening answered, shown on the page.
     status: Option<String>,
@@ -162,7 +176,7 @@ impl SignIn {
         Ok(())
     }
 
-    pub(super) fn open_migrations(&mut self) -> Result<(), &'static str> {
+    pub(super) fn open(&mut self, destination: DestinationApp) -> Result<(), &'static str> {
         if self.busy() {
             return Err("installer-migrate-busy");
         }
@@ -171,7 +185,10 @@ impl SignIn {
         }
         self.status = None;
         self.status_is_error = false;
-        self.opening = Some(tilo_process_services::portal::send_open_uri(MIGRATIONS));
+        self.opening = Some((
+            destination,
+            tilo_process_services::portal::send_open_uri(destination.uri()),
+        ));
         Ok(())
     }
 
@@ -215,7 +232,7 @@ impl SignIn {
                 changed = true;
             }
         }
-        if let Some(opening) = &self.opening {
+        if let Some((destination, opening)) = &self.opening {
             let outcome = match opening.try_recv() {
                 Ok(outcome) => Some(outcome),
                 Err(TryRecvError::Empty) => None,
@@ -224,9 +241,13 @@ impl SignIn {
                 ),
             };
             if let Some(outcome) = outcome {
+                let destination = *destination;
                 self.opening = None;
                 if let tilo_process_services::portal::LaunchOutcome::Failed(_) = outcome {
-                    self.status = Some(t("installer-migrate-open-failed"));
+                    self.status = Some(t(match destination {
+                        DestinationApp::Migrations => "installer-migrate-open-failed",
+                        DestinationApp::Accounts => "installer-migrate-accounts-failed",
+                    }));
                     self.status_is_error = true;
                 }
                 changed = true;
@@ -284,20 +305,31 @@ impl InstallerPreview {
             content = content.push(Box::new(text));
         }
         if self.sign_in.signed_in {
-            let mut card = self.migration_card(
-                Icon::Layers,
-                &t("installer-migrate-open"),
-                &t("installer-migrate-review"),
-            );
-            if self.live && !busy {
-                let commands = self.commands.clone();
-                card = card.on_activate("installer.migrate.open", move || {
-                    commands
-                        .borrow_mut()
-                        .push(InstallerPreviewEffect::OpenMigrations);
-                });
+            for (icon, title, description, id, effect) in [
+                (
+                    Icon::Layers,
+                    "installer-migrate-open",
+                    "installer-migrate-review",
+                    "installer.migrate.open",
+                    InstallerPreviewEffect::OpenMigrations,
+                ),
+                (
+                    Icon::Cloud,
+                    "installer-migrate-accounts",
+                    "installer-migrate-accounts-review",
+                    "installer.migrate.accounts",
+                    InstallerPreviewEffect::OpenAccounts,
+                ),
+            ] {
+                let mut card = self.migration_card(icon, &t(title), &t(description));
+                if self.live && !busy {
+                    let commands = self.commands.clone();
+                    card = card.on_activate(id, move || {
+                        commands.borrow_mut().push(effect.clone());
+                    });
+                }
+                content = content.push(Box::new(card));
             }
-            content = content.push(Box::new(card));
         }
         content
     }
@@ -409,4 +441,27 @@ fn device_login_keeps_the_ticket_out_of_arguments_and_refusal_messages() {
     let mut refusing = Command::new("sh");
     refusing.args(["-c", "cat >&2; exit 1", "tilo", "login"]);
     assert_eq!(login(refusing, Some("one-use")), Err(String::new()));
+}
+
+#[test]
+fn declined_accounts_launch_preserves_login_and_allows_another_choice() {
+    let mut sign_in = SignIn::default();
+    sign_in.complete_login();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    sign_in.opening = Some((DestinationApp::Accounts, receiver));
+    assert_eq!(
+        sign_in.open(DestinationApp::Migrations),
+        Err("installer-migrate-busy")
+    );
+    sender
+        .send(tilo_process_services::portal::LaunchOutcome::Failed(
+            "private service details".into(),
+        ))
+        .unwrap();
+    assert!(sign_in.poll());
+    assert!(sign_in.signed_in && !sign_in.busy());
+    assert_eq!(
+        sign_in.projection()["status"],
+        t("installer-migrate-accounts-failed")
+    );
 }

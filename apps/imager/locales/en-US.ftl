@@ -215,7 +215,7 @@ installer-preview-another-body = Make an install plan and carry it to that compu
 
 installer-preview-migrate-heading = Bring your things over
 
-installer-preview-migrate-intro = Make your Tilo identity here, or sign in with a ticket from one of your devices. Then open Migrations to choose what comes over from this computer. You can also do this after setup.
+installer-preview-migrate-intro = Sign in to Tilo or create your identity here. You can bring files and accounts over now or after setup.
 
 installer-preview-ticket-label = Ticket
 
@@ -231,9 +231,12 @@ installer-migrate-name-required = Enter the name people will see.
 
 installer-migrate-arrival-required = Say whether you’ve used Tilo before.
 
-installer-migrate-login-required = Sign in before opening Migrations.
-installer-migrate-next = Choose what to bring over now, or continue setup and come back later.
+installer-migrate-login-required = Sign in before opening Migrations or Accounts.
+installer-migrate-next = Copy files, keep an account connected, or do both later.
 installer-migrate-review = Check who can access the destination workspace before copying personal files.
+installer-migrate-accounts = Connect an account
+installer-migrate-accounts-review = Open Accounts in Tilo Settings to choose a service and review what the workspace can access.
+installer-migrate-accounts-failed = Open Tilo Settings and choose Accounts. If you’re still installing Tilo, you can do this after setup.
 installer-migrate-open = Open migrations
 
 installer-migrate-signing-in = Signing in…
@@ -1420,6 +1423,7 @@ imager-installer-preview-clear-target-hardware-report = Stop using the imported 
 imager-installer-preview-continue-preview = Continue to the next page
 imager-installer-preview-edit-preview = Change a section of the setup
 imager-installer-preview-import-target-hardware-report = Import the other computer's hardware report
+imager-installer-preview-open-accounts = Open Accounts in Tilo Settings
 imager-installer-preview-open-migrations = Open Migrations
 imager-installer-preview-prepare-desktop-installation = Prepare Tilo Desktop for this user
 imager-installer-preview-prepare-direct-installation = Prepare the installation on this computer

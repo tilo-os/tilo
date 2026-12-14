@@ -140,6 +140,9 @@ pub enum InstallerPreviewEffect {
     /// Show the migration app, which brings over what this computer holds.
     #[effect(kind = "outside", returns)]
     OpenMigrations,
+    /// Open Accounts in Settings. The person chooses and authorizes the service there.
+    #[effect(kind = "outside", returns)]
+    OpenAccounts,
     /// Set this device's name.
     #[effect(kind = "outside", returns)]
     SetPreviewDeviceName { value: String },
@@ -660,7 +663,7 @@ impl InstallerPreview {
             "sign-in-for-migration" => {
                 page == Page::Migrate && self.live && !self.sign_in.signed_in
             }
-            "open-migrations" => page == Page::Migrate && self.live,
+            "open-migrations" | "open-accounts" => page == Page::Migrate && self.live,
             "set-preview-device-name" => page == Page::Devices || page == Page::Machine,
             "set-target-identity-field"
             | "set-target-architecture"
@@ -810,6 +813,7 @@ impl InstallerPreview {
                     | InstallerPreviewEffect::SetMigrateName { .. }
                     | InstallerPreviewEffect::SignInForMigration
                     | InstallerPreviewEffect::OpenMigrations
+                    | InstallerPreviewEffect::OpenAccounts
             )
         {
             return Err("installer-migrate-busy");
@@ -957,8 +961,13 @@ impl InstallerPreview {
                 self.dirty = true;
                 return Ok(());
             }
-            InstallerPreviewEffect::OpenMigrations => {
-                self.sign_in.open_migrations()?;
+            InstallerPreviewEffect::OpenMigrations | InstallerPreviewEffect::OpenAccounts => {
+                let destination = if effect == InstallerPreviewEffect::OpenAccounts {
+                    migrate::DestinationApp::Accounts
+                } else {
+                    migrate::DestinationApp::Migrations
+                };
+                self.sign_in.open(destination)?;
                 self.error = None;
                 self.dirty = true;
                 return Ok(());
@@ -1814,16 +1823,22 @@ impl InstallerPreview {
                 t("installer-preview-storage-unavailable"),
             ));
         }
-        if self.effect_page_admitted("open-migrations") {
+        for action in [
+            InstallerPreviewEffect::OPEN_MIGRATIONS,
+            InstallerPreviewEffect::OPEN_ACCOUNTS,
+        ] {
+            if !self.effect_page_admitted(action.id()) {
+                continue;
+            }
             if self.sign_in.busy() {
                 statuses.push(EffectStatus::unavailable(
-                    InstallerPreviewEffect::OPEN_MIGRATIONS,
+                    action,
                     "signing_in",
                     t("installer-migrate-busy"),
                 ));
             } else if !self.sign_in.signed_in {
                 statuses.push(EffectStatus::unavailable(
-                    InstallerPreviewEffect::OPEN_MIGRATIONS,
+                    action,
                     "sign_in_required",
                     t("installer-migrate-login-required"),
                 ));

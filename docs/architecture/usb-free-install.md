@@ -158,11 +158,21 @@ on Linux, `Start-Process -Verb RunAs` on Windows. The helper holds no UI.
 
 The native Full Tilo request carries no accounts, files or identity. It may
 omit `profile` (the helper defaults it to an empty map). The staged live
-installer collects and confirms account and startup choices itself. What the
-person brings over moves before the install, while the old system still runs:
-the installer signs in as a device of their workspace with a ticket from
-`tilo device add` and opens the migration app (`so.tilo.migrate`), which lands
-the chosen things in the workspace through its ordinary actions.
+installer collects and confirms account and startup choices itself.
+
+On hosts that offer the guided migration page, the person can bring data over
+while the old system still runs. They create an identity or sign in with a ticket from
+`tilo device add`. They can then choose either or both of these actions.
+
+- **Open migrations** opens `so.tilo.migrate` to copy selected data into a
+  workspace. Check the destination and its members before copying.
+- **Connect an account** opens `settings://accounts`, the same page offered
+  at first boot. The person chooses a service and grants access in Settings.
+  Imager receives no provider credentials. If the current host cannot open
+  Tilo Settings, continue setup and open Accounts on the installed desktop.
+
+Neither action is required. Opening a page does not confirm a transfer or
+authorize an account. A failed launch leaves the signed-in session available.
 
 For an existing identity, open Tilo on a device that can approve the request.
 Run `tilo device add`, check which computer and program asked, then approve
