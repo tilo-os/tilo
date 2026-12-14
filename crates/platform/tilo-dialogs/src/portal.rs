@@ -19,8 +19,10 @@
     reason = "native host runner: portal and file dialogs block on their own thread"
 )]
 
+mod cancellation;
 mod destination;
 mod uri;
+pub use cancellation::PickCancellation;
 pub use destination::{DestinationChannel, DestinationOutcome, SaveDestination};
 pub use uri::open_uri_scoped;
 #[cfg(any(test, feature = "test-support"))]
@@ -513,6 +515,7 @@ pub struct PickRequest {
     writable_directory: bool,
     /// Whether the chosen file is opened for writing too, as a document app's Open asks.
     editable: bool,
+    pub(crate) cancellation: Option<PickCancellation>,
 }
 
 impl PickRequest {
@@ -573,7 +576,16 @@ impl PickRequest {
             initial_directory: None,
             writable_directory: false,
             editable: false,
+            cancellation: None,
         }
+    }
+
+    /// Tie this request to its caller's lifetime. A shell chooser that supports
+    /// withdrawal dismisses this sheet when the caller cancels the request.
+    #[must_use]
+    pub fn cancelled_by(mut self, cancellation: PickCancellation) -> Self {
+        self.cancellation = Some(cancellation);
+        self
     }
 
     #[must_use]

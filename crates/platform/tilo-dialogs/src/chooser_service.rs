@@ -12,6 +12,7 @@
 //! a save writes its bytes into a file beside the chosen one, which the chooser renames over the
 //! file only when the app says they are all there ([`crate::shell::Request::Saved`]).
 
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
@@ -23,13 +24,15 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::portal::FileFilter;
+use crate::portal::{FileFilter, PickCancellation};
 use crate::shell::{
     Filter, FrameReader, HandedDocument, Handshake, MAX_FRAME_BYTES, PROTOCOL, PickMode, Reply,
     Request, send_frame,
 };
 /// Names an app or a workspace may have on the handshake.
 const MAX_NAME: usize = 255;
+/// A stalled picker must not let a client create unbounded waiting threads.
+const MAX_PICKS: usize = 32;
 
 // What an app shows the person when the chooser could not do what it asked: what happened, and
 // what to do.
@@ -172,6 +175,18 @@ pub trait Person: Send + Sync {
         handle: String,
         question: &Question,
     ) -> Result<Vec<PathBuf>, Asked>;
+
+    /// A client can withdraw this pick while waiting. Hosts with a dismissible sheet
+    /// register its cancellation here. Any late answer is discarded before granting.
+    fn choose_cancellable(
+        &self,
+        caller: &Caller,
+        handle: String,
+        question: &Question,
+        _cancel: &PickCancellation,
+    ) -> Result<Vec<PathBuf>, Asked> {
+        self.choose(caller, handle, question)
+    }
 }
 
 /// Where a link or a chosen file opens in an app.
@@ -201,6 +216,7 @@ pub fn serve_connection(serving: Arc<Serving>, stream: UnixStream) {
         app: handshake.app_id,
         workspace: handshake.workspace_id,
         writer: Mutex::new(writer),
+        picks: Mutex::default(),
     });
     loop {
         let frame = match reader.line() {
@@ -238,9 +254,8 @@ pub fn serve_connection(serving: Arc<Serving>, stream: UnixStream) {
                     reason: NO_IDENTITY_CHOOSER.to_owned(),
                 });
             }
-            request @ Request::Pick { .. } => {
-                Connection::ask_person(&connection, request);
-            }
+            request @ Request::Pick { .. } => connection.ask_person(request),
+            Request::CancelPick { id } => connection.withdraw(id),
             waits => {
                 let asking = Arc::clone(&connection);
                 if let Err(error) = std::thread::Builder::new()
@@ -255,6 +270,7 @@ pub fn serve_connection(serving: Arc<Serving>, stream: UnixStream) {
             }
         }
     }
+    connection.disconnected();
 }
 
 /// Accept connections until the listener closes.
@@ -314,14 +330,23 @@ struct Connection {
     app: String,
     workspace: String,
     writer: Mutex<UnixStream>,
+    /// Only the connection that made a pick can withdraw it, by its own request id.
+    picks: Mutex<HashMap<u64, Picking>>,
+}
+
+enum Picking {
+    Legacy,
+    Waiting(PickCancellation),
+    Withdrawn,
 }
 
 /// The question a pick asks; `None` for a request that is no pick.
-fn pick_question(request: Request) -> Option<(u64, Question)> {
+fn pick_question(request: Request) -> Option<(u64, Question, bool)> {
     match request {
         Request::Pick {
             id,
             mode,
+            cancellable,
             multiple,
             edit,
             title,
@@ -341,6 +366,7 @@ fn pick_question(request: Request) -> Option<(u64, Question)> {
                 current_name: suggested_name.filter(|name| !name.is_empty()),
                 filters: filters.iter().map(filter_of).collect(),
             },
+            cancellable,
         )),
         _ => None,
     }
@@ -399,33 +425,117 @@ impl Connection {
         }
     }
 
-    /// Ask the person what `request` asks for, and answer the app once they chose. Their answer
-    /// can take as long as they like, so the question runs on a thread of its own and nothing on
-    /// this connection waits for it: the app's other requests are answered meanwhile.
-    fn ask_person(connection: &Arc<Self>, request: Request) {
-        let Some((id, question)) = pick_question(request) else {
+    /// Keep reading the socket while a withdrawable question is up. A legacy pick keeps
+    /// its original synchronous path unless doing so could strand another window's ask.
+    fn ask_person(self: &Arc<Self>, request: Request) {
+        let Some((id, question, cancellable)) = pick_question(request) else {
             return;
         };
-        let Some(person) = connection.serving.person.clone() else {
-            return connection.say(&Reply::Nobody { id });
+        let Some(person) = self.serving.person.clone() else {
+            return self.say(&Reply::Nobody { id });
         };
-        let caller = Caller {
-            app: connection.app.clone(),
-            workspace: connection.workspace.clone(),
+        let caller = self.caller();
+        let handle = format!("chooser:{}:{id}", self.number);
+        let cancel = cancellable.then(PickCancellation::default);
+        {
+            let mut picks = self
+                .picks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !cancellable && picks.is_empty() {
+                drop(picks);
+                let chosen = person.choose(&caller, handle, &question);
+                self.finish_pick(id, &question, chosen);
+                return;
+            }
+            // An id identifies one outstanding ask. A duplicate cannot replace it or
+            // obtain a second grant by reusing the person's first answer.
+            if picks.contains_key(&id) {
+                return;
+            }
+            if picks.len() >= MAX_PICKS {
+                drop(picks);
+                self.say(&failed(id, NOT_ASKED));
+                return;
+            }
+            picks.insert(id, cancel.clone().map_or(Picking::Legacy, Picking::Waiting));
+        }
+        if cancellable {
+            self.say(&Reply::Picking { id });
+        }
+        let answering = Arc::clone(self);
+        if let Err(error) = tilo_rt::spawn_thread("tilo-chooser-pick", move || {
+            let chosen = match cancel.as_ref() {
+                Some(cancel) if cancel.is_cancelled() => Err(Asked::Cancelled),
+                Some(cancel) => person.choose_cancellable(&caller, handle, &question, cancel),
+                None => person.choose(&caller, handle, &question),
+            };
+            // One transition decides whether the user answered first. Only that path
+            // may create a grant or open the file beside a save destination.
+            let pick = answering
+                .picks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+            if matches!(pick, Some(Picking::Waiting(_) | Picking::Legacy)) {
+                answering.finish_pick(id, &question, chosen);
+            }
+        }) {
+            self.picks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+            tracing::warn!(%error, "a file chooser could not start");
+            self.say(&failed(id, NOT_ASKED));
+        }
+    }
+
+    fn withdraw(&self, id: u64) {
+        let cancel = {
+            let mut picks = self
+                .picks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(pick) = picks.get_mut(&id) else {
+                return;
+            };
+            let Picking::Waiting(cancel) = pick else {
+                return;
+            };
+            let cancel = cancel.clone();
+            *pick = Picking::Withdrawn;
+            drop(picks);
+            cancel
         };
-        let handle = format!("chooser:{}:{id}", connection.number);
-        let asking = Arc::clone(connection);
-        let chosen = person.choose(&caller, handle, &question);
+        cancel.cancel();
+        self.say(&Reply::Cancelled { id });
+    }
+
+    fn disconnected(&self) {
+        let picks = std::mem::take(
+            &mut *self
+                .picks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for pick in picks.into_values() {
+            if let Picking::Waiting(cancel) = pick {
+                cancel.cancel();
+            }
+        }
+    }
+
+    fn finish_pick(&self, id: u64, question: &Question, chosen: Result<Vec<PathBuf>, Asked>) {
         let reply = match chosen {
             Ok(paths) => {
-                let (reply, fds) = asking.hand(id, &paths, question.choice());
-                asking.say_with(&reply, &fds);
+                let (reply, fds) = self.hand(id, &paths, question.choice());
+                self.say_with(&reply, &fds);
                 return;
             }
             Err(Asked::Cancelled) => Reply::Cancelled { id },
             Err(Asked::Failed) => failed(id, NOT_ASKED),
         };
-        asking.say(&reply);
+        self.say(&reply);
     }
 
     /// Answer a request that waits for another app: opening a link or a file.
@@ -444,6 +554,7 @@ impl Connection {
             },
             Request::OpenUri { id, uri } => self.open_uri(id, &uri),
             Request::Pick { id, .. }
+            | Request::CancelPick { id }
             | Request::Reopen { id, .. }
             | Request::Saved { id, .. }
             | Request::ChooseApp { id, .. }

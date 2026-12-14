@@ -44,8 +44,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::portal::{
     FileFilter, LaunchChannel, LaunchOutcome, LaunchRequest, MultiChannel, MultiOutcome,
-    OpenFileChannel, OpenFileOutcome, OpenedFile, PickKind, PickRequest, PortalChannel,
-    PortalOutcome, SaveChannel, SaveOutcome,
+    OpenFileChannel, OpenFileOutcome, OpenedFile, PickCancellation, PickKind, PickRequest,
+    PortalChannel, PortalOutcome, SaveChannel, SaveOutcome,
 };
 use crate::{FilePicker, answered};
 
@@ -111,6 +111,10 @@ pub enum Request {
     Pick {
         id: u64,
         mode: PickMode,
+        /// The client understands the optional `Picking` acknowledgment. Hosts
+        /// predating it simply answer the pick as usual.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancellable: bool,
         #[serde(default)]
         multiple: bool,
         /// Whether the file is opened for writing as well as reading, as a document app's Open
@@ -124,6 +128,10 @@ pub enum Request {
         suggested_name: Option<String>,
         #[serde(default)]
         filters: Vec<Filter>,
+    },
+    /// Withdraw this connection's acknowledged pick. Never sent without `Picking`.
+    CancelPick {
+        id: u64,
     },
     /// Turn a reference the chooser answered back into an open file: a window restored on the
     /// file it showed, or a file inside a folder the person chose. `write` asks for a Save's
@@ -203,6 +211,11 @@ pub struct ChosenApp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
+    /// The server is now able to withdraw this individual pick on request.
+    /// Only sent to a client that explicitly asked for cancellation.
+    Picking {
+        id: u64,
+    },
     /// The chosen files or folders, each with the descriptor that opens it: the descriptors
     /// travel with this frame as `SCM_RIGHTS`, one per document, in order.
     Handed {
@@ -266,7 +279,8 @@ impl Reply {
     #[must_use]
     pub fn id(&self) -> u64 {
         match self {
-            Reply::ContentsGranted { id, .. }
+            Reply::Picking { id }
+            | Reply::ContentsGranted { id, .. }
             | Reply::ContentsChunk { id, .. }
             | Reply::ContentsReleased { id }
             | Reply::Handed { id, .. }
@@ -305,9 +319,16 @@ pub(crate) use tilo_socket::Descriptor;
 
 type Answer = Box<dyn FnOnce(Reply, Vec<Descriptor>) + Send>;
 
+struct Pending {
+    /// Taken immediately on local cancellation. The entry waits for either an
+    /// acknowledgment (send withdrawal) or a legacy host's final reply (discard it).
+    answer: Option<Answer>,
+    acknowledged: bool,
+}
+
 struct Connection {
     writer: Mutex<Stream>,
-    pending: Mutex<Option<HashMap<u64, Answer>>>,
+    pending: Mutex<Option<HashMap<u64, Pending>>>,
     next_id: AtomicU64,
 }
 
@@ -315,12 +336,18 @@ impl Connection {
     /// Send `request` (its id is filled in) and call `answer` with the reply and the descriptors
     /// that came with it, on the connection's reader thread, or with a failure if it cannot be
     /// sent.
-    fn ask(&self, build: impl FnOnce(u64) -> Request, answer: Answer) {
+    fn ask(&self, build: impl FnOnce(u64) -> Request, answer: Answer) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let refused = match self.pending.lock() {
             Ok(mut pending) => match pending.as_mut() {
                 Some(pending) => {
-                    pending.insert(id, answer);
+                    pending.insert(
+                        id,
+                        Pending {
+                            answer: Some(answer),
+                            acknowledged: false,
+                        },
+                    );
                     None
                 }
                 None => Some(answer),
@@ -335,23 +362,9 @@ impl Connection {
                 },
                 Vec::new(),
             );
-            return;
+            return id;
         }
-        let sent = serde_json::to_vec(&build(id))
-            .map_err(std::io::Error::other)
-            .and_then(|mut frame| {
-                frame.push(b'\n');
-                let mut writer = self
-                    .writer
-                    .lock()
-                    .map_err(|_| std::io::Error::other("chooser writer poisoned"))?;
-                let mut written = 0;
-                while written < frame.len() {
-                    written += std::io::Write::write(&mut *writer, &frame[written..])?;
-                }
-                std::io::Write::flush(&mut *writer)
-            });
-        if let Err(error) = sent
+        if let Err(error) = self.send(&build(id))
             && let Some(answer) = self.take(id)
         {
             tracing::warn!(%error, "the session's file chooser is out of reach");
@@ -363,6 +376,113 @@ impl Connection {
                 Vec::new(),
             );
         }
+        id
+    }
+
+    fn send(&self, request: &Request) -> std::io::Result<()> {
+        let mut frame = serde_json::to_vec(request).map_err(std::io::Error::other)?;
+        frame.push(b'\n');
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| std::io::Error::other("chooser writer poisoned"))?;
+        std::io::Write::write_all(&mut *writer, &frame)?;
+        std::io::Write::flush(&mut *writer)
+    }
+
+    fn ask_pick(
+        self: &Arc<Self>,
+        build: impl FnOnce(u64) -> Request,
+        cancellation: Option<PickCancellation>,
+        answer: Answer,
+    ) {
+        let Some(cancel) = cancellation else {
+            self.ask(build, answer);
+            return;
+        };
+        if cancel.is_cancelled() {
+            answer(Reply::Cancelled { id: 0 }, Vec::new());
+            return;
+        }
+        let live = cancel.clone();
+        let id = self.ask(
+            build,
+            Box::new(move |reply, fds| {
+                if live.is_cancelled() {
+                    answer(Reply::Cancelled { id: reply.id() }, Vec::new());
+                } else {
+                    answer(reply, fds);
+                }
+            }),
+        );
+        let weak = Arc::downgrade(self);
+        cancel.on_cancel(move || {
+            if let Some(connection) = weak.upgrade() {
+                connection.cancel(id);
+            }
+        });
+    }
+
+    /// Cancel the local wait immediately, even if the server has not answered yet.
+    /// Only a host that acknowledged this particular request receives a cancellation.
+    fn cancel(self: &Arc<Self>, id: u64) {
+        let (answer, acknowledged) = {
+            let Ok(mut pending) = self.pending.lock() else {
+                return;
+            };
+            let Some(requests) = pending.as_mut() else {
+                return;
+            };
+            let Some(pick) = requests.get_mut(&id) else {
+                return;
+            };
+            let answer = pick.answer.take();
+            let acknowledged = pick.acknowledged;
+            if acknowledged {
+                requests.remove(&id);
+            }
+            (answer, acknowledged)
+        };
+        if let Some(answer) = answer {
+            answer(Reply::Cancelled { id }, Vec::new());
+        }
+        if acknowledged {
+            // A window can close from its UI thread. Never wait for socket space there.
+            let connection = Arc::clone(self);
+            if let Err(error) = tilo_rt::background::Background::current()
+                .spawn("tilo-cancel-pick", move || connection.withdraw(id))
+            {
+                tracing::warn!(%error, "the chooser could not be told to withdraw a pick");
+            }
+        }
+    }
+
+    /// The acknowledgment and a close can arrive in either order. Whichever comes
+    /// second owns the withdrawal, and an answer already delivered wins over both.
+    fn picking(&self, id: u64) {
+        {
+            let Ok(mut pending) = self.pending.lock() else {
+                return;
+            };
+            let Some(requests) = pending.as_mut() else {
+                return;
+            };
+            let Some(pick) = requests.get_mut(&id) else {
+                return;
+            };
+            if pick.answer.is_some() {
+                pick.acknowledged = true;
+                return;
+            }
+            requests.remove(&id);
+        }
+        self.withdraw(id);
+    }
+
+    fn withdraw(&self, id: u64) {
+        if let Err(error) = self.send(&Request::CancelPick { id }) {
+            tracing::warn!(%error, "the chooser did not receive a withdrawal");
+        }
     }
 
     fn take(&self, id: u64) -> Option<Answer> {
@@ -370,7 +490,7 @@ impl Connection {
             .lock()
             .ok()?
             .as_mut()
-            .and_then(|pending| pending.remove(&id))
+            .and_then(|pending| pending.remove(&id)?.answer)
     }
 
     /// The shell hung up: answer everything still waiting, and refuse what comes.
@@ -381,7 +501,10 @@ impl Connection {
             .ok()
             .and_then(|mut pending| pending.take())
             .unwrap_or_default();
-        for (id, answer) in waiting {
+        for (id, pending) in waiting {
+            let Some(answer) = pending.answer else {
+                continue;
+            };
             answer(
                 Reply::Failed {
                     id,
@@ -396,7 +519,9 @@ impl Connection {
 fn read_replies(connection: &Connection, stream: Stream) {
     let mut reader = FrameReader::new(stream);
     while let Ok(Some((reply, fds))) = reader.reply() {
-        if let Some(answer) = connection.take(reply.id()) {
+        if let Reply::Picking { id } = reply {
+            connection.picking(id);
+        } else if let Some(answer) = connection.take(reply.id()) {
             answer(reply, fds);
         }
     }
@@ -778,7 +903,7 @@ impl ShellLink {
         );
     }
 
-    fn connection(&self) -> &Connection {
+    fn connection(&self) -> &Arc<Connection> {
         &self.0.connection
     }
 
@@ -952,9 +1077,11 @@ fn pick_request(request: &PickRequest) -> impl FnOnce(u64) -> Request + use<> {
     let accept_label = request.accept_label.clone();
     let filters = request.filters.iter().map(Filter::from_portal).collect();
     let edit = request.edits();
+    let cancellable = request.cancellation.is_some();
     move |id| Request::Pick {
         id,
         mode,
+        cancellable,
         multiple,
         edit,
         title,
@@ -978,8 +1105,9 @@ impl ShellChooser {
     ) {
         let fallback = Arc::clone(&self.elsewhere);
         let build = pick_request(&request);
-        self.link.connection().ask(
+        self.link.connection().ask_pick(
             build,
+            request.cancellation.clone(),
             Box::new(move |reply, fds| {
                 deliver(match reply {
                     Reply::Handed { documents, .. } if !documents.is_empty() => {
@@ -1213,8 +1341,9 @@ impl FilePicker for ShellChooser {
         let link = self.link.clone();
         let fallback = Arc::clone(&self.elsewhere);
         let build = pick_request(&request);
-        self.link.connection().ask(
+        self.link.connection().ask_pick(
             build,
+            request.cancellation.clone(),
             Box::new(move |reply, fds| {
                 let saving = match reply {
                     Reply::Handed { documents, .. } => {
@@ -1272,8 +1401,9 @@ impl FilePicker for ShellChooser {
         let link = self.link.clone();
         let fallback = Arc::clone(&self.elsewhere);
         let build = pick_request(&request);
-        self.link.connection().ask(
+        self.link.connection().ask_pick(
             build,
+            request.cancellation.clone(),
             Box::new(move |reply, fds| {
                 let outcome = match reply {
                     Reply::Handed { documents, .. } => {
@@ -1464,6 +1594,7 @@ mod tests {
     fn id_of(request: &Request) -> u64 {
         match request {
             Request::Pick { id, .. }
+            | Request::CancelPick { id }
             | Request::Open { id, .. }
             | Request::OpenUri { id, .. }
             | Request::Reopen { id, .. }
@@ -1475,6 +1606,122 @@ mod tests {
             | Request::AwaitIdentity { id }
             | Request::ChooseIdentity { id } => *id,
         }
+    }
+
+    #[test]
+    fn cancelling_before_the_picker_acknowledges_withdraws_exactly_that_request() {
+        let (asked, seen) = std::sync::mpsc::channel();
+        let (ack, wait) = std::sync::mpsc::channel();
+        let stream = shell(move |request| {
+            let id = id_of(&request);
+            let first = matches!(
+                request,
+                Request::Pick {
+                    cancellable: true,
+                    ..
+                }
+            );
+            asked.send(request).unwrap();
+            if first {
+                wait.recv_timeout(answer()).unwrap();
+                Answer::reply(Reply::Picking { id })
+            } else {
+                Answer::reply(Reply::Cancelled { id })
+            }
+        });
+        let picker = picker(stream, crate::unavailable_picker()).unwrap();
+        let cancel = PickCancellation::default();
+        let waiting = picker.save_file(
+            PickRequest::save("Report", "Save", "report.txt").cancelled_by(cancel.clone()),
+        );
+        let Request::Pick {
+            id,
+            cancellable: true,
+            ..
+        } = seen.recv_timeout(answer()).unwrap()
+        else {
+            panic!("a cancellable save");
+        };
+        cancel.cancel();
+        assert!(matches!(
+            waiting.recv_timeout(answer()).unwrap(),
+            OpenFileOutcome::Cancelled
+        ));
+        ack.send(()).unwrap();
+        assert_eq!(
+            seen.recv_timeout(answer()).unwrap(),
+            Request::CancelPick { id }
+        );
+        cancel.cancel();
+        let next = picker.pick(PickRequest::open("Open", "Open"));
+        assert!(matches!(
+            seen.recv_timeout(answer()).unwrap(),
+            Request::Pick {
+                cancellable: false,
+                ..
+            }
+        ));
+        assert_eq!(
+            next.recv_timeout(answer()).unwrap(),
+            PortalOutcome::Cancelled
+        );
+    }
+
+    #[test]
+    fn an_older_picker_receives_no_cancel_and_its_late_file_is_discarded() {
+        let (asked, seen) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let stream = shell(move |request| {
+            let id = id_of(&request);
+            let save = matches!(
+                request,
+                Request::Pick {
+                    mode: PickMode::Save,
+                    ..
+                }
+            );
+            asked.send(request).unwrap();
+            if save {
+                wait.recv_timeout(answer()).unwrap();
+                Answer::handed(id, &[("/chosen/report.txt", tempfile::tempfile().unwrap())])
+            } else {
+                Answer::reply(Reply::Cancelled { id })
+            }
+        });
+        let picker = picker(stream, crate::unavailable_picker()).unwrap();
+        let cancel = PickCancellation::default();
+        let waiting = picker.save_file(
+            PickRequest::save("Report", "Save", "report.txt").cancelled_by(cancel.clone()),
+        );
+        assert!(matches!(
+            seen.recv_timeout(answer()).unwrap(),
+            Request::Pick { .. }
+        ));
+        cancel.cancel();
+        assert!(matches!(
+            waiting.recv_timeout(answer()).unwrap(),
+            OpenFileOutcome::Cancelled
+        ));
+        release.send(()).unwrap();
+        let next = picker.pick(PickRequest::open("Open", "Open"));
+        let request = seen.recv_timeout(answer()).unwrap();
+        assert!(matches!(
+            request,
+            Request::Pick {
+                mode: PickMode::Open,
+                ..
+            }
+        ));
+        assert!(
+            serde_json::to_value(request)
+                .unwrap()
+                .get("cancellable")
+                .is_none()
+        );
+        assert_eq!(
+            next.recv_timeout(answer()).unwrap(),
+            PortalOutcome::Cancelled
+        );
     }
 
     #[cfg(unix)]
