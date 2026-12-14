@@ -382,6 +382,16 @@ pub(super) async fn hold_person(
     if super::confined::workspace_of(cert).is_some() {
         return Ok(());
     }
+    // A ticket admits a member before its first replay has brought in the
+    // device list. Writing against an empty copy would found the list twice.
+    // A returning member can use its existing copy even while offline.
+    let own = own_workspace(&cert.user_public_key);
+    if copies.member_caught_up(own).is_some()
+        && !copies.caught_up_once(own)
+        && !tilo_workspace_service::workspaces::person_workspace::when_held(copies).await
+    {
+        return Err(not_held());
+    }
     devices::keep(copies, cert)
         .await
         .map_err(|error| format!("this device is not listed with its person's: {error}"))?;
