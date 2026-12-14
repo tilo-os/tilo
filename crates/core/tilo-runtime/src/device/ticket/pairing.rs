@@ -314,7 +314,7 @@ mod tests {
         let last = request().await.unwrap();
         let later = tilo_clock::unix_now_ms().saturating_add(3_600_000);
         tilo_clock::with_wall_ms(later, || {
-            assert!(Review::find(&tickets, person, &code).is_err())
+            assert!(Review::find(&tickets, person, &code).is_err());
         });
         let replay = review();
         review()

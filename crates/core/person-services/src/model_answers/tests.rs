@@ -871,14 +871,15 @@ async fn priced_call_must_fit_the_remaining_day_and_turn_before_dispatch() {
         estimated_micros: price,
         remaining_micros: short_by_one,
     };
-    for short in [
+    let insufficient = [
         bounded.clone().spending_as(too_small.clone()),
         bounded.clone().spending_as(too_small).reserving(1),
         model
             .clone()
             .spending_as(exact.clone())
             .within_budget(Some(TurnBudget::new(short_by_one))),
-    ] {
+    ];
+    for short in insufficient {
         let refused = short
             .answer(&request, soon(), &mut |_| {})
             .await
@@ -901,7 +902,8 @@ async fn priced_call_must_fit_the_remaining_day_and_turn_before_dispatch() {
     assert_eq!(model.reserved_by(&exact), 0);
     // Only the actual charge carries over to another call on this day
     // or another handle sharing only the turn.
-    for next in [model.spending_as(exact), bounded] {
+    let after_spending = [model.spending_as(exact), bounded];
+    for next in after_spending {
         let refused = next
             .answer(&request, soon(), &mut |_| {})
             .await
@@ -1007,7 +1009,8 @@ async fn concurrent_priced_calls_share_holds_and_retries_check_the_new_request()
     // Another turn with a stale workspace total shares only the day. An
     // inline worker on another model handle shares only the turn.
     let daily = model.clone().spending_after(day.clone(), 999);
-    for other in [daily, model.within_budget(Some(turn.clone()))] {
+    let competing = [daily, model.within_budget(Some(turn.clone()))];
+    for other in competing {
         let refused = other
             .answer(&asking("Work"), soon(), &mut |_| {})
             .await

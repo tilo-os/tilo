@@ -769,9 +769,9 @@ fn the_last_review_or_stop_releases_only_one_turn_for_the_parent() {
             );
         };
         if stop_last {
-            review()
+            review();
         } else {
-            stop()
+            stop();
         }
         ada.commit();
         assert_eq!(read(&ada, &parent, "assignment_generation"), initial);
@@ -780,9 +780,9 @@ fn the_last_review_or_stop_releases_only_one_turn_for_the_parent() {
             Value::text("the reviewers")
         );
         if stop_last {
-            stop()
+            stop();
         } else {
-            review()
+            review();
         }
         ada.commit();
         let woke = read(&ada, &parent, "assignment_generation");
