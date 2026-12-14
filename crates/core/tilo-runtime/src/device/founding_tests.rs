@@ -17,15 +17,12 @@ use tilo_peer_state::fixture::member_cert_with;
 /// The person a half-made computer's certificate names.
 const PERSON: [u8; 32] = [0x5a; 32];
 
-const HALF_MADE_TEST: &str =
-    "device::founding_tests::a_half_made_computer_stays_up_and_founds_its_person";
+const HALF_MADE_TEST: &str = "device::founding_tests::a_half_made_computer_resumes_its_login";
 
-/// A certificate for this computer's device key was filed, and the account's identity record
-/// never was: what a login or founding stopped partway leaves. The daemon answers at once, its
-/// own actions among them, and takes the certificate's person up when founding is asked, so its
-/// person's services run rather than it ending.
+/// Once login has kept its entry and certificate, restarting finishes the identity write
+/// without another ticket, a founding request or a local copy of the workspace.
 #[test]
-fn a_half_made_computer_stays_up_and_founds_its_person() {
+fn a_half_made_computer_resumes_its_login() {
     let Some(profile) = isolated_root(HALF_MADE_TEST) else {
         return;
     };
@@ -70,28 +67,7 @@ fn a_half_made_computer_stays_up_and_founds_its_person() {
 
     let running = crate::daemon::Running::start(&profile).unwrap();
     let socket = running.native_socket().to_owned();
-    // The daemon answers while it has no identity to serve: the device's own actions, and who
-    // the account is, certificate and all.
-    let fresh = ask(&socket, &json!({"native": "account#who"}));
-    assert_eq!(fresh["claimed"], false, "{fresh}");
-    assert_eq!(
-        fresh["person"],
-        hex::encode(person.verifying_key().to_bytes()),
-        "the certificate still names a person: {fresh}"
-    );
-
-    let made = ask(&socket, &do_request("devices#found", &json!({})));
-    assert_ne!(
-        made["result"]["isError"], true,
-        "a half-made computer made no person: {made}"
-    );
-    assert_eq!(
-        answered_json(&made)["person"],
-        hex::encode(person.verifying_key().to_bytes()),
-        "the person the certificate names is taken up, not a second person made over them"
-    );
-
-    // Its person's services run from then on, as the person the certificate names.
+    // Startup can finish before the first request. No client should need to race it.
     running
         .wait_for_person(Duration::from_secs(120))
         .expect("the person's services run");
