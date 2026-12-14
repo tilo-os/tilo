@@ -427,7 +427,13 @@ impl Core {
     /// the person finds each action once. With them, the keys those controls are pressed on.
     fn header_actions(&self, shell: usize) -> Result<(Vec<String>, Vec<String>), RuntimeError> {
         let (mut ids, mut keys) = (Vec::new(), Vec::new());
-        for name in [SIDEBAR, SIDEBAR_ACTIONS, ACTIONS, OVERVIEW_ACTIONS] {
+        for name in [
+            SIDEBAR,
+            SIDEBAR_ACTIONS,
+            "leading",
+            ACTIONS,
+            OVERVIEW_ACTIONS,
+        ] {
             if let Some(head) = self.part(shell, name)? {
                 self.applied_ids(head, &mut ids, &mut keys)?;
             }

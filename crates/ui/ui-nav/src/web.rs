@@ -19,6 +19,7 @@ impl WebRender for NavShell {
             && !props.nothing_listed
             && props.inspector_open != Some(false);
         let has_actions = ctx.has_part("actions");
+        let has_leading = ctx.has_part("leading");
         let has_sidebar_actions = ctx.has_part("sidebar_actions");
         let has_overview_actions = ctx.has_part("overview_actions");
         let has_band = ctx.has_part("band");
@@ -134,6 +135,7 @@ impl WebRender for NavShell {
             out.push_str("<main class=\"w-nav-main\">");
         }
         let show_head = props.title.is_some()
+            || has_leading
             || props.can_go_back
             || props.page
             || has_actions
@@ -176,6 +178,9 @@ impl WebRender for NavShell {
                 let _ = write!(out, "<span class=\"w-badge tone-neutral\">{cnt}</span>");
             }
             out.push_str("</div>");
+            if has_leading {
+                ctx.render_part("leading", out);
+            }
             if has_actions {
                 let mut actions_html = String::new();
                 ctx.render_part("actions", &mut actions_html);
@@ -381,6 +386,7 @@ impl AndroidRender for NavShell {
             .part("sidebar", ctx.render_part("sidebar"))
             .part("overview", ctx.render_part("overview"))
             .part("content", ctx.render_part("content"))
+            .part("leading", ctx.render_part("leading"))
             .part("actions", ctx.render_part("actions"))
             .part("inspector", ctx.render_part("inspector"))
             .part("band", ctx.render_part("band"));

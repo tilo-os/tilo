@@ -56,6 +56,10 @@ pub struct NavShellProps {
     /// Details of what the content shows, beside it.
     #[component(part)]
     pub inspector: Option<Element>,
+    /// A path or other control that fills the space before the content
+    /// actions. It stays in the header when actions move into More.
+    #[component(part)]
+    pub leading: Option<Element>,
     /// The content's actions, in its header.
     #[component(part)]
     pub actions: Vec<Element>,
@@ -242,6 +246,7 @@ impl Described for NavShell {
             content,
             nothing_listed,
             inspector,
+            leading,
             actions,
             overview_actions,
             band,
@@ -297,6 +302,9 @@ impl Described for NavShell {
         }
         if title.is_some() || !actions.is_empty() {
             shell = shell.content_header(title.unwrap_or_default(), actions);
+        }
+        if let Some(leading) = leading {
+            shell = shell.content_header_leading(leading);
         }
         shell.set_content_title_short(title_short.unwrap_or_default());
         if let Some(count) = count_of(count) {
@@ -354,6 +362,10 @@ impl Described for NavShell {
 
     fn part_views(&mut self, part: &str) -> Option<&mut dyn PartViews> {
         self.finish_part_edit();
+        if part == "leading" {
+            self.part_edit = Some(PartEdit::Leading);
+            return Some(self);
+        }
         if part == "band" {
             self.part_edit = Some(PartEdit::Band);
             return Some(self);
@@ -397,6 +409,8 @@ impl Described for NavShell {
 pub(super) enum PartEdit {
     /// The body of a column: one view, or none.
     Column(Column),
+    /// The control that fills the content header beside its actions.
+    Leading,
     /// A header's actions, out of the header until the change is done.
     Actions(Column, Vec<Element>, ActionsEdit),
     /// The band across the window's foot: one view, or none.
@@ -486,6 +500,20 @@ impl PartViews for NavShell {
         match &self.part_edit {
             Some(PartEdit::Actions(_, actions, _)) => actions.len(),
             Some(PartEdit::Column(column)) => usize::from(self.has_column_body(*column)),
+            Some(PartEdit::Leading) => usize::from(
+                self.pending
+                    .leading
+                    .get(Column::Content.index())
+                    .and_then(Option::as_ref)
+                    .map_or_else(
+                        || {
+                            self.headers
+                                .get(Column::Content.index())
+                                .is_some_and(|header| header.leading.is_some())
+                        },
+                        |super::Staged(leading)| leading.is_some(),
+                    ),
+            ),
             Some(PartEdit::Band) => usize::from(self.band.is_some()),
             Some(PartEdit::Menu) => usize::from(self.menu.is_some()),
             None => 0,
@@ -503,6 +531,18 @@ impl PartViews for NavShell {
                 }
             }
             Some(PartEdit::Actions(..)) => self.edit_actions()?.get_mut(index),
+            Some(PartEdit::Leading) => {
+                if index != 0 {
+                    return None;
+                }
+                let column = Column::Content.index();
+                if let Some(super::Staged(leading)) = self.pending.leading.get_mut(column)?.as_mut()
+                {
+                    leading.as_mut()
+                } else {
+                    self.headers.get_mut(column)?.leading.as_mut()
+                }
+            }
             Some(PartEdit::Band) => (index == 0).then_some(self.band.as_mut()).flatten(),
             Some(PartEdit::Menu) => (index == 0).then_some(self.menu.as_mut()).flatten(),
             None => None,
@@ -510,6 +550,10 @@ impl PartViews for NavShell {
     }
 
     fn insert(&mut self, index: usize, view: Element) {
+        if matches!(self.part_edit, Some(PartEdit::Leading)) {
+            self.set_content_header_leading(Some(view));
+            return;
+        }
         if matches!(self.part_edit, Some(PartEdit::Band)) {
             self.band = Some(view);
             self.structure_dirty = true;
@@ -534,6 +578,10 @@ impl PartViews for NavShell {
     }
 
     fn remove(&mut self, index: usize) {
+        if matches!(self.part_edit, Some(PartEdit::Leading)) {
+            self.set_content_header_leading(None);
+            return;
+        }
         if matches!(self.part_edit, Some(PartEdit::Band)) {
             self.band = None;
             self.structure_dirty = true;
@@ -575,6 +623,10 @@ impl PartViews for NavShell {
     }
 
     fn replace(&mut self, index: usize, view: Element) {
+        if matches!(self.part_edit, Some(PartEdit::Leading)) {
+            self.set_content_header_leading(Some(view));
+            return;
+        }
         if matches!(self.part_edit, Some(PartEdit::Band)) {
             self.band = Some(view);
             self.structure_dirty = true;

@@ -9074,6 +9074,11 @@
           "accepts": "view"
         },
         {
+          "name": "leading",
+          "doc": "A path or other control that fills the space before the content actions. It stays in the header when actions move into More.",
+          "accepts": "view"
+        },
+        {
           "name": "actions",
           "doc": "The content's actions, in its header.",
           "accepts": "view",
