@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Frame, Patch};
 
+pub use crate::viewer::{MAX_PATCHES, Viewer};
+
 /// `SurfaceStreamStart::codec` of a paint stream.
 pub const CODEC: &str = "tilo-paint";
 
@@ -134,5 +136,11 @@ impl Receiver {
     #[must_use]
     pub const fn is_lost(&self) -> bool {
         self.lost
+    }
+
+    /// A viewer that can no longer present this frame must wait for a fresh keyframe.
+    pub(super) fn lose(&mut self) {
+        self.frame = None;
+        self.lost = true;
     }
 }

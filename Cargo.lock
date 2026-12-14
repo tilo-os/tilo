@@ -19245,6 +19245,7 @@ dependencies = [
 name = "tilo-paint-stream"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "postcard",
  "serde",
  "serde_json",

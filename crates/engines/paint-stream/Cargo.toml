@@ -11,6 +11,7 @@ homepage.workspace = true
 
 # Portable: the host converts and diffs, the WASM client applies and draws.
 [dependencies]
+blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 postcard = { workspace = true, features = ["use-std"] }

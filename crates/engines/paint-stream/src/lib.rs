@@ -11,20 +11,22 @@
 //! [`Layer`] with its own origin and scroll offset, and its items are stored
 //! relative to it, so scrolling the page or a sidebar, or a sticky header
 //! sliding, changes one layer header instead of every item beneath it. The
-//! client scrolls the root layer locally and tells the host afterwards.
+//! viewer draws the host's viewport. Watching a page sends no input to it.
 
 pub mod fonts;
 mod model;
 mod patch;
 pub mod snapshot;
 pub mod svg;
+mod viewer;
 pub mod wire;
 
 pub use model::{
     Anchor, BlobRef, Color, FontSpec, Frame, Item, ItemKey, Layer, LayerId, Point, ROOT, Rect,
-    Shape,
+    Shape, intersect,
 };
 pub use patch::{LayerChange, Patch, PatchError};
+pub use viewer::PaintOp;
 
 /// Wire encoding shared by host and client.
 pub fn encode<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, postcard::Error> {

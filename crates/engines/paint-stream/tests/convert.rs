@@ -20,6 +20,7 @@ use tilo_paint_stream::fonts::FontClass;
 use tilo_paint_stream::snapshot::{
     CHOICE_BOX, CHOICE_MARK, FIELD_MARK, FIELD_VALUE, OUTLINE, Told, convert, convert_with,
 };
+use tilo_paint_stream::wire::{MAX_PATCHES, MAX_PAYLOAD_BYTES, Payload, Viewer};
 use tilo_paint_stream::{
     Anchor, BlobRef, Color, Frame, Item, ItemKey, LayerId, Patch, PatchError, Point, ROOT, Rect,
     decode, encode,
@@ -195,6 +196,147 @@ fn scrolling_a_sidebar_changes_only_its_header() {
         "sidebar items did not move in its content space"
     );
     assert_eq!(change.header.as_ref().map(|h| h.scroll.y), Some(100.0));
+}
+
+#[test]
+fn a_viewer_sees_the_scrolled_viewport_with_fixed_text_and_nested_clips() {
+    let visible = |frame: &Frame| {
+        let mut seen = std::collections::BTreeMap::new();
+        frame.visible_items(|item, offset, clip, opacity| {
+            assert!(!matches!(
+                item,
+                Item::Image {
+                    blob: BlobRef::Url(_),
+                    ..
+                }
+            ));
+            if let Item::Text { rect, text, .. } = item {
+                seen.insert(
+                    text.trim().to_owned(),
+                    (rect.translate(offset.x, offset.y), clip, opacity),
+                );
+            }
+        });
+        seen
+    };
+    let top = visible(&frame("top", 1));
+    assert!(top.contains_key("Alpha"));
+    assert!(!top.contains_key("Lima"), "clipped by its sidebar");
+    assert!(!top.contains_key("Sixteen"), "below the viewport");
+    assert!((top["half"].2 - 0.5).abs() < 0.01);
+    let later = visible(&frame("scrolled", 2));
+    assert!(
+        !later.contains_key("Alpha"),
+        "the sidebar scrolled up with the page"
+    );
+    assert_eq!(later["Action"], top["Action"], "a fixed button");
+    assert_eq!(
+        later["Paint stream"], top["Paint stream"],
+        "a sticky header"
+    );
+}
+
+/// The publisher resolves images on its own device. The recipient gets only their digests.
+fn page_with_image(state: &str, seq: u64, hash: [u8; 32]) -> Frame {
+    let mut page = frame(state, seq);
+    for item in page.layers.values_mut().flat_map(|layer| &mut layer.items) {
+        if let Item::Image { blob, .. } = item {
+            *blob = BlobRef::Hash(hash);
+        }
+    }
+    page
+}
+
+#[test]
+fn a_gap_removes_the_page_and_its_verified_images_until_the_next_whole_page() {
+    let mut viewer = Viewer::new();
+    let bytes = b"image".to_vec();
+    let hash = *blake3::hash(&bytes).as_bytes();
+    let image = Payload::Blob { hash, bytes };
+    let first = page_with_image("top", 1, hash);
+    let second = page_with_image("scrolled", 2, hash);
+    let third = page_with_image("sidebar", 3, hash);
+    assert!(!viewer.apply(image.clone()), "no frame requested it");
+    assert!(viewer.is_lost(), "an image without a key signals a gap");
+    assert!(viewer.apply(Payload::Key(first.clone())));
+    assert!(!viewer.apply(Payload::Blob {
+        hash,
+        bytes: b"wrong".to_vec()
+    }));
+    assert!(viewer.blob(&hash).is_none());
+    assert!(viewer.apply(image.clone()));
+    assert!(!viewer.apply(image.clone()), "no duplicate redraw");
+    assert!(viewer.apply(Payload::Patches(vec![second.diff(&third)])));
+    assert!(viewer.is_lost());
+    assert!(viewer.frame().is_none() && viewer.blob(&hash).is_none());
+    assert!(!viewer.apply(Payload::Patches(vec![first.diff(&second)])));
+    assert!(viewer.apply(Payload::Key(second.clone())));
+    assert!(!viewer.is_lost());
+    assert!(viewer.apply(Payload::Patches(vec![second.diff(&third)])));
+    assert_eq!(viewer.frame(), Some(&third));
+    assert!(viewer.apply(image));
+    viewer.clear();
+    assert!(viewer.frame().is_none() && viewer.blob(&hash).is_none());
+}
+
+#[test]
+fn a_viewer_rejects_unresolved_urls_broken_layers_and_unbounded_patch_batches() {
+    let mut viewer = Viewer::new();
+    assert!(!viewer.apply(Payload::Key(frame("top", 1))));
+    assert!(viewer.is_lost());
+    let fresh = page_with_image("top", 1, [1; 32]);
+    let mut bad = fresh.clone();
+    bad.layers
+        .get_mut(&ROOT)
+        .unwrap()
+        .items
+        .push(Item::Layer(ROOT));
+    let mut drawn = 0_usize;
+    bad.visible_items(|_, _, _, _| drawn = drawn.saturating_add(1));
+    assert!(
+        drawn > 0,
+        "a traversal terminates even on a raw cyclic frame"
+    );
+    assert!(!viewer.apply(Payload::Key(bad)));
+    assert!(viewer.is_lost() && viewer.frame().is_none());
+    let mut bad = fresh.clone();
+    bad.layers.get_mut(&ROOT).unwrap().scroll.x = f32::INFINITY;
+    assert!(!viewer.apply(Payload::Key(bad)));
+    assert!(viewer.is_lost() && viewer.frame().is_none());
+    assert!(viewer.apply(Payload::Key(fresh.clone())));
+    assert!(viewer.apply(Payload::Patches(vec![fresh.diff(&fresh); MAX_PATCHES + 1])));
+    assert!(viewer.is_lost() && viewer.frame().is_none());
+}
+
+#[test]
+fn individually_small_updates_cannot_grow_a_page_past_the_keyframe_limit() {
+    fn enlarge(frame: &mut Frame, name: &str) {
+        let run = frame
+            .layers
+            .values_mut()
+            .flat_map(|layer| &mut layer.items)
+            .find_map(|item| match item {
+                Item::Text { text, .. } if text.trim() == name => Some(text),
+                _ => None,
+            })
+            .expect("recorded text");
+        *run = "a".repeat(MAX_PAYLOAD_BYTES / 2);
+    }
+    let mut top = page_with_image("top", 1, [1; 32]);
+    enlarge(&mut top, "Action");
+    let mut later = top.clone();
+    later.seq = 2;
+    enlarge(&mut later, "Paint stream");
+    let key = Payload::Key(top.clone())
+        .encode()
+        .expect("fits on the wire");
+    let change = Payload::Patches(vec![top.diff(&later)])
+        .encode()
+        .expect("also fits");
+    let mut viewer = Viewer::new();
+    assert!(viewer.apply(Payload::decode(&key).unwrap()));
+    assert!(viewer.apply(Payload::decode(&change).unwrap()));
+    assert!(viewer.is_lost() && viewer.frame().is_none());
 }
 
 #[test]
