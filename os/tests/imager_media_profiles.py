@@ -69,6 +69,21 @@ class MediaProfilesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symlink"):
                 provenance.validate(self.qcow, "aarch64", "generic")
 
+    def test_pi_media_follows_the_sealed_image_and_rejects_a_board_change(self):
+        for board in ("raspberry-pi-4b", "raspberry-pi-5"):
+            definition = provenance.load_definition(board)
+            payload = dict(self.profile, id=board,
+                           devicetree="/usr/lib/modules/fixture/dtb/" + definition["devicetree"])
+            snapshot = {"profile_json": json.dumps(payload), "definition": definition}
+            responses = [IMAGE_ID + " arm64", json.dumps(snapshot),
+                         "b" * 64 + " arm64", json.dumps({"profile_json": None, "definition": None})]
+            with mock.patch.object(provenance.subprocess, "check_output", side_effect=responses):
+                selected = provenance.image_metadata("installer")["hardware_profile"]
+                self.assertEqual(selected, board)
+                with self.assertRaisesRegex(ValueError, "changed during disk assembly"):
+                    provenance.create("installer", self.qcow, selected)
+            self.assertFalse(Path(str(self.qcow) + ".hardware.json").exists())
+
     def generic_sidecar(self, arch, qcow=None):
         qcow = qcow or self.qcow
         record = {"schema_version": 1, "source_image_id": IMAGE_ID,

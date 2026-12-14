@@ -313,6 +313,13 @@ INSTALL_LOG="$(dirname "$TILO_INSTALLER_DISK")/.install.log"
 # One install pass of exactly the image the medium's provenance names: its live UKI is
 # sealed first with the composefs digest `bootc install` computes for it.
 seal_image_for_install "$TILO_INSTALLER_IMAGE"
+# An installer may be assembled on another machine with no profile in its
+# environment. Bind both disk passes to the board in the sealed image.
+provenance="$TILO_REPO/apps/imager/packaging/media-provenance.py"
+media_profile="$(python3 "$provenance" profile "$TILO_INSTALLER_IMAGE")"
+case "$media_profile" in
+  raspberry-pi-4b|raspberry-pi-5) DISK_ARGS+=(--raspberry-pi "$media_profile") ;;
+esac
 "$TILO_OS_DIR/dev/disk-image.sh" "${DISK_ARGS[@]}" \
   || die "the installer disk-image step failed; see the message above and $INSTALL_LOG"
 
@@ -339,8 +346,8 @@ fi
 
 # Bind the completed qcow2 to the final installer image after all resealing and
 # prediction sidecars. This is build provenance, separate from boot acceptance.
-python3 "$TILO_REPO/apps/imager/packaging/media-provenance.py" create \
-  "$TILO_INSTALLER_IMAGE" "$TILO_INSTALLER_DISK"
+python3 "$provenance" create "$TILO_INSTALLER_IMAGE" "$TILO_INSTALLER_DISK" \
+  --expected-profile "$media_profile"
 
 msg "DONE: $TILO_INSTALLER_DISK"
 ls -lh "$TILO_INSTALLER_DISK"

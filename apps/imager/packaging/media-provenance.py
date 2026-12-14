@@ -70,7 +70,7 @@ def snapshot_profile(snapshot, architecture):
     return name, hashlib.sha256(payload.encode()).hexdigest(), origin
 
 
-def create(image, qcow):
+def image_metadata(image):
     inspection = subprocess.check_output(
         ["podman", "image", "inspect", image, "--format", "{{.Id}} {{.Architecture}}"], text=True
     ).strip().split()
@@ -90,13 +90,19 @@ def create(image, qcow):
             "--entrypoint", "python3", native_id, "-c", CONTAINER_READ,
         ], text=True))
     name, profile_hash, _ = snapshot_profile(snapshot, architecture)
-    record = {
+    return {
         "schema_version": 1, "source_image_id": image_id,
         "architecture": architecture, "hardware_profile": name,
         "profile_json": snapshot["profile_json"], "profile_sha256": profile_hash,
         "definition": snapshot["definition"],
-        "qcow2_sha256": digest(qcow), "qcow2_size": qcow.stat().st_size,
     }
+
+
+def create(image, qcow, expected_profile=None):
+    record = image_metadata(image)
+    if expected_profile is not None and record["hardware_profile"] != expected_profile:
+        raise ValueError("installer hardware profile changed during disk assembly")
+    record.update(qcow2_sha256=digest(qcow), qcow2_size=qcow.stat().st_size)
     sidecar = Path(str(qcow) + ".hardware.json")
     if sidecar.is_symlink():
         raise ValueError("media provenance destination must not be a symlink")
@@ -136,17 +142,22 @@ def validate(qcow, architecture, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    profile = sub.add_parser("profile")
+    profile.add_argument("image")
     make = sub.add_parser("create")
     make.add_argument("image")
     make.add_argument("qcow", type=Path)
+    make.add_argument("--expected-profile")
     check = sub.add_parser("validate")
     check.add_argument("qcow", type=Path)
     check.add_argument("architecture")
     check.add_argument("profile")
     args = parser.parse_args()
     try:
-        if args.command == "create":
-            print(create(args.image, args.qcow))
+        if args.command == "profile":
+            print(image_metadata(args.image)["hardware_profile"])
+        elif args.command == "create":
+            print(create(args.image, args.qcow, args.expected_profile))
         else:
             print(json.dumps(validate(args.qcow, args.architecture, args.profile)))
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
