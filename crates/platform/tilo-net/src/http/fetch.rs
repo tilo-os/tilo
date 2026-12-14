@@ -2,8 +2,9 @@
 //!
 //! Bytes go into a file the caller already opened and owns, from wherever that
 //! file currently ends, so an interrupted download resumes instead of starting
-//! again. The response must come from the trusted origin, and every redirect
-//! hop is checked against it and bounded. The body must be framed and encoded
+//! again. Redirects stay on the trusted origin unless the caller pins a final
+//! asset origin for a digest-verified file. Every hop is checked and bounded.
+//! The body must be framed and encoded
 //! in a way whose length means the bytes themselves: no transfer coding beyond
 //! a single HTTP/1.1 `chunked`, and no content coding other than `identity`,
 //! because a digest covers the bytes and not their compression.
@@ -219,16 +220,21 @@ pub fn same_origin(actual: &Url, trusted: &Url) -> bool {
     actual.scheme() == trusted.scheme()
         && actual.host_str() == trusted.host_str()
         && actual.port_or_known_default() == trusted.port_or_known_default()
-        && actual.username().is_empty()
-        && actual.password().is_none()
-        && actual.query().is_none()
-        && actual.fragment().is_none()
+        && plain_url(actual)
+}
+
+fn plain_url(url: &Url) -> bool {
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
 }
 
 /// One trusted origin's downloads.
 pub struct Downloader {
     client: reqwest::blocking::Client,
     origin: Url,
+    asset_origin: Option<Url>,
 }
 
 impl Downloader {
@@ -251,7 +257,28 @@ impl Downloader {
         let client = builder
             .build()
             .map_err(|error| Error::Client(error.to_string()))?;
-        Ok(Self { client, origin })
+        Ok(Self {
+            client,
+            origin,
+            asset_origin: None,
+        })
+    }
+
+    /// Permit a final redirect to one HTTPS asset origin for files with a
+    /// pinned digest. Signed query parameters are valid only on that last
+    /// request. Manifest downloads and initial requests stay on the original
+    /// origin. No authorization headers or cookies are forwarded.
+    pub fn with_asset_redirect(mut self, origin: Url) -> Result<Self, Error> {
+        if self.origin.scheme() != "https"
+            || origin.scheme() != "https"
+            || origin.path() != "/"
+            || !plain_url(&origin)
+            || origin.origin() == self.origin.origin()
+        {
+            return Err(Error::Trusted("invalid asset redirect origin".into()));
+        }
+        self.asset_origin = Some(origin);
+        Ok(self)
     }
 
     /// Download `request` into `file`, resuming from its current length, and
@@ -299,23 +326,24 @@ impl Downloader {
                 return verify(file, size, sha256, cancel, pause, hooks, &mut progress);
             }
             report(&mut progress, Phase::Requesting, offset, size);
-            let mut response = match self.request(url.clone(), offset, cancel, pause) {
-                Ok(response) => response,
-                Err(RequestError::Paused) => {
-                    hooks.pausing(file).map_err(Error::Hook)?;
-                    return Err(Error::Paused);
-                }
-                Err(RequestError::Fatal(detail)) => {
-                    stop(cancel)?;
-                    return Err(Error::Trusted(detail));
-                }
-                Err(RequestError::Retry(detail)) => {
-                    stop(cancel)?;
-                    last = detail;
-                    report(&mut progress, Phase::Retrying, offset, size);
-                    continue;
-                }
-            };
+            let mut response =
+                match self.request(url.clone(), offset, cancel, pause, sha256.is_some()) {
+                    Ok(response) => response,
+                    Err(RequestError::Paused) => {
+                        hooks.pausing(file).map_err(Error::Hook)?;
+                        return Err(Error::Paused);
+                    }
+                    Err(RequestError::Fatal(detail)) => {
+                        stop(cancel)?;
+                        return Err(Error::Trusted(detail));
+                    }
+                    Err(RequestError::Retry(detail)) => {
+                        stop(cancel)?;
+                        last = detail;
+                        report(&mut progress, Phase::Retrying, offset, size);
+                        continue;
+                    }
+                };
             let status = response.status();
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
                 stop(cancel)?;
@@ -411,7 +439,7 @@ impl Downloader {
                 "the download URL is not on the trusted origin".into(),
             ));
         }
-        let mut response = match self.request(url, 0, cancel, pause) {
+        let mut response = match self.request(url, 0, cancel, pause, false) {
             Ok(response) => response,
             Err(RequestError::Paused) => return Err(Error::Paused),
             Err(RequestError::Fatal(detail)) => return Err(Error::Trusted(detail)),
@@ -452,7 +480,7 @@ impl Downloader {
         Ok(bytes)
     }
 
-    /// One response for `url`, following at most [`REDIRECTS`] same-origin
+    /// One response for `url`, following at most [`REDIRECTS`] checked
     /// redirects, with its origin and framing already checked.
     fn request(
         &self,
@@ -460,17 +488,16 @@ impl Downloader {
         offset: u64,
         cancel: &AtomicBool,
         pause: Option<&AtomicBool>,
+        pinned_file: bool,
     ) -> Result<Response, RequestError> {
+        let mut final_asset = false;
         for hop in 0..=REDIRECTS {
             cancelled(cancel).map_err(RequestError::Fatal)?;
             if paused(pause) {
                 return Err(RequestError::Paused);
             }
-            if !same_origin(&url, &self.origin) {
-                return Err(RequestError::Fatal(
-                    "the request URL is not on the trusted origin".into(),
-                ));
-            }
+            // Both entry points check the initial URL. Each subsequent
+            // request is authorized below before it can be sent.
             let mut request = self
                 .client
                 .get(url.clone())
@@ -487,12 +514,12 @@ impl Downloader {
                 // A header or protocol error is not a transport failure that can
                 // differ next time; only connecting and timeouts are retried.
                 if error.is_connect() || error.is_timeout() {
-                    RequestError::Retry(error.to_string())
+                    RequestError::Retry(error.without_url().to_string())
                 } else {
-                    RequestError::Fatal(error.to_string())
+                    RequestError::Fatal(error.without_url().to_string())
                 }
             })?;
-            identity(&self.origin, &response).map_err(RequestError::Fatal)?;
+            identity(&url, &response).map_err(RequestError::Fatal)?;
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok(response);
             }
@@ -501,7 +528,7 @@ impl Downloader {
                 .get_all(header::LOCATION)
                 .iter()
                 .collect();
-            if hop == REDIRECTS || locations.len() != 1 {
+            if final_asset || hop == REDIRECTS || locations.len() != 1 {
                 return Err(RequestError::Fatal(
                     "invalid redirect or too many redirects".into(),
                 ));
@@ -515,9 +542,18 @@ impl Downloader {
                 .join(location)
                 .map_err(|_| RequestError::Fatal("invalid redirect URL".into()))?;
             if !same_origin(&url, &self.origin) {
-                return Err(RequestError::Fatal(
-                    "the redirect left the trusted origin".into(),
-                ));
+                final_asset = pinned_file
+                    && self.asset_origin.as_ref().is_some_and(|asset| {
+                        url.origin() == asset.origin()
+                            && url.username().is_empty()
+                            && url.password().is_none()
+                            && url.fragment().is_none()
+                    });
+                if !final_asset {
+                    return Err(RequestError::Fatal(
+                        "the redirect left the trusted origin".into(),
+                    ));
+                }
             }
         }
         Err(RequestError::Fatal(
@@ -760,8 +796,8 @@ fn range_size(headers: &header::HeaderMap, offset: u64, total: u64) -> Option<u6
 /// The response came from the trusted origin, and its framing means its bytes
 /// are the body: one HTTP/1.1 `chunked` transfer coding with no length beside
 /// it, or no transfer coding at all, and no content coding but `identity`.
-fn identity(origin: &Url, response: &Response) -> Result<(), String> {
-    if !same_origin(response.url(), origin) {
+fn identity(requested: &Url, response: &Response) -> Result<(), String> {
+    if response.url() != requested {
         return Err("the response came from an untrusted origin".into());
     }
     let mut framing = response.headers().get_all(header::TRANSFER_ENCODING).iter();
@@ -1135,6 +1171,62 @@ mod tests {
         let error = fetch(&responder, &mut file, BODY.len() as u64, None).unwrap_err();
         assert!(matches!(error, Error::Trusted(_)), "{error}");
         assert!(contents(&mut file).is_empty());
+        elsewhere.assert_untouched();
+    }
+
+    #[test]
+    fn a_signed_asset_redirect_is_final_and_only_for_pinned_files() {
+        let elsewhere = Responder::silent();
+        let asset = Responder::start(vec![
+            Reply::status(200).body(BODY),
+            Reply::status(302).header("Location", &elsewhere.url()),
+        ]);
+        let location = format!("{}/image?signature=temporary", asset.url());
+        let start = Responder::start(vec![Reply::status(302).header("Location", &location); 4]);
+        // The loopback responders speak HTTP. Production configuration must
+        // reject that transport, even when both endpoints agree on it.
+        assert!(
+            downloader(&start)
+                .with_asset_redirect(origin(&asset))
+                .is_err()
+        );
+        let mut client = downloader(&start);
+        client.asset_origin = Some(origin(&asset));
+        let cancel = AtomicBool::new(false);
+        let hash = digest(BODY);
+        let request = || Request {
+            url: url(&start),
+            size: BODY.len() as u64,
+            sha256: Some(&hash),
+            cancel: &cancel,
+            pause: None,
+        };
+        let mut file = tempfile::tempfile().unwrap();
+        assert!(matches!(
+            client.fetch_bytes(request()),
+            Err(Error::Trusted(_))
+        ));
+        assert!(matches!(
+            client.fetch(
+                Request {
+                    sha256: None,
+                    ..request()
+                },
+                &mut file,
+                &mut (),
+                |_| {}
+            ),
+            Err(Error::Trusted(_))
+        ));
+        client.fetch(request(), &mut file, &mut (), |_| {}).unwrap();
+        assert_eq!(contents(&mut file), BODY);
+        let mut next = tempfile::tempfile().unwrap();
+        let error = client
+            .fetch(request(), &mut next, &mut (), |_| {})
+            .unwrap_err();
+        assert!(matches!(error, Error::Trusted(_)));
+        assert!(!error.to_string().contains("temporary"));
+        assert_eq!(asset.drain_requests().len(), 2);
         elsewhere.assert_untouched();
     }
 

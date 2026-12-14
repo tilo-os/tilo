@@ -267,6 +267,37 @@ fn trusted_catalog_url(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+// Only public media are hosted on GitHub. Internal bundles and boot policy
+// stay on the forge, even in a catalog containing both kinds of download.
+fn media_url(
+    value: &str,
+    version: &str,
+    arch: &str,
+    profile: &str,
+) -> Result<reqwest::Url, String> {
+    if trusted_catalog_url(value).is_err() {
+        let suffix = if profile == "generic" {
+            String::new()
+        } else {
+            format!("-{profile}")
+        };
+        if !matches!(arch, "x86_64" | "aarch64")
+            || !valid_hardware_profile(profile)
+            || version.split('.').count() != 3
+            || !version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+            || value
+                != format!(
+                    "https://github.com/tilo-os/releases/releases/download/imager-v{version}/tilo-installer-linux-{arch}{suffix}.img.zst"
+                )
+        {
+            return Err("The release catalog contains an untrusted media URL.".into());
+        }
+    }
+    reqwest::Url::parse(value).map_err(|_| "Invalid media URL.".into())
+}
+
 fn parse_catalog(raw: &str) -> Result<Catalog, String> {
     if raw.len() > 1024 * 1024 {
         return Err("Release catalog exceeds size limit.".into());
@@ -335,7 +366,12 @@ fn parse_catalog(raw: &str) -> Result<Catalog, String> {
                 if media.archive_size == 0 || media.image_size == 0 {
                     return Err("Invalid media size.".into());
                 }
-                trusted_catalog_url(&media.url)?;
+                let url = media_url(&media.url, &media.version, &media.arch, profile)?;
+                if url.host_str() == Some("github.com")
+                    && catalog.tag != format!("imager-v{}", media.version)
+                {
+                    return Err("The installer image belongs to another release.".into());
+                }
                 &media.arch
             }
             CatalogRelease::TargetPolicy(policy) => {
@@ -624,15 +660,24 @@ pub fn verified_image_observed(
     }
 
     let archive_part = root.join("tilo-installer.img.zst.part");
-    let trusted_origin = reqwest::Url::parse("https://code.tilo.so/")
-        .map_err(|error| format!("Could not initialize the trusted release origin: {error}"))?;
-    let downloader = crate::verified_cache::downloader(
-        trusted_origin,
+    let url = media_url(
+        &release.url,
+        &release.version,
+        &release.architecture,
+        &release.hardware_profile,
+    )?;
+    let mut downloader = crate::verified_cache::downloader(
+        url.clone(),
         std::time::Duration::from_secs(60 * 60),
         "Tilo-Imager/1",
     )?;
-    let url = reqwest::Url::parse(&release.url)
-        .map_err(|error| format!("The Tilo installer has an invalid download URL: {error}"))?;
+    if url.host_str() == Some("github.com") {
+        let assets = reqwest::Url::parse("https://release-assets.githubusercontent.com/")
+            .map_err(|error| error.to_string())?;
+        downloader = downloader
+            .with_asset_redirect(assets)
+            .map_err(|error| crate::verified_cache::fetch_error("Tilo installer", error))?;
+    }
     download_archive(
         &downloader,
         url,
@@ -1122,6 +1167,35 @@ mod internal_catalog_tests {
     }
     tilo_test_env::scenario! {
         fn the_internal_and_media_catalogs_parse_strictly;
+
+        phase a_published_catalog_offers_both_media_and_internal_installation;
+        {
+            let mut image = media();
+            image["version"] = json!("1.2.3");
+            let url = "https://github.com/tilo-os/releases/releases/download/imager-v1.2.3/tilo-installer-linux-x86_64.img.zst";
+            image["url"] = json!(url);
+            let mut bundle = internal(b"{}");
+            bundle["release_id"] = json!("imager-v1.2.3");
+            bundle["manifest_url"] = json!("https://code.tilo.so/api/packages/tilo/generic/tilo-internal-installer/imager-v1.2.3/tilo-internal-installer-x86_64.json");
+            let mut published = json!({"schema":2,"tag":"imager-v1.2.3","releases":[image,bundle]});
+            let raw = published.to_string();
+            assert_eq!(releases_for_arch(&raw, "x86_64").unwrap()[0].url, url);
+            assert!(matches!(parse_catalog(&raw).unwrap().releases.as_slice(),
+                [CatalogRelease::Media(_), CatalogRelease::Internal(_)]));
+            for invalid in [
+                url.replace("tilo-os", "elsewhere"),
+                url.replace("x86_64", "aarch64"),
+                url.replace("1.2.3", "1.2.4"),
+                url.replace(".img", "-lenovo-83ed.img"),
+                format!("{url}?token=anything"),
+            ] {
+                published["releases"][0]["url"] = json!(invalid);
+                assert!(parse_catalog(&published.to_string()).is_err());
+            }
+            published["releases"][0]["url"] = json!(url);
+            published["releases"][1]["manifest_url"] = json!(url);
+            assert!(parse_catalog(&published.to_string()).is_err());
+        }
 
         phase internal_catalog_entries_parse_strictly_and_separately_from_media;
         {
