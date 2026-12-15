@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Shared by the development and release cycles. Everything the host needs comes
+# from the cached VM image and native tools, even on a worker with no network.
+set -euo pipefail
+export TILO_EFI_FIXTURES=/target/installer-cycle-tools
+export TILO_PROFILE_ENCODER=$TILO_EFI_FIXTURES/tilo-imager-profile
+[[ -f $TILO_PROFILE_ENCODER && ! -L $TILO_PROFILE_ENCODER && -x $TILO_PROFILE_ENCODER ]]
+TILO_PROFILE_ENCODER_SHA256=$(sha256sum "$TILO_PROFILE_ENCODER" | awk '{print $1}')
+export TILO_PROFILE_ENCODER_SHA256
+for tool in qemu-img qemu-io "qemu-system-$(uname -m)" tesseract sfdisk mkfs.ntfs ntfscp; do
+  command -v "$tool" >/dev/null || { echo "installer host lacks $tool" >&2; exit 1; }
+done
+tesseract --list-langs | grep -Fx eng >/dev/null
+"$TILO_VM_BIN" --help >/dev/null
+export TILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-cycle-$$
+[[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+if [[ $1 == --preflight ]]; then
+  work=$(mktemp -d /var/tmp/installer-host.XXXXXXXX)
+  trap 'rm -rf -- "$work"' EXIT
+  for kind in windows linux; do test -s "$TILO_EFI_FIXTURES/$kind.efi"; done
+  qemu-img create -q -f qcow2 "$work/blank" 16M
+  python3 os/dev/profile-installer-qcow2.py "$work/blank" "$work/profiled" \
+    "$TILO_PROFILE_ENCODER" --hostname cycle-tilo --username tester --full-name 'Cycle User' \
+    --locale en_US.UTF-8 --keyboard us --timezone UTC --filesystem btrfs
+  printf 'Profile overlay verified in %ss on %s\n' "$SECONDS" "$(uname -m)"
+  exit 0
+fi
+printf 'Installer host ready in %ss on %s\n' "$SECONDS" "$(uname -m)"
+exec "$@"

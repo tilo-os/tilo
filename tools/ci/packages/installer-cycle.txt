@@ -4,4 +4,5 @@
 # (os/dev/test-installer-cycle.sh). The alongside modes also build a foreign Windows filesystem
 # on the target disk before the installer runs.
 tesseract
+tesseract-langpack-eng
 ntfs-3g

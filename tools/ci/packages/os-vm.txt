@@ -2,6 +2,7 @@
 # (os/Containerfile.os-vm) installs this list and qemu-<arch>.txt into the image the checks that
 # boot a guest in the job sandbox run in, so they install nothing at run time. The emulator and
 # firmware are qemu-<arch>.txt.
+git-core
 podman
 skopeo
 fuse-overlayfs

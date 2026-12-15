@@ -31,18 +31,9 @@ storage="${TILO_INSTALLER_CYCLE_STORAGE:-/var/tmp/tilo-installer-cycle-$$}"
 rm -rf "$storage"
 mkdir -p "$storage"
 
-# The profile encoder test-installer-cycle.sh reads the installer's own state through is built
-# here, from this tree, and pinned by its SHA-256 as a release host pins the one it ships.
-encoder_dir="$CARGO_TARGET_DIR/imager-profile"
-cargo build --release --locked \
-  --manifest-path tools/imager-profile/Cargo.toml --target-dir "$encoder_dir" >/dev/null
-encoder="$encoder_dir/release/tilo-imager-profile"
-test -f "$encoder" && test ! -L "$encoder" && test -x "$encoder"
-export TILO_PROFILE_ENCODER="$encoder"
-export TILO_PROFILE_ENCODER_SHA256="$(sha256sum "$encoder" | awk '{print $1}')"
-
-# Leave room in the outer CI guest for QEMU, OCR and the disk cache.
-# An 8 GiB target exhausted the 8.5 GiB runner during the first install.
+# The sandbox has the pinned profile encoder and EFI fixtures before the first boot.
+: "${TILO_PROFILE_ENCODER:?run through installer-cycle-host.sh}"
+: "${TILO_PROFILE_ENCODER_SHA256:?missing profile encoder digest}"
 export TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM="${TILO_MEM:-6144}"
 printf 'Installer VM memory %s MiB, host %s MiB\n' "$TILO_MEM" "$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)"
 # The nested ARM guest can take longer than the interactive two-minute

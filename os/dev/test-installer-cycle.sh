@@ -239,8 +239,13 @@ EOF
   truncate -s "$esp_size" "$esp"; mkfs.vfat -n SHARED-EFI "$esp" >/dev/null
   mmd -i "$esp" ::/EFI ::/EFI/Microsoft ::/EFI/Microsoft/Boot ::/EFI/Fedora
   case "$TILO_VM_ARCH" in x86_64) linux_loader=shimx64.efi;; aarch64) linux_loader=shimaa64.efi;; esac
-  "$fixture_builder" "$TILO_VM_ARCH" windows "$cycle_dir/bootmgfw.efi"
-  "$fixture_builder" "$TILO_VM_ARCH" linux "$cycle_dir/$linux_loader"
+  if [[ -n ${TILO_EFI_FIXTURES:-} ]]; then
+    cp "$TILO_EFI_FIXTURES/windows.efi" "$cycle_dir/bootmgfw.efi"
+    cp "$TILO_EFI_FIXTURES/linux.efi" "$cycle_dir/$linux_loader"
+  else
+    "$fixture_builder" "$TILO_VM_ARCH" windows "$cycle_dir/bootmgfw.efi"
+    "$fixture_builder" "$TILO_VM_ARCH" linux "$cycle_dir/$linux_loader"
+  fi
   mcopy -i "$esp" "$cycle_dir/bootmgfw.efi" ::/EFI/Microsoft/Boot/bootmgfw.efi
   mcopy -i "$esp" "$cycle_dir/$linux_loader" "::/EFI/Fedora/$linux_loader"
   sha256sum "$cycle_dir/bootmgfw.efi" | awk '{print $1}' > "$cycle_dir/windows-loader.before.sha256"

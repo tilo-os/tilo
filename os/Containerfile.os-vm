@@ -20,3 +20,6 @@ RUN test -n "${TILO_BUILD_EPOCH}" \
          $(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' /tmp/os-vm/os-vm.txt /tmp/os-vm/qemu.txt) \
     && dnf clean all \
     && rm -rf /tmp/os-vm
+# Sealing installs a disk as root with Podman. The bootc base creates this home
+# at boot, which never runs when t mounts the image as a worker root.
+RUN mkdir -p /var/roothome && test -d /root/

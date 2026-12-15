@@ -91,7 +91,12 @@ guest_tools() {
     rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
   done
   command -v podman >/dev/null || missing+=(podman skopeo fuse-overlayfs e2fsprogs util-linux python3)
-  ((${#missing[@]} == 0)) || dnf install -y --setopt=install_weak_deps=False "${missing[@]}" >/dev/null
+  if ((${#missing[@]})); then
+    if (($#)); then
+      die "the VM image lacks ${missing[*]} (tools/ci/packages/os-vm.txt and qemu-$arch.txt)"
+    fi
+    dnf install -y --setopt=install_weak_deps=False "${missing[@]}" >/dev/null
+  fi
   modprobe fuse 2>/dev/null || true
   modprobe loop 2>/dev/null || true
   use_cosign
@@ -246,7 +251,9 @@ cmd_apply() {
   # each run; both are fixed to the image's, so the same image always has the same SBOM.
   local syft=$scratch/syft
   RUNNER_TEMP=$syft GITHUB_PATH=$syft/path TILO_ASSET_OFFLINE=1 bash os/dev/install-cached-syft.sh >/dev/null
-  "$syft/tilo-syft-tools/syft" -q "oci-archive:$out/image.oci.tar" --output "spdx-json=$scratch/sbom.json"
+  # Keep Go's heap and concurrent archive readers below the cold VM's 8 GiB.
+  # Scan the same archive with the full set of catalogers.
+  GOMEMLIMIT=5GiB SYFT_PARALLELISM=2 "$syft/tilo-syft-tools/syft" -q "oci-archive:$out/image.oci.tar" --output "spdx-json=$scratch/sbom.json"
   local digest epoch
   digest=$(cat "$out/digest")
   epoch=$(podman image inspect --format '{{.Created.Unix}}' localhost/tilo:release)

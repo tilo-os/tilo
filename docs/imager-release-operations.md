@@ -21,6 +21,21 @@ and checks it is complete, with every checksum
 the files and publishes nothing. A break shows on the day it happens and t
 bisects it.
 
+## Check the installer host before building an OS
+
+Run `t test medium/preflight-aarch64 medium/preflight-x86_64` or name just
+the architecture you need. Each check uses the same KVM sandbox, QEMU image,
+OCR data, native profile encoder and foreign EFI fixtures as the full cycle.
+It writes a setup profile to a disposable overlay and reads it back.
+It needs neither an OS build nor a production signing key.
+
+The first run builds the worker image from the pinned Fedora release.
+Subsequent runs reuse it until its inputs change. If a command is missing,
+update `tools/ci/packages/installer-cycle.txt` for installer tools or
+`tools/ci/packages/qemu-{arch}.txt` for the emulator and firmware.
+The cycle runs offline and never installs host packages. Keep the full
+installation checks below for encryption, restart and partition preservation.
+
 ## Select the OS before tagging the installer
 
 The live installer and the OS it puts on disk have separate release identities.

@@ -3773,7 +3773,7 @@ default = false
 
 [[check]]
 name = "source-date-os-vm"
-run = "bash tools/ci/publish/source-date.sh /target/source-date/os-vm os/Containerfile.os-vm tools/ci/packages/os-vm.txt tools/ci/packages/qemu-x86_64.txt tools/ci/packages/qemu-aarch64.txt"
+run = "bash tools/ci/publish/source-date.sh /target/source-date/os-vm os/Containerfile.os-vm tools/ci/packages/os-vm.txt tools/ci/packages/installer-cycle.txt tools/ci/packages/qemu-x86_64.txt tools/ci/packages/qemu-aarch64.txt"
 # The date is the newest commit time of the files read, taken from the tree's Git history on any
 # node: the same date on either architecture.
 requires = ["arch=any"]
@@ -3791,7 +3791,7 @@ name = "image-os-vm-{arch}"
 # dnf installs from Fedora's release repository, which never changes once the release is out, so
 # what the package lists name is what it gets: pinned, and served from the cache.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
-run = "SOURCE_DATE_EPOCH=$(cat /target/source-date/os-vm)\nexport SOURCE_DATE_EPOCH\n# The package lists are the build's context, so the image installs exactly what they name.\ncontext=$TMPDIR/os-vm-context\nrm -rf \"$context\"\nmkdir -p \"$context\"\ncp tools/ci/packages/os-vm.txt \"$context/os-vm.txt\"\ncp tools/ci/packages/qemu-{arch}.txt \"$context/qemu.txt\"\nbash tools/ci/publish/oci-build.sh \"$context\" os/Containerfile.os-vm /target/publish/os-vm/{arch} --build-arg \"TILO_BUILD_EPOCH=$SOURCE_DATE_EPOCH\"\n"
+run = "SOURCE_DATE_EPOCH=$(cat /target/source-date/os-vm)\nexport SOURCE_DATE_EPOCH\n# The package lists are the build's context, so the image installs exactly what they name.\ncontext=$TMPDIR/os-vm-context\nrm -rf \"$context\"\nmkdir -p \"$context\"\ncat tools/ci/packages/os-vm.txt tools/ci/packages/installer-cycle.txt > \"$context/os-vm.txt\"\ncp tools/ci/packages/qemu-{arch}.txt \"$context/qemu.txt\"\nbash tools/ci/publish/oci-build.sh \"$context\" os/Containerfile.os-vm /target/publish/os-vm/{arch} --build-arg \"TILO_BUILD_EPOCH=$SOURCE_DATE_EPOCH\"\n"
 needs = ["source-date-os-vm"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
 requires = ["arch={arch}"]
@@ -4694,14 +4694,36 @@ default = false
 # pack layers or boot guests (such as `server-plan-retry-layers` and `server-plan-install-retry`)
 # stay cached when daemon/CLI/app code changes.
 [[check]]
-name = "tilo-vm-tool-x86_64"
+name = "tilo-vm-tool-{arch}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-vm --bin tilo-vm"
 run = "cargo build --locked -p tilo-vm --bin tilo-vm\nrm -rf /target/tilo-vm-tool && mkdir -p /target/tilo-vm-tool\ncp \"$CARGO_TARGET_DIR/debug/tilo-vm\" /target/tilo-vm-tool/\n"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
-requires = ["arch=x86_64"]
+requires = ["arch={arch}"]
 outputs = ["/target/tilo-vm-tool/**"]
 default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+# Build these once per architecture. The KVM sandbox has no compiler or package downloads.
+[[check]]
+name = "installer-cycle-tools-{arch}"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = """
+set -euo pipefail
+out=/target/installer-cycle-tools
+mkdir -p "$out"
+cargo build --release --locked --manifest-path tools/imager-profile/Cargo.toml --target-dir "$CARGO_TARGET_DIR/imager-profile"
+install -m 755 "$CARGO_TARGET_DIR/imager-profile/release/tilo-imager-profile" "$out/"
+for kind in windows linux; do
+  bash os/dev/build-foreign-boot-fixture.sh {arch} "$kind" "$out/$kind.efi"
+done
+"""
+requires = ["arch={arch}"]
+outputs = ["/target/installer-cycle-tools/**"]
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "tilo-vm-binary-x86_64"
@@ -6884,19 +6906,33 @@ cache = false
 timeout_secs = 5400
 default = false
 
+# Validate the actual worker, profile overlay and cached native inputs without an OS build.
+[[check]]
+name = "medium/preflight-{arch}"
+run = "bash tools/ci/installer-cycle-host.sh --preflight"
+needs = ["tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm"]
+isolation = "nested"
+cache = false
+default = false
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 # The complete graphical installation cycle on this tree's installer medium: the live installer
 # driven only through the actions its own console publishes, the encrypted target opened by the
 # passphrase after a cold power cycle, and the installed desktop's first login read off the
 # framebuffer (os/dev/test-installer-cycle.sh).
 [[check]]
 name = "installer-cycle-x86_64"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "set -euo pipefail\nencoder_dir=\"$CARGO_TARGET_DIR/imager-profile\"\ncargo build --release --locked --manifest-path tools/imager-profile/Cargo.toml --target-dir \"$encoder_dir\"\nencoder=\"$encoder_dir/release/tilo-imager-profile\"\ntest -f \"$encoder\" && test ! -L \"$encoder\" && test -x \"$encoder\"\nencoder_sha256=\"$(sha256sum \"$encoder\" | awk '{print $1}')\"\nbash tools/ci/install-packages.sh tools/ci/packages/os-vm.txt tools/ci/packages/qemu-x86_64.txt tools/ci/packages/installer-cycle.txt\nrm -rf /var/tmp/tilo-installer-cycle\nTILO_PROFILE_ENCODER=\"$encoder\" TILO_PROFILE_ENCODER_SHA256=\"$encoder_sha256\" TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM=8192 TILO_VM_CYCLE=installer-cycle TILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-cycle TILO_BOOT_WAIT_SECS=1800 TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/test-installer-cycle.sh /target/publish/dev-installer-medium/x86_64/disk.qcow2 --graphics software --out /target/installer-cycle\n"
-needs = ["dev-installer-medium-x86_64", "tilo-vm-binary-x86_64"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+run = "bash tools/ci/installer-cycle-host.sh env TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM=8192 TILO_VM_CYCLE=installer-cycle TILO_BOOT_WAIT_SECS=1800 TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/test-installer-cycle.sh /target/publish/dev-installer-medium/x86_64/disk.qcow2 --graphics software --out /target/installer-cycle"
+needs = ["dev-installer-medium-x86_64", "tilo-vm-tool-x86_64", "installer-cycle-tools-x86_64"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
-isolation = "vm"
+isolation = "nested"
 outputs = ["/target/installer-cycle/**"]
 # A failed run keeps what the guest and its installer said: the serial tail
 # before the install begins and the installer's console state.
@@ -6979,13 +7015,12 @@ arch = ["x86_64", "aarch64"]
 # modes also prove the foreign Windows and Linux partitions and their shared ESP are unchanged.
 [[check]]
 name = "medium/cycle-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/install-packages.sh tools/ci/packages/os-vm.txt tools/ci/packages/qemu-{arch}.txt tools/ci/packages/installer-cycle.txt\nrm -rf /var/tmp/tilo-installer-release-cycle\nTILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-release-cycle bash tools/ci/installer-release-cycle.sh /target/imager-medium/{arch} /target/imager-medium-cycle/{arch}\n"
-needs = ["medium/imager-{arch}", "tilo-vm-binary-{arch}"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+run = "bash tools/ci/installer-cycle-host.sh bash tools/ci/installer-release-cycle.sh /target/imager-medium/{arch} /target/imager-medium-cycle/{arch}"
+needs = ["medium/imager-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
-isolation = "vm"
+isolation = "nested"
 outputs = ["/target/imager-medium-cycle/{arch}/**"]
 # A failed run keeps what each guest and its installer said: the serial tails, the installer's
 # console state and the screens it was on.
@@ -7385,13 +7420,13 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-release-seal-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# Install the disk as root in an isolated VM, with the same cached QEMU and firmware
+# as the cycle. Sealing has no reason to reach a package mirror.
 run = "loader=/target/publish/os-release/{arch}/boot-loader\nif [ -f \"$loader/oci/index.json\" ]; then image=$loader\nelif case \"${T_REF:-}\" in tag:*) true ;; *) false ;; esac; then echo 'a release signs its boot loader before it seals; sign-os-loader-{arch} produced nothing' >&2; exit 1\nelse image=/target/os/{arch}/release-image; fi\nbash tools/ci/publish/os-release.sh seal {arch} \"$image\" /target/publish/os-release/{arch}/sealed"
-needs = ["os-release-image-{arch}", "os-release-image-size-{arch}", "tilo-vm-binary-{arch}", "signing-tools"]
+needs = ["os-release-image-{arch}", "os-release-image-size-{arch}", "tilo-vm-tool-{arch}", "signing-tools"]
 optional_needs = ["sign-os-loader-{arch}"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/publish/os-release/{arch}/sealed/**"]
