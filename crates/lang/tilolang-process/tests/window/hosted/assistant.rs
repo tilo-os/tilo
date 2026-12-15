@@ -48,14 +48,20 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
         "the window asks for a model"
     );
     assert!(
-        session.window.node_named("Use an API key").is_none(),
+        session
+            .window
+            .node_named("Other provider or API key")
+            .is_none(),
         "no key is offered before the listing names a provider"
     );
 
     platform.models(&presets());
     session.settle();
     assert!(
-        session.window.node_named("Use an API key").is_some(),
+        session
+            .window
+            .node_named("Other provider or API key")
+            .is_some(),
         "the listing that came after the window opened offers its providers"
     );
 
@@ -95,8 +101,8 @@ fn signing_in_asks_the_models_provider_naming_the_persons_press() {
     platform.models(&presets());
     session.settle();
     // The compositor's serial of the person's click, as the window reads it with the event.
-    tilo_ui_base::press::note(7);
     session.window.press_named("Sign in with ChatGPT");
+    let issued = tilo_ui_base::press::current().expect("the harness issued the press a serial");
     session.settle();
     tilo_ui_base::press::forget();
 
@@ -125,7 +131,7 @@ fn signing_in_asks_the_models_provider_naming_the_persons_press() {
         ),
         "the call goes to the models' provider"
     );
-    assert_eq!(*press, Some(7), "the call names the person's press");
+    assert_eq!(*press, Some(issued), "the call names the person's press");
 }
 
 /// The listing with a provider the person added that still waits for its key.
@@ -176,8 +182,8 @@ fn a_key_typed_in_the_window_reaches_the_models_provider_naming_the_persons_pres
     session.settle();
     session.window.type_text("sk-fake");
     session.settle();
-    tilo_ui_base::press::note(9);
     session.window.press_named("Use this key");
+    let issued = tilo_ui_base::press::current().expect("the harness issued the press a serial");
     session.settle();
     tilo_ui_base::press::forget();
 
@@ -206,7 +212,7 @@ fn a_key_typed_in_the_window_reaches_the_models_provider_naming_the_persons_pres
         format!("{call:?}").contains("sk-fake"),
         "the call carries the typed key: {call:?}"
     );
-    assert_eq!(*press, Some(9), "the call names the person's press");
+    assert_eq!(*press, Some(issued), "the call names the person's press");
 }
 
 /// Pressing to make the assistant, once the workspace has a model, is the person's press of the
