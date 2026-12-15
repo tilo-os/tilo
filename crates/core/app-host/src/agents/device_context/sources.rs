@@ -1,16 +1,18 @@
 //! A handoff can use a few original passages from the same private scan.
 //! References are local to that scan. Never resolve them against a later one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{DeviceContextSections, clean_single_line, join_limited};
 
-#[derive(Serialize)]
-pub(in crate::agents) struct Passage<'a> {
-    pub(super) id: &'a str,
-    pub(super) at: &'a str,
+pub(in crate::agents) type Passage<'a> = Selected<&'a str>;
+
+#[derive(Deserialize, Serialize)]
+pub(in crate::agents) struct Selected<T> {
+    pub(super) id: T,
+    pub(super) at: T,
     pub(super) text: String,
     /// A due time or the last message in an aggregated thread cannot date
     /// the quoted observation. Keep those passages available as background.
@@ -18,17 +20,29 @@ pub(in crate::agents) struct Passage<'a> {
     pub(super) observed_ms: Option<i64>,
 }
 
+fn slot(id: &str) -> Option<(&str, usize)> {
+    let (kind, index) = id.strip_prefix("src:")?.split_once('-')?;
+    let number = index.parse::<usize>().ok()?;
+    let max = match kind {
+        "cal" => 300,
+        "rem" => 200,
+        "note" => 250,
+        "file" | "msg" => 150,
+        "mail" => 400,
+        _ => return None,
+    };
+    if index != format!("{number:03}") || number > max {
+        return None;
+    }
+    Some((kind, number.checked_sub(1)?))
+}
+
 /// Use structured indices, not markers found in the text of a mail or document.
 /// Leave out account metadata, paths, remote URLs and unrelated profile fields.
 pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> Option<Passage<'a>> {
-    let (kind, index) = id.strip_prefix("src:")?.split_once('-')?;
-    let number = index.parse::<usize>().ok()?;
-    if index != format!("{number:03}") {
-        return None;
-    }
-    let i = number.checked_sub(1)?;
+    let (kind, i) = slot(id)?;
     let (at, text) = match kind {
-        "cal" if i < 300 => {
+        "cal" => {
             let e = sections.calendar.as_ref()?.events.get(i)?;
             (
                 &e.start_iso,
@@ -41,7 +55,7 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
                 ),
             )
         }
-        "rem" if i < 200 => {
+        "rem" => {
             let r = sections.reminders.as_ref()?.get(i)?;
             (
                 &r.due_iso,
@@ -51,18 +65,18 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
                 ),
             )
         }
-        "note" if i < 250 => {
+        "note" => {
             let n = sections.notes.as_ref()?.get(i)?;
             (&n.modified_iso, format!("{} — {}", n.title, n.excerpt))
         }
-        "file" if i < 150 => {
+        "file" => {
             let f = sections.files.as_ref()?.get(i)?;
             (
                 &f.modified_iso,
                 format!("{} — {} {}", f.name, f.detail, f.readme_excerpt),
             )
         }
-        "mail" if i < 400 => {
+        "mail" => {
             let m = sections.mail.as_ref()?.get(i)?;
             let body = if m.body.trim().is_empty() {
                 &m.snippet
@@ -74,7 +88,7 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
                 format!("{} — {} — {}", m.sender, m.subject, body),
             )
         }
-        "msg" if i < 150 => {
+        "msg" => {
             let m = sections.messages.as_ref()?.get(i)?;
             (
                 &m.last_message_iso,
@@ -192,38 +206,177 @@ fn instant(value: &str) -> String {
         .map_or_else(|_| value.to_owned(), |at| at.to_string())
 }
 
+impl<T: AsRef<str>> Selected<T> {
+    fn kind(&self) -> &str {
+        let id = self.id.as_ref();
+        id.split_once('-').map_or(id, |(kind, _)| kind)
+    }
+
+    fn fingerprint(&self) -> String {
+        let mut hash = blake3::Hasher::new();
+        hash.update(self.kind().as_bytes());
+        hash.update(&[0]);
+        if matches!(self.kind(), "src:cal" | "src:rem") {
+            // An appointment or due time is part of the material, not a receipt.
+            hash.update(instant(self.at.as_ref()).as_bytes());
+            hash.update(&[0]);
+        }
+        hash.update(self.text.as_bytes());
+        hash.finalize().to_hex().to_string()
+    }
+}
+
+/// The authenticated Tasks read supplies exactly what the earlier worker saw.
+/// Older selections could list more references than they had room to quote.
+#[derive(Deserialize)]
+pub(super) struct AcceptedPassages {
+    references: Vec<String>,
+    sources: Vec<Selected<String>>,
+}
+
+impl AcceptedPassages {
+    pub(super) fn from_snapshot(snapshot: &str) -> Option<Self> {
+        let saved: Self = serde_json::from_str(snapshot).ok()?;
+        let mut seen = BTreeSet::new();
+        if saved.sources.is_empty()
+            || serde_json::to_vec(&saved.sources).ok()?.len() > PASSAGE_BYTES
+            || saved.sources.iter().any(|s| {
+                slot(&s.id).is_none()
+                    || !saved.references.contains(&s.id)
+                    || !seen.insert(&s.id)
+                    || s.text.trim().is_empty()
+                    || s.text.strip_suffix('…').unwrap_or(&s.text).len() > 1_500
+            })
+        {
+            return None;
+        }
+        Some(saved)
+    }
+
+    pub(super) fn fingerprints(&self) -> Vec<String> {
+        self.sources
+            .iter()
+            .map(Selected::fingerprint)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub(super) fn texts(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().map(|p| p.text.as_str())
+    }
+}
+
+/// An ellipsis in a short sentence is ordinary prose. Only the longest
+/// passages in a saturated selection can carry a clipping marker. Each
+/// clipped row can leave three bytes for UTF-8 and one from division.
+fn clipping_floor<T: AsRef<str> + Serialize>(rows: &[Selected<T>]) -> Option<usize> {
+    let mut used = serde_json::to_vec(rows).ok()?.len();
+    let mut longest = 0;
+    let mut markers = 0_usize;
+    for row in rows {
+        used = used.saturating_add(36_usize.saturating_sub(row.at.as_ref().len()));
+        longest = longest.max(serde_json::to_vec(&row.text).ok()?.len().saturating_sub(2));
+        markers = markers.saturating_add(usize::from(row.text.ends_with('…')));
+    }
+    (PASSAGE_BYTES.checked_sub(used)? < markers.saturating_mul(4))
+        .then_some(longest.saturating_sub(3).max(29))
+}
+
+fn prefix(text: &str, floor: Option<usize>) -> Option<&str> {
+    let prefix = text.strip_suffix('…')?;
+    (serde_json::to_vec(text).ok()?.len().saturating_sub(2) >= floor?).then_some(prefix)
+}
+
+fn same_time(first: &str, second: &str) -> bool {
+    if first.is_empty() && second.is_empty() {
+        return true;
+    }
+    let (Ok(a), Ok(b)) = (
+        first.parse::<jiff::Timestamp>(),
+        second.parse::<jiff::Timestamp>(),
+    ) else {
+        return false;
+    };
+    a == b
+}
+
+/// Reuse a clipped fingerprint only for an unambiguous subset. If anything
+/// was actually added or edited, store the new selection's own fingerprints.
+fn equivalent_subset(rows: &[Passage<'_>], saved: &AcceptedPassages) -> Option<Vec<String>> {
+    if rows.len() > saved.sources.len() {
+        return None;
+    }
+    let was_cut = clipping_floor(&saved.sources);
+    let now_cut = clipping_floor(rows);
+    if was_cut.is_none() && now_cut.is_none() {
+        return None;
+    }
+    let mut used = BTreeSet::new();
+    rows.iter()
+        .map(|row| {
+            let current = prefix(&row.text, now_cut);
+            let mut matches = saved.sources.iter().filter(|old| {
+                if row.kind() != old.kind() {
+                    return false;
+                }
+                if old.text == row.text {
+                    return !matches!(row.kind(), "src:cal" | "src:rem")
+                        || instant(row.at) == instant(&old.at);
+                }
+                (prefix(&old.text, was_cut).is_some_and(|s| row.text.starts_with(s))
+                    || current.is_some_and(|s| old.text.starts_with(s)))
+                    && same_time(row.at, &old.at)
+            });
+            let old = matches.next()?;
+            (matches.next().is_none() && used.insert(&old.id)).then(|| old.fingerprint())
+        })
+        .collect()
+}
+
+fn fingerprints(
+    rows: &[Passage<'_>],
+    earlier: Option<&AcceptedPassages>,
+) -> BTreeMap<String, Option<i64>> {
+    let mapped = earlier.and_then(|saved| equivalent_subset(rows, saved));
+    let mut parts = BTreeMap::<String, Option<i64>>::new();
+    for (i, p) in rows.iter().enumerate() {
+        let fingerprint = mapped
+            .as_ref()
+            .and_then(|m| m.get(i))
+            .cloned()
+            .unwrap_or_else(|| p.fingerprint());
+        parts
+            .entry(fingerprint)
+            .and_modify(|at| *at = (*at).max(p.observed_ms))
+            .or_insert(p.observed_ms);
+    }
+    parts
+}
+
 /// Only compare text actually offered to the worker. Keep each date with its
 /// passage so a fresh timestamp on an unchanged sibling cannot reopen work.
 pub(super) fn observed_passages(
     sections: &DeviceContextSections,
     refs: &[String],
 ) -> BTreeMap<String, Option<i64>> {
-    let mut parts = BTreeMap::<String, Option<i64>>::new();
-    let Ok(passages) = cited_sources(sections, refs) else {
-        // Publishing the selection checks this same bound and returns the error.
-        return parts;
-    };
-    for p in passages {
-        let Some((kind, _)) = p.id.split_once('-') else {
-            continue;
-        };
-        let mut hash = blake3::Hasher::new();
-        hash.update(kind.as_bytes());
-        hash.update(&[0]);
-        if matches!(kind, "src:cal" | "src:rem") {
-            // An appointment or due time is part of the material, not a receipt.
-            hash.update(instant(p.at).as_bytes());
-            hash.update(&[0]);
-        }
-        let observed = p.observed_ms;
-        hash.update(p.text.as_bytes());
-        let fingerprint = hash.finalize().to_hex().to_string();
-        parts
-            .entry(fingerprint)
-            .and_modify(|at| *at = (*at).max(observed))
-            .or_insert(observed);
+    // Publishing the selection checks this same bound and returns the error.
+    cited_sources(sections, refs)
+        .map(|rows| fingerprints(&rows, None))
+        .unwrap_or_default()
+}
+
+pub(super) fn compared_passages(
+    sections: &DeviceContextSections,
+    refs: &[String],
+    accepted: Option<&AcceptedPassages>,
+) -> BTreeMap<String, Option<i64>> {
+    if accepted.is_none() {
+        return observed_passages(sections, refs);
     }
-    parts
+    cited_sources(sections, refs)
+        .map(|rows| fingerprints(&rows, accepted))
+        .unwrap_or_default()
 }
 
 pub(super) fn latest_observation(
@@ -246,6 +399,113 @@ mod tests {
     use tilo_actions::remote::person_device_context::{FileProjectItem, NoteItem, ProfileData};
 
     use super::*;
+
+    fn saved(sections: &DeviceContextSections, refs: &[String]) -> AcceptedPassages {
+        let snapshot = serde_json::json!({
+            "references": refs,
+            "sources": cited_sources(sections, refs).unwrap(),
+            "subject": "Tour guide"
+        });
+        AcceptedPassages::from_snapshot(&snapshot.to_string()).unwrap()
+    }
+
+    #[test]
+    fn dropping_a_citation_only_changes_the_space_available_to_each_passage() {
+        let notes = (1..=20)
+            .map(|i| NoteItem {
+                title: format!("Stop {i:02}"),
+                modified_iso: "2027-06-01T12:00:00Z".into(),
+                excerpt: "Begin here. ".repeat(110),
+                ..Default::default()
+            })
+            .collect();
+        let mut sections = DeviceContextSections {
+            notes: Some(notes),
+            ..Default::default()
+        };
+        let mut refs: Vec<_> = (1..=20).map(|i| format!("src:note-{i:03}")).collect();
+        let prior = saved(&sections, &refs);
+        let original = prior.fingerprints();
+        assert_eq!(
+            original,
+            observed_passages(&sections, &refs)
+                .into_keys()
+                .collect::<Vec<_>>()
+        );
+        assert!(prior.texts().all(|text| text.ends_with('…')));
+        refs.pop();
+        sections.notes.as_mut().unwrap().reverse();
+        let raw = observed_passages(&sections, &refs);
+        assert!(raw.keys().any(|k| !original.contains(k)));
+        let compare = |data: &DeviceContextSections| compared_passages(data, &refs, Some(&prior));
+        let after = compare(&sections);
+        assert_eq!(after.len(), 19);
+        assert!(after.keys().all(|k| original.contains(k)));
+        let remaining = saved(&sections, &refs);
+        let mut all = refs.clone();
+        all.push("src:note-020".to_owned());
+        assert_eq!(
+            compared_passages(&sections, &all, Some(&remaining)),
+            observed_passages(&sections, &all)
+        );
+        sections.notes.as_mut().unwrap()[2]
+            .excerpt
+            .insert_str(0, "Use a detour. ");
+        let revised = compare(&sections);
+        assert_ne!(revised, after);
+        assert_eq!(revised, observed_passages(&sections, &refs));
+    }
+
+    #[test]
+    fn a_literal_ellipsis_and_ambiguous_prefixes_cannot_swallow_real_edits() {
+        let refs = ["src:note-001".to_owned()];
+        let notes = |excerpt: &str, count| DeviceContextSections {
+            notes: Some(vec![
+                NoteItem {
+                    title: "Transport".into(),
+                    excerpt: excerpt.into(),
+                    ..Default::default()
+                };
+                count
+            ]),
+            ..Default::default()
+        };
+        let prior = saved(&notes("Choose a train…", 1), &refs);
+        let current = notes("Choose a train from Newton.", 1);
+        let actual = compared_passages(&current, &refs, Some(&prior));
+        assert!(
+            !prior
+                .fingerprints()
+                .contains(actual.first_key_value().unwrap().0)
+        );
+        let text = "Shared passage. ".repeat(80);
+        let many: Vec<_> = (1..=20).map(|i| format!("src:note-{i:03}")).collect();
+        let ambiguous = saved(&notes(&text, 20), &many);
+        assert!(ambiguous.texts().all(|t| t.ends_with('…')));
+        let one = notes(&text, 1);
+        assert_eq!(
+            compared_passages(&one, &refs, Some(&ambiguous)),
+            observed_passages(&one, &refs)
+        );
+    }
+
+    #[test]
+    fn only_stored_valid_passages_can_establish_a_baseline() {
+        for bad in [
+            "not JSON",
+            "{}",
+            r#"{"references":["src:note-001"],"sources":[]}"#,
+            r#"{"references":[],"sources":[{"id":"src:note-001","at":"","text":"Uncited"}]}"#,
+            r#"{"references":["src:profile"],"sources":[{"id":"src:profile","at":"","text":"Unsupported"}]}"#,
+            r#"{"references":["src:note-999"],"sources":[{"id":"src:note-999","at":"","text":"Out of range"}]}"#,
+        ] {
+            assert!(AcceptedPassages::from_snapshot(bad).is_none());
+        }
+        let old = r#"{"references":["src:note-002","src:note-003"],"sources":[{"id":"src:note-002","at":"","text":"Earlier text"}]}"#;
+        let prior = AcceptedPassages::from_snapshot(old).unwrap();
+        assert_eq!(prior.texts().collect::<Vec<_>>(), ["Earlier text"]);
+        assert_eq!(prior.fingerprints().len(), 1);
+    }
 
     #[test]
     fn revision_tracks_only_the_cited_facts_not_their_positions_or_fetch_times() {

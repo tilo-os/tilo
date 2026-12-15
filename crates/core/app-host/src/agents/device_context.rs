@@ -2558,6 +2558,12 @@ impl ServerAgents {
         if !runner.is_current() {
             return;
         }
+        let accepted = runner
+            .accepted_selections(&existing_loops.items, &parsed.calls_to_action)
+            .await;
+        if !runner.is_current() {
+            return;
+        }
         // A promise can fall due while the model is answering. This is the
         // instant through which this pass has actually considered deadlines.
         let reviewed_at_ms = tilo_clock::unix_now_ms_i64();
@@ -2566,8 +2572,8 @@ impl ServerAgents {
         );
         let distilled_loops: Vec<DistilledOpenLoop> = parsed
             .calls_to_action
-            .iter()
-            .filter_map(|item| {
+            .iter().enumerate()
+            .filter_map(|(pos, item)| {
                 let mut state = tilo_failure::ignored!(
                     "unrecognized distilled open-loop status defaults to needs_verification",
                     OpenLoopState::parse(&item.status)
@@ -2594,8 +2600,15 @@ impl ServerAgents {
                 if !state.is_active() {
                     return None;
                 }
-                let passages = sources::observed_passages(&pending.sections, &item.source_refs);
+                let earlier = accepted.get(&pos);
+                let passages = sources::compared_passages(
+                    &pending.sections, &item.source_refs, earlier.map(|(_, saved)| saved),
+                );
                 Some(DistilledOpenLoop {
+                    accepted: earlier.map(|(task, saved)| tilo_person_services::person_device_context::open_loops::AcceptedMaterial {
+                        task: task.clone(),
+                        fingerprints: saved.fingerprints(),
+                    }),
                     prior_loop_id: prior.map(|it| it.id.clone()),
                     review_at_ms: review_at_ms.filter(|at| *at > reviewed_at_ms),
                     area: item.area.clone(),

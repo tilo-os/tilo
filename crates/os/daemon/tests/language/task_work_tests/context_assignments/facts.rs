@@ -383,3 +383,92 @@ async fn protected_question(host: &Host, edited: bool) {
     }
     assert_eq!(history[0].scalar("answer"), Scalar::Null);
 }
+
+#[test]
+fn removing_one_citation_does_not_publish_the_extra_text_as_a_correction() {
+    host::run(|host| async move {
+        let host = host.as_ref();
+        let (key, cert) = host.certify("Manual", DeviceCapabilities::member());
+        host.daemon()
+            .workspaces()
+            .enter(host.workspace(), (&cert, &key))
+            .await
+            .unwrap();
+        let notebook = || host.dial(key.clone(), Some(cert.clone()), host.workspace());
+        let owner = notebook().await;
+        let model = enable_drafts(host, &owner).await;
+        let mut notes: Vec<_> = (1..=20)
+            .map(|i| {
+                note(
+                    &format!("Procedure {i}"),
+                    &format!(
+                        "Use the cobalt filter. {}",
+                        "Additional instructions. ".repeat(56)
+                    ),
+                )
+            })
+            .collect();
+        let ids: Vec<_> = (1..=20).map(|i| format!("src:note-{i:03}")).collect();
+        let mut refs: Vec<_> = ids.iter().map(String::as_str).collect();
+        let summary = "The crew needs the filter setting from the current procedure.";
+        let (hash, first) = scan(
+            host,
+            owner,
+            &model,
+            &notes,
+            &[
+                discovery(None, summary, &refs, None),
+                Reply::text(r#"{"draft":"Use the cobalt filter."}"#),
+            ],
+            None,
+        )
+        .await;
+        let initial = on_return(host, "in_review", None).await;
+        assert_eq!(initial["finding"], "Use the cobalt filter.");
+        assert_eq!(model.script.asked().len(), 2);
+
+        notes.pop();
+        refs.pop();
+        let (hash, fewer) = scan(
+            host,
+            notebook().await,
+            &model,
+            &notes,
+            &[discovery(
+                Some(&first.id),
+                "Prepare the current filter instructions.",
+                &refs,
+                None,
+            )],
+            Some(&hash),
+        )
+        .await;
+        assert_eq!(fewer.linked_task, first.linked_task);
+        assert_eq!(on_return(host, "in_review", None).await, initial);
+        assert_eq!(model.script.asked().len(), 3);
+
+        notes[0]["excerpt"] = json!("Use the amber filter instead.");
+        let (_, changed) = scan(
+            host,
+            notebook().await,
+            &model,
+            &notes,
+            &[
+                discovery(
+                    Some(&first.id),
+                    "Prepare the current filter instructions.",
+                    &refs,
+                    None,
+                ),
+                Reply::text(r#"{"draft":"Use the amber filter."}"#),
+            ],
+            Some(&hash),
+        )
+        .await;
+        let final_work = on_return(host, "in_review", initial["generation"].as_str()).await;
+        assert_eq!(changed.id, first.id);
+        assert_eq!(initial["task"], final_work["task"]);
+        assert_eq!(final_work["finding"], "Use the amber filter.");
+        assert_eq!(model.script.asked().len(), 5);
+    });
+}

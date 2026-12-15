@@ -34,18 +34,8 @@ pub(super) struct PendingQuestion {
 struct QuestionReceipt {
     task: OpenLoopTask,
     accepted_ms: i64,
-    sources: Vec<Original>,
+    sources: sources::AcceptedPassages,
     attempt: ConfirmedFact,
-}
-
-#[derive(Deserialize)]
-struct Original {
-    text: String,
-}
-
-#[derive(Deserialize)]
-struct OriginalInput {
-    sources: Vec<Original>,
 }
 
 pub(in crate::agents) struct ConfirmedFact {
@@ -69,6 +59,32 @@ fn by(row: &Indexed, field: &str, assistant: &MemberId) -> bool {
         == Some(assistant)
 }
 
+fn current_receipt(
+    index: &tilo_resource_store::Index,
+    task: &Indexed,
+    link: &OpenLoopTask,
+    assistant: &MemberId,
+) -> Option<(String, Indexed)> {
+    if !by(task, "assignee", assistant) || !by(task, "assigned_by", assistant) {
+        return None;
+    }
+    let generation = task.scalar("assignment_generation").as_text()?.to_owned();
+    let query = task_work::assignment_receipts(&link.task_id, &generation);
+    let mut rows = index.query(&query, &|_| true).resources.into_iter();
+    let (_, receipt) = rows.next()?;
+    if rows.next().is_some()
+        || receipt.scalar("finished") == Scalar::Null
+        || receipt.scalar("worked_ms") == Scalar::Null
+        || receipt.scalar("stopped") != Scalar::Null
+        || receipt.scalar("answer") != Scalar::Null
+        || receipt.scalar("answered_by") != Scalar::Null
+        || !by(&receipt, "worker", assistant)
+    {
+        return None;
+    }
+    Some((generation, receipt))
+}
+
 async fn pending(
     initiative: &Initiative,
     caller: &Caller,
@@ -78,10 +94,7 @@ async fn pending(
 ) -> Option<PendingQuestion> {
     let assistant = caller.acting().member_id()?;
     let task = index.get(TASK, &link.task_id)?;
-    if task.scalar("status").as_text() != Some("in_progress")
-        || !by(task, "assignee", assistant)
-        || !by(task, "assigned_by", assistant)
-    {
+    if task.scalar("status").as_text() != Some("in_progress") {
         return None;
     }
     let question = task
@@ -89,23 +102,12 @@ async fn pending(
         .as_text()
         .filter(|s| !s.trim().is_empty())?
         .to_owned();
-    let generation = task.scalar("assignment_generation").as_text()?.to_owned();
-    let query = task_work::assignment_receipts(&link.task_id, &generation);
-    let receipts = index.query(&query, &|_| true);
-    let [(_, receipt)] = receipts.resources.as_slice() else {
-        return None;
-    };
+    let (generation, receipt) = current_receipt(index, task, link, assistant)?;
     // Only an explicitly factual question pins its input on the asking
     // receipt. A decision or an older, untyped question has no such archive.
     if receipt.scalar("question").as_text() != Some(&question)
         || receipt.scalar("archived_goal") != task.scalar("title")
         || receipt.scalar("archived_revision").as_text() != Some(&link.evidence_hash)
-        || receipt.scalar("finished") == Scalar::Null
-        || receipt.scalar("worked_ms") == Scalar::Null
-        || receipt.scalar("stopped") != Scalar::Null
-        || receipt.scalar("answer") != Scalar::Null
-        || receipt.scalar("answered_by") != Scalar::Null
-        || !by(receipt, "worker", assistant)
     {
         return None;
     }
@@ -122,10 +124,7 @@ async fn pending(
     if receipt.scalar("archived_snapshot").as_text()? != snapshot {
         return None;
     }
-    let input: OriginalInput = serde_json::from_str(&snapshot).ok()?;
-    if input.sources.is_empty() {
-        return None;
-    }
+    let sources = sources::AcceptedPassages::from_snapshot(&snapshot)?;
     // The index rebuilds its presentation timestamps on restart. Identify
     // the question only by the durable assignment and completed attempt.
     let key = json!([link, item.id, generation, run, question]);
@@ -138,13 +137,83 @@ async fn pending(
         receipt: QuestionReceipt {
             task: link.clone(),
             accepted_ms,
-            sources: input.sources,
+            sources,
             attempt: ConfirmedFact { generation, run },
         },
     })
 }
 
+/// Read only the exact linked assignment being reconsidered. A title is
+/// useful for older suggestions lacking an ID only when the match is unique.
+fn linked_item<'a>(
+    prior: &'a [OpenLoopItem],
+    call: &CallToAction,
+    workspace: &str,
+) -> Option<(&'a OpenLoopItem, &'a OpenLoopTask)> {
+    let fingerprint =
+        tilo_person_services::person_device_context::open_loops::loop_fingerprint(&call.title);
+    let mut matches = prior.iter().filter(|item| {
+        item.state.is_active()
+            && call
+                .prior_loop_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map_or(item.fingerprint == fingerprint, |id| item.id == id)
+    });
+    let item = matches.next()?;
+    let link = item.linked_task.as_ref()?;
+    (matches.next().is_none() && link.workspace == workspace).then_some((item, link))
+}
+
 impl DistillRunner<'_> {
+    /// Migration and comparisons of differently clipped selections use the
+    /// actual signed input, never a new summary of the old source.
+    pub(super) async fn accepted_selections(
+        &self,
+        prior: &[OpenLoopItem],
+        calls: &[CallToAction],
+    ) -> std::collections::BTreeMap<usize, (OpenLoopTask, sources::AcceptedPassages)> {
+        let mut selected = std::collections::BTreeMap::new();
+        let Some(initiative) = &self.host.initiative else {
+            return selected;
+        };
+        let candidates: Vec<_> = calls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.provenance == "source-verified")
+            .filter_map(|(pos, c)| linked_item(prior, c, self.workspace).map(|pair| (pos, pair)))
+            .collect();
+        if candidates.is_empty() {
+            return selected;
+        }
+        let Ok(index) = self.host.workspaces.store_index(self.workspace).await else {
+            return selected;
+        };
+        let Ok((caller, _run)) = self
+            .host
+            .context_session(self.workspace_id, self.assistant, self.keeper)
+            .await
+        else {
+            return selected;
+        };
+        let assistant = self.assistant.member();
+        for (pos, (item, link)) in candidates {
+            if let Some(task) = index.get(TASK, &link.task_id)
+                && task.scalar("status").as_text() == Some("in_review")
+                && let Some((generation, receipt)) = current_receipt(&index, task, link, &assistant)
+                && let Some(run) = receipt.scalar("run").as_text()
+                && let Some(text) = initiative
+                    .assignment_for_review(&caller, item, &generation, run)
+                    .await
+                && let Some(passages) = sources::AcceptedPassages::from_snapshot(&text)
+            {
+                selected.insert(pos, (link.clone(), passages));
+            }
+        }
+        selected
+    }
+
     pub(super) async fn pending_questions(&self, prior: &[OpenLoopItem]) -> Vec<PendingQuestion> {
         let links: Vec<_> = prior
             .iter()
@@ -214,8 +283,8 @@ impl PendingQuestion {
         // A new date or punctuation on an old statement is not an answer.
         let statement = words(quote);
         !statement.is_empty()
-            && !self.receipt.sources.iter().any(|prior| {
-                words(&prior.text)
+            && !self.receipt.sources.texts().any(|prior| {
+                words(prior)
                     .windows(statement.len())
                     .any(|span| span == statement)
             })
@@ -323,9 +392,14 @@ mod tests {
             receipt: QuestionReceipt {
                 task: link,
                 accepted_ms: 1000,
-                sources: vec![Original {
-                    text: before.into(),
-                }],
+                sources: sources::AcceptedPassages::from_snapshot(
+                    &json!({
+                        "references": ["src:note-001"],
+                        "sources": [{"id":"src:note-001","text":before,"at":""}]
+                    })
+                    .to_string(),
+                )
+                .unwrap(),
                 attempt: ConfirmedFact {
                     generation: "g".into(),
                     run: "r".into(),

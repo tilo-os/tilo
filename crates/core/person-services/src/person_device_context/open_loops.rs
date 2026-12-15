@@ -40,11 +40,19 @@ pub struct DistilledOpenLoop {
     /// Fingerprints of the cited passages with the time each was observed.
     /// A calendar start or due date is not an observation time.
     pub passages: BTreeMap<String, Option<i64>>,
+    /// Only from a signed read of the actual selection held by Tasks.
+    pub accepted: Option<AcceptedMaterial>,
     pub review_at_ms: Option<i64>,
     pub source_refs: Vec<String>,
     pub provenance: String,
     pub whose_move: String,
     pub deadline_kind: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AcceptedMaterial {
+    pub task: OpenLoopTask,
+    pub fingerprints: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -218,12 +226,67 @@ pub fn evidence_hash(item: &OpenLoopItem) -> String {
     })
 }
 
+fn accepted_fingerprints<'a>(
+    item: &OpenLoopItem,
+    next: &'a DistilledOpenLoop,
+) -> Option<&'a [String]> {
+    let link = item.linked_task.as_ref()?;
+    let saved = next.accepted.as_ref()?;
+    (&saved.task == link && !saved.fingerprints.is_empty()).then_some(saved.fingerprints.as_slice())
+}
+
+/// Older assignments identify the accepted prose, not the passages. Learn
+/// the original fingerprints from Tasks before merging the new observation.
+/// Without that input we cannot tell a rephrasing from a missed correction.
+fn recover_accepted_material(item: &mut OpenLoopItem, next: &DistilledOpenLoop) -> bool {
+    let Some(link) = &item.linked_task else {
+        return true;
+    };
+    if item.material_digest.is_some() || next.passages.is_empty() {
+        return true;
+    }
+    let Some(accepted) = accepted_fingerprints(item, next) else {
+        return false;
+    };
+    item.passage_digests = accepted.to_vec();
+    item.material_digest = Some(link.evidence_hash.clone());
+    true
+}
+
+fn prepare_observation(
+    item: &mut OpenLoopItem,
+    next: &DistilledOpenLoop,
+    now_ms: i64,
+    has_room: bool,
+) -> bool {
+    if item.state == OpenLoopState::Snoozed && item.snoozed_until_ms.is_some_and(|u| now_ms < u) {
+        return false;
+    }
+    if !item.state.is_closed() {
+        return recover_accepted_material(item, next);
+    }
+    if !has_room || !later_evidence(item, next, now_ms) {
+        return false;
+    }
+    item.opened_at_ms = now_ms;
+    item.resolved_at_ms = None;
+    item.linked_proposal_id = None;
+    item.linked_task = None;
+    item.review_at_ms = None;
+    item.material_digest = None;
+    item.passage_digests.clear();
+    item.resolved_evidence.clear();
+    item.resolved_by.clear();
+    true
+}
+
 fn already_seen(item: &OpenLoopItem, next: &DistilledOpenLoop) -> bool {
-    !next.passages.is_empty()
-        && next
-            .passages
-            .keys()
-            .all(|p| item.passage_digests.contains(p))
+    let known = if item.material_digest.is_none() {
+        accepted_fingerprints(item, next).unwrap_or(&item.passage_digests)
+    } else {
+        &item.passage_digests
+    };
+    !next.passages.is_empty() && next.passages.keys().all(|p| known.contains(p))
 }
 
 /// Keep the accepted revision intact when an older task first learns its
@@ -245,15 +308,7 @@ fn record_passages(item: &mut OpenLoopItem, next: &DistilledOpenLoop) {
         hash.update(fingerprint.as_bytes());
         hash.update(&[0]);
     }
-    let revision = if item.material_digest.is_none()
-        && let Some(link) = &item.linked_task
-        && link.evidence_hash == evidence_hash(item)
-    {
-        link.evidence_hash.clone()
-    } else {
-        hash.finalize().to_hex().to_string()
-    };
-    item.material_digest = Some(revision);
+    item.material_digest = Some(hash.finalize().to_hex().to_string());
     item.passage_digests = next.passages.keys().cloned().collect();
 }
 
@@ -1143,19 +1198,8 @@ impl OpenLoopsBook {
             LoopMatch::New => None,
         };
         if let Some(ex) = existing {
-            if ex.state == OpenLoopState::Snoozed && ex.snoozed_until_ms.is_some_and(|u| now_ms < u)
-            {
+            if !prepare_observation(ex, cand, now_ms, has_room) {
                 return;
-            }
-            if ex.state.is_closed() {
-                if !has_room || !later_evidence(ex, cand, now_ms) {
-                    return;
-                }
-                (ex.opened_at_ms, ex.resolved_at_ms, ex.linked_proposal_id) = (now_ms, None, None);
-                ex.linked_task = None;
-                ex.review_at_ms = None;
-                ex.resolved_evidence.clear();
-                ex.resolved_by.clear();
             }
             if unqualified(&domain(&ex.area, &ex.sub_area)).is_none() {
                 (ex.area, ex.sub_area) = (area, sub_area);
@@ -2924,6 +2968,97 @@ mod tests {
         assert!(decision.opened_evidence.is_empty());
     }
 
+    fn upgrade_baseline() -> (OpenLoopsBook, DistilledOpenLoop, OpenLoopTask) {
+        let mut book = OpenLoopsBook::default();
+        let original = observation("Route length appears in the programme.");
+        let item = book
+            .reconcile_distillation(std::slice::from_ref(&original), &[], 1)
+            .active
+            .remove(0);
+        assert!(book.bind_task("team", &item, "route").0);
+        let old = serde_json::to_value(&book).unwrap();
+        assert!(old["items"][0].get("materialDigest").is_none());
+        assert!(old["items"][0].get("passageDigests").is_none());
+        let book: OpenLoopsBook = serde_json::from_value(old).unwrap();
+        let link = book.items[0].linked_task.clone().unwrap();
+        (book, original, link)
+    }
+
+    #[test]
+    fn a_reworded_first_scan_only_learns_the_accepted_material() {
+        let (mut book, mut update, link) = upgrade_baseline();
+        update.opened_evidence = "The guide lists the route length.".into();
+        update.source = "Programme".into();
+        update.source_refs = vec!["src:note-006".into()];
+        update.prior_loop_id = Some(book.items[0].id.clone());
+        update.passages.insert("original".into(), Some(2));
+        update.accepted = Some(AcceptedMaterial {
+            task: link.clone(),
+            fingerprints: vec!["original".into()],
+        });
+        let first = book.reconcile_distillation(&[update], &[], 2);
+        assert!(first.newly_opened.is_empty() && first.follow_up.is_empty());
+        assert_eq!(first.active.len(), 1);
+        assert_eq!(evidence_hash(&first.active[0]), link.evidence_hash);
+        assert_eq!(first.active[0].passage_digests, ["original"]);
+    }
+
+    #[test]
+    fn a_material_change_on_the_first_scan_keeps_the_same_task_even_with_identical_prose() {
+        let (mut book, mut update, link) = upgrade_baseline();
+        update.passages.insert("revised".into(), Some(2));
+        update.accepted = Some(AcceptedMaterial {
+            task: link.clone(),
+            fingerprints: vec!["original".into()],
+        });
+        let first = book.reconcile_distillation(std::slice::from_ref(&update), &[], 2);
+        assert!(first.newly_opened.is_empty());
+        assert_eq!(first.follow_up.len(), 1);
+        assert_eq!(first.follow_up[0].linked_task.as_ref(), Some(&link));
+        assert_ne!(evidence_hash(&first.follow_up[0]), link.evidence_hash);
+        assert!(book.bind_task("team", &first.follow_up[0], "route").0);
+        assert!(
+            book.reconcile_distillation(&[update], &[], 3)
+                .follow_up
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_unavailable_or_wrong_original_never_credits_unseen_material() {
+        let (mut book, mut update, link) = upgrade_baseline();
+        let original = update.opened_evidence.clone();
+        update.opened_evidence = "A rewritten claim".into();
+        update.passages.insert("candidate".into(), Some(2));
+        let mut wrong = link.clone();
+        wrong.task_id = "another".into();
+        for proof in [
+            None,
+            Some(AcceptedMaterial {
+                task: wrong,
+                fingerprints: vec!["candidate".into()],
+            }),
+        ] {
+            update.accepted = proof;
+            let first = book.reconcile_distillation(std::slice::from_ref(&update), &[], 2);
+            assert!(first.newly_opened.is_empty() && first.follow_up.is_empty());
+            assert_eq!(first.active[0].opened_evidence, original);
+            assert_eq!(first.active[0].linked_task.as_ref(), Some(&link));
+            assert!(first.active[0].material_digest.is_none());
+            assert!(first.active[0].passage_digests.is_empty());
+        }
+        update.accepted = Some(AcceptedMaterial {
+            task: link,
+            fingerprints: vec!["original".into()],
+        });
+        assert_eq!(
+            book.reconcile_distillation(&[update], &[], 3)
+                .follow_up
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn the_first_digest_does_not_resubmit_older_work_and_changed_material_needs_no_new_summary() {
         let mut book = OpenLoopsBook::default();
@@ -2938,6 +3073,10 @@ mod tests {
         let mut book: OpenLoopsBook = serde_json::from_value(old).unwrap();
         let mut current = original;
         current.passages.insert("first".into(), Some(1));
+        current.accepted = Some(AcceptedMaterial {
+            task: book.items[0].linked_task.clone().unwrap(),
+            fingerprints: vec!["first".into()],
+        });
         let observed = book.reconcile_distillation(std::slice::from_ref(&current), &[], 2);
         assert!(observed.follow_up.is_empty());
         let before = &observed.active[0];
