@@ -5359,7 +5359,7 @@ default = false
 name = "env-runtime-preview"
 # Pulls and builds container images whose packages come from mirrors and registries no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/env-runtime.sh seal /target/publish/env-runtime/trees /target/publish/env-runtime/packer /target/publish/env-runtime/preview"
+run = "bash tools/ci/publish/env-runtime.sh preview /target/publish/env-runtime/trees /target/publish/env-runtime/packer /target/publish/env-runtime/preview"
 needs = ["image-env-runtime-tree-x86_64", "image-env-runtime-tree-aarch64", "env-runtime-packer"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/preview/**"]
@@ -5380,8 +5380,8 @@ default = false
 name = "seal-env-runtime"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/env-runtime.sh seal /target/publish/env-runtime/trees /target/publish/env-runtime/packer /target/publish/env-runtime/sealed"
-needs = ["image-env-runtime-tree-x86_64", "image-env-runtime-tree-aarch64", "env-runtime-packer"]
+run = "bash tools/ci/publish/env-runtime.sh seal /target/publish/env-runtime/trees /target/publish/env-runtime/packer /target/publish/env-runtime/sealed /target/publish/rpm-snapshot"
+needs = ["rpm-snapshot-x86_64", "rpm-snapshot-aarch64", "image-env-runtime-tree-x86_64", "image-env-runtime-tree-aarch64", "env-runtime-packer"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/sealed/**"]
 on = ["dispatch"]

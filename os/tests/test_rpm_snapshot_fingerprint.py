@@ -163,8 +163,39 @@ class Fingerprint(unittest.TestCase):
                     self.assertIn("refusing to sign or publish", result.stderr)
         sign = (ROOT / "tools/ci/publish/oci-sign.sh").read_text(encoding="utf-8")
         self.assertIn('require_published_snapshot "$out/rpms-source"', sign)
-        runtime = (ROOT / "tools/ci/publish/env-runtime.sh").read_text(encoding="utf-8")
-        self.assertIn('require_published_snapshot "$trees/env-runtime-rpms-$arch.txt"', runtime)
+
+    def test_runtime_seal_checks_each_architecture_before_signing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            refs = {}
+            for arch, digit in (("x86_64", "a"), ("aarch64", "b")):
+                (root / arch).mkdir()
+                refs[arch] = "registry.tilo.so/tilo/rpms@sha256:" + digit * 64 + "\n"
+                (root / arch / "rpms-ref").write_text(refs[arch])
+                (root / f"env-runtime-rpms-{arch}.txt").write_text(refs[arch])
+
+            def check(valid: bool) -> None:
+                result = subprocess.run(
+                    ["bash", "-c", '. "$1"; require_runtime_snapshots "$2" "$2"', "bash",
+                     str(ROOT / "tools/ci/publish/lib.sh"), tmp],
+                    capture_output=True, text=True, env={**os.environ, "TMPDIR": tmp})
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+
+            check(True)
+            for arch, other in (("x86_64", "aarch64"), ("aarch64", "x86_64")):
+                with self.subTest(arch=arch):
+                    pin = root / arch / "rpms-ref"
+                    receipt = root / f"env-runtime-rpms-{arch}.txt"
+                    pin.unlink()
+                    check(False)
+                    pin.write_text(refs[arch])
+                    receipt.write_text(refs[other])
+                    check(False)
+                    receipt.write_text("unsigned image-rpms-" + arch)
+                    pin.write_text(receipt.read_text())
+                    check(False)
+                    pin.write_text(refs[arch])
+                    receipt.write_text(refs[arch])
 
 
 if __name__ == "__main__":

@@ -13,9 +13,10 @@
 #                                           is not published, which no publisher seals (buildah
 #                                           image, native)
 #   env-runtime.sh packer OUT               build the packer into OUT/tilo-app-package (builder)
-#   env-runtime.sh seal TREES PACKER OUT    seal both trees into OUT/env-runtime-ARCH.tapp: with
-#                                           TAPP_PUBLISHER_IDENTITY when given, else a throwaway
-#                                           key, which no release accepts (builder)
+#   env-runtime.sh preview TREES PACKER OUT seal both trees with throwaway keys
+#   env-runtime.sh seal TREES PACKER OUT SNAPSHOTS
+#                                           check each tree against its signed snapshot and
+#                                           seal both with TAPP_PUBLISHER_IDENTITY
 #   env-runtime.sh dev-tree ARCH RPMS OUT   as tree, from the snapshot image-rpms-ARCH built in
 #                                           this run (RPMS: its image.oci.tar and digest), for dev
 #                                           images; no release seals it (buildah image, native)
@@ -123,18 +124,18 @@ case ${1:-} in
     mkdir -p "$out"
     cp "${CARGO_TARGET_DIR:-target}/release/tilo-app-package" "$out/"
     ;;
-  seal)
-    trees=${2:?usage: env-runtime.sh seal TREES PACKER OUT}
+  preview|seal)
+    trees=${2:?usage: env-runtime.sh preview|seal TREES PACKER OUT [SNAPSHOTS]}
     packer=${3:?}/tilo-app-package
     out=${4:?}
     identity_args=()
-    if [[ -n ${TAPP_PUBLISHER_IDENTITY:-} ]]; then
+    if [[ $1 == seal ]]; then
+      [[ -n ${TAPP_PUBLISHER_IDENTITY:-} ]] || die 'TAPP_PUBLISHER_IDENTITY is required to seal a release'
+      require_runtime_snapshots "$trees" "${5:?missing verified snapshots}"
       identity=$scratch/env-runtime-publisher.json
       (umask 077; printf '%s' "$TAPP_PUBLISHER_IDENTITY" > "$identity")
       trap 'rm -f "$identity"' EXIT
       identity_args=(--identity "$identity")
-      # A publisher seals only runtimes built from the published snapshot.
-      for arch in x86_64 aarch64; do require_published_snapshot "$trees/env-runtime-rpms-$arch.txt"; done
     else
       [[ ${T_REF:-} != tag:* ]] || die 'TAPP_PUBLISHER_IDENTITY is required to seal a release'
       echo 'sealing with a throwaway key: this proves the trees seal, and publishes nothing'
@@ -146,8 +147,6 @@ case ${1:-} in
       seal_tree "$arch" "$trees/env-runtime-tree-$arch.tar" "$trees/env-runtime-rpms-$arch.txt" \
         "$packer" "$out" "${identity_args[@]}"
     done
-    [[ $(cat "$out/env-runtime-aarch64.rpms.txt") == "$(cat "$out/env-runtime-x86_64.rpms.txt")" ]] \
-      || die 'the two runtimes were built from different RPM snapshots'
     seal_index "$out" "$packer" x86_64
     ;;
   dev)
@@ -172,10 +171,14 @@ case ${1:-} in
     sealed=${2:?usage: env-runtime.sh image SEALED OUT}
     out=${3:?}
     . os/base-snapshot.env
-    rpms_ref=$(cat "$sealed/env-runtime-x86_64.rpms.txt")
     # The published stage only copies the tapps, so both platforms build on any node; every
     # FROM still needs its argument.
-    for platform in linux/amd64 linux/arm64; do
+    for arch in x86_64 aarch64; do
+      case $arch in
+        x86_64) platform=linux/amd64 ;;
+        aarch64) platform=linux/arm64 ;;
+      esac
+      rpms_ref=$(cat "$sealed/env-runtime-$arch.rpms.txt")
       bash tools/ci/publish/oci-build.sh "$sealed" os/Containerfile.env-runtime "$out/${platform#linux/}" \
         --target published --platform "$platform" --build-context "sealed=$sealed" \
         --build-arg "BASE_REF=$BASE_REF" --build-arg "RPMS_REF=$rpms_ref"
@@ -195,5 +198,5 @@ case ${1:-} in
     esac
     bash tools/ci/publish/oci-publish.sh release "$repository" "$out" "$tag" 'sha-{commit}'
     ;;
-  *) die 'usage: env-runtime.sh tree|packer|seal|image|release ...' ;;
+  *) die 'usage: env-runtime.sh tree|packer|preview|seal|image|release ...' ;;
 esac

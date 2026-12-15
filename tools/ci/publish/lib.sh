@@ -241,6 +241,18 @@ require_published_snapshot() {
     || die "$1: built from $source, not the published RPM snapshot: refusing to sign or publish it"
 }
 
+# Each architecture has its own signed snapshot for this source revision. Validate both
+# tree receipts against the independent resolver outputs before signing either package.
+require_runtime_snapshots() {
+  local trees=$1 snapshots=$2 arch receipt
+  for arch in x86_64 aarch64; do
+    receipt=$trees/env-runtime-rpms-$arch.txt
+    require_published_snapshot "$receipt"
+    cmp -s "$receipt" "$snapshots/$arch/rpms-ref" \
+      || die "runtime does not match the verified $arch RPM snapshot"
+  done
+}
+
 # The image a build left in OUT, as an OCI archive (OUT/image.oci.tar) or an OCI layout
 # (OUT/oci, as the OS image layers compose one): the manifest digest of its single image.
 built_digest() {
