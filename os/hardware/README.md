@@ -7,10 +7,22 @@ optional device tree without changing the common build scripts.
 
 A registered profile describes one machine, keyed on the identity its firmware
 reports, never on which device tree a kernel happened to bind. A new generation
-of a vendor's laptops is a new profile, not an edit to the old one; see
-[../docs/snapdragon-x-laptop-generation.md](../docs/snapdragon-x-laptop-generation.md)
-for the Snapdragon X generations, what a new one needs, and what has to land
-upstream first.
+of a vendor's laptops gets its own profile. See
+[Snapdragon X laptop generations](../../docs/snapdragon-x-laptop-generation.md)
+for the firmware identifiers and upstream dependencies to check.
+
+## Choosing an image
+
+Start with the exact model and board revision. For example, the Yoga Slim 7x
+profile selects a device tree for Lenovo 83ED. Another Snapdragon X Elite laptop
+can run the same ARM64 programs and still need a different boot image.
+
+Check [the layer definitions](../image/layers.toml) for `release_boards` to see
+which profiles have a dedicated release build. A profile alone tells you how
+to build for a machine. Before recommending an install, verify the published
+image and test boot, installation, recovery and updates on that model.
+The [build diagram](../../docs/release-pipeline.md#how-a-source-change-reaches-a-disk)
+shows where the hardware files enter the image.
 
 ## Defining a hardware profile
 
