@@ -3725,6 +3725,8 @@ action reconnect_cloud(f: Files, account: Text) uses files, time {
 fn folder_label(folder: device.Folder) -> Text {
     let health = if folder.waiting {
         "Waiting for the files service"
+    } else if folder.state == "count-failed" {
+        "Couldn't count what this computer holds"
     } else if folder.refused != "" {
         "Sign in again"
     } else if folder.stuck != "" {

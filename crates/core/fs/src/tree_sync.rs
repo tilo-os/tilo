@@ -279,6 +279,11 @@ pub struct Status {
     pub refused_for_good: Option<String>,
     /// What the folder is doing, from the facts above: the one thing a person is told of it.
     pub state: FolderState,
+    /// Whether reading the index that says what this computer holds failed: the folder says it
+    /// could not count rather than answer 0. Held after `state`, so a build that knows fewer
+    /// fields still reads the ones it knows off the bytes it wrote.
+    #[serde(default)]
+    pub count_failed: bool,
 }
 
 /// Why changes made in a folder wait, which whoever tells a person words in the person's language.
@@ -1113,7 +1118,8 @@ struct Sync {
     unsent: usize,
     /// Where each document is kept on disk, with its changes since.
     kept: Arc<KeptDocuments>,
-    /// Where this workspace's file bytes are kept: what a record's write waits for on the disk.
+    /// Where this workspace's file bytes are kept: what a record's write waits for on the disk,
+    /// and whose failed read of its index is what the folder says it could not count.
     store: Option<Arc<crate::ContentStore>>,
     /// A record stood somewhere new at the workspace since its place was last kept on disk.
     records_changed: bool,
@@ -2224,16 +2230,26 @@ impl Sync {
         // them is O(1), so the folder can say where it stands on every pass.
         let counted = self.namespace_now().map(|namespace| {
             let files = namespace.tree_files();
-            (files.len(), files.bytes(), namespace.local_bytes())
+            let failed = self
+                .store
+                .as_ref()
+                .is_some_and(|store| store.held_read_failed());
+            (
+                files.len(),
+                files.bytes(),
+                if failed { 0 } else { namespace.local_bytes() },
+                failed,
+            )
         });
         let durable = !self.documents.keys().any(|chunk| self.peer.holding(*chunk))
             && self.peer.pending() == 0;
         let mut status = self.status.lock_recover();
         let opened = status.opened;
-        if let Some((files, bytes, local)) = counted {
+        if let Some((files, bytes, local, failed)) = counted {
             status.files = files;
             status.bytes = bytes;
             status.local_bytes = local;
+            status.count_failed = failed;
         }
         status.paused = self.paused.load(Ordering::Relaxed);
         status.durable = durable;
@@ -4822,6 +4838,7 @@ mod tests {
             path: "/home/ada/Studio".to_owned(),
             bytes: 4096,
             local_bytes: 2048,
+            count_failed: false,
             paused: false,
             stuck: vec![Waiting::Refused(Refusal::Other(
                 "a change was refused".to_owned(),
@@ -4836,6 +4853,10 @@ mod tests {
         assert_eq!(older.opened, status.opened);
         assert_eq!(older.stuck, status.stuck);
         assert_eq!(older.state, FolderState::Stuck);
+        // One way only, which is the way a rollback reads: postcard reads a struct by the
+        // field count the reader knows, so a build that knows fewer fields takes this build's
+        // bytes and stops at the fields it knows. A build that knows more cannot read fewer
+        // bytes, so a field added here goes after every field a build before it reads.
         // A daemon tells a mount where the folder stands with `Ask::Status`, and the mount
         // answers a refusal with `Told::Written`: both decode where the build before this one
         // expects them, in the order it lists them.

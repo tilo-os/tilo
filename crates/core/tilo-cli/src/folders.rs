@@ -773,10 +773,16 @@ pub(crate) fn describe_folder(workspace: &serde_json::Value) -> String {
     } else {
         ""
     };
+    // The bytes this computer holds cannot be counted when the store's index does not read: the
+    // folder says so rather than show a zero it could not count.
+    let held = if field("count_failed") {
+        "couldn't count".to_owned()
+    } else {
+        size(number("local_bytes"))
+    };
     format!(
-        "{name}: {at} ({state}{read_only}; {} files, {} of {} on this computer)",
+        "{name}: {at} ({state}{read_only}; {} files, {held} of {} on this computer)",
         number("files"),
-        size(number("local_bytes")),
         size(number("bytes")),
     )
 }
@@ -835,6 +841,31 @@ mod tests {
         assert!(sync().unwrap().is_none(), "the daemon is still running");
         drop(held);
         assert!(sync().is_err(), "only the profile's host can start it");
+    }
+
+    /// A folder whose index could not be read says it could not count, rather than show a zero
+    /// it does not know.
+    #[test]
+    fn a_folder_that_could_not_count_says_so_instead_of_a_zero() {
+        let failed = serde_json::json!({
+            "workspace": "w",
+            "name": "studio",
+            "at": "/home/person/studio",
+            "shown": {},
+            "read_only": false,
+            "local_bytes": 0,
+            "bytes": 4096,
+            "files": 1,
+            "connected": true,
+            "count_failed": true,
+            "state": "in-sync",
+        });
+        let said = describe_folder(&failed);
+        assert!(
+            said.contains("couldn't count of 4.0 KB on this computer"),
+            "{said}"
+        );
+        assert!(!said.contains("0 B of"), "{said}");
     }
 
     /// `tilo status` on a computer that is no device of the person's says why, and names no

@@ -323,7 +323,8 @@ pub struct Folder {
     pub waiting: bool,
     /// What the folder is doing: `paused`, `waiting-for-workspace`, `opening`, `stuck`,
     /// `sending`, `content-going-out` (every change went out, and the server still lacks some
-    /// files' contents) or `in-sync`.
+    /// files' contents), `in-sync`, or `count-failed` (what this computer holds could not be
+    /// counted).
     pub state: String,
     /// Why changes made here wait, while they do, as the reason the person needs to hear first:
     /// `unsaved` (this computer couldn't confirm its last changes are on its disk, and keeps no
@@ -344,10 +345,16 @@ pub struct Folder {
 
 impl From<tilo_workspace_service::files::Folder> for Folder {
     fn from(folder: tilo_workspace_service::files::Folder) -> Self {
-        let state = serde_json::to_value(&folder.status.state)
-            .ok()
-            .and_then(|state| state.as_str().map(str::to_owned))
-            .unwrap_or_default();
+        // A folder that could not count what this computer holds says so, rather than read as
+        // in sync with a number it does not have.
+        let state = if folder.status.count_failed {
+            "count-failed".to_owned()
+        } else {
+            serde_json::to_value(&folder.status.state)
+                .ok()
+                .and_then(|state| state.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
         let (stuck, refused) = match folder.status.stuck.into_iter().next() {
             Some(Waiting::Refused(reason)) => ("refused".to_owned(), refusal_kind(&reason)),
             Some(waiting) => (

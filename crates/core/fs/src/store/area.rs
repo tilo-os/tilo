@@ -404,6 +404,9 @@ pub struct FileArea {
     held_elsewhere: std::sync::RwLock<Option<HeldElsewhere>>,
     /// Told of each key that starts or stops being held here, once one is set.
     presence: std::sync::RwLock<Option<PresenceTold>>,
+    /// Whether a read of the index asked what is held failed: a count over the answer says it
+    /// could not be taken rather than read as nothing held.
+    read_failed: std::sync::atomic::AtomicBool,
     /// Whether data is synced and the index is on disk. An ephemeral area is gone with its process, so
     /// syncing it would only cost a disk flush per write.
     durable: bool,
@@ -439,6 +442,25 @@ pub struct FileArea {
     /// Bytes opening hashed to check the log's tail ([`check_tail`]).
     #[cfg(test)]
     tail_hashed: u64,
+}
+
+impl FileArea {
+    /// Note that a read of the index asked what is held could not be made: the count says so
+    /// rather than answer 0.
+    fn note_read_failed(&self, error: &dyn std::fmt::Display) {
+        if !self
+            .read_failed
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            tracing::warn!(%error, "the content area's index does not read; the folder says it could not count");
+        }
+    }
+
+    /// Whether a read of the index asked what is held failed.
+    #[must_use]
+    pub fn hold_read_failed(&self) -> bool {
+        self.read_failed.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 fn db_error(error: impl std::fmt::Display) -> io::Error {
@@ -766,6 +788,7 @@ impl FileArea {
             read_bytes: AtomicU64::new(0),
             held_elsewhere: std::sync::RwLock::new(None),
             presence: std::sync::RwLock::new(None),
+            read_failed: std::sync::atomic::AtomicBool::new(false),
             durable,
             sync_writes: AtomicBool::new(true),
             log: Mutex::new(log),
@@ -1700,16 +1723,28 @@ impl FileArea {
         if let Some(held) = said {
             return held;
         }
-        let Ok(db) = self.database() else {
-            return false;
+        let db = match self.database() {
+            Ok(db) => db,
+            Err(error) => {
+                self.note_read_failed(&error);
+                return false;
+            }
         };
-        let Ok(txn) = db.begin_read() else {
-            return false;
+        let txn = match db.begin_read() {
+            Ok(txn) => txn,
+            Err(error) => {
+                self.note_read_failed(&error);
+                return false;
+            }
         };
-        let Ok(table) = txn.open_table(INLINE) else {
-            return false;
-        };
-        table.get(*key).ok().flatten().is_some()
+        match txn.open_table(INLINE) {
+            Ok(table) => table.get(*key).ok().flatten().is_some(),
+            Err(redb::TableError::TableDoesNotExist(_)) => false,
+            Err(error) => {
+                self.note_read_failed(&error);
+                false
+            }
+        }
     }
 
     /// Every inline blob's hash.
@@ -1935,16 +1970,22 @@ impl FileArea {
     pub fn find_chunk(&self, hash: &[u8; 32]) -> Option<ChunkLocation> {
         let (stored, layers) = self.over_db(|| {
             let mut stored: Vec<ChunkLocation> = Vec::new();
-            if let Ok(db) = self.database()
-                && let Ok(txn) = db.begin_read()
-                && let Ok(index) = txn.open_multimap_table(CHUNKS)
-                && let Ok(values) = index.get(*hash)
-            {
-                stored.extend(
-                    values
-                        .filter_map(Result::ok)
-                        .map(|v| ChunkLocation::decode(&v.value())),
-                );
+            match self.database().map(|db| db.begin_read()) {
+                Ok(Ok(txn)) => match txn.open_multimap_table(CHUNKS) {
+                    Ok(index) => {
+                        if let Ok(values) = index.get(*hash) {
+                            stored.extend(
+                                values
+                                    .filter_map(Result::ok)
+                                    .map(|v| ChunkLocation::decode(&v.value())),
+                            );
+                        }
+                    }
+                    Err(redb::TableError::TableDoesNotExist(_)) => {}
+                    Err(error) => self.note_read_failed(&error),
+                },
+                Ok(Err(error)) => self.note_read_failed(&error),
+                Err(error) => self.note_read_failed(&error),
             }
             stored
         });
@@ -3789,6 +3830,24 @@ pub(crate) mod tests {
         for (key, _) in &cached[2..] {
             assert!(reopened.entry(key).is_none());
         }
+    }
+
+    /// A read of the index asked what is held that fails says so: the count says it could not be
+    /// taken rather than answer 0.
+    #[test]
+    fn a_failed_index_read_says_the_count_could_not_be_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let area = FileArea::open(dir.path(), u64::MAX).unwrap();
+        assert!(!area.hold_read_failed());
+        area.close();
+        assert!(
+            !area.has_inline(&key(1)),
+            "a closed area holds nothing it can say"
+        );
+        assert!(
+            area.hold_read_failed(),
+            "the failed read is what the count says it could not take"
+        );
     }
 
     #[test]

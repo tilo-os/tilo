@@ -999,6 +999,13 @@ impl ContentStore {
             .unwrap_or(false)
     }
 
+    /// Whether a read of the index asked what the store holds failed: a count over the answer
+    /// says it could not be taken rather than read as nothing held.
+    #[must_use]
+    pub fn held_read_failed(&self) -> bool {
+        self.files.hold_read_failed()
+    }
+
     /// Whether the store holds all of `hash`, asked from a thread that may wait on the disk: a
     /// count over many files asks this for each from one blocking step, rather than a step of
     /// the blocking pool per file.

@@ -1106,6 +1106,7 @@ d-glaogsbv-path = Pfad
 
 d-ih5smaws = Ordnerbeschriftung
     .w-waiting-for-the-files-service = Wartet auf den Dateidienst
+    .w-couldn-t-count-what-this-computer = Konnte nicht zählen, was dieser Computer hält
     .w-sign-in-again = Erneut anmelden
 
 d-bqd73x2x = Baumauftrag
