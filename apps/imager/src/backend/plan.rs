@@ -362,13 +362,7 @@ impl Capacity {
                         minimum_linux_btrfs_bytes(volume)?,
                     )
                 }
-                (None, None) => {
-                    let span = free_spans(&basis.disk, g)
-                        .into_iter()
-                        .max_by(|a, b| a.len().cmp(&b.len()).then(b.start.cmp(&a.start)))
-                        .unwrap_or(Span { start: 0, end: 0 });
-                    return Ok(Self::Free { span });
-                }
+                (None, None) => return Ok(Self::largest_free(basis, g)),
             };
         let c = basis
             .disk
@@ -424,6 +418,32 @@ impl Capacity {
         })
     }
 
+    fn largest_free(basis: &Basis, g: Geometry) -> Self {
+        let span = free_spans(&basis.disk, g)
+            .into_iter()
+            .max_by(|a, b| a.len().cmp(&b.len()).then(b.start.cmp(&a.start)))
+            .unwrap_or(Span { start: 0, end: 0 });
+        Self::Free { span }
+    }
+
+    // Keep the adjacent layout when it fits without resizing. For size
+    // bounds (no requested size), count the largest single usable extent.
+    fn prefer_free(self, basis: &Basis, g: Geometry, need: Option<u64>) -> Self {
+        if basis.linux_btrfs_volume.is_some()
+            && let Self::Shrinkable {
+                end, current_start, ..
+            } = &self
+            && need.is_none_or(|size| size > end.saturating_sub(*current_start))
+        {
+            let gap = Self::largest_free(basis, g);
+            if gap.max_lbas() >= self.max_lbas() || need.is_some_and(|size| gap.max_lbas() >= size)
+            {
+                return gap;
+            }
+        }
+        self
+    }
+
     fn max_lbas(&self) -> u64 {
         match self {
             Self::Free { span } => span.len(),
@@ -436,11 +456,22 @@ impl Capacity {
 
 /// Places staging and target on `basis`. Layout: `target | staging ESP | staging root`, contiguous
 /// and 1 MiB aligned. Without shrink facts the layout uses the largest existing free span; Windows
-/// and eligible Linux Btrfs pin it after the retained volume and shrink by exactly the shortfall.
+/// pins it after C:. Linux checks other gaps before shrinking an eligible Btrfs volume.
+/// Both shrink only by the shortfall adjacent to the retained volume.
 /// Partition GUIDs are pre-generated only when [`Basis::sets_partition_guids`]; the loader path
 /// defaults by architecture, and a caller holding `boot_binding.efi_path` applies
 /// [`with_loader_path`].
 pub fn compute(basis: &Basis, requirements: Requirements) -> Result<Plan, PlanError> {
+    compute_for_stage(basis, requirements, false)
+}
+
+/// A journaled shrink must reproduce the original placement even if a new
+/// installation would now use a separate gap. Always validate the volume.
+pub(crate) fn compute_for_stage(
+    basis: &Basis,
+    requirements: Requirements,
+    resume_shrink: bool,
+) -> Result<Plan, PlanError> {
     let g = Geometry::of(&basis.disk)?;
     if requirements.target_bytes < MIN_TARGET_BYTES {
         return Err(PlanError::Unsupported(
@@ -457,6 +488,11 @@ pub fn compute(basis: &Basis, requirements: Requirements) -> Result<Plan, PlanEr
     let root = g.lbas(requirements.staging_root_bytes);
     let need = checked_requirement_sum(g, &[target, esp, root])?;
     let capacity = Capacity::of(basis, g)?;
+    let capacity = if resume_shrink {
+        capacity
+    } else {
+        capacity.prefer_free(basis, g, Some(need))
+    };
     let available_bytes = g.bytes(capacity.max_lbas());
     let insufficient = || PlanError::InsufficientSpace {
         needed_bytes: g.bytes(need),
@@ -546,7 +582,7 @@ pub fn target_bounds(basis: &Basis, requirements: Requirements) -> Result<Target
             g.lbas(requirements.staging_root_bytes),
         ],
     )?;
-    let capacity = Capacity::of(basis, g)?;
+    let capacity = Capacity::of(basis, g)?.prefer_free(basis, g, None);
     let max_target = capacity.max_lbas().saturating_sub(staging);
     let min_target = g.lbas(MIN_TARGET_BYTES);
     if max_target < min_target {
@@ -940,6 +976,28 @@ pub mod tests {
                 assert_layout(&plan, r);
                 assert_eq!(plan.target_extent.first_lba, 2048);
             }
+        }
+
+        phase linux_prefers_a_gap_beyond_an_intervening_partition_before_resizing;
+        {
+            let mut basis = btrfs_basis();
+            let r = req(64 * GIB);
+            let plan = compute(&basis, r).unwrap();
+            assert_layout(&plan, r);
+            assert!(plan.shrink.is_none());
+            assert!(plan.target_extent.first_lba > basis.disk.partitions[3].last_lba);
+
+            let resumed = compute_for_stage(&basis, r, true).unwrap();
+            assert_layout(&resumed, r);
+            assert!(resumed.shrink.is_some());
+
+            basis.linux_btrfs_volume.as_mut().unwrap().supported_min_bytes = 350 * GIB;
+            let max = target_bounds(&basis, req(0)).unwrap().max_bytes;
+            assert!(max >= r.target_bytes);
+            let largest = compute(&basis, req(max)).unwrap();
+            assert_layout(&largest, req(max));
+            assert!(largest.shrink.is_none());
+            assert!(matches!(compute(&basis, req(max + MIB)), Err(PlanError::InsufficientSpace { .. })));
         }
 
         phase linux_btrfs_plans_use_supported_minimum_and_keep_linux_guids;

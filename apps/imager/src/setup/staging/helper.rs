@@ -772,14 +772,20 @@ impl Engine<'_> {
         let plan = self.plan();
         let target_bytes = plan.target_extent.lbas() * plan.basis.disk.sector_bytes;
         let facts = self.facts();
-        let expected = crate::backend::plan::compute(&plan.basis, facts.requirements(target_bytes))
-            .map(|p| crate::backend::plan::with_loader_path(p, &facts.efi_path))
-            .map_err(|e| {
-                Refusal::new(
-                    codes::REQUEST_INVALID,
-                    format!("the plan cannot be reproduced for this host: {e:?}"),
-                )
-            })?;
+        // load_record already matched the privileged journal to this plan digest.
+        let resume_shrink = self.record.is_some() && plan.shrink.is_some();
+        let expected = crate::backend::plan::compute_for_stage(
+            &plan.basis,
+            facts.requirements(target_bytes),
+            resume_shrink,
+        )
+        .map(|p| crate::backend::plan::with_loader_path(p, &facts.efi_path))
+        .map_err(|e| {
+            Refusal::new(
+                codes::REQUEST_INVALID,
+                format!("the plan cannot be reproduced for this host: {e:?}"),
+            )
+        })?;
         let mut comparable = plan.clone();
         comparable
             .staging_esp

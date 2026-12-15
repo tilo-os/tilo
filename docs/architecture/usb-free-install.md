@@ -13,7 +13,10 @@ Design decisions:
   Imager flow only. The live installer (`tilo-install`) still never resizes a
   filesystem; `docs/install-contract.json` keeps `resizesExistingFilesystems:
   false` for the installer and gains a separate Imager staging entry.
-- Linux hosts use existing unallocated space only in this iteration.
+- Linux uses unallocated space whenever a single gap fits the entire layout.
+  Only an eligible directly mounted Btrfs volume with reviewed resize bounds
+  can supply additional space. Discovering a volume during elevation cannot
+  add a resize to the reviewed plan.
 - Secure Boot must already be disabled. Imager explains how and can restart into
   firmware settings; it never changes key policy.
 
@@ -25,7 +28,7 @@ Imager (Windows or Linux, unprivileged)
   → download + verify internal bundle (existing worker)
   → consume: launch elevated staging helper with a request file
 Elevated staging helper (same Imager binary, --tilo-staging-helper)
-  revalidate probe facts → [Windows: shrink C:] → create staging ESP + staging root
+  revalidate probe facts → [reviewed NTFS or Btrfs shrink] → create staging ESP + staging root
   → write both component images → read back + hash → write handoff record
   → create owned Boot#### entry → set BootNext → record every step
 Imager
@@ -46,8 +49,16 @@ marked done *after* it is read back.
 ## 2. Disk layout
 
 The plan places everything in one contiguous extent. On Windows it is carved from
-the end of the shrunken system volume. On Linux it is an existing unallocated
-extent.
+the space after C:, shrinking C: only as needed. On Linux, if the gap after
+the retained Btrfs volume is too small, the planner checks other gaps first.
+For example, a partition between Linux and 110 GiB of free space does not
+force a resize for a 64 GiB target with 41 GiB of staging. The size selector
+uses the largest achievable contiguous extent and never adds separate gaps.
+
+If a reviewed Btrfs shrink is necessary, the helper shrinks the filesystem
+before the partition. The retained size must cover the supported minimum
+plus the reserve, rounded up to a MiB. An interrupted operation keeps its
+original placement only when the privileged journal matches the plan digest.
 
 ```
 [ … existing partitions … | C: (shrunk) | target free extent | staging ESP | staging root | … e.g. WinRE … ]
@@ -315,7 +326,8 @@ state `intended`, unless the action is `remove` for that operation.
   recorded `load_option_sha256`) and clears BootNext if it still points at it.
   It deletes both staging partitions (only if GUID, type and extent match the
   record). On Windows it extends C: back by the recorded shrink when the freed
-  space is contiguous. Each step is recorded.
+  space is contiguous. For a reviewed Linux resize it restores the partition
+  before growing the filesystem. Each step is recorded.
 
 ### Firmware adapter (shared encoding, platform I/O)
 

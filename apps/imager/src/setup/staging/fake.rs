@@ -1148,6 +1148,37 @@ mod tests {
     }
 
     #[test]
+    fn linux_stages_beyond_a_blocker_without_resizing_the_known_btrfs_root() {
+        let basis = plan::tests::btrfs_basis();
+        let mut p = FakePlatform::new(basis.disk, None);
+        p.btrfs = basis.linux_btrfs_volume;
+        let original = p.disk.partitions.clone();
+        let mut w = world(&p);
+        assert!(w.request.plan.shrink.is_none());
+        assert!(w.request.plan.target_extent.first_lba > original[3].last_lba);
+
+        // An unjournaled request cannot opt into the old shrink policy.
+        let reviewed = w.request.clone();
+        let facts = &w.authority.0;
+        w.request.plan = plan::with_loader_path(
+            plan::compute_for_stage(&basis_of(&p), facts.requirements(35 * GIB), true).unwrap(),
+            &facts.efi_path,
+        );
+        w.request.plan_sha256 = w.request.plan.digest().unwrap();
+        assert_eq!(
+            apply(&mut p, &w, Action::Stage).unwrap_err().code,
+            codes::REQUEST_INVALID
+        );
+        assert_eq!(p.mutations, 0);
+
+        w.request = reviewed;
+        apply(&mut p, &w, Action::Stage).unwrap();
+        assert_staged(&p, &w);
+        apply(&mut p, &w, Action::Remove).unwrap();
+        assert_eq!(p.disk.partitions, original);
+    }
+
+    #[test]
     fn elevation_discovers_the_retained_btrfs_root_on_a_free_space_install() {
         let mut basis = plan::tests::btrfs_basis();
         let mut volume = basis.linux_btrfs_volume.take().unwrap();
