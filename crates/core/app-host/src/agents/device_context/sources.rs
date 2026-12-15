@@ -1,6 +1,8 @@
 //! A handoff can use a few original passages from the same private scan.
 //! References are local to that scan. Never resolve them against a later one.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::{DeviceContextSections, clean_single_line, join_limited};
@@ -10,6 +12,10 @@ pub(in crate::agents) struct Passage<'a> {
     pub(super) id: &'a str,
     pub(super) at: &'a str,
     pub(super) text: String,
+    /// A due time or the last message in an aggregated thread cannot date
+    /// the quoted observation. Keep those passages available as background.
+    #[serde(skip)]
+    pub(super) observed_ms: Option<i64>,
 }
 
 /// Use structured indices, not markers found in the text of a mail or document.
@@ -28,7 +34,10 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
                 &e.start_iso,
                 format!(
                     "{} {} {} {}",
-                    e.title, e.end_iso, e.location, e.notes_excerpt
+                    e.title,
+                    instant(&e.end_iso),
+                    e.location,
+                    e.notes_excerpt
                 ),
             )
         }
@@ -78,10 +87,24 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
         }
         _ => return None,
     };
+    let dated = match kind {
+        "cal" | "rem" => false,
+        "msg" => sections.messages.as_ref()?.get(i)?.recent_snippets.len() == 1,
+        _ => true,
+    };
     Some(Passage {
         id,
         at,
         text: clean_single_line(&text, 1_500),
+        observed_ms: if dated {
+            tilo_failure::ignored!(
+                "An undated source cannot prove a later change",
+                at.parse::<jiff::Timestamp>().ok()
+            )
+            .map(jiff::Timestamp::as_millisecond)
+        } else {
+            None
+        },
     })
 }
 
@@ -104,6 +127,7 @@ pub(in crate::agents) fn cited_sources<'a>(
             id: row.id,
             at: row.at,
             text: String::new(),
+            observed_ms: None,
         };
         let space = serde_json::to_vec(&empty)
             .map_err(|_| TOO_MANY)?
@@ -162,24 +186,58 @@ pub(in crate::agents) fn cited_sources<'a>(
     Ok(out)
 }
 
-/// Only observed dates can demonstrate a new event after a dismissal.
-/// A future appointment or reminder is not when the fact was learned.
-pub(super) fn latest_observation(
+fn instant(value: &str) -> String {
+    value
+        .parse::<jiff::Timestamp>()
+        .map_or_else(|_| value.to_owned(), |at| at.to_string())
+}
+
+/// Only compare text actually offered to the worker. Keep each date with its
+/// passage so a fresh timestamp on an unchanged sibling cannot reopen work.
+pub(super) fn observed_passages(
     sections: &DeviceContextSections,
     refs: &[String],
+) -> BTreeMap<String, Option<i64>> {
+    let mut parts = BTreeMap::<String, Option<i64>>::new();
+    let Ok(passages) = cited_sources(sections, refs) else {
+        // Publishing the selection checks this same bound and returns the error.
+        return parts;
+    };
+    for p in passages {
+        let Some((kind, _)) = p.id.split_once('-') else {
+            continue;
+        };
+        let mut hash = blake3::Hasher::new();
+        hash.update(kind.as_bytes());
+        hash.update(&[0]);
+        if matches!(kind, "src:cal" | "src:rem") {
+            // An appointment or due time is part of the material, not a receipt.
+            hash.update(instant(p.at).as_bytes());
+            hash.update(&[0]);
+        }
+        let observed = p.observed_ms;
+        hash.update(p.text.as_bytes());
+        let fingerprint = hash.finalize().to_hex().to_string();
+        parts
+            .entry(fingerprint)
+            .and_modify(|at| *at = (*at).max(observed))
+            .or_insert(observed);
+    }
+    parts
+}
+
+pub(super) fn latest_observation(
+    passages: &BTreeMap<String, Option<i64>>,
     now_ms: i64,
 ) -> Option<String> {
-    refs.iter()
-        .filter(|id| !id.starts_with("src:cal-") && !id.starts_with("src:rem-"))
-        .filter_map(|id| {
-            // An undated passage cannot prove a later observation.
-            let Ok(at) = passage(sections, id)?.at.parse::<jiff::Timestamp>() else {
-                return None;
-            };
-            Some(at)
-        })
-        .filter(|at| at.as_millisecond() <= now_ms)
-        .max()
+    let at = passages
+        .values()
+        .flatten()
+        .copied()
+        .filter(|at| *at <= now_ms)
+        .max()?;
+    jiff::Timestamp::from_millisecond(at)
+        .ok()
         .map(|at| at.to_string())
 }
 
@@ -188,6 +246,123 @@ mod tests {
     use tilo_actions::remote::person_device_context::{FileProjectItem, NoteItem, ProfileData};
 
     use super::*;
+
+    #[test]
+    fn revision_tracks_only_the_cited_facts_not_their_positions_or_fetch_times() {
+        let note = |text: &str, at: &str| NoteItem {
+            excerpt: text.into(),
+            modified_iso: at.into(),
+            ..NoteItem::default()
+        };
+        let before = note(
+            "Zone   J. Deliver at the north gate.",
+            "2026-10-12T11:05:00Z",
+        );
+        let same = note("Zone J. Deliver at the north gate.", "2026-10-12T12:10:00Z");
+        let sibling = note("A separate request.", "2026-10-12T12:10:00Z");
+        let unrelated = note("No connection to these facts.", "2026-10-12T13:00:00Z");
+        let changed = note("Zone J. Deliver at the south gate.", "2026-10-12T12:10:00Z");
+        let digest = |notes: Vec<NoteItem>, ids: &[usize]| {
+            let sections = DeviceContextSections {
+                notes: Some(notes),
+                ..Default::default()
+            };
+            let refs: Vec<_> = ids.iter().map(|i| format!("src:note-{i:03}")).collect();
+            observed_passages(&sections, &refs)
+                .into_keys()
+                .collect::<Vec<_>>()
+        };
+        let initial = digest(vec![before, sibling.clone()], &[1, 2]);
+        assert_eq!(initial.len(), 2);
+        assert_eq!(
+            initial,
+            digest(vec![unrelated, sibling.clone(), same], &[2, 3, 2])
+        );
+        assert_ne!(initial, digest(vec![sibling, changed], &[1, 2]));
+    }
+
+    #[test]
+    fn equivalent_calendar_offsets_do_not_change_an_appointment() {
+        use tilo_actions::remote::person_device_context::{CalendarData, CalendarEventItem};
+        let event = |start: &str, end: &str| {
+            let sections = DeviceContextSections {
+                calendar: Some(CalendarData {
+                    events: vec![CalendarEventItem {
+                        title: "Route inspection".into(),
+                        start_iso: start.into(),
+                        end_iso: end.into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            observed_passages(&sections, &["src:cal-001".into()])
+        };
+        let original = event("2026-07-09T11:00:00Z", "2026-07-09T12:00:00Z");
+        assert_eq!(original.len(), 1);
+        assert_eq!(original.values().next(), Some(&None));
+        assert_eq!(
+            original,
+            event("2026-07-09T13:00:00+02:00", "2026-07-09T14:00:00+02:00")
+        );
+        assert_ne!(
+            original,
+            event("2026-07-09T11:00:00Z", "2026-07-09T12:15:00Z")
+        );
+    }
+
+    #[test]
+    fn a_recent_chat_does_not_date_every_snippet_in_the_thread() {
+        use tilo_actions::remote::person_device_context::MessageThreadItem;
+        let mut sections = DeviceContextSections {
+            messages: Some(vec![MessageThreadItem {
+                last_message_iso: "2026-04-01T13:00:00Z".into(),
+                recent_snippets: vec!["Original detail".into(), "An unrelated topic".into()],
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let shared = passage(&sections, "src:msg-001").unwrap();
+        assert!(shared.text.contains("Original detail"));
+        assert_eq!(shared.observed_ms, None);
+        sections.messages.as_mut().unwrap()[0]
+            .recent_snippets
+            .remove(0);
+        assert!(
+            passage(&sections, "src:msg-001")
+                .unwrap()
+                .observed_ms
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_difference_outside_the_shared_excerpt_cannot_trigger_identical_work() {
+        let text = "0123456789".repeat(120);
+        let notes = (1..=30)
+            .map(|i| NoteItem {
+                title: format!("Guide {i}"),
+                excerpt: text.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let mut sections = DeviceContextSections {
+            notes: Some(notes),
+            ..Default::default()
+        };
+        let refs: Vec<_> = (1..=30).map(|i| format!("src:note-{i:03}")).collect();
+        let original = observed_passages(&sections, &refs);
+        assert_eq!(original.len(), 30);
+        sections.notes.as_mut().unwrap().reverse();
+        assert_eq!(observed_passages(&sections, &refs), original);
+        sections.notes.as_mut().unwrap()[5]
+            .excerpt
+            .push_str("Unseen appendix");
+        assert_eq!(observed_passages(&sections, &refs), original);
+        "New starting point".clone_into(&mut sections.notes.as_mut().unwrap()[5].title);
+        assert_ne!(observed_passages(&sections, &refs), original);
+    }
 
     #[test]
     fn the_final_correction_keeps_its_passage_even_after_long_escaped_text() {

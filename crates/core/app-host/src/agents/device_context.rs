@@ -2549,7 +2549,11 @@ impl ServerAgents {
                 } else if update_due {
                     state = OpenLoopState::Open;
                 }
-                state.is_active().then(|| DistilledOpenLoop {
+                if !state.is_active() {
+                    return None;
+                }
+                let passages = sources::observed_passages(&pending.sections, &item.source_refs);
+                Some(DistilledOpenLoop {
                     prior_loop_id: prior.map(|it| it.id.clone()),
                     review_at_ms: review_at_ms.filter(|at| *at > reviewed_at_ms),
                     area: item.area.clone(),
@@ -2564,7 +2568,8 @@ impl ServerAgents {
                     } else {
                         item.suggested_action.clone()
                     },
-                    evidence_date_iso: sources::latest_observation(&pending.sections, &item.source_refs, now_ms).unwrap_or_default(),
+                    evidence_date_iso: sources::latest_observation(&passages, reviewed_at_ms).unwrap_or_default(),
+                    passages,
                     source_refs: item.source_refs.clone(),
                     provenance: item.provenance.clone(),
                     whose_move: if update_due { "principal-owes-reply".into() } else { item.whose_move.clone() },

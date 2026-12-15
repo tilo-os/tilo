@@ -1937,6 +1937,8 @@ impl PersonServices {
                 answer(&self.load_device_open_loops(person).map(|mut book| {
                     for item in &mut book.items {
                         open_loops::scope_link(item, workspace);
+                        item.material_digest = None;
+                        item.passage_digests.clear();
                     }
                     book.view(args.include_closed, DeviceContextRuntime::now_ms())
                 }))
@@ -1954,6 +1956,8 @@ impl PersonServices {
                     .await
                     .map(|mut result| {
                         open_loops::scope_link(&mut result.item, workspace);
+                        result.item.material_digest = None;
+                        result.item.passage_digests.clear();
                         result
                     }),
             ),

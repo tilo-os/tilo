@@ -247,6 +247,8 @@ wire_structs! {
         @opt resolved_at_ms: Option<i64>, @str resolved_evidence: String, @str resolved_by: String,
         @opt snoozed_until_ms: Option<i64>, @opt review_at_ms: Option<i64>,
         @opt linked_proposal_id: Option<String>, @opt linked_task: Option<OpenLoopTask>,
+        // Host-only fingerprints of the last observation and the passages in it.
+        @opt material_digest: Option<String>, @vec passage_digests: Vec<String>,
         @vec source_refs: Vec<String>, @str provenance: String, @str whose_move: String, @str deadline_kind: String,
     }
     camel_def StrategicPlanItem {

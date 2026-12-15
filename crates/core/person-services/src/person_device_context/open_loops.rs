@@ -37,6 +37,9 @@ pub struct DistilledOpenLoop {
     pub watch_for: String,
     pub suggested_action: String,
     pub evidence_date_iso: String,
+    /// Fingerprints of the cited passages with the time each was observed.
+    /// A calendar start or due date is not an observation time.
+    pub passages: BTreeMap<String, Option<i64>>,
     pub review_at_ms: Option<i64>,
     pub source_refs: Vec<String>,
     pub provenance: String,
@@ -209,8 +212,49 @@ fn evidence_text(evidence: &str, refs: &[String]) -> String {
 /// should not cause another turn. Source authority is checked separately.
 #[must_use]
 pub fn evidence_hash(item: &OpenLoopItem) -> String {
-    let text = evidence_text(&item.opened_evidence, &item.source_refs);
-    blake3::hash(text.as_bytes()).to_hex().to_string()
+    item.material_digest.clone().unwrap_or_else(|| {
+        let text = evidence_text(&item.opened_evidence, &item.source_refs);
+        blake3::hash(text.as_bytes()).to_hex().to_string()
+    })
+}
+
+fn already_seen(item: &OpenLoopItem, next: &DistilledOpenLoop) -> bool {
+    !next.passages.is_empty()
+        && next
+            .passages
+            .keys()
+            .all(|p| item.passage_digests.contains(p))
+}
+
+/// Keep the accepted revision intact when an older task first learns its
+/// source fingerprints. After that, model phrasing is irrelevant. Omitting
+/// one of several passages is not evidence of a change to any of them.
+fn record_passages(item: &mut OpenLoopItem, next: &DistilledOpenLoop) {
+    let delivered = item
+        .linked_task
+        .as_ref()
+        .is_some_and(|link| item.material_digest.as_deref() == Some(link.evidence_hash.as_str()));
+    if next.passages.is_empty()
+        || (already_seen(item, next)
+            && (next.passages.len() == item.passage_digests.len() || delivered))
+    {
+        return;
+    }
+    let mut hash = blake3::Hasher::new();
+    for fingerprint in next.passages.keys() {
+        hash.update(fingerprint.as_bytes());
+        hash.update(&[0]);
+    }
+    let revision = if item.material_digest.is_none()
+        && let Some(link) = &item.linked_task
+        && link.evidence_hash == evidence_hash(item)
+    {
+        link.evidence_hash.clone()
+    } else {
+        hash.finalize().to_hex().to_string()
+    };
+    item.material_digest = Some(revision);
+    item.passage_digests = next.passages.keys().cloned().collect();
 }
 
 fn draftable(item: &OpenLoopItem) -> bool {
@@ -489,16 +533,28 @@ fn evidence_after(
     now_ms: i64,
 ) -> bool {
     let date = cand.evidence_date_iso.trim();
-    let Some(day) = parse_iso_day(date) else {
-        return false;
-    };
-    if date.len() == 10 {
-        return day > after_ms.div_euclid(86_400_000) && day <= now_ms.div_euclid(86_400_000);
+    if date.len() == 10 && item.passage_digests.is_empty() && cand.passages.is_empty() {
+        // Older observations record only the day. They cannot establish
+        // that anything changed on the same day as the decision.
+        return parse_iso_day(date).is_some_and(|day| {
+            day > after_ms.div_euclid(86_400_000) && day <= now_ms.div_euclid(86_400_000)
+        });
     }
     let mut words = evidence_words(&cand.opened_evidence, &cand.source_refs).peekable();
     if cand.provenance != "source-verified"
         || !cand.source_refs.iter().any(|id| id.starts_with("src:"))
         || words.peek().is_none()
+    {
+        return false;
+    }
+    if !item.passage_digests.is_empty() {
+        // A new fetch time on old text cannot lend its date to an older edit.
+        return cand.passages.iter().any(|(digest, at)| {
+            !item.passage_digests.contains(digest)
+                && at.is_some_and(|at| after_ms < at && at <= now_ms)
+        });
+    }
+    if parse_iso_day(date).is_none()
         || words.eq(evidence_words(&item.opened_evidence, &item.source_refs))
         || date.get(10..11) != Some("T")
         || date.get(13..14) != Some(":")
@@ -618,6 +674,8 @@ impl OpenLoopsBook {
             // Respect an explicit closure, dismissal or snooze. Its original
             // evidence and the model's proposed next steps are no longer usable.
             item.opened_evidence.clear();
+            item.material_digest = None;
+            item.passage_digests.clear();
             item.suggested_action.clear();
             item.watch_for.clear();
             item.source_refs.clear();
@@ -996,20 +1054,24 @@ impl OpenLoopsBook {
             let verified =
                 item.provenance == "source-verified" && candidate.provenance == "source-verified";
             let cited = verified
-                && candidate.source_refs.iter().any(|id| {
-                    id.starts_with("src:")
-                        && (item.source_refs.contains(id)
-                            || (item.state.is_closed()
-                                && item.resolved_evidence.contains(&format!("[{id}]"))))
-                });
+                && (candidate
+                    .passages
+                    .keys()
+                    .any(|p| item.passage_digests.contains(p))
+                    || candidate.source_refs.iter().any(|id| {
+                        id.starts_with("src:")
+                            && (item.source_refs.contains(id)
+                                || (item.state.is_closed()
+                                    && item.resolved_evidence.contains(&format!("[{id}]"))))
+                    }));
             let repeated = verified
-                && evidence_words(&item.opened_evidence, &item.source_refs)
-                    .next()
-                    .is_some()
-                && evidence_words(&item.opened_evidence, &item.source_refs).eq(evidence_words(
-                    &candidate.opened_evidence,
-                    &candidate.source_refs,
-                ));
+                && (already_seen(item, candidate)
+                    || evidence_words(&item.opened_evidence, &item.source_refs)
+                        .next()
+                        .is_some()
+                        && evidence_words(&item.opened_evidence, &item.source_refs).eq(
+                            evidence_words(&candidate.opened_evidence, &candidate.source_refs),
+                        ));
             // A person can close an item by title before its first observation.
             let compatible = exact || ((cited || repeated) && same_domain(&prior_scope, &scope));
             if item.source != DIRECT_RESOLUTION && !compatible {
@@ -1105,9 +1167,10 @@ impl OpenLoopsBook {
             // status. These three fields describe one piece of evidence.
             ex.opened_evidence = opened_evidence;
             ex.source_refs.clone_from(&cand.source_refs);
+            record_passages(ex, cand);
             ex.provenance = clean_line(&cand.provenance, 32);
             apply_non_empty(&mut ex.watch_for, watch_for);
-            apply_non_empty(&mut ex.suggested_action, suggested_action);
+            ex.suggested_action = suggested_action;
             apply_non_empty(&mut ex.evidence_date_iso, evidence_date_iso);
             apply_non_empty(&mut ex.whose_move, clean_line(&cand.whose_move, 32));
             apply_non_empty(&mut ex.deadline_kind, clean_line(&cand.deadline_kind, 32));
@@ -1118,7 +1181,7 @@ impl OpenLoopsBook {
             if self.items.iter().any(|it| it.id == id) {
                 id = short_id("loop-", LOOP_ID_DIGITS);
             }
-            let item = OpenLoopItem {
+            let mut item = OpenLoopItem {
                 id,
                 fingerprint: fp,
                 area,
@@ -1140,11 +1203,14 @@ impl OpenLoopsBook {
                 review_at_ms: cand.review_at_ms,
                 linked_proposal_id: None,
                 linked_task: None,
+                material_digest: None,
+                passage_digests: Vec::new(),
                 source_refs: cand.source_refs.clone(),
                 provenance: clean_line(&cand.provenance, 32),
                 whose_move: clean_line(&cand.whose_move, 32),
                 deadline_kind: clean_line(&cand.deadline_kind, 32),
             };
+            record_passages(&mut item, cand);
             matched.insert(item.id.clone());
             self.items.push(item);
         }
@@ -1324,6 +1390,8 @@ impl OpenLoopsBook {
                 review_at_ms: None,
                 linked_proposal_id: None,
                 linked_task: None,
+                material_digest: None,
+                passage_digests: Vec::new(),
                 source_refs: Vec::new(),
                 provenance: String::new(),
                 whose_move: String::new(),
@@ -2854,6 +2922,121 @@ mod tests {
         assert_eq!(decision.state, OpenLoopState::Dismissed);
         assert!(decision.linked_task.is_none());
         assert!(decision.opened_evidence.is_empty());
+    }
+
+    #[test]
+    fn the_first_digest_does_not_resubmit_older_work_and_changed_material_needs_no_new_summary() {
+        let mut book = OpenLoopsBook::default();
+        let original = observation("The exact course length is listed in the schedule.");
+        let initial = book
+            .reconcile_distillation(std::slice::from_ref(&original), &[], 1)
+            .active
+            .remove(0);
+        assert!(book.bind_task("team", &initial, "route").0);
+        let old = serde_json::to_value(&book).unwrap();
+        assert!(old["items"][0].get("materialDigest").is_none());
+        let mut book: OpenLoopsBook = serde_json::from_value(old).unwrap();
+        let mut current = original;
+        current.passages.insert("first".into(), Some(1));
+        let observed = book.reconcile_distillation(std::slice::from_ref(&current), &[], 2);
+        assert!(observed.follow_up.is_empty());
+        let before = &observed.active[0];
+        let link = before.linked_task.clone().unwrap();
+        assert_eq!(evidence_hash(before), link.evidence_hash);
+        assert_eq!(before.passage_digests, ["first"]);
+
+        // Reload, rephrase the observation, relabel the source and move its slot.
+        let mut book: OpenLoopsBook =
+            serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        current.opened_evidence = "The distance is in the programme.".into();
+        current.prior_loop_id = Some(initial.id.clone());
+        current.source = "Route guide".into();
+        current.source_refs = vec!["src:note-003".into()];
+        current.passages.insert("first".into(), Some(3));
+        let unchanged = book.reconcile_distillation(std::slice::from_ref(&current), &[], 3);
+        assert!(unchanged.follow_up.is_empty() && unchanged.newly_opened.is_empty());
+        assert_eq!(unchanged.active.len(), 1);
+        assert_eq!(unchanged.active[0].linked_task.as_ref(), Some(&link));
+
+        // Now only the underlying source changes. The summary is identical.
+        current.passages = BTreeMap::from([("second".into(), Some(4))]);
+        let revised = book.reconcile_distillation(std::slice::from_ref(&current), &[], 4);
+        assert_eq!(revised.follow_up.len(), 1);
+        let change = &revised.follow_up[0];
+        assert_eq!(change.linked_task.as_ref(), Some(&link));
+        assert_ne!(evidence_hash(change), link.evidence_hash);
+        assert!(book.bind_task("team", change, "route").0);
+        assert!(
+            book.reconcile_distillation(&[current], &[], 5)
+                .follow_up
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_deferred_addition_cannot_be_acknowledged_after_it_disappears() {
+        let mut book = OpenLoopsBook::default();
+        let mut one = observation("Use the field guide.");
+        one.passages.insert("guide".into(), Some(1));
+        let first = book
+            .reconcile_distillation(std::slice::from_ref(&one), &[], 1)
+            .active
+            .remove(0);
+        assert!(book.bind_task("team", &first, "instructions").0);
+        let mut both = one.clone();
+        both.passages.insert("amendment".into(), Some(2));
+        both.source_refs.push("src:note-002".into());
+        let pending = book
+            .reconcile_distillation(std::slice::from_ref(&both), &[], 2)
+            .follow_up
+            .remove(0);
+        assert!(
+            book.reconcile_distillation(std::slice::from_ref(&one), &[], 3)
+                .follow_up
+                .is_empty()
+        );
+        assert!(!book.bind_task("team", &pending, "instructions").0);
+        let again = book
+            .reconcile_distillation(&[both], &[], 4)
+            .follow_up
+            .remove(0);
+        assert_eq!(evidence_hash(&pending), evidence_hash(&again));
+        assert!(book.bind_task("team", &again, "instructions").0);
+        assert!(
+            book.reconcile_distillation(&[one], &[], 5)
+                .follow_up
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn reopening_needs_new_material_with_its_own_recent_date() {
+        let mut book = OpenLoopsBook::default();
+        let mut event = observation("Read the revised plan.");
+        event.passages = BTreeMap::from([("a".into(), Some(1)), ("b".into(), Some(2))]);
+        event.source_refs.push("src:note-002".into());
+        let opened = book.reconcile_distillation(std::slice::from_ref(&event), &[], 3);
+        let id = &opened.active[0].id;
+        book.resolve(&resolve_req(id, "dismissed", "Already done"), "person", 4)
+            .unwrap();
+        event.opened_evidence = "A request to review the plan.".into();
+        event.source_refs = vec!["src:note-008".into()];
+        event.source = "Project outline".into();
+        event.passages = BTreeMap::from([("a".into(), Some(5))]);
+        let check = |book: &mut OpenLoopsBook, event: &DistilledOpenLoop| {
+            let result = book.reconcile_distillation(std::slice::from_ref(event), &[], 6);
+            assert!(result.active.is_empty() && result.newly_opened.is_empty());
+        };
+        check(&mut book, &event);
+        event.source_refs.push("src:note-009".into());
+        for at in [None, Some(2), Some(4), Some(7)] {
+            event.passages.insert("changed".into(), at);
+            check(&mut book, &event);
+        }
+        event.passages.insert("changed".into(), Some(6));
+        let new = book.reconcile_distillation(&[event], &[], 6);
+        assert_eq!(new.newly_opened.len(), 1);
+        assert_eq!(&new.newly_opened[0].id, id);
     }
 
     #[test]
