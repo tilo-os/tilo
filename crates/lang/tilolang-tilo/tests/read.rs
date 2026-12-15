@@ -77,24 +77,7 @@ const BROWSER: &str = tilo_app_id::apps::BROWSER;
 /// The window's incoming data includes a download under a private page and an
 /// activity entry under an ordinary one.
 fn browser_records() -> (Replica, ResourceRef, ResourceRef, ResourceRef, ResourceRef) {
-    let (ada, _) = Replica::new(
-        "ada",
-        Workspace::new(),
-        &[
-            (
-                include_str!("../../tilolang/tests/fixtures/file_explorer.tl"),
-                "",
-            ),
-            (
-                include_str!("../../tilolang/tests/fixtures/print_centre.tl"),
-                "",
-            ),
-            (
-                include_str!("../../../../apps/tl/browser/app.tl"),
-                include_str!("../../../../apps/tl/browser/app.ids"),
-            ),
-        ],
-    );
+    let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::BROWSER_SET);
     let root = ada.root(BROWSER);
     let meta = ada.host.package(BROWSER).unwrap().meta;
     let page = |action| made(&ada.call(BROWSER, action, vec![Value::resource(&root)]));

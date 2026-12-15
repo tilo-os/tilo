@@ -465,24 +465,7 @@ fn the_browser_header_distinguishes_pages_bookmarks_and_mixed_activity() {
     use tilolang_runtime::ids::MemberId;
     use tilolang_runtime::origin::OriginWrite;
 
-    let (ada, _) = Replica::new(
-        "ada",
-        Workspace::new(),
-        &[
-            (
-                include_str!("../../tilolang/tests/fixtures/file_explorer.tl"),
-                "",
-            ),
-            (
-                include_str!("../../tilolang/tests/fixtures/print_centre.tl"),
-                "",
-            ),
-            (
-                include_str!("../../../../apps/tl/browser/app.tl"),
-                include_str!("../../../../apps/tl/browser/app.ids"),
-            ),
-        ],
-    );
+    let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::BROWSER_SET);
     // A new change in the same second as one already seen must still count.
     ada.host.set_clock(|| "2026-10-30T09:10:00Z".to_owned());
     let browser = Value::resource(&ada.root(BROWSER));

@@ -115,6 +115,22 @@ pub const TASKS: (&str, &str) = (
 /// package compiles against the ones loaded before it.
 pub const TASKS_SET: &[(&str, &str)] = &[CONTACTS, DISCUSSION, NOTES, TASKS];
 
+/// Browser and the file and print services its page actions use, in load order.
+pub const BROWSER_SET: &[(&str, &str)] = &[
+    (
+        include_str!("../../tilolang/tests/fixtures/file_explorer.tl"),
+        "",
+    ),
+    (
+        include_str!("../../tilolang/tests/fixtures/print_centre.tl"),
+        "",
+    ),
+    (
+        include_str!("../../../../apps/tl/browser/app.tl"),
+        include_str!("../../../../apps/tl/browser/app.ids"),
+    ),
+];
+
 /// The Weather package (`apps/tl/weather`), and the places it follows.
 pub const WEATHER: (&str, &str) = (
     include_str!("../../../../apps/tl/weather/app.tl"),
