@@ -921,8 +921,8 @@ action read_page(
     from: Option<Int> = .none,
     frame: Option<Text> = .none,
 ) -> Answer uses page (icon: .eye, label: "Read the page") {
-    let request = json.encode(Ask(op: "outline", from: from, frame: frame))
-    ask_page(p, request)
+    let request = Ask(op: "outline", from: from, frame: frame)
+    read_report(page.call(json.encode(request)), request.op)
 }
 
 /// What changed on the page since the last read: the lines added and removed, or the whole
@@ -931,8 +931,8 @@ action read_page_changes(p: Page, frame: Option<Text> = .none) -> Answer uses pa
     icon: .eye,
     label: "Read what changed",
 ) {
-    let request = json.encode(Ask(op: "changes", frame: frame))
-    ask_page(p, request)
+    let request = Ask(op: "changes", frame: frame)
+    read_report(page.call(json.encode(request)), request.op)
 }
 
 /// What a click at a point would hit, through overlays and banners, and the element holding it.
@@ -985,15 +985,15 @@ action read_page_network(p: Page, since: Option<Int> = .none) -> Answer uses pag
 /// Who did what in the page, after `since`. Read `data.entries` and continue from
 /// `data.next` while `data.more` is true.
 action read_page_record(p: Page, since: Option<Int> = .none) -> Answer uses page {
-    let request = json.encode(Ask(op: "log", since: since))
-    ask_page(p, request)
+    let request = Ask(op: "log", since: since)
+    read_report(page.call(json.encode(request)), request.op)
 }
 
 /// Every field of the document in `data.fields`, with what it holds now and who set it.
 /// A secret is listed by length.
 action read_page_fields(p: Page, frame: Option<Text> = .none) -> Answer uses page {
-    let request = json.encode(Ask(op: "fields", frame: frame))
-    ask_page(p, request)
+    let request = Ask(op: "fields", frame: frame)
+    read_report(page.call(json.encode(request)), request.op)
 }
 
 /// Every field of the element, with what it holds and who set it: the value a page's field
@@ -3164,16 +3164,10 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
             return Answer(message: raw)
         }
     }
-    let ok = json_flag(value, "ok")
-    let record: Option<PageRecord> = if let held = json_field(value, "record") {
-        match json.decode<PageRecord>(json.encode(held)) {
-            .ok(note) => .some(note),
-            .err(why) => {
-                return Answer(code: "invalid_record", message: why)
-            }
-        }
-    } else { .none }
-    let step: Option<PageEntry> = if p.private_window { .none } else { own_entry(value, record) }
+    let answer = page_report(value, op)
+    let step: Option<PageEntry> = if p.private_window {
+        .none
+    } else { own_entry(value, answer.record) }
     if let entry = step {
         // Keep only metadata in the device-local resource. The page's answers, typed text,
         // selected values, URLs and failure messages can all contain private information.
@@ -3197,6 +3191,28 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
             ),
         )
     }
+    answer
+}
+
+/// Read-only actions call the engine with a fixed request and return its answer directly.
+fn read_report(raw: Text, op: Text) -> Answer {
+    match json.parse(raw) {
+        .ok(value) => page_report(value, op),
+        .err(_) => Answer(message: raw),
+    }
+}
+
+/// The window's answer to a read or an operation, including this caller's notifications.
+fn page_report(value: json.Value, op: Text) -> Answer {
+    let ok = json_flag(value, "ok")
+    let record: Option<PageRecord> = if let held = json_field(value, "record") {
+        match json.decode<PageRecord>(json.encode(held)) {
+            .ok(note) => .some(note),
+            .err(why) => {
+                return Answer(code: "invalid_record", message: why)
+            }
+        }
+    } else { .none }
     // A find puts the element it found in its findings, not in the reading.
     let found = json_field(value, "data") ?? value
     let data: Option<PageReview> = if ok and (op == "log" or op == "fields") {

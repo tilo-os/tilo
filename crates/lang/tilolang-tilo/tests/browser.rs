@@ -883,6 +883,101 @@ pub(crate) mod cases {
     }
 
     #[test]
+    fn the_package_and_live_window_agree_on_which_page_actions_need_changes() {
+        use std::sync::Arc;
+        use tilo_actions::ActionKind::{Outside, Read, Undoable};
+        use tilolang_runtime::SourceWords;
+        use tilolang_tilo::meta::MetaExt as _;
+        use tilolang_tilo::publish::{Planner, action_type};
+
+        let b = Browser::new();
+        let meta = b.app.meta();
+        let kind = meta.kind_of("Page");
+        let page = tilolang_tilo::surface::package_surfaces(meta, &SourceWords)
+            .into_iter()
+            .find(|surface| surface.kind == kind)
+            .expect("the package publishes Page");
+        let planner: Arc<dyn Planner> = Arc::new(NoPlanner);
+        for (name, expected) in [
+            ("read_page", Read),
+            ("read_page_changes", Read),
+            ("read_page_fields", Read),
+            ("read_page_record", Read),
+            ("ask_page", Undoable),
+            ("fill_page", Undoable),
+            ("click_page", Undoable),
+            ("navigate", Undoable),
+            ("read_back_history", Undoable),
+            ("refresh_page", Undoable),
+            ("let_leave", Outside),
+        ] {
+            let action = meta.action_named(name).unwrap();
+            let packaged = page.verbs.iter().find(|verb| verb.id == action.id).unwrap();
+            let live = action_type(meta, &kind, action, &planner, &SourceWords);
+            assert_eq!(packaged.kind, expected, "{name} in the package");
+            assert_eq!(live.contract.kind, expected, "{name} in the window");
+            assert!(
+                live.contract.uses_window_page(),
+                "{name} must reach the exact window"
+            );
+        }
+    }
+
+    #[test]
+    fn inspections_return_the_live_result_without_creating_a_page_version() {
+        let b = Browser::new();
+        let reader = Actor::from(tilolang_runtime::ids::MemberId::agent("reader", "me"));
+        let before = b.rt.versions(&b.opened).unwrap();
+        let outline = b.page_answer(
+            &reader,
+            "read_page",
+            &[
+                ("from", Value::some(Value::Int(2))),
+                ("frame", Value::some(Value::text("1"))),
+            ],
+            json!({"ok":true, "outline":"2. Delivery", "url":"https://shop.example.org/"}),
+        );
+        assert_eq!(outline["outline"], "2. Delivery");
+        assert_eq!(b.page.last()["from"], 2);
+        assert_eq!(b.page.last()["frame"], "1");
+        let changes = b.page_answer(
+            &reader,
+            "read_page_changes",
+            &[("frame", Value::some(Value::text("1")))],
+            json!({"ok":true,"outline":"+ Town: Graz"}),
+        );
+        assert_eq!(changes["outline"], "+ Town: Graz");
+        let fields = b.page_answer(
+            &reader,
+            "read_page_fields",
+            &[],
+            json!({"ok":true,"data":{"fields":[{"name":"Town","role":"textbox",
+                "element":"d1e2","value":"Graz","set":{"how":"input"}}]}}),
+        );
+        assert_eq!(fields["data"]["fields"][0]["value"], "Graz");
+        let log = b.page_answer(
+            &reader,
+            "read_page_record",
+            &[("since", Value::some(Value::Int(3)))],
+            json!({"ok":true,"data":{"entries":[{"seq":4,"time_ms":1_780_000_000_208_i64,
+                "how":"input","actor":"","ok":true,"target":{"name":"Town"}}],"next":4}}),
+        );
+        assert_eq!(b.page.last()["since"], 3);
+        assert_eq!(log["data"]["entries"][0]["target"]["name"], "Town");
+        assert_eq!(b.page.ops(), ["outline", "changes", "fields", "log"]);
+        let refused = b.page_answer(
+            &reader,
+            "read_page",
+            &[],
+            json!({"error":"This page is private"}),
+        );
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["message"], "This page is private");
+        assert_eq!(b.rt.versions(&b.opened).unwrap(), before);
+        assert_eq!(b.read(&b.opened, "steps"), Value::List(vec![]));
+    }
+
+    #[test]
     fn two_agents_share_the_record_and_see_the_current_fields_and_their_own_changes() {
         let b = Browser::new();
         b.page.visitor.set(true);
