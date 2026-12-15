@@ -1,6 +1,7 @@
 # tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
 Book = defhqkyd
 Book.added = sthxrdo4
+Book.archived_by = ac7lk32t
 Book.author = hzsemqyf
 Book.catalogue_urls = clpkuup2
 Book.chapters = s4t4ogtx
@@ -111,6 +112,8 @@ annotations_panel.draft = tjnewqly
 annotations_panel.editing = ttvzavzk
 annotations_panel.original = hskj5nxu
 annotations_panel.replying = jczob6p6
+archive_books = 56ckjfuj
+archived = d6erbolp
 author_of = oxaurbg7
 bands_from = hh2c22mb
 bands_of = gbcjyk6c

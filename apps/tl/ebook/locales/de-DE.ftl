@@ -602,6 +602,11 @@ d-yseykhty = Bibliothek
     .w-hide-finished = Beendete ausblenden
     .w-sort-and-display = Sortieren und anzeigen
     .w-large-covers = Große Buchcover
+    .w-my-archive = Mein Archiv
+    .w-your-archive-is-empty = Dein Archiv ist leer
+    .w-move-books-here-from-their-menu = Verschiebe Bücher über ihr Menü hierher. Leseposition und Notizen bleiben erhalten.
+    .w-all-your-books-are-archived = Alle deine Bücher sind archiviert
+    .w-open-my-archive = Mein Archiv öffnen
     .w-favorites = Favoriten
     .w-reading = In Arbeit
     .w-finished = Gelesen
@@ -628,6 +633,8 @@ d-yseykhty = Bibliothek
     .w-read = Lesen
     .w-book-details = Buchdetails
     .w-favorite = Favorit
+    .w-return-to-my-shelf = Zurück in mein Regal
+    .w-move-to-my-archive = In mein Archiv verschieben
     .w-collections = Sammlungen
     .w-remove-from-shared-library = Aus gemeinsamer Bibliothek entfernen…
     .w-save = Speichern
@@ -823,6 +830,8 @@ d-tntic6tx = Buchseite
     .w-comment-options = Kommentaroptionen
     .w-send-comment = Kommentar senden
     .w-favorite = Favorit
+    .w-return-to-my-shelf = Zurück in mein Regal
+    .w-move-to-my-archive = In mein Archiv verschieben
     .w-collections = Sammlungen…
     .w-collections-2 = Sammlungen
     .w-these-books-are-no-longer-in = Diese Bücher sind nicht mehr in der Bibliothek
@@ -1235,3 +1244,14 @@ d-vdiihzqf-removed = Entfernt
 d-vdiihzqf-name = Name
 
 d-22eak6oe = Bücher organisieren~present
+
+d-ac7lk32t = Archiviert von
+
+d-defhqkyd-filter-archived_by = Archiviert von
+
+d-56ckjfuj = Bücher archivieren
+    .did = Archiv aktualisiert
+
+d-56ckjfuj-books = Bücher
+
+d-56ckjfuj-archive = Archivieren

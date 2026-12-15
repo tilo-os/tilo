@@ -688,7 +688,7 @@ action open_window(resource: host.Resource) {
                 "drop_books",
                 books.args(
                     "drop_books",
-                    &[("lib", Value::resource(&books.lib)), ("files", Value::List(vec![book, picture]))],
+                    &[("lib", Value::resource(&books.lib)), ("files", Value::List(vec![book.clone(), picture]))],
                 ),
             );
             assert_eq!(
@@ -696,6 +696,16 @@ action open_window(resource: host.Resource) {
                 serde_json::json!(1),
                 "the EPUB is added and the picture is not"
             );
+            let original = books.opened_books().pop().unwrap();
+            books.call("archive_books", books.args("archive_books", &[
+                ("books", Value::List(vec![Value::resource(&original)])),
+                ("archive", Value::Bool(true)),
+            ]));
+            assert!(books.opened_books().is_empty());
+            books.call("drop_books", books.args("drop_books", &[
+                ("lib", Value::resource(&books.lib)), ("files", Value::List(vec![book])),
+            ]));
+            assert_eq!(books.opened_books(), vec![original], "re-adding restores the same book");
         }
 
         phase a_passage_is_highlighted_with_its_words;
@@ -1774,6 +1784,24 @@ action open_window(resource: host.Resource) {
             };
             select(&mut window, "favorites");
             assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2, "both editions are favorites");
+            press(&mut window, "Select books");
+            press(&mut window, "Select all");
+            act(&mut window, "ui.MenuItem", "Move to my archive", "choose");
+            assert!(books.opened_books().is_empty());
+            let mut peer = books.rt.open_view(&agent("scribe"), &books.app.view("library"),
+                vec![Value::resource(&books.lib)]).unwrap();
+            peer.set_lazy_rows(false).unwrap();
+            assert_eq!(of_kind(peer.tree(), "ui.MediaCard").len(), 2, "another reader keeps both editions");
+            select(&mut window, "all");
+            let empty = of_kind(window.tree(), "ui.EmptyState")[0].key.clone();
+            window.fire(&empty, "act").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2);
+            press(&mut window, "Select books");
+            press(&mut window, "Select all");
+            act(&mut window, "ui.MenuItem", "Return to my shelf", "choose");
+            select(&mut window, "favorites");
+            assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2, "favorites survived the archive");
             press(&mut window, "Select books");
             press(&mut window, "Select all");
             books.call("collect_book", books.args("collect_book", &[

@@ -23,6 +23,7 @@ type Book (untitled: "Untitled book") {
     /// The address of its cover's picture, when the package carries one.
     cover: Text = ""
     favorites: Set<Actor>
+    archived_by: Set<Actor>
     groups: Set<Text>
     added: Date
     imported_at: Option<Time> = .none
@@ -217,6 +218,21 @@ action toggle_favorite(b: Book) (icon: .star, did: "changed favorites") {
 action favorite_books(books: List<Book>, favorite: Bool) (did: "changed favorites") {
     for b in books {
         if b.favorites.any(w -> w == invoker) != favorite { toggle_favorite(b) }
+    }
+}
+
+fn archived(b: Book, who: Actor) -> Bool {
+    b.archived_by.any(w -> w == who)
+}
+
+action archive_books(books: List<Book>, archive: Bool) (
+    icon: .archive,
+    did: "updated the archive",
+) {
+    for b in books {
+        if archive != archived(b, invoker) {
+            if archive { b.archived_by.add(invoker) } else { b.archived_by.remove(invoker) }
+        }
     }
 }
 
@@ -445,6 +461,9 @@ action import_books(
     )
     for file in epubs {
         let b = open_book(lib, file)
+        // Explicitly adding an archived EPUB returns the same copy to this
+        // reader's shelf. A folder scan leaves each reader's archive alone.
+        if archived(b, invoker) { archive_books([b], false) }
         if let g = group { set_membership(b, g, true) }
         if open_single and files.len() == 1 {
             return .some(b)
@@ -920,8 +939,16 @@ fn resume_location(b: Book, who: Actor) -> List<Int> {
 /// The books the shelf shows `who`: the order it is sorted in, without the books they finished
 /// when it hides those.
 fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
+    // A collection is shared. Its contents stay the same for every member.
+    let collection = lib.collections.any(g -> g.id == scope)
     let shown = lib.books.filter(
-        b -> if scope == "" {
+        b -> if collection {
+            b.groups.any(id -> id == scope)
+        } else if scope == "archive" {
+            archived(b, who)
+        } else if archived(b, who) {
+            false
+        } else if scope == "" {
             not lib.hide_finished or not finished_by(b, who)
         } else if scope == "unread" {
             my_progress(b, who) == .none
@@ -929,9 +956,7 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
             my_progress(b, who) != .none and not finished_by(b, who)
         } else if scope == "favorites" {
             b.favorites.any(w -> w == who)
-        } else if scope == "finished" {
-            finished_by(b, who)
-        } else { b.groups.any(id -> id == scope) },
+        } else if scope == "finished" { finished_by(b, who) } else { false },
     )
     if lib.sort_by == "author" {
         shown.sort_by(.author)
@@ -1637,6 +1662,13 @@ template view book_commands(
     ui.MenuItem("Collections…", icon: .folder_open) {
         on choose: set(filing, [b.id])
     }
+    let stored = archived(b, invoker)
+    ui.MenuItem(
+        if stored { "Return to my shelf" } else { "Move to my archive" },
+        icon: if stored { .layers } else { .archive },
+    ) {
+        on choose: archive_books([b], not stored)
+    }
 }
 
 /// The same commands are offered for a cover and for a compact library row.
@@ -1894,6 +1926,16 @@ template view manage_books(
                             on choose: file_books(chosen, g, false).then(set(showing, 0))
                         }
                     }
+                    if chosen.any(b -> not archived(b, invoker)) {
+                        ui.MenuItem("Move to my archive", icon: .archive) {
+                            on choose: archive_books(chosen, true).then(set(showing, 0))
+                        }
+                    }
+                    if chosen.any(b -> archived(b, invoker)) {
+                        ui.MenuItem("Return to my shelf", icon: .layers) {
+                            on choose: archive_books(chosen, false).then(set(showing, 0))
+                        }
+                    }
                     ui.MenuSeparator()
                     ui.MenuItem(
                         "Remove from shared library…",
@@ -1933,6 +1975,7 @@ view library(lib: Library) {
         or scope == "favorites"
         or scope == "unread"
         or scope == "reading"
+        or scope == "archive"
         or scope == "finished" {
         scope
     } else { "" }
@@ -1942,6 +1985,8 @@ view library(lib: Library) {
         "Unread"
     } else if active_scope == "reading" {
         "Reading"
+    } else if active_scope == "archive" {
+        "My archive"
     } else if active_scope == "finished" { "Finished" } else { "All books" }
     let choosing = showing == 3 and group != .none
     let books = if choosing { lib.books.sort_by(.title) } else { shelf(lib, invoker, active_scope) }
@@ -1997,6 +2042,7 @@ view library(lib: Library) {
                     ui.NavItem("unread", "Unread", icon: .bookmark)
                     ui.NavItem("favorites", "Favorites", icon: .star)
                     ui.NavItem("finished", "Finished", icon: .circle_check)
+                    ui.NavItem("archive", "My archive", icon: .archive)
                     ui.NavSection(
                         "Collections",
                         add: new_collection(lib),
@@ -2136,6 +2182,46 @@ view library(lib: Library) {
                         accept: ["application/epub+zip", ".epub"],
                     )
                 }
+            } else if active_scope == "archive" and books.is_empty() {
+                ui.EmptyState(
+                    "Your archive is empty",
+                    icon: .archive,
+                    message: "Move books here from their menu. Your place and notes stay with each book.",
+                    action: "Show all books",
+                ) {
+                    on act: set(scope, "")
+                }
+            } else if active_scope == ""
+                and books.is_empty()
+                and not lib.books.any(b -> not archived(b, invoker)) {
+                ui.EmptyState(
+                    "All your books are archived",
+                    icon: .archive,
+                    action: "Open my archive",
+                ) {
+                    on act: set(scope, "archive")
+                }
+            } else if books.is_empty() and group == .none {
+                ui.EmptyState(
+                    if active_scope == "favorites" {
+                        "No favorites yet"
+                    } else if active_scope == "unread" {
+                        "No unread books"
+                    } else if active_scope == "reading" {
+                        "No books in progress"
+                    } else if active_scope == "finished" {
+                        "No finished books yet"
+                    } else { "Finished books are hidden" },
+                    icon: if active_scope == "favorites" { .star } else { .book_open },
+                    message: if active_scope == "favorites" {
+                        .some("Choose Favorite from a book’s menu to keep it here.")
+                    } else { .none },
+                    action: "Show all books",
+                ) {
+                    on act: if active_scope == "" {
+                        set_hide_finished(lib, false)
+                    } else { set(scope, "") }
+                }
             } else {
                 stack(fill, gap: .group, padding: .group) {
                     if let g = group {
@@ -2232,28 +2318,6 @@ view library(lib: Library) {
                             } else {
                                 set(initial, []).then(set(picked, [])).then(set(showing, 3))
                             }
-                        }
-                    } else if books.is_empty() {
-                        ui.EmptyState(
-                            if active_scope == "favorites" {
-                                "No favorites yet"
-                            } else if active_scope == "unread" {
-                                "No unread books"
-                            } else if active_scope == "reading" {
-                                "No books in progress"
-                            } else if active_scope == "finished" {
-                                "No finished books yet"
-                            } else { "Finished books are hidden" },
-                            icon: if active_scope == "favorites" { .star } else { .book_open },
-                            message: if active_scope == "favorites" {
-                                .some("Choose Favorite from a book’s menu to keep it here.")
-                            } else { .none },
-                            action: "Show all books",
-                            inline: true,
-                        ) {
-                            on act: if active_scope == "" {
-                                set_hide_finished(lib, false)
-                            } else { set(scope, "") }
                         }
                     } else if listed {
                         ui.VirtualList(name: "Books", fill) {

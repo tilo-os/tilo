@@ -728,6 +728,33 @@
         {"wait_for": {"shown": "The Tide Glass"}},
         {"must_not": ["This collection is empty", "Cancel"]}
       ]
+    },
+    {
+      "id": "archive",
+      "said": "Archive a book for yourself and keep it in the shared collection",
+      "ops": [
+        {"right_click": "The Tide Glass"},
+        {"wait_for": "Move to my archive"},
+        {"click": "Move to my archive"},
+        {"must_not": ["Move to my archive"]},
+        {"wait_for": {"shown": "The Tide Glass"}},
+        {"press": "All books"},
+        {"wait_for": {"shown": "All your books are archived"}}
+      ]
+    },
+    {
+      "id": "restore",
+      "said": "Restore a book from the archive and find it in Favorites again",
+      "ops": [
+        {"press": "Open my archive"},
+        {"wait_for": {"shown": "The Tide Glass"}},
+        {"right_click": "The Tide Glass"},
+        {"wait_for": "Return to my shelf"},
+        {"click": "Return to my shelf"},
+        {"wait_for": {"shown": "Your archive is empty"}},
+        {"press": "Favorites"},
+        {"wait_for": {"shown": "The Tide Glass"}}
+      ]
     }
   ]
 }
