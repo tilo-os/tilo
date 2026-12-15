@@ -1223,6 +1223,7 @@ inputs = [
 ]
 readers = [
   "crates/lang/tilolang-process/examples/process_cost.rs",
+  "crates/lang/tilolang-process/src/hosted/page_resume.rs",
   "crates/lang/tilolang-process/src/window/rust_app.rs",
   "crates/lang/tilolang-process/tests/window/hosted/packages.rs",
   "crates/lang/tilolang-process/tests/window/rust_app.rs",
