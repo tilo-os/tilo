@@ -1148,7 +1148,7 @@ fn a_configured_port_is_the_one_the_endpoint_binds() {
         .into_iter()
         .filter(std::net::SocketAddr::is_ipv4)
         .collect();
-    close_endpoint_now(endpoint);
+    close_endpoint_now(endpoint).wait();
     assert_eq!(
         bound
             .iter()
@@ -1167,7 +1167,7 @@ fn a_configured_port_is_the_one_the_endpoint_binds() {
         .into_iter()
         .filter(std::net::SocketAddr::is_ipv4)
         .collect();
-    close_endpoint_now(picked);
+    close_endpoint_now(picked).wait();
     assert_eq!(bound.len(), 1, "the endpoint bound one address: {bound:?}");
     assert_ne!(
         bound[0].port(),
@@ -1205,7 +1205,7 @@ fn an_endpoint_closed_while_the_app_runtime_is_busy_frees_its_port_at_once() {
         .expect("the app runtime runs the step that holds it");
     let (closed, closing) = std::sync::mpsc::channel();
     let ending = std::thread::spawn(move || {
-        close_endpoint_now(endpoint);
+        close_endpoint_now(endpoint).wait();
         let _ = closed.send(());
     });
     let at_once = closing.recv_timeout(Duration::from_secs(5));

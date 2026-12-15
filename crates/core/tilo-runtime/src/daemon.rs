@@ -1202,19 +1202,26 @@ fn serve_device(
         session.end_shell_dispatch();
         native.forget_the_person();
         if stop.told() {
-            // The part ended because it was told to stop: each connection it served is closed
-            // and the session it admitted dropped with it, and what the part served is let go
-            // with its runtime rather than closed for a start that will not come. The endpoint
-            // closes last, once nothing of the part is left to keep it: the address it bound is
-            // free when this returns, so a daemon started next in this process binds it.
+            // The devices at the other end must hear the close while the
+            // part's runtime still drives the connections its router accepted.
+            // Otherwise they can keep an old link through the next startup.
+            // A login below keeps its endpoint for the next part.
             stop.waiting_on("closing the connections its person's part served");
             let closed = session.connections().end();
             tracing::info!(closed, "the person's part closed the connections it served");
             drop(session);
+            stop.waiting_on("closing this device's endpoint");
+            let ports = endpoint
+                .0
+                .take()
+                .map(crate::device::services::close_endpoint_now);
             stop.waiting_on("ending the person's part");
             part.end(PART_ENDS);
-            stop.waiting_on("closing this device's endpoint");
-            drop(DeviceEndpoint(endpoint.0.take()));
+            // The part held the last references to the UDP sockets.
+            if let Some(ports) = ports {
+                stop.waiting_on("releasing this device's port");
+                ports.wait();
+            }
             return Ok(());
         }
         let closed = session.connections().end();
@@ -1287,23 +1294,9 @@ struct DeviceEndpoint(Option<iroh::Endpoint>);
 
 impl Drop for DeviceEndpoint {
     fn drop(&mut self) {
-        let Some(endpoint) = self.0.take() else {
-            return;
-        };
-        crate::device::serve::ending_step(
-            None,
-            "this device's endpoint",
-            CLOSING_ENDPOINT,
-            move || {
-                // The close frames go out, and the endpoint's tasks end: a stop waits on its own
-                // flush, never on a peer to answer its close. A peer that keeps dialing this
-                // endpoint, or a connection whose driver lived on a runtime that has ended,
-                // never drains, and the stop would wait out this step's bound for nothing. What
-                // the peers are told the device has gone at the session layer is what tells
-                // them.
-                crate::device::services::close_endpoint_now(endpoint);
-            },
-        );
+        if let Some(endpoint) = self.0.take() {
+            crate::device::services::close_endpoint_now(endpoint).wait();
+        }
     }
 }
 

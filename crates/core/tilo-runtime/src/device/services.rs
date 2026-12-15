@@ -10871,10 +10871,9 @@ fn endpoint_runtime() -> io::Result<&'static tokio::runtime::Runtime> {
         .map_err(|error| io::Error::other(error.clone()))
 }
 
-/// Close `endpoint` and wait until its address is free: the tasks it ran drop their sockets a
-/// moment after its close, and a part that starts next in this process binds the port it served
-/// on rather than be told it cannot.
-pub(crate) fn close_endpoint_now(endpoint: iroh::Endpoint) {
+/// Tell the peers this connection is over while the drivers still run.
+/// Wait only for our own flush, even when a peer keeps dialling.
+pub(crate) fn close_endpoint_now(endpoint: iroh::Endpoint) -> ClosingPorts {
     let ports: Vec<u16> = endpoint
         .bound_sockets()
         .into_iter()
@@ -10882,23 +10881,36 @@ pub(crate) fn close_endpoint_now(endpoint: iroh::Endpoint) {
         .map(|at| at.port())
         .filter(|port| *port != 0)
         .collect();
-    match endpoint_runtime() {
-        Ok(runtime) => runtime.block_on(endpoint.close_now()),
-        // No runtime could be made here: the app runtime still drives the close, as the
-        // endpoint's bind did when none was made.
-        Err(_) => {
-            let _ = tilo_rt::app().block_on(endpoint.close_now());
-        }
-    }
-    drop(endpoint);
-    for port in ports {
-        let started = std::time::Instant::now();
-        while std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).is_err() {
-            if started.elapsed() >= ENDPOINT_FREES_WITHIN {
-                tracing::warn!(port, "the endpoint's port did not free in time");
-                break;
+    crate::device::serve::ending_step(
+        None,
+        "this device's endpoint",
+        crate::daemon::CLOSING_ENDPOINT.saturating_sub(ENDPOINT_FREES_WITHIN),
+        move || match endpoint_runtime() {
+            Ok(runtime) => runtime.block_on(endpoint.close_now()),
+            Err(_) => {
+                let _ = tilo_rt::app().block_on(endpoint.close_now());
             }
-            std::thread::sleep(ENDPOINT_FREE_POLL);
+        },
+    );
+    ClosingPorts(ports)
+}
+
+/// Socket owners can outlive the close notification. Check for release
+/// after they have stopped, before the next daemon binds the same port.
+#[must_use]
+pub(crate) struct ClosingPorts(Vec<u16>);
+
+impl ClosingPorts {
+    pub(crate) fn wait(self) {
+        let started = std::time::Instant::now();
+        for port in self.0 {
+            while std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).is_err() {
+                if started.elapsed() >= ENDPOINT_FREES_WITHIN {
+                    tracing::warn!(port, "the endpoint's port did not free in time");
+                    break;
+                }
+                std::thread::sleep(ENDPOINT_FREE_POLL);
+            }
         }
     }
 }
