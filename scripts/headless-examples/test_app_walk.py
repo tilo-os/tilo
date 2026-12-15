@@ -2231,6 +2231,22 @@ class HoldingAReadToWhatWasChosen(unittest.TestCase):
         return walk.Walk(spec, "rust", Path("/nonexistent-out"), Path("/nonexistent-state"),
                          session=session or self.Session())
 
+    def test_a_read_of_the_resource_that_offers_an_action(self):
+        class Session(self.Session):
+            def actions(self, app=None):
+                return [{"app_id": app, "action": {"address": {
+                    "resource": resource, "action": action}}}
+                    for resource, action in [("preferences", "read"), ("session", "read"),
+                                             ("session", "inspect_session")]]
+
+            def invoke_row(self, row):
+                return {"Completed": {"output": {"value": {
+                    "name": walk.address(row)[0]}}}}
+
+        self.walker(Session()).op_read({
+            "record": {"app": "so.tilo.terminal", "with_action": "inspect_session"},
+            "is": {"name": "session"}})
+
     def test_the_paths_named_read_what_was_chosen(self):
         found = self.walker().op_read({"do": ["so.tilo.settings", "settings.root",
                                               "inspect-appearance"],

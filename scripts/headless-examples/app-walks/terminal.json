@@ -52,14 +52,8 @@
     },
     {
       "id": "echo",
-      "said": "Type a command at the prompt and press Enter",
+      "said": "Type a command without clicking the grid and press Enter",
       "ops": [
-        {
-          "press_any": [
-            "Terminal, Default environment",
-            "Terminal, Your shell on this device"
-          ]
-        },
         {
           "type": "echo hi"
         },
@@ -97,10 +91,14 @@
       "ops": [
         {
           "read": {
-            "app": "so.tilo.terminal",
-            "operation": "read",
+            "record": {
+              "app": "so.tilo.terminal",
+              "with_action": "inspect_session"
+            },
             "is": {
-              "commands#len": 1
+              "fields.commands.count": 1,
+              "fields.commands.items.0.fields.command": "echo hi",
+              "fields.commands.items.0.fields.exit": 0
             },
             "within": 10
           }
@@ -114,7 +112,8 @@
         {
           "read": {
             "app": "so.tilo.terminal",
-            "operation": "read_screen"
+            "operation": "read_screen",
+            "contains": "hi"
           }
         }
       ]

@@ -4820,7 +4820,8 @@ class Walk:
         `"do": [provider, resource, action, args?]` calls an exact address.
         `"record": {"app": ..}` reads the app's own root record: the read
         `app` publishes on the root resource its window shows, which is its own
-        and not another app's record it also draws.
+        and not another app's record it also draws. For an app with several
+        records, `with_action` names an action on the one to read.
         `{"within": seconds}` asks again while the app catches up with typing
         that commits a moment later. A read that is refused, or answers
         something else, is the step's finding."""
@@ -4832,7 +4833,13 @@ class Walk:
                 app = value["record"]["app"]
                 # The app's own root resource, minted afresh each run: the record its
                 # window shows, never one of another app it draws beside its own.
-                own = own_resource(self.session, app)
+                if marker := value["record"].get("with_action"):
+                    sibling = app_action(self.session, app, marker)
+                    if sibling is None:
+                        raise NotListed(f"{app} publishes no {marker!r}")
+                    own = address(sibling)[0]
+                else:
+                    own = own_resource(self.session, app)
                 row = app_action(self.session, app, "read", own)
                 if row is None:
                     # A read the step was told to make and the app publishes none of, once its
