@@ -248,6 +248,7 @@ impl ActionProvider for BuiltInRecords {
             // The page is read by running the app's program, whose reads can wait for the
             // workspace: on a thread of the blocking pool, never on the runtime's own thread,
             // where a task waiting for the same workspace could then never run.
+            let app = records.app;
             let page = tokio::task::spawn_blocking(move || {
                 records.workspaces.record_page(
                     &workspace,
@@ -263,7 +264,15 @@ impl ActionProvider for BuiltInRecords {
                 }
                 None
             });
-            done.complete(Ok(page.unwrap_or_else(nothing)));
+            // A record knows its package, but only its registered provider
+            // owns the route. Certified dispatches discard anonymous rows.
+            let mut page = page.unwrap_or_else(nothing);
+            for row in &mut page.rows {
+                if row.provider.is_empty() && row.app_id == app {
+                    app.clone_into(&mut row.provider);
+                }
+            }
+            done.complete(Ok(page));
         });
         page
     }
@@ -1755,6 +1764,136 @@ action ran(b: Bridge, at: Text) {
             .await
             .expect("the page is answered")
             .expect("the record reads")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bounded_independent_assignment_has_one_task_and_a_readable_worker_receipt() {
+        use serde_json::{Value, json};
+        use tilo_actions::remote::RemoteActionTarget;
+        use tilolang_tilo::naming::{package_resource_id, resource_id};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.provide_tilolang(crate::host()).unwrap();
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let person = hex::encode(owner.user_public_key);
+        grant_the_agent(&workspaces, &workspace, &person).await;
+        register(&workspaces);
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace);
+        let call = |resource, action: &str, args: Value| {
+            let target = RemoteActionTarget {
+                provider: TASKS.to_owned(),
+                address: tilo_actions::ActionAddress::new(resource, action),
+            };
+            let request = InvokeRequest::plain(target, args.as_object().unwrap().clone());
+            run_app(&workspaces, &caller, TASKS, request)
+        };
+        let worker = json!({"agent":{"id":"scout","person":person}});
+        let input = json!({"goal":"Check both measurements", "source":"assistant.review",
+            "revision":"e".repeat(64), "anchor":"scout", "snapshot":"Two lengths remain.",
+            "who":worker,"submission":"one", "independent":true, "seconds":90});
+        let submit = || {
+            call(
+                package_resource_id(TASKS),
+                "submit_assignment",
+                input.clone(),
+            )
+        };
+        let made = submit().await.unwrap().value.unwrap();
+        let id = made["id"].as_str().unwrap();
+        assert_eq!(made["kind"], "tl.so.tilo.tasks.Task");
+        assert_eq!(submit().await.unwrap().value.unwrap()["id"], id);
+        let receipt = call(resource_id(TASKS, id), "assignment_status", json!({}))
+            .await
+            .unwrap();
+        let status: Value = serde_json::from_str(receipt.value.unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(status["task"], id);
+        assert_eq!(status["independent"], true);
+        assert_eq!(status["state"], "offered");
+        assert_eq!(status["worker"]["actor"]["member"], worker);
+        assert_eq!(status["limit_ms"], 90_000);
+        let recent = call(
+            package_resource_id(TASKS),
+            "recent_assignments",
+            json!({"limit":50}),
+        )
+        .await
+        .unwrap();
+        let rows: Vec<Value> =
+            serde_json::from_str(recent.value.unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["task"], id);
+        server.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_exact_assignment_lookup_names_the_registered_provider_and_its_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.provide_tilolang(crate::host()).unwrap();
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let person = hex::encode(owner.user_public_key);
+        add_tasks(&workspaces, &workspace, &person, vec!["Current".into()]).await;
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace);
+        let tasks = BuiltInRecords {
+            workspaces,
+            app: TASKS,
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let package = tilolang_tilo::naming::package_resource_id(TASKS);
+        let target = tilo_actions::ActionAddress::new(package, "submit_assignment");
+        let found = page_of(
+            &tasks,
+            &caller,
+            CatalogueQuery {
+                provider: Some(TASKS.into()),
+                app_id: Some(TASKS.into()),
+                target: Some(target.clone()),
+                max_results: 2,
+                ..CatalogueQuery::default()
+            },
+        )
+        .await;
+        assert_eq!(found.rows.len(), 1);
+        let row = &found.rows[0];
+        assert_eq!(row.provider, TASKS);
+        assert_eq!(row.app_id, TASKS);
+        let action = row.action.as_ref().unwrap();
+        assert_eq!(action.address, target);
+        assert_eq!(row.resource.id, action.address.resource);
+        assert_eq!(row.resource.kind, action.resource_kind);
+        assert!(action.contract.can_be_undone() && !action.contract.leaves());
+        assert!(!action.contract.requires_confirmation());
+        assert_eq!(
+            action.contract.advertised_confirmation(),
+            tilo_actions::ConfirmationPolicy::None
+        );
+        assert!(action.contract.effects.is_empty());
+        for field in [
+            "who",
+            "source",
+            "revision",
+            "anchor",
+            "snapshot",
+            "goal",
+            "submission",
+            "independent",
+            "seconds",
+        ] {
+            assert!(
+                action.params.iter().any(|p| p.name.as_ref() == field),
+                "missing {field}"
+            );
+        }
+        server.shutdown().await;
     }
 
     /// A thousand tasks, read a page at a time by the provider the dispatch asks: the record

@@ -201,6 +201,8 @@ type AssignmentStatus {
     generation: Option<Text>
     run: Option<Text>
     worker: Option<Actor>
+    /// A client may only offer to continue a tool-free handoff while this still holds.
+    independent: Bool
     question: Option<Text>
     finding: Option<Text>
     stopped: Option<Text>
@@ -1000,6 +1002,7 @@ agents action assignment_status(t: Task) -> Text {
             generation: t.assignment_generation,
             run: current?.run,
             worker: t.assignee,
+            independent: t.handoff?.independent == true,
             question: if awaits_answer(t) { current?.question } else { .none },
             finding: if phase == "working" { .none } else { current?.finding },
             stopped: t.work?.stopped?.words,

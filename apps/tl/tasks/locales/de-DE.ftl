@@ -207,6 +207,9 @@ d-r4qypcqw = Durchlauf
 
 d-bllgbuj7 = Zuständiger Agent
 
+d-yfvlv6z6 = Unabhängig
+    .doc = Nur solange der Auftrag unabhängig ist, darf die App anbieten, ihn ohne Werkzeuge fortzusetzen.
+
 d-kophdbyx = Frage
 
 d-kfniimfi = Ergebnis
@@ -220,6 +223,8 @@ d-dujimshl = Zeitlimit in ms
 d-spvjza7p = Benötigt mehr Zeit
 
 d-ldcbucla-filter-worker = Zuständiger Agent
+
+d-ldcbucla-filter-independent = Unabhängig
 
 d-ldcbucla-filter-worked_ms = Arbeitszeit in ms
 
