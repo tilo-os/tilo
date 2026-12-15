@@ -7,15 +7,24 @@ use tilo_render_protocol::patch::{self as ui, ToApp, ToUi, Words};
 use super::{Instance, Mode, Shown, wire};
 use crate::meta::{returns_window_page, window_page};
 use crate::runtime::store::Store as _;
-use crate::runtime::{InvokeOutcome, ResourceRef, Value};
+use crate::runtime::{InvokeOutcome, ResourceRef, Value, ViewInstance};
 
 pub(super) enum Resume {
     Waiting(String),
+    Drawing(Box<Drawing>),
     Proposed {
         binding: Box<Binding>,
         acknowledged: bool,
     },
     Refused(&'static str),
+}
+
+/// An unanswered record read can leave either the root or the selected
+/// document waiting. Keep the view and its subscriptions here until it
+/// can send the complete first frame. The window still owns the engine.
+pub(super) struct Drawing {
+    binding: Binding,
+    view: ViewInstance,
 }
 
 /// The committed address stays here for comparison while the window checks
@@ -149,8 +158,9 @@ impl Instance {
 
     /// Bind the retained item to the already existing root without creating
     /// resources, running either opened hook or asking the engine anything.
-    fn propose_page(&mut self, binding: &Binding) -> Result<(), &'static str> {
-        let mut view = self
+    fn prepare_page(&mut self, item: &str) -> Result<Resume, &'static str> {
+        let binding = self.retained_page(item)?;
+        let view = self
             .host()
             .ok_or("page host ended")?
             .open_view_beside(&self.app, &self.root_view, &self.root_beside, &binding.root)
@@ -161,11 +171,22 @@ impl Instance {
         {
             return Err("page selection was not the window's kept item");
         }
-        // The first tree already holds the selection. There is no unbound
-        // view in which a window could choose its own default page.
-        view.poll_patches()
+        let view = self.spaced(ui::Level::Root, view);
+        self.propose_page(Box::new(Drawing { binding, view }))
+    }
+
+    fn propose_page(&mut self, mut drawing: Box<Drawing>) -> Result<Resume, &'static str> {
+        drawing
+            .view
+            .poll_patches()
             .map_err(|_| "page view could not update")?;
-        let mut root = Shown::new(binding.root.clone(), self.spaced(ui::Level::Root, view));
+        // A loading frame cannot be acknowledged. No patches, controls
+        // or effects may follow an offer until the window accepts it.
+        if drawing.view.tree().first_of_kind("ui.WebView").is_none() {
+            return Ok(Resume::Drawing(drawing));
+        }
+        let Drawing { binding, view } = *drawing;
+        let mut root = Shown::new(binding.root.clone(), view);
         root.in_place = Some(binding.page.clone());
         self.page
             .as_ref()
@@ -188,7 +209,10 @@ impl Instance {
         self.send_open(ui::Level::Root, None);
         self.recheck_undoable();
         self.flush();
-        Ok(())
+        Ok(Resume::Proposed {
+            binding: Box::new(binding),
+            acknowledged: false,
+        })
     }
 
     /// Accept only the proposal the retained window acknowledged. Keep the
@@ -217,18 +241,23 @@ impl Instance {
                     self.page_resume = Some(Resume::Waiting(item));
                     return members || !early.is_empty();
                 }
-                self.page_resume = Some(
-                    match self.retained_page(&item).and_then(|binding| {
-                        self.propose_page(&binding)?;
-                        Ok(binding)
-                    }) {
-                        Ok(binding) => Resume::Proposed {
-                            binding: Box::new(binding),
-                            acknowledged: false,
-                        },
-                        Err(why) => Resume::Refused(why),
-                    },
-                );
+                self.page_resume = Some(self.prepare_page(&item).unwrap_or_else(Resume::Refused));
+                true
+            }
+            Resume::Drawing(drawing) => {
+                let early = self.take_arrived();
+                if early.iter().any(|m| matches!(m, ToApp::PageResumed { .. })) {
+                    return true;
+                }
+                if !decided || !drawing.view.woken() {
+                    self.page_resume = Some(Resume::Drawing(drawing));
+                    return members || !early.is_empty();
+                }
+                let item = drawing.binding.page.id_string();
+                if self.retained_page(&item).as_ref() != Ok(&drawing.binding) {
+                    return true;
+                }
+                self.page_resume = Some(self.propose_page(drawing).unwrap_or_else(Resume::Refused));
                 true
             }
             Resume::Proposed {

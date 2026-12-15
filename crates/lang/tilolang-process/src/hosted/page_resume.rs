@@ -23,6 +23,8 @@ struct Window {
     sent: Sent,
     item: Rc<RefCell<Option<String>>>,
     root: Rc<RefCell<Option<(String, patch::Node)>>>,
+    root_opens: Rc<Cell<usize>>,
+    patches: Rc<Cell<usize>>,
     opened: Rc<Cell<u32>>,
     proposed: Rc<RefCell<Option<String>>>,
     probes: Rc<Cell<u32>>,
@@ -56,12 +58,14 @@ impl Window {
                 ..
             } => {
                 assert!(!capture_protected);
+                self.root_opens.set(self.root_opens.get().saturating_add(1));
                 *self.root.borrow_mut() = Some((target.id, tree));
             }
             ToUi::Patch {
                 level: patch::Level::Root,
                 patches,
             } => {
+                self.patches.set(self.patches.get().saturating_add(1));
                 let mut root = self.root.borrow_mut();
                 let (_, tree) = root.as_mut().expect("an open before a patch");
                 for change in patches {
@@ -139,6 +143,17 @@ fn browser_instance(
     person: &str,
     instance: u64,
 ) -> (Hosted, Window) {
+    with_store(bus, bundle, route, person, instance, |port| Rc::new(port))
+}
+
+fn with_store(
+    bus: &Rc<Bus>,
+    bundle: &Arc<Bundle>,
+    route: &RouteSpec,
+    person: &str,
+    instance: u64,
+    store_port: impl FnOnce(crate::connection::CallPort) -> Rc<dyn tilo_resource_store::Port>,
+) -> (Hosted, Window) {
     let broker = Broker::on(bus, route.clone(), person);
     let spec = Spec::new(
         &route.app_id,
@@ -155,7 +170,7 @@ fn browser_instance(
     assert!(manager.send(hello(route, person)));
     let early = manager.poll();
     let connection = Connection::new(manager).unwrap();
-    let store = ResourceStore::new(Rc::new(connection.port(None)));
+    let store = ResourceStore::new(store_port(connection.port(None)));
     let mut hosted = Hosted::new(
         spec,
         connection,
@@ -338,6 +353,177 @@ fn shipped_browser() -> Arc<Bundle> {
             .pop()
             .unwrap(),
     )
+}
+
+/// A real page root that needs a listing before it can draw even the
+/// unselected state. The first render can therefore lose the dependency
+/// on the kept selection when the runtime replaces it with a skeleton.
+fn listing_reader() -> Arc<Bundle> {
+    let source = r#"app test.listingreader "Reader" (
+    engine: "tilo-runtime/2026.10.23-chromium",
+    document: library.pages,
+)
+type Library { pages: Collection<Page> }
+type Page (title: url, readers: author here) {
+    url: Text
+    openings: Int merge counter
+    paused: Bool = false
+}
+root library: Library
+default view page_window for Library
+default view page_view for Page
+
+primary action new_page(b: Library) -> Page {
+    b.pages.insert(Page(url: "https://example.test/reading?topic=local#next"))
+}
+opened action opened_page(p: Page) {
+    p.openings += 1
+}
+action pause(p: Page) {
+    p.paused = true
+}
+view page_window(b: Library) {
+    state active: Option<Page> = .none kept
+    on show(item: Page): set(active, .some(item))
+    if b.pages.is_empty() {
+        ui.Text("No pages")
+    } else if let p = active {
+        show(p)
+    } else {
+        ui.Text("Select a page")
+    }
+}
+view page_view(p: Page) {
+    ui.WebView(title: p.url, uri: p.url, continuable: true) {}
+}
+"#;
+    let compiled = tilolang::compile_package(source, &tilolang::IdsLock::default(), &[]).unwrap();
+    Arc::new(Bundle::new(&compiled, []))
+}
+
+#[derive(Default)]
+struct Listing {
+    delayed: Cell<usize>,
+    released: Cell<bool>,
+}
+
+struct WaitingPort {
+    inner: crate::connection::CallPort,
+    listing: Rc<Listing>,
+}
+
+impl tilo_resource_store::Port for WaitingPort {
+    fn command(&self, command: Command) -> Result<Reply, String> {
+        if !self.listing.released.get()
+            && tilolang_runtime::store::in_render()
+            && matches!(&command, Command::Count { .. } | Command::Query(_))
+        {
+            self.listing
+                .delayed
+                .set(self.listing.delayed.get().saturating_add(1));
+            return Ok(Reply::Pending);
+        }
+        tilo_resource_store::Port::command(&self.inner, command)
+    }
+}
+
+#[test]
+fn a_delayed_root_read_sends_one_complete_recovery_offer_after_the_store_answers() {
+    let bundle = listing_reader();
+    let route = RouteSpec::app(bundle.meta.app.clone(), uuid::Uuid::new_v4());
+    let bus = Rc::new(Bus::default());
+    let (mut first, old) = browser(&bus, &bundle, &route, "ada");
+    first.offer();
+    for _ in 0..8 {
+        first.turn();
+    }
+    let item = old
+        .item
+        .borrow()
+        .clone()
+        .expect("the original window opened");
+    assert_eq!(page_field(&first, &item, "openings"), Value::Int(1));
+    drop(first);
+
+    let listing = Rc::new(Listing::default());
+    let (mut replacement, window) = with_store(&bus, &bundle, &route, "ada", 1, |inner| {
+        Rc::new(WaitingPort {
+            inner,
+            listing: Rc::clone(&listing),
+        })
+    });
+    let written = bus.workspace().written().len();
+    replacement.resume_page(item.clone()).unwrap();
+    replacement.offer();
+    for _ in 0..8 {
+        replacement.turn();
+        if listing.delayed.get() > 0 {
+            break;
+        }
+    }
+    let reads = listing.delayed.get();
+    assert!(reads > 0, "the first view actually waited on the store");
+    window.tell(ToApp::Invoke {
+        address: ActionAddress::new(
+            tilolang_tilo::naming::resource_id(&route.app_id, &item),
+            "pause",
+        ),
+        argument: None,
+        by: InvokedBy::Pressed(1),
+    });
+    replacement.turn();
+    replacement.turn();
+    assert_eq!(
+        listing.delayed.get(),
+        reads,
+        "idle turns must not poll the waiting listing"
+    );
+    assert!(replacement.instance().resuming_page());
+    assert!(replacement.instance().refused().is_none());
+    assert!(replacement.published().is_empty());
+    assert!(!replacement.takes_invocations());
+    assert!(window.proposed.borrow().is_none());
+    assert!(window.item.borrow().is_none());
+    assert!(window.root.borrow().is_none());
+    assert_eq!(window.probes.get(), 0);
+
+    listing.released.set(true);
+    replacement.instance.store_answered();
+    replacement.turn();
+    assert_eq!(window.proposed.borrow().as_ref(), Some(&item));
+    assert_eq!(window.item.borrow().as_ref(), Some(&item));
+    assert_eq!(window.root_opens.get(), 1);
+    assert_eq!(window.patches.get(), 0);
+    {
+        let root = window.root.borrow();
+        let (_, tree) = root.as_ref().unwrap();
+        let pages = tree.of_kind("ui.WebView");
+        let [page] = pages.as_slice() else {
+            panic!("the first frame must show the recovered document");
+        };
+        let uri = match &page.props["uri"] {
+            patch::Value::Opt(Some(value)) => value.as_ref(),
+            value => value,
+        };
+        assert_eq!(uri, &patch::Value::text(ADDRESS));
+        assert!(tree.first_of_kind("ui.Skeleton").is_none());
+    }
+    replacement.turn();
+    assert_eq!(window.root_opens.get(), 1);
+    assert_eq!(window.patches.get(), 0);
+    assert!(replacement.published().is_empty());
+    assert_eq!(bus.workspace().written().len(), written);
+    window.tell(ToApp::PageResumed { item: item.clone() });
+    replacement.turn();
+    replacement.turn();
+    assert!(replacement.takes_invocations());
+    assert!(!replacement.published().is_empty());
+    assert_eq!(page_field(&replacement, &item, "openings"), Value::Int(1));
+    assert_eq!(
+        page_field(&replacement, &item, "paused"),
+        Value::Bool(false)
+    );
+    assert_eq!(window.probes.get(), 0);
 }
 
 fn blank_address(hosted: &Hosted, window: &Window) -> String {
