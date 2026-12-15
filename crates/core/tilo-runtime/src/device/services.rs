@@ -2743,13 +2743,16 @@ impl Daemon {
         let admission = host
             .admission()
             .ok_or_else(|| io::Error::other("this dispatch admitted no run to delegate"))?;
-        let (mut host, caller, cert, agent) =
-            host.agent_session_of(admission, &policy_time, |person| {
-                (
-                    tilo_actions::remote::device_agent_id(person, identity),
-                    label.to_owned(),
-                )
-            })?;
+        let origin = seat.map_or(AgentOrigin::Local, |seat| AgentOrigin::Program {
+            seat,
+            path: identity,
+        });
+        let (mut host, caller, cert, agent) = host.agent_session_as(
+            admission,
+            &policy_time,
+            |person| (device_agent_id(person, identity), label.to_owned()),
+            origin,
+        )?;
         // A session no shell keeps is said by this daemon itself, as a shell says the ones it
         // keeps: present from now on, what it does as it does it, and gone with it.
         if session.is_none()
@@ -2763,10 +2766,6 @@ impl Daemon {
                 label,
             ));
         }
-        let caller = match seat {
-            Some(seat) => caller.handed_by_seat(seat, identity),
-            None => caller,
-        };
         // The apps of the workspace: what the agent's task programs compile against, run in this
         // daemon's processes.
         let tasks = self.task_hosts(host.clone(), caller.clone(), &self.actor);
@@ -3808,6 +3807,7 @@ impl Daemon {
                         tilo_rt::part().handle().clone(),
                     ),
                     workspaces.copies(),
+                    Arc::downgrade(broker.state()),
                     cert.device_public_key,
                     cert.user_public_key,
                 )),
@@ -5873,8 +5873,12 @@ impl PersonDispatch {
         let admission = person
             .admission()
             .ok_or_else(|| io::Error::other("this dispatch admitted no run to delegate"))?;
-        let (run, _, _, _) =
-            person.agent_session_as(admission, &self.policy_time, |_| (id, name), Some(agent))?;
+        let (run, _, _, _) = person.agent_session_as(
+            admission,
+            &self.policy_time,
+            |_| (id, name),
+            AgentOrigin::Carried(agent),
+        )?;
         Ok(run)
     }
 
@@ -7440,6 +7444,45 @@ impl tilo_actions::remote::ChangeFeed for DeviceChanges {
     }
 }
 
+/// How the device admitted the agent. A program vouched for by a shell
+/// has one exact caller on that seat. A carried agent already has a signed identity.
+enum AgentOrigin<'a> {
+    Local,
+    Program { seat: u64, path: &'a str },
+    Carried(&'a Caller),
+}
+
+impl AgentOrigin<'_> {
+    fn bind(self, caller: &Caller, agent: Caller) -> io::Result<(Caller, Option<Caller>)> {
+        // A seat vouches for the program. Its connection carries the agent's key,
+        // including for direct reads and searches outside the action broker.
+        // The person's admission proves the delegation and owns the execution.
+        let bound = match self {
+            Self::Local => (agent, None),
+            Self::Program { seat, path } => {
+                let lease = caller
+                    .execution_lease()
+                    .ok_or_else(|| io::Error::other("the program has no admitted execution"))?;
+                let projected = agent.clone().in_execution(lease).handed_by_seat(seat, path);
+                (agent, Some(projected))
+            }
+            Self::Carried(carried)
+                if carried.device_public_key() == agent.device_public_key()
+                    && carried.user_public_key() == agent.user_public_key()
+                    && carried.acting().agent_id() == agent.acting().agent_id() =>
+            {
+                (carried.kept().restored(), None)
+            }
+            Self::Carried(_) => {
+                return Err(io::Error::other(
+                    "the shell names an agent under another key than this device made it",
+                ));
+            }
+        };
+        Ok(bound)
+    }
+}
+
 struct AdmittedRuntimeSession {
     policy_time: tilo_app_host::policy_clock::PolicyTime,
     provider: Arc<dyn ActionProvider + Send + Sync>,
@@ -7541,6 +7584,13 @@ impl AdmittedRuntimeSession {
                 "a caller this run was not admitted for tried to act as it"
             );
             return Err(Refusal::Stranger);
+        }
+        if self.agent.is_some()
+            && caller
+                .execution_id()
+                .is_some_and(|execution| workspaces.copies().agent_stopped(&execution.to_string()))
+        {
+            return Err(Refusal::Ended);
         }
         // A key its person revoked acts no more, nor one the revoked device issued: the call that
         // finds it is refused, whichever session it was admitted in and whatever the run serves,
@@ -8089,7 +8139,7 @@ impl RuntimeActionProvider {
         policy_time: &tilo_app_host::policy_clock::PolicyTime,
         agent: impl FnOnce(&[u8; 32]) -> (String, String),
     ) -> io::Result<(Self, Caller, DeviceCert, Caller)> {
-        self.agent_session_as(admission, policy_time, agent, None)
+        self.agent_session_as(admission, policy_time, agent, AgentOrigin::Local)
     }
 
     /// On a device of the person's own, the agent they admit here under their session gets this
@@ -8113,16 +8163,14 @@ impl RuntimeActionProvider {
         }
     }
 
-    /// [`Self::agent_session_of`], the run admitting the agent as `carried` names it where it
-    /// is given: the agent the person's shell admitted under the key this device made it, whose
-    /// connection the shell names in its own words (its session there, the name it goes by).
+    /// [`Self::agent_session_of`] with the origin the shell vouched for, where it gave one.
     /// A caller the shell names under another key than this device made the agent is refused.
     fn agent_session_as(
         &self,
         admission: Arc<tilo_workspace_service::workspaces::SessionAdmission>,
         policy_time: &tilo_app_host::policy_clock::PolicyTime,
         agent: impl FnOnce(&[u8; 32]) -> (String, String),
-        carried: Option<&Caller>,
+        origin: AgentOrigin<'_>,
     ) -> io::Result<(Self, Caller, DeviceCert, Caller)> {
         let caller = admission.caller().clone();
         let (Some(person), Some(user), Some(workspace)) = (
@@ -8144,21 +8192,7 @@ impl RuntimeActionProvider {
         }
         let (signer, agent) = AgentSigner::grant(keys, workspace, (&agent, &name), person)
             .map_err(io::Error::other)?;
-        let agent = match carried {
-            None => agent,
-            Some(carried)
-                if carried.device_public_key() == agent.device_public_key()
-                    && carried.user_public_key() == agent.user_public_key()
-                    && carried.acting().agent_id() == agent.acting().agent_id() =>
-            {
-                carried.kept().restored()
-            }
-            Some(_) => {
-                return Err(io::Error::other(
-                    "the shell names an agent under another key than this device made it",
-                ));
-            }
-        };
+        let (agent, projection) = origin.bind(&caller, agent)?;
         admission
             .check(self.workspaces.copies())
             .map_err(io::Error::other)?;
@@ -8220,13 +8254,14 @@ impl RuntimeActionProvider {
             )
             .map_err(io::Error::other)?;
         own_run.check().map_err(io::Error::other)?;
+        let caller = projection.clone().unwrap_or(caller);
         let run = self.run_as(AdmittedRuntimeSession {
             policy_time: policy_time.clone(),
             provider: Arc::new(Signed::new(delegated, Some(signer))),
             admission,
             agent: Some(agent.clone()),
             delegated: Some(own_run),
-            projection: None,
+            projection,
             pressed: None,
             own_shell: false,
         });
@@ -8760,6 +8795,37 @@ impl RuntimeActionProvider {
                 .is_some_and(|session| session.own_shell)
     }
 
+    /// The calls waiting for a person are listed beside the device's other
+    /// records. The agent asking for them may follow its own questions.
+    fn invocation_listing(
+        &self,
+        caller: &Caller,
+        query: &CatalogueQuery,
+    ) -> Result<CataloguePage, ActionCallError> {
+        let reader = match &self.session {
+            Some(session) => {
+                session.check(caller, &self.workspaces)?;
+                session.agent.as_ref().unwrap_or(caller)
+            }
+            None => caller,
+        };
+        let waiting = self
+            .workspaces
+            .copies()
+            .asked_store()
+            .map(|store| {
+                if reader.acting().is_agent() {
+                    store.waiting_for_caller(&self.workspace, reader)
+                } else {
+                    store.waiting_in(&self.workspace)
+                }
+            })
+            .unwrap_or_default();
+        self.broker
+            .state()
+            .invocation_page(&self.workspace, reader, query, &waiting)
+    }
+
     /// What [`ActionProvider::query`] lists to `caller`, the seat's providers among it.
     fn listing(
         &self,
@@ -8767,26 +8833,7 @@ impl RuntimeActionProvider {
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
         if query.provider.as_deref() == Some(tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER) {
-            if let Some(session) = &self.session
-                && let Err(refusal) = session.check(caller, &self.workspaces)
-            {
-                return Pending::ready(Err(refusal.into()));
-            }
-            // The calls that wait for their person are listed beside the ones the device kept
-            // a record of: their asked records name them, and their person answers them from
-            // the invocation that record gives, which a walk of this tree finds.
-            let waiting = self
-                .workspaces
-                .copies()
-                .asked_store()
-                .map(|store| store.waiting_in(&self.workspace))
-                .unwrap_or_default();
-            return Pending::ready(self.broker.state().invocation_page(
-                &self.workspace,
-                caller,
-                &query,
-                &waiting,
-            ));
+            return Pending::ready(self.invocation_listing(caller, &query));
         }
         if query.provider.as_deref() == Some(tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER)
             && self.is_the_person(caller)
@@ -8797,7 +8844,9 @@ impl RuntimeActionProvider {
         if let Some(session) = &self.session {
             // Owner discovery remains the ordinary read path: no per-query
             // identity-store resolution. Opening a result uses retained ownership.
-            if session.projection.is_some() && session.admits(caller) {
+            // A seat-bound agent must still list through its signed provider,
+            // with the same grants and execution checks as its calls.
+            if session.agent.is_none() && session.projection.is_some() && session.admits(caller) {
                 if !self.admitted(caller) {
                     return Pending::ready(Err(ActionCallError::NotPermitted));
                 }
@@ -9244,6 +9293,15 @@ impl ActionProvider for RuntimeActionProvider {
                     reason: "this device holds no records to search".into(),
                 }));
             };
+            if let Some(session) = &self.session
+                && let Some(agent) = &session.agent
+            {
+                if let Err(refusal) = session.check(caller, &self.workspaces) {
+                    return Pending::ready(Err(refusal.into()));
+                }
+                let answer = tilo_workspace_records::search::serve(&*search, agent, &request);
+                return session.guarded(Arc::clone(&self.workspaces), caller.clone(), answer);
+            }
             return tilo_workspace_records::search::serve(&*search, caller, &request);
         }
         // The device's own actions: what it is, to the person and the agents acting for them;
@@ -9331,6 +9389,12 @@ impl ActionProvider for RuntimeActionProvider {
                 None => {}
             }
         }
+        if request.target.provider == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
+            && let Some(session) = self.session.as_ref().filter(|run| run.agent.is_some())
+            && let Err(refusal) = session.check(caller, &self.workspaces)
+        {
+            return Pending::ready(Err(refusal.into()));
+        }
         let origin_writes = |caller: &Caller, origin: &Origin| {
             self.broker
                 .state()
@@ -9392,6 +9456,11 @@ impl ActionProvider for RuntimeActionProvider {
     }
 
     fn observe(&self, caller: &Caller, id: &tilo_actions::InvocationId) -> Option<InvocationState> {
+        // A cached agent answer also needs a live agent run. A person's devices can
+        // have several projections, whose ownership the invocation record checks.
+        if let Some(session) = self.session.as_ref().filter(|run| run.agent.is_some()) {
+            session.check(caller, &self.workspaces).ok()?;
+        }
         if let Some(state) = self.invocations.observe(caller, id) {
             return Some(state);
         }
@@ -9504,6 +9573,9 @@ impl ActionProvider for RuntimeActionProvider {
     /// Routed and authorized exactly as [`Self::observe`]: a caller that may
     /// not observe an invocation may not wait on it either.
     fn next_change(&self, caller: &Caller, id: &tilo_actions::InvocationId) -> Option<Pending<()>> {
+        if let Some(session) = self.session.as_ref().filter(|run| run.agent.is_some()) {
+            session.check(caller, &self.workspaces).ok()?;
+        }
         if self.invocations.get(caller, id).is_some() {
             return self.invocations.next_change(caller, id);
         }
@@ -9524,6 +9596,11 @@ impl ActionProvider for RuntimeActionProvider {
         caller: &Caller,
         id: &tilo_actions::InvocationId,
     ) -> Pending<Result<(), ActionCallError>> {
+        if let Some(session) = self.session.as_ref().filter(|run| run.agent.is_some())
+            && let Err(refusal) = session.check(caller, &self.workspaces)
+        {
+            return Pending::ready(Err(refusal.into()));
+        }
         if let Some(stopping) =
             self.invocations
                 .cancel(caller, id, &|caller: &Caller, origin: &Origin| {
@@ -10936,6 +11013,10 @@ fn agent_session_id(caller: &Caller) -> io::Result<String> {
 #[cfg(test)]
 #[path = "services_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "program_scope_tests.rs"]
+mod program_scope_tests;
 
 /// The person's other devices, asked from this runtime's endpoint as this device: what the
 /// forwarding tool lists, and what a `--connect --device` client is carried through.

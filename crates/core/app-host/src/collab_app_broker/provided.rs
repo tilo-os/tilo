@@ -247,6 +247,14 @@ pub(super) fn person_here(
 }
 
 impl AppBrokerState {
+    /// Whether the person granted this agent read access to this device.
+    /// Device-local search providers also check their specific resource.
+    #[must_use]
+    pub fn agent_reads_this_device(&self, caller: &Caller) -> bool {
+        uses_agent_key(caller)
+            && self.reaches_this_device(caller, None, Some(tilo_actions::ActionKind::Read))
+    }
+
     /// Whether `caller` reaches the services this device keeps for its person (its settings, its
     /// session's layout and windows, its terminals): the person here ([`person_here`]), or an
     /// agent the workspace grants this device, for an action of `kind` where one is decided, of

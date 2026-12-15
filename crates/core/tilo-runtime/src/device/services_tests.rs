@@ -2448,6 +2448,99 @@ fn a_migration_adds_no_mail_account_its_person_did_not_approve() {
     );
 }
 
+/// The same route the session uses after its person admits an agent program.
+/// An MCP handshake alone does not test the run that a tool has to reach.
+#[test]
+fn a_shells_agent_program_keeps_its_seat_and_its_signed_run() {
+    let Some(root) = isolated_root(
+        "device::services::tests::a_shells_agent_program_keeps_its_seat_and_its_signed_run",
+    ) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let path = "/opt/tilo-tests/reader";
+    let program = runtime_collab::wire::shell::VouchedProgram::agent(
+        path.into(),
+        workspace.clone(),
+        "Reader".into(),
+        format!("{}reader", tilo_broker_core::services::AGENT_SESSION_PREFIX),
+    );
+    let session = daemon.program_sessions(7, program)(tilo_mcp::Asked::default()).unwrap();
+    let caller = session.execution_caller();
+    assert_eq!(caller.handing_seat(), Some(7));
+    assert_eq!(caller.handed_program(), Some(path));
+    let (owner, signing) = session.key().unwrap();
+    let device = daemon.workspaces.device_cert();
+    assert_eq!(owner, device.user_public_key);
+    assert_ne!(signing, device.device_public_key);
+    let listed = tilo_rt::app()
+        .block_on(session.handle(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_ls", "arguments": {"limit": 4}},
+        })))
+        .expect("the runtime runs the session")
+        .expect("the agent gets an answer");
+    assert_eq!(listed["result"]["isError"], false, "{listed}");
+}
+
+/// A different seat, executable or run must never borrow the original program's
+/// seat binding, including when the same person owns both devices.
+#[test]
+fn a_shells_agent_program_refuses_another_seat_and_execution() {
+    let Some(root) = isolated_root(
+        "device::services::tests::a_shells_agent_program_refuses_another_seat_and_execution",
+    ) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let path = "/opt/tilo-tests/reader";
+    let host = daemon.provider_for(&workspace).unwrap();
+    let admission = host.admission().unwrap();
+    let plain = admission.caller().clone();
+    let (run, caller, cert, agent) = host
+        .agent_session_as(
+            admission,
+            &daemon.policy_origin.capture().unwrap(),
+            |person| (device_agent_id(person, path), "Reader".to_owned()),
+            AgentOrigin::Program { seat: 7, path },
+        )
+        .unwrap();
+    let admitted = run.session.as_ref().unwrap();
+    assert_eq!(caller.execution_id(), plain.execution_id());
+    assert_eq!(caller.acting(), agent.acting());
+    assert_eq!(caller.device_public_key(), Some(&cert.device_public_key));
+    assert_eq!(caller.handing_seat(), Some(7));
+    assert_eq!(caller.handed_program(), Some(path));
+    assert_eq!(admitted.acting(), &agent);
+    assert_eq!(agent.device_public_key(), Some(&cert.device_public_key));
+    assert!(!run.is_the_person(&caller));
+    admitted.check(&caller, &run.workspaces).unwrap();
+    for other in [
+        plain.clone().handed_by_seat(7, path),
+        plain,
+        caller.clone().handed_by_seat(8, path),
+        caller.clone().handed_by_seat(7, "/opt/tilo-tests/editor"),
+        caller.clone().in_new_execution(),
+        caller
+            .clone()
+            .in_workspace(uuid::Uuid::new_v4().to_string()),
+        agent,
+    ] {
+        assert!(matches!(
+            admitted.check(&other, &run.workspaces),
+            Err(Refusal::Stranger)
+        ));
+        assert!(matches!(
+            run.query(&other, CatalogueQuery::default()).poll_ready(),
+            PendingPoll::Ready(Err(ActionCallError::NotPermitted))
+        ));
+    }
+    caller.retire_execution();
+    assert!(admitted.check(&caller, &run.workspaces).is_err());
+}
+
 const SHELL_FOREIGN_KEY_TEST: &str =
     "device::services::tests::the_shell_names_no_agent_under_a_key_this_device_did_not_make";
 

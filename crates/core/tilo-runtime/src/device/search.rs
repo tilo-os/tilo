@@ -194,6 +194,7 @@ pub(crate) const HOME_SETTING: &str = "home";
 pub(crate) struct HomeFolder {
     seat: tilo_app_host::seat::Seat,
     copies: Workspaces,
+    broker: std::sync::Weak<tilo_app_host::collab_app_broker::AppBrokerState>,
     /// The device, whose setting the reach is decided at.
     device: [u8; 32],
     /// The device's person, by their root: whose own workspace keeps the grants.
@@ -204,12 +205,14 @@ impl HomeFolder {
     pub(crate) fn new(
         seat: tilo_app_host::seat::Seat,
         copies: &Workspaces,
+        broker: std::sync::Weak<tilo_app_host::collab_app_broker::AppBrokerState>,
         device: [u8; 32],
         person: [u8; 32],
     ) -> Self {
         Self {
             seat,
             copies: copies.clone(),
+            broker,
             device,
             person,
         }
@@ -269,12 +272,21 @@ impl Beside for HomeFolder {
         }
         let (done, answer) = tilo_actions::remote::pending();
         let (seat, copies, caller) = (self.seat.clone(), self.copies.clone(), caller.clone());
+        let broker = self.broker.clone();
         let keys = (self.device, self.person);
         let needle = needle.to_owned();
         let workspace = tilo_server_protocol::servers::person_workspace_id(&self.person);
         tilo_rt::part().handle().spawn(async move {
+            // Reading the home setting in the person's own workspace does not
+            // by itself admit the agent to this device in the workspace it acts in.
+            let admitted = || {
+                !caller.acting().is_agent()
+                    || broker
+                        .upgrade()
+                        .is_some_and(|state| state.agent_reads_this_device(&caller))
+            };
             let grant = home_reach(&copies, &caller, &workspace, keys).await;
-            if grant.is_empty() {
+            if grant.is_empty() || !admitted() {
                 done.complete(Vec::new());
                 return;
             }
@@ -284,7 +296,7 @@ impl Beside for HomeFolder {
                 serde_json::to_value(tilo_workspace_records::search::HomeFind { needle, grant })
                     .unwrap_or_default(),
             );
-            let found = match tokio::time::timeout(HOME_WITHIN, asked).await {
+            let mut found: Vec<Found> = match tokio::time::timeout(HOME_WITHIN, asked).await {
                 Ok(Ok(found)) => serde_json::from_value(found).unwrap_or_else(|error| {
                     tracing::warn!(%error, "the session's home files do not read");
                     Vec::new()
@@ -298,6 +310,16 @@ impl Beside for HomeFolder {
                     Vec::new()
                 }
             };
+            // A search may still be running when the person withdraws either grant.
+            if !found.is_empty()
+                && caller.acting().is_agent()
+                && (home_reach(&copies, &caller, &workspace, keys)
+                    .await
+                    .is_empty()
+                    || !admitted())
+            {
+                found.clear();
+            }
             done.complete(found);
         });
         answer
