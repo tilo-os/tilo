@@ -2135,7 +2135,15 @@ impl AppWindow {
         let shows = self.target(level);
         // The app sent it before it took every edit the window sent of the field: it is the field
         // as it was before some of the person's typing, which the app still applies after it.
-        let before_our_edits = self.seqs.get(&key).is_some_and(|sent| *sent > acked);
+        let sent = self.seqs.get(&key).copied().unwrap_or_default();
+        let before_our_edits = sent > acked;
+        // A whole view can be sent again after a patch was refused. The
+        // window forgot the old fields, but the app still counts their edits.
+        // Continue from its acknowledgement so the next key is newer than
+        // any reply already in flight for this field.
+        if acked > sent {
+            self.seqs.insert(key.clone(), acked);
+        }
         if let Some(typed) = self.typed.iter_mut().find(|typed| {
             typed.key.as_deref() == Some(key.as_str())
                 && typed.target.is_some()

@@ -577,20 +577,7 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
         }],
         ..wire::rich::RichText::default()
     };
-    let rich = |text: &str| {
-        Value::Rich(wire::rich::RichText {
-            blocks: if text.is_empty() {
-                Vec::new()
-            } else {
-                vec![wire::rich::Block {
-                    kind: "paragraph".to_owned(),
-                    text: text.to_owned(),
-                    ..wire::rich::Block::default()
-                }]
-            },
-            ..wire::rich::RichText::default()
-        })
-    };
+    let rich = |text: &str| Value::Rich(words(text));
     let edit = |now: &str| {
         UiEvent::EditRich(
             "field".to_owned(),
@@ -603,8 +590,15 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
             None,
         )
     };
+    let reply = |text, acked| ToUi::Bound {
+        level: Level::Root,
+        key: "field".to_owned(),
+        value: rich(text),
+        acked,
+    };
     let (mut app, mut window) = window();
-    send(&mut app, &bound_page("ui.RichInput", &[], rich("")));
+    let empty = Value::Rich(wire::rich::RichText::default());
+    send(&mut app, &bound_page("ui.RichInput", &[], empty));
     window.receive();
     // The person types a burst, each letter a whole value.
     for typed in ["H", "Hello the", "Hello there"] {
@@ -614,15 +608,7 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
     assert_eq!(sent(&mut app).len(), 3, "each letter goes as it is typed");
     // The app's answer is the value it held when it took the first letter: the two after it
     // are still on their way.
-    send(
-        &mut app,
-        &[ToUi::Bound {
-            level: Level::Root,
-            key: "field".to_owned(),
-            value: rich("H"),
-            acked: 1,
-        }],
-    );
+    send(&mut app, &[reply("H", 1)]);
     window.receive();
     assert_eq!(
         window.bound_value("field"),
@@ -632,15 +618,7 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
     window.act(edit("Hello there!"));
     // The control reported its final character, but the window has not flushed
     // this turn yet. The reply acknowledges every character except that one.
-    send(
-        &mut app,
-        &[ToUi::Bound {
-            level: Level::Root,
-            key: "field".to_owned(),
-            value: rich("Hello there"),
-            acked: 3,
-        }],
-    );
+    send(&mut app, &[reply("Hello there", 3)]);
     window.receive();
     assert_eq!(window.bound_value("field"), Some(rich("Hello there!")));
     window.flush();
@@ -662,6 +640,28 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
         placed.last(),
         Some(&(0, 11, 0, "!".to_owned())),
         "the next letter is placed against what the person typed, not the value the app held"
+    );
+
+    // A full resend carries the app's edit count along with the field.
+    let mut reopened = bound_page("ui.RichInput", &[], rich("Hello there!"));
+    let ToUi::Bound { acked, .. } = &mut reopened[1] else {
+        panic!("expected the field with the view");
+    };
+    *acked = 4;
+    send(&mut app, &reopened);
+    window.receive();
+    window.act(edit("Hello there!!"));
+    window.flush();
+    send(&mut app, &reopened[1..]);
+    window.receive();
+    assert_eq!(window.bound_value("field"), Some(rich("Hello there!!")));
+
+    // Once the key lands, a new value from another editor is visible.
+    send(&mut app, &[reply("Hello there!! Welcome.", 5)]);
+    window.receive();
+    assert_eq!(
+        window.bound_value("field"),
+        Some(rich("Hello there!! Welcome."))
     );
 }
 
