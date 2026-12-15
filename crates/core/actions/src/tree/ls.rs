@@ -434,6 +434,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         let reused = cursor
             .resume
             .as_ref()
+            .filter(|_| self.reuse_records())
             .and_then(|(mark, _)| self.listing_resolution(path, &mark.revision));
         let cached = reused.is_some();
         let mut resolved = match reused {
@@ -759,7 +760,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         });
         // The page after this one lists by this path's resolution at the directory revision
         // its cursor names, rather than resolving the path again.
-        if let Some(cursor) = &next
+        if self.reuse_records()
+            && let Some(cursor) = &next
             && let Some((mark, _)) = &cursor.resume
         {
             self.remember_listing_resolution(path, &mark.revision, &resolved);

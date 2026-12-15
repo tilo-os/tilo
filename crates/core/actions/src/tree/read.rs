@@ -207,7 +207,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // for once an app's directory stands still: a path that no root resource reads
         // otherwise reads every one of them.
         let sweep = (resolved.provider.clone(), resolved.revision.clone());
-        if !sweep.1.is_empty()
+        if self.reuse_records()
+            && !sweep.1.is_empty()
             && let Some(known) = self
                 .swept
                 .lock()
@@ -249,7 +250,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 break;
             }
         }
-        if !sweep.1.is_empty() {
+        if self.reuse_records() && !sweep.1.is_empty() {
             let mut swept = self.swept.lock().unwrap_or_else(PoisonError::into_inner);
             if swept.len() >= SWEPT_READS {
                 swept.clear();

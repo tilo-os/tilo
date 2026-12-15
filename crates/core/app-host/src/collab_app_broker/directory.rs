@@ -698,7 +698,7 @@ pub(super) fn permits_directory_row(
     Ok(state
         .permits_directory_actions(cluster_id, actor, app_id, &[question])?
         .first()
-        .is_some_and(|answer| *answer != Answer::Deny))
+        .is_some_and(|answer| answer.is_some_and(|answer| answer != Answer::Deny)))
 }
 
 /// What current authority must decide for one directory row: the action
@@ -941,9 +941,7 @@ pub(super) fn filter_directory_page(
         .into_iter()
         .zip(&questions)
         .map(|(answer, question)| {
-            question
-                .disclosed_to(actor, publishing_person)
-                .then_some(answer)
+            answer.filter(|_| question.disclosed_to(actor, publishing_person))
         })
         .collect::<Vec<_>>();
     drop(questions);
@@ -1594,8 +1592,17 @@ impl AppBrokerState {
                 if naming
                     && row.resource == resource
                     && row.action.as_deref() == Some(action)
-                    && directory_row_question(&row)
-                        .is_ok_and(|question| question.refused_by_name_to(actor)) =>
+                    && directory_row_question(&row).is_ok_and(|question| {
+                        question.refused_by_name_to(actor)
+                            && self
+                                .permits_directory_actions(
+                                    &registered.route.cluster_id,
+                                    actor,
+                                    &registered.app_id,
+                                    &[question],
+                                )
+                                .is_ok_and(|answers| answers.first().is_some_and(Option::is_some))
+                    }) =>
             {
                 if let Some(descriptor) = row.descriptor.as_mut() {
                     descriptor.contract.availability = tilo_actions::Availability::shown_here();
@@ -1619,14 +1626,15 @@ impl AppBrokerState {
     /// Decide validated directory rows against the current workspace
     /// authority, not the authority that existed when a cursor was issued.
     /// Every row of one page is decided on one committed sample, whatever
-    /// the page's length; the borrow ends before the reply is serialized.
+    /// the page's length. A record the caller may not read has no visible
+    /// answer, even when an action on it would otherwise be listed as refused.
     pub(super) fn permits_directory_actions(
         &self,
         cluster_id: &str,
         actor: &BrokerActor,
         app_id: &str,
         questions: &[DirectoryQuestion<'_>],
-    ) -> Result<Vec<Answer>, BrokerError> {
+    ) -> Result<Vec<Option<Answer>>, BrokerError> {
         let now = self.policy_now_ns().map_err(BrokerError::failed)? / 1_000_000_000;
         let membership = self.membership.as_ref().ok_or_else(|| {
             BrokerError::failed("the action broker has no workspace authority".into())
@@ -1635,10 +1643,20 @@ impl AppBrokerState {
             .decide_in_workspace(cluster_id, |workspace| {
                 let workspace = workspace
                     .ok_or_else(|| "the application workspace is no longer hosted".to_string())?;
-                Ok::<Vec<Answer>, String>(
+                Ok::<Vec<Option<Answer>>, String>(
                     questions
                         .iter()
                         .map(|question| {
+                            if !Self::lists_record(
+                                workspace,
+                                actor,
+                                now,
+                                app_id,
+                                question.resource_kind,
+                                question.resource,
+                            ) {
+                                return None;
+                            }
                             let node = tilo_actions::action_node(
                                 &workspace.policy.node(),
                                 app_id,
@@ -1647,7 +1665,7 @@ impl AppBrokerState {
                                 question.field,
                                 question.action,
                             );
-                            actor.answer_in(workspace, &node, question.kind, now)
+                            Some(actor.answer_in(workspace, &node, question.kind, now))
                         })
                         .collect(),
                 )

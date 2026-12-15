@@ -227,6 +227,196 @@ fn rows() -> Vec<runtime_collab::ActionDirectoryRow> {
     rows
 }
 
+const RECORD_APP: &str = "so.tilo.directory-test";
+
+/// The owner and two of their agents all see the same publisher. Only one
+/// agent loses access while the publisher keeps the same records and revision.
+fn catalogue_tree() -> (crate::test_support::WorkspaceTreeHandle, String) {
+    use crate::test_support::{
+        Grantee, Grants as _, KindSet, TreePath, Workspace, WorkspaceId, WorkspaceTree,
+    };
+    let mut workspace = Workspace::new(WorkspaceId::from_u128(83), "Catalogue");
+    workspace.policy.set_owner("owner");
+    workspace.allow(
+        Grantee::agent("reader", "owner"),
+        &TreePath::root().app(RECORD_APP),
+        KindSet::READ,
+    );
+    let id = workspace.id().to_string();
+    let mut tree = WorkspaceTree::default();
+    tree.workspaces.push(workspace);
+    (tree.shared(), id)
+}
+
+fn revoke_records(tree: &crate::test_support::WorkspaceTreeHandle) {
+    use tilo_action_policy::agent_answers::{self, AnswerScope};
+    // The three answers the owner sets in Settings can be narrowed per record.
+    // A workspace governance denial instead holds above every such answer.
+    {
+        let mut held = tree.write();
+        let policy = &mut held.workspaces[0].policy;
+        for kind in tilo_action_types::ActionKind::ALL {
+            policy.grant(agent_answers::grant(
+                &policy.workspace,
+                ("scribe", "owner"),
+                (&AnswerScope::app(RECORD_APP), kind),
+                tilo_action_policy::Answer::Deny,
+                tilo_action_policy::Grantee::person("owner"),
+            ));
+        }
+    }
+    tilo_identity::policy_change::announce();
+}
+
+#[test]
+fn record_disclosure_checks_live_directory_rows_and_containers_individually() {
+    use crate::test_support::{Grantee, Grants as _, KindSet, TreePath};
+    use tilo_action_policy::agent_answers::{self, AnswerScope};
+    use tilo_actions::remote::Caller;
+    let (tree, workspace) = catalogue_tree();
+    let state = AppBrokerState::test_state_only(Some(tree.authority()), Default::default());
+    let owner = Caller::local_person("owner").in_workspace(&workspace);
+    let listed = |caller: &Caller| {
+        let page = runtime_collab::ActionDirectoryPage {
+            rows: rows(),
+            revision: "unchanged".into(),
+            next_cursor: Vec::new(),
+            exhausted: true,
+            stale_cursor: false,
+            budget_exhausted: false,
+        };
+        filter_directory_page(
+            &state,
+            &workspace,
+            &state.caller_actor(caller),
+            RECORD_APP,
+            Some("owner"),
+            page,
+            32,
+        )
+        .unwrap()
+        .rows
+    };
+    let scribe = owner.clone().delegated_to("scribe");
+    let reader = owner.clone().delegated_to("reader");
+    assert_eq!(listed(&scribe).len(), 4);
+    revoke_records(&tree);
+    assert!(listed(&scribe).is_empty(), "no labels on refused rows");
+    assert_eq!(listed(&reader).len(), 4);
+    assert_eq!(listed(&owner).len(), 6);
+    let read = AnswerScope::resource(RECORD_APP, "test.record", "document:public", "read");
+    tree.write().workspaces[0]
+        .policy
+        .grant(agent_answers::grant(
+            &workspace,
+            ("scribe", "owner"),
+            (&read, tilo_action_types::ActionKind::Read),
+            tilo_action_policy::Answer::Allow,
+            Grantee::person("owner"),
+        ));
+    let visible = listed(&scribe);
+    assert_eq!(visible.len(), 2, "the read and its container");
+    assert!(visible.iter().all(|row| row.resource == "document:public"));
+    tree.write().workspaces[0].deny(
+        Grantee::agent("scribe", "owner"),
+        &TreePath::root().app(RECORD_APP),
+        KindSet::READ,
+    );
+    assert!(
+        listed(&scribe).is_empty(),
+        "the workspace can still withhold the record"
+    );
+}
+
+#[test]
+fn record_disclosure_blocks_eager_named_and_registered_rows_after_revocation() {
+    use tilo_actions::remote::{Caller, CataloguePage, CatalogueQuery, CatalogueRow, TestProvider};
+    use tilo_workspace_service::workspaces::providers::{Providers, Reach};
+    let (tree, workspace) = catalogue_tree();
+    let actions: Vec<_> = rows()
+        .into_iter()
+        .skip(2)
+        .filter_map(|row| row.descriptor)
+        .collect();
+    let providers = Providers::default();
+    let service = actions.clone();
+    providers.provide(
+        "records",
+        RECORD_APP,
+        Reach::Devices,
+        Arc::new(TestProvider::new().with_catalogue(move |_, query| {
+            let rows = service
+                .iter()
+                .cloned()
+                .map(|action| CatalogueRow::for_action("records", RECORD_APP, action))
+                .collect();
+            Ok(CataloguePage::from_rows("fixed".into(), rows, &query))
+        })),
+    );
+    let state = AppBrokerState::test_state_only(
+        Some(tree.authority()),
+        crate::services::ProcessServices {
+            providers: Some(providers),
+            ..Default::default()
+        },
+    );
+    state.replace_published_surfaces_for_test(vec![PublishedSurface {
+        peer_id: 73,
+        app_id: RECORD_APP.into(),
+        route: CrdtRoute::record(RECORD_APP, &workspace, "document"),
+        actions,
+        live: true,
+    }]);
+    let _invocations = state.capture_invocations_for_test(73);
+    let owner = Caller::local_person("owner").in_workspace(&workspace);
+    let scribe = owner.clone().delegated_to("scribe");
+    let reader = owner.clone().delegated_to("reader");
+    let list = |caller: &Caller, query: &CatalogueQuery| {
+        state
+            .action_query(caller, query)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the catalogue answered")
+            .unwrap()
+    };
+    let first = CatalogueQuery {
+        provider: Some("73".into()),
+        max_results: 1,
+        ..CatalogueQuery::default()
+    };
+    let page = list(&scribe, &first);
+    assert_eq!(page.rows.len(), 1);
+    assert!(!page.next_cursor.is_empty());
+    let next = CatalogueQuery {
+        cursor: page.next_cursor,
+        revision: Some(page.revision),
+        ..first.clone()
+    };
+    let named = CatalogueQuery {
+        action: Some("read".into()),
+        ..first.clone()
+    };
+    let compact = CatalogueQuery {
+        provider: Some("records".into()),
+        by_resource: true,
+        max_results: 10,
+        ..CatalogueQuery::default()
+    };
+    assert_eq!(list(&scribe, &named).rows.len(), 2);
+    assert_eq!(list(&scribe, &compact).rows.len(), 2);
+    revoke_records(&tree);
+    assert!(
+        list(&scribe, &next).rows.is_empty(),
+        "the old cursor grants no access"
+    );
+    for query in [&first, &named, &compact] {
+        assert!(list(&scribe, query).rows.is_empty());
+        assert!(!list(&reader, query).rows.is_empty());
+        assert!(!list(&owner, query).rows.is_empty());
+    }
+}
+
 fn assert_disclosure(rows: &[runtime_collab::ActionDirectoryRow], private: bool, needle: &str) {
     assert_eq!(
         rows.iter()

@@ -586,6 +586,12 @@ impl<P> Tree<P> {
         &self.caller
     }
 
+    /// An app's directory revision covers its records. The grants of a
+    /// delegated caller can change independently while its session stays open.
+    pub(super) fn reuse_records(&self) -> bool {
+        !self.caller.acting().is_agent()
+    }
+
     /// The workspace it is the tree of.
     pub fn workspace(&self) -> &str {
         &self.workspace
@@ -1950,7 +1956,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             .services
             .lock_recover()
             .get(&key)
-            .filter(|kept| !revision.is_empty() && kept.revision == revision)
+            .filter(|kept| {
+                self.reuse_records() && !revision.is_empty() && kept.revision == revision
+            })
             .cloned();
         if let Some(kept) = kept {
             return Ok(kept);
@@ -1972,7 +1980,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             children: other.children,
             actions: other.actions,
         };
-        let at_revision = !revision.is_empty()
+        let at_revision = self.reuse_records()
+            && !revision.is_empty()
             && !other.levels.is_empty()
             && other
                 .levels

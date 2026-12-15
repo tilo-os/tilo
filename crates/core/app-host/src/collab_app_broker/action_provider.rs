@@ -1171,6 +1171,22 @@ impl AppBrokerState {
             .collect()
     }
 
+    /// Listing a record discloses its id, title and presentation, even on the
+    /// row of a write or a refused action. Decide its read independently at
+    /// the record's own address. Its read row may be on a different page.
+    pub(super) fn lists_record(
+        workspace: &Workspace,
+        actor: &BrokerActor,
+        now: u64,
+        app: &str,
+        kind: &str,
+        resource: &str,
+    ) -> bool {
+        let read =
+            tilo_actions::action_node(&workspace.policy.node(), app, kind, resource, None, "read");
+        actor.may_in(workspace, &read, tilo_action_types::ActionKind::Read, now)
+    }
+
     /// Whether `actor` is offered the action `target` (resource kind,
     /// resource, action) the app `app` publishes under `contract`: it may
     /// take it, or would be asked first.
@@ -1214,14 +1230,39 @@ impl AppBrokerState {
         actor: &BrokerActor,
         now: u64,
         app: &str,
-        mut action: ActionDescriptor,
+        action: ActionDescriptor,
     ) -> Option<ActionDescriptor> {
-        if actor.is_agent()
-            && (tilo_actions::kind_is_a_drawn_control(&action.resource_kind)
-                || (action.kind == tilo_actions::OperationKind::Effect
-                    && action.contract.only_shows()))
-        {
+        Self::catalogue_action(workspace, actor, now, app, action, false)
+    }
+
+    /// A lookup by name can explain a refusal on a readable record. Its
+    /// diagnostic carries the same record metadata as the ordinary listing.
+    fn catalogue_action(
+        workspace: &Workspace,
+        actor: &BrokerActor,
+        now: u64,
+        app: &str,
+        mut action: ActionDescriptor,
+        named: bool,
+    ) -> Option<ActionDescriptor> {
+        if !Self::lists_record(
+            workspace,
+            actor,
+            now,
+            app,
+            &action.resource_kind,
+            &action.address.resource,
+        ) {
             return None;
+        }
+        if actor.is_agent() {
+            if tilo_actions::kind_is_a_drawn_control(&action.resource_kind) {
+                return None;
+            }
+            if action.kind == tilo_actions::OperationKind::Effect && action.contract.only_shows() {
+                action.contract.availability = tilo_actions::Availability::shown_here();
+                return named.then_some(action);
+            }
         }
         let (address, need) = (&action.address, actor.need(&action.contract));
         let target = (&*action.resource_kind, &*address.resource, &*address.action);
@@ -1230,7 +1271,7 @@ impl AppBrokerState {
                 == tilo_action_policy::Answer::Deny
         {
             action.contract.availability = tilo_actions::Availability::not_allowed(None);
-            return actor.is_agent().then_some(action);
+            return (named || actor.is_agent()).then_some(action);
         }
         Some(action)
     }
@@ -1279,21 +1320,14 @@ impl AppBrokerState {
             .iter()
             .filter(|published| published.address.action == action)
             .filter_map(|published| {
-                let mut found = published.clone();
-                if actor.is_agent()
-                    && found.kind == tilo_actions::OperationKind::Effect
-                    && found.contract.only_shows()
-                    && !tilo_actions::kind_is_a_drawn_control(&found.resource_kind)
-                {
-                    found.contract.availability = tilo_actions::Availability::shown_here();
-                    return Some(found);
-                }
-                // Named, an action the caller may not take is answered refused, to a person
-                // too: a listing leaves it out of their controls, a lookup by name tells them.
-                let mut refused = found.clone();
-                refused.contract.availability = tilo_actions::Availability::not_allowed(None);
-                Self::offered_to(&workspace, &actor, now, &surface.app_id, found)
-                    .or_else(|| (!actor.is_agent()).then_some(refused))
+                Self::catalogue_action(
+                    &workspace,
+                    &actor,
+                    now,
+                    &surface.app_id,
+                    published.clone(),
+                    true,
+                )
             })
             .map(|found| CatalogueRow::for_action(provider, &surface.app_id, found))
             .collect();
@@ -1830,52 +1864,69 @@ impl AppBrokerState {
         );
     }
 
-    /// One level of a registered provider's resources under one it lists (a record's tasks), as
-    /// the provider answers it a page at a time. The whole catalogue holds only what a provider
-    /// keeps to hand, its records without what they hold, so a level beneath them is the
-    /// provider's to answer; each row it answers passes the checks the catalogue's rows do.
-    fn registered_level(
+    /// A provider reaching devices answers directly. Other providers answer
+    /// individual levels below the records listed in the eager catalogue.
+    fn registered_page(
         self: &Arc<Self>,
         caller: &Caller,
         origin: Option<&super::InvocationCaller>,
         query: &CatalogueQuery,
-        on_this_device: bool,
+        (registered, on_this_device): (bool, bool),
     ) -> Option<Pending<Result<CataloguePage, ActionCallError>>> {
-        query
-            .parent_resource
-            .as_deref()
-            .filter(|parent| !parent.is_empty())?;
-        let registered = self
-            .services
-            .providers
-            .as_ref()?
-            .get(query.provider.as_deref()?)?;
-        let local = on_this_device || self.reaches_this_device(caller, origin, None);
-        if !registered.reach.listed()
-            || !(registered.reach.devices() || local)
-            || application_provider(&registered.provider).is_some()
-        {
-            return None;
+        let service = self.provided()?.get(query.provider.as_deref()?)?;
+        let direct = registered && service.reach.devices();
+        let application = application_provider(&service.provider).is_some();
+        if !direct {
+            query
+                .parent_resource
+                .as_deref()
+                .filter(|parent| !parent.is_empty())?;
+            let local = on_this_device || self.reaches_this_device(caller, origin, None);
+            if !service.reach.listed() || !(service.reach.devices() || local) || application {
+                return None;
+            }
+            self.decide_for(caller, caller.workspace()?, |_, _, _| ())?;
         }
-        let workspace = caller.workspace()?;
-        let (here, actor, now) = self
-            .workspaces_for(caller)
-            .into_iter()
-            .find(|(listed, _, _)| listed.id().to_string() == workspace)?;
         let asked = tilo_resource::label::reading_in(query.language.as_deref(), || {
-            registered.answers.query(caller, query.clone())
+            service.answers.query(caller, query.clone())
         });
+        // An application's own provider is this broker again. It already ran
+        // the checks against the application that owns each record.
+        if direct && (application || !caller.acting().is_agent()) {
+            return Some(asked);
+        }
         let (state, caller) = (Arc::clone(self), caller.clone());
         let unavailable_only = query.unavailable_only;
         let by_resource = query.by_resource;
         Some(asked.map(move |page| {
             let mut page = page?;
+            // The answer can arrive after access changed. A grant held when
+            // the provider was asked does not authorize the records it returns.
+            let workspace = caller.workspace().ok_or(ActionCallError::NotPermitted)?;
+            let (here, actor, now) = state
+                .decide_for(&caller, workspace, |here, actor, now| {
+                    (here.clone(), actor.clone(), now)
+                })
+                .ok_or(ActionCallError::NotPermitted)?;
+            if direct {
+                page.rows.retain(|row| {
+                    Self::lists_record(
+                        &here,
+                        &actor,
+                        now,
+                        &service.app,
+                        &row.resource.kind,
+                        &row.resource.id,
+                    )
+                });
+                return Ok(page);
+            }
             // A page asked a resource at a time comes compact, its actions named by id: each is
             // checked as a row of its own, and the page goes on as compact as it came.
             let listed = tilo_actions::remote::expand(std::mem::take(&mut page.rows));
             state.offer_registered(
                 (&here, &actor, now),
-                (&registered, unavailable_only),
+                (&service, unavailable_only),
                 &caller,
                 listed,
                 &mut page.rows,
@@ -1904,7 +1955,14 @@ impl AppBrokerState {
         let decided = (workspace, actor, now);
         let offered = |action: &ActionDescriptor| {
             self.registered_decided(decided, registered, caller, action, |here, actor, now| {
-                Self::offered(
+                Self::lists_record(
+                    here,
+                    actor,
+                    now,
+                    &registered.app,
+                    &action.resource_kind,
+                    &action.address.resource,
+                ) && Self::offered(
                     here,
                     actor,
                     now,
@@ -2230,8 +2288,13 @@ impl AppBrokerState {
         // A page that continues a listing reads the rows its first page built, at the same
         // revision: building every row again for each page of a thousand would cost the whole
         // catalogue once per page.
-        let continued = origin
-            .is_none()
+        let cacheable = origin.is_none()
+            && (!caller.acting().is_agent()
+                || self
+                    .membership
+                    .as_ref()
+                    .is_some_and(|membership| membership.announces_policy_changes()));
+        let continued = cacheable
             .then(|| {
                 self.kept_listings
                     .continued(caller, query, built_for, revision)
@@ -2261,7 +2324,7 @@ impl AppBrokerState {
                     "a listing built its rows slowly"
                 );
             }
-            if origin.is_none()
+            if cacheable
                 && query.cursor.is_empty()
                 && query.page_size() > 0
                 && rows.len() > query.page_size()
@@ -2300,14 +2363,9 @@ impl AppBrokerState {
         if let Some(page) = self.files_page(caller, query) {
             return page;
         }
-        if let Some(page) = self
-            .provided()
-            .filter(|_| registered)
-            .and_then(|providers| providers.query(caller, query.clone()))
+        if let Some(page) =
+            self.registered_page(caller, origin, query, (registered, on_this_device))
         {
-            return page;
-        }
-        if let Some(page) = self.registered_level(caller, origin, query, on_this_device) {
             return page;
         }
         if let (Some(action), Some(provider)) = (&query.action, &query.provider) {
@@ -2362,9 +2420,10 @@ impl AppBrokerState {
         // while what it lists changes, and rows newer than their revision are listed again, where
         // rows older than it would be taken as current.
         let revision = format!(
-            "{SURFACE_REVISION}{}.{}",
+            "{SURFACE_REVISION}{}.{}.{}",
             self.published_surfaces_generation(),
-            self.action_directory_root_page(None, 0).generation
+            self.action_directory_root_page(None, 0).generation,
+            tilo_identity::policy_change::epoch(),
         );
         let (rows, providers) = self.listed_rows(
             caller,
