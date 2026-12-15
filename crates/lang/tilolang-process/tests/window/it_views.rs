@@ -52,6 +52,8 @@ mod rust_app;
 #[allow(dead_code, reason = "shared window test helper")]
 mod settle;
 mod support;
+#[path = "text_keys.rs"]
+mod text_keys;
 #[path = "video_decode.rs"]
 mod video_decode;
 #[path = "views.rs"]

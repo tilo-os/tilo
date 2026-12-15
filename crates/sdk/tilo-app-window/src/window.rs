@@ -19,7 +19,7 @@ pub use page_recovery::PageRecovery;
 #[cfg(target_os = "linux")]
 mod page_clipboard;
 use keys::{
-    Press, field_after_enter, field_press, focus_field, level_of, node_at, rect_of,
+    Press, edits_text, field_after_enter, field_press, focus_field, level_of, node_at, rect_of,
     shortcut_action_where, shortcut_declared, takes_typing,
 };
 #[cfg(target_os = "linux")]
@@ -6675,7 +6675,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // them: the rest are the app's.
         let typing = self.typing();
         // A command such as New can still open another item while typing.
-        // Selection and clipboard keys belong to the editor first, even
+        // Selection, clipboard, and undo/redo keys belong to the editor first, even
         // when a menu offers the same operation on the containing folder.
         let field_edit = typing
             && self.held.command
@@ -6687,6 +6687,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         let command = typing
             && self.held.command
             && !field_edit
+            && !edits_text(event, modifiers)
             && self.declared_shortcut(event, modifiers).is_some();
         if typing && !command {
             {

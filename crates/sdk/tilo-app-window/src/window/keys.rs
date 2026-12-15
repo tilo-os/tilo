@@ -306,6 +306,48 @@ pub(super) fn takes_typing(widget: &dyn Widget) -> bool {
         || widget.children().into_iter().any(takes_typing)
 }
 
+/// Whether `event` is one of the editing chords a text field takes for its own text: select all,
+/// copy, cut, paste, undo and redo. A field the keyboard is in answers these before any command a
+/// view declares on the same chord, and the command answers such a key only where the field leaves
+/// it.
+pub(super) fn edits_text(
+    event: &ui::winit::event::WindowEvent,
+    modifiers: ui::winit::keyboard::ModifiersState,
+) -> bool {
+    use tilo_ui_base::platform::Shortcut;
+    use ui::winit::event::{ElementState, KeyEvent, WindowEvent};
+    let WindowEvent::KeyboardInput {
+        event:
+            KeyEvent {
+                logical_key,
+                state: ElementState::Pressed,
+                ..
+            },
+        ..
+    } = event
+    else {
+        return false;
+    };
+    let Some(pressed) = Shortcut::pressed(
+        logical_key,
+        modifiers,
+        tilo_ui_base::platform::PlatformConventions::default(),
+    ) else {
+        return false;
+    };
+    [
+        Shortcut::command("A"),
+        Shortcut::command("C"),
+        Shortcut::command("X"),
+        Shortcut::command("V"),
+        Shortcut::command("Z"),
+        Shortcut::command("Z").shift(),
+        Shortcut::command("Y"),
+    ]
+    .iter()
+    .any(|editing| editing.same_press(&pressed))
+}
+
 /// The text field in `node`'s tree that declares the press `pressed`: the entry at
 /// the end of a list, where the app's key puts the person instead of making an empty item. It
 /// answers before any control: a header or bar button that names the same key leads the person to
