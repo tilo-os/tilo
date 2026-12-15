@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use taffy::{Dimension, NodeId, Style, TaffyTree};
-use tilo_ui_base::a11y::{AccessNode, Politeness, Role};
+use tilo_ui_base::a11y::{AccessNode, AccessState, Politeness, Role};
 use tilo_ui_base::component::Described as _;
 use tilo_ui_base::icons::{Icon, LUCIDE_DEFAULT_STROKE_PX};
 use tilo_ui_base::input::{InputBinding, KeyboardBinding};
@@ -519,16 +519,21 @@ impl Widget for Readout {
     }
 
     fn accessibility(&self) -> Option<AccessNode> {
-        if !self.presence.is_visible(tilo_ui_base::motion::frame_now()) {
-            return None;
+        let node = AccessNode::new(Role::Label);
+        if self.is_up(tilo_ui_base::motion::frame_now())
+            && let Some(spoken) = self.spoken().filter(|spoken| !spoken.is_empty())
+        {
+            return Some(
+                node.with_name(spoken)
+                    .with_live(Politeness::Polite)
+                    .with_bounds(self.rect),
+            );
         }
-        let spoken = self.spoken().filter(|spoken| !spoken.is_empty())?;
-        Some(
-            AccessNode::new(Role::Label)
-                .with_name(spoken)
-                .with_live(Politeness::Polite)
-                .with_bounds(self.rect),
-        )
+        // Returning None would expose the retained row's text after the pill fades out.
+        Some(node.with_state(AccessState {
+            hidden: true,
+            ..Default::default()
+        }))
     }
 
     /// Its pieces already say its words, so they are not exported again: the line is heard once.

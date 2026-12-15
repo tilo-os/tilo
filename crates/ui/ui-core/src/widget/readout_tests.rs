@@ -160,7 +160,63 @@ fn a_readout_arrives_turns_and_leaves_on_one_spring() {
         draw(&mut readout, &theme);
         assert!(!readout.is_up(gone));
         assert!(!readout.needs_animation_frame());
-        assert!(readout.accessibility().is_none());
+        assert!(readout.accessibility_hidden());
+    }
+}
+
+/// A readout keeps its text widget after fading. Its old words must disappear from the
+/// exported tree while another display's readout and the next announcement still speak.
+#[test]
+fn a_faded_readout_leaves_no_text_in_the_accessibility_tree() {
+    fn assert_spoken(readout: &Readout, expected: Option<&str>) {
+        use tilo_ui_base::accesskit_bridge::{ROOT_ID, build_tree_update};
+
+        let tree = build_tree_update(readout, &HashMap::new(), None, 1.0);
+        let mut lines = tree.nodes.iter().filter(|(id, node)| {
+            *id != ROOT_ID
+                && (node.label().is_some() || node.value().is_some() || node.live().is_some())
+        });
+        if let Some(words) = expected {
+            let (_, node) = lines.next().expect("one announcement");
+            assert!(!node.is_hidden());
+            assert_eq!(node.label(), Some(words));
+            assert_eq!(node.value(), Some(words));
+            assert_eq!(node.live(), Some(accesskit::Live::Polite));
+        }
+        assert!(
+            lines.next().is_none(),
+            "no separate text from the retained row"
+        );
+    }
+
+    let t0 = Instant::now();
+    let theme = theme();
+    let hint = ReadoutProps {
+        name: "Reconnecting…".to_owned(),
+        spoken: Some("Reconnecting to this device".to_owned()),
+        visible: true,
+        ..ReadoutProps::default()
+    };
+    let mut first = standing(hint.clone(), t0, &theme);
+    let second = standing(night_light(true), t0, &theme);
+    {
+        let _at = pin_frame_at(ms(t0, 600));
+        assert_spoken(&first, hint.spoken.as_deref());
+        first.set_props(ReadoutProps {
+            visible: false,
+            ..hint
+        });
+        draw(&mut first, &theme);
+    }
+    {
+        let _at = pin_frame_at(ms(t0, 1_200));
+        draw(&mut first, &theme);
+        assert_spoken(&first, None);
+        assert_spoken(&second, Some("Night light on"));
+        first.set_props(night_light(false));
+        lay_out(&mut first);
+        draw(&mut first, &theme);
+        assert_spoken(&first, Some("Night light off"));
     }
 }
 
