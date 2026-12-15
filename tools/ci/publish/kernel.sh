@@ -39,7 +39,7 @@ repository=registry.tilo.so/tilo/tilo-kernel
 # every commit moves it; the signer's crate is projected from it with its own dependencies.
 inputs_digest() {
   find os/kernel os/kernel-buildroot-snapshot.env crates/core/tilo-crypto/Cargo.toml \
-    crates/core/tilo-crypto/src/lib.rs crates/core/tilo-crypto/src/main.rs \
+    crates/core/tilo-crypto/src/lib.rs crates/core/tilo-crypto/src/main.rs crates/os/os-actions/src/password.rs \
     os/tests/secureboot_vm_app.c -type f -print0 \
     | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
 }

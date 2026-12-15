@@ -12,7 +12,11 @@ kernel_signer_crate() {
   rm -rf "$out" && mkdir -p "$out/src"
   python3 os/kernel/project-crate.py --workspace Cargo.toml \
     --member crates/core/tilo-crypto/Cargo.toml --lockfile Cargo.lock --output "$out"
-  cp crates/core/tilo-crypto/src/lib.rs crates/core/tilo-crypto/src/main.rs "$out/src/"
+  # The standalone build context has no sibling os-actions checkout. Keep
+  # the shared password module beside main.rs so Rust resolves it locally.
+  cp crates/core/tilo-crypto/src/lib.rs crates/os/os-actions/src/password.rs "$out/src/"
+  grep -Fvx '#[path = "../../../os/os-actions/src/password.rs"]' \
+    crates/core/tilo-crypto/src/main.rs > "$out/src/main.rs"
   # Resolving the projected crate prunes the copied lockfile to its own dependencies. Where
   # there is no cargo (the buildah image) it stays the whole lockfile, which the kernel build's
   # own cargo prunes as it resolves.
