@@ -789,6 +789,61 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.mark_field(&book, "start"), serde_json::json!(0));
         }
 
+        phase previewing_a_destination_keeps_the_saved_words_until_the_reader_jumps;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let mut window = books.book_window(&book);
+            let reading = of_kind(window.tree(), "ui.Reading")[0].key.clone();
+            window.fire_with(&reading, "pages", Some(&Value::Int(12))).unwrap();
+            window.poll_patches().unwrap();
+            let words = Value::List(vec![Value::Int(0), Value::Int(4)]);
+            window.fire_with(&reading, "showing", Some(&words)).unwrap();
+            window.poll_patches().unwrap();
+            let preview = |window: &mut ViewInstance, label: &str, value: f64| {
+                let button = of_kind(window.tree(), "ui.Button").into_iter()
+                    .find(|node| node.props.get("description").and_then(Value::as_text) == Some("Go to location"))
+                    .expect("the page indicator opens navigation").key.clone();
+                window.press(&button).unwrap();
+                window.poll_patches().unwrap();
+                let dialog = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                    .find(|node| text_prop(node, "title") == "Go to location").unwrap();
+                let key = dialog.key.clone();
+                let slider = of_kind(dialog, "ui.Slider").into_iter()
+                    .find(|node| text_prop(node, "label") == label).unwrap().key.clone();
+                window.fire_with(&slider, "change", Some(&Value::Float(value))).unwrap();
+                window.poll_patches().unwrap();
+                key
+            };
+            let dialog = preview(&mut window, "Page in chapter", 9.0);
+            assert_eq!(books.progress(&book, "page"), serde_json::json!(0));
+            window.fire(&dialog, "act_secondary").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(books.progress(&book, "character"), serde_json::json!(4));
+
+            let dialog = preview(&mut window, "Page in chapter", 12.0);
+            window.fire(&dialog, "act_primary").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(books.progress(&book, "page"), serde_json::json!(11));
+            assert_eq!(books.progress(&book, "character"), serde_json::json!(-1));
+            let dialog = preview(&mut window, "Chapter", 2.0);
+            window.fire(&dialog, "act_primary").unwrap();
+            window.poll_patches().unwrap();
+            let reopened = books.book_window(&book);
+            let page = of_kind(reopened.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(page, "section"), Some(1));
+            assert_eq!(number_prop(page, "page"), Some(0));
+
+            books.call("set_reading_mode", books.args("set_reading_mode", &[
+                ("lib", Value::resource(&books.lib)), ("mode", Value::text("continuous")),
+            ]));
+            window.poll_patches().unwrap();
+            let dialog = preview(&mut window, "Position in chapter", 75.0);
+            window.fire(&dialog, "act_primary").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(books.progress(&book, "place"), serde_json::json!(0.75));
+        }
+
         phase a_pages_bookmark_goes_on_and_off;
         {
             let books = Books::new();

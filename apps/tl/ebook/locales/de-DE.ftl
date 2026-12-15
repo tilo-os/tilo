@@ -302,6 +302,15 @@ d-xiofub57-page = Seite
 
 d-xiofub57-place = Stelle
 
+d-2c5okgm5 = Zur Stelle springen
+    .doc = Die genaue Textstelle wird gespeichert, sobald das erste sichtbare Wort feststeht.
+
+d-2c5okgm5-chapter = Kapitel
+
+d-2c5okgm5-page = Seite
+
+d-2c5okgm5-place = Stelle
+
 d-liwol635 = Kapitel lesen
     .doc = Öffnet `c` in `b`: der Inhalt und wo die Person ist bleiben zusammen.
 
@@ -669,7 +678,17 @@ d-tntic6tx = Buchseite
     .w-write-a-note-on-the-passage = Schreib eine Notiz zu dieser Stelle
     .w-save-note = Notiz speichern
     .w-previous = Zurück
-    .w-page-of = Seite { $value } von { $pages }
+    .w-page-of = Seite { $value } von { $pages } · { $book_pct }%
+    .w-chapter-of-2 = Kapitel { $value } von { $total_chapters } · { $book_pct }%
+    .w-go-to-location = Zur Stelle springen
+    .w-go = Springen
+    .w-chapter-2 = Kapitel
+    .w-through-chapter = { $to_int } % des Kapitels
+    .w-position-in-chapter = Position im Kapitel
+    .w-page-of-2 = Seite { $value } von { $pages }
+    .w-page-in-chapter = Seite im Kapitel
+    .w-start-of-chapter = Kapitelanfang
+    .w-current-chapter = Aktuelles Kapitel
     .w-next = Weiter
     .w-one-page = Eine Seite
     .w-two-pages = Zwei Seiten

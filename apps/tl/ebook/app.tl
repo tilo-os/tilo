@@ -573,9 +573,17 @@ fn my_place(b: Book, who: Actor) -> Float {
     }
 }
 
+/// An explicit destination has no text anchor until Reading reports its first visible word.
+action seek_to(b: Book, chapter: Int, page: Int, place: Float) {
+    record_at(b, chapter.clamp(0, b.chapters.len() - 1), 0, page.max(0), place.clamp(0.0, 1.0))
+    if let held = my_progress(b, invoker) {
+        held.character = -1
+    }
+}
+
 /// Opens `c` in `b`: the contents and where the person is are kept together.
 action read_chapter(b: Book, c: Chapter) {
-    record_at(b, b.chapters.index_of(c) ?? 0, 0, 0, 0.0)
+    seek_to(b, b.chapters.index_of(c) ?? 0, 0, 0.0)
 }
 
 /// Shows page `page` of the book's open chapter, counted from 0 (a spread in the two-page mode).
@@ -2562,6 +2570,10 @@ view book_page(b: Book) {
     state place: Float = my_place(b, invoker)
     state reveal: List<Int> = []
     state pages: Int = 1
+    state seeking: Bool = false
+    state destination: Int = 0
+    state draft_page: Int = 0
+    state draft_place: Float = 0.0
     // In-reader quick settings and annotations panels.
     state show_settings: Bool = false
     state show_marks: Bool = false
@@ -2737,6 +2749,7 @@ view book_page(b: Book) {
                         bookmarked: marked,
                         animate_turns: lib.animate_turns,
                         immersive: lib.auto_hide
+                            and not seeking
                             and not show_settings
                             and not show_marks
                             and details == .none
@@ -2813,7 +2826,9 @@ view book_page(b: Book) {
                             description: "Already at the beginning of the book",
                         ) {
                             on press: if paged and page > 0 {
-                                record_at(b, chapter, 0, page - 1, 0.0).then(set(page, page - 1))
+                                seek_to(b, chapter, page - 1, 0.0)
+                                    .then(set(page, page - 1))
+                                    .then(set(reveal, []))
                             } else {
                                 record_at(b, previous, 0, 0, 0.0)
                                     .then(
@@ -2826,22 +2841,25 @@ view book_page(b: Book) {
                                     .then(set(reveal, []))
                             }
                         }
-                        if paged {
-                            text(
-                                if compact {
+                        ui.Button(
+                            if compact {
+                                if paged and pages > 1 {
                                     "{page.max(0) + 1} / {pages}"
-                                } else { "Page {page.max(0) + 1} of {pages}" },
-                                role: .caption,
-                            )
+                                } else { "{book_pct}%" }
+                            } else if paged and pages > 1 {
+                                "Page {page.max(0) + 1} of {pages} · {book_pct}%"
+                            } else {
+                                "Chapter {chapter + 1} of {total_chapters} · {book_pct}%"
+                            },
+                            role: .plain,
+                            icon: .chevron_down,
+                            description: "Go to location",
+                        ) {
+                            on press: set(destination, chapter)
+                                .then(set(draft_page, page.max(0)))
+                                .then(set(draft_place, place))
+                                .then(set(seeking, true))
                         }
-                        if not paged or not compact {
-                            text(
-                                "Chapter {chapter + 1} of {total_chapters}",
-                                role: .caption,
-                                secondary: true,
-                            )
-                        }
-                        text("{book_pct}%", role: .caption)
                         ui.Button(
                             if paged { "Next" } else { "Next chapter" },
                             icon: .chevron_right,
@@ -2850,7 +2868,9 @@ view book_page(b: Book) {
                             description: "Already at the end of the book",
                         ) {
                             on press: if paged and page < pages - 1 {
-                                record_at(b, chapter, 0, page + 1, 0.0).then(set(page, page + 1))
+                                seek_to(b, chapter, page + 1, 0.0)
+                                    .then(set(page, page + 1))
+                                    .then(set(reveal, []))
                             } else {
                                 record_at(b, following, 0, 0, 0.0)
                                     .then(
@@ -2871,6 +2891,77 @@ view book_page(b: Book) {
                             on press: toggle_bookmark(b, chapter, my_block(b, invoker), character)
                         }
                     }
+                }
+            }
+        }
+    }
+    if seeking {
+        let target = destination.clamp(0, total_chapters - 1)
+        let same = target == chapter
+        let scrolling = mode == "continuous"
+        let target_page = if same and not scrolling {
+            draft_page.clamp(0, pages.max(1) - 1)
+        } else { 0 }
+        let target_place = if same and scrolling { draft_place } else { 0.0 }
+        ui.ModalDialog(title: "Go to location", open: true, primary: "Go", secondary: "Cancel") {
+            on dismiss: set(seeking, false)
+            on act_secondary: set(seeking, false)
+            on act_primary: if same
+                and if scrolling { target_place == place } else { target_page == page } {
+                set(seeking, false)
+            } else {
+                seek_to(b, target, target_page, target_place)
+                    .then(set(chapter, target))
+                    .then(set(page, target_page))
+                    .then(set(place, target_place))
+                    .then(set(reveal, []))
+                    .then(set(seeking, false))
+            }
+            stack(gap: .related, padding: .related) {
+                text("Chapter {target + 1} of {total_chapters}", role: .caption, secondary: true)
+                if let c = b.chapters.at(target) {
+                    text(c.title, role: .heading)
+                }
+                if total_chapters > 1 {
+                    ui.Slider(
+                        value: (target + 1).to_float(),
+                        label: "Chapter",
+                        min: 1.0,
+                        max: total_chapters.to_float(),
+                        step: 1.0,
+                    ) {
+                        on change(n): set(destination, n.to_int() - 1)
+                    }
+                }
+                if not same {
+                    text("Start of chapter", secondary: true)
+                    ui.Button("Current chapter", icon: .chevron_left, role: .plain) {
+                        on press: set(destination, chapter)
+                    }
+                } else if scrolling {
+                    text("{(target_place * 100.0 + 0.5).to_int()}% through chapter")
+                    ui.Slider(
+                        value: target_place * 100.0,
+                        label: "Position in chapter",
+                        min: 0.0,
+                        max: 100.0,
+                        step: 1.0,
+                    ) {
+                        on change(percent): set(draft_place, percent / 100.0)
+                    }
+                } else if pages > 1 {
+                    text("Page {target_page + 1} of {pages}")
+                    ui.Slider(
+                        value: (target_page + 1).to_float(),
+                        label: "Page in chapter",
+                        min: 1.0,
+                        max: pages.to_float(),
+                        step: 1.0,
+                    ) {
+                        on change(n): set(draft_page, n.to_int() - 1)
+                    }
+                } else {
+                    text("Start of chapter", secondary: true)
                 }
             }
         }

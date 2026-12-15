@@ -159,6 +159,24 @@
       ]
     },
     {
+      "id": "location",
+      "said": "Check the current chapter without leaving the page",
+      "ops": [
+        {
+          "press_any": ["Chapter 2 of 2 · 100%"]
+        },
+        {
+          "wait_for": "Start of chapter"
+        },
+        {
+          "press_any": ["Cancel"]
+        },
+        {
+          "wait_for": "Chapter 2 of 2 · 100%"
+        }
+      ]
+    },
+    {
       "id": "contents",
       "said": "Return to the first chapter from the contents",
       "ops": [
