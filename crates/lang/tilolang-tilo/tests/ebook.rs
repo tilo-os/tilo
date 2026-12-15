@@ -1501,6 +1501,24 @@ action open_window(resource: host.Resource) {
             };
             let press = |w: &mut ViewInstance, label: &str| act(w, "ui.Button", label, "press");
             assert_eq!(books.opened_books().len(), 2, "both editions remain on the shelf");
+            books.call("show_passage", books.args("show_passage", &[
+                ("b", Value::resource(&first)), ("chapter", Value::Int(1)),
+                ("block", Value::Int(1)), ("character", Value::Int(0)),
+            ]));
+            window.poll_patches().unwrap();
+            let resume = of_kind(window.tree(), "ui.ListRow")[0];
+            assert_eq!(text_prop(resume, "secondary"), "Ada Ferrer · The Tide");
+            let options = of_kind(resume, "ui.MenuButton")[0];
+            let context = of_kind(window.tree(), "ui.ContextMenu")[0];
+            for menu in [options, context] {
+                assert!(of_kind(menu, "ui.MenuItem").iter()
+                    .any(|item| text_prop(item, "label") == "Mark unread"));
+            }
+            let unread = of_kind(context, "ui.MenuItem").into_iter()
+                .find(|item| text_prop(item, "label") == "Mark unread").unwrap().key.clone();
+            window.fire(&unread, "choose").unwrap();
+            window.poll_patches().unwrap();
+            assert!(of_kind(window.tree(), "ui.ListRow").is_empty(), "no book to resume");
             press(&mut window, "Select books");
             let card = of_kind(window.tree(), "ui.MediaCard")[0].key.clone();
             window.fire(&card, "activate").unwrap();

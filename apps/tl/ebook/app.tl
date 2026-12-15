@@ -1860,20 +1860,62 @@ view library(lib: Library) {
                     if let current = resume {
                         let share = shelf_progress(current, invoker) ?? 0.0
                         let pct = (share * 100.0).to_int().min(99)
-                        stack(max: 36rem, gap: .none) {
-                            ui.Section("Continue reading") {
-                                ui.ListRow(
-                                    item: current,
-                                    title: current.title,
-                                    secondary: "{author_of(current)} · {progress_of(current, invoker)}",
-                                    picture: current.cover,
-                                    aspect: .portrait,
-                                    value: "{pct}%",
-                                    disclosure: true,
-                                ) {
-                                    on activate: open(current)
+                        let chapter = current.chapters.at(my_chapter(current, invoker))?.title ?? ""
+                        let location = if chapter == "" {
+                            progress_of(current, invoker)
+                        } else { chapter }
+                        stack(max: 36rem, gap: .tight) {
+                            text("Continue reading", role: .heading)
+                            ui.ListRow(
+                                item: current,
+                                title: current.title,
+                                secondary: "{author_of(current)} · {location}",
+                                picture: current.cover,
+                                aspect: .portrait,
+                                value: if pct > 0 { "{pct}%" } else { "" },
+                            ) {
+                                on activate: open(current)
+                                trailing: {
+                                    ui.MenuButton(
+                                        "Book options",
+                                        icon: .ellipsis,
+                                        icon_only: true,
+                                        role: .plain,
+                                    ) {
+                                        shelf_commands(
+                                            current,
+                                            group,
+                                            editing,
+                                            original,
+                                            edit_title,
+                                            edit_author,
+                                            edit_subject,
+                                            edit_language,
+                                            filing,
+                                        )
+                                    }
                                 }
-                                ui.ProgressBar(value: share, accessible_name: "Reading progress")
+                                below: {
+                                    if pct > 0 {
+                                        ui.ProgressBar(
+                                            value: share,
+                                            accessible_name: "Reading progress",
+                                        )
+                                    }
+                                }
+                            }
+                            ui.ContextMenu {
+                                shelf_commands(
+                                    current,
+                                    group,
+                                    editing,
+                                    original,
+                                    edit_title,
+                                    edit_author,
+                                    edit_subject,
+                                    edit_language,
+                                    filing,
+                                )
                             }
                         }
                     }

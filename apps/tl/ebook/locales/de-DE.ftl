@@ -544,6 +544,7 @@ d-yseykhty = Bibliothek
     .w-mark-unread = Als ungelesen markieren
     .w-reading-progress = Lesefortschritt
     .w-continue-reading = Weiterlesen
+    .w-book-options = Buchoptionen
     .w-books = Bücher
     .w-add-a-book = Buch hinzufügen
     .w-settings = Einstellungen

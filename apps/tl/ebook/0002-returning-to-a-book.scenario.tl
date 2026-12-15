@@ -21,7 +21,7 @@ scenario "returning to a book" {
     sea.progress.insert(
         Progress(
             who: invoker,
-            chapter: 0,
+            chapter: 1,
             block: 0,
             page: 0,
             pages: 1,
