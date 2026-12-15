@@ -236,10 +236,13 @@ impl SessionLink {
                 ObservedInput::PointerButton { button, pressed } => {
                     CapturedInput::PointerButton { button, pressed }
                 }
-                ObservedInput::Scroll { dx, dy } => CapturedInput::Scroll {
-                    dx: magnitude(dx),
-                    dy: magnitude(dy),
-                },
+                ObservedInput::Scroll(scroll) => {
+                    let (dx, dy) = scroll.pixels();
+                    CapturedInput::Scroll {
+                        dx: magnitude(dx),
+                        dy: magnitude(dy),
+                    }
+                }
                 ObservedInput::Key { keycode, pressed } => {
                     CapturedInput::Keyboard { keycode, pressed }
                 }

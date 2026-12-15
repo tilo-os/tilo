@@ -324,13 +324,9 @@ impl SharedInput {
             ObservedInput::PointerButton { button, pressed } => {
                 self.button(&mut state, button, pressed)
             }
-            ObservedInput::Scroll { dx, dy } => {
-                let event = RemoteInput::Scroll {
-                    horizontal: steps(dx),
-                    vertical: steps(dy),
-                    unit: ScrollUnit::Pixels,
-                };
-                state.active.is_some() && self.forward(&mut state, event)
+            ObservedInput::Scroll(scroll) => {
+                state.active.is_some()
+                    && remote_scroll(scroll).is_none_or(|event| self.forward(&mut state, event))
             }
             ObservedInput::Key { keycode, pressed } => self.key(&mut state, keycode, pressed),
             ObservedInput::GiveBack => {
@@ -1477,9 +1473,24 @@ fn whole(value: f64) -> i32 {
     value.clamp(-1_000_000.0, 1_000_000.0).round() as i32
 }
 
-/// A scroll of `pixels` in the wire's steps.
-fn steps(pixels: f64) -> i32 {
-    whole(pixels * ScrollUnit::STEPS)
+/// A wheel notch or a pixel of travel in the wire's steps.
+fn steps(distance: f64) -> i32 {
+    whole(distance * ScrollUnit::STEPS)
+}
+
+/// Only a lift sends an empty pixel frame. A movement too small to
+/// represent must neither end the gesture nor scroll the sending device.
+fn remote_scroll(scroll: Scroll) -> Option<RemoteInput> {
+    let (horizontal, vertical, unit) = match scroll {
+        Scroll::Pixels(x, y) => (steps(x), steps(y), ScrollUnit::Pixels),
+        Scroll::Notches(x, y) => (steps(x), steps(y), ScrollUnit::Lines),
+        Scroll::Lifted => (0, 0, ScrollUnit::Pixels),
+    };
+    (horizontal != 0 || vertical != 0 || scroll == Scroll::Lifted).then_some(RemoteInput::Scroll {
+        horizontal,
+        vertical,
+        unit,
+    })
 }
 
 /// What the compositor takes for `event` .
@@ -1501,6 +1512,7 @@ fn injected(event: RemoteInput) -> InputEvent {
             let x = f64::from(horizontal) / ScrollUnit::STEPS;
             let y = f64::from(vertical) / ScrollUnit::STEPS;
             InputEvent::PointerAxis(match unit {
+                ScrollUnit::Pixels if horizontal == 0 && vertical == 0 => Scroll::Lifted,
                 ScrollUnit::Pixels => Scroll::Pixels(x, y),
                 ScrollUnit::Lines => Scroll::Notches(x, y),
             })
@@ -1686,6 +1698,33 @@ mod tests {
                 )
             })
             .count()
+    }
+
+    #[test]
+    fn the_other_display_receives_wheel_notches_and_the_end_of_a_swipe() {
+        let (shared, recorded, phone) = laptop_beside_phone();
+        let notch = Scroll::Notches(-0.25, 1.0);
+        let swipe = Scroll::Pixels(0.0, -1175.0);
+        assert!(!shared.observe(ObservedInput::Scroll(notch)));
+        assert!(push_right(&shared));
+        for scroll in [notch, swipe, Scroll::Pixels(0.0, 0.001), Scroll::Lifted] {
+            assert!(shared.observe(ObservedInput::Scroll(scroll)));
+        }
+        let received = recorded
+            .actions
+            .lock_recover()
+            .iter()
+            .filter_map(|(device, action)| match action {
+                Drive::Input(event @ RemoteInput::Scroll { .. }) if device == &phone => {
+                    Some(injected(*event))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            received,
+            [notch, swipe, Scroll::Lifted].map(InputEvent::PointerAxis)
+        );
     }
 
     tilo_test_env::scenario! {

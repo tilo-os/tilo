@@ -59,8 +59,8 @@ pub enum ObservedInput {
     PointerMotion { x: f64, y: f64, dx: f64, dy: f64 },
     /// A pointer button (evdev code) changed state.
     PointerButton { button: u32, pressed: bool },
-    /// Scrolling, in logical pixels.
-    Scroll { dx: f64, dy: f64 },
+    /// Keep the wheel's notches and the end of a touchpad gesture distinct.
+    Scroll(Scroll),
     /// A key (evdev code) changed state.
     Key { keycode: u32, pressed: bool },
     /// The person pressed Ctrl+Alt+Escape on this machine's own keyboard: whatever holds their
@@ -89,10 +89,7 @@ impl InputEvent {
             Self::PointerButton { button, pressed } => {
                 ObservedInput::PointerButton { button, pressed }
             }
-            Self::PointerAxis(scroll) => {
-                let (dx, dy) = scroll.pixels();
-                ObservedInput::Scroll { dx, dy }
-            }
+            Self::PointerAxis(scroll) => ObservedInput::Scroll(scroll),
             Self::Key { keycode, pressed } => ObservedInput::Key { keycode, pressed },
             _ => return None,
         })
