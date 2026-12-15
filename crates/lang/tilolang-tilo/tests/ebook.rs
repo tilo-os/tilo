@@ -1153,7 +1153,9 @@ action open_window(resource: host.Resource) {
                 "set_scheme",
                 books.args("set_scheme", &[("lib", Value::resource(&books.lib)), ("name", Value::text("Dark"))]),
             );
-            assert_eq!(books.said(&books.lib, "scheme"), "Dark");
+            let book = books.open();
+            let paper = || prop(of_kind(books.book_window(&book).tree(), "ui.Reading")[0], "paper");
+            assert_eq!(paper(), "#141417", "older Dark choices still show Night");
             books.call(
                 "add_scheme",
                 books.args(
@@ -1172,7 +1174,7 @@ action open_window(resource: host.Resource) {
                 "set_scheme",
                 books.args("set_scheme", &[("lib", Value::resource(&books.lib)), ("name", Value::text("Mine"))]),
             );
-            assert_eq!(books.said(&books.lib, "scheme"), "Mine");
+            assert_eq!(paper(), "#102030");
             let window = books.window("library_settings", vec![Value::resource(&books.lib)]);
             assert!(
                 of_kind(window.tree(), "ui.ListRow")
@@ -1227,7 +1229,7 @@ action open_window(resource: host.Resource) {
             let key = themes.key.clone();
             page.fire_with(&key, "change", Some(&Value::Int(i64::try_from(index).unwrap()))).unwrap();
             page.poll_patches().unwrap();
-            assert_eq!(books.said(&books.lib, "scheme"), "Night");
+            assert_eq!(books.said(&books.lib, "scheme"), "Sepia", "the library default stays");
             let reading = of_kind(page.tree(), "ui.Reading")[0];
             assert_eq!(reading.props.get("paper"), Some(&paper));
             assert_eq!(reading.props.get("ink"), Some(&ink));
@@ -1249,6 +1251,76 @@ action open_window(resource: host.Resource) {
             ]));
             page.poll_patches().unwrap();
             assert_eq!(prop(of_kind(page.tree(), "ui.Reading")[0], "mode"), "continuous");
+        }
+
+        phase two_open_readers_share_palettes_and_keep_their_own_layout;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let peer = agent("scribe");
+            let lib = Value::resource(&books.lib);
+            let mut other = books.rt.open_view(&peer, &books.app.view("book_page"),
+                vec![Value::resource(&book)]).unwrap();
+            let mut mine = books.book_window(&book);
+            let page = |w: &ViewInstance| of_kind(w.tree(), "ui.Reading")[0].clone();
+            let before = page(&other);
+            books.call("create_palette", books.args("create_palette", &[
+                ("lib", lib.clone()), ("name", Value::text("  Moon  ")),
+                ("paper", Value::text("#102030")), ("ink", Value::text("#ffffff")),
+            ]));
+            books.call("animate_pages", books.args("animate_pages", &[
+                ("lib", lib.clone()), ("on", Value::Bool(false)),
+            ]));
+            books.call("set_reading_mode", books.args("set_reading_mode", &[
+                ("lib", lib.clone()), ("mode", Value::text("continuous")),
+            ]));
+            mine.poll_patches().unwrap();
+            other.poll_patches().unwrap();
+            assert_eq!(prop(&page(&mine), "paper"), "#102030");
+            assert_eq!(prop(&page(&mine), "mode"), "continuous");
+            assert_eq!(flag_prop(&page(&mine), "animate_turns"), Some(false));
+            for key in ["paper", "ink", "mode", "animate_turns"] {
+                assert_eq!(page(&other).props.get(key), before.props.get(key), "{key} is personal");
+            }
+            books.call_as(&peer, "set_scheme", books.args("set_scheme", &[
+                ("lib", lib.clone()), ("name", Value::text("Moon")),
+            ]));
+            let settings = books.window("library_settings", vec![lib]);
+            let reset = of_kind(settings.tree(), "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "Reset reading settings").unwrap().key.clone();
+            settings.press(&reset).unwrap();
+            mine.poll_patches().unwrap();
+            other.poll_patches().unwrap();
+            assert_eq!(prop(&page(&other), "paper"), "#102030", "the other reader kept Moon");
+            for key in ["paper", "ink", "mode", "animate_turns"] {
+                assert_eq!(page(&mine).props.get(key), before.props.get(key), "restored {key}");
+            }
+            assert_eq!(prop(&page(&books.book_window(&book)), "paper"), "#f5ead6");
+        }
+
+        phase a_palette_is_previewed_before_it_is_saved;
+        {
+            let books = Books::new();
+            let mut settings = books.window("library_settings", vec![Value::resource(&books.lib)]);
+            let add = of_kind(settings.tree(), "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "New palette").unwrap().key.clone();
+            settings.press(&add).unwrap();
+            settings.poll_patches().unwrap();
+            let sheet = of_kind(settings.tree(), "ui.ModalDialog")[0];
+            let key = sheet.key.clone();
+            let name = of_kind(sheet, "ui.TextInput")[0].key.clone();
+            let picker = of_kind(sheet, "ui.ColorPicker")[0].key.clone();
+            settings.edit(&name, &Value::text("  night ")).unwrap();
+            settings.edit(&picker, &Value::text("#aceace")).unwrap();
+            settings.poll_patches().unwrap();
+            let sheet = of_kind(settings.tree(), "ui.ModalDialog")[0];
+            assert_eq!(flag_prop(sheet, "primary_enabled"), Some(false));
+            assert_eq!(prop(of_kind(sheet, "ui.Reading")[0], "paper"), "#aceace");
+            assert_eq!(prop(of_kind(settings.tree(), "ui.Reading")[0], "paper"), "#f5ead6");
+            settings.fire(&key, "act_secondary").unwrap();
+            settings.poll_patches().unwrap();
+            assert!(of_kind(settings.tree(), "ui.ModalDialog").is_empty());
+            assert_eq!(prop(of_kind(settings.tree(), "ui.Reading")[0], "paper"), "#f5ead6");
         }
 
         phase the_faces_the_device_has_are_offered;
@@ -1393,11 +1465,10 @@ action open_window(resource: host.Resource) {
             let books = Books::new();
             let lib = Value::resource(&books.lib);
             books.call("set_text_size", books.args("set_text_size", &[("lib", lib.clone()), ("size", Value::Float(3.0))]));
-            assert_eq!(
-                books.rt.read(&books.lib, "text_size").unwrap(),
-                Value::Float(2.0),
-                "a size past what a page reads at is held at it"
-            );
+            let settings = books.window("library_settings", vec![lib.clone()]);
+            let slider = of_kind(settings.tree(), "ui.Slider").into_iter()
+                .find(|node| text_prop(node, "label") == "Text size").unwrap();
+            assert_eq!(prop(slider, "value"), "2", "the control reflects the upper bound");
             books.call("set_face", books.args("set_face", &[("lib", lib.clone()), ("face", Value::text("literata"))]));
             books.call(
                 "set_justified",

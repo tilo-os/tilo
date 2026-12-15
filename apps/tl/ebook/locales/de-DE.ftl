@@ -424,6 +424,8 @@ d-msgz7llr = Farbschema anlegen
     .doc = Eine eigene Seitenfarbe, aus einer Papier- und einer Schriftfarbe.
     .did = legte ein Farbschema an
     .w-a-palette-is-made-under-a = Ein Farbschema braucht einen Namen
+    .w-this-palette-name-is-already-in = Dieser Name ist bereits vergeben
+    .w-choose-different-paper-and-ink-colours = Wähle unterschiedliche Farben für Papier und Schrift
 
 d-msgz7llr-name = Name
 
@@ -653,6 +655,7 @@ d-yseykhty = Bibliothek
 
 d-cmr5ibgv = Leseeinstellungen
     .w-the-last-light-lingered-on-the = Das letzte Licht lag noch auf dem Wasser. Am anderen Ufer der Bucht gingen die ersten Lampen in den Fenstern an.
+    .w-reset-reading-settings = Leseeinstellungen zurücksetzen
     .w-hide-controls-while-reading = Bedienelemente beim Lesen ausblenden
     .w-animate-page-turns = Umblättern animieren
     .w-reading-settings = Leseeinstellungen
@@ -669,7 +672,7 @@ d-cmr5ibgv = Leseeinstellungen
     .w-two-pages = Zwei Seiten
     .w-scrolled = Fortlaufend
     .w-reading-faces = Schriftarten
-    .w-at = { $family } auf { $size }×
+    .w-at = { $family } auf { $scale }×
     .w-hide = Ausblenden
     .w-show = Einblenden
     .w-how-large-reads = Wie groß { $font_title } liest
@@ -685,7 +688,12 @@ d-cmr5ibgv = Leseeinstellungen
     .w-palette-name = Name der Farben
     .w-paper = Papier
     .w-ink = Schrift
-    .w-use-these-colours = Diese Farben verwenden
+    .w-edit-colour = Farbe bearbeiten
+    .w-new-palette = Neues Farbschema
+    .w-create-and-use = Erstellen und verwenden
+    .w-everyone-can-use-this-palette-only = Alle können dieses Farbschema nutzen. Nur deine Seiten ändern sich.
+    .w-this-palette-name-is-already-in = Dieser Name ist bereits vergeben
+    .w-choose-different-paper-and-ink-colours = Wähle unterschiedliche Farben für Papier und Schrift
     .w-scan-incomplete = Unvollständig
     .w-retry = Erneut versuchen
     .w-scan-folder = Ordner durchsuchen
@@ -732,6 +740,7 @@ d-5ogtyowa = Buchvorschau
 d-tntic6tx = Buchseite
     .w-the-last-light-lingered-on-the = Das letzte Licht lag noch auf dem Wasser. Am anderen Ufer der Bucht gingen die ersten Lampen in den Fenstern an.
     .w-custom-colour = Eigene Farbe
+    .w-reset-reading-settings = Leseeinstellungen zurücksetzen
     .w-hide-controls-while-reading = Bedienelemente beim Lesen ausblenden
     .w-animate-page-turns = Umblättern animieren
     .w-ch = Kap. { $value }
@@ -1255,3 +1264,41 @@ d-56ckjfuj = Bücher archivieren
 d-56ckjfuj-books = Bücher
 
 d-56ckjfuj-archive = Archivieren
+
+d-r6kwyjmu = Persönliche Textgröße
+
+d-r4l4dcc5 = Persönlicher Zeilenabstand
+
+d-kh226dfb = Persönliche Schriftart
+
+d-skgx5h24 = Persönlicher Blocksatz
+
+d-kt2erag3 = Persönliche Umblätteranimation
+
+d-y47sodfa = Automatisches Ausblenden beim Lesen
+
+d-uwkj7elt = Persönliche Seitenränder
+
+d-pfzy2lew = Persönliche Leseansicht
+
+d-cg5x3s3y = Persönliches Farbschema
+
+d-gdeouqhr = Persönliche Sortierung
+
+d-7pb2g7h5 = Gelesene Bücher für mich ausblenden
+
+d-adilpm6n = Leseeinstellungen zurücksetzen
+    .did = Leseeinstellungen zurückgesetzt
+
+d-scfc5725 = Farbschema erstellen
+    .did = Farbschema erstellt
+
+d-scfc5725-name = Name
+
+d-scfc5725-paper = Papier
+
+d-scfc5725-ink = Schrift
+
+d-qw36s3np = Persönliche Schriftgröße
+
+d-qmryggoz = Schrift in meiner Auswahl anzeigen

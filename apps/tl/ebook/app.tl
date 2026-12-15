@@ -122,6 +122,8 @@ type Font (title: name) {
     size: Float = 1.0
     /// Whether it appears in the reader's face picker.
     shown: Bool = true
+    reader_size: Map<Float>
+    reader_shown: Map<Bool>
     /// A face the reader ships with: the settings keep it and offer no way to remove it.
     builtin: Bool = false
 
@@ -201,6 +203,19 @@ type Library {
     sort_by: Text = "title"
     /// Whether the shelf leaves out the books a person finished.
     hide_finished: Bool = false
+    // Earlier libraries keep their settings as defaults. Each new choice
+    // merges independently, including edits from two devices of one reader.
+    reader_text_size: Map<Float>
+    reader_line_spacing: Map<Float>
+    reader_face: Map<Text>
+    reader_justified: Map<Bool>
+    reader_animate_turns: Map<Bool>
+    reader_auto_hide: Map<Bool>
+    reader_margin: Map<Text>
+    reader_reading_mode: Map<Text>
+    reader_scheme: Map<Text>
+    reader_sort_by: Map<Text>
+    reader_hide_finished: Map<Bool>
 }
 
 /// A shared collection keeps its identity when its title changes.
@@ -773,19 +788,80 @@ action saw_blocks(b: Book, blocks: List<Int>, chapter: Int = -1) uses time {
     }
 }
 
+fn my_text_size(lib: Library, who: Actor) -> Float {
+    lib.reader_text_size.get(who.id()) ?? lib.text_size
+}
+
+fn my_line_spacing(lib: Library, who: Actor) -> Float {
+    lib.reader_line_spacing.get(who.id()) ?? lib.line_spacing
+}
+
+fn my_face(lib: Library, who: Actor) -> Text {
+    lib.reader_face.get(who.id()) ?? lib.face
+}
+
+fn my_justified(lib: Library, who: Actor) -> Bool {
+    lib.reader_justified.get(who.id()) ?? lib.justified
+}
+
+fn my_animate_turns(lib: Library, who: Actor) -> Bool {
+    lib.reader_animate_turns.get(who.id()) ?? lib.animate_turns
+}
+
+fn my_auto_hide(lib: Library, who: Actor) -> Bool {
+    lib.reader_auto_hide.get(who.id()) ?? lib.auto_hide
+}
+
+fn my_margin(lib: Library, who: Actor) -> Text {
+    lib.reader_margin.get(who.id()) ?? lib.margin
+}
+
+fn my_reading_mode(lib: Library, who: Actor) -> Text {
+    lib.reader_reading_mode.get(who.id()) ?? lib.reading_mode
+}
+
+fn my_scheme(lib: Library, who: Actor) -> Text {
+    lib.reader_scheme.get(who.id()) ?? lib.scheme
+}
+
+fn my_sort_by(lib: Library, who: Actor) -> Text {
+    lib.reader_sort_by.get(who.id()) ?? lib.sort_by
+}
+
+fn my_hide_finished(lib: Library, who: Actor) -> Bool {
+    lib.reader_hide_finished.get(who.id()) ?? lib.hide_finished
+}
+
+action reset_reading(lib: Library) (did: "reset reading settings") {
+    let reader = invoker.id()
+    lib.reader_text_size.remove(reader)
+    lib.reader_line_spacing.remove(reader)
+    lib.reader_face.remove(reader)
+    lib.reader_justified.remove(reader)
+    lib.reader_animate_turns.remove(reader)
+    lib.reader_auto_hide.remove(reader)
+    lib.reader_margin.remove(reader)
+    lib.reader_reading_mode.remove(reader)
+    lib.reader_scheme.remove(reader)
+    for f in lib.fonts {
+        if f.reader_size.get(reader) != .none { f.reader_size.remove(reader) }
+        if f.reader_shown.get(reader) != .none { f.reader_shown.remove(reader) }
+    }
+}
+
 /// Sets the page's text size, within what a page can be read at.
 action set_text_size(lib: Library, size: Float) (did: "changed the text size") {
-    lib.text_size = size.clamp(0.8, 2.0)
+    lib.reader_text_size.put(invoker.id(), size.clamp(0.8, 2.0))
 }
 
 /// Sets the page's line spacing.
 action set_line_spacing(lib: Library, spacing: Float) (did: "changed the line spacing") {
-    lib.line_spacing = spacing.clamp(0.95, 1.6)
+    lib.reader_line_spacing.put(invoker.id(), spacing.clamp(0.95, 1.6))
 }
 
 /// Sets the face the page is set in.
 action set_face(lib: Library, face: Text) (did: "chose the reading face") {
-    lib.face = face
+    lib.reader_face.put(invoker.id(), face)
 }
 
 /// Adds the family `family`, which this device has, to the reader's faces.
@@ -805,12 +881,12 @@ action rename_font(lib: Library, f: Font, name: Text) (did: "renamed a reading f
 
 /// Sets how large the face `f` reads beside the others.
 action set_font_size(lib: Library, f: Font, size: Float) (did: "changed a reading face's size") {
-    f.size = size.clamp(0.7, 1.4)
+    f.reader_size.put(invoker.id(), size.clamp(0.7, 1.4))
 }
 
 /// Says whether the face `f` appears in the reader's picker.
 action set_font_shown(lib: Library, f: Font, shown: Bool) (did: "changed whether a face shows") {
-    f.shown = shown
+    f.reader_shown.put(invoker.id(), shown)
 }
 
 /// Takes a face of the person's own out of the reader's picker.
@@ -821,6 +897,9 @@ destructive action remove_font(lib: Library, f: Font) (did: "removed a reading f
     lib.fonts.remove(f)
     if lib.face == family {
         lib.face = "serif"
+    }
+    for reader in lib.reader_face.keys() {
+        if lib.reader_face.get(reader) == .some(family) { lib.reader_face.remove(reader) }
     }
 }
 
@@ -848,67 +927,67 @@ fn font_family_title(family: Text) -> Text {
 }
 
 /// The faces the reader's picker offers: the ones a person left shown.
-fn shown_fonts(lib: Library) -> List<Font> {
-    lib.fonts.filter(f -> f.shown).sort_by(.family)
+fn shown_fonts(lib: Library, who: Actor) -> List<Font> {
+    lib.fonts.filter(f -> f.reader_shown.get(who.id()) ?? f.shown).sort_by(.family)
 }
 
 /// The size the face `family` reads at, one for a family nobody tuned.
-fn face_size(lib: Library, family: Text) -> Float {
+fn face_size(lib: Library, family: Text, who: Actor) -> Float {
     match lib.fonts.find(f -> f.family == family) {
-        .some(f) => f.size,
+        .some(f) => f.reader_size.get(who.id()) ?? f.size,
         .none => 1.0,
     }
 }
 
 /// How large the page is set: the text size, times the face's own.
-fn reading_scale(lib: Library) -> Float {
-    (lib.text_size * face_size(lib, lib.face)).clamp(0.8, 2.0)
+fn reading_scale(lib: Library, who: Actor) -> Float {
+    (my_text_size(lib, who) * face_size(lib, my_face(lib, who), who)).clamp(0.8, 2.0)
 }
 
 /// Whether the page's paragraphs are justified.
 action set_justified(lib: Library, on: Bool) (did: "changed the paragraph fitting") {
-    lib.justified = on
+    lib.reader_justified.put(invoker.id(), on)
 }
 
 action animate_pages(lib: Library, on: Bool) (did: "changed page turn animation") {
-    lib.animate_turns = on
+    lib.reader_animate_turns.put(invoker.id(), on)
 }
 
 action hide_controls(lib: Library, on: Bool) (did: "changed how reading controls hide") {
-    lib.auto_hide = on
+    lib.reader_auto_hide.put(invoker.id(), on)
 }
 
 /// Sets the page margin width: `narrow`, `medium`, or `wide`.
 action set_margin(lib: Library, margin: Text) (did: "changed the page margins") {
     require margin == "narrow" or margin == "medium" or margin == "wide" "Margins are narrow, medium or wide"
-    lib.margin = margin
+    lib.reader_margin.put(invoker.id(), margin)
 }
 
 /// Sets the page margin width by segmented index (0 = narrow, 1 = medium, 2 = wide).
 action set_margin_index(lib: Library, index: Int) (did: "changed the page margins") {
-    lib.margin = margin_for(index)
+    set_margin(lib, margin_for(index))
 }
 
 /// Sets the reading layout: `paged` (one page), `two_up` (two columns), or `continuous` (scrolled).
 action set_reading_mode(lib: Library, mode: Text) (did: "changed the reading layout") {
     require mode == "paged" or mode == "two_up" or mode == "continuous" "Reading layout is paged, two_up or continuous"
-    lib.reading_mode = mode
+    lib.reader_reading_mode.put(invoker.id(), mode)
 }
 
 /// Sets the reading layout by segmented index (0 = paged, 1 = two_up, 2 = continuous).
 action set_reading_mode_index(lib: Library, index: Int) (did: "changed the reading layout") {
-    lib.reading_mode = mode_for(index)
+    set_reading_mode(lib, mode_for(index))
 }
 
 /// Orders the shelf by title, by author, by last read, or by the books added last.
 action set_shelf_sort(lib: Library, order: Text) (did: "sorted the shelf") {
     require order == "title" or order == "author" or order == "added" or order == "recent" "A shelf is sorted by title, author, recent or added"
-    lib.sort_by = order
+    lib.reader_sort_by.put(invoker.id(), order)
 }
 
 /// Leaves the books a person finished off the shelf, or shows them again.
 action set_hide_finished(lib: Library, hidden: Bool) (did: "changed whether finished books show") {
-    lib.hide_finished = hidden
+    lib.reader_hide_finished.put(invoker.id(), hidden)
 }
 
 /// Use the date for positions saved before the library tracked the time of day.
@@ -941,6 +1020,8 @@ fn resume_location(b: Book, who: Actor) -> List<Int> {
 fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
     // A collection is shared. Its contents stay the same for every member.
     let collection = lib.collections.any(g -> g.id == scope)
+    let order = my_sort_by(lib, who)
+    let hide = my_hide_finished(lib, who)
     let shown = lib.books.filter(
         b -> if collection {
             b.groups.any(id -> id == scope)
@@ -949,7 +1030,7 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
         } else if archived(b, who) {
             false
         } else if scope == "" {
-            not lib.hide_finished or not finished_by(b, who)
+            not hide or not finished_by(b, who)
         } else if scope == "unread" {
             my_progress(b, who) == .none
         } else if scope == "reading" {
@@ -958,11 +1039,11 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
             b.favorites.any(w -> w == who)
         } else if scope == "finished" { finished_by(b, who) } else { false },
     )
-    if lib.sort_by == "author" {
+    if order == "author" {
         shown.sort_by(.author)
-    } else if lib.sort_by == "added" {
+    } else if order == "added" {
         shown.sort_by(b -> when_added(b), desc)
-    } else if lib.sort_by == "recent" {
+    } else if order == "recent" {
         shown.sort_by(b -> when_read(b, who), desc)
     } else { shown.sort_by(.title) }
 }
@@ -1014,22 +1095,20 @@ action mark_unread(b: Book) (did: "marked a book unread") {
 
 /// Steps to the next palette the reader ships with: its bar's quick switch.
 action cycle_scheme(lib: Library) (icon: .palette, did: "changed the page palette") {
-    if lib.scheme == "Paper" or lib.scheme == "Light" {
-        lib.scheme = "Sepia"
-    } else if lib.scheme == "Sepia" {
-        lib.scheme = "Slate"
-    } else if lib.scheme == "Slate" {
-        lib.scheme = "Night"
-    } else if lib.scheme == "Night" or lib.scheme == "Dark" {
-        lib.scheme = "High contrast"
-    } else {
-        lib.scheme = "Paper"
-    }
+    let current = my_scheme(lib, invoker)
+    let next = if current == "Paper" or current == "Light" {
+        "Sepia"
+    } else if current == "Sepia" {
+        "Slate"
+    } else if current == "Slate" {
+        "Night"
+    } else if current == "Night" or current == "Dark" { "High contrast" } else { "Paper" }
+    set_scheme(lib, next)
 }
 
 /// The palette the page is set in, by name.
 action set_scheme(lib: Library, name: Text) (did: "chose the page palette") {
-    lib.scheme = name
+    lib.reader_scheme.put(invoker.id(), name)
 }
 
 // Resolve the index against the names the person saw, even when a collaborator
@@ -1040,10 +1119,24 @@ action choose_scheme(lib: Library, names: List<Text>, index: Int) (did: "chose t
     }
 }
 
+fn palette_taken(lib: Library, name: Text) -> Bool {
+    let key = name.trim().lower()
+    key == "light" or key == "dark" or lib.schemes.any(s -> s.name.lower() == key)
+}
+
+action create_palette(lib: Library, name: Text, paper: Text, ink: Text) (did: "created a palette") {
+    add_scheme(lib, name, paper, ink)
+    set_scheme(lib, name.trim())
+}
+
 /// A palette of the person's own, from a paper and an ink colour.
 action add_scheme(lib: Library, name: Text, page: Text, ink: Text) (did: "made a page palette") {
     require name.trim() != "" "A palette is made under a name"
-    lib.schemes.insert(Scheme(name: name, page: page, ink: ink, accent: "#3a7bd5", builtin: false))
+    require not palette_taken(lib, name) "This palette name is already in use"
+    require page.lower() != ink.lower() "Choose different paper and ink colours"
+    lib.schemes.insert(
+        Scheme(name: name.trim(), page: page, ink: ink, accent: "#3a7bd5", builtin: false),
+    )
 }
 
 /// Deletes a palette of the person's own. The four the reader ships with stay.
@@ -1055,27 +1148,31 @@ destructive action delete_scheme(lib: Library, scheme: Scheme) (did: "deleted a 
     if lib.scheme == name {
         lib.scheme = "Sepia"
     }
+    for reader in lib.reader_scheme.keys() {
+        if lib.reader_scheme.get(reader) == .some(name) { lib.reader_scheme.remove(reader) }
+    }
 }
 
 /// The palette `lib` reads in: the one chosen, or the sepia page where it names none.
-fn scheme_of(lib: Library) -> Option<Scheme> {
-    let wanted = if lib.scheme == "Light" {
+fn scheme_of(lib: Library, who: Actor) -> Option<Scheme> {
+    let chosen = my_scheme(lib, who)
+    let wanted = if chosen == "Light" {
         "Paper"
-    } else if lib.scheme == "Dark" { "Night" } else { lib.scheme }
+    } else if chosen == "Dark" { "Night" } else { chosen }
     lib.schemes.find(s -> s.name == wanted) ?? lib.schemes.find(s -> s.name == "Sepia")
 }
 
 /// The paper of the page the library reads in.
-fn paper_of(lib: Library) -> Text {
-    match scheme_of(lib) {
+fn paper_of(lib: Library, who: Actor) -> Text {
+    match scheme_of(lib, who) {
         .some(scheme) => scheme.page,
         .none => "#f5ead6",
     }
 }
 
 /// The ink of the page the library reads in.
-fn ink_of(lib: Library) -> Text {
-    match scheme_of(lib) {
+fn ink_of(lib: Library, who: Actor) -> Text {
+    match scheme_of(lib, who) {
         .some(scheme) => scheme.ink,
         .none => "#33291d",
     }
@@ -1614,11 +1711,6 @@ fn display_author(author: Text) -> Text {
     if author == "" { "Unknown author" } else { author }
 }
 
-/// The face the page is set in, as `ui.Reading` names it.
-fn face_of(lib: Library) -> Text {
-    lib.face
-}
-
 /// The highlighters in reading order. The shared picker speaks their colour names.
 fn highlight_colours() -> List<Text> {
     ["#f5d76e", "#b7e1a1", "#f5b7d0", "#a9cdf5", "#d4b7f5"]
@@ -2098,16 +2190,16 @@ view library(lib: Library) {
                         icon_only: true,
                         role: .plain,
                     ) {
-                        ui.MenuItem("By title", checked: lib.sort_by == "title") {
+                        ui.MenuItem("By title", checked: my_sort_by(lib, invoker) == "title") {
                             on choose: set_shelf_sort(lib, "title")
                         }
-                        ui.MenuItem("By author", checked: lib.sort_by == "author") {
+                        ui.MenuItem("By author", checked: my_sort_by(lib, invoker) == "author") {
                             on choose: set_shelf_sort(lib, "author")
                         }
-                        ui.MenuItem("Last read", checked: lib.sort_by == "recent") {
+                        ui.MenuItem("Last read", checked: my_sort_by(lib, invoker) == "recent") {
                             on choose: set_shelf_sort(lib, "recent")
                         }
-                        ui.MenuItem("Added last", checked: lib.sort_by == "added") {
+                        ui.MenuItem("Added last", checked: my_sort_by(lib, invoker) == "added") {
                             on choose: set_shelf_sort(lib, "added")
                         }
                         ui.MenuSeparator()
@@ -2120,8 +2212,11 @@ view library(lib: Library) {
                                 .then(set(listed, false))
                         }
                         if active_scope == "" {
-                            ui.MenuItem("Hide finished", checked: lib.hide_finished) {
-                                on choose: set_hide_finished(lib, not lib.hide_finished)
+                            ui.MenuItem("Hide finished", checked: my_hide_finished(lib, invoker)) {
+                                on choose: set_hide_finished(
+                                    lib,
+                                    not my_hide_finished(lib, invoker),
+                                )
                             }
                         }
                     }
@@ -2411,19 +2506,24 @@ view library_settings(lib: Library) {
     // The face a person is renaming, and what they typed: one face's row is edited at a time.
     state renaming: Text = ""
     state draft: Text = ""
+    state making_palette: Bool = false
+    state palette_part: Int = 0
+    state palette_name: Text = ""
+    state paper: Text = "#f5ead6"
+    state ink: Text = "#33291d"
     ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
                 text("Reading settings", role: .title)
                 ui.Section("Text") {
                     stack(gap: .related) {
-                        type_sample(lib, "", "")
+                        type_sample(lib, "", "", paper_of(lib, invoker), ink_of(lib, invoker))
                         type_sliders(lib)
                         reading_options(lib)
                         row(gap: .related, align: .center, wrap: true) {
                             text("Page margins", role: .caption, secondary: true)
                             ui.ToggleGroup(
-                                selected: margin_index(lib.margin),
+                                selected: margin_index(my_margin(lib, invoker)),
                                 label: "Page margins",
                             ) {
                                 ui.Segment("Narrow")
@@ -2435,7 +2535,7 @@ view library_settings(lib: Library) {
                         row(gap: .related, align: .center, wrap: true) {
                             text("Reading layout", role: .caption, secondary: true)
                             ui.ToggleGroup(
-                                selected: mode_index(lib.reading_mode),
+                                selected: mode_index(my_reading_mode(lib, invoker)),
                                 label: "Reading layout",
                             ) {
                                 ui.Segment("One page")
@@ -2497,12 +2597,13 @@ view library_settings(lib: Library) {
                 }
                 ui.Section("Page palettes") {
                     stack(gap: .related) {
+                        let chosen = scheme_of(lib, invoker)?.name ?? ""
                         for s in lib.schemes.sort_by(.name) {
                             ui.ListRow(
                                 title: s.name,
                                 secondary: "Paper {s.page}, ink {s.ink}",
                                 icon: .palette,
-                                selected: s.name == lib.scheme,
+                                selected: s.name == chosen,
                             ) {
                                 on activate: set_scheme(lib, s.name)
                                 trailing: {
@@ -2519,27 +2620,63 @@ view library_settings(lib: Library) {
                                 }
                             }
                         }
-                        stack(gap: .related) {
-                            ui.TextInput(bind: lib.draft_scheme, placeholder: "Palette name")
-                            row(gap: .related, align: .center) {
-                                ui.ColorPicker(bind: lib.custom_page, label: "Paper")
-                                ui.ColorPicker(bind: lib.custom_ink, label: "Ink")
-                                ui.Button("Use these colours", icon: .palette) {
-                                    on press: add_scheme(
-                                            lib,
-                                            lib.draft_scheme.trim(),
-                                            lib.custom_page,
-                                            lib.custom_ink,
-                                        )
-                                        .then(
-                                            set_scheme(lib, lib.draft_scheme.trim()),
-                                        )
-                                }
-                            }
+                        ui.Button("New palette", icon: .plus) {
+                            on press: set(palette_name, "")
+                                .then(
+                                    set(paper, paper_of(lib, invoker)),
+                                )
+                                .then(
+                                    set(ink, ink_of(lib, invoker)),
+                                )
+                                .then(set(palette_part, 0))
+                                .then(set(making_palette, true))
                         }
                     }
                 }
             }
+        }
+    }
+    if making_palette {
+        let taken = palette_taken(lib, palette_name)
+        let same = paper.lower() == ink.lower()
+        ui.ModalDialog(
+            title: "New palette",
+            open: true,
+            primary: "Create and use",
+            primary_enabled: palette_name.trim() != "" and not taken and not same,
+            secondary: "Cancel",
+        ) {
+            body: {
+                stack(gap: .related) {
+                    ui.TextInput(bind: palette_name, placeholder: "Palette name", autofocus: true)
+                    type_sample(lib, "", "", paper, ink)
+                    ui.ToggleGroup(selected: palette_part, label: "Edit colour") {
+                        ui.Segment("Paper")
+                        ui.Segment("Ink")
+                        on change(i): set(palette_part, i)
+                    }
+                    if palette_part == 0 {
+                        ui.ColorPicker(bind: paper, label: "Paper")
+                    } else {
+                        ui.ColorPicker(bind: ink, label: "Ink")
+                    }
+                    if taken {
+                        text("This palette name is already in use", role: .caption)
+                    } else if same {
+                        text("Choose different paper and ink colours", role: .caption)
+                    } else {
+                        text(
+                            "Everyone can use this palette. Only your pages change.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                }
+            }
+            on act_primary: create_palette(lib, palette_name, paper, ink)
+                .then(set(making_palette, false))
+            on act_secondary: set(making_palette, false)
+            on dismiss: set(making_palette, false)
         }
     }
 }
@@ -2549,35 +2686,40 @@ view library_settings(lib: Library) {
 /// rename it or take it away. A face that is not the page's is its row alone, so every face the
 /// reader knows stands in the list at the height a window shows.
 view face_row(lib: Library, f: Font, renaming: State<Text>, draft: State<Text>) {
-    let chosen = lib.face == f.family
+    let scale = f.reader_size.get(invoker.id()) ?? f.size
+    let visible = f.reader_shown.get(invoker.id()) ?? f.shown
+    let chosen = my_face(lib, invoker) == f.family
     stack(gap: .tight) {
         ui.ListRow(
             item: f,
             title: font_title(f),
-            secondary: "{f.family} at {f.size}×",
+            secondary: "{f.family} at {scale}×",
             icon: .type,
             selected: chosen,
         ) {
             on activate: set_face(lib, f.family)
             trailing: {
                 ui.Button(
-                    if f.shown { "Hide" } else { "Show" },
-                    icon: if f.shown { .eye_off } else { .eye },
+                    if visible { "Hide" } else { "Show" },
+                    icon: if visible { .eye_off } else { .eye },
                     size: .small,
                 ) {
-                    on press: set_font_shown(lib, f, not f.shown)
+                    on press: set_font_shown(lib, f, not visible)
                 }
             }
         }
         if chosen {
             ui.Slider(
-                bind: f.size,
+                value: scale,
                 label: "How large {font_title(f)} reads",
                 min: 0.7,
                 max: 1.4,
                 step: 0.05,
                 shows_value: true,
-            )
+                percentage: true,
+            ) {
+                on change(size): set_font_size(lib, f, size)
+            }
             row(gap: .related, align: .center) {
                 ui.Button("Rename", icon: .pencil, size: .small) {
                     on press: set(draft, f.name).then(set(renaming, f.family))
@@ -2855,19 +2997,19 @@ fn type_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
     passage_preview(if (here == "" or line.trim() == heading) and next != "" { next } else { here })
 }
 
-template view type_sample(lib: Library, words: Text, language: Text) {
+template view type_sample(lib: Library, words: Text, language: Text, paper: Text, ink: Text) {
     ui.Reading(
         sample: if words == "" {
             "The last light lingered on the water. Across the bay, the first lamps appeared in the windows."
         } else { words },
-        scale: reading_scale(lib),
-        spacing: lib.line_spacing,
-        justified: lib.justified,
-        face: face_of(lib),
-        margin: lib.margin,
+        scale: reading_scale(lib, invoker),
+        spacing: my_line_spacing(lib, invoker),
+        justified: my_justified(lib, invoker),
+        face: my_face(lib, invoker),
+        margin: my_margin(lib, invoker),
         language: language,
-        paper: paper_of(lib),
-        ink: ink_of(lib),
+        paper: paper,
+        ink: ink,
     )
 }
 
@@ -2878,7 +3020,7 @@ template view type_sliders(lib: Library) {
                 text("Text size")
             }
             ui.Slider(
-                value: lib.text_size.clamp(0.8, 2.0),
+                value: my_text_size(lib, invoker).clamp(0.8, 2.0),
                 label: "Text size",
                 min: 0.8,
                 max: 2.0,
@@ -2895,7 +3037,7 @@ template view type_sliders(lib: Library) {
                 text("Line spacing")
             }
             ui.Slider(
-                value: lib.line_spacing.clamp(0.95, 1.6),
+                value: my_line_spacing(lib, invoker).clamp(0.95, 1.6),
                 label: "Line spacing",
                 min: 0.95,
                 max: 1.6,
@@ -2912,14 +3054,17 @@ template view type_sliders(lib: Library) {
 
 template view reading_options(lib: Library) {
     stack(gap: .related) {
-        ui.Toggle("Justified paragraphs", shown: lib.justified) {
+        ui.Toggle("Justified paragraphs", shown: my_justified(lib, invoker)) {
             on check(on): set_justified(lib, on)
         }
-        ui.Toggle("Animate page turns", shown: lib.animate_turns) {
+        ui.Toggle("Animate page turns", shown: my_animate_turns(lib, invoker)) {
             on check(on): animate_pages(lib, on)
         }
-        ui.Toggle("Hide controls while reading", shown: lib.auto_hide) {
+        ui.Toggle("Hide controls while reading", shown: my_auto_hide(lib, invoker)) {
             on check(on): hide_controls(lib, on)
+        }
+        ui.Button("Reset reading settings", icon: .rotate_ccw, role: .plain) {
+            on press: reset_reading(lib)
         }
     }
 }
@@ -2935,18 +3080,24 @@ view reader_settings_panel(
 ) {
     let themes = lib.schemes.sort_by(.name)
     let names = themes.map(s -> s.name)
-    let current_theme = scheme_of(lib)?.name ?? lib.scheme
-    let current_font = match lib.fonts.find(f -> f.family == lib.face) {
+    let current_theme = scheme_of(lib, invoker)?.name ?? my_scheme(lib, invoker)
+    let current_font = match lib.fonts.find(f -> f.family == my_face(lib, invoker)) {
         .some(f) => font_title(f),
-        .none => font_family_title(lib.face),
+        .none => font_family_title(my_face(lib, invoker)),
     }
-    let mode = lib.reading_mode
+    let mode = my_reading_mode(lib, invoker)
     ui.ModalDialog(title: "Reading settings", open: show_settings, secondary: "Done") {
         on act_secondary: set(show_settings, false)
         on dismiss: set(show_settings, false)
         stack(gap: .related) {
             if show_settings {
-                type_sample(lib, type_excerpt(b, chapter, block, character), b.language)
+                type_sample(
+                    lib,
+                    type_excerpt(b, chapter, block, character),
+                    b.language,
+                    paper_of(lib, invoker),
+                    ink_of(lib, invoker),
+                )
             }
             row(gap: .related, align: .center, wrap: true) {
                 text("Theme")
@@ -2970,10 +3121,10 @@ view reader_settings_panel(
                 text("Font")
                 spacer()
                 ui.MenuButton(current_font, icon: .type) {
-                    for f in shown_fonts(lib) {
+                    for f in shown_fonts(lib, invoker) {
                         ui.MenuItem(
                             font_title(f),
-                            checked: lib.face == f.family,
+                            checked: my_face(lib, invoker) == f.family,
                             sample: f.family,
                         ) {
                             on choose: set_face(lib, f.family)
@@ -3005,14 +3156,14 @@ view reader_settings_panel(
                 text("Margins")
                 spacer()
                 ui.MenuButton(
-                    if lib.margin == "narrow" {
+                    if my_margin(lib, invoker) == "narrow" {
                         "Narrow"
-                    } else if lib.margin == "wide" { "Wide" } else { "Medium" },
+                    } else if my_margin(lib, invoker) == "wide" { "Wide" } else { "Medium" },
                 ) {
                     for i in [0, 1, 2] {
                         ui.MenuItem(
                             if i == 0 { "Narrow" } else if i == 1 { "Medium" } else { "Wide" },
-                            checked: margin_index(lib.margin) == i,
+                            checked: margin_index(my_margin(lib, invoker)) == i,
                         ) {
                             on choose: set_margin_index(lib, i)
                         }
@@ -3238,7 +3389,7 @@ view book_page(b: Book) {
     state edit_subject: Text = ""
     state edit_language: Text = ""
     let lib = root Library
-    let mode = lib.reading_mode
+    let mode = my_reading_mode(lib, invoker)
     let open_chapter = b.chapters.at(chapter)
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
@@ -3453,19 +3604,19 @@ view book_page(b: Book) {
                     }
                     ui.Reading(
                         value: open.body,
-                        scale: reading_scale(lib),
-                        spacing: lib.line_spacing,
-                        justified: lib.justified,
-                        face: face_of(lib),
+                        scale: reading_scale(lib, invoker),
+                        spacing: my_line_spacing(lib, invoker),
+                        justified: my_justified(lib, invoker),
+                        face: my_face(lib, invoker),
                         language: b.language,
                         mode: layout_mode,
                         section: chapter,
                         resume: resume_location(b, invoker),
                         flush: true,
-                        margin: lib.margin,
+                        margin: my_margin(lib, invoker),
                         bookmarked: marked,
-                        animate_turns: lib.animate_turns,
-                        immersive: lib.auto_hide
+                        animate_turns: my_animate_turns(lib, invoker),
+                        immersive: my_auto_hide(lib, invoker)
                             and not seeking
                             and not show_settings
                             and not show_marks
@@ -3479,8 +3630,8 @@ view book_page(b: Book) {
                         active_match: if found.at(3) == .some(chapter) {
                             found.take(3)
                         } else { [] },
-                        paper: paper_of(lib),
-                        ink: ink_of(lib),
+                        paper: paper_of(lib, invoker),
+                        ink: ink_of(lib, invoker),
                         highlights: passage_bands(chapter_marks),
                         fill,
                     ) {
@@ -4128,19 +4279,19 @@ view chapter_page(c: Chapter) {
                 }
                 ui.Reading(
                     value: c.body,
-                    scale: reading_scale(lib),
-                    spacing: lib.line_spacing,
-                    justified: lib.justified,
-                    face: face_of(lib),
+                    scale: reading_scale(lib, invoker),
+                    spacing: my_line_spacing(lib, invoker),
+                    justified: my_justified(lib, invoker),
+                    face: my_face(lib, invoker),
                     language: match c.book {
                         .some(b) => b.language,
                         .none => "",
                     },
                     mode: "continuous",
                     flush: true,
-                    margin: lib.margin,
-                    paper: paper_of(lib),
-                    ink: ink_of(lib),
+                    margin: my_margin(lib, invoker),
+                    paper: paper_of(lib, invoker),
+                    ink: ink_of(lib, invoker),
                     place: place,
                     reveal: reveal.at(0),
                     reveal_character: reveal.at(1),
