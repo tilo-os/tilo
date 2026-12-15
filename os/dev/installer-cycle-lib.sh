@@ -98,7 +98,8 @@ complete_first_login() {
   wait_screen "$prefix-tour-share" 'Sharing[[:space:]]+stays[[:space:]]+deliberate' 60 2 \
     || die "desktop tutorial did not advance to its collaboration page"
   "$vm" keys ret
-  wait_screen "$prefix-tour-start" 'Your[[:space:]]+first[[:space:]]+five[[:space:]]+minutes' 60 2 \
+  # OCR sometimes omits the large heading. The first task also identifies this page.
+  wait_screen "$prefix-tour-start" 'Your first five minutes|Name the workspace' 60 2 \
     || die "desktop tutorial did not advance to its first-steps page"
   "$vm" keys ret
   sleep 8

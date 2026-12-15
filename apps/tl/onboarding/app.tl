@@ -269,8 +269,9 @@ fn stage_described(s: session.Setup) -> Text {
 /// Compact setup owns the whole screen, including the tour's backdrop.
 view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) {
     layers(fill) {
+        // Desktop prompts behind setup cannot be answered until setup finishes.
+        ui.Backdrop(ground: .trusted)
         if fullscreen {
-            ui.Backdrop(ground: .trusted)
             stack(fill, padding: .group) {
                 content
             }
@@ -279,11 +280,6 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
             let height = (space.height * space.rem - 2.0 * gutter())
                 .min(panel_height(s, space.rem > 16.0))
                 .max(0.0)
-            if s.step == "tour" {
-                ui.Backdrop(ground: .scrim)
-            } else {
-                ui.Backdrop(ground: .trusted)
-            }
             row(fill, align: .center, distribute: .center) {
                 stack(height: height * 1dp, align: .center) {
                     ui.FloatingPanel(
