@@ -1087,9 +1087,8 @@ impl HostedWindow {
     const RECONNECT_PAGE: Duration = Duration::from_secs(15);
 
     fn recovery_deadline(&self) -> Option<Instant> {
-        self.arriving
-            .as_ref()
-            .and_then(|(arriving, deadline)| arriving.view.recovering_page().then_some(*deadline))
+        let (arriving, deadline) = self.arriving.as_ref()?;
+        (arriving.accepted.is_some() || arriving.view.recovering_page()).then_some(*deadline)
     }
 
     fn expire_recovery(&mut self, now: Instant) -> bool {
@@ -1097,17 +1096,17 @@ impl HostedWindow {
             .recovery_deadline()
             .is_some_and(|deadline| deadline <= now)
         {
-            let received_view = self
+            let received_root = self
                 .arriving
                 .as_ref()
-                .is_some_and(|(arrival, _)| arrival.view.composed().is_some());
+                .is_some_and(|(arrival, _)| arrival.view.root_target().is_some());
             let previous_closed = self
                 .connected
                 .as_ref()
                 .and_then(|active| active.watch.as_ref())
                 .is_some_and(Watch::peer_closed);
             tracing::warn!(
-                received_view,
+                received_root,
                 previous_closed,
                 "the page did not finish reconnecting in time"
             );
@@ -1115,6 +1114,17 @@ impl HostedWindow {
             return self.refuse_page_recovery();
         }
         false
+    }
+
+    /// A sync alone can take the old peer's last wake. Give a provisional
+    /// page that wake after retiring the peer, even if no patch was read.
+    fn after_receive(&mut self, received: bool) -> bool {
+        let arrived = self.recovery_deadline().is_some() && self.arrive();
+        let changed = received || arrived;
+        if changed {
+            self.received.set(true);
+        }
+        changed
     }
 
     /// Show the connection the instance moved to once it sent its view, or once it took too long:
@@ -1130,6 +1140,12 @@ impl HostedWindow {
         let Some((arriving, deadline)) = &mut self.arriving else {
             return false;
         };
+        // A connection with a confirmation stream must never fall through to
+        // a normal move or read app commands without its staged page binding.
+        if arriving.accepted.is_some() != arriving.view.recovering_page() {
+            self.arriving = None;
+            return self.refuse_page_recovery();
+        }
         arriving.flush();
         Self::receive(arriving, &self.activation);
         if arriving.view.recovering_page() {
@@ -1985,14 +2001,14 @@ impl ui::widget::Decorator for HostedWindow {
     }
 
     fn sync(&mut self, state: &AppModel, path: &ModelPath) {
-        if let Some(connected) = &mut self.connected {
-            if Self::receive(connected, &self.activation) {
-                self.received.set(true);
-            }
+        let received = self.connected.as_mut().is_some_and(|connected| {
+            let received = Self::receive(connected, &self.activation);
             // What the window answered the instance as it took what arrived — keys typed after
             // a press it just heard ran — goes at once, not on a frame that may not come.
             connected.flush();
-        }
+            received
+        });
+        self.after_receive(received);
         self.content_mut().sync(state, path);
         if let Some(connected) = &mut self.connected {
             Self::play_sound(connected);
@@ -2000,7 +2016,10 @@ impl ui::widget::Decorator for HostedWindow {
     }
 
     fn update(&mut self, state: &AppModel, path: &ModelPath) -> bool {
-        let connected_now = self.connect() | self.arrive();
+        let mut connected_now = self.connect();
+        if self.recovery_deadline().is_none() {
+            connected_now |= self.arrive();
+        }
         if connected_now && self.opening.connected_epoch_us.is_none() {
             self.opening.connected_epoch_us = Some(tilo_clock::unix_now_ns() / 1_000);
         }
@@ -2023,9 +2042,7 @@ impl ui::widget::Decorator for HostedWindow {
             }
             None => false,
         };
-        if received {
-            self.received.set(true);
-        }
+        let received = self.after_receive(received);
         if self.opening.composed_epoch_us.is_none()
             && self
                 .connected
@@ -2577,6 +2594,75 @@ mod move_tests {
         let view = window.view().expect("the window stayed open");
         assert!(view.root_target().is_none(), "the old patch did not run");
         assert!(view.failed().is_some());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn page_recovery_uses_the_old_peers_last_wake_even_on_sync_alone() {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixStream;
+
+        let model = automerge::AutoCommit::new();
+        for (instance, sync_only) in [(0x7e57_3013, true), (0x7e57_3014, false)] {
+            let mut old = hand_patch(instance);
+            let mut window = HostedWindow::new(Some(instance));
+            let shown = window.connected.as_mut().expect("old view");
+            shown
+                .watch
+                .as_ref()
+                .expect("watch")
+                .watch_page(&mut shown.view);
+
+            let mut replacement = hand_patch(instance);
+            assert!(window.connect());
+            let (accepted, mut shell) = UnixStream::pair().expect("confirmation pair");
+            shell.set_nonblocking(true).expect("nonblocking");
+            // A provisional stream without a verified page must be refused.
+            // Its refusal is visible only if the old peer has already retired.
+            let (pending, _) = window.arriving.as_mut().expect("waiting proposal");
+            pending.accepted = Some(accepted.into());
+            send(&mut replacement, &note_page());
+            send(&mut old, &note_page());
+            drop(old);
+
+            if sync_only {
+                ui::widget::Widget::sync(&mut window, &model, &automerge::ROOT);
+            } else {
+                assert!(ui::widget::Widget::update(
+                    &mut window,
+                    &model,
+                    &automerge::ROOT
+                ));
+            }
+            assert!(window.arriving.is_none(), "no second wake is needed");
+            let shown = window.view().expect("original window");
+            assert!(shown.root_target().is_none(), "neither command ran");
+            let refused = tilo_app_window::i18n::t("tilolang-page-reopen");
+            assert_eq!(shown.failed(), Some(refused.as_str()));
+            assert_eq!(shell.read(&mut [0; 1]).expect("unconfirmed EOF"), 0);
+            assert!(ui::widget::Widget::needs_redraw(&window));
+        }
+    }
+
+    #[test]
+    fn sync_leaves_an_ordinary_move_for_update() {
+        let instance = 0x7e57_3015;
+        let _old = hand_patch(instance);
+        let mut window = HostedWindow::new(Some(instance));
+        let mut moved = hand_patch(instance);
+        assert!(window.connect());
+        send(&mut moved, &note_page());
+        let model = automerge::AutoCommit::new();
+        ui::widget::Widget::sync(&mut window, &model, &automerge::ROOT);
+        assert!(window.arriving.is_some());
+        assert!(window.view().expect("old view").root_target().is_none());
+        assert!(ui::widget::Widget::update(
+            &mut window,
+            &model,
+            &automerge::ROOT
+        ));
+        assert!(window.arriving.is_none());
+        assert!(window.view().expect("new view").root_target().is_some());
     }
 
     /// A note's title and text, bound to its fields, under an Add that presses the app.
