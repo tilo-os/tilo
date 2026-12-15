@@ -169,41 +169,61 @@ view bar() {
     let clock_yields = beside_clock and space.width < 20.0
     let narrow = bar_is_narrow(space.width) or beside_clock
     let nobody = device.overlays.ask == "" and (compact or frames_style()) and not sharing
-    ui.DragRun(
-        axis: .horizontal,
-        name: "Top bar",
-        gap: if beside_clock { .tight } else if compact { .sibling } else { .section },
-    ) {
-        on drop(moved: BarPart, at: Int): place_part(s, moved, at)
-        for part in s.bar_parts {
-            if part.shown
-                and (wide or not part_gives_way(part, roomy))
-                and (not elsewhere or part_keeps_compact(part.kind))
-                and not (part.kind == .people and nobody)
-                and not (part.kind == .clock and clock_yields)
-                and (not frames_style() or canvas_keeps(part) or s.tuned) {
-                ui.DragItem(
-                    part,
-                    title: part_name(part.kind),
-                    group: if part.kind == .clock or part.kind == .people and beside_clock {
-                        .center
-                    } else if part.kind == .people or part.kind == .status {
-                        .trailing
-                    } else if part.kind == .spacer { .space } else { .leading },
-                ) {
-                    if part.kind == .spacer {
-                        bar_part(part, narrow, compact, wide, sharing)
-                    } else {
-                        layers {
-                            ui.ContextMenu {
-                                ui.MenuItem("Hide {part_name(part.kind)}", icon: .eye_off) {
-                                    on choose: show_part(s, part, on: false)
-                                }
-                                ui.MenuItem("Style settings", icon: .settings) {
-                                    on choose: open_style_settings(s)
-                                }
-                            }
+    if compact and not sharing and device.overlays.ask == "" {
+        // A touch target stays a full target. The person's menu also holds
+        // the workspace and style choices, so they need no second button.
+        row(gap: .tight, align: .center, fill) {
+            if not frames_style() {
+                ui.Button("Overview", icon: .tilo, icon_only: true, role: .bar) {
+                    on press: session.overview()
+                }
+            }
+            clock_or_news(true, true)
+            spacer
+            if not frames_style() {
+                network_status()
+                battery_status(true)
+            }
+            bell()
+            person_menu()
+        }
+    } else {
+        ui.DragRun(
+            axis: .horizontal,
+            name: "Top bar",
+            gap: if beside_clock { .tight } else if compact { .sibling } else { .section },
+        ) {
+            on drop(moved: BarPart, at: Int): place_part(s, moved, at)
+            for part in s.bar_parts {
+                if part.shown
+                    and (wide or not part_gives_way(part, roomy))
+                    and (not elsewhere or part_keeps_compact(part.kind))
+                    and not (part.kind == .people and nobody)
+                    and not (part.kind == .clock and clock_yields)
+                    and (not frames_style() or canvas_keeps(part) or s.tuned) {
+                    ui.DragItem(
+                        part,
+                        title: part_name(part.kind),
+                        group: if part.kind == .clock or part.kind == .people and beside_clock {
+                            .center
+                        } else if part.kind == .people or part.kind == .status {
+                            .trailing
+                        } else if part.kind == .spacer { .space } else { .leading },
+                    ) {
+                        if part.kind == .spacer {
                             bar_part(part, narrow, compact, wide, sharing)
+                        } else {
+                            layers {
+                                ui.ContextMenu {
+                                    ui.MenuItem("Hide {part_name(part.kind)}", icon: .eye_off) {
+                                        on choose: show_part(s, part, on: false)
+                                    }
+                                    ui.MenuItem("Style settings", icon: .settings) {
+                                        on choose: open_style_settings(s)
+                                    }
+                                }
+                                bar_part(part, narrow, compact, wide, sharing)
+                            }
                         }
                     }
                 }
@@ -750,13 +770,7 @@ view person_menu() {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
     ) {
-        for style in styles.installed.offered {
-            if style_listed(style) {
-                ui.MenuItem(style_label(style), checked: shown_style() == style.style) {
-                    on choose: show_style(viewing, style.style)
-                }
-            }
-        }
+        workspace_view_menu()
         ui.MenuItem("Settings for {style_title()}", icon: .settings) {
             on choose: open_style_settings(shell)
         }

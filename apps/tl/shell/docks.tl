@@ -114,6 +114,9 @@ view dock_run(s: Shell) {
                         }
                     }
                 }
+                if not running.is_empty() and not s.dock_items.is_empty() {
+                    ui.Icon(.grip_vertical, size: .small, secondary: true)
+                }
                 dock_running_tiles(s, running, vertical: false, to_end: s.dock_edge != .top)
             }
         }
@@ -192,7 +195,10 @@ view dock_running_tiles(s: Shell, running: List<DockItem>, vertical: Bool, to_en
 /// a document reference, and the press names the one thing it needs, so a run's item reaches it
 /// without a `DockItem` parameter to fit.
 action open_item(s: Shell, key: Text (label: "App")) {
-    if let w = device.windows.all.sort_by(w -> w.recency).find(w -> w.app_key == key) {
+    if let w = device.windows.all
+            .filter(w -> w.app_key == key and not w.elsewhere)
+            .sort_by(w -> w.recency)
+            .first() {
         session.focus(window: window(w))
     } else { session.open_app(app: key) }
 }
@@ -213,8 +219,9 @@ fn dock_item_name(item: DockItem) -> Text {
 /// a neighbouring item makes room in the same frame rather than a rebuild later.
 view dock_tile(s: Shell, item: DockItem) {
     let title = dock_item_name(item)
-    let is_running = item.running
-        or item.key != "launcher" and device.windows.all.any(w -> w.app_key == item.key)
+    let windows = device.windows.all.filter(w -> w.app_key == item.key and not w.elsewhere)
+    let is_running = item.running or not windows.is_empty()
+    let focused = windows.any(w -> w.focused)
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let access = s.dock_edge == .left or s.dock_edge == .right
     ui.Magnify(
@@ -236,9 +243,15 @@ view dock_tile(s: Shell, item: DockItem) {
                             on choose: pin(s, key: item.key, title: item.title, icon: item.icon)
                         }
                     }
-                    if let w = device.windows.all
-                            .sort_by(w -> w.recency)
-                            .find(w -> w.app_key == item.key) {
+                    if windows.len() > 1 {
+                        ui.MenuSeparator()
+                        for w in windows.sort_by(w -> w.recency) {
+                            ui.MenuItem(w.title, checked: w.focused) {
+                                on choose: session.focus(window: window(w))
+                            }
+                        }
+                    }
+                    if let w = windows.sort_by(w -> w.recency).first() {
                         ui.MenuSeparator()
                         ui.MenuItem("Close", icon: .x) {
                             on choose: session.close(place: the_place(w.key))
@@ -253,17 +266,24 @@ view dock_tile(s: Shell, item: DockItem) {
                 name,
                 icon: item.icon,
                 icon_only: true,
-                role: .plain,
+                role: if focused { .primary } else if s.dock_zoom { .key } else { .plain },
+                toggled: focused,
+                description: title,
                 size: if s.dock_size == .small {
                     .small
                 } else if s.dock_size == .large { .large } else { .regular },
                 count: item.badge,
-                dot: item.attention or is_running,
+                dot: item.attention or is_running and not s.dock_zoom,
                 alert: item.attention,
             ) {
                 on press: if item.key == "launcher" {
                     device.show_surface(device.overlays, surface: "launcher")
                 } else { open_item(s, item.key) }
+            }
+            if s.dock_zoom and is_running {
+                row(at: .bottom, distribute: .center) {
+                    ui.Badge(dot: true, tone: if focused { .info } else { .neutral })
+                }
             }
         }
     }

@@ -1,16 +1,44 @@
 scenario "the macos preset" {
     let d = root Layout
     d.person = "Ada Lovelace"
-    d.rows.insert(LayoutRow(key: "r-drafts", workspace: "studio", name: "Drafts", current: true))
     stage(device.time, device.Time(clock: "4:28 PM"))
     stage(device.overlays, device.Overlays(here: "none"))
-    d.workspaces.insert(LayoutWorkspace(key: "home", name: "Home"))
-    d.workspaces.insert(LayoutWorkspace(key: "studio", name: "Studio", current: true))
     d.people.insert(LayoutPerson(key: "mia", name: "Mia"))
     let s = shell
     s.dock_items.insert(DockItem(key: "notes", title: "Notes", icon: "file-text"))
     s.dock_items.insert(DockItem(key: "mail", title: "Mail", icon: "mail", badge: 3))
     s.dock_items.insert(DockItem(key: "chat", title: "Chat", icon: "message-square", running: true))
     s.dock_items.insert(DockItem(key: "files", title: "Files", icon: "folder"))
-    apply(s, .macos)
+    use_workspace_view(viewing, "macos")
+    stage(styles.installed, shell_styles("so.tilo.shell:desktop"))
+    let row = a_front_workspace(d, "Main")
+    let work = a_strip(d, row, "Writing", 600)
+    let tasks_strip = a_strip(d, row, "Tasks", 400)
+    if let held = d.strips.find(st -> st.key == work) {
+        held.canvas_x = 72
+        held.canvas_y = 42
+        held.canvas_width = 680
+        held.canvas_height = 530
+        held.placed = true
+    }
+    if let held = d.strips.find(st -> st.key == tasks_strip) {
+        held.canvas_x = 642
+        held.canvas_y = 140
+        held.canvas_width = 528
+        held.canvas_height = 476
+        held.placed = true
+    }
+    a_note_place(d, work, 0)
+    d.places.insert(
+        LayoutPlace(
+            key: "tasks",
+            strip: tasks_strip,
+            shows: "so.tilo.tasks",
+            resource: tasks.tasks.id(),
+            title: "Tasks",
+            name: "Tasks",
+            shell: "so.tilo.shell.strips",
+        ),
+    )
+    d.front = work
 }

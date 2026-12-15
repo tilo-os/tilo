@@ -503,6 +503,7 @@ d-b3rfswle-place = Platz
 d-72tgr4px = Uhr
 
 d-3ezewqgy = Leiste
+    .w-overview = Übersicht
     .w-top-bar = Obere Leiste
     .w-hide = { $part_name } ausblenden
     .w-style-settings = Stileinstellungen
@@ -2993,3 +2994,16 @@ d-qvniqlpb = Konto-Menü
     .w-members-permissions = Mitglieder & Berechtigungen
     .w-settings = Einstellungen
     .w-switch-appearance = Erscheinungsbild wechseln
+
+d-3ouu3yqn = Layout wechseln
+    .w-unknown-layout = Unbekanntes Layout
+
+d-3ouu3yqn-key = Schlüssel
+
+d-c5kvpa6k = Name der Arbeitsbereichsansicht
+    .w-frames = Rahmen
+    .w-macos = macOS
+    .w-windows = Windows
+    .w-strips = Streifen
+
+d-3udnngrx = Arbeitsbereichsansicht verwenden~present

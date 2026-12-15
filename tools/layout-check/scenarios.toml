@@ -279,6 +279,12 @@ file = ""
 title = "a library of feeds"
 
 [[scenario]]
+name = "files/a-folder-with-a-selection"
+app = "files"
+file = "apps/tl/files/0001-a-folder-with-a-selection.scenario.tl"
+title = "a folder with a selection"
+
+[[scenario]]
 name = "gallery/basics"
 app = "gallery"
 file = "apps/tl/gallery/0001-basics.scenario.tl"
@@ -1507,6 +1513,12 @@ name = "shell/a-window-whose-save-was-refused"
 app = "shell"
 file = "apps/tl/shell/0138-a-window-whose-save-was-refused.scenario.tl"
 title = "a window whose save was refused"
+
+[[scenario]]
+name = "shell/files-and-selection-preview"
+app = "shell"
+file = "apps/tl/shell/0139-files-and-selection-preview.scenario.tl"
+title = "files and selection preview"
 
 [[scenario]]
 name = "shortcuts/a-shortcut-being-written"

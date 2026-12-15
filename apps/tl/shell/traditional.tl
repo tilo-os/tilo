@@ -70,10 +70,11 @@ view desktop_frame(a: Layout, s: LayoutStrip, p: LayoutPlace, focused: Bool, lis
     ui.MapPin(
         name: p.key,
         item: p.key,
-        x: s.canvas_x,
+        x: pin_x(a, s, p),
         y: s.canvas_y,
         width: if s.canvas_width > 0 { s.canvas_width } else { 720 },
         height: if s.canvas_height > 0 { s.canvas_height } else { 480 },
+        grows: not s.leaving,
         leaving: s.leaving,
     ) {
         // The place this frame stands for: what its edge drag reports, and what a right press
@@ -105,7 +106,7 @@ view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool) {
         glyph: window_glyph(.some(p)),
         focused: focused,
         lists_actions: lists_the_place(p),
-        carries: if p.resource != "" { p.resource } else { the_place(p.key).id() },
+        carries: place_carries(p),
         fill,
     ) {
         // The document its place shows, or the place itself when it shows none (a foreign

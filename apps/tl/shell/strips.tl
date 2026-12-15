@@ -116,11 +116,77 @@ fn maximized_strips(a: Layout) -> List<LayoutStrip> {
 /// this is the page Settings shows.
 view style_switch(v: Viewing) {
     row(gap: .tight, align: .center, wrap: true) {
+        for key in workspace_views() {
+            ui.Chip(workspace_view_name(key), selected: matches_view(key)) {
+                on press: use_workspace_view(v, key)
+            }
+        }
         for style in styles.installed.offered {
-            if style_listed(style) {
+            if style_listed(style) and not built_in_view(style.style) {
                 ui.Chip(style_label(style), selected: v.style == style.style) {
                     on press: show_style(v, style.style)
                 }
+            }
+        }
+    }
+}
+
+// Keep chrome customisation independent. These are the starting combinations.
+fn workspace_views() -> List<Text> {
+    ["strips", "canvas", "windows", "macos"]
+}
+
+fn built_in_view(style: Text) -> Bool {
+    style == "so.tilo.shell:frames"
+        or style == "so.tilo.shell:desktop"
+        or style == "so.tilo.shell:strips"
+}
+
+fn workspace_view_name(key: Text) -> Text {
+    if key == "canvas" {
+        "Frames"
+    } else if key == "macos" { "macOS" } else if key == "windows" { "Windows" } else { "Strips" }
+}
+
+fn matches_view(key: Text) -> Bool {
+    if key == "canvas" {
+        frames_style()
+    } else if key == "strips" {
+        shown_style() == "so.tilo.shell:strips"
+    } else {
+        shown_style() == "so.tilo.shell:desktop"
+            and (shell.window_buttons == .macos) == (key == "macos")
+    }
+}
+
+action use_workspace_view(v: Viewing, key: Text) (label: "Switch layout") {
+    require workspace_views().contains(key) "Unknown layout"
+    if matches_view(key) {
+        return
+    }
+    if key == "canvas" {
+        apply(shell, .tilo)
+        v.style = "so.tilo.shell:frames"
+    } else if key == "strips" {
+        apply(shell, .tilo)
+        set_strips_tabs(shell, true)
+        v.style = "so.tilo.shell:strips"
+    } else {
+        apply(shell, if key == "macos" { .macos } else { .windows })
+        v.style = "so.tilo.shell:desktop"
+    }
+}
+
+template view workspace_view_menu() {
+    for key in workspace_views() {
+        ui.MenuItem(workspace_view_name(key), checked: matches_view(key)) {
+            on choose: use_workspace_view(viewing, key)
+        }
+    }
+    for style in styles.installed.offered {
+        if style_listed(style) and not built_in_view(style.style) {
+            ui.MenuItem(style_label(style), checked: shown_style() == style.style) {
+                on choose: show_style(viewing, style.style)
             }
         }
     }
@@ -148,6 +214,11 @@ fn style_listed(style: styles.Style) -> Bool {
 /// bar than in the one in the list. The name comes from the session's reading of the person's
 /// choice (`shown_style`), so the bar is drawn whether or not the record it came from can be read.
 fn style_title() -> Text {
+    for key in workspace_views() {
+        if matches_view(key) {
+            return workspace_view_name(key)
+        }
+    }
     if let chosen = styles.installed.offered.find(s -> s.style == shown_style()) {
         return style_label(chosen)
     }
@@ -169,15 +240,7 @@ view style_menu(compact: Bool) {
         } else if shell.bar_size == .large { .large } else { .regular },
         icon_only: compact,
     ) {
-        for style in styles.installed.offered {
-            if style_listed(style) {
-                ui.MenuItem(style_label(style), checked: shown_style() == style.style) {
-                    // The record, by its address: picking is its action's to read and write,
-                    // never the bar's, so the bar draws what this device still knows.
-                    on choose: show_style(viewing, style.style)
-                }
-            }
-        }
+        workspace_view_menu()
         // The one settings place a style's own settings live in (`shell.md` §6): the menu opens
         // them where the style was picked, so a person changes the shell they look at without
         // hunting for an app. The entry says which

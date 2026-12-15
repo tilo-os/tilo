@@ -308,3 +308,55 @@ fn switching_to_the_frameless_style_keeps_every_place() {
         "the frameless style keeps every place where it stood"
     );
 }
+
+/// A list and a second view of the very same root are independent places.
+/// Asking for the companion twice only focuses it.
+#[test]
+fn one_resource_can_show_two_named_views_without_duplicating_either() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let mut session = session(root.path());
+    let notes = root_of(&session, "so.tilo.notes");
+    let views = session
+        .resources()
+        .into_iter()
+        .find(|spec| spec.id.as_str() == notes)
+        .expect("the notebook is published")
+        .views;
+    let detail = &views.iter().find(|v| v.primary).expect("notebook view").id;
+    let place = |session: &mut Session, args: serde_json::Value| {
+        session
+            .invoke(
+                "shell:layout",
+                "place",
+                args.as_object().expect("arguments"),
+            )
+            .expect("the view can be placed");
+    };
+    place(
+        &mut session,
+        serde_json::json!({"resource": notes, "x": 60, "y": 80}),
+    );
+    let first = wait_for(&mut session, "the list", |s| {
+        place_showing(s, "so.tilo.notes")
+    });
+    for _ in 0..2 {
+        place(
+            &mut session,
+            serde_json::json!({"resource": notes, "view": detail, "beside": notes}),
+        );
+        until(&mut session, "the companion", |s| {
+            layout(s)
+                .places
+                .iter()
+                .any(|p| p.resource == notes && p.shown_as == *detail)
+        });
+    }
+    let placed: Vec<_> = boxes(&session)
+        .into_iter()
+        .filter(|p| p.0 == notes)
+        .collect();
+    assert_eq!(placed.len(), 2);
+    assert!(placed.contains(&first));
+    assert!(placed.iter().any(|p| p.1 >= first.1 + first.3));
+}

@@ -20,13 +20,10 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 /// item, so a pointer in the gap grows both, and no further, so an edge's reveal grows none.
 const REACH: f64 = 6.0;
 
-/// How fast the growth falls away from the pointer, in an item's own heights: a neighbour is
-/// half again as far, the next twice that, so the icons nearest the pointer grow most and each
-/// one further grows less — a dock's taper.
-const DECAY_HEIGHTS: f64 = 2.0;
-
-/// Below this share of the peak an item rests: far enough that its growth is not seen.
-const REST_SHARE: f64 = 0.02;
+/// At roughly one tile pitch on either side the neighbour still rises,
+/// but the outer run stays anchored. Beyond the support no item needs a
+/// new layout or an animation frame.
+const SUPPORT: f64 = 2.6;
 
 /// The direction a run of magnified items lies in: an item grows while the pointer is on the
 /// run's band, and never because it merely stands near it.
@@ -114,20 +111,23 @@ impl Magnify {
         // The item grows while the pointer is on the run's band, not merely near it: a pointer
         // at the screen's edge, reaching for a hidden dock, stands outside the band, while one
         // on the band grows the items along it as it moves.
+        let band = rest.union(self.rect);
         let on_band = match self.axis {
-            MagnifyAxis::Horizontal => pointer.y >= rest.y0 - REACH && pointer.y <= rest.y1 + REACH,
-            MagnifyAxis::Vertical => pointer.x >= rest.x0 - REACH && pointer.x <= rest.x1 + REACH,
+            MagnifyAxis::Horizontal => pointer.y >= band.y0 - REACH && pointer.y <= band.y1 + REACH,
+            MagnifyAxis::Vertical => pointer.x >= band.x0 - REACH && pointer.x <= band.x1 + REACH,
         };
         if !on_band {
             return 0.0;
         }
-        let decay = (rest.height().max(1.0) * DECAY_HEIGHTS).max(1.0);
-        let distance = (pointer - rest.center()).hypot();
-        let share = (-distance / decay).exp();
-        if share < REST_SHARE {
-            return 0.0;
-        }
-        self.zoom * share
+        // A smooth, compact falloff along the run. Crossing the tile's
+        // centre has zero slope, and moving toward the enlarged icon's
+        // top edge does not shrink it out from under the pointer.
+        let (delta, extent) = match self.axis {
+            MagnifyAxis::Horizontal => (pointer.x - rest.center().x, rest.width()),
+            MagnifyAxis::Vertical => (pointer.y - rest.center().y, rest.height()),
+        };
+        let t = (delta.abs() / (extent * SUPPORT)).min(1.0);
+        self.zoom * (1.0 - t) * (1.0 - t) * (1.0 + 2.0 * t)
     }
 
     /// Take `view` as what it holds, laid at the growth it stands at now: a rebuilt item must not

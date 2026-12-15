@@ -1193,7 +1193,34 @@ impl Layout {
         view: &str,
         beside: &str,
     ) -> Result<Option<u64>, String> {
-        if let Some(held) = self.place_of_root(resource) {
+        // Two named views of the same resource can stand together. Reopening a
+        // companion focuses that exact view. Ordinary opens still reuse the root.
+        let companion = resource == beside && !view.is_empty();
+        let existing = if companion {
+            if !self
+                .catalog
+                .borrow()
+                .get(resource)
+                .is_some_and(|target| target.views.iter().any(|name| name == view))
+            {
+                return Err(format!("No view named {view} is available for {resource}"));
+            }
+            let records = self.window_resources();
+            self.handle.read(|tree| {
+                tree.active_workspace()?
+                    .strips
+                    .iter()
+                    .flat_map(|row| &row.window_groups)
+                    .flat_map(|group| &group.tabs)
+                    .find(|tab| {
+                        tab.view == view && records.get(&tab.id).is_some_and(|id| id == resource)
+                    })
+                    .map(|tab| tab.id)
+            })
+        } else {
+            self.place_of_root(resource)
+        };
+        if let Some(held) = existing {
             // Opening what is open, or a view of what is open, brings that place forward; one
             // already in front is where it should be, and asking to activate it again would refuse
             // ("that place is in front already"). Another entry of the same root — a second note

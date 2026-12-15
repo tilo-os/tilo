@@ -112,7 +112,7 @@ view preview(preset: ChromePreset) {
         or preset == .macos
         or preset == .windows
         or preset == .windows_desktop
-    stack(gap: .tight, height: 5rem) {
+    stack(gap: .tight, height: if preset == .windows_desktop { 9rem } else { 7rem }) {
         if preset == .minimal {
             row(align: .center, distribute: .center, padding: .tight) {
                 ui.Badge("Top edge", tone: .neutral)

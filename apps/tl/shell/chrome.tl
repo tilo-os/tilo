@@ -320,11 +320,12 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_edge = .bottom
         s.dock_fit = .floating
         s.dock_finish = .translucent
-        s.dock_showing = .no_overlap
-        s.dock_size = .regular
+        s.dock_showing = .always
+        s.dock_size = .large
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = true
+        s.dock_zoom_amount = 0.45
         s.window_buttons = .macos
     } else if layout == .windows {
         s.bar_shown = false

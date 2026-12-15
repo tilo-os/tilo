@@ -358,6 +358,10 @@ fn pin_x(a: Layout, s: LayoutStrip, p: LayoutPlace) -> Int {
     let place = 0
     for q in places_of(a, s.key) {
         if q.key == p.key {
+            // Desktop has no camera. Keep siblings reachable in a short cascade.
+            if shown_style() == "so.tilo.shell:desktop" {
+                return s.canvas_x + place.min(6) * 28
+            }
             return s.canvas_x + place * (pin_width(s) + pin_width(s) / 10)
         }
         place += 1
@@ -377,7 +381,7 @@ view canvas_place(a: Layout, p: LayoutPlace, lists: Bool) {
     if composed(p) {
         ui.Place(
             name: place_own_title(p),
-            carries: p.resource,
+            carries: place_carries(p),
             target: placed_resource(p.resource),
             fill,
         ) {
@@ -408,7 +412,11 @@ fn composed(p: LayoutPlace) -> Bool {
 /// window a page shows). Let go over the canvas, either moves the place there through the
 /// session's own `position`, as one arranging step.
 fn place_carries(p: LayoutPlace) -> Text {
-    if p.resource != "" { p.resource } else { the_place(p.key).id() }
+    // When two views share one resource, the address alone cannot tell a
+    // drag of the preview from a drag of the list.
+    if p.resource != "" and not layout.places.any(q -> q.key != p.key and q.resource == p.resource) {
+        p.resource
+    } else { the_place(p.key).id() }
 }
 
 /// A foreign window on the canvas: the shell's frame around the well its window shows in, its

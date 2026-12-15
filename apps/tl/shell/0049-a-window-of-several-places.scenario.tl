@@ -10,8 +10,18 @@ scenario "a window of several places" -> Layout {
     a_note_place(a, group, 0)
     a_note_place(a, group, 1)
     a_note_place(a, group, 2)
-    let single = a_strip(a, row, "Terminal", 667)
-    a_foreign_place(a, single, 3, "A terminal")
+    let single = a_strip(a, row, "Tasks", 500)
+    a.places.insert(
+        LayoutPlace(
+            key: "tasks",
+            strip: single,
+            shows: "so.tilo.tasks",
+            resource: tasks.tasks.id(),
+            title: "Tasks",
+            name: "Tasks",
+            shell: "so.tilo.shell.strips",
+        ),
+    )
     a.front = group
     a
 }

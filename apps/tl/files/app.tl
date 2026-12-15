@@ -427,6 +427,8 @@ root files: Files
 
 default view files for Files
 
+place view folder_contents for Files
+
 /// A new Files starts with the places its sidebar offers: the workspace's own folder, and the
 /// places this app keeps itself.
 initial action standard_places(f: Files) {
@@ -3063,6 +3065,143 @@ fn kind_of(e: Entry) -> Text {
     } else if extension(e.name) == "" { "File" } else { extension(e.name).upper() + " file" }
 }
 
+/// The same filtered folder in the Files window and its canvas list.
+fn visible_entries(s: Session) -> List<Entry> {
+    let listing = place_listing(s)
+    // A folder of the workspace's tree is read from the workspace's own reading, so the
+    // window shows the workspace's folder as it stands now, whoever last changed it.
+    let tree = workspace_place(s.here)
+    // The trash holds what the workspace's tree put away, then what this device did.
+    if tree {
+        // The workspace's folder stands as the entries the app publishes for it, kept in
+        // step with the tree while the window shows them, so a row's actions are offered.
+        if let l = listing {
+            shown(l.entries.map(e -> e), s)
+        } else { shown(workspace_entries(s.here), s) }
+    } else if let l = listing {
+        if s.here == "trash" {
+            shown(workspace_trash() + l.entries.map(e -> e), s)
+        } else { folder_shown(l) }
+    } else { [] }
+}
+
+/// Folder contents
+///
+/// One virtual list in a place. Its companion reads the same reader's selection.
+view folder_contents(f: Files) {
+    state naming: Text = ""
+    state name: Text = ""
+    if let s = f.sessions.first() {
+        let entries = visible_entries(s)
+        if previews_waiting(s) {
+            every 1s: preview_step(f)
+        }
+        if workspace_place(s.here) {
+            every 1s: sync_tree(f, s.here)
+        }
+        stack(gap: .related, padding: .section, fill) {
+            row(gap: .related, align: .center) {
+                ui.Button("Up", icon: .arrow_up, icon_only: true, role: .plain) {
+                    on press: up(f)
+                }
+                ui.Text(name_of(s.here), role: .heading, lines: 1, fill)
+                if let target = resource(f.id()) {
+                    // The layout takes selection_preview’s stable id from app.ids.
+                    ui.Button("Preview", icon: .columns_2, role: .plain) {
+                        on press: session.place(resource: target, view: "2iqjwbud", beside: f.id())
+                    }
+                }
+            }
+            if naming != "" {
+                naming_row(f, s, naming, name)
+            }
+            if s.opening != "" {
+                openers_row(f, s)
+            }
+            if s.here == "recent" {
+                recent_files(f, s)
+            } else if s.here == "applications" {
+                applications(f)
+            } else if s.here == "shared" {
+                shared_files(f, s)
+            } else if workspace_place(s.here) and workspace_folder(s.here).error != "" {
+                ui.EmptyState(
+                    "Couldn’t open “{name_of(s.here)}”",
+                    icon: .folder,
+                    message: workspace_folder(s.here).error,
+                    action: "Try again",
+                    error: true,
+                ) {
+                    on act: refresh(f)
+                }
+            } else if entries.is_empty() {
+                ui.EmptyState("This folder is empty", icon: .folder, action: "Refresh") {
+                    on act: refresh(f)
+                }
+            } else {
+                entry_list(f, s, entries, naming, name)
+            }
+        }
+    } else {
+        ui.EmptyState("Files is starting…", icon: .folder, action: "Refresh") {
+            on act: refresh(f)
+        }
+    }
+}
+
+/// Selection preview
+///
+/// A separate canvas place. A cleared or removed row must withdraw its contents.
+view selection_preview(f: Files) {
+    if let s = f.sessions.first() {
+        if let e = place_entry(f, s.selected) {
+            stack(gap: .section, padding: .section, fill) {
+                row(gap: .related, align: .center) {
+                    ui.Text(e.name, role: .heading, lines: 1, fill)
+                    ui.Button("Open", icon: .external_link, role: .plain) {
+                        on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
+                    }
+                }
+                ui.Swapped(shown: e.path, fill) {
+                    if s.previewed == e.path and s.preview != .none {
+                        if let picture = s.preview {
+                            ui.Image(src: picture.url, alt: e.name, fit: .contain, fill)
+                        }
+                    } else if s.previewed == e.path and s.words != "" {
+                        scroll(fill) {
+                            ui.Text(s.words)
+                        }
+                    } else if let cached = preview_of(s, e.path), picture = cached.file {
+                        if cached.modified == e.modified {
+                            ui.Image(src: picture.url, alt: e.name, fit: .contain, fill)
+                        }
+                    } else {
+                        ui.Icon(
+                            if e.folder { .folder } else { .file },
+                            size: .large,
+                            secondary: true,
+                        )
+                    }
+                }
+                row(gap: .related, align: .center) {
+                    ui.Text(kind_of(e), role: .caption, secondary: true)
+                    if not e.folder {
+                        ui.Text(std.size(e.size, false), role: .caption, secondary: true)
+                    }
+                }
+            }
+        } else {
+            ui.EmptyState(
+                "Select an item",
+                icon: .columns_2,
+                message: "Choose a file or folder to preview it here.",
+            )
+        }
+    } else {
+        ui.EmptyState("Files is starting…", icon: .folder)
+    }
+}
+
 /// Files' window: the places down the side, the folder they chose beside it, and what is chosen
 /// on the right.
 view files(f: Files) {
@@ -3073,22 +3212,9 @@ view files(f: Files) {
     state naming: Text = ""
     state name: Text = ""
     if let s = f.sessions.first() {
-        let listing = place_listing(s)
-        // A folder of the workspace's tree is read from the workspace's own reading, so the
-        // window shows the workspace's folder as it stands now, whoever last changed it.
         let tree = workspace_place(s.here)
-        // The trash holds what the workspace's tree put away, then what this device did.
-        let visible: List<Entry> = if tree {
-            // The workspace's folder stands as the entries the app publishes for it, kept in
-            // step with the tree while the window shows them, so a row's actions are offered.
-            if let l = listing {
-                shown(l.entries.map(e -> e), s)
-            } else { shown(workspace_entries(s.here), s) }
-        } else if let l = listing {
-            if s.here == "trash" {
-                shown(workspace_trash() + l.entries.map(e -> e), s)
-            } else { folder_shown(l) }
-        } else { [] }
+        let listing = place_listing(s)
+        let visible = visible_entries(s)
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {
             every 1s: preview_step(f)
