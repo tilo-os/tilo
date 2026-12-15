@@ -463,6 +463,44 @@ mod tests {
     }
 
     #[test]
+    fn portrait_titles_expand_on_a_phone_and_return_to_one_line_on_a_wide_shelf() {
+        use taffy::prelude::TaffyMaxContent;
+        use tilo_ui_base::{theme::Theme, widget::MediaAspect, widget::Widget};
+
+        let mut row = ListRow::from_props(
+            "coast",
+            ListRowProps {
+                title: "The Tide Glass and Other Stories from the Northern Coast".into(),
+                secondary: Some("Ada Ferrer".into()),
+                aspect: Some(MediaAspect::Portrait),
+                disclosure: true,
+                ..ListRowProps::default()
+            },
+        );
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut tree = taffy::TaffyTree::new();
+        row.build_layout(
+            &mut tree,
+            &Theme::dark(),
+            &mut std::collections::HashMap::new(),
+        );
+        let mut height = |width| {
+            row.measure(
+                taffy::Size {
+                    width: Some(width),
+                    height: None,
+                },
+                taffy::Size::MAX_CONTENT,
+                &mut text,
+            )
+            .height
+        };
+        let wide = height(680.0);
+        assert!(height(248.0) > wide);
+        assert!((height(680.0) - wide).abs() < 0.1);
+    }
+
+    #[test]
     fn changing_a_cover_in_place_keeps_the_portrait_slot_and_drops_the_old_image() {
         use tilo_ui_base::widget::{MediaAspect, Widget};
 

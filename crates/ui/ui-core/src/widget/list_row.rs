@@ -1261,7 +1261,7 @@ pub struct ListRow {
     check_pose: Option<tilo_ui_controls::widget::checkbox::CheckPose>,
     hand_on: tilo_ui_base::motion::HandOn<KeptRow>,
     card: bool,
-    card_lines: u8,
+    measured_title_lines: u8,
     dense: bool,
     /// Stands as a row of an outline ([`Self::outline`]).
     outline: bool,
@@ -1354,7 +1354,7 @@ impl ListRow {
             check_pose: None,
             hand_on: tilo_ui_base::motion::HandOn::default(),
             card: false,
-            card_lines: 1,
+            measured_title_lines: 1,
             dense: false,
             outline: false,
             row_height: None,
@@ -2199,6 +2199,43 @@ impl ListRow {
         (!trailing.wrapped).then(|| trailing.element.get_rect().width())
     }
 
+    /// A portrait row may use a second line for a long title. Measure in the same
+    /// column as paint so the room used by a check, disclosure or fact is reserved.
+    /// The band already excludes a trailing control, if there is one.
+    fn fit_portrait_title(&mut self, width: f64, text: &mut TextRenderer) {
+        if self.card || self.two_line_title {
+            return;
+        }
+        let lines = if matches!(
+            self.leading,
+            Some(Leading::Media {
+                aspect: MediaAspect::Portrait,
+                ..
+            })
+        ) && let (Some(m), Some(theme)) = (&self.metrics, &self.theme)
+        {
+            let band = Rect::new(-m.bleed, 0.0, width + m.bleed, 1.0);
+            self.with_face_over(None, None, |face| {
+                let geo = face.geometry(band, m, text, theme);
+                let room = face.title_width(&geo, text, theme, m);
+                let title = face.shown_title();
+                if title.contains('\n')
+                    || text.measure_style(&title, None, &face.title_style(m)).0 > room
+                {
+                    2
+                } else {
+                    1
+                }
+            })
+        } else {
+            1
+        };
+        if self.measured_title_lines != lines {
+            self.measured_title_lines = lines;
+            self.dirty = true;
+        }
+    }
+
     /// How many lines the secondary text takes in a text band `width` wide and `height` tall, no
     /// more than the row asked for: `None` for a row without one. A caption wraps onto as many
     /// lines as it needs and the row is as tall as they are, however wide the control beside it.
@@ -2329,8 +2366,8 @@ impl ListRow {
             face = face.check_pose(pose);
         }
         if self.card {
-            face = face.card().title_lines(self.card_lines);
-        } else if self.two_line_title {
+            face = face.card().title_lines(self.measured_title_lines);
+        } else if self.two_line_title || self.measured_title_lines > 1 {
             face = face.two_line_title();
         }
         if self.dense {
@@ -3038,6 +3075,11 @@ impl Widget for ListRow {
     ) -> bool {
         // A row with nothing beside its text measured these lines already: no restyle follows.
         let area = taffy.layout(self.band.node.unwrap_or(node)).ok().copied();
+        if self.band.node.is_some()
+            && let Some(area) = area
+        {
+            self.fit_portrait_title(f64::from(area.size.width), text);
+        }
         if let Some(area) = area
             && let Some(lines) = self.secondary_lines_at(
                 f64::from(area.size.width),
@@ -3071,7 +3113,9 @@ impl Widget for ListRow {
         if self.card {
             let lines = self
                 .with_face(|face| face.card_title_lines(f64::from(width), text_renderer, &theme));
-            self.card_lines = lines;
+            self.measured_title_lines = lines;
+        } else {
+            self.fit_portrait_title(f64::from(width), text_renderer);
         }
         // A caption wraps at the width asked about, so the height answered is the one drawn.
         let lines = if self.has_parts() {
