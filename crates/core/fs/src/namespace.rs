@@ -1256,6 +1256,17 @@ impl Namespace {
         self.ino_to_id.get(&ino).map(|id| &**id)
     }
 
+    /// Whether the record `chunk` holds every change `hashes`, as the tree stands now: what a
+    /// write the workspace refused built on, while the history it belongs to is still the tree's.
+    pub fn holds_changes(&mut self, chunk: TreeChunk, hashes: &[[u8; 32]]) -> bool {
+        let Some(doc) = self.doc.doc_mut(chunk) else {
+            return false;
+        };
+        hashes
+            .iter()
+            .all(|hash| doc.has_change(&automerge::ChangeHash(*hash)))
+    }
+
     pub fn file_name_for(&self, ino: u64) -> Option<FileNameV1> {
         self.id_for_ino(ino).and_then(|id| self.name_of(id))
     }

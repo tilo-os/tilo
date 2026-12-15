@@ -566,6 +566,7 @@ impl Workspaces {
             let mut store = self.store_of(&mut hosted);
             // A new record is founded by the writes that hold its first changes: in an action,
             // it is founded with the action, or not at all.
+            let stray = crate::workspaces::stray_founding(&parsed);
             let writes = if founding {
                 let stamp = founding_stamp(&parsed, &device, known_as, pressed);
                 // Read by whom its type names, when it names anyone; else by every member.
@@ -583,7 +584,14 @@ impl Workspaces {
                 )
                 .map_err(|refused| {
                     if Self::refuses_its_history(&refused.error) {
-                        self.note_refused_for_good(workspace, record, refused.error.to_string());
+                        self.note_refused_for_good(
+                            workspace,
+                            record,
+                            crate::workspaces::RefusedWrite {
+                                why: refused.error.to_string(),
+                                founding: stray,
+                            },
+                        );
                     }
                     refused.error.to_string()
                 })?
@@ -610,7 +618,14 @@ impl Workspaces {
                     .content_writes(&kind, record, parsed)
                     .map_err(|error| {
                         if Self::refuses_its_history(&error) {
-                            self.note_refused_for_good(workspace, record, error.to_string());
+                            self.note_refused_for_good(
+                                workspace,
+                                record,
+                                crate::workspaces::RefusedWrite {
+                                    why: error.to_string(),
+                                    founding: stray,
+                                },
+                            );
                         }
                         error.to_string()
                     })?

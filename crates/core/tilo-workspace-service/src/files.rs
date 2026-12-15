@@ -317,9 +317,13 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
     /// a founding that is not the one its kind and id derives, handed out once for the write it
     /// refused. It is not part of the refusal the write answers with, which an older build reads
     /// as any other: a peer that never noted one lets its folder wait and retry as before.
-    fn refused_for_good(&self, chunk: TreeChunk) -> Option<String> {
+    fn refused_for_good(&self, chunk: TreeChunk) -> Option<tilo_fs::tree_sync::RefusedWrite> {
         self.workspaces
             .take_refused_for_good(&self.name, &tilo_fs::tree_sync::document_for(chunk))
+            .map(|refused| tilo_fs::tree_sync::RefusedWrite {
+                why: refused.why,
+                founding: refused.founding,
+            })
     }
 
     /// The tree was written again: what its store refused before no longer holds this copy.

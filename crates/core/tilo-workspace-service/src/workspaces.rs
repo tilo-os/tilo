@@ -1325,6 +1325,73 @@ pub struct Workspaces {
     inner: Arc<WorkspacesInner>,
 }
 
+/// A write a store refused for the record's own history, and what it refused: the heads its
+/// change built on and whether it was a founding of its own. A word about a change the tree no
+/// longer holds, or about a founding it does not stand on, is the old tree's.
+#[derive(Clone, Debug)]
+pub(crate) struct RefusedWrite {
+    /// Why the store refused it, in its words.
+    pub why: String,
+    /// The founding its changes carry of their own, when they carry one.
+    pub founding: Option<[u8; 32]>,
+}
+
+/// The founding a batch of changes carries of its own, when it carries one: a Genesis change
+/// after the first, which is the one every copy derives. It is the change that says a word
+/// about a record's history is about the tree the record left.
+pub(crate) fn stray_founding(changes: &[automerge::Change]) -> Option<[u8; 32]> {
+    stray_founding_of(changes.iter())
+}
+
+/// [`stray_founding`] of the content writes of `writes` that the record `record` holds: a batch
+/// may carry several records, each founded with the one every copy derives, and only its own
+/// changes say what the word is about.
+fn stray_founding_of_writes(
+    writes: &[tilo_resource_store::Written],
+    record: &str,
+) -> Option<[u8; 32]> {
+    stray_founding_of(writes.iter().filter_map(|write| {
+        let (_, id) = collab_types::touch::content_resource(&write.doc)?;
+        (id == record).then_some(&write.change)
+    }))
+}
+
+fn stray_founding_of<'a>(
+    mut changes: impl Iterator<Item = &'a automerge::Change>,
+) -> Option<[u8; 32]> {
+    let genesis = tilo_actions::FrameworkChange::Genesis.change_message();
+    // A founding of the record's own has changes before it; the one every copy derives has none.
+    // The batch may start at either: a member joining a workspace that holds the record already
+    // is sent only the changes after the heads its workspace has.
+    changes
+        .find(|change| change.message() == Some(genesis.as_str()) && !change.deps().is_empty())
+        .map(|change| change.hash().0)
+}
+
+/// The note a folder reads of `writes`, a batch the store refused for the record `record`'s own
+/// history, in `why`: the founding its changes carry, when one of them is its own.
+pub(crate) fn refused_write(
+    writes: &[tilo_resource_store::Written],
+    record: &str,
+    why: String,
+) -> RefusedWrite {
+    RefusedWrite {
+        why,
+        founding: stray_founding_of_writes(writes, record),
+    }
+}
+
+/// The content records `writes` carry, each once: a batch may found or change several.
+pub(crate) fn content_records(
+    writes: &[tilo_resource_store::Written],
+) -> std::collections::BTreeSet<String> {
+    writes
+        .iter()
+        .filter_map(|write| collab_types::touch::content_resource(&write.doc))
+        .map(|(_, record)| record)
+        .collect()
+}
+
 /// What a keeper says of itself among the holders of the workspaces it serves.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HolderClaim {
@@ -1480,7 +1547,7 @@ struct WorkspacesInner {
     /// words it refused them in: a founding that is not the one their kind and id derive,
     /// which no later write of them passes until they are written again. Held with this
     /// device's copy, which met the refusal; a write that lands lets it go.
-    refused_for_good: std::sync::Mutex<std::collections::BTreeMap<(String, String), String>>,
+    refused_for_good: std::sync::Mutex<std::collections::BTreeMap<(String, String), RefusedWrite>>,
     /// What each hosted workspace is read through without its lock
     /// ([`Workspaces::reading`]).
     readings: readings::Readings,
@@ -1894,17 +1961,43 @@ impl Workspaces {
     /// Note that the store refused `record`'s own history for good, in `why`: a founding that is
     /// not the one its kind and id derive, which no later write of it passes until it is written
     /// again. Held with this device's copy, whose folder answers the write it refused at once.
-    pub(crate) fn note_refused_for_good(&self, workspace: &str, record: &str, why: String) {
+    pub(crate) fn note_refused_for_good(
+        &self,
+        workspace: &str,
+        record: &str,
+        refused: RefusedWrite,
+    ) {
         self.inner
             .refused_for_good
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((workspace.to_owned(), (record.to_owned())), why);
+            .insert((workspace.to_owned(), (record.to_owned())), refused);
     }
 
-    /// The words of the refusal of `record`'s own history, handed out once: they belong to the
-    /// write the store refused, not to whatever wait or refusal comes after it.
-    pub(crate) fn take_refused_for_good(&self, workspace: &str, record: &str) -> Option<String> {
+    /// Note a refusal of the records' own history for every record `writes` carries: the batch
+    /// says itself which change the word is about, one record's among several.
+    pub(crate) fn note_refused_writes(
+        &self,
+        workspace: &str,
+        writes: &[tilo_resource_store::Written],
+        why: &str,
+    ) {
+        for record in content_records(writes) {
+            self.note_refused_for_good(
+                workspace,
+                &record,
+                refused_write(writes, &record, why.to_owned()),
+            );
+        }
+    }
+
+    /// The refusal of `record`'s own history, handed out once: it belongs to the write the store
+    /// refused, not to whatever wait or refusal comes after it.
+    pub(crate) fn take_refused_for_good(
+        &self,
+        workspace: &str,
+        record: &str,
+    ) -> Option<RefusedWrite> {
         self.inner
             .refused_for_good
             .lock()
@@ -4955,5 +5048,50 @@ pub(crate) mod replays {
             .filter(|(of, _)| of == workspace)
             .map(|(_, writes)| *writes)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod refused_history_tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "a test failing is its assertion failing"
+    )]
+
+    use automerge::transaction::{CommitOptions, Transactable as _};
+
+    use super::stray_founding;
+
+    /// A founding of the record's own is named whichever change the batch starts at: one made
+    /// by a device that held the whole history, and one sent to a member joining a workspace
+    /// that holds the record already, which carries only what stands after the held heads.
+    #[test]
+    fn a_stray_founding_is_named_from_the_whole_history_and_from_after_held_heads() {
+        let mut doc = automerge::AutoCommit::new();
+        doc.put(automerge::ROOT, "one", 1).unwrap();
+        let genesis = || {
+            CommitOptions::default()
+                .with_message(tilo_actions::FrameworkChange::Genesis.change_message())
+        };
+        let founding = doc.commit_with(genesis()).expect("the founding is made");
+        doc.put(automerge::ROOT, "two", 2).unwrap();
+        let stray = doc.commit_with(genesis()).expect("the stray is made");
+        let changes = doc.get_changes(&[]);
+        assert_eq!(
+            stray_founding(&changes),
+            Some(stray.0),
+            "the whole history names the stray"
+        );
+        let after_held: Vec<automerge::Change> = changes
+            .into_iter()
+            .filter(|change| change.hash() != founding)
+            .collect();
+        assert_eq!(after_held.len(), 1, "only the stray stands after the heads");
+        assert_eq!(
+            stray_founding(&after_held),
+            Some(stray.0),
+            "a member joining a workspace that holds the tree is sent only the stray"
+        );
     }
 }

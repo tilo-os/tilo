@@ -3660,12 +3660,8 @@ impl Workspaces {
                 // The record's own history is not one the store takes: no later write of it
                 // passes, so this device's folder answers its change at once. The batch may
                 // carry a record's placement and its content alike: the content names it.
-                if matches!(refusal, tilo_resource_store::Refusal::Underived(_))
-                    && let Some((_, record)) = writes
-                        .iter()
-                        .find_map(|write| collab_types::touch::content_resource(&write.doc))
-                {
-                    self.note_refused_for_good(&workspace, &record, refused_words(&refusal));
+                if matches!(refusal, tilo_resource_store::Refusal::Underived(_)) {
+                    self.note_refused_writes(&workspace, writes, &refused_words(&refusal));
                 }
                 return Err(refused_words(&refusal).into());
             }
@@ -3744,15 +3740,11 @@ impl Workspaces {
                 Taken::Refused(Some(refusal)) => {
                     // The store refused the record's own history: no later write of it passes
                     // until it is written again, so this device's folder is told at once.
-                    if matches!(refusal, tilo_resource_store::Refusal::Underived(_))
-                        && let Some((_, record)) = writes
-                            .iter()
-                            .find_map(|write| collab_types::touch::content_resource(&write.doc))
-                    {
-                        self.note_refused_for_good(
+                    if matches!(refusal, tilo_resource_store::Refusal::Underived(_)) {
+                        self.note_refused_writes(
                             &hosted.workspace_id().to_string(),
-                            &record,
-                            refused_words(&refusal),
+                            writes,
+                            &refused_words(&refusal),
                         );
                     }
                     return Err(refused_words(&refusal).into());
@@ -5267,16 +5259,13 @@ impl Workspaces {
                 .check_batch_with(writes, device, &OriginAdmission { origin });
         if let Err(refusal) = &checked
             && matches!(refusal, tilo_resource_store::Refusal::Underived(_))
-            && let Some((_, record)) = writes
-                .iter()
-                .find_map(|write| collab_types::touch::content_resource(&write.doc))
         {
-            // The record's own history is not one the store takes: no later write of it passes,
-            // so the folder that holds it answers at once rather than wait for one.
-            self.note_refused_for_good(
+            // The records' own histories are not ones the store takes: no later write of them
+            // passes, so the folder that holds them answers at once rather than wait for one.
+            self.note_refused_writes(
                 &hosted.workspace_id().to_string(),
-                &record,
-                refused_words(refusal),
+                writes,
+                &refused_words(refusal),
             );
         }
         checked.map_err(|refusal| refused_words(&refusal))
@@ -5599,12 +5588,8 @@ impl Workspaces {
             {
                 // The record's own history is not one the store takes: its folder answers at
                 // once, rather than wait for a write that can never pass.
-                if matches!(refusal, tilo_resource_store::Refusal::Underived(_))
-                    && let Some((_, record)) = batch
-                        .iter()
-                        .find_map(|write| collab_types::touch::content_resource(&write.doc))
-                {
-                    self.note_refused_for_good(&workspace, &record, refused_words(&refusal));
+                if matches!(refusal, tilo_resource_store::Refusal::Underived(_)) {
+                    self.note_refused_writes(&workspace, batch, &refused_words(&refusal));
                 }
                 taken = Err(refused_words(&refusal).into());
             } else {

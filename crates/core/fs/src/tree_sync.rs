@@ -177,13 +177,14 @@ pub trait TreePeer: collab_types::signer::MaybeSendSync {
     }
 
     /// Why the record's own history is one the workspace does not admit, when its store said so
-    /// for `chunk`: a founding that is not the one its kind and id derive. No later write of
-    /// that record passes until it is written again, so the change made here is answered at
-    /// once rather than after a wait. Handed out once, for the write the store refused, and
-    /// asked only when that write's refusal is the store's own: a wait or a full history is no
-    /// such refusal, whatever the store said of an earlier write. Never carried as part of the
-    /// refusal: a peer that does not know says none, and the refusal is retried.
-    fn refused_for_good(&self, _chunk: TreeChunk) -> Option<String> {
+    /// for `chunk`: a founding that is not the one its kind and id derive, with what its change
+    /// built on. No later write of that record passes until it is written again, so the change
+    /// made here is answered at once rather than after a wait — but only when the word is about
+    /// the tree as it stands, which the change it names says. Handed out once, for the write the
+    /// store refused, and asked only when that write's refusal is the store's own: a wait or a
+    /// full history is no such refusal. Never carried as part of the refusal: a peer that does
+    /// not know says none, and the refusal is retried.
+    fn refused_for_good(&self, _chunk: TreeChunk) -> Option<RefusedWrite> {
         None
     }
 
@@ -333,6 +334,19 @@ impl From<String> for Refusal {
     fn from(why: String) -> Self {
         Self::Other(why)
     }
+}
+
+/// A write a store refused for the record's own history, and the founding it carried of its
+/// own when it carried one: a founding that is not the one every copy derives. A word about a
+/// founding the tree does not stand on is the old tree's; one that names no other founding is
+/// about the tree as it stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RefusedWrite {
+    /// Why the store refused it, in its words.
+    pub why: String,
+    /// The change of a founding that is not the record's derived one, when the write carried
+    /// one: held only while the tree still stands on that history.
+    pub founding: Option<[u8; 32]>,
 }
 
 /// What a folder is doing, as a person is told it: one state, the first that holds of these.
@@ -1465,13 +1479,23 @@ impl Sync {
         let now = Instant::now();
         // The peer says whether the store refused the record's own history: a founding that is
         // not the one its kind and id derive. Only the store's own words can be that refusal,
-        // and only the write they belong to: a wait or a full history is retried whatever the
-        // store said of an earlier write, and the words are taken so they cannot outlive it.
-        let refused_for_good = matches!(reason, Refusal::Other(_))
+        // and the change they name says which tree they are about: one the tree no longer holds
+        // — a founding it does not stand on, or a change built on heads it left when it was
+        // written again — is the old tree's word, retried like any other. The words are taken
+        // so they cannot outlive the write.
+        let word = matches!(reason, Refusal::Other(_))
             .then(|| self.peer.refused_for_good(chunk))
             .flatten();
+        let refused_for_good = word.filter(|refused| {
+            refused.founding.is_none_or(|founding| {
+                self.namespace
+                    .lock_recover()
+                    .holds_changes(chunk, &[founding])
+            })
+        });
         let final_ = refused_for_good.is_some();
-        let last = refused_for_good.map_or_else(|| reason.clone(), Refusal::Other);
+        let last =
+            refused_for_good.map_or_else(|| reason.clone(), |refused| Refusal::Other(refused.why));
         held.refused.last = Some((now, last.clone()));
         if final_ {
             held.refused.final_ = Some(last);
@@ -2687,11 +2711,11 @@ mod tests {
             0
         }
         fn reask_content(&self) {}
-        fn acting_as(&self) -> Option<[u8; 32]> {
-            Some([2; 32])
-        }
-        fn refused_for_good(&self, _: TreeChunk) -> Option<String> {
-            Some(self.1.clone())
+        fn refused_for_good(&self, _: TreeChunk) -> Option<RefusedWrite> {
+            Some(RefusedWrite {
+                why: self.1.clone(),
+                founding: None,
+            })
         }
     }
 
@@ -2725,7 +2749,7 @@ mod tests {
     /// them. `forgotten` counts the writes of the tree again it was told of.
     struct Noted {
         tell: tokio::sync::mpsc::UnboundedSender<Wake>,
-        note: Arc<std::sync::Mutex<Option<String>>>,
+        note: Arc<std::sync::Mutex<Option<RefusedWrite>>>,
         forgotten: Arc<std::sync::atomic::AtomicUsize>,
     }
 
@@ -2762,7 +2786,7 @@ mod tests {
         fn acting_as(&self) -> Option<[u8; 32]> {
             Some([2; 32])
         }
-        fn refused_for_good(&self, _: TreeChunk) -> Option<String> {
+        fn refused_for_good(&self, _: TreeChunk) -> Option<RefusedWrite> {
             self.note
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2782,7 +2806,7 @@ mod tests {
     struct RefusedThenWaited {
         writes: Arc<std::sync::atomic::AtomicUsize>,
         tell: tokio::sync::mpsc::UnboundedSender<Wake>,
-        note: Arc<std::sync::Mutex<Option<String>>>,
+        note: Arc<std::sync::Mutex<Option<RefusedWrite>>>,
     }
 
     impl TreeWriter for RefusedThenWaited {
@@ -2796,10 +2820,201 @@ mod tests {
                     *self
                         .note
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why.clone());
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RefusedWrite {
+                        why: why.clone(),
+                        founding: None,
+                    });
                     Refusal::Other(why)
                 }
                 1 => Refusal::Unanswered,
+                _ => return Box::pin(std::future::ready(Ok(()))),
+            };
+            let _ = self.tell.send(Wake::Refused {
+                chunk,
+                reason: reason.clone(),
+            });
+            Box::pin(std::future::ready(Err(reason)))
+        }
+    }
+
+    /// A writer whose first write waits, whose second the store refuses for the record's
+    /// history, whose third lands and then hears the store's late word of the first write — a
+    /// word about the history the tree has already left.
+    struct ResentThenOldWord {
+        writes: Arc<std::sync::atomic::AtomicUsize>,
+        tell: tokio::sync::mpsc::UnboundedSender<Wake>,
+        note: Arc<std::sync::Mutex<Option<RefusedWrite>>>,
+    }
+
+    impl TreeWriter for ResentThenOldWord {
+        fn write<'a>(&'a mut self, chunk: TreeChunk, _: &'a [u8]) -> WriteFuture<'a> {
+            let why = || {
+                "the change was refused: a founding of `files.tree` that is not the one its \
+                 kind derives"
+                    .to_owned()
+            };
+            let reason = match self.writes.fetch_add(1, Ordering::SeqCst) {
+                0 => Refusal::Unanswered,
+                1 => {
+                    *self
+                        .note
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RefusedWrite {
+                        why: why(),
+                        founding: None,
+                    });
+                    Refusal::Other(why())
+                }
+                2 => {
+                    // The tree went again, and the store's word of the first write arrives now.
+                    *self
+                        .note
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RefusedWrite {
+                        why: why(),
+                        founding: Some([9; 32]),
+                    });
+                    let _ = self.tell.send(Wake::Refused {
+                        chunk,
+                        reason: Refusal::Other(why()),
+                    });
+                    return Box::pin(std::future::ready(Ok(())));
+                }
+                _ => return Box::pin(std::future::ready(Ok(()))),
+            };
+            let _ = self.tell.send(Wake::Refused {
+                chunk,
+                reason: reason.clone(),
+            });
+            Box::pin(std::future::ready(Err(reason)))
+        }
+    }
+
+    /// A writer the store keeps refusing for the record's history, noting it each time.
+    struct AlwaysRefused {
+        writes: Arc<std::sync::atomic::AtomicUsize>,
+        tell: tokio::sync::mpsc::UnboundedSender<Wake>,
+        note: Arc<std::sync::Mutex<Option<RefusedWrite>>>,
+    }
+
+    impl TreeWriter for AlwaysRefused {
+        fn write<'a>(&'a mut self, chunk: TreeChunk, _: &'a [u8]) -> WriteFuture<'a> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            let why = "the change was refused: a founding of `files.tree` that is not the one \
+                       its kind derives"
+                .to_owned();
+            *self
+                .note
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RefusedWrite {
+                why: why.clone(),
+                founding: None,
+            });
+            let reason = Refusal::Other(why);
+            let _ = self.tell.send(Wake::Refused {
+                chunk,
+                reason: reason.clone(),
+            });
+            Box::pin(std::future::ready(Err(reason)))
+        }
+    }
+
+    /// A workspace whose store's word of a refused history arrives late: the write it refused
+    /// timed out before the tree was written again, and the word lands as that write of the
+    /// tree again is made.
+    struct LateWord {
+        tell: tokio::sync::mpsc::UnboundedSender<Wake>,
+        note: Arc<std::sync::Mutex<Option<RefusedWrite>>>,
+        forgotten: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Records for LateWord {
+        fn read(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<&[[u8; 32]]>,
+        ) -> Result<Reading, String> {
+            Ok(Reading::Absent)
+        }
+    }
+
+    impl TreePeer for LateWord {
+        fn open(&self, chunk: TreeChunk) {
+            let answer = DocumentAnswer::Sent { frames: 0 };
+            let _ = self.tell.send(Wake::Opened { chunk, answer });
+        }
+        fn answer(&self, _: TreeChunk) -> Option<DocumentAnswer> {
+            Some(DocumentAnswer::Sent { frames: 0 })
+        }
+        fn holds(&self, _: TreeChunk) -> bool {
+            false
+        }
+        fn holding(&self, _: TreeChunk) -> bool {
+            false
+        }
+        fn pending(&self) -> usize {
+            0
+        }
+        fn reask_content(&self) {}
+        fn acting_as(&self) -> Option<[u8; 32]> {
+            Some([2; 32])
+        }
+        fn refused_for_good(&self, _: TreeChunk) -> Option<RefusedWrite> {
+            self.note
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        }
+        fn forgotten_refused_for_good(&self, chunk: TreeChunk) {
+            // The store's word of the write that timed out, said as the tree is written again.
+            if self.forgotten.fetch_add(1, Ordering::SeqCst) > 0 {
+                return;
+            }
+            let why = "the change was refused: a founding of `files.tree` that is not the one \
+                       its kind derives"
+                .to_owned();
+            *self
+                .note
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RefusedWrite {
+                why: why.clone(),
+                founding: Some([9; 32]),
+            });
+            let _ = self.tell.send(Wake::Refused {
+                chunk,
+                reason: Refusal::Other(why),
+            });
+        }
+    }
+
+    /// A writer whose first write waits for the workspace, whose second the store refuses for
+    /// the record's history, whose third waits again, and whose later writes are taken.
+    struct WaitedRefusedWaited {
+        writes: Arc<std::sync::atomic::AtomicUsize>,
+        tell: tokio::sync::mpsc::UnboundedSender<Wake>,
+        note: Arc<std::sync::Mutex<Option<RefusedWrite>>>,
+    }
+
+    impl TreeWriter for WaitedRefusedWaited {
+        fn write<'a>(&'a mut self, chunk: TreeChunk, _: &'a [u8]) -> WriteFuture<'a> {
+            let count = self.writes.fetch_add(1, Ordering::SeqCst);
+            let reason = match count {
+                0 | 2 => Refusal::Unanswered,
+                1 => {
+                    let why = "the change was refused: a founding of `files.tree` that is not \
+                               the one its kind derives"
+                        .to_owned();
+                    *self
+                        .note
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RefusedWrite {
+                        why: why.clone(),
+                        founding: None,
+                    });
+                    Refusal::Other(why)
+                }
                 _ => return Box::pin(std::future::ready(Ok(()))),
             };
             let _ = self.tell.send(Wake::Refused {
@@ -3418,17 +3633,191 @@ mod tests {
         sync.stop(Duration::from_secs(1)).await;
     }
 
+    /// The store's word of a write may arrive after the tree was written again and sent again:
+    /// it is about the history the tree left, so the chunk goes again for it instead of standing
+    /// stuck, whatever write was last sent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_old_word_after_the_tree_went_again_is_no_stuck_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let note = Arc::new(std::sync::Mutex::new(None));
+        let forgotten = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let workspace = Arc::new(Noted {
+            tell: tell.clone(),
+            note: Arc::clone(&note),
+            forgotten,
+        });
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sync = TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [1; 32],
+            person: Some([2; 32]),
+            kept_at: dir.path().join("tree"),
+            documents: Arc::clone(&workspace) as Arc<dyn Records>,
+            writer: Box::new(ResentThenOldWord {
+                writes: Arc::clone(&writes),
+                tell,
+                note,
+            }),
+            peer: workspace,
+            content: None,
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        until("the workspace says it holds none of the tree", || {
+            sync.status().opened
+        })
+        .await;
+        sync.namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "a.txt", None, 1, 1)
+            .unwrap();
+        let answered = sync.wait_sent(Duration::from_secs(15)).await;
+        assert!(answered.is_ok(), "the re-sent tree goes: {answered:?}");
+        until("the old write's word is weighed", || {
+            writes.load(Ordering::SeqCst) > 3 || sync.status().refused_for_good.is_some()
+        })
+        .await;
+        assert_eq!(
+            sync.status().refused_for_good,
+            None,
+            "the old write's word is no stuck folder"
+        );
+        assert!(
+            writes.load(Ordering::SeqCst) > 3,
+            "the chunk went again for the old word"
+        );
+        sync.stop(Duration::from_secs(1)).await;
+    }
+    /// A write made after the tree was written again, refused for its history, stays refused:
+    /// the folder says it is stuck in the store's words at once. Only a word about a write sent
+    /// before that rewrite is the old tree's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_write_refused_after_the_repair_is_still_stuck() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let note = Arc::new(std::sync::Mutex::new(None));
+        let forgotten = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let workspace = Arc::new(Noted {
+            tell: tell.clone(),
+            note: Arc::clone(&note),
+            forgotten,
+        });
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sync = TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [1; 32],
+            person: Some([2; 32]),
+            kept_at: dir.path().join("tree"),
+            documents: Arc::clone(&workspace) as Arc<dyn Records>,
+            writer: Box::new(AlwaysRefused {
+                writes: Arc::clone(&writes),
+                tell,
+                note,
+            }),
+            peer: workspace,
+            content: None,
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        until("the workspace says it holds none of the tree", || {
+            sync.status().opened
+        })
+        .await;
+        sync.namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "a.txt", None, 1, 1)
+            .unwrap();
+        let began = Instant::now();
+        let answered = sync.wait_sent(Duration::from_secs(15)).await;
+        let said = answered.expect_err("the workspace refuses the record's history");
+        assert!(
+            said.contains("a founding of"),
+            "the folder says the store's words: {said}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "the words come at once, not after a bound: {:?}",
+            began.elapsed()
+        );
+        assert!(
+            sync.status()
+                .refused_for_good
+                .as_deref()
+                .is_some_and(|why| why.contains("a founding of")),
+            "the folder is stuck in them: {:?}",
+            sync.status().refused_for_good
+        );
+        sync.stop(Duration::from_secs(1)).await;
+    }
+    /// The store's word of a refused history may arrive after the tree was written again, for a
+    /// write that timed out before: it is then the old write's word, retried like any refusal,
+    /// and the chunk goes again rather than being held until another write lands.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_word_of_refusal_that_arrives_after_the_repair_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let note = Arc::new(std::sync::Mutex::new(None));
+        let forgotten = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let workspace = Arc::new(LateWord {
+            tell: tell.clone(),
+            note: Arc::clone(&note),
+            forgotten,
+        });
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sync = TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [1; 32],
+            person: Some([2; 32]),
+            kept_at: dir.path().join("tree"),
+            documents: Arc::clone(&workspace) as Arc<dyn Records>,
+            writer: Box::new(WaitedRefusedWaited {
+                writes: Arc::clone(&writes),
+                tell,
+                note,
+            }),
+            peer: workspace,
+            content: None,
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        until("the workspace says it holds none of the tree", || {
+            sync.status().opened
+        })
+        .await;
+        sync.namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "a.txt", None, 1, 1)
+            .unwrap();
+        let answered = sync.wait_sent(Duration::from_secs(15)).await;
+        assert!(
+            answered.is_ok(),
+            "the chunk goes again after the late word: {answered:?}"
+        );
+        assert_eq!(sync.status().refused_for_good, None);
+        sync.stop(Duration::from_secs(1)).await;
+    }
     /// A folder reopened beside the note an earlier one left meets a wait first: a wait is no
     /// refusal of the record's history, so it is retried, and no tree is written again for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_reopened_folder_does_not_write_its_tree_again_for_a_wait() {
         let dir = tempfile::tempdir().unwrap();
         let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
-        let note = Arc::new(std::sync::Mutex::new(Some(
-            "the change was refused: a founding of `files.tree` that is not the one its kind \
-             derives"
+        let note = Arc::new(std::sync::Mutex::new(Some(RefusedWrite {
+            why: "the change was refused: a founding of `files.tree` that is not the one its \
+                  kind derives"
                 .to_owned(),
-        )));
+            founding: None,
+        })));
         let forgotten = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let workspace = Arc::new(Noted {
             tell: tell.clone(),
