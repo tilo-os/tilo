@@ -443,7 +443,7 @@ pub fn rows(tree: &Layout, route: &RouteIds, facts: &Facts) -> Vec<Row> {
             vec![Row::offered(REVEAL, t("window-menu-reveal")).with_icon(Icon::CornerUpRight)],
         );
     }
-    add_group(&mut rows, covering_rows(group, fullscreen));
+    add_group(&mut rows, size_rows(tree.maximized_here(group), fullscreen));
     add_group(&mut rows, float_rows(floating));
     // Where the window can go is the tree's to say; carrying it there is the owner's, not a
     // viewer's.
@@ -1270,9 +1270,10 @@ impl crate::desktop::state::DesktopHandle {
             // Rows a row opens stand beside the menu, not in it: a choice of one reaches through
             // its row.
             let offered = listed.iter().find_map(|row| row.find(id)).cloned()?;
-            Some((command(tree, &route, id, name), offered))
+            let select = id == MAXIMIZE && tree.beside_independent_reader(route.group).is_some();
+            Some((command(tree, &route, id, name), offered, select))
         });
-        let Some((command, offered)) = found else {
+        let Some((command, offered, select)) = found else {
             return Err("That is not something this window offers".into());
         };
         if !offered.enabled {
@@ -1298,7 +1299,15 @@ impl crate::desktop::state::DesktopHandle {
             return Ok(());
         }
         match command {
-            Some(verb) => self.dispatch(verb),
+            Some(verb) => {
+                self.dispatch(verb)?;
+                // Choosing Maximize in the window's menu selects the page
+                // here. An ordinary size update carries no such intent.
+                if select {
+                    self.focus_tab(tab);
+                }
+                Ok(())
+            }
             None => Err("That is not something this window offers".into()),
         }
     }
@@ -1307,6 +1316,10 @@ impl crate::desktop::state::DesktopHandle {
 /// What covering and filling the window offer: it covers its display, or gives it back, and it
 /// fills its strip, or fills it again.
 pub fn covering_rows(group: &WindowGroup, fullscreen: bool) -> Vec<Row> {
+    size_rows(group.maximized, fullscreen)
+}
+
+fn size_rows(maximized: bool, fullscreen: bool) -> Vec<Row> {
     vec![
         Row::offered(
             if fullscreen {
@@ -1326,14 +1339,14 @@ pub fn covering_rows(group: &WindowGroup, fullscreen: bool) -> Vec<Row> {
             Icon::Fullscreen
         }),
         Row::offered(
-            if group.maximized { RESTORE } else { MAXIMIZE },
-            t(if group.maximized {
+            if maximized { RESTORE } else { MAXIMIZE },
+            t(if maximized {
                 "window-menu-restore"
             } else {
                 "window-menu-maximize"
             }),
         )
-        .with_icon(if group.maximized {
+        .with_icon(if maximized {
             Icon::Minimize2
         } else {
             Icon::Maximize2
@@ -1739,6 +1752,48 @@ mod tests {
         assert_eq!(row(&handle.window_menu(route.tab), SNAP_BACK), None);
     }
 
+    #[test]
+    fn a_page_enlarged_elsewhere_can_be_maximized_and_restored_here() {
+        let handle = apps_shell(2);
+        let local = first_route(&handle);
+        let other = tab_at(&handle, 1);
+        let mut tree = handle.read(Clone::clone);
+        let groups = &mut tree.workspaces[0].strips[0].window_groups;
+        groups[0].tabs[0].tile = TileContent::Foreign {
+            app_id: "so.tilo.browser".into(),
+            surface_id: 88,
+        };
+        groups[1].tabs[0].tile = TileContent::HostedWindow {
+            app_id: "so.tilo.browser".into(),
+            label: "Browser".into(),
+            host: "bb".into(),
+            host_label: "Tablet".into(),
+        };
+        groups[1].maximized = true;
+        tree.set_active_group(local.strip, local.group);
+        handle.replace_tree(tree);
+        assert!(handle.maximize_tab(other, true));
+        settle(&handle);
+        assert_eq!(handle.focused_tab(), Some(local.tab));
+        assert!(row(&handle.window_menu(other), MAXIMIZE).is_some());
+        handle.choose_window_menu(other, MAXIMIZE, None).unwrap();
+        settle(&handle);
+        assert_eq!(handle.focused_tab(), Some(other));
+        assert!(row(&handle.window_menu(other), RESTORE).is_some());
+
+        // Returning to this reader leaves the tablet's choice intact.
+        assert!(handle.focus_tab(local.tab));
+        settle(&handle);
+        assert_eq!(handle.focused_tab(), Some(local.tab));
+        assert!(row(&handle.window_menu(other), MAXIMIZE).is_some());
+        assert!(handle.read(|tree| tree.workspaces[0].strips[0].window_groups[1].maximized));
+        handle.choose_window_menu(other, MAXIMIZE, None).unwrap();
+        settle(&handle);
+        handle.choose_window_menu(other, RESTORE, None).unwrap();
+        settle(&handle);
+        assert!(!handle.read(|tree| tree.workspaces[0].strips[0].window_groups[1].maximized));
+    }
+
     /// Filling the strip is offered, and once filled the row gives the strip back.
     #[test]
     fn filling_the_strip_is_offered_and_then_giving_it_back() {
@@ -2126,12 +2181,7 @@ mod tests {
         );
     }
 
-    /// A window shows on another display, by that display's name, as the keyboard chord does.
-    #[test]
-    fn a_window_moves_to_another_display_by_its_name() {
-        let handle = apps_shell(1);
-        let route = first_route(&handle);
-        let mut tree = handle.read(Clone::clone);
+    fn two_displays(tree: &mut Layout) {
         let displays = vec![
             Display {
                 id: 1,
@@ -2154,6 +2204,34 @@ mod tests {
         ];
         tree.outputs.reconcile(&tree.workspaces, &displays);
         tree.outputs.place_unhomed(&tree.workspaces);
+    }
+
+    #[test]
+    fn focusing_a_window_leaves_the_other_displays_window_maximized() {
+        let handle = apps_shell(2);
+        let first = first_route(&handle);
+        let other = tab_at(&handle, 1);
+        let mut tree = handle.read(Clone::clone);
+        two_displays(&mut tree);
+        let group = tree.workspaces[0].strips[0].window_groups[1].id;
+        assert!(tree.outputs.move_group(&tree.workspaces, group, 2));
+        handle.replace_tree(tree);
+        assert!(handle.maximize_tab(other, true));
+        settle(&handle);
+        assert!(row(&handle.window_menu(other), RESTORE).is_some());
+        assert!(handle.focus_tab(first.tab));
+        settle(&handle);
+        assert_eq!(handle.focused_tab(), Some(first.tab));
+        assert!(row(&handle.window_menu(other), RESTORE).is_some());
+    }
+
+    /// A window shows on another display, by that display's name, as the keyboard chord does.
+    #[test]
+    fn a_window_moves_to_another_display_by_its_name() {
+        let handle = apps_shell(1);
+        let route = first_route(&handle);
+        let mut tree = handle.read(Clone::clone);
+        two_displays(&mut tree);
         handle.replace_tree(tree);
         settle(&handle);
         assert_eq!(

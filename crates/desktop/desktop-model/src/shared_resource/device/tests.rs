@@ -643,17 +643,16 @@ fn reopening_a_group_of_pages_starts_on_the_page_that_runs_here() {
     }
 }
 
-#[test]
-fn a_new_page_group_does_not_pan_the_other_device_away_from_its_reader() {
-    use crate::person_view::PersonView;
+const OTHER_PAGE_GROUP: u64 = minted(2, 14);
+
+fn pages_side_by_side() -> (Layout, Layout) {
     let (mut laptop, mut tower) = with_a_browser_on_the_laptop();
     let id = laptop.workspace.id();
     let row = StripId(MAIN);
-    let beside = minted(2, 14);
     tower.change(|workspace| {
         workspace.strips[0]
             .window_groups
-            .push(group(beside, vec![browser(COPY)]));
+            .push(group(OTHER_PAGE_GROUP, vec![browser(COPY)]));
     });
     laptop.hear(&mut tower);
     let tree = |workspace, front| Layout {
@@ -662,8 +661,19 @@ fn a_new_page_group_does_not_pan_the_other_device_away_from_its_reader() {
         workspaces: vec![workspace],
         ..Layout::default()
     };
-    let mut here = tree(laptop.workspace, BROWSER_GROUP);
-    let mut there = tree(tower.workspace, beside);
+    (
+        tree(laptop.workspace, BROWSER_GROUP),
+        tree(tower.workspace, OTHER_PAGE_GROUP),
+    )
+}
+
+#[test]
+fn a_new_page_group_does_not_pan_the_other_device_away_from_its_reader() {
+    use crate::person_view::PersonView;
+    let (mut here, mut there) = pages_side_by_side();
+    let id = here.active;
+    let row = StripId(MAIN);
+    let beside = OTHER_PAGE_GROUP;
     let permissions = here.workspaces[0].policy.clone();
     let mut remote = PersonView::of(&there, id);
     assert!(!remote.front_group.contains_key(&row));
@@ -698,6 +708,123 @@ fn a_new_page_group_does_not_pan_the_other_device_away_from_its_reader() {
     assert!(notes.applied_on_device(&mut here, id));
     assert_eq!(here.active_group_for(row), Some(NOTES_GROUP));
     assert_eq!(here.workspaces[0].policy, permissions);
+}
+
+/// The shell draws only maximized windows when the reading contains any.
+/// Verify what the person sees as well as where the keyboard stayed.
+#[test]
+fn a_maximized_page_does_not_cover_an_independent_reader_on_another_device() {
+    use crate::layout::{Applying, LayoutAction};
+    use crate::person_view::PersonView;
+
+    let (mut here, mut there) = pages_side_by_side();
+    let id = here.active;
+    let row = StripId(MAIN);
+    let settings = here.workspaces[0].policy.clone();
+    let maximize = |tree: &mut Layout, strip, maximized| {
+        crate::layout::apply(
+            tree,
+            &LayoutAction::Maximize { strip, maximized },
+            &Applying {
+                by_the_person: true,
+                author: PERSON,
+                shows: &|_, _| None,
+                records: &[],
+            },
+        )
+        .unwrap()
+    };
+    let full = |tree: &Layout| {
+        crate::reading::of(
+            tree,
+            tree.active_group_for(row).unwrap().to_string(),
+            &crate::reading::Naming {
+                workspace: &str::to_owned,
+                row: &|name, _| name.to_owned(),
+            },
+            |_, _| crate::reading::LayoutPlaceReading::default(),
+        )
+        .strips
+        .into_iter()
+        .filter(|strip| strip.maximized)
+        .map(|strip| strip.active)
+        .collect::<Vec<_>>()
+    };
+    assert!(maximize(&mut there, OTHER_PAGE_GROUP, true).changed);
+    let remote = PersonView::of(&there, id);
+    remote.applied_on_device(&mut here, id);
+    assert_eq!(full(&there), [COPY.to_string()]);
+    assert_eq!(here.active_group_for(row), Some(BROWSER_GROUP));
+    assert!(full(&here).is_empty(), "the other page covered this one");
+    assert_eq!(PersonView::of(&here, id), remote, "no write back");
+
+    assert!(maximize(&mut here, BROWSER_GROUP, true).changed);
+    PersonView::of(&here, id).applied_on_device(&mut there, id);
+    assert_eq!(full(&here), [BROWSER.to_string()]);
+    assert_eq!(full(&there), [COPY.to_string()]);
+    assert!(maximize(&mut here, BROWSER_GROUP, false).changed);
+    assert!(full(&here).is_empty());
+
+    // An agent setting the same size cannot steal the local selection.
+    let agent = crate::layout::apply(
+        &mut here,
+        &LayoutAction::Maximize {
+            strip: OTHER_PAGE_GROUP,
+            maximized: true,
+        },
+        &Applying {
+            by_the_person: false,
+            author: PERSON,
+            shows: &|_, _| None,
+            records: &[],
+        },
+    )
+    .unwrap();
+    assert!(!agent.changed);
+    assert_eq!(here.active_group_for(row), Some(BROWSER_GROUP));
+
+    // The other page still responds to an explicit Maximize here, even
+    // though the person already made it large on the other device.
+    assert!(maximize(&mut here, OTHER_PAGE_GROUP, true).changed);
+    assert_eq!(here.active_group_for(row), Some(OTHER_PAGE_GROUP));
+    assert_eq!(full(&here), [COPY.to_string()]);
+    assert_eq!(here.workspaces[0].policy, settings);
+}
+
+#[test]
+fn a_page_can_fill_another_display_without_covering_the_reader() {
+    use crate::person_view::PersonView;
+    let (mut here, _) = pages_side_by_side();
+    let monitor = |id| crate::Display {
+        id,
+        monitor: format!("Display {id}"),
+        x: 1280.0 * f64::from(id),
+        y: 0.0,
+        width: 1280.0,
+        height: 800.0,
+        primary: id == 0,
+    };
+    let mut view = PersonView::of(&here, here.active);
+    view.maximized.insert(OTHER_PAGE_GROUP);
+    let id = here.active;
+    assert!(view.applied_on_device(&mut here, id));
+    let fills = |tree: &Layout| {
+        tree.workspaces[0].strips[0]
+            .window_groups
+            .iter()
+            .any(|g| g.id == OTHER_PAGE_GROUP && tree.maximized_here(g))
+    };
+    here.reconcile_displays(&[monitor(0), monitor(1)]);
+    assert!(
+        here.outputs
+            .move_group(&here.workspaces, OTHER_PAGE_GROUP, 1)
+    );
+    assert!(fills(&here));
+    here.reconcile_displays(&[monitor(0)]);
+    assert!(!fills(&here));
+    here.reconcile_displays(&[monitor(0), monitor(1)]);
+    assert!(fills(&here));
+    assert_eq!(PersonView::of(&here, id), view);
 }
 
 #[test]

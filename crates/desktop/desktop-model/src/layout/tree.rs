@@ -90,7 +90,9 @@ fn change_only(
             });
         }
         LayoutAction::Resize { strip, permille } => resize(tree, *strip, *permille),
-        LayoutAction::Maximize { strip, maximized } => maximize(tree, *strip, *maximized)?,
+        LayoutAction::Maximize { strip, maximized } => {
+            maximize(tree, *strip, *maximized, by_the_person)?
+        }
         LayoutAction::Size {
             place,
             width,
@@ -239,11 +241,23 @@ fn resize(tree: &mut Tree, strip: GroupId, permille: u32) -> bool {
 
 /// Maximize the strip `strip` (`maximized`), or restore it beside its row's other windows.
 /// Whether the layout changed.
-fn maximize(tree: &mut Tree, strip: GroupId, maximized: bool) -> Result<bool, String> {
+fn maximize(
+    tree: &mut Tree,
+    strip: GroupId,
+    maximized: bool,
+    by_the_person: bool,
+) -> Result<bool, String> {
     let group =
         group_mut(tree, strip).ok_or_else(|| "that strip is not in the layout".to_owned())?;
     let changed = group.maximized != maximized;
     group.maximized = maximized;
+    if by_the_person
+        && maximized
+        && let Some(row) = tree.beside_independent_reader(strip)
+    {
+        tree.set_active_group(row, strip);
+        return Ok(true);
+    }
     Ok(changed)
 }
 

@@ -390,7 +390,10 @@ fn lay_out_section(
         });
         return;
     }
-    if let Some(group) = groups.iter().find(|group| group.maximized) {
+    if let Some(group) = groups
+        .iter()
+        .find(|group| shared.tree.maximized_here(group))
+    {
         let window = Rect::new(
             area.x0 + STRIP_EDGE_GUTTER_PX,
             top,

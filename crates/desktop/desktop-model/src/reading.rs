@@ -277,7 +277,7 @@ pub fn of(
                     row: row.id.0.to_string(),
                     display: tree.outputs.display_of(group.id).map_or(0, i64::from),
                     width: i64::from(group.width.permille()),
-                    maximized: group.maximized,
+                    maximized: tree.maximized_here(group),
                     active: Some(group.active_tab)
                         .filter(|active| group.tabs.iter().any(|tab| tab.id == *active))
                         .map_or_else(String::new, |active| active.to_string()),

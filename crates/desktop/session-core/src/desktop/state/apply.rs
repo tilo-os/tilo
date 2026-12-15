@@ -459,23 +459,28 @@ fn pushed(ops: &mut Vec<RowOp>, op: Option<RowOp>) -> bool {
 /// Restore every window of the strip `strip` maximized over the group `shown`, so `shown` stands
 /// in view; the groups restored.
 fn restore_covering(tree: &mut Layout, strip: StripId, shown: GroupId) -> Vec<GroupId> {
-    let Some(strip) = tree
+    // A page that does not cover this display stays as the reader on
+    // the other device left it.
+    let output = tree.outputs.display_of(shown);
+    let covering: Vec<_> = tree
         .workspaces
-        .iter_mut()
-        .flat_map(|workspace| workspace.strips.iter_mut())
-        .find(|held| held.id == strip)
-    else {
-        return Vec::new();
-    };
-    strip
-        .window_groups
-        .iter_mut()
-        .filter(|group| group.maximized && group.id != shown)
-        .map(|group| {
-            group.maximized = false;
-            group.id
+        .iter()
+        .flat_map(|workspace| &workspace.strips)
+        .filter(|held| held.id == strip)
+        .flat_map(|held| &held.window_groups)
+        .filter(|group| {
+            group.id != shown
+                && tree.outputs.display_of(group.id) == output
+                && tree.maximized_here(group)
         })
-        .collect()
+        .map(|group| group.id)
+        .collect();
+    for &id in &covering {
+        if let Some(group) = find_group(tree, strip, id) {
+            group.maximized = false;
+        }
+    }
+    covering
 }
 
 /// Put a window for `app` after the focused one of the shown strip, or at the place `at` in it (a

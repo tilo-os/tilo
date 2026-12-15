@@ -430,6 +430,35 @@ impl Layout {
         self.active_group.insert(strip_id, group_id);
     }
 
+    /// The person's view keeps window sizes across devices. A maximized
+    /// page elsewhere must still leave this display's selected page in
+    /// reach. Keep the stored size for when the person chooses it here.
+    #[must_use]
+    pub fn maximized_here(&self, group: &crate::WindowGroup) -> bool {
+        group.maximized && self.beside_independent_reader(group.id).is_none()
+    }
+
+    /// The row in which maximizing this page would cover a different
+    /// reader selected on the same display. Only an explicit choice by
+    /// the person here should move focus in that row.
+    #[must_use]
+    pub fn beside_independent_reader(&self, group: GroupId) -> Option<StripId> {
+        let row = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.strips)
+            .find(|row| {
+                row.window_groups.iter().any(|window| {
+                    window.id == group && crate::window_share::active_page(window).is_some()
+                })
+            })?;
+        let front = self.resolve_active_group(row.id, |_| false)?;
+        (front != group
+            && self.outputs.display_of(front) == self.outputs.display_of(group)
+            && crate::window_share::independent_page_group(row, front))
+        .then_some(row.id)
+    }
+
     /// The window group covering the display the person works on, if one
     /// is: the window taken full screen there. A window covers the display
     /// it stands on and is out of sight on any other, so it covers nothing
