@@ -73,6 +73,8 @@ struct Step {
 
 #[derive(Default)]
 struct State {
+    /// Last session's display values until this login reads the workspace. Never sent as edits.
+    starting: Map<String, Value>,
     /// What each resource held when last read or written, by its address.
     stored: BTreeMap<Address, Map<String, Value>>,
     /// The resources known to exist in the store.
@@ -92,7 +94,7 @@ struct State {
 
 impl State {
     fn rebuild(&mut self) {
-        let mut view = Map::new();
+        let mut view = self.starting.clone();
         for (address, content) in &self.stored {
             let Some((section, app)) =
                 placement::section_of(address.holder, &address.kind, &address.id)
@@ -193,6 +195,21 @@ impl WorkspaceSettings {
             state.rebuild();
         }
         settings
+    }
+
+    /// Show a section from this profile's previous session while the workspace is opening.
+    /// Local changes still waiting for that workspace take precedence, including removals.
+    /// The snapshot is only for display and never enters history or the queue of writes.
+    #[must_use]
+    pub fn with_previous_section(self, section: &str, values: Map<String, Value>) -> Self {
+        if !values.is_empty() {
+            let mut state = self.state.lock_recover();
+            state
+                .starting
+                .insert(section.to_owned(), Value::Object(values));
+            state.rebuild();
+        }
+        self
     }
 
     /// What waits at [`Self::kept`]: the one reader of the file, for the changes made before
@@ -451,6 +468,7 @@ impl WorkspaceSettings {
                     .filter(|(address, change)| state.seen.get(address) != Some(change))
                     .collect()
             };
+            let mut complete = true;
             for (address, change) in changed {
                 if placement::section_of(holder, &address.kind, &address.id).is_none() {
                     continue;
@@ -462,6 +480,7 @@ impl WorkspaceSettings {
                         id: address.id.clone(),
                     },
                 ) else {
+                    complete = false;
                     continue;
                 };
                 let mut state = self.state.lock_recover();
@@ -476,6 +495,15 @@ impl WorkspaceSettings {
                     moved = true;
                 }
                 drop(state);
+            }
+            // A successful read of an empty workspace also supersedes the old display.
+            if complete {
+                let mut state = self.state.lock_recover();
+                let before = state.starting.len();
+                state
+                    .starting
+                    .retain(|name, _| placement::holder(name) != holder);
+                moved |= state.starting.len() != before;
             }
         }
         if moved {

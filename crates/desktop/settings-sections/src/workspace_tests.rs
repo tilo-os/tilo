@@ -99,6 +99,31 @@ tilo_test_env::scenario! {
         assert!(!file.exists(), "what the workspace took waits no longer");
     }
 
+    phase a_synced_setup_step_is_visible_before_attach_without_writing_it_back;
+    {
+        let device = tempfile::tempdir().unwrap();
+        let file = device.path().join("settings-waiting.json");
+        let previous = object(json!({"this-device": "identity-ready"}));
+        let restarted = WorkspaceSettings::kept_in(file.clone())
+            .with_previous_section("onboarding", previous.clone());
+        assert_eq!(restarted.load()["onboarding"]["this-device"], "identity-ready");
+        let workspaces = Workspaces::new();
+        restarted.attach(workspaces.clone());
+        assert!(!restarted.load().contains_key("onboarding"));
+        assert_eq!(
+            workspaces.content(Holder::Person, "settings/onboarding", "settings.onboarding"),
+            None,
+        );
+
+        let offline = WorkspaceSettings::kept_in(file.clone());
+        offline.update_section("onboarding", object(json!({"this-device": null}))).unwrap();
+        offline.flush_kept();
+        drop(offline);
+        let finished = WorkspaceSettings::kept_in(file)
+            .with_previous_section("onboarding", previous);
+        assert_eq!(finished.load()["onboarding"]["this-device"], Value::Null);
+    }
+
     phase writes_before_a_workspace_wait_on_the_device_across_a_restart_and_are_written_on_attach;
     {
         let device = tempfile::tempdir().unwrap();

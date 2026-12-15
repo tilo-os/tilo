@@ -64,14 +64,22 @@ struct Publication {
 }
 
 impl SessionSettings {
+    pub(crate) fn initial_settings() -> Arc<WorkspaceSettings> {
+        // Setup decides whether to resume before the first workspace read. Once a step
+        // synced it is gone from WAITING and only the previous publication has it here.
+        let progress = tilo_onboarding_session::ceremony::PROGRESS_SECTION;
+        Arc::new(
+            settings_store::config_path(std::path::Path::new(settings_store::outside::WAITING))
+                .map_or_else(WorkspaceSettings::new, WorkspaceSettings::kept_in)
+                .with_previous_section(progress, settings_store::load_section(progress)),
+        )
+    }
+
     /// The settings of this session, installed as this process's: everything the session runs
     /// in its own process reads them.
     #[must_use]
     pub fn install() -> Self {
-        let settings = Arc::new(
-            settings_store::config_path(std::path::Path::new(settings_store::outside::WAITING))
-                .map_or_else(WorkspaceSettings::new, WorkspaceSettings::kept_in),
-        );
+        let settings = Self::initial_settings();
         settings_store::install_source(Some(
             Arc::clone(&settings) as Arc<dyn settings_store::SettingsSource>
         ));

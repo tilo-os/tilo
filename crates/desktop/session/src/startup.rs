@@ -707,6 +707,15 @@ mod tests {
             tilo_onboarding_session::ceremony::setup_unfinished(),
             "the step this login recorded is read back"
         );
+        // The workspace accepted the write before the power went away. Nothing remains
+        // in the offline queue when the next session checks setup, before attaching.
+        {
+            let synced = crate::SessionSettings::initial_settings();
+            synced.attach(settings_sections::in_memory::Workspaces::new());
+            synced.flush_kept();
+        }
+        let restarted = crate::SessionSettings::initial_settings();
+        let _login = settings_store::scoped_source(Some(restarted));
         assert!(
             setup_due_now(false, false).is_some(),
             "a restart in the middle of setup opens it again"
