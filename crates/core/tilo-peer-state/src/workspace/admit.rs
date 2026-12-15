@@ -311,6 +311,7 @@ pub fn admit_workspace_changes(
             // another history go before the batch is applied.
             let pruned = super::base::pruned(input.before, replaced);
             let candidate = super::candidate(pruned.as_ref().or(input.before), &changes)?;
+            super::base::foreign_base_write(&candidate, &changes)?;
             // One who only reads the workspace records only their own receipts
             // and gives only their own shares, and writes their own way in as
             // a device holding no role does: a reader's device redeeming its
@@ -391,6 +392,7 @@ pub fn admit_workspace_changes(
             // it changes, each its author's to make, as in a batch.
             let maker = super::compaction::compacted_by(&candidate, input.workspace, input.owner)
                 .map_err(WorkspaceRefusal::Compaction)?;
+            super::base::foreign_base_write(&candidate, &changes)?;
             crate::members::growth(input.before, &candidate, input.workspace)
                 .map_err(WorkspaceRefusal::Membership)?;
             if maker != *input.owner
@@ -428,10 +430,12 @@ fn first_member_list(
     input: &WorkspaceAdmission<'_>,
     changes: &[Vec<u8>],
 ) -> Result<AdmittedWorkspace, AdmissionFailure> {
-    let (candidate, rebased) = match super::base::lineage(None, changes) {
-        super::base::Lineage::Same { changes, .. } => (super::candidate(None, &changes)?, false),
+    let (candidate, rebased, changes) = match super::base::lineage(None, changes) {
+        super::base::Lineage::Same { changes, .. } => {
+            (super::candidate(None, &changes)?, false, changes)
+        }
         super::base::Lineage::Newer { base, changes } => {
-            (super::candidate_on(*base, &changes)?, true)
+            (super::candidate_on(*base, &changes)?, true, changes)
         }
         super::base::Lineage::Refounded => return Err(WorkspaceRefusal::Refounded.into()),
     };
@@ -444,6 +448,7 @@ fn first_member_list(
     // and nowhere else: whoever carried it cannot hand this replica a history of its own making.
     super::compaction::verified_start(&candidate, input.workspace)
         .map_err(WorkspaceRefusal::Compaction)?;
+    super::base::foreign_base_write(&candidate, &changes)?;
     crate::members::growth(None, &candidate, input.workspace)
         .map_err(WorkspaceRefusal::Membership)?;
     let policy = super::policy_of(&candidate, input.workspace);
@@ -548,6 +553,7 @@ fn enrolling_writes(
     };
     let pruned = super::base::pruned(Some(before), replaced);
     let candidate = super::candidate(Some(pruned.as_ref().unwrap_or(before)), &changes)?;
+    super::base::foreign_base_write(&candidate, &changes)?;
     if !super::only_keys_differ(Some(before), &candidate, &OWN_ADMISSION_KEYS) {
         return Err(WorkspaceRefusal::WriteForbidden.into());
     }

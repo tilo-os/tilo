@@ -386,7 +386,56 @@ fn is_base_key(key: &str) -> bool {
     key == BASE_KEY
         || key == COVERS_KEY
         || key == REPLACED_KEY
+        || key == KEPT_KEY
         || key == super::compaction::COMPACTION_KEY
+}
+
+/// Refuses `changes` when one writes a key of the root a base writes of itself, or anything under
+/// one as `after`, holding them, places it, and is neither the base `after` starts from nor a
+/// change on that base alone that puts its signature alone, overwriting nothing. What a base says
+/// of itself is the state its maker signed: its generation, what it covers, the heads it
+/// replaced, the history it kept and its signature are no other change's to write, whoever's. A
+/// signature is never deleted or put in another's place, and every one `after` holds must be the
+/// same bytes, so the one a receiver verifies ([`super::compaction::compacted_by`]) stays the
+/// only one there: another device's copy of it changes nothing.
+pub(crate) fn foreign_base_write(
+    after: &AutoCommit,
+    changes: &[Vec<u8>],
+) -> Result<(), super::WorkspaceRefusal> {
+    use automerge::legacy::{Key, ObjectId, Op, OpType::Put};
+    let signature = super::compaction::COMPACTION_KEY;
+    let writes = |op: &Op| match (&op.obj, &op.key) {
+        (ObjectId::Root, Key::Map(key)) => is_base_key(key),
+        (ObjectId::Root, Key::Seq(_)) => false,
+        (ObjectId::Id(id), _) => after
+            .import(&format!("{}@{}", id.0, id.1))
+            .ok()
+            .and_then(|(object, _)| after.parents(&object).ok()?.last())
+            .is_some_and(|top| matches!(&top.prop, automerge::Prop::Map(key) if is_base_key(key))),
+    };
+    // Puts the signature beside what the document holds, overwriting nothing.
+    let puts_signature = |op: &Op| match (&op.obj, &op.key, &op.action) {
+        (ObjectId::Root, Key::Map(key), Put(_)) => key == signature && op.pred.is_empty(),
+        _ => false,
+    };
+    for change in changes
+        .iter()
+        .filter_map(|bytes| automerge::Change::try_from(&bytes[..]).ok())
+        .filter(|change| change.decode().operations.iter().any(writes))
+    {
+        // Read only for a change writing these keys: a base's own and its signature, mostly.
+        let base = root(&mut after.clone());
+        let signs = base.is_some_and(|base| change.deps() == [base])
+            && change.decode().operations.iter().all(puts_signature)
+            && after.get_all(ROOT, signature).is_ok_and(|all| {
+                all.iter()
+                    .all(|(value, _)| all.first().is_some_and(|(first, _)| value == first))
+            });
+        if base != Some(change.hash()) && !signs {
+            return Err(super::WorkspaceRefusal::GovernanceWriter);
+        }
+    }
+    Ok(())
 }
 
 /// The changes of `set` no other change of it builds on.

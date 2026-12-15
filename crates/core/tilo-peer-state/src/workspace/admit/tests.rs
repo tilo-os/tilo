@@ -1869,3 +1869,102 @@ fn a_viewers_agent_key_records_only_the_grant_its_certificate_gives() {
         "recording its grant leaves its person a Viewer"
     );
 }
+
+/// `doc` started over from the base the owner's device signed.
+fn signed_base(doc: &AutoCommit) -> AutoCommit {
+    let (key, owner) = owner_device();
+    let actor = automerge::ActorId::random();
+    super::super::compaction::compact(doc, actor, (&owner, &key), WORKSPACE, 1).unwrap()
+}
+
+const BASE_WRITER: Result<(), WorkspaceRefusal> = Err(WorkspaceRefusal::GovernanceWriter);
+
+/// What a base says of itself is the state its maker signed, so no change after it rewrites it,
+/// the owner's included: its generation, which every device signs its governance under, its
+/// coverage, the heads it replaced, which `lineage` drops waiting changes by, the history it kept
+/// and its signature. That holds in a batch on the base, beside a newer base and in a newcomer's
+/// first copy. A signed compaction enters as before, and so does another device's copy of its
+/// signature, which changes nothing: the real signature still enters after it.
+#[test]
+fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
+    use super::super::{base::*, compaction::COMPACTION_KEY};
+    let mut listed = hosted();
+    list_device(&mut listed, &owner_device().1);
+    let based = signed_base(&listed);
+    let next = signed_base(&based);
+    let anchors = [owner_device().1.device_public_key];
+    let (editor, owner) = (("02", editor_root()), ("a0", owner_root()));
+    let admitted =
+        |before: Option<&AutoCommit>, (key, root): (&str, [u8; 32]), batch: &[Vec<u8>]| {
+            admit_anchored(before, member(key, root), &owner_root(), &anchors, batch)
+        };
+    for field in [BASE_KEY, COVERS_KEY, REPLACED_KEY, KEPT_KEY, COMPACTION_KEY] {
+        let on_base = changes_after(&based, |doc| doc.put(ROOT, field, 7_u64).unwrap());
+        let refused = admitted(Some(&based), editor, &on_base).map(|_| ());
+        assert_eq!(refused, BASE_WRITER, "{field} on the base");
+        let written = changes_after(&next, |doc| doc.put(ROOT, field, 7_u64).unwrap());
+        let beside = [all_changes(&next), written].concat();
+        for before in [Some(&based), None] {
+            let refused = admitted(before, editor, &beside).map(|_| ());
+            // A newer base's generation and signature are judged with the base, before this rule.
+            let first = [BASE_KEY, COMPACTION_KEY].contains(&field) && refused.is_err();
+            assert!(
+                first || refused == BASE_WRITER,
+                "{field} beside a newer base"
+            );
+        }
+    }
+    // The editor's delete or overwrite of the signature, its dependencies pointed at the base
+    // alone: its op still names the signature it takes the place of.
+    let repointed = |edit: fn(&mut AutoCommit)| {
+        let change = changes_after(&based, edit).pop().unwrap();
+        let mut change = automerge::Change::try_from(&change[..]).unwrap().decode();
+        change.deps = vec![root(&mut based.clone()).unwrap()];
+        change.hash = None;
+        automerge::Change::from(change).raw_bytes().to_vec()
+    };
+    let delete = repointed(|doc| doc.delete(ROOT, COMPACTION_KEY).unwrap());
+    let overwrite = repointed(|doc| doc.put(ROOT, COMPACTION_KEY, vec![1_u8, 2, 3]).unwrap());
+    let nested = changes_after(&based, |doc| {
+        let (_, covers) = doc.get(ROOT, COVERS_KEY).unwrap().unwrap();
+        doc.put(&covers, "ff", 99_u64).unwrap();
+    });
+    for batch in [vec![delete], vec![overwrite], nested] {
+        assert_eq!(
+            admitted(Some(&based), editor, &batch).map(|_| ()),
+            BASE_WRITER
+        );
+    }
+    // A change on the newer base alone writing `value` as its signature, under `actor`.
+    let signing = |actor: u8, value: Vec<u8>| {
+        let base = root(&mut next.clone()).unwrap();
+        let mut signing = next.clone().fork_at(&[base]).unwrap();
+        signing.set_actor(automerge::ActorId::from([actor; 16]));
+        signing.put(ROOT, COMPACTION_KEY, value).unwrap();
+        signing.commit();
+        signing
+            .get_last_local_change()
+            .unwrap()
+            .raw_bytes()
+            .to_vec()
+    };
+    let Some((automerge::Value::Scalar(real), _)) = next.get(ROOT, COMPACTION_KEY).unwrap() else {
+        panic!("the newer base is signed")
+    };
+    let ScalarValue::Bytes(real) = real.into_owned() else {
+        panic!("a signature is bytes")
+    };
+    let base_alone: Vec<Vec<u8>> = all_changes(&next).into_iter().take(1).collect();
+    let later = changes_after(&next, |doc| hold_document(doc, "file:/plan.md"));
+    for before in [Some(&based), None] {
+        admitted(before, owner, &all_changes(&next)).expect("the newer base and its signature");
+        let unsigned = [all_changes(&next), vec![signing(0, vec![1, 2, 3])]].concat();
+        assert_eq!(admitted(before, editor, &unsigned).map(|_| ()), BASE_WRITER);
+        let copied = [base_alone.clone(), vec![signing(0xee, real.clone())]].concat();
+        let copy = admitted(before, editor, &copied)
+            .expect("a copy of the signature")
+            .candidate;
+        let real = [all_changes(&next), later.clone()].concat();
+        admitted(Some(&copy), owner, &real).expect("the real signature after a copy of it");
+    }
+}
