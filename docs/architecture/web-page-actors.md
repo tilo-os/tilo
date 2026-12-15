@@ -536,6 +536,32 @@ is missing, the session leaves the grant alone. An old tile can remain in
 the layout with sharing off. A fresh share always requires the viewer to
 choose **Watch live**.
 
+### When the device service restarts
+
+On Linux an open Browser window can outlive the device's daemon. While
+its connection is down, an eligible ordinary page shows the last local
+picture with a read-only notice. There is no live page for a viewer to
+follow during that interval. The window keeps its own engine, including
+its scroll position and unsent text.
+
+The session holds an anonymous memory file for that window. The device
+service signs a small reading of the current ordinary HTTP or HTTPS
+page, including its identity, address, title, placement, zoom and mute
+setting. The file holds no form answers, cookies, page history or
+picture. It stays on this device and goes away with the window. Private,
+visitor, website-account and paused-history pages are ineligible.
+
+After a restart the service checks the original launcher, package,
+workspace, person and current permissions. The new host and the original
+window must agree on the exact page and committed address. The window
+acknowledges the handover once. A pending permission, a changed document
+or a failed check prevents takeover. Recovery never submits the address
+field or repeats a click. A later request for a saved login needs a fresh
+connection from the original launcher. A closed app or a reboot ends this
+recovery path.
+
+### Private windows and downloads
+
 A new tab from a private window, whether opened by the page, from the menu
 or by pressing Ctrl+T, gets a disposable profile. Closing that window clears
 its download entries and excludes the page from the shell's reopen list.
