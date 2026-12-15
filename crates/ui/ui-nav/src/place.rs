@@ -630,14 +630,14 @@ fn place_header(
     // title and its buttons as it always has.
     if inputs.window_controls.is_some() && title_whole > 0.0 && avail < NARROW_BAR {
         let long_words = title_whole;
-        let short = measured_title
+        let (name, short) = measured_title
             .and_then(|(index, _, _)| {
                 ctx.widget(index)
                     .and_then(|widget| widget.as_any())
                     .and_then(|any| any.downcast_ref::<super::header_parts::HeaderTitle>())
-                    .map(super::header_parts::HeaderTitle::short_width)
+                    .map(|title| (title.name_width(), title.short_width()))
             })
-            .unwrap_or(0.0);
+            .unwrap_or_default();
         // What the row's buttons take at their narrowest: the primary, the controls and the
         // menu. The title gets what the bar leaves them.
         let floor = trailing(&compact, never);
@@ -648,29 +648,35 @@ fn place_header(
             .unwrap_or(0.0);
         let with_primary = |need: f64| need > 0.5 && need <= room + 0.5;
         let without_primary = |need: f64| need > 0.5 && need <= room + primary_w + 0.5;
-        let (need, keep_primary) = if with_primary(long_words) {
-            (long_words, true)
-        } else if with_primary(short) {
-            (short, true)
-        } else if without_primary(long_words) {
-            (long_words, false)
-        } else if without_primary(short) {
-            (short, false)
-        } else {
-            (long_words, false)
-        };
+        // Try the complete title before the short form, dropping the count first.
+        let forms = [long_words, name, short];
+        let (need, keep_primary) = forms
+            .into_iter()
+            .find(|width| with_primary(*width))
+            .map_or_else(
+                || {
+                    (
+                        forms
+                            .into_iter()
+                            .find(|width| without_primary(*width))
+                            .unwrap_or(long_words),
+                        false,
+                    )
+                },
+                |width| (width, true),
+            );
         title_whole = need;
         if !keep_primary {
             primary_keep = 0;
         }
-        if short > 0.5 && need + 0.5 >= short && need + 0.5 < long_words {
+        if need > 0.5 && need + 0.5 < long_words {
             short_stands = true;
             if let Some((index, _, _, th)) = title {
                 if let Some(slot) = placed.get_mut(index) {
-                    *slot = Some(centred(lead, short, th));
+                    *slot = Some(centred(lead, need, th));
                 }
-                start = lead + short + gap;
-                title = Some((index, short, short, th));
+                start = lead + need + gap;
+                title = Some((index, need, need, th));
             }
         }
     }

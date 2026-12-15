@@ -323,7 +323,13 @@ pub fn offers_switch(shell: &UiNode) -> bool {
     })
 }
 
-const HEADER_PROPS: &[&str] = &["title", "title_short", "count", "content_kind"];
+const HEADER_PROPS: &[&str] = &[
+    "title",
+    "title_short",
+    "count",
+    "content_kind",
+    "content_key",
+];
 
 /// Whether `nodes` only stand in for content not chosen yet: empty states, or nothing.
 fn placeholder(nodes: &[UiNode]) -> bool {
@@ -680,7 +686,7 @@ fn at_window(root: &UiNode, detail: Option<&UiNode>) -> UiNode {
             }
         }
     }
-    let shell = bring_places(shell, detail);
+    let shell = bring_places(shell, detail, page || (!overview && !chooses));
     let mut actions: Vec<UiNode> = part_children(detail, "actions").to_vec();
     if has_overview(&shell) {
         // The overview's header searches for the window.
@@ -703,14 +709,14 @@ fn places_for(root: &UiNode, view: &UiNode) -> (Vec<UiNode>, bool) {
     }
 }
 
-/// `shell`, with the own places and their title of the view that moves it, where the shell lists
-/// none of its own: a page window's library lists history and bookmarks beside the pages.
-fn bring_places(shell: UiNode, view: &UiNode) -> UiNode {
-    let (places, own) = places_for(&shell, view);
-    if !own {
+/// A pushed page can supply navigation within the document, such as a book's
+/// contents. Beside an overview, the root's places still navigate that list.
+fn bring_places(shell: UiNode, view: &UiNode, pushed: bool) -> UiNode {
+    let places = part_children(view, "sidebar");
+    if places.is_empty() || (!pushed && !part_children(&shell, "sidebar").is_empty()) {
         return shell;
     }
-    let mut shell = with_part(shell, "sidebar", places);
+    let mut shell = with_part(shell, "sidebar", places.to_vec());
     shell = with_part(
         shell,
         "sidebar_actions",
@@ -722,6 +728,8 @@ fn bring_places(shell: UiNode, view: &UiNode) -> UiNode {
     for prop in ["sidebar_title", "sidebar_collapse", "sidebar_open"] {
         if let Some(value) = view.props.get(prop) {
             shell.props.insert(prop.to_owned(), value.clone());
+        } else {
+            shell.props.remove(prop);
         }
     }
     shell
@@ -1099,6 +1107,51 @@ mod tests {
             actions,
             ["detail~search-p", "detail~add", "detail~views"],
             "the project's own bar, its switch with it"
+        );
+    }
+
+    #[test]
+    fn opening_a_book_replaces_the_shelf_places_until_back() {
+        let shelf = shell(
+            "library",
+            vec![
+                ("sidebar", vec![node("NavList", "collections", &[])]),
+                ("sidebar_actions", vec![button("add", "Add collection")]),
+                ("content", vec![node("MediaGrid", "books", &[])]),
+            ],
+            &[
+                ("sidebar_title", Value::text("Library")),
+                ("sidebar_open", Value::Bool(false)),
+                ("content_key", Value::text("favorites")),
+            ],
+        );
+        let book = prefixed(
+            &shell(
+                "book",
+                vec![
+                    ("sidebar", vec![node("Scroll", "chapters", &[])]),
+                    ("content", vec![node("Reading", "page", &[])]),
+                ],
+                &[("sidebar_title", Value::text("Contents"))],
+            ),
+            DETAIL,
+        );
+        let open = compose(&shelf, Some(&book));
+        assert_eq!(
+            open.props.get("sidebar_title"),
+            Some(&Value::text("Contents"))
+        );
+        assert!(find(&open, "detail~chapters").is_some());
+        assert!(find(&open, "collections").is_none());
+        assert!(part_children(&open, "sidebar_actions").is_empty());
+        assert!(!open.props.contains_key("sidebar_open"));
+        assert!(!open.props.contains_key("content_key"));
+        assert_eq!(open.props.get("can_go_back"), Some(&Value::Bool(true)));
+        let back = compose(&shelf, None);
+        assert!(find(&back, "collections").is_some());
+        assert_eq!(
+            back.props.get("content_key"),
+            Some(&Value::text("favorites"))
         );
     }
 

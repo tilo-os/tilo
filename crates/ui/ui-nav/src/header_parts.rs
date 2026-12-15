@@ -79,6 +79,11 @@ impl HeaderTitle {
         self.short_width
     }
 
+    /// The full name without its optional count.
+    pub(super) fn name_width(&self) -> f64 {
+        self.title_width
+    }
+
     /// Whether the row's `has` leaves the title width to show its first letter and an ellipsis,
     /// rather than an ellipsis alone (`HeaderRowLayout::title_opens`). A title given no width at
     /// all is not painted, so there is no ellipsis to misread.
@@ -198,7 +203,11 @@ impl Widget for HeaderTitle {
                 .filter(|_| self.rect.width() + 0.5 >= self.short_width)
         };
         if let Some(title) = words {
-            let count = self.shown_count();
+            // A count can take the name's spare room, never its last words.
+            let count = self.shown_count().filter(|count| {
+                header_row::measure_title(text, theme, title, Some(*count)).0
+                    <= self.rect.width() + 0.5
+            });
             header_row::paint_title_in(scene, transform, text, theme, self.rect, title, count);
         }
     }

@@ -35,7 +35,7 @@ fn rect_of(node: &InspectionNode, id: &str) -> Option<Rect> {
 }
 
 tilo_test_env::scenario! {
-    fn on_touch_the_shell_keeps_bar_heights_and_shows_only_the_way_back;
+    fn on_touch_the_shell_keeps_bar_heights_and_keeps_drawer_access;
 
 
 
@@ -86,9 +86,8 @@ tilo_test_env::scenario! {
         assert!(window(&harness).into_iter().all(|node| !name(&node)));
     }
 
-    // A screen that went somewhere deeper has one navigation affordance: its way back, at the
-    // leading edge.
-    phase a_pushed_phone_screen_shows_only_its_way_back;
+    // Back leaves the document. The drawer still opens its navigation.
+    phase a_pushed_phone_screen_keeps_back_and_drawer_separate;
     {
         let theme = Theme::light();
         let gutter = tilo_ui_base::chrome::column_gutter(&theme);
@@ -128,10 +127,8 @@ tilo_test_env::scenario! {
             "back takes the leading corner the toggle held on the first screen: {back:?} \
          against {toggle:?}"
         );
-        assert!(
-            rect_of(&pushed.root, "nav-shell-sidebar").is_none(),
-            "the pushed screen shows no second way to navigate"
-        );
+        let drawer = rect_of(&pushed.root, "nav-shell-sidebar").expect("the drawer remains accessible");
+        assert!(drawer.x0 >= back.x1 && drawer.x1 <= 390.0, "{drawer:?}");
     }
 
 }

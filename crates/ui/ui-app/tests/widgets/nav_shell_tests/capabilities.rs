@@ -801,13 +801,13 @@ tilo_test_env::scenario! {
         settle(&mut h, 1280, 800);
         let g = geometry(&h);
         assert!(g.back.width() > 0.0, "Back leads: {g:?}");
-        assert_eq!(g.toggle, Rect::ZERO, "the toggle stands aside for it");
+        assert!(g.toggle.width() > 0.0 && g.toggle.x0 >= g.back.x1, "the sidebar remains available beside Back");
         assert!(h.root_mut::<NavShell>().back());
         settle(&mut h, 1280, 800);
         let g = geometry(&h);
         assert!(
             g.toggle.width() > 0.0 && g.back == Rect::ZERO,
-            "the first page brings the toggle back"
+            "the first page keeps only the toggle"
         );
     }
 

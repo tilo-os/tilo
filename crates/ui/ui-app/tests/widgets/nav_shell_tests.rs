@@ -1906,6 +1906,32 @@ fn the_overview_narrows_into_its_rail_before_it_pushes() {
     settle(&mut h, 300, 800);
     assert_eq!(geometry(&h).stack, [NavPane::Overview, NavPane::Content]);
 }
+
+#[test]
+fn a_phone_keeps_the_collection_name_when_only_its_count_would_overflow() {
+    let width = 320;
+    let shell = NavShell::new()
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header("Winter reading", Vec::new())
+        .content_count(12_345);
+    let mut h = harness(shell, width, 568, Theme::dark());
+    h.root_mut::<NavShell>()
+        .set_window_bar(Some(tilo_ui_app::widget::WindowBar {
+            controls_width: 120.0,
+            lists_actions: false,
+        }));
+    settle(&mut h, width, 568);
+    let title = h
+        .root::<NavShell>()
+        .test_part(Part::Title(Column::Content))
+        .map_or(Rect::ZERO, Widget::get_rect);
+    assert!(
+        title.width() > 0.0,
+        "the collection must stay named: {title:?}"
+    );
+    assert!(title.x1 <= geometry(&h).window_controls.x0);
+}
+
 // A compact bar keeps its page title whole: a status line that would read as a fragment moves out
 // of the row instead of being painted beside the title.
 #[test]
