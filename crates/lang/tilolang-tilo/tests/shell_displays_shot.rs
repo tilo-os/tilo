@@ -14,6 +14,121 @@ const IN_USE: &str = "two displays, the one in use";
 /// The other display, whose strip holds one window and whose bar is the compact one.
 const OTHER: &str = "two displays, the other one";
 
+/// The session keeps the other workspaces' windows in its reading for the
+/// overview. A maximized window must give up its well on a workspace switch
+/// and still be maximized when the person comes back.
+#[test]
+fn switching_workspaces_hides_the_maximized_window_until_its_workspace_returns() {
+    use crate::shell_staged::{Called, SHELL, ada, desktop, load};
+    use tilo_desktop_model::reading::{
+        LayoutPlaceReading, LayoutReading, LayoutRowReading, LayoutStripReading,
+        LayoutWorkspaceReading,
+    };
+    use tilolang_runtime::Value;
+    use tilolang_tilo::shell::LayoutWriter;
+
+    let host = tilolang_tilo::host::Host::new(ada(), || None).unwrap();
+    load(&host, &Called::default());
+    host.root_of(SHELL).unwrap();
+    let waker: tilolang_tilo::background::Waker = std::sync::Arc::new(|| {});
+    let cx = tilolang_tilo::origin::OriginCx {
+        host: &host,
+        app: SHELL,
+        waker: &waker,
+        now: "2026-01-01T00:00:00Z".to_owned(),
+    };
+    let mut writer = LayoutWriter::default();
+    let mut layout = LayoutReading::default();
+    for (workspace, row) in [("home", "1"), ("studio", "2")] {
+        layout.workspaces.push(LayoutWorkspaceReading {
+            key: workspace.into(),
+            name: workspace.into(),
+            ..Default::default()
+        });
+        layout.rows.push(LayoutRowReading {
+            key: row.into(),
+            workspace: workspace.into(),
+            current: true,
+            ..Default::default()
+        });
+    }
+    for (row, group, place, name) in [
+        (0, "11", "101", "Article"),
+        (0, "12", "102", "Calendar"),
+        (1, "21", "201", "Field notes"),
+    ] {
+        layout.strips.push(LayoutStripReading {
+            key: group.into(),
+            workspace: layout.rows[row].workspace.clone(),
+            row: layout.rows[row].key.clone(),
+            active: place.into(),
+            width: 667,
+            maximized: group == "11",
+            placed: true,
+            canvas_width: 400,
+            canvas_height: 300,
+            ..Default::default()
+        });
+        layout.places.push(LayoutPlaceReading {
+            key: place.into(),
+            strip: group.into(),
+            name: name.into(),
+            ..Default::default()
+        });
+    }
+    let mut shell = desktop(&host);
+    for (index, front, expected) in [(0, "11", "101"), (1, "21", "201"), (0, "11", "101")] {
+        layout.front = front.into();
+        for (i, workspace) in layout.workspaces.iter_mut().enumerate() {
+            workspace.current = i == index;
+            layout.rows[i].shown_on = if workspace.current { vec![0] } else { vec![] };
+        }
+        assert!(writer.write(&cx, &layout));
+        shell.poll_patches().unwrap();
+        let wells = shell.tree().of_kind("ui.WindowWell");
+        let places: Vec<_> = wells.iter().map(|well| well.props.get("place")).collect();
+        assert_eq!(places, [Some(&Value::text(expected))], "front {front}");
+        if index == 1 {
+            // The desktop also has to choose the correct first place when
+            // no window has keyboard focus yet.
+            layout.front.clear();
+            assert!(writer.write(&cx, &layout));
+            check_placed_windows(&host, expected);
+        }
+    }
+}
+
+fn check_placed_windows(host: &tilolang_tilo::host::Host, expected: &str) {
+    use crate::shell_staged::{SHELL, ada};
+    use tilolang_runtime::{Space, Value};
+
+    let meta = &host.package(SHELL).unwrap().meta;
+    let layout = host
+        .root_resource(SHELL, &crate::fixtures::type_id(meta, "Layout"))
+        .unwrap();
+    for (style, width) in [
+        ("desktop", 80.0),
+        ("desktop", 24.0),
+        ("frames", 80.0),
+        ("frameless", 80.0),
+    ] {
+        let view = meta.views.iter().find(|view| view.name == style).unwrap();
+        let mut window = host
+            .runtime()
+            .open_view(&ada(), &view.id, vec![Value::resource(&layout)])
+            .unwrap();
+        window.set_space("", Space::from_rem(width, 50.0));
+        window.poll_patches().unwrap();
+        let wells = window.tree().of_kind("ui.WindowWell");
+        let places: Vec<_> = wells.iter().map(|well| well.props.get("place")).collect();
+        assert_eq!(
+            places,
+            [Some(&Value::text(expected))],
+            "{style} at {width} rem"
+        );
+    }
+}
+
 /// The directory a capture is written to: the one the check names (`TILO_SHELL_DISPLAY_SHOTS`), or
 /// else beside the test's built binary, as the other shots are, since a source tree read from a
 /// test may be read-only.

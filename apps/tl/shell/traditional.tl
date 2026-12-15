@@ -28,6 +28,7 @@
 /// told: the window's bar then keeps its title and the shell's controls alone.
 view traditional_desktop(a: Layout, lists: Bool) {
     let front = front_place(a)
+    let placed = strips_here(a).filter(s -> s.placed)
     ui.Map(name: "Desktop", ground: true, fill) {
         // A frame's trailing edge or corner dragged: the person sizes the window there, the
         // camera's own edge grab. Without it the map follows the pointer and then takes the size
@@ -36,21 +37,17 @@ view traditional_desktop(a: Layout, lists: Bool) {
         // A frame's bar carried and let go: the window stands where it was let go, as it does on
         // the canvas. Without it the drop reaches nothing and the window stays where it was.
         on drop(target: host.Resource, at: List<Int>): place_dropped(target, at)
-        for s in a.strips {
-            if s.placed and s.display == device.screen.output {
-                for p in places_of(a, s.key) {
-                    if p.key != front {
-                        desktop_frame(a, s, p, false, lists)
-                    }
+        for s in placed {
+            for p in places_of(a, s.key) {
+                if p.key != front {
+                    desktop_frame(a, s, p, false, lists)
                 }
             }
         }
-        for s in a.strips {
-            if s.placed and s.display == device.screen.output {
-                for p in places_of(a, s.key) {
-                    if p.key == front {
-                        desktop_frame(a, s, p, true, lists)
-                    }
+        for s in placed {
+            for p in places_of(a, s.key) {
+                if p.key == front {
+                    desktop_frame(a, s, p, true, lists)
                 }
             }
         }
@@ -261,10 +258,11 @@ enum BarRoom {
 /// The strip in front: the one whose window has the keyboard on this device, else the first
 /// that has a place on the desktop.
 fn focused_strip(a: Layout) -> Option<LayoutStrip> {
-    if let named = a.strips.find(s -> s.key == a.front and not s.leaving) {
+    let here = strips_here(a)
+    if let named = here.find(s -> s.key == a.front and not s.leaving) {
         named
     } else {
-        a.strips.find(s -> s.placed and not s.leaving)
+        here.find(s -> s.placed and not s.leaving)
     }
 }
 

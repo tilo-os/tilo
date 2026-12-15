@@ -66,8 +66,8 @@ view canvas(a: Layout, name: Text, framed: Bool, lists: Bool) {
         // area under it is free for what the person asks there, though the place could grow into
         // it (canvas.md §1, §7). The session keeps it as view state, never a step of arranging.
         on drawn(target: Text, at: List<Int>): drew_place(target, at)
-        for s in a.strips {
-            if s.placed and s.display == device.screen.output {
+        for s in strips_here(a) {
+            if s.placed {
                 for p in places_of(a, s.key) {
                     ui.MapPin(
                         name: p.key,

@@ -22,6 +22,17 @@ fn places_of(a: Layout, strip: Text) -> List<LayoutPlace> {
     a.places.filter(p -> p.strip == strip)
 }
 
+/// The layout also holds the other workspaces for the overview. Only the
+/// workspace in front contributes windows to this display's desktop.
+fn strips_here(a: Layout) -> List<LayoutStrip> {
+    if let workspace = shown_workspace(a) {
+        return a.strips.filter(
+            s -> s.workspace == workspace.key and s.display == device.screen.output,
+        )
+    }
+    return []
+}
+
 /// The strips the row `row` holds on the display this part draws on, in the document's order: a
 /// shell over several displays draws each display's own strips, so every window stands on the
 /// display the person put it on rather than on all of them. A floating window stands over the row
@@ -35,15 +46,7 @@ fn strips_of(a: Layout, row: Text) -> List<LayoutStrip> {
 /// bar. Its bar is a window's bar like any other: a press brings it forward, and carrying it by
 /// the bar moves it, into a gap of its strip or to where it is let go.
 fn floating_strips(a: Layout) -> List<LayoutStrip> {
-    if let workspace = shown_workspace(a) {
-        return a.strips.filter(
-            s -> s.floating
-                and s.float_width > 0
-                and s.workspace == workspace.key
-                and s.display == device.screen.output,
-        )
-    }
-    return []
+    strips_here(a).filter(s -> s.floating and s.float_width > 0)
 }
 
 /// Whether a strip of the row `row` holds a window.
@@ -100,12 +103,10 @@ fn strip_in_front(a: Layout) -> Text {
     if a.front != "" { a.front } else { a.strips.last()?.key ?? "" }
 }
 
-/// The strips maximized: each shows alone, filling the shell, the others behind
-/// it. Empty while none is.
+/// A maximized window fills its display only while its workspace is in front.
+/// Other workspaces keep their maximized windows for when the person returns.
 fn maximized_strips(a: Layout) -> List<LayoutStrip> {
-    a.strips.filter(
-        s -> s.maximized and s.display == device.screen.output and strip_row_shown_here(a, s),
-    )
+    strips_here(a).filter(s -> s.maximized and strip_row_shown_here(a, s))
 }
 
 /// The style switch: every style every installed package offers, the one in use lit, so a
