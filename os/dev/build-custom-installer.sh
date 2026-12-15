@@ -236,17 +236,12 @@ if [ "${TILO_INSTALLER_DEV_KEY:-0}" = 1 ]; then
   install -Dm0644 "$TILO_OS_DIR/dev/tilo-medium-layers.service" \
     "$INSTALLER_CONTEXT/rootfs/usr/lib/systemd/system/tilo-medium-layers.service"
 elif [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 0 ]; then
-  # The guest verifies the signed target without network access. This is the
-  # architecture-pinned Cosign binary already authenticated by the CI asset
-  # manifest, copied into the sealed installer layer (never from host PATH).
-  cosign_asset="$TILO_REPO/os/external-assets/cache/cosign-v2.5.2-linux-arm64"
-  [ -f "$cosign_asset" ] && [ ! -L "$cosign_asset" ] \
-    || die "offline target requires the pinned ARM64 Cosign asset"
-  printf '%s  %s\n' \
-    2cbcea1873ad76274c3f241ef175d204654e3aac3e73e6ec4504e5227015cb0 "$cosign_asset" \
-    | sha256sum -c - >/dev/null \
-    || die "offline target Cosign asset checksum differs"
-  install -Dm0755 "$cosign_asset" \
+  # Bind this medium to the exact target even if the writable transport
+  # in /var goes missing or another signed generation is substituted.
+  install -Dm0444 "$OFFLINE_TARGET_DIR/target.json" \
+    "$INSTALLER_CONTEXT/rootfs/usr/share/tilo/installer-target.json"
+  live_arch="$(podman image inspect --format '{{.Architecture}}' "$TILO_IMAGE")"
+  bash "$TILO_OS_DIR/dev/install-cached-cosign.sh" --guest "$live_arch" \
     "$INSTALLER_CONTEXT/rootfs/usr/libexec/tilo-cosign"
 fi
 podman build "${build_network_args[@]}" \

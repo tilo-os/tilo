@@ -1126,7 +1126,11 @@ fi
 # offline target fails closed instead of falling back to the booted overlay.
 OFFLINE_TARGET=0
 OFFLINE_DEV_KEY=0
-if [ -e /var/lib/tilo-installer/target-oci ] \
+# The immutable pin also requires verification if the writable transport
+# disappeared. A missing release must never become a self-install.
+target_pin=/usr/share/tilo/installer-target.json
+if [ -e "$target_pin" ] || [ -L "$target_pin" ] \
+    || [ -e /var/lib/tilo-installer/target-oci ] \
     || [ -L /var/lib/tilo-installer/target-oci ]; then
   phase verify-target
   /usr/libexec/tilo-installer-offline-target verify >/dev/null \
@@ -1146,7 +1150,8 @@ if [ -e /var/lib/tilo-installer/target-oci ] \
 fi
 
 development_vm_install() {
-  [ -f /usr/share/tilo/unverified-vm-install ] \
+  { [ "$OFFLINE_TARGET" -ne 1 ] || [ "$OFFLINE_DEV_KEY" -eq 1 ]; } \
+     && [ -f /usr/share/tilo/unverified-vm-install ] \
      && [ "${REQUIRE_TPM_PREDICTION:-0}" -eq 0 ] \
      && [ -c /dev/virtio-ports/org.tilo.vm-install-proof ] \
      && systemd-detect-virt --vm --quiet

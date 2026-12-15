@@ -64,10 +64,8 @@ export TILO_INSTALLER_DISK="$work/installer/qcow2/disk.qcow2"
 export TILO_INSTALLER_ROOTFS=$rootfs TILO_QCOW2_COMPRESS=0
 export TILO_PODMAN_BUILD_NETWORK="${TILO_PODMAN_BUILD_NETWORK:-host}"
 export TILO_REQUIRE_PCR_PREDICTION=0 TILO_ALLOW_LOCAL_PCR_SIGNING=0
-# The medium's own boot is unsigned, so it carries the unverified-VM marker: tilo-install honours
-# it only in a VM with the org.tilo.vm-install-proof port. The preloaded target's own signature
-# and provenance are checked by the installer as a release target's are.
-export TILO_UNVERIFIED_VM_INSTALL=1
+# The preloaded release target must always follow the signed path.
+export TILO_UNVERIFIED_VM_INSTALL=0 TILO_INSTALLER_DEV_TARGET=0 TILO_INSTALLER_DEV_KEY=0
 export TMPDIR="$work/tmp"
 mkdir -p "$TMPDIR"
 

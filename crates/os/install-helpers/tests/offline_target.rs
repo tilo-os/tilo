@@ -258,6 +258,29 @@ fn development_transport_of(
 // The preflight a person's installer runs: the signature, the SLSA attestation and
 // the OCI layout must bind the selected target, or nothing is written.
 #[test]
+fn a_release_medium_rejects_a_substituted_or_missing_target_before_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = fixture(dir.path());
+    let host = Fixture::new(dir.path());
+    let pin = dir.path().join("installer-target.json");
+    let metadata = target.root.join("target.json");
+    fs::copy(&metadata, &pin).unwrap();
+    read_target(&host, &target.root).unwrap();
+    let mut other = target.metadata.clone();
+    other.insert(
+        "target_digest".into(),
+        json!(format!("sha256:{}", "1".repeat(64))),
+    );
+    write_metadata(&target.root, &other);
+    let error = verify(&host).unwrap_err();
+    assert!(error.0.contains("differs from the release"), "{error}");
+    fs::remove_file(metadata).unwrap();
+    assert!(verify(&host).is_err());
+    assert!(host.calls.borrow().is_empty());
+    assert!(!host.receipt().exists());
+}
+
+#[test]
 fn cosign_metadata_and_firmware_are_unambiguous_after_normalization() {
     let dir = tempfile::tempdir().unwrap();
     let target = fixture(dir.path());

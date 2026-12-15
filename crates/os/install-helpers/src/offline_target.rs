@@ -162,7 +162,17 @@ pub fn read_target(host: &dyn Host, root: &Path) -> Result<(Map<String, Value>, 
     require(!root.is_symlink(), "offline target directory is a symlink")?;
     let root = fs::canonicalize(root)?;
     require(root.is_dir(), "offline target directory is unsafe")?;
-    let metadata = loads(&checked_file(&root.join("target.json"), 8192)?)?;
+    let bytes = checked_file(&root.join("target.json"), 8192)?;
+    // A release installer pins the exact target in its sealed /usr. Check the
+    // same bytes we parse, before considering even the development schema.
+    let pin = host.key().with_file_name("installer-target.json");
+    if pin.is_symlink() || pin.try_exists()? {
+        require(
+            checked_file(&pin, 8192)? == bytes,
+            "offline target differs from the release this installer was built for",
+        )?;
+    }
+    let metadata = loads(&bytes)?;
     if let Value::Object(map) = &metadata
         && get(map, "schema").as_str() == Some(DEV_SCHEMA)
     {

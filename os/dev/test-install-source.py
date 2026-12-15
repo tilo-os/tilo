@@ -34,6 +34,8 @@ class InstallSourceTest(unittest.TestCase):
             marker = root / "unverified-vm-install"
             target = root / "target-oci"
             source = before.replace("/usr/share/tilo/unverified-vm-install", str(marker))
+            pin = root / "installer-target.json"
+            source = source.replace("/usr/share/tilo/installer-target.json", str(pin))
             source = source.replace("/var/lib/tilo-installer/target-oci", str(target))
             source = source.replace("/dev/virtio-ports/org.tilo.vm-install-proof", str(root / "absent"))
             source = source.replace("/usr/libexec/tilo-installer-offline-target", "offline_target")
@@ -46,6 +48,11 @@ offline_target() { return 1; }
                 return subprocess.run(["bash", "-c", script], text=True, capture_output=True)
 
             self.assertEqual(check().stdout.strip(), "disk-boundary")
+            pin.touch()
+            missing = check()
+            self.assertIn("failed verification", missing.stderr)
+            self.assertNotIn("disk-boundary", missing.stdout)
+            pin.unlink()
             marker.touch()
             refused = check()
             self.assertEqual(refused.returncode, 1)
