@@ -50,10 +50,33 @@ pub trait Stores: Send + Sync {
     fn wake(&self);
 }
 
+type Interrupted = fn(&str) -> bool;
+
+thread_local! {
+    static RECORDING_HISTORY: std::cell::Cell<Option<Interrupted>> = const { std::cell::Cell::new(None) };
+}
+
+/// Search records a window or a choice through the same setters a person can invoke.
+/// Only those automatic writes may fail quietly when the host loses its connection.
+/// Scope this to the synchronous invocation so an explicit edit on another thread or
+/// a later clear or undo always reports its own failure.
+pub fn recording_history<T>(interrupted: fn(&str) -> bool, record: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Interrupted>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RECORDING_HISTORY.set(self.0);
+        }
+    }
+    let _restore = Restore(RECORDING_HISTORY.replace(Some(interrupted)));
+    record()
+}
+
 /// One change waiting to reach the store: the sections it writes, made by one invocation.
 struct Pending {
     sections: Vec<(String, Map<String, Value>)>,
     origin: ChangeOrigin,
+    /// Which failures of this automatic history write the host only logs.
+    quiet_if: Option<Interrupted>,
     /// Whether taking it back is known: what a change read back from
     /// [`WorkspaceSettings::kept_in`]'s file replaced is gone with the run that made it.
     undoable: bool,
@@ -126,9 +149,16 @@ impl State {
         for (section, values) in &sections {
             settings_store::merge_section(&mut self.view, section, values.clone());
         }
+        let quiet_if = match sections.as_slice() {
+            [(section, _)] if section == settings_store::search_history::SECTION => {
+                RECORDING_HISTORY.get()
+            }
+            _ => None,
+        };
         self.pending.push(Pending {
             sections,
             origin,
+            quiet_if,
             undoable: true,
         });
     }
@@ -231,6 +261,7 @@ impl WorkspaceSettings {
                 action: step.action,
                 actor: step.actor,
             },
+            quiet_if: None,
             undoable,
         });
     }
@@ -394,6 +425,9 @@ impl WorkspaceSettings {
                     refused = Some(error);
                 }
             }
+            let quiet = pending
+                .quiet_if
+                .is_some_and(|interrupted| refused.as_deref().is_some_and(interrupted));
             let mut state = self.state.lock_recover();
             match refused {
                 None => {
@@ -412,14 +446,16 @@ impl WorkspaceSettings {
                 }
                 Some(error) => {
                     tracing::warn!(%error, "a settings change was refused");
-                    state.failures.push(DeferredFailure {
-                        sections: pending
-                            .sections
-                            .iter()
-                            .map(|(name, _)| name.clone())
-                            .collect(),
-                        error,
-                    });
+                    if !quiet {
+                        state.failures.push(DeferredFailure {
+                            sections: pending
+                                .sections
+                                .iter()
+                                .map(|(name, _)| name.clone())
+                                .collect(),
+                            error,
+                        });
+                    }
                     // What it wrote is read again rather than guessed.
                     for (address, _) in &written {
                         state.made.remove(address);
@@ -427,7 +463,9 @@ impl WorkspaceSettings {
                     }
                     state.rebuild();
                     drop(state);
-                    settings_store::note_deferred_failure();
+                    if !quiet {
+                        settings_store::note_deferred_failure();
+                    }
                     self.moved();
                 }
             }
@@ -765,6 +803,7 @@ fn set_on(
             Map::from_iter([(field.to_owned(), value.clone())]),
         )],
         origin: origin.clone(),
+        quiet_if: None,
         // Written to another device's workspace now: nothing of it waits here to be taken back.
         undoable: false,
     };

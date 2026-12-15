@@ -133,11 +133,12 @@ refused-write-not-your-step = Du kannst hier nur deine eigenen Änderungen rück
 ## Programme dieses Rechners sie lesen: sie ist gespeichert, und sie handeln
 ## womöglich noch nach dem, was vorher eingestellt war.
 settings-app-name = Einstellungen
-settings-not-saved-title = Einstellung nicht gespeichert
-settings-not-saved-body = Die Änderung ist gespeichert, aber die Programme dieses Rechners konnten sie nicht erfahren, deshalb handeln sie womöglich noch nach dem, was vorher eingestellt war. { $reason }
+settings-not-shared-title = Einige Programme haben die Änderung nicht erhalten
+settings-not-shared-body = Einige Programme auf diesem Gerät verwenden möglicherweise noch die vorherige Einstellung.
 settings-not-changed-title = Einstellungen nicht geändert
-settings-unanswered-body = Das Gerät, das deine Einstellungen aufbewahrt, hat nicht geantwortet, deshalb wurde deine Änderung an { $sections } nicht vorgenommen. Versuche es noch einmal, sobald es antwortet.
-settings-refused-body = Dein Arbeitsbereich hat deine Änderung an { $sections } nicht übernommen: { $reason }
+settings-unanswered-title = Änderung nicht bestätigt
+settings-unanswered-body = Dieses Gerät hat nicht geantwortet. Prüfe die Angaben unter „{ $sections }“, bevor du es erneut versuchst.
+settings-refused-body = Dein Arbeitsbereich hat die Änderung unter „{ $sections }“ nicht übernommen.
 
 ## Diese Sitzung nimmt an der Zusammenarbeit des Arbeitsbereichs nicht teil: was
 ## die Person hier tut, erreicht kein anderes Gerät, und nichts von anderen erreicht

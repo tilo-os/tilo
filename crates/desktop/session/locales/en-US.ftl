@@ -126,11 +126,12 @@ refused-write-not-your-step = You can only undo your own changes here.
 ## A setting the person changed was not left where this computer's own programs
 ## read it: it is kept, and they may still act on what was set before.
 settings-app-name = Settings
-settings-not-saved-title = Setting not saved
-settings-not-saved-body = The change is kept, but this computer's programs could not be told about it, so they may still act on what was set before. { $reason }
+settings-not-shared-title = Some programs missed a settings change
+settings-not-shared-body = Some programs on this device may still use the previous setting.
 settings-not-changed-title = Settings not changed
-settings-unanswered-body = The device that keeps your settings didn't answer, so your change to { $sections } wasn't made. Try again once it answers.
-settings-refused-body = Your workspace didn't take your change to { $sections }: { $reason }
+settings-unanswered-title = Settings change unconfirmed
+settings-unanswered-body = This device didn't respond. Check { $sections } before trying again.
+settings-refused-body = Your workspace didn't accept the change to { $sections }.
 
 ## This session is not taking part in the workspace's collaboration: what the
 ## person does here reaches no other device, and nothing anyone else does

@@ -1003,19 +1003,19 @@ impl Session {
         tilo_startup_metrics::launch_present_phase("settings");
         // A setting that could not be left for this computer's own programs is said where the
         // person changed it, not only logged: they may still act on what was set before.
-        if let Some(reason) = self.shared.settings.take_failure() {
+        if self.shared.settings.take_failure().is_some() {
             self.shared
                 .notifications
                 .borrow()
-                .tell(&crate::notices::settings_not_saved_notice(&reason));
+                .tell(&crate::notices::settings_not_shared_notice());
         }
-        // What the person set or took back that their workspace did not take is said too: the
-        // settings show what the workspace holds again, and the person knows why.
+        // Report explicit changes and undo even when the result could not be confirmed.
         for refused in self.shared.settings.take_refused() {
-            self.shared
-                .notifications
-                .borrow()
-                .tell(&crate::notices::settings_not_changed_notice(&refused));
+            let notice = crate::notices::settings_not_changed_notice(
+                &refused,
+                &self.shared.services.borrow(),
+            );
+            self.shared.notifications.borrow().tell(&notice);
         }
         // What was handed to an agent, and what was sent since the last look, by a box, an agent
         // or a script.

@@ -34,6 +34,7 @@ fn person_session(
             presentation: ui::headless::fixture_runner_inputs,
             collab: false,
             state: Some(home.state().to_path_buf()),
+            services: vec![Box::new(settings_sections::service::SettingsService::new())],
             shell_link: Some(shell_link),
             test_control: Some(home.runtime().join("test-control.sock")),
             daemon_answers_within: answers_within,
@@ -351,8 +352,7 @@ fn an_undo_of_a_setting_never_waits_on_the_daemon() {
     );
 }
 
-/// The person takes back their appearance and the daemon never answers: the session stops waiting
-/// at its deadline and tells them the change was not made, and goes on.
+/// A timed-out undo may have landed. Tell the person to check before trying again.
 #[test]
 fn an_undo_the_daemon_never_answers_is_told_and_the_session_goes_on() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -365,15 +365,10 @@ fn an_undo_the_daemon_never_answers_is_told_and_the_session_goes_on() {
             .expect("the step is asked"),
         "the step is asked"
     );
-    let unanswered =
-        crate::notices::settings_not_changed_notice(&settings_store::DeferredFailure {
-            sections: vec![APPEARANCE.to_owned()],
-            error: tilo_session_client::daemon_documents::DID_NOT_ANSWER.to_owned(),
-        });
     let mut longest = Duration::ZERO;
     step_until(
         &mut session,
-        "the person was told the step was not taken",
+        "the person was told to check the setting",
         &mut longest,
         |session| {
             let notifications = session.notifications();
@@ -382,7 +377,10 @@ fn an_undo_the_daemon_never_answers_is_told_and_the_session_goes_on() {
                 .iter()
                 .chain(log.history())
                 .any(|notification| {
-                    notification.title == unanswered.title && notification.body == unanswered.body
+                    notification.title == "Settings change unconfirmed"
+                        && notification
+                            .body
+                            .contains("Check Appearance before trying again")
                 })
         },
     );
@@ -401,5 +399,81 @@ fn an_undo_the_daemon_never_answers_is_told_and_the_session_goes_on() {
         kept_appearance(&daemon)
             .is_some_and(|kept| kept.get("mode") == Some(&serde_json::json!("dark"))),
         "the workspace keeps the appearance the step did not take back"
+    );
+}
+
+/// An interrupted automatic write of a window title and an explicit clear go through the
+/// same setter. Only the clear needs a notice, even when the link fails after both were queued.
+#[test]
+fn a_lost_connection_only_reports_the_explicit_history_change() {
+    tilo_test_env::in_own_process(
+        module_path!(),
+        "a_lost_connection_only_reports_the_explicit_history_change",
+        || {
+            let _settled = tilo_ui_base::motion::testing::settled();
+            let (_home, _daemon, _quiet, mut session) = dark_in_the_workspace(None);
+            let held = tilo_session_client::daemon_documents::holds::hold(
+                crate::quiet_daemon::settings_command,
+            );
+            let history = crate::search::history();
+            session.shared.record_places(&[(
+                42,
+                "home".to_owned(),
+                Some("so.tilo.browser".to_owned()),
+                "Trip plans".to_owned(),
+            )]);
+            session.shared.keep_history();
+            assert_eq!(
+                session.read(&history).expect("search history")["places"][0]["label"],
+                "Trip plans",
+            );
+            held.fail("the device's daemon is not answering: /run/user/1000/tilo/runtime.sock");
+            let mut longest = Duration::ZERO;
+            step_until(
+                &mut session,
+                "the interrupted history write was rolled back",
+                &mut longest,
+                |session| {
+                    session.read(&history).expect("search history")["places"][0]["label"].is_null()
+                },
+            );
+            session
+                .step(Duration::ZERO)
+                .expect("deliver pending notices");
+            let notices = |session: &crate::Session| {
+                let notifications = session.notifications();
+                let log = notifications.log();
+                log.active()
+                    .iter()
+                    .chain(log.history())
+                    .filter(|notice| {
+                        notice.title == "Settings change unconfirmed"
+                            || notice.title == "Settings not changed"
+                    })
+                    .map(|notice| notice.body.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert!(
+                notices(&session).is_empty(),
+                "a window title changed quietly"
+            );
+            session
+                .invoke(
+                    &history,
+                    "set-places",
+                    &serde_json::Map::from_iter([("value".to_owned(), serde_json::json!([]))]),
+                )
+                .expect("the person clears recent places");
+            step_until(
+                &mut session,
+                "the person was told the clear could not be confirmed",
+                &mut longest,
+                |session| !notices(session).is_empty(),
+            );
+            assert_eq!(
+                notices(&session),
+                ["This device didn't respond. Check Search history before trying again."],
+            );
+        },
     );
 }

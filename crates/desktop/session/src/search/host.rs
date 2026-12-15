@@ -46,6 +46,8 @@ impl Shared {
         }
         let now = self.published.revision();
         if *self.observed.borrow() == now {
+            // The link can come back without anything on screen changing.
+            self.keep_history();
             return;
         }
         self.observed.replace(now);
@@ -126,12 +128,26 @@ impl Shared {
     /// through the setters of its fields; without a settings service it
     /// lasts as long as the session.
     pub(crate) fn keep_history(&self) {
+        // Leave the latest choices and places in search while reconnecting. Once we hand a
+        // setter to the service we never replay it, even if the connection breaks mid-write.
+        if self.search.unkept.get() == (false, false)
+            || self
+                .link
+                .as_ref()
+                .is_some_and(|link| link.link_status() != runtime_collab::ShellLink::Linked)
+        {
+            return;
+        }
         let history = search::history();
         for (setter, arguments) in self.search.take_unkept() {
-            let kept = self
-                .services
-                .borrow_mut()
-                .invoke(&history, &setter, &arguments);
+            let kept = settings_sections::workspace::recording_history(
+                crate::notices::settings_unanswered,
+                || {
+                    self.services
+                        .borrow_mut()
+                        .invoke(&history, &setter, &arguments)
+                },
+            );
             if let Some(Err(error)) = kept {
                 tracing::warn!(%error, "search history not kept");
             }

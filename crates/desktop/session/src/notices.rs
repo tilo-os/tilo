@@ -581,40 +581,59 @@ pub(crate) fn downloaded_apps_notice() -> Notice {
     )
 }
 
-/// The notice that a setting the person changed was not left where this computer's own programs
-/// read it: `reason` says why, and they may still act on what was set before.
-pub(crate) fn settings_not_saved_notice(reason: &str) -> Notice {
+/// Programs outside the session may still read the old value.
+pub(crate) fn settings_not_shared_notice() -> Notice {
     Notice::new(
         t("settings-app-name"),
-        2,
-        t("settings-not-saved-title"),
-        t_args("settings-not-saved-body", &[("reason", reason.into())]),
+        1,
+        t("settings-not-shared-title"),
+        t("settings-not-shared-body"),
     )
 }
 
-/// The notice that the person's workspace did not take a change of their settings, or a step
-/// taken back: the device that keeps it did not answer, or the workspace refused it, saying why.
-pub(crate) fn settings_not_changed_notice(refused: &settings_store::DeferredFailure) -> Notice {
-    let sections = refused.sections.join(", ");
-    let body = if refused
-        .error
-        .contains(tilo_session_client::daemon_documents::DID_NOT_ANSWER)
-    {
-        t_args("settings-unanswered-body", &[("sections", sections.into())])
+/// An interrupted write or undo may have reached the workspace before the link went away.
+pub(crate) fn settings_unanswered(error: &str) -> bool {
+    use tilo_session_client::daemon_documents::{DID_NOT_ANSWER, unreached};
+    unreached(error) || error.contains(DID_NOT_ANSWER)
+}
+
+/// Only the titles the settings service publishes belong in a notice. A diagnostic can
+/// contain socket paths, and the section names are internal identifiers.
+pub(crate) fn settings_not_changed_notice(
+    refused: &settings_store::DeferredFailure,
+    services: &tilo_service::Services,
+) -> Notice {
+    let addresses: Vec<_> = refused
+        .sections
+        .iter()
+        .filter(|section| !settings_store::placement::per_app(section))
+        .map(|section| settings_sections::section_address(section, None))
+        .collect();
+    let mut names = Vec::new();
+    services.each_listed(&mut |_, _, resources| {
+        for resource in resources {
+            if addresses.iter().any(|id| id == resource.id.as_str())
+                && !names.contains(&resource.label)
+            {
+                names.push(resource.label.clone());
+            }
+        }
+    });
+    let sections = if names.is_empty() {
+        t("settings-app-name")
     } else {
-        t_args(
-            "settings-refused-body",
-            &[
-                ("sections", sections.into()),
-                ("reason", refused.error.clone().into()),
-            ],
-        )
+        tilo_ui_base::format::list(&names)
+    };
+    let (urgency, title, body) = if settings_unanswered(&refused.error) {
+        (1, "settings-unanswered-title", "settings-unanswered-body")
+    } else {
+        (2, "settings-not-changed-title", "settings-refused-body")
     };
     Notice::new(
         t("settings-app-name"),
-        2,
-        t("settings-not-changed-title"),
-        body,
+        urgency,
+        t(title),
+        t_args(body, &[("sections", sections.into())]),
     )
 }
 
@@ -1106,19 +1125,49 @@ mod tests {
         }
     }
 
-    /// What the person is told when a setting they changed could not be left for their other
-    /// devices, and when this session has no collaboration: what happened, and the reason it was
-    /// given.
+    /// A refusal names the setting, even when its diagnostic contains local paths and ids.
     #[test]
-    fn a_failed_setting_and_a_session_without_collaboration_say_what_and_why() {
-        let setting = settings_not_saved_notice("the file is read-only");
-        assert_eq!(setting.title, "Setting not saved");
+    fn settings_notices_use_only_published_section_names() {
+        let _home = tilo_test_env::TestHome::new().unwrap();
+        let _settings = settings_sections::in_memory::scoped();
+        crate::i18n::ensure();
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(settings_sections::service::SettingsService::new()));
+        let mut refused = settings_store::DeferredFailure {
+            sections: vec!["search_history".into(), "appearance".into()],
+            error: "permission denied for /run/user/1000/runtime.sock by user_123".into(),
+        };
+        let notice = settings_not_changed_notice(&refused, &services);
+        assert_eq!(notice.title, "Settings not changed");
+        assert!(notice.body.contains("Appearance"), "{}", notice.body);
+        assert!(notice.body.contains("Search history"), "{}", notice.body);
+        assert!(!notice.body.contains("search_history"));
+        assert!(!notice.body.contains("/run/"));
+        assert!(!notice.body.contains("user_123"));
+        refused.sections = vec!["internal_section".into()];
+        refused.error = tilo_session_client::daemon_documents::RECONNECTING.to_owned();
+        let notice = settings_not_changed_notice(&refused, &services);
+        assert_eq!(notice.title, "Settings change unconfirmed");
+        assert_eq!(
+            notice.body,
+            "This device didn't respond. Check Settings before trying again."
+        );
+    }
+
+    #[test]
+    fn a_saved_setting_can_still_be_out_of_date_in_other_programs() {
+        let setting = settings_not_shared_notice();
+        assert_eq!(setting.title, "Some programs missed a settings change");
         assert!(
-            setting.body.contains("the file is read-only"),
+            setting.body.contains("previous setting"),
             "{}",
             setting.body
         );
-        assert_eq!(setting.urgency, 2);
+        assert_eq!(setting.urgency, 1);
+    }
+
+    #[test]
+    fn a_session_without_collaboration_says_why() {
         let collab = collab_unavailable_notice("this desktop was not started by the daemon");
         assert_eq!(collab.title, "Collaboration unavailable");
         assert!(
