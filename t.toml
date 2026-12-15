@@ -9150,7 +9150,7 @@ timeout_secs = 2400
 on = ["dispatch", "idle:120m", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
-walk = ["activity", "assistant", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "discord", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
+walk = ["activity", "assistant", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "discord", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "video-editor", "weather", "windows"]
 
 # The timing guards of one app's walk, in a timed slot of its own: the steps through each guarded
 # step are walked as the ordinary walk walks them, and only the steps the walk marks `timed` are
@@ -9227,7 +9227,8 @@ needs = [
     "app-walk/apps/photos", "app-walk/apps/poker", "app-walk/apps/print-centre",
     "app-walk/apps/publisher", "app-walk/apps/sheets", "app-walk/apps/slides",
     "app-walk/apps/snippets", "app-walk/apps/speed-test", "app-walk/apps/tasks",
-    "app-walk/apps/terminal", "app-walk/apps/typst-editor", "app-walk/apps/weather",
+    "app-walk/apps/terminal", "app-walk/apps/typst-editor", "app-walk/apps/video-editor",
+    "app-walk/apps/weather",
     "app-walk/apps/windows", "app-walk/notes", "app-walk/tube",
 ]
 outputs = ["/target/app-walk/open/**"]

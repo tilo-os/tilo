@@ -897,7 +897,7 @@
   },
   "so.tilo.settings settings.root#read": {
     "to": "so.tilo.settings tl.so.tilo.settings.Settings#read",
-    "test": "crates/lang/tilolang-tilo/tests/settings_workspace.rs::me"
+    "test": "crates/lang/tilolang-tilo/tests/settings_devices.rs::the_persons_card_opens_the_pane_that_takes_a_key_back"
   },
   "so.tilo.settings settings.root#restore": {
     "to": "so.tilo.settings tl.so.tilo.settings#restore",
