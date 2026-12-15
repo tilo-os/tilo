@@ -224,7 +224,7 @@ impl WindowShares {
             Some(GrantWrite::Pending | GrantWrite::Cancelled) => {
                 return Some("session-window-share-grant-pending");
             }
-            Some(GrantWrite::ThroughHost { .. }) | None => {}
+            Some(GrantWrite::ThroughHost { .. } | GrantWrite::Page(_)) | None => {}
         }
         (start.page && !self.page_granted(tree, start.tab, &start.app_id, &start.workspace))
             .then_some("session-window-share-grant-pending")

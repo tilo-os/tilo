@@ -230,6 +230,7 @@ enum GrantWrite {
     Cancelled,
     Refused,
     ThroughHost { workspace: String, app_id: String },
+    Page(Box<lifetime::Lease>),
 }
 
 /// A member viewing a window of this device: its device, when it last asked, and what it can
@@ -882,7 +883,13 @@ impl WindowShares {
                     // is how the other members learn of the share. Only this device's own window is
                     // hosted here.
                     if peer_salt_of(tab) == self.salt {
-                        self.announce(session, view, tab, &app_id, &workspace);
+                        let page = self.page_window(&app_id)
+                            || pages.borrow().draws_pages(&app_id)
+                            || pages.borrow().offers(tab);
+                        let publisher = page.then(|| {
+                            self.publisher_of(tree, sync.publisher(), &workspace, &app_id, tab)
+                        });
+                        self.announce(session, view, tab, &app_id, &workspace, publisher);
                     } else {
                         tracing::debug!(
                             tab,
@@ -1047,13 +1054,13 @@ impl WindowShares {
     /// it landed. The session reads the workspace's shares from the governance first, as the session of
     /// every other device does, and the resource says what changed on the pass that follows. A
     /// write no task ran answers as one the workspace refused.
-    fn once_landed(
+    fn once_landed<T: Send + 'static>(
         &self,
         session: &DesktopHandle,
         view: Option<&Arc<WorkspaceView>>,
         workspace: &str,
-        written: tilo_actions::remote::Pending<Result<(), String>>,
-        then: impl FnOnce(Result<(), String>) + 'static,
+        written: tilo_actions::remote::Pending<Result<T, String>>,
+        then: impl FnOnce(Result<T, String>) + 'static,
     ) {
         let Some(landings) = &self.landings else {
             tracing::warn!(workspace, "a share's write has no loop to answer through");
@@ -1092,15 +1099,19 @@ impl WindowShares {
         tab: TabId,
         app_id: &str,
         workspace: &str,
+        publisher: Option<lifetime::Publisher>,
     ) {
         let node = window_node(workspace, app_id, tab);
-        let mut through_host = None;
         let write = if let Some(source) = &self.share_source {
-            through_host = Some(GrantWrite::ThroughHost {
+            let signed = GrantWrite::ThroughHost {
                 workspace: workspace.to_owned(),
                 app_id: app_id.to_owned(),
-            });
-            Some((None, source.share(workspace, app_id, tab, true)))
+            };
+            let answer = source.share(workspace, app_id, tab, true);
+            Some((
+                None,
+                answer.map(move |answer| answer.map(|()| Some(signed))),
+            ))
         } else if let Some((view, id)) = governing(view, workspace) {
             // This device's signer signs the change and may answer only later: the write runs off
             // the loop, and the session reads the share on the pass after it landed.
@@ -1108,9 +1119,16 @@ impl WindowShares {
                 let view = Arc::clone(view);
                 let node = node.clone();
                 off_loop(async move {
+                    if let Some(publisher) = publisher {
+                        return publisher
+                            .publish(&view, id)
+                            .await
+                            .map(|lease| lease.map(|lease| GrantWrite::Page(Box::new(lease))));
+                    }
                     Membership::of(&view, id)
                         .set_scoped_role(Grantee::role(Role::Viewer), node, Some(Role::Viewer))
                         .await
+                        .map(|()| None)
                 })
             };
             Some((Some(view), written))
@@ -1123,15 +1141,18 @@ impl WindowShares {
             self.once_landed(session, view, workspace, written, move |answer| {
                 let mut writes = writing.borrow_mut();
                 let cancelled = matches!(writes.remove(&tab), Some(GrantWrite::Cancelled));
-                if let Err(error) = answer {
-                    tracing::warn!(%error, tab, "the workspace did not take the window's share");
-                    if !cancelled {
-                        writes.insert(tab, GrantWrite::Refused);
+                match answer {
+                    Err(error) => {
+                        tracing::warn!(%error, tab, "the workspace did not take the window's share");
+                        if !cancelled {
+                            writes.insert(tab, GrantWrite::Refused);
+                        }
+                        return;
                     }
-                    return;
-                }
-                if let Some(signed) = through_host {
-                    writes.insert(tab, signed);
+                    Ok(Some(signed)) => {
+                        writes.insert(tab, signed);
+                    }
+                    Ok(None) => {}
                 }
                 // A share that ended while it was being written is in the governance only now:
                 // the next pass takes it out again.
@@ -1174,6 +1195,19 @@ impl WindowShares {
                 return;
             }
             Some(GrantWrite::Refused) => return,
+            Some(GrantWrite::Page(lease)) => {
+                let workspace = lease.workspace().to_owned();
+                if let Some((view, id)) = governing(view, &workspace) {
+                    let signing = Arc::clone(view);
+                    let written = off_loop(async move { lease.end(&signing, id).await });
+                    self.once_landed(session, Some(view), &workspace, written, move |answer| {
+                        if let Err(error) = answer {
+                            tracing::warn!(%error, tab, "the workspace did not end the page grant");
+                        }
+                    });
+                }
+                return;
+            }
             Some(GrantWrite::ThroughHost { workspace, app_id }) => {
                 if let Some(source) = &self.share_source {
                     // The app is part of the node the host signed. Preserve it even if the
@@ -3508,6 +3542,7 @@ fn shares_resource() -> ResourceSpec {
 
 mod elsewhere;
 mod hosts;
+mod lifetime;
 mod menu;
 mod page;
 mod paged;
