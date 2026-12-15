@@ -559,8 +559,17 @@ impl Widget for OverflowButton {
         "OverflowButton"
     }
 
+    /// Its menu asks for a frame when what it paints changes or while it moves, not for as long
+    /// as it stands open.
     fn needs_redraw(&self) -> bool {
-        self.menu.is_open() || (self.shown && Widget::needs_redraw(&self.button))
+        Widget::needs_redraw(&self.menu)
+            || self.menu.needs_animation_frame()
+            || (self.shown && Widget::needs_redraw(&self.button))
+    }
+
+    fn mark_drawn(&mut self) {
+        self.menu.mark_drawn();
+        tilo_ui_base::widget::defaults::mark_drawn(self.children_mut());
     }
 
     fn get_rect(&self) -> Rect {

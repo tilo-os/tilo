@@ -295,10 +295,21 @@ impl tilo_ui_base::widget::Decorator for MenuButton {
         self.menu.is_open() || Widget::wants_pointer_capture(&self.button)
     }
 
+    /// The menu asks for a frame when what it paints changes or while it moves, not for as long
+    /// as it stands open.
     fn needs_redraw(&self) -> bool {
-        self.menu.is_open()
-            || self.button.menu_open != self.menu.is_open()
+        self.button.menu_open != self.menu.is_open()
+            || Widget::needs_redraw(&self.menu)
             || Widget::needs_redraw(&self.button)
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        Widget::needs_animation_frame(&self.menu) || Widget::needs_animation_frame(&self.button)
+    }
+
+    fn mark_drawn(&mut self) {
+        Widget::mark_drawn(&mut self.button);
+        Widget::mark_drawn(&mut self.menu);
     }
 
     fn overlay_surface(&self) -> Option<&dyn Widget> {

@@ -119,6 +119,8 @@ mod host_chrome_macos;
 mod host_chrome_menus;
 #[path = "host_chrome_windows_items.rs"]
 mod host_chrome_windows_items;
+#[path = "idle_frames.rs"]
+mod idle_frames;
 #[path = "incremental_render_regressions.rs"]
 mod incremental_render_regressions;
 #[path = "live_pictures.rs"]

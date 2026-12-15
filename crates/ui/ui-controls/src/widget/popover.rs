@@ -1978,11 +1978,10 @@ impl<C: Widget + 'static> Widget for PopoverButton<C> {
         vec![&mut self.button, &mut self.popover]
     }
 
+    /// A press still to answer, and its button's and panel's own change or motion: an open panel
+    /// at rest asks for nothing.
     fn needs_redraw(&self) -> bool {
-        if self.request.get() || self.popover.is_open() {
-            return true;
-        }
-        self.button.needs_redraw() || self.button.needs_animation_frame()
+        tilo_ui_base::widget::redraw_or_children(self.request.get(), self)
     }
 
     fn modal_capture(&self) -> Option<Rect> {

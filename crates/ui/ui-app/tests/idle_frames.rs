@@ -1,0 +1,171 @@
+//! A window at rest draws no frame. Each shared component here stands in a window as an app
+//! shows it, then the window's own clock runs a second, a frame's step at a time, drawing only
+//! the frames the window asks for, as a display's frame clock does: what moves asks for frames
+//! until it settles, and what rests asks for none.
+
+use tilo_process_services::time::testing::with_monotonic_time;
+use tilo_process_services::time::{Duration, Instant};
+use tilo_ui_app::app::driver::Painted;
+use tilo_ui_app::headless::Driver;
+use tilo_ui_app::widget::context_menu::MenuButton;
+use tilo_ui_app::widget::{Button, MenuItem, Text};
+use tilo_ui_base::theme::Theme;
+
+/// The window's clock, which only the test moves.
+pub(crate) struct Clock {
+    at: Instant,
+}
+
+impl Clock {
+    pub(crate) fn new() -> Self {
+        Self {
+            at: tilo_process_services::time::now(),
+        }
+    }
+
+    /// Run `step` at the clock's instant.
+    pub(crate) fn run<R>(&self, step: impl FnOnce() -> R) -> R {
+        with_monotonic_time(self.at, step)
+    }
+
+    /// The frames `driver` draws in the next second: 63 steps of 16 ms, each drawing a frame only
+    /// when one is owed.
+    pub(crate) fn second(&mut self, driver: &mut Driver) -> usize {
+        (0..63)
+            .filter(|_| {
+                self.at += Duration::from_millis(16);
+                self.run(|| driver.poll_frame().expect("a frame draws"))
+            })
+            .count()
+    }
+}
+
+fn reduced(theme: Theme) -> Theme {
+    let mut theme = theme;
+    theme.reduce_motion = true;
+    theme
+}
+
+/// A menu a button opened stands at rest once it has come in: it draws while it comes in and
+/// while a hover moves on its rows, and asks for nothing between.
+#[test]
+fn an_open_menu_at_rest_draws_no_frame() {
+    for theme in [Theme::dark(), reduced(Theme::light())] {
+        let mut clock = Clock::new();
+        let button = Button::new("sort", "Sort").with_menu(vec![
+            MenuItem::action("By name", || {}),
+            MenuItem::action("By date", || {}),
+        ]);
+        let mut window = clock
+            .run(|| Driver::for_root(tilo_ui_app::State::new(), button, (480, 360), theme.clone()));
+        clock.second(&mut window);
+        assert_eq!(
+            clock.second(&mut window),
+            0,
+            "a closed menu's button at rest"
+        );
+        // The person presses the button: the menu comes in.
+        let at = tilo_ui_base::widget::Widget::get_rect(window.root::<MenuButton>()).center();
+        clock.run(|| window.click_at(at.x, at.y));
+        assert!(
+            window.root::<MenuButton>().is_open(),
+            "the press opens the menu"
+        );
+        let coming = clock.second(&mut window);
+        assert!(
+            theme.reduce_motion || coming > 0,
+            "the menu draws as it comes in"
+        );
+        let idle = clock.second(&mut window);
+        assert_eq!(
+            idle, 0,
+            "an open menu at rest drew {idle} frames in a second"
+        );
+        if !theme.reduce_motion {
+            // The window turns light: the frame that follows repaints the menu in it.
+            clock.run(|| window.draws_only_damage(true));
+            clock.second(&mut window);
+            let _ = window.take_painted_damage();
+            clock.run(|| window.set_theme(Theme::light()));
+            let painted = window.take_painted_damage();
+            let row = clock
+                .run(|| window.root_mut::<MenuButton>().menu_mut().item_rect(0))
+                .expect("the menu's first row stands");
+            match painted {
+                Painted::Whole => {}
+                Painted::Damage(regions) => assert!(
+                    regions.iter().any(|region| region.contains_rect(row)),
+                    "the theme's frame repaints the menu: {regions:?}"
+                ),
+                Painted::Nothing => panic!("a theme change drew no frame"),
+            }
+            assert_eq!(clock.second(&mut window), 0, "in its new theme it rests");
+        }
+        let row = clock
+            .run(|| window.root_mut::<MenuButton>().menu_mut().item_rect(1))
+            .expect("the menu's second row stands")
+            .center();
+        clock.run(|| {
+            window.dispatch_to_root(&tilo_ui_base::synthetic_input::cursor_moved(row.x, row.y));
+        });
+        assert!(
+            tilo_ui_base::widget::Widget::needs_redraw(window.root::<MenuButton>()),
+            "a hover over a row asks for the frame that shows it"
+        );
+        clock.second(&mut window);
+        assert_eq!(clock.second(&mut window), 0, "and then it rests");
+    }
+}
+
+/// A popover a button opened stands at rest once it has come in.
+#[test]
+fn an_open_popover_at_rest_draws_no_frame() {
+    let mut clock = Clock::new();
+    let button = Button::new("info", "Info").with_popover(Text::new("Details"));
+    let mut window = clock
+        .run(|| Driver::for_root(tilo_ui_app::State::new(), button, (480, 360), Theme::dark()));
+    clock.second(&mut window);
+    clock.run(|| {
+        window
+            .root_mut::<tilo_ui_app::widget::popover::PopoverButton<Text>>()
+            .open();
+    });
+    assert!(
+        clock.second(&mut window) > 0,
+        "the popover draws as it comes in"
+    );
+    let idle = clock.second(&mut window);
+    assert_eq!(
+        idle, 0,
+        "an open popover at rest drew {idle} frames in a second"
+    );
+}
+
+/// A row's overflow menu, open at rest, asks for no frame.
+#[test]
+fn an_open_overflow_menu_at_rest_draws_no_frame() {
+    let mut clock = Clock::new();
+    let mut more = tilo_ui_app::widget::OverflowButton::new("more");
+    more.set_shown(true);
+    let mut window =
+        clock.run(|| Driver::for_root(tilo_ui_app::State::new(), more, (480, 360), Theme::dark()));
+    clock.second(&mut window);
+    clock.run(|| {
+        window
+            .root_mut::<tilo_ui_app::widget::OverflowButton>()
+            .open(
+                vec![
+                    MenuItem::action("Share", || {}),
+                    MenuItem::action("Print", || {}),
+                ],
+                vello::kurbo::Rect::new(0.0, 0.0, 480.0, 360.0),
+            );
+    });
+    // The host opened it, no press of the person's: it stands at once.
+    clock.second(&mut window);
+    let idle = clock.second(&mut window);
+    assert_eq!(
+        idle, 0,
+        "an open overflow menu at rest drew {idle} frames in a second"
+    );
+}
