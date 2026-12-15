@@ -167,6 +167,10 @@ pub struct Launches {
     deciding: std::sync::atomic::AtomicU64,
     /// The daemon's answers to the decisions it was asked for, by id, for the loop to take.
     decided: crate::off_loop::Pending<u64, (u64, Answer)>,
+    /// Wakes whoever waits for the app lists to be read again: an install, an update or a
+    /// removal can grant an app a reading it was refused, and a refused follow waits for that
+    /// grant here rather than asking on a timer.
+    grants_moved: std::sync::Arc<tokio::sync::Notify>,
 }
 
 /// The launches the device's daemon decided ahead of the person's opens: one per app they can open
@@ -1014,12 +1018,29 @@ impl Launches {
     /// a session with nothing to draw has no pass that would.
     pub fn watching(self: &std::sync::Arc<Self>, lists: crate::lists::Lists) {
         let launches = std::sync::Arc::downgrade(self);
+        let moved = std::sync::Arc::clone(&self.grants_moved);
         lists.on_change(move || {
+            moved.notify_waiters();
             if let Some(launches) = launches.upgrade() {
                 launches.decide_next_ahead();
             }
         });
         *self.applications.lock_recover() = Some(lists);
+    }
+
+    /// Wait until the app lists are read again and the packages they hold moved since `after`:
+    /// what a follow refused for an app's missing grant waits on, so it asks again once a grant
+    /// can have changed and never on a timer.
+    pub async fn wait_for_grants(&self, after: u64) {
+        loop {
+            let moved = self.grants_moved.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            if self.grants() != after {
+                return;
+            }
+            moved.await;
+        }
     }
 
     /// Whether the signed manifest of the app `app` declares `files.open`: the ceiling the tools

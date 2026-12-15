@@ -482,7 +482,7 @@ impl Link {
     }
 
     /// Read the personal readings out of `services` again when a service was added.
-    fn read_personal(&self, services: &Services) {
+    pub(crate) fn read_personal(&self, services: &Services) {
         let catalogue = services.catalogue_revision();
         let mut personal = self.personal.lock_recover();
         if personal.catalogue == Some(catalogue) {
@@ -492,7 +492,7 @@ impl Link {
     }
 
     /// Send the readings of the watched resources that moved.
-    fn publish(&self, services: &Services) {
+    pub(crate) fn publish(&self, services: &Services) {
         let revision = services.revision();
         let catalogue = services.catalogue_revision();
         let mut watches = self.watches.lock_recover();

@@ -288,6 +288,67 @@ fn took_step(agents: &SeatAgents, arguments: &Value) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
+/// Answer a follow of `resource` for `caller` at `after`, as the seat reads a published
+/// resource: the reading once it moved, or as it stands after [`HELD`]. A follow the app is
+/// refused stops and waits for the app lists to be read again, since a grant arrives only with an
+/// install, an update or a removal: it never asks on a timer, and a grant that comes is followed
+/// at once.
+async fn follow(
+    published: Arc<dyn PublishedResources>,
+    launches: Option<Arc<crate::launches::Launches>>,
+    caller: tilo_app_host::services::Caller,
+    resource: String,
+    after: u64,
+) -> Result<Value, String> {
+    let reading = |(revision, reading): (u64, Option<Vec<u8>>)| SeatReading {
+        revision,
+        reading: reading.and_then(|reading| {
+            tilo_failure::ignored!(
+                "a reading that does not read shows nothing",
+                serde_json::from_slice(&reading).ok()
+            )
+        }),
+    };
+    loop {
+        let (sink, mut readings) = tokio::sync::mpsc::unbounded_channel();
+        let watch = match published.watch(&caller, &resource, sink) {
+            Ok(watch) => watch,
+            Err(reason) => {
+                let Some(launches) = &launches else {
+                    return Err(reason);
+                };
+                let granted = launches.grants();
+                launches.wait_for_grants(granted).await;
+                continue;
+            }
+        };
+        let waited = tokio::time::timeout(HELD, async {
+            while let Some(event) = readings.recv().await {
+                if let runtime_collab::wire::Event::Reading {
+                    revision,
+                    reading: read,
+                    ..
+                } = event
+                    && revision != after
+                {
+                    return Some((revision, read));
+                }
+            }
+            None
+        })
+        .await;
+        published.unwatch(watch);
+        return match waited {
+            Ok(Some(read)) => answered(reading(read)),
+            Ok(None) => Err(format!("the session publishes `{resource}` no more")),
+            Err(_) => answered(SeatReading {
+                revision: after,
+                reading: None,
+            }),
+        };
+    }
+}
+
 impl SeatProvider {
     #[expect(
         clippy::too_many_lines,
@@ -698,34 +759,8 @@ impl SeatProvider {
             }
             calls::READ => {
                 let after = arguments["after"].as_u64().unwrap_or(0);
-                Box::pin(async move {
-                    let (sink, mut readings) = tokio::sync::mpsc::unbounded_channel();
-                    let watch = published.watch(&caller, &resource, sink)?;
-                    let waited = tokio::time::timeout(HELD, async {
-                        while let Some(event) = readings.recv().await {
-                            if let runtime_collab::wire::Event::Reading {
-                                revision,
-                                reading: read,
-                                ..
-                            } = event
-                                && revision != after
-                            {
-                                return Some((revision, read));
-                            }
-                        }
-                        None
-                    })
-                    .await;
-                    published.unwatch(watch);
-                    match waited {
-                        Ok(Some(read)) => answered(reading(read)),
-                        Ok(None) => Err(format!("the session publishes `{resource}` no more")),
-                        Err(_) => answered(SeatReading {
-                            revision: after,
-                            reading: None,
-                        }),
-                    }
-                })
+                let launches = self.parts.launches.clone();
+                Box::pin(follow(published, launches, caller, resource, after))
             }
             calls::INVOKE => {
                 let action = arguments["action"].as_str().unwrap_or_default().to_owned();
@@ -1023,6 +1058,111 @@ pub(crate) mod tests {
             }
             other => panic!("the session answers the read: {other:?}"),
         }
+    }
+
+    /// A follow of a reading the app does not declare is refused until an install grants it: the
+    /// follow waits on the app lists, never on a timer, and reads the moment the grant comes.
+    #[tokio::test]
+    async fn a_refused_follow_waits_for_the_grants_and_reads_once_they_come() {
+        use tilo_actions::ResourceSpec;
+
+        const APP: &str = "so.tilo.test.undeclared";
+        const SCREEN: &str = "session:screen";
+
+        /// The session's screen, under the kind its row declares: a personal reading.
+        struct Screen;
+
+        impl tilo_service::Service for Screen {
+            fn resources(&self) -> Vec<ResourceSpec> {
+                let kind = <crate::controls::Screen as tilo_resource::words::RowType>::KIND;
+                vec![ResourceSpec::new(SCREEN, kind, "Screen").with_personal_reading()]
+            }
+
+            fn read(&self, resource: &str) -> Option<serde_json::Value> {
+                (resource == SCREEN).then(|| serde_json::json!({ "output": "DP-1" }))
+            }
+
+            fn invoke(
+                &mut self,
+                _resource: &str,
+                _action: &str,
+                _: &serde_json::Map<String, serde_json::Value>,
+            ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+                Ok(tilo_service::Started::Done(
+                    tilo_actions::ActionOutput::default(),
+                ))
+            }
+        }
+
+        // An install reads the lists again: the app's package and the kind it declares move
+        // together, as they do on a device.
+        let declared = std::sync::Arc::new(std::sync::Mutex::new(false));
+        let lists = crate::lists::Lists::follow("test-grants", Vec::new(), {
+            let declared = std::sync::Arc::clone(&declared);
+            move || {
+                let kind = <crate::controls::Screen as tilo_resource::words::RowType>::KIND;
+                let granted = *declared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut lists = crate::lists::AppLists::default();
+                if granted {
+                    lists.packages.insert(APP.to_owned(), 1);
+                    lists
+                        .resource_kinds
+                        .insert(APP.to_owned(), vec![kind.to_owned()]);
+                }
+                lists
+            }
+        })
+        .expect("the lists follow");
+        let launches = std::sync::Arc::new(crate::launches::Launches::default());
+        launches.watching(lists.clone());
+        // A follow that registers its watch wakes the session's loop, which is what reads the
+        // reading to it: what the test plays here, as the loop would.
+        let woken = std::sync::Arc::new(tokio::sync::Notify::new());
+        let wake = std::sync::Arc::clone(&woken);
+        let link = crate::app_wire::Link::new(std::sync::Arc::new(move || wake.notify_one()));
+        link.admitting(std::sync::Arc::clone(&launches));
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Screen));
+        link.read_personal(&services);
+
+        let (sent, mut answered) = tokio::sync::oneshot::channel();
+        let published: std::sync::Arc<dyn PublishedResources> = link.clone();
+        let caller = tilo_app_host::services::Caller {
+            app_id: APP.to_owned(),
+            workspace: String::new(),
+            opened_for: None,
+        };
+        tokio::spawn(async move {
+            let read = follow(published, Some(launches), caller, SCREEN.to_owned(), 0).await;
+            let _ = sent.send(read);
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut answered)
+                .await
+                .is_err(),
+            "a refused follow waits on the grants: it answers neither a reading nor a refusal"
+        );
+
+        *declared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        lists.refresh();
+        tokio::time::timeout(Duration::from_secs(5), woken.notified())
+            .await
+            .expect("the granted follow registers its watch");
+        link.publish(&services);
+        let read = tokio::time::timeout(Duration::from_secs(5), answered)
+            .await
+            .expect("the follow answers once the grant arrives")
+            .expect("the follow's answer is sent")
+            .expect("the granted follow reads the screen");
+        assert_eq!(
+            read["reading"],
+            serde_json::json!({ "output": "DP-1" }),
+            "the follow reads what the session publishes once the app declares its kind: {read}"
+        );
     }
 
     /// The daemon admits an agent and the turn it works in on what the person's session

@@ -625,12 +625,26 @@ impl PublishedResources for SeatPublished {
                     .and_then(read::<SeatReading>);
                 let reading = match asked {
                     Ok(reading) => reading,
-                    Err(error) => {
-                        if seat.served() {
-                            tracing::warn!(%resource, %error, "a published resource could not be followed");
-                        }
+                    Err(error) if !seat.served() => {
+                        // No desktop session serves the seat now: ask again once one does.
+                        tilo_failure::ignored!(
+                            "no desktop session serves the seat now: the follow asks again \
+                             once one does",
+                            drop(error)
+                        );
                         tokio::time::sleep(ASK_AGAIN).await;
                         continue;
+                    }
+                    // The session answered and it was no reading. A follow it refuses for an
+                    // app's missing grant waits on the grant itself, so an answer here is final
+                    // for this follow: nothing asks again on a timer.
+                    Err(error) => {
+                        tracing::warn!(
+                            %resource,
+                            %error,
+                            "a published resource could not be followed"
+                        );
+                        return;
                     }
                 };
                 if reading.revision == after {
