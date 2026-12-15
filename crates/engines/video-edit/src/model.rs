@@ -1626,9 +1626,14 @@ impl Clip {
     pub fn end(&self) -> f64 {
         self.start + self.duration()
     }
-    /// True if timeline time `t` falls within this clip's span.
+    /// True inside the half-open timeline span. A saved edit, an accumulated
+    /// duration and a frame index can put the same cut a few ULPs apart.
+    /// Treat a tie at either edge as belonging to the incoming clip.
     pub fn covers(&self, t: f64) -> bool {
-        t >= self.start && t < self.end()
+        let reached = |edge: f64| {
+            t >= edge || (edge.is_finite() && edge - t <= 8.0 * f64::EPSILON * edge.abs().max(1.0))
+        };
+        reached(self.start) && !reached(self.end())
     }
 
     /// Append an effect of `kind` (at its default intensity) to the stack.
@@ -2055,7 +2060,7 @@ impl Clip {
         if !self.covers(t) {
             return None;
         }
-        let m = Marker::new(t - self.start, name, palette);
+        let m = Marker::new((t - self.start).max(0.0), name, palette);
         let id = m.id;
         self.markers.push(m);
         self.markers

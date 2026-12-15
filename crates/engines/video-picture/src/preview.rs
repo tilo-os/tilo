@@ -672,6 +672,25 @@ mod tests {
                     "a clip that ended at 4s must not be composited under a dissolve at 20s: {layers:?}",
                 );
 
+                // The camera and the two clip edges can each arrive at
+                // the same frame by a different floating-point operation.
+                let cut = 0.3_f64;
+                let incoming = p.clip_mut(late).unwrap();
+                incoming.start = 0.1 + 0.2;
+                incoming.transition = Transition::None;
+                for end in [cut, 0.1 + 0.2] {
+                    p.clip_mut(early).unwrap().out_point = end;
+                    let layers = plan_layers(&p, cut);
+                    assert_eq!(layers.len(), 1);
+                    assert_eq!(layers[0].clip, late);
+                    assert_eq!(p.top_video_clip_at(cut).unwrap().id, late);
+                    assert_eq!(plan_layers(&p, cut - 1.0 / 60.0)[0].clip, early);
+                }
+                p.clip_mut(early).unwrap().out_point = cut - 0.000_001;
+                assert!(plan_layers(&p, cut - 0.000_000_5).is_empty());
+
+                p.clip_mut(early).unwrap().out_point = 4.0;
+                p.clip_mut(late).unwrap().transition = Transition::CrossDissolve;
                 p.clip_mut(late).unwrap().start = 4.0;
                 let layers = plan_layers(&p, 4.3);
                 assert!(
