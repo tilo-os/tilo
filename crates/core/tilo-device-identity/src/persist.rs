@@ -1646,37 +1646,29 @@ pub fn joined_device_is_enrolled(paths: &IdentityPaths) -> Result<bool, PersistE
     let Some((pubkey, cert)) = read_owner_cert_and_person(paths)? else {
         return Ok(false);
     };
-    // The key is where `paths` keeps it: a phone's is in the platform store, never in the file.
-    let held = match paths.device_key_ownership {
+    // On the installed OS only the daemon can enter device-private. The
+    // session can establish absence when the path is visible, but a denied
+    // lookup tells it nothing. In either case a present enrollment requires
+    // the daemon's public key and the full certificate check below.
+    let absent = match paths.device_key_ownership {
         DeviceKeyOwnership::File => match fs::metadata(&paths.device_privkey) {
-            Ok(metadata) => metadata.is_file(),
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                return Err(PersistError::Io(io::Error::new(
-                    error.kind(),
-                    format!(
-                        "enrolled device key at {} is not accessible: {error}",
-                        paths.device_privkey.display()
-                    ),
-                )));
-            }
-            Err(_) => false,
+            Ok(metadata) => !metadata.is_file(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => false,
+            Err(error) => return Err(error.into()),
         },
         #[cfg(any(
             target_os = "macos",
             target_os = "android",
             all(test, target_os = "linux")
         ))]
-        DeviceKeyOwnership::PlatformStore => holds_device_key(paths)?,
+        DeviceKeyOwnership::PlatformStore => !holds_device_key(paths)?,
     };
-    if !held {
+    if absent {
         return Ok(false);
     }
     let device = device_public_key(paths)?;
-    // A primary device can admit further devices. That is an ordinary
-    // machine, not one the imager already enrolled, so first-boot
-    // provisioning must still run
-    // for each OS user: it verifies the certificate, and renews one that
-    // is due before it is ever refused for having expired.
+    // Primary devices go through per-account provisioning and renewal.
     if cert.capabilities.can_admit_devices {
         return Ok(false);
     }

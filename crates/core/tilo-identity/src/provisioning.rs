@@ -1042,15 +1042,13 @@ pub fn device_certificate_clock_refusal(
     tilo_user_identity::CertificateClockError::of(&cert, now_ns, &error)
 }
 
-/// Why an enrolled device's identity cannot be used. A certificate refused
-/// for the clock's reading alone keeps its
-/// [`tilo_user_identity::CertificateClockError`], so startup tells a wrong
-/// clock apart from a broken identity and never offers to replace one that
-/// is intact.
+/// A daemon outage or a wrong clock prevents verification without proving
+/// the identity is damaged. Keep those errors out of identity recovery.
 fn joined_device_unusable(paths: &IdentityPaths, error: persist::PersistError) -> io::Error {
     match error {
         persist::PersistError::Io(error)
-            if tilo_user_identity::CertificateClockError::in_io(&error).is_some() =>
+            if error.kind() == io::ErrorKind::NotConnected
+                || tilo_user_identity::CertificateClockError::in_io(&error).is_some() =>
         {
             error
         }
@@ -2278,7 +2276,7 @@ mod tests {
             let identity_dir = dir.path().join("identity");
             let paths = IdentityPaths::under(dir.path().join("system"));
             let (device, _) = persist::load_or_create_device_key(&paths).unwrap();
-            let _taken = persist::take_device_key(&paths).unwrap();
+            let taken = persist::take_device_key(&paths).unwrap();
             let mut cert = DeviceCert {
                 user_public_key: root.verifying_key().to_bytes(),
                 device_public_key: device.verifying_key().to_bytes(),
@@ -2327,6 +2325,17 @@ mod tests {
             write_record([7; 32]);
             let error = verify_collaboration_identity(&identity_dir, &paths, 2_000).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+            // The installed session cannot enter device-private. With the
+            // daemon offline it must report the outage, never a damaged or
+            // missing enrollment that would offer to replace this person.
+            write_record(root.verifying_key().to_bytes());
+            drop(taken);
+            let private = paths.device_privkey.parent().unwrap();
+            fs::set_permissions(private, fs::Permissions::from_mode(0o000)).unwrap();
+            let result = verify_collaboration_identity(&identity_dir, &paths, 2_000);
+            fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotConnected);
         }
 
         phase an_enrolled_session_takes_up_its_person_as_a_joined_device;
