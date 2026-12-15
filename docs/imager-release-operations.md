@@ -24,6 +24,15 @@ and checks it is complete, with every checksum
 the files and publishes nothing. A break shows on the day it happens and t
 bisects it.
 
+## Check first login before building a disk
+
+Run `t cargo test --locked -p tilo-session --test it_layout setup_walk::keyboard_defers_media_and_takes_the_tour`
+when changing setup or keyboard focus. This starts a headless session and
+drives the same keys as the installed guest from backup through the desktop.
+It creates a test identity in memory and checks that deferring optional media
+leaves the download alone. Use the full cycle to verify that an interrupted
+login returns to the right step on disk.
+
 ## Check the installer host before building an OS
 
 Run `t test medium/preflight-aarch64 medium/preflight-x86_64` or name just

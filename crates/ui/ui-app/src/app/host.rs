@@ -1018,16 +1018,6 @@ fn lay_out_window(
         return None;
     }
     app.layout.unsettled_frames = 0;
-    // The default controls the tree shows now are the ones a later tree is compared against: a
-    // default this pass brought in is new only once, however many passes settled it.
-    if must_compute || recomposed || remounted {
-        app.layout.defaults_shown = app
-            .tree()
-            .default_focus_controls(&app.focusable_order)
-            .into_iter()
-            .map(|(identity, _)| identity)
-            .collect();
-    }
     let marked = tilo_ui_base::widget::counts::read();
     let pass = runtime::LayoutPass {
         rebuilt: structure_rebuilt || recomposed,
@@ -1098,15 +1088,18 @@ fn lay_out_window(
         // control this pass replaced. A control the person is still in that survived the pass
         // kept the keyboard above, and a default the window already showed is no new place to
         // put it.
+        // Compare against the last settled tree. Before update_focusable_order the old
+        // node IDs can already point at the new buttons in the rebuilt tree.
+        let defaults = app.tree().default_focus_controls(&app.focusable_order);
         let arrived = if seated.is_none() && app.input.keyboard_held {
-            app.tree()
-                .default_focus_controls(&app.focusable_order)
-                .into_iter()
+            defaults
+                .iter()
                 .find(|(identity, _)| !app.layout.defaults_shown.contains(identity))
-                .map(|(_, node)| node)
+                .map(|(_, node)| *node)
         } else {
             None
         };
+        app.layout.defaults_shown = defaults.into_iter().map(|(identity, _)| identity).collect();
         if let Some(target) = arrived {
             app.set_focused_node(Some(target));
         }

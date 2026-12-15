@@ -139,12 +139,67 @@ fn rect_of(session: &mut Session, name: &str) -> (f64, f64, f64, f64) {
 /// From the first page to the backup step: create an identity, having accepted that it is the
 /// person's to protect.
 fn to_backup(session: &mut Session) {
+    create_identity(session);
+    shows(session, BACKUP_STEP);
+}
+
+fn create_identity(session: &mut Session) {
     shows(session, INTRO);
     press(session, CREATE_NEW);
     shows(session, PROTECT);
     press(session, UNDERSTOOD);
     press(session, CREATE);
-    shows(session, BACKUP_STEP);
+}
+
+/// Exercise the installed guest's keyboard route before building a disk. Only the identity
+/// minter and the optional system download are substituted.
+#[test]
+fn keyboard_defers_media_and_takes_the_tour() {
+    use crate::common::KEY_ENTER;
+    use crate::common::helpers::chord;
+    use crate::common::switcher::{KEY_LEFTSHIFT, KEY_TAB};
+    use os_actions::codec_pack::CodecPackStatus;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tilo_onboarding_session::ceremony::CodecSetup;
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (ceremony, _home) = ceremony();
+    let requested = Arc::new(AtomicBool::new(false));
+    let worker = Arc::clone(&requested);
+    let codecs = CodecSetup::with(
+        Arc::new(|| CodecPackStatus::parse(r#"{"state":"not-installed"}"#)),
+        Arc::new(move |_| {
+            worker.store(true, Ordering::Relaxed);
+            Ok(())
+        }),
+    );
+    let mut session = session_with(ceremony.with_codec_setup(codecs));
+    create_identity(&mut session);
+    shows(&mut session, BACKUP_OFFERED);
+    for code in [KEY_TAB, KEY_TAB, KEY_TAB, KEY_ENTER] {
+        key(&mut session, code);
+    }
+    assert!(offers(&session, "Not now"));
+    key(&mut session, KEY_ESCAPE);
+    assert!(offers(&session, "Take a tour"));
+    chord(&mut session, &[KEY_LEFTSHIFT, KEY_TAB]);
+    for title in [
+        "Everything is close at hand",
+        "A place for each kind of work",
+        "Sharing stays deliberate",
+        "Your first five minutes",
+    ] {
+        key(&mut session, KEY_ENTER);
+        assert!(
+            says(&session, title),
+            "Return should show {title:?}, got {:?}",
+            session.accessible_labels()
+        );
+    }
+    key(&mut session, KEY_ENTER);
+    assert!(!session.setup_up(), "the tour gives the desktop back");
+    assert!(!requested.load(Ordering::Relaxed), "no download requested");
 }
 
 /// From the first page to the desktop: create an identity, accept that it is the person's to
