@@ -698,11 +698,19 @@ pub fn apply_grant_draft(
     }
 }
 
-/// Revoke the grant or sandbox capability with id `id`, as `actor`.
+/// Revoke the grant or sandbox capability with id `id`, as `actor`. What was said of an agent on
+/// a device is never taken back here: it is answered only in the agent's row
+/// (`set-agent-device`), which only the person answers, and taken back, the device would let the
+/// agent in again.
 ///
 /// # Errors
 /// The workspace refused the revocation, saying why.
 pub fn apply_revoke(ws: &mut Workspace, actor: &str, id: &str) -> Result<PolicyEdit, Refusal> {
+    if tilo_action_policy::roles::agent_device_of(id).is_some() {
+        return Err(Refusal::NotPermitted(crate::desktop::i18n::t(
+            "workspace-settings-refused-agent-device",
+        )));
+    }
     let now = tilo_clock::unix_now();
     if ws.sandbox.iter().any(|cap| cap.id == id) {
         return sandbox::revoke_as_at(&ws.policy, &mut ws.sandbox, actor, id, now);

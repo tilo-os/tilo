@@ -946,3 +946,15 @@ pub fn install_signed_probe(store: &std::path::Path, app: &str, name: &str, site
         )
         .unwrap();
 }
+
+/// A copy of this test's program at `name` in `root`: a program of the login at a path of its own,
+/// which nobody answers for as they answer for this test's own.
+pub fn program_copy(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = root.join(name);
+    std::fs::copy(std::env::current_exe().expect("this test"), &program)
+        .expect("a copy of this test's program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .expect("the copy runs");
+    std::fs::canonicalize(&program).expect("the copy's path")
+}

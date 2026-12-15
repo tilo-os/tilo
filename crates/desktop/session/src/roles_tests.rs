@@ -313,6 +313,83 @@ fn a_refused_grant_change_says_why_and_keeps_the_grant() {
     );
 }
 
+/// What the person said of their agent on a device is answered only in the agent's row: the
+/// sheet's own revoke refuses to take back their "Keep it off", saying where it is changed, and the
+/// workspace keeps it. Taken back, the device would let the agent in again.
+#[test]
+fn the_sheets_revoke_does_not_take_back_an_agent_kept_off_a_device() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = a_listed_session();
+    let person = session.person.clone();
+    let workspace_id = session.workspace_id;
+    let kept_off = tilo_action_policy::roles::agent_device_grant(
+        &workspace_id.to_string(),
+        ("helper", &person),
+        &[7; 32],
+        tilo_action_policy::Answer::Deny,
+        &person,
+    );
+    let id = kept_off.id.clone();
+    let view = session
+        .session()
+        .shared
+        .view
+        .clone()
+        .expect("the session reads the workspace the daemon holds");
+    tilo_session_client::membership::Membership::of(&*view, workspace_id)
+        .commit(&Change::Grant(kept_off))
+        .block_on()
+        .expect("the person keeps their agent off a device");
+    let held = |session: &mut ListedSession| {
+        session.session().handle().read(|tree| {
+            tree.workspaces
+                .first()
+                .is_some_and(|ws| ws.policy.grants.iter().any(|grant| grant.id == id))
+        })
+    };
+    session.frames_until(|session| held(session));
+    assert!(
+        held(&mut session),
+        "the workspace holds the person's answer"
+    );
+    settings_sheet(&mut session);
+    // The sheet's revoke asks first: the person said yes to it.
+    let revoke = tilo_device_surfaces::workspace_settings::WorkspaceSettingsEffect::Revoke {
+        grant: id.as_str().to_owned(),
+    };
+    {
+        use tilo_resource::Effect as _;
+        let started = session
+            .session()
+            .shared
+            .services
+            .borrow_mut()
+            .invoke_confirmed(
+                crate::workspace_settings::WORKSPACE_SETTINGS,
+                revoke.id(),
+                &revoke.arguments(),
+            );
+        assert!(
+            matches!(started, Some(Ok(_))),
+            "the settings take the confirmed revoke"
+        );
+    }
+    session.frames_until(|session| session.settings().notice.is_some());
+    let notice = session
+        .settings()
+        .notice
+        .expect("the sheet says the workspace refused it");
+    assert_eq!(
+        notice.detail.as_deref(),
+        Some(
+            tilo_session_core::desktop::i18n::t("workspace-settings-refused-agent-device").as_str()
+        ),
+        "the sheet says where it is changed"
+    );
+    session.frames();
+    assert!(held(&mut session), "the agent stays kept off");
+}
+
 /// A person the workspace took in is on this session's copy of it, in the part the workspace
 /// gives them, when the session comes back: the People tab shows the workspace's people, not
 /// only those this session put there.

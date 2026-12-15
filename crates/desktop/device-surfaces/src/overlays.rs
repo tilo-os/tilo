@@ -863,19 +863,19 @@ pub enum DirectoryEffect {
         key: String,
     },
     /// Open a workspace this computer holds
-    #[effect(own_device, kind = "read")]
+    #[effect(own_device, kind = "outside")]
     Open {
         #[param("The workspace, by its key in the list")]
         key: String,
     },
     /// Look a site up, or join with a link or an invitation code
-    #[effect(own_device, kind = "read")]
+    #[effect(own_device, kind = "outside")]
     Look {
         #[param("A site, a link or an invitation code")]
         text: String,
     },
     /// Join with a link or an invitation code
-    #[effect(own_device, kind = "read")]
+    #[effect(own_device, kind = "outside")]
     LinkOrCode {
         #[param("The link or code typed so far")]
         text: String,
@@ -1011,7 +1011,7 @@ pub enum InviteSheetEffect {
         invite: String,
     },
     /// Put the link on the clipboard
-    #[effect(own_device, kind = "read")]
+    #[effect(own_device, kind = "outside")]
     Copy {
         #[param("The link, as the sheet shows it")]
         link: String,

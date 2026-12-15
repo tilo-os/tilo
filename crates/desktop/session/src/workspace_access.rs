@@ -1423,6 +1423,13 @@ impl Served {
                 let mut edit =
                     tilo_session_core::desktop::workspace_settings::PolicyEdit::default();
                 if !workspace.policy.grants.contains(&grant) {
+                    // The answer replaces whatever the workspace said of the agent on the device,
+                    // under the id it has now or the one a device wrote it under before.
+                    edit.revoked = workspace.policy.revoke_grants_matching(|held| {
+                        tilo_action_policy::roles::agent_device_of(held.id.as_str())
+                            == Some((agent.as_str(), person.as_str(), device))
+                            && held.id != grant.id
+                    });
                     workspace.policy.grants.retain(|held| held.id != grant.id);
                     edit.granted.push(grant.id.clone());
                     workspace.policy.grants.push(grant);
@@ -2143,9 +2150,9 @@ fn agent_exceptions_of(workspace: &Workspace) -> Value {
 }
 
 /// The agents the workspace in front answers for on a device, each as its row lists it: the agent,
-/// its person, the device, whether it may use the device's own services, and whether `person` gave
-/// that answer, so they may give the other. A device lets its own person's agent on as it makes
-/// the agent its key; the person keeps it off here.
+/// its person, the device, whether it may use the device's own services or only looks at them,
+/// asking before it changes them, and whether `person` gave that answer, so they may give
+/// another. The person lets it on or keeps it off here.
 fn agent_devices_of(workspace: &Workspace, person: &str, now: u64) -> Value {
     let context = tilo_action_policy::Context::at_secs(now);
     let rows: Vec<Value> = workspace
@@ -2156,12 +2163,20 @@ fn agent_devices_of(workspace: &Workspace, person: &str, now: u64) -> Value {
         .filter_map(|grant| {
             let (agent, of, device) =
                 tilo_action_policy::roles::agent_device_of(grant.id.as_str())?;
+            let allows = grant.answer == tilo_action_policy::Answer::Allow;
+            // A grant a device wrote before its agents asked lets the agent look, whatever it says.
+            let full = allows
+                && grant.kinds == tilo_action_types::KindSet::ALL
+                && grant.id == tilo_action_policy::roles::agent_device_grant_id(agent, of, &device);
             Some(serde_json::json!({
                 "id": grant.id.as_str(),
                 "agent": agent,
                 "person": of,
                 "device": hex::encode(device),
-                "allowed": grant.answer == tilo_action_policy::Answer::Allow,
+                // An agent that only reads the device looks at it and asks before it changes
+                // anything there: letting it on gives it every kind of action unasked.
+                "allowed": full,
+                "looks": allows && !full,
                 "can_change": grant.granted_by.person_id() == Some(person),
             }))
         })
@@ -3579,5 +3594,64 @@ mod tests {
         let after = shares(&served);
         assert_eq!(after.len(), 1, "{after:?}");
         assert_eq!(after[0]["id"], serde_json::json!("bo-plan"));
+    }
+
+    /// Whether an agent may use a device is answered only in its row, by the person
+    /// (`set-agent-device`). The action that takes grants back refuses it, whoever calls: taken
+    /// back, the device would let the agent in again, and an agent kept off could undo it.
+    #[test]
+    fn taking_back_an_agents_answer_on_a_device_is_refused_and_it_stands() {
+        let mut tree = workspace_owned_by("ada");
+        let device = [7; 32];
+        let kept_off = tilo_action_policy::roles::agent_device_grant(
+            &tree.workspaces[0].policy.workspace,
+            ("helper", "ada"),
+            &device,
+            tilo_action_policy::Answer::Deny,
+            "ada",
+        );
+        let id = kept_off.id.clone();
+        tree.workspaces[0]
+            .policy
+            .change_all_as_at(
+                "ada",
+                vec![tilo_action_policy::Change::Grant(kept_off)],
+                tilo_clock::unix_now(),
+            )
+            .expect("the person keeps their agent off the device");
+        let handle = DesktopHandle::new(tree, 1);
+        let mut served = Served::new(
+            handle.clone(),
+            "ada".into(),
+            None,
+            None,
+            no_outside(),
+            MountMoves::default(),
+            None,
+            test_wake(),
+        );
+        let Err(refused) = served.invoke(
+            RESOURCE,
+            REVOKE,
+            &Map::from_iter([("id".to_owned(), serde_json::json!(id.as_str()))]),
+        ) else {
+            panic!("an agent's answer on a device is not taken back here");
+        };
+        assert_eq!(
+            refused,
+            ApiError::Failed(tilo_session_core::desktop::i18n::t(
+                "workspace-settings-refused-agent-device"
+            )),
+            "it says where the answer is changed"
+        );
+        served.poll();
+        assert!(
+            handle.read(|tree| tree.workspaces[0]
+                .policy
+                .grants
+                .iter()
+                .any(|grant| grant.id == id)),
+            "the agent stays kept off"
+        );
     }
 }

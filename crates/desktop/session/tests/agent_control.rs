@@ -81,16 +81,6 @@ fn a_program_needs_the_persons_consent_before_forwarding() {
     );
 }
 
-fn disposable_program(root: &Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-    let program = root.join("unconfirmed-agent");
-    std::fs::copy(std::env::current_exe().expect("this test"), &program)
-        .expect("a copy of this test's program");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-        .expect("the copy runs");
-    std::fs::canonicalize(&program).expect("the copy's path")
-}
-
 fn asking_program(program: &Path, test: &str, socket: &Path) -> std::process::Child {
     std::process::Command::new(program)
         .args(["--exact", test, "--nocapture", "--test-threads", "1", "-q"])
@@ -108,7 +98,7 @@ fn only_the_program_still_waiting_keeps_its_approval_card() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let socket = root.path().join("agent.sock");
-    let program = disposable_program(root.path());
+    let program = crate::common::helpers::program_copy(root.path(), "unconfirmed-agent");
     // A program can ask at login, before the person has opened any apps.
     let mut session = crate::common::api_session(root.path(), |_| Vec::new());
     let mut local = asking_program(&program, "agent_control::agent_program", &socket);
@@ -147,7 +137,7 @@ fn declined_program(test: &str, destination: Option<&str>) -> Value {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let socket = root.path().join("agent.sock");
-    let program = disposable_program(root.path());
+    let program = crate::common::helpers::program_copy(root.path(), "unconfirmed-agent");
     let mut session = crate::common::api_session(root.path(), |_| Vec::new());
 
     let mut connecting = asking_program(&program, test, &socket);

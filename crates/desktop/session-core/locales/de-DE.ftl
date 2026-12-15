@@ -468,6 +468,7 @@ workspace-settings-remove = Löschen
 workspace-settings-owner-only = Nur der Eigentümer des Arbeitsbereichs kann Berechtigungen ändern.
 workspace-settings-refused = Der Arbeitsbereich hat die Änderung abgelehnt
 workspace-settings-refused-own-role = Niemand ändert die eigene Rolle.
+workspace-settings-refused-agent-device = Ob ein Agent ein Gerät nutzen darf, änderst du in seiner Zeile unter Zugriff: „Das Gerät nutzen lassen“ oder „Davon fernhalten“.
 workspace-settings-refused-own-membership = Niemand entfernt sich selbst aus dem Arbeitsbereich.
 workspace-settings-agents-count = { $count ->
     [one] 1 Agent

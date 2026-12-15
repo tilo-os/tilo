@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tilo_api::daemon::{DaemonPlace, PEER_STATUS};
 
 use super::presence::Presence;
-use super::services::{Daemon, RuntimeActionProvider};
+use super::services::{Daemon, Dialled, RuntimeActionProvider};
 
 /// How long a holder starting waits for one that is leaving to let go.
 const TAKING_OVER: Duration = Duration::from_secs(20);
@@ -90,6 +90,7 @@ fn bridge_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 pub(crate) struct Socket {
     presence: Arc<Presence>,
     agents: crate::daemon::Endpoint<RuntimeActionProvider>,
+    daemon: std::sync::Weak<Daemon>,
 }
 
 impl Socket {
@@ -100,14 +101,30 @@ impl Socket {
     pub(crate) fn new(daemon: &Arc<Daemon>) -> std::io::Result<Arc<Self>> {
         let presence = Presence::new(daemon)?;
         Ok(Arc::new(Self {
-            agents: crate::daemon::agents_endpoint(daemon, Arc::clone(&presence)),
+            agents: crate::daemon::agents_endpoint(daemon, Arc::clone(&presence), Dialled::Vouched),
             presence,
+            daemon: Arc::downgrade(daemon),
         }))
+    }
+
+    /// The endpoint an agent's connection `dialled` names is served by.
+    fn agents_for(
+        &self,
+        dialled: Dialled,
+    ) -> Option<crate::daemon::Endpoint<RuntimeActionProvider>> {
+        match dialled {
+            Dialled::Vouched => Some(self.agents.clone()),
+            Dialled::Unvouched(pid) => Some(crate::daemon::agents_endpoint(
+                &self.daemon.upgrade()?,
+                Arc::clone(&self.presence),
+                Dialled::Unvouched(pid),
+            )),
+        }
     }
 }
 
-/// What takes an agent's connection, with what was read of it already.
-type Taker = Arc<dyn Fn(Stream, Vec<u8>) + Send + Sync>;
+/// What takes an agent's connection, with what was read of it already and who dialled it.
+type Taker = Arc<dyn Fn(Stream, Vec<u8>, Dialled) + Send + Sync>;
 
 /// How long an agent's connection waits for the person's part of the daemon to take it.
 const TAKEN_WITHIN: Duration = Duration::from_secs(30);
@@ -118,9 +135,10 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(30);
 pub(crate) struct Agents(Arc<(std::sync::Mutex<Option<Taker>>, std::sync::Condvar)>);
 
 impl Agents {
-    /// Hand `stream`, of which `read` was read already, to the person's part, waiting for it to
-    /// start; one that none takes in time is told why and closed.
-    pub(crate) fn take(&self, stream: Stream, read: Vec<u8>) {
+    /// Hand `stream`, of which `read` was read already and which `dialled` says who dialled, to
+    /// the person's part, waiting for it to start; one that none takes in time is told why and
+    /// closed.
+    pub(crate) fn take(&self, stream: Stream, read: Vec<u8>, dialled: Dialled) {
         let (slot, started) = &*self.0;
         let deadline = Instant::now()
             .checked_add(TAKEN_WITHIN)
@@ -145,7 +163,7 @@ impl Agents {
                 .map_or_else(|poisoned| poisoned.into_inner().0, |(taking, _)| taking);
         };
         drop(taking);
-        taker(stream, read);
+        taker(stream, read, dialled);
     }
 
     /// Hand every agent's connection to `taker` from now on.
@@ -164,7 +182,7 @@ impl Agents {
     #[cfg(test)]
     fn connect(&self) -> Stream {
         let (agent, served) = tilo_socket::pair().unwrap();
-        self.take(served, Vec::new());
+        self.take(served, Vec::new(), Dialled::Vouched);
         agent
     }
 }
@@ -602,11 +620,11 @@ async fn serve_device(
 /// runtime's workers are free.
 fn taking(socket: Arc<Socket>) -> Taker {
     let runtime = tokio::runtime::Handle::current();
-    Arc::new(move |stream, read| {
+    Arc::new(move |stream, read, dialled| {
         let (socket, runtime) = (Arc::clone(&socket), runtime.clone());
         let started = std::thread::Builder::new()
             .name("tilo-connection".to_owned())
-            .spawn(move || first_request(stream, read, &socket, &runtime));
+            .spawn(move || first_request(stream, (read, dialled), &socket, &runtime));
         if let Err(error) = started {
             tracing::warn!(%error, "a connection to this daemon could not be served");
         }
@@ -616,7 +634,12 @@ fn taking(socket: Arc<Socket>) -> Taker {
 /// Serve `stream`, a connection [`taking`] took with `read` read of it already: its first request is read here, and one
 /// asking how the peer stands ([`PEER_STATUS`]) is answered here; any other is an agent's, served by `socket`'s agents'
 /// endpoint from there on.
-fn first_request(stream: Stream, read: Vec<u8>, socket: &Socket, runtime: &tokio::runtime::Handle) {
+fn first_request(
+    stream: Stream,
+    (read, dialled): (Vec<u8>, Dialled),
+    socket: &Socket,
+    runtime: &tokio::runtime::Handle,
+) {
     use std::io::{BufRead as _, Read as _, Write as _};
     let Ok(reading) = stream.try_clone() else {
         return;
@@ -652,7 +675,9 @@ fn first_request(stream: Stream, read: Vec<u8>, socket: &Socket, runtime: &tokio
     let mut read = first.into_bytes();
     read.extend_from_slice(reader.buffer());
     drop(reader);
-    socket.agents.serve(stream, read, None);
+    if let Some(agents) = socket.agents_for(dialled) {
+        agents.serve(stream, read, None);
+    }
 }
 
 /// How long `tilo status` waits for the runtime to say how the peer stands before it is answered
@@ -1219,8 +1244,9 @@ mod tests {
 
         // Another agent of the person's, connected under a key of its own.
         let (theirs, served) = tilo_socket::pair().unwrap();
-        let endpoint = crate::daemon::agents_endpoint(&daemon, Arc::clone(&socket.presence))
-            .with_sessions(daemon.agent_sessions("another agent"));
+        let endpoint =
+            crate::daemon::agents_endpoint(&daemon, Arc::clone(&socket.presence), Dialled::Vouched)
+                .with_sessions(daemon.agent_sessions("another agent", Dialled::Vouched));
         std::thread::spawn(move || endpoint.serve(served, Vec::new(), None));
         let mut other = Agent::over(theirs);
         let (listed, failed) = other.tool("tilo_ls", &json!({"path": ""}));

@@ -12,14 +12,16 @@
 //! The grant is written once. An answer the person gave since, denying the agent the device,
 //! stands: admitting the agent again never overrides it.
 
-use tilo_action_policy::roles::{agent_device_grant, agent_device_grant_id};
+use tilo_action_policy::roles::{agent_device_grant, agent_device_of};
 use tilo_action_policy::{Answer, Change};
 use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_workspace_service::workspaces::Workspaces;
 
-/// Give the agent `caller` acts as this device in `workspace`, where this device is one of its
-/// person's own and the workspace holds no answer for the agent here yet: the person's own act on
-/// their device, made as it makes the agent its key. Whether the grant was written now.
+/// Let the agent `caller` acts as look at this device in `workspace`, where this device is one of
+/// its person's own and the workspace holds no answer for the agent here yet: the person's own act
+/// on their device, made as it makes the agent its key. The agent reads what the device keeps for
+/// them and asks them before it changes any of it, until they let it use the device in Access.
+/// Whether the grant was written now.
 ///
 /// # Errors
 /// The workspace is not held here, or did not take the grant.
@@ -42,11 +44,16 @@ pub async fn grant_device_once(
         .policy_of(workspace)
         .await
         .ok_or_else(|| format!("this device holds no workspace {workspace}"))?;
-    let id = agent_device_grant_id(agent, person, &device);
-    if policy.grants.iter().any(|grant| grant.id == id) {
+    let held = |grant: &tilo_action_policy::Grant| {
+        agent_device_of(grant.id.as_str()) == Some((agent.as_str(), person, device))
+    };
+    if policy.grants.iter().any(held) {
         return Ok(false);
     }
-    let grant = agent_device_grant(workspace, (agent, person), &device, Answer::Allow, person);
+    let grant = tilo_action_policy::Grant {
+        kinds: tilo_action_types::KindSet::READ,
+        ..agent_device_grant(workspace, (agent, person), &device, Answer::Allow, person)
+    };
     workspaces
         .commit_own_change(
             workspace,

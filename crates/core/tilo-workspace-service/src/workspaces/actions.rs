@@ -5946,6 +5946,7 @@ mod surface_tests {
                     { "name": "person", "type": "text", "title": "The person it works for, by their person id." },
                     { "name": "device", "type": "text", "title": "The device, by its key in hex." },
                     { "name": "allowed", "type": "bool", "title": "Whether the agent may use the device." },
+                    { "name": "looks", "type": "bool", "title": "Whether the agent only looks at the device, asking before it changes anything there." },
                     { "name": "can_change", "type": "bool", "title": "Whether the person reading gave the answer, so may give the other." },
                 ],
             },

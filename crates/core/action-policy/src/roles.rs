@@ -871,23 +871,34 @@ pub fn reaches_device(
     let node = TreePath::workspace(workspace).resource(device_resource(device));
     let on_the_device = |answer: Answer, by: Option<&str>| {
         grants.iter().any(|grant| {
+            // A device let an agent do everything there unasked once; such a grant lets it read.
+            let kinds = if answer == Answer::Allow && grant.id.as_str().starts_with(WRITTEN_UNASKED)
+            {
+                KindSet::READ
+            } else {
+                grant.kinds
+            };
             grant.grantee == *grantee
                 && grant.node == node
                 && grant.answer == answer
                 && by.is_none_or(|by| grant.granted_by.person_id() == Some(by))
-                && kind.is_none_or(|kind| grant.kinds.contains(kind))
+                && kind.is_none_or(|kind| kinds.contains(kind))
                 && grant.is_live(cx)
         })
     };
     on_the_device(Answer::Allow, given_by) && !on_the_device(Answer::Deny, None)
 }
 
+/// Where the grants letting an agent reach a device were kept while a device wrote one letting
+/// its person's agent do everything there unasked: each still names the agent, and lets it read.
+const WRITTEN_UNASKED: &str = "device-agent:";
+
 /// The id of the grant letting `agent`, acting for `person`, reach `device`: one per agent and
 /// device, so the person's answer replaces it rather than adding a second.
 #[must_use]
 pub fn agent_device_grant_id(agent: &str, person: &str, device: &[u8; 32]) -> GrantId {
     GrantId(format!(
-        "device-agent:{}:{}",
+        "agent-device:{}:{}",
         crate::agent_answers::agent_key(agent, person),
         hex::encode(device)
     ))
@@ -897,7 +908,9 @@ pub fn agent_device_grant_id(agent: &str, person: &str, device: &[u8; 32]) -> Gr
 /// agent reach a device ([`agent_device_grant_id`]).
 #[must_use]
 pub fn agent_device_of(id: &str) -> Option<(&str, &str, [u8; 32])> {
-    let rest = id.strip_prefix("device-agent:")?;
+    let rest = id
+        .strip_prefix("agent-device:")
+        .or_else(|| id.strip_prefix(WRITTEN_UNASKED))?;
     let (agent_key, device) = rest.rsplit_once(':')?;
     let (person, agent) = agent_key.split_once('/')?;
     let device = <[u8; 32]>::try_from(hex::decode(device).ok()?).ok()?;

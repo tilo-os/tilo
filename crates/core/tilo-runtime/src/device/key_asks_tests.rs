@@ -27,24 +27,7 @@ fn a_program_tilo_cannot_vouch_for_is_asked_before_the_device_key_is_used() {
         let actions = DeviceActions::at(&socket);
         std::thread::spawn(move || actions.ask_followed(action, args).map_err(|e| e.message))
     };
-    let answer = |about: &str, resolution: Offer| -> Asked {
-        let bound = Instant::now() + hang_bound();
-        let asked = loop {
-            let mut waiting = asks.store.waiting_in(&asks.workspace).into_iter();
-            if let Some(waiting) = waiting.find(|it| it.asked.facts.words.contains(about)) {
-                break waiting.asked;
-            }
-            assert!(Instant::now() < bound, "the person was asked");
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        let mut answer = Resolve::default();
-        (answer.resolution, answer.choice) =
-            (resolution, (resolution == Offer::Approve).then_some(0));
-        let answered = asks.store.resolve(&asked.record, &asks.asking, &answer);
-        let done = answered.wait_timeout(hang_bound());
-        done.map_err(drop).unwrap().unwrap().unwrap();
-        asked
-    };
+    let answer = |about: &str, resolution: Offer| person_answers(&asks, about, resolution);
     let vault = |name: &str, bytes: &str| json!({"salt": hex::encode([7; 32]), "account": "ada", name: bytes});
 
     // Saving, followed by its own id as a program does: the card names the program and what it
@@ -96,5 +79,83 @@ fn a_program_tilo_cannot_vouch_for_is_asked_before_the_device_key_is_used() {
     let mut signed = recorded.filter(|kept| kept.request.target.address.action == SIGN);
     let by = signed.next().expect("the signature is recorded").caller;
     assert_eq!(by.handed_program(), Some(program.as_str()));
+    running.stop().unwrap();
+}
+
+/// The person answers `resolution` on their devices to the question whose words hold `about`,
+/// once `asks` asks it: what they were asked.
+pub(crate) fn person_answers(asks: &super::KeyAsks, about: &str, resolution: Offer) -> Asked {
+    let bound = Instant::now()
+        .checked_add(hang_bound())
+        .expect("the bound is a time");
+    let asked = loop {
+        let mut waiting = asks.store.waiting_in(&asks.workspace).into_iter();
+        if let Some(waiting) = waiting.find(|it| it.asked.facts.words.contains(about)) {
+            break waiting.asked;
+        }
+        assert!(Instant::now() < bound, "the person was asked");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut answer = Resolve::default();
+    (answer.resolution, answer.choice) = (resolution, (resolution == Offer::Approve).then_some(0));
+    let answered = asks.store.resolve(&asked.record, &asks.asking, &answer);
+    let done = answered.wait_timeout(hang_bound());
+    done.map_err(drop).unwrap().unwrap().unwrap();
+    asked
+}
+
+/// What a program asking to work as the person's agent is asked with.
+pub(crate) const AS_YOUR_AGENT: &str = "wants to work as your agent here";
+
+const AGENT_TEST: &str = "device::key_asks::tests::a_program_tilo_cannot_vouch_for_is_asked_before_it_works_as_the_persons_agent";
+
+/// This test's own process dials the person-run daemon's socket as an agent, as `tilo mcp` from a
+/// terminal does: no linked shell and no app Tilo launched. It is served nothing until the person
+/// answers on their devices: their no refuses it in words, and their yes lets it in.
+#[test]
+fn a_program_tilo_cannot_vouch_for_is_asked_before_it_works_as_the_persons_agent() {
+    use std::io::{BufRead as _, Write as _};
+    let Some(profile) = crate::device::services::tests::isolated_root(AGENT_TEST) else {
+        return;
+    };
+    let running = crate::daemon::Running::start(&profile).unwrap();
+    let daemon = running.services(Duration::from_secs(60)).unwrap();
+    let asks = daemon.key_asks().expect("this computer keeps asked calls");
+    let socket = running.native_socket().to_owned();
+    let initialized = move || {
+        let agent = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        agent.set_read_timeout(Some(hang_bound())).unwrap();
+        writeln!(&agent, "{}", tilo_api::daemon::AGENT_LINE).unwrap();
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "Claude Code", "version": "1"}}});
+        writeln!(&agent, "{hello}").unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(&agent)
+            .read_line(&mut line)
+            .unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+
+    let declined = std::thread::spawn(initialized.clone());
+    let asked = person_answers(&asks, AS_YOUR_AGENT, Offer::Decline);
+    let program = super::super::local::program_of(Some(std::process::id()));
+    assert!(matches!(&asked.facts.by, AskedBy::Program { name, .. } if *name == program));
+    let refused = declined.join().unwrap();
+    assert!(
+        refused.get("result").is_none()
+            && refused["error"]["message"]
+                .as_str()
+                .is_some_and(|words| words.contains("You didn't allow this")),
+        "declined, the agent is refused in words and served nothing: {refused}"
+    );
+
+    let allowed = std::thread::spawn(initialized);
+    person_answers(&asks, AS_YOUR_AGENT, Offer::Approve);
+    let admitted = allowed.join().unwrap();
+    assert_eq!(
+        admitted["result"]["serverInfo"]["name"], "tilo-runtime",
+        "let in, the agent is served: {admitted}"
+    );
     running.stop().unwrap();
 }

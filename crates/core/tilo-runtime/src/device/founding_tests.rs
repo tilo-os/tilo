@@ -1028,7 +1028,7 @@ fn a_person_gaining_a_server_is_served_through_it_at_once() {
     let line = home.line.clone();
 
     // An agent's `tilo mcp` connected before the move, and stays connected.
-    let (connected, init) = agent_initialized(&socket);
+    let (connected, init) = agent_initialized(&socket, &running);
     assert_eq!(
         init["result"]["serverInfo"]["name"], "tilo-runtime",
         "the person's part answers the agent: {init}"
@@ -1094,7 +1094,7 @@ fn a_person_gaining_a_server_is_served_through_it_at_once() {
     );
 
     // An agent's call is answered by the part that started, not refused as not started.
-    let (agent, init) = agent_initialized(&socket);
+    let (agent, init) = agent_initialized(&socket, &running);
     assert_eq!(
         init["result"]["serverInfo"]["name"], "tilo-runtime",
         "the person's part answers the agent: {init}"
@@ -1121,7 +1121,7 @@ fn a_person_gaining_a_server_is_served_through_it_at_once() {
         who["home"]["server_cert"], named,
         "a fresh start enters through the person's server: {who}"
     );
-    let (agent, init) = agent_initialized(&socket);
+    let (agent, init) = agent_initialized(&socket, &running);
     assert_eq!(
         init["result"]["serverInfo"]["name"], "tilo-runtime",
         "the person's part started afresh answers the agent: {init}"
@@ -1696,7 +1696,7 @@ fn a_move_to_the_persons_server_keeps_their_part_and_its_calls() {
     // the cursor it answered. Who is here changes with the move (the person's devices are then
     // present through their server), which answers the call it falls in; the watch goes on until
     // its whole time has run, and its last call is answered by running out its wait.
-    let (agent, init) = agent_initialized(&socket);
+    let (agent, init) = agent_initialized(&socket, &running);
     assert_eq!(
         init["result"]["serverInfo"]["name"], "tilo-runtime",
         "the person's part answers the agent: {init}"
@@ -1796,7 +1796,7 @@ fn a_move_to_the_persons_server_keeps_their_part_and_its_calls() {
 
     // A call asked during the move is answered at once, by the same part.
     let asked = std::time::Instant::now();
-    let (during, init) = agent_initialized(&socket);
+    let (during, init) = agent_initialized(&socket, &running);
     assert_eq!(
         init["result"]["serverInfo"]["name"], "tilo-runtime",
         "the person's part answers an agent during the move: {init}"
@@ -1998,8 +1998,29 @@ fn device_call(socket: &Path, action: &str, args: Value) -> tilo_actions::remote
 }
 
 /// An agent's `tilo mcp` connection to the person's part, as the native endpoint hands it over,
-/// and the answer to its `initialize`.
-fn agent_initialized(socket: &Path) -> (std::os::unix::net::UnixStream, Value) {
+/// and the answer to its `initialize`: this test's process is no caller Tilo vouches for, so the
+/// person `running` asks lets it in on their devices.
+fn agent_initialized(
+    socket: &Path,
+    running: &crate::daemon::Running,
+) -> (std::os::unix::net::UnixStream, Value) {
+    let asks = running
+        .services(Duration::from_secs(120))
+        .unwrap()
+        .key_asks()
+        .expect("this computer keeps asked calls");
+    let socket = socket.to_owned();
+    let initializing = std::thread::spawn(move || agent_initializing(&socket));
+    crate::device::key_asks::tests::person_answers(
+        &asks,
+        crate::device::key_asks::tests::AS_YOUR_AGENT,
+        tilo_actions::remote::asked::Offer::Approve,
+    );
+    initializing.join().unwrap()
+}
+
+/// [`agent_initialized`], before anybody is asked.
+fn agent_initializing(socket: &Path) -> (std::os::unix::net::UnixStream, Value) {
     let agent = std::os::unix::net::UnixStream::connect(socket).unwrap();
     agent
         .set_read_timeout(Some(tilo_test_env::hang_bound()))

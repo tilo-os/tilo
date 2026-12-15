@@ -373,6 +373,16 @@ pub(super) fn answered_resources(value: &Value) -> Vec<String> {
     }
 }
 
+/// A call that ended without its answer, with why where it says (the person declined it): the
+/// agent reads their no.
+fn cancelled(value: &Value) -> String {
+    value
+        .pointer("/update/message")
+        .and_then(Value::as_str)
+        .filter(|message| !message.trim().is_empty())
+        .map_or_else(|| "cancelled".to_owned(), |why| format!("cancelled: {why}"))
+}
+
 /// What an invocation's final update says, as an agent reads it.
 pub(super) fn outcome(value: &Value) -> Reply {
     let state = value
@@ -426,7 +436,7 @@ pub(super) fn outcome(value: &Value) -> Reply {
                 .unwrap_or_default();
             format!("failed: {code}: {message}")
         }
-        "cancelled" => "cancelled".to_owned(),
+        "cancelled" => cancelled(value),
         "item" | "progress" => {
             // What it waits on, where the host said (the person's answer,
             // say), else that it runs.

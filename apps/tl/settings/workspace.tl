@@ -494,31 +494,29 @@ view workspace_pane() {
     }
     if not access.agent_devices.is_empty() {
         ui.Section("Agents on devices") {
-            ui.Text(
-                "An agent uses a device's own settings, windows and terminals only where the device's person lets it. Your own device lets your agent on as you start it there; keep it off here and it stays off.",
-                role: .caption,
-                secondary: true,
-            )
             for one in access.agent_devices {
                 ui.ListRow(
                     "{agent_name(one.agent)} on {device_name(access, one.device)}",
-                    note: if one.allowed { "May use it" } else { "Kept off" },
+                    note: if one.allowed {
+                        "May use it"
+                    } else if one.looks { "Asks before changing" } else { "Kept off" },
                     icon: .bot,
                 ) {
                     trailing: {
                         if one.can_change {
-                            if one.allowed {
-                                ui.Button("Keep it off", icon: .ban, size: .small) {
-                                    on press: workspace.access.set_agent_device(
-                                        id: one.id,
-                                        allowed: false,
-                                    )
-                                }
-                            } else {
+                            if not one.allowed {
                                 ui.Button("Let it use the device", size: .small) {
                                     on press: workspace.access.set_agent_device(
                                         id: one.id,
                                         allowed: true,
+                                    )
+                                }
+                            }
+                            if one.allowed or one.looks {
+                                ui.Button("Keep it off", icon: .ban, size: .small) {
+                                    on press: workspace.access.set_agent_device(
+                                        id: one.id,
+                                        allowed: false,
                                     )
                                 }
                             }

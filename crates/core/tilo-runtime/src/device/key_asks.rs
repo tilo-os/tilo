@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde_json::Value;
-use tilo_actions::remote::asked::{AskedBy, AskedDispatch, AskedFacts, AskedRecords};
+use tilo_actions::remote::asked::{AskedBy, AskedDispatch, AskedFacts, AskedRecords, RecordRef};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, Completer, InvocationState, InvokeArgument,
-    InvokeRequest, pending,
+    InvokeRequest, Pending, RemoteActionTarget, pending,
 };
 use tilo_actions::{ActionOutput, InvocationId, InvocationUpdate};
 use tilo_device_identity::login::{OPEN_VAULT, SEAL_VAULT, SIGN};
@@ -22,6 +22,23 @@ use tilo_remote_actions::asked::AskedStore;
 use crate::i18n::{t, t_args};
 
 const DISPATCH: &str = "device-key";
+/// What a program asking to work as the person's agent is kept as asking for.
+const AGENTS: &str = "agents";
+const LET_IN: &str = "letIn";
+/// How long a connection asking to work as the person's agent waits for their answer before it
+/// is told they are still asked: within the time a connection's session is made in.
+const LET_IN_WITHIN: Duration = Duration::from_secs(25);
+
+/// A question put to the person: where it is kept, its answer, and the call kept.
+type Asking = (RecordRef, Answered, InvokeRequest);
+
+/// A program process, by its pid and the kernel's start time for it.
+type Process = (u32, Option<u64>);
+
+/// The person's answer a question waits for: the choice an approve picked, or the words that
+/// refuse.
+type Answered = Pending<Result<usize, String>>;
+
 const ANSWERED_WITHIN: Duration = Duration::from_secs(300);
 
 /// The words asking for `action`.
@@ -39,6 +56,9 @@ pub(crate) struct KeyAsks {
     records: Arc<dyn AskedRecords>,
     /// The questions waiting: the choice an approve picked, or the words that refuse.
     answers: Mutex<HashMap<InvocationId, Completer<Result<usize, String>>>>,
+    /// The program processes asking to work as the person's agent, by pid and the kernel's start
+    /// time for it (another process that reuses the pid is another): the answer each waits for.
+    letting_in: Mutex<HashMap<Option<Process>, Answered>>,
     /// The person, and this device as it asks them.
     asking: Caller,
     workspace: String,
@@ -64,6 +84,7 @@ impl KeyAsks {
                 .told(store.for_dispatch(DISPATCH, me.clone())),
             store,
             answers: Mutex::default(),
+            letting_in: Mutex::default(),
             asking: Caller::authenticated(cert.user_public_key, cert.device_public_key),
             workspace: tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key),
             computer: cert.device_label,
@@ -84,6 +105,67 @@ impl KeyAsks {
     ) -> Result<InvocationUpdate, String> {
         let (invocation, action) = (request.invocation, &request.target.address.action);
         let words = asked_for(action).ok_or("no question asks for this")?;
+        let program = super::local::program_of(pid);
+        let (at, answered, kept) = self.ask(request.target.clone(), pid, words)?;
+        let (me, waiting) = (Arc::downgrade(self), at.waiting(invocation));
+        follow(waiting.clone());
+        answered.then(move |answer| {
+            let update = match answer.unwrap_or_else(|| Err(t("asked-program-unanswered"))) {
+                Ok(_) => run(),
+                Err(words) => super::ticket::failed_as(invocation, "declined", &words),
+            };
+            if let Some(me) = me.upgrade() {
+                me.record(&program, &kept, &update);
+            }
+            follow(update);
+        });
+        Ok(waiting)
+    }
+
+    /// Wait a while for the person's answer about program process `pid`, which asks to work as
+    /// their agent: `Ok` once they let it in, the words that refuse it otherwise, or that they
+    /// are still asked. A process is asked once while they decide, however often it connects
+    /// again, and each yes lets one connection in.
+    pub(crate) fn let_in(&self, pid: Option<u32>) -> Result<(), String> {
+        let process = pid.map(|pid| (pid, tilo_process::start_time(pid)));
+        let asked = self.letting_in.lock_recover().remove(&process);
+        let answered = if let Some(answered) = asked {
+            answered
+        } else {
+            let target = RemoteActionTarget {
+                provider: tilo_device_identity::login::PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new(AGENTS, LET_IN),
+            };
+            self.ask(target, pid, "asked-program-agent")?.1
+        };
+        match answered.wait_timeout(LET_IN_WITHIN) {
+            Ok(answer) => answer
+                .unwrap_or_else(|| Err(t("asked-program-unanswered")))
+                .map(drop),
+            Err(answered) => {
+                let mut letting_in = self.letting_in.lock_recover();
+                // An answer is kept for the process to come back for, so only while it runs.
+                letting_in.retain(|held, _| {
+                    held.is_none_or(|(pid, start)| tilo_process::start_time(pid) == start)
+                });
+                letting_in.insert(process, answered);
+                drop(letting_in);
+                Err(t("asked-agent-waiting"))
+            }
+        }
+    }
+
+    /// Put to the person, in the words `words` names, that program process `pid` asks for the call
+    /// at `target`: where it is kept, its answer, and the call kept, which names nothing of what
+    /// the program sent.
+    fn ask(
+        &self,
+        target: RemoteActionTarget,
+        pid: Option<u32>,
+        words: &str,
+    ) -> Result<Asking, String> {
+        // Asked from a connection's own thread too, which runs on no runtime of its own.
+        let _entered = tilo_rt::part().handle().enter();
         let image = pid.and_then(super::local::image_of).map(|(path, _)| path);
         let program = super::local::program_of(pid);
         // Records keep what the call does, never what it carries, under an id of the device's:
@@ -99,7 +181,7 @@ impl KeyAsks {
             revision: None,
             wait_ms: None,
             asks: false,
-            target: request.target.clone(),
+            target,
         };
         let file = image.as_deref().and_then(|path| path.rsplit('/').next());
         let file = file.map(|f| f.trim_end_matches(" (deleted)").to_owned());
@@ -110,7 +192,7 @@ impl KeyAsks {
         }
         let facts = AskedFacts {
             by: AskedBy::Program {
-                name: program.clone(),
+                name: program,
                 app_id: None,
             },
             words: t_args(words, &[("program", said.into())]),
@@ -128,19 +210,7 @@ impl KeyAsks {
             tokio::time::sleep(ANSWERED_WITHIN).await;
             store.withdraw(&unanswered, &t("asked-program-unanswered"));
         });
-        let (me, waiting) = (Arc::downgrade(self), at.waiting(invocation));
-        follow(waiting.clone());
-        answered.then(move |answer| {
-            let update = match answer.unwrap_or_else(|| Err(t("asked-program-unanswered"))) {
-                Ok(_) => run(),
-                Err(words) => super::ticket::failed_as(invocation, "declined", &words),
-            };
-            if let Some(me) = me.upgrade() {
-                me.record(&program, &kept, &update);
-            }
-            follow(update);
-        });
-        Ok(waiting)
+        Ok((at, answered, kept))
     }
 
     /// Record that `program` asked for `kept`: whether it was given, never what.
@@ -211,4 +281,4 @@ fn over_ssh(pid: u32) -> bool {
 
 #[cfg(test)]
 #[path = "key_asks_tests.rs"]
-mod tests;
+pub(crate) mod tests;

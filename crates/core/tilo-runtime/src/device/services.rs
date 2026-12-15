@@ -100,6 +100,15 @@ pub(crate) const MCP_CLIENT: &str = "mcp";
 /// agent and the person may. An asked action still asks.
 pub(crate) const UNNAMED_AGENT: &str = "agent";
 
+/// Who dialled an agent's connection to this daemon: the person's linked shell, which Tilo vouches
+/// for, or a program of theirs it cannot vouch for, by its process where the kernel names it. Such a program works as their agent only once they let it in, and
+/// then looks at what this device keeps for them, asking before it changes any of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Dialled {
+    Vouched,
+    Unvouched(Option<u32>),
+}
+
 /// The broker's durable invocation journal: a retried invocation id never
 /// starts twice, across restarts too.
 pub(super) const INVOCATION_JOURNAL: &str = "invocations";
@@ -2625,9 +2634,11 @@ impl Daemon {
     /// run of its own in this daemon's workspace, as the one agent every computer of the person's
     /// knows it by, so what the person granted that agent holds on every connection.
     /// The workspace is `workspace`, or this daemon's own when it names none.
+    /// A connection `dialled` names unvouched is put to the person first ([`Self::let_in`]).
     pub(crate) fn agent_sessions(
         self: &Arc<Self>,
         name: &str,
+        dialled: Dialled,
     ) -> tilo_mcp::SessionFactory<RuntimeActionProvider> {
         let daemon = Arc::downgrade(self);
         let name = name.to_owned();
@@ -2639,8 +2650,25 @@ impl Daemon {
             if let Some(key) = asked.key {
                 return daemon.agent_key_session(key, workspace, None);
             }
+            if let Dialled::Unvouched(pid) = dialled {
+                daemon.let_in(pid)?;
+            }
             daemon.agent_session_in((&name, &name), workspace, (None, None))
         })
+    }
+
+    /// Wait for the person's answer about the program at process `pid` that asks to work as their
+    /// agent, on their devices as every program Tilo cannot vouch for is asked
+    /// ([`super::key_asks`]).
+    ///
+    /// # Errors
+    /// They said no, nobody answered, or nobody can be asked here; each in words.
+    fn let_in(&self, pid: Option<u32>) -> io::Result<()> {
+        let refused = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
+        let asks = self
+            .key_asks()
+            .ok_or_else(|| refused(crate::i18n::t("asked-agent-unasked")))?;
+        asks.let_in(pid).map_err(refused)
     }
 
     /// The sessions of the agent program `program` names, each connection a run of the person's

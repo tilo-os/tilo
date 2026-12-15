@@ -237,3 +237,56 @@ fn a_confined_daemons_tenant_socket_serves_its_account_alone() {
         "no call was made as the person: {refused:?}"
     );
 }
+
+const ASKED_TEST: &str =
+    "daemon::tenant_tests::the_tenants_agent_is_served_once_the_person_lets_it_in";
+
+/// Nothing vouches for what runs in the tenant's account: its agent's MCP session is put to the
+/// person on their devices first. Their no refuses it in words and serves it nothing; their yes
+/// lets it in.
+#[test]
+fn the_tenants_agent_is_served_once_the_person_lets_it_in() {
+    use std::io::Write as _;
+    use tilo_actions::remote::asked::Offer;
+    let Some(root) = isolated_root(ASKED_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let asks = daemon.key_asks().expect("this computer keeps asked calls");
+    let tenant = tenant(&root, crate::seats::own_account());
+    std::fs::create_dir_all(&tenant.sockets).unwrap();
+    let socket = serve_tenant_for_test(&daemon, &tenant).unwrap();
+    let initialized = move || {
+        let agent = tilo_socket::connect(&socket).unwrap();
+        agent
+            .set_read_timeout(Some(tilo_test_env::hang_bound()))
+            .unwrap();
+        let hello = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "Claude Code", "version": "1"}}});
+        writeln!(&agent, "{hello}").unwrap();
+        let mut line = String::new();
+        BufReader::new(&agent).read_line(&mut line).unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let as_agent = crate::device::key_asks::tests::AS_YOUR_AGENT;
+
+    let declined = std::thread::spawn(initialized.clone());
+    crate::device::key_asks::tests::person_answers(&asks, as_agent, Offer::Decline);
+    let refused = declined.join().unwrap();
+    assert!(
+        refused.get("result").is_none()
+            && refused["error"]["message"]
+                .as_str()
+                .is_some_and(|words| words.contains("You didn't allow this")),
+        "declined, the tenant's agent is refused in words: {refused}"
+    );
+
+    let allowed = std::thread::spawn(initialized);
+    crate::device::key_asks::tests::person_answers(&asks, as_agent, Offer::Approve);
+    let admitted = allowed.join().unwrap();
+    assert!(
+        admitted["result"]["serverInfo"].is_object(),
+        "let in, the tenant's agent is served: {admitted}"
+    );
+}

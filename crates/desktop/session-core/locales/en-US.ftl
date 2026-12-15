@@ -430,6 +430,7 @@ workspace-settings-remove = Delete
 workspace-settings-owner-only = Only the workspace owner can change permissions.
 workspace-settings-refused = The workspace refused that change
 workspace-settings-refused-own-role = Nobody changes their own role.
+workspace-settings-refused-agent-device = Whether an agent may use a device is changed in its row in Access: "Let it use the device" or "Keep it off".
 workspace-settings-refused-own-membership = Nobody removes themselves from the workspace.
 workspace-settings-agents-count = { $count ->
     [one] 1 agent

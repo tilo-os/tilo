@@ -134,7 +134,7 @@ pub enum WorkspaceSettingsEffect {
     #[effect(own_device, kind = "read")]
     ReviewActivity,
     /// Make an agent called what the person named
-    #[effect(own_device, kind = "read")]
+    #[effect(own_device, kind = "outside")]
     AddAgent {
         #[param("The new agent's name, as people read it")]
         name: String,

@@ -2,7 +2,7 @@
 use crate::device::presence::Presence;
 use crate::device::{
     local::Frames,
-    services::{Daemon, UNNAMED_AGENT},
+    services::{Daemon, Dialled, UNNAMED_AGENT},
 };
 #[cfg(unix)]
 use crate::host;
@@ -2589,10 +2589,11 @@ fn refuse_tenant(stream: &Stream, tenant: u32, peer: Option<u32>) {
 }
 
 /// What a workspace VM's tenant is served with: the person's unnamed agent, over the action wire
-/// and MCP alike, so an asked action still asks and nothing here is the person.
+/// and MCP alike, so an asked action still asks and nothing here is the person. Nothing vouches
+/// for what runs in the tenant's account: its agent works once the person lets it in.
 fn the_tenant(session: &Arc<Daemon>) -> Endpoint<<Daemon as RuntimeServices>::ActionProvider> {
     Endpoint {
-        session_factory: session.agent_sessions(UNNAMED_AGENT),
+        session_factory: session.agent_sessions(UNNAMED_AGENT, Dialled::Unvouched(None)),
         status: status_of(session),
         search: Arc::new(OnceLock::new()),
         media: session.media(),
@@ -2723,16 +2724,18 @@ type LaunchTake =
 
 /// The endpoint every agent of this computer's login reaches at its device socket: the
 /// daemon's own workspace, as the native endpoint serves the person's apps, each connection a
-/// run of the one agent the login was made for, as every computer of the person's names it.
+/// run of the one agent the login was made for, as every computer of the person's names it. A
+/// connection `dialled` names unvouched works once the person lets it in.
 pub(crate) fn agents_endpoint(
     daemon: &Arc<Daemon>,
     agents: Arc<Presence>,
+    dialled: Dialled,
 ) -> Endpoint<<Daemon as RuntimeServices>::ActionProvider> {
     let name = agents
         .home()
         .map_or_else(|| "agent".to_owned(), |device| device.agent);
     Endpoint {
-        session_factory: daemon.agent_sessions(&name),
+        session_factory: daemon.agent_sessions(&name, dialled),
         status: status_of(daemon),
         search: Arc::new(OnceLock::new()),
         media: daemon.media(),
@@ -3101,7 +3104,13 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
         }
         if line == tilo_api::daemon::AGENT_LINE.as_bytes() {
             if let Some(agents) = &self.to_agents {
-                return agents.take(stream, rest);
+                // Only the person's linked shell is vouched for: any other process of theirs
+                // dialling as an agent is a program the person is asked about.
+                let dialled = match seated {
+                    Some(seated) if seated.seat.linked => Dialled::Vouched,
+                    seated => Dialled::Unvouched(seated.and_then(|seated| seated.seat.pid)),
+                };
+                return agents.take(stream, rest, dialled);
             }
             first.clear();
         }

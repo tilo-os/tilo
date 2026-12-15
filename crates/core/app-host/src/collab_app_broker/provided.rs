@@ -307,10 +307,13 @@ impl AppBrokerState {
 }
 
 impl AppBrokerState {
-    /// Refuse `caller`'s call of `app`'s action of `kind`, provided by `registered`, beyond what
-    /// it is granted here: an agent's grant on this device covers the kinds of action it names,
-    /// and no others; and another device driving this one through an app meets the grant letting
-    /// that app do it first, at the action's own kind, refused in words.
+    /// Refuse `caller`'s call `request` of `app`'s action `descriptor`, provided by `registered`,
+    /// beyond what it is granted here. Another device driving this one through an app meets the
+    /// grant letting that app do it first, at the action's own kind, refused in words. A call the
+    /// workspace refuses anyway (`policy_says`) is never asked about. An agent's grant on this
+    /// device covers the kinds of action it names: one this device lets look asks its person
+    /// before it does any other kind here, kept as their asked record, and runs once they allow
+    /// it (`approved`), or unasked where they always allow this action.
     fn refuse_beyond_reach(
         &self,
         caller: &Caller,
@@ -319,15 +322,69 @@ impl AppBrokerState {
             &Registered,
         ),
         confined: &str,
-        (app, kind): (&str, tilo_actions::ActionKind),
+        (app, descriptor, request, approved): (
+            &str,
+            &tilo_actions::ActionDescriptor,
+            &InvokeRequest,
+            bool,
+        ),
+        policy_says: Result<(), ActionCallError>,
     ) -> Result<(), ActionCallError> {
+        let kind = descriptor.contract.kind;
+        self.refuse_beyond_drive(caller, confined, (app, kind))?;
+        if policy_says
+            .as_ref()
+            .is_err_and(|error| !matches!(error, ActionCallError::ConfirmationRequired(_)))
+        {
+            return policy_says;
+        }
         if !registered.reach.devices()
             && uses_agent_key(caller)
             && !self.reaches_this_device(caller, origin, Some(kind))
         {
-            return Err(ActionCallError::NotPermitted);
+            if !self.reaches_this_device(caller, origin, None) {
+                return Err(ActionCallError::NotPermitted);
+            }
+            let facts = super::approval::asked_of(caller, descriptor.clone(), request);
+            if !approved && !self.always_lets(caller, confined, request, &facts) {
+                return Err(ActionCallError::asks(facts));
+            }
         }
-        self.refuse_beyond_drive(caller, confined, (app, kind))
+        policy_says
+    }
+
+    /// Whether this device's person always lets the agent `caller` make the call `request`, asked
+    /// with `facts`: the answer their approve and grant of it writes stands in `workspace`.
+    fn always_lets(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        request: &InvokeRequest,
+        facts: &tilo_actions::remote::asked::AskedFacts,
+    ) -> bool {
+        let Some(owner) = self
+            .certificate_authority
+            .get()
+            .and_then(|authority| authority.person())
+        else {
+            return false;
+        };
+        let owner = super::person_id_for_root(owner);
+        let allow = (tilo_action_policy::Answer::Allow, owner.as_str());
+        let Ok(always) = tilo_remote_actions::asked::asked_grant(workspace, request, facts, allow)
+        else {
+            return false;
+        };
+        self.decide_for(caller, workspace, |held, _actor, now| {
+            let at = tilo_action_policy::Context::at_secs(now);
+            held.policy.grants.iter().any(|grant| {
+                grant.id == always.id
+                    && grant.answer == tilo_action_policy::Answer::Allow
+                    && grant.granted_by.person_id() == Some(owner.as_str())
+                    && grant.is_live(&at)
+            })
+        })
+        .unwrap_or(false)
     }
 
     /// What the workspace decides of `request`, when it names an action of the caller's own
@@ -750,11 +807,6 @@ impl AppBrokerState {
         let session = self
             .step_session(caller, confined, registered, policy.is_agent())
             .map_err(abandon)?;
-        // An agent's grant on this device, and an app's letting another device drive this one,
-        // each cover the kinds of action they name: one they do not cover is refused now.
-        let kind = descriptor.contract.kind;
-        self.refuse_beyond_reach(caller, (origin, registered), confined, (app_id, kind))
-            .map_err(abandon)?;
         // Whom the person lets reach them is their own call to make: an agent, a key or a
         // program acting for them is refused it, never asked, for it would answer for itself.
         if descriptor.contract.person_answers()
@@ -762,14 +814,24 @@ impl AppBrokerState {
         {
             return Err(abandon(ActionCallError::NotPermitted));
         }
-        self.framework_policy(
-            (&workspace, &policy, now),
-            (app_id, &descriptor),
-            request.confirmation.as_ref(),
-            approved,
-            false,
+        let policy_says = self
+            .framework_policy(
+                (&workspace, &policy, now),
+                (app_id, &descriptor),
+                request.confirmation.as_ref(),
+                approved,
+                false,
+            )
+            .map_err(|error| super::approval::stated(caller, &descriptor, request, error));
+        // An agent's grant on this device, and an app's letting another device drive this one,
+        // each cover the kinds of action they name: one they do not cover is refused now.
+        self.refuse_beyond_reach(
+            caller,
+            (origin, registered),
+            confined,
+            (app_id, &descriptor, request, approved),
+            policy_says,
         )
-        .map_err(|error| super::approval::stated(caller, &descriptor, request, error))
         .map_err(abandon)?;
         if !Self::confirmed_as_asked(
             &policy,

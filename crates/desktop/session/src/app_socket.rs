@@ -158,6 +158,9 @@ pub(crate) struct AgentRequest<'a> {
 struct Decision {
     answer: Shared<BoxFuture<'static, Option<tilo_service::Answer>>>,
     presets: bool,
+    /// Whether the card asks about an agent: a yes to it lets the agent in and never makes the
+    /// process the person at Tilo's API.
+    agent: bool,
     applied: AtomicBool,
 }
 
@@ -197,14 +200,17 @@ impl Programs {
         }
         self.forget_ended();
         // A program this session started for the person is theirs already: the person's act was
-        // starting it, and it is the same program the same session runs, whatever its pid.
-        if self.started.lock_recover().contains(&program.exe) {
+        // starting it, and it is the same program the same session runs, whatever its pid. An
+        // agent working inside it, or inside one they said yes to, is not the person: it is put
+        // to them on its own card every time.
+        if agent.is_none() && self.started.lock_recover().contains(&program.exe) {
             return Some(Ok(None));
         }
-        let allowed = self
-            .grants
-            .given(&answers_of(program), DeviceCap::Api)
-            .is_some_and(|(answer, _)| answer == tilo_action_policy::Answer::Allow);
+        let allowed = agent.is_none()
+            && self
+                .grants
+                .given(&answers_of(program), DeviceCap::Api)
+                .is_some_and(|(answer, _)| answer == tilo_action_policy::Answer::Allow);
         if allowed {
             return Some(Ok(None));
         }
@@ -307,6 +313,7 @@ impl Programs {
         };
         // A card offering presets admits the run for this session as the one chosen.
         let presets = card.as_ref().is_some_and(|card| !card.presets.is_empty());
+        let agent = card.is_some();
         let details = serde_json::to_value(ProgramAsked {
             program: exe.display().to_string(),
             agent: card,
@@ -328,6 +335,7 @@ impl Programs {
         Decision {
             answer,
             presets,
+            agent,
             applied: AtomicBool::new(false),
         }
     }
@@ -358,6 +366,9 @@ impl Programs {
             Some(tilo_action_types::Lifetime::Once | tilo_action_types::Lifetime::Until(_)) => {
                 Ok(preset)
             }
+            // An agent's card lets the agent in as the preset chosen: the process it runs in is
+            // no more the person at Tilo's API than it was.
+            Some(_) if decision.agent => Ok(preset),
             // The question offers nothing beyond this session: a yes that lasts is a key the
             // person gives the program, which the grants they can see and revoke keep.
             Some(
