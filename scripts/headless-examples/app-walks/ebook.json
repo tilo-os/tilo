@@ -251,9 +251,7 @@
           ]
         },
         {
-          "press_any": [
-            "Close"
-          ]
+          "key": "Escape"
         }
       ]
     },
@@ -261,6 +259,9 @@
       "id": "bookmark",
       "said": "Bookmark the page",
       "ops": [
+        {
+          "wait_for": "Bookmark this page"
+        },
         {
           "press_any": [
             "Bookmark this page"
@@ -276,6 +277,9 @@
           "press_any": [
             "Reading settings"
           ]
+        },
+        {
+          "wait_for": "Done"
         },
         {
           "click_any": [
@@ -302,6 +306,9 @@
           ]
         },
         {
+          "wait_for": "Done"
+        },
+        {
           "press_any": [
             "Paper"
           ]
@@ -321,6 +328,9 @@
           "press_any": [
             "Reading settings"
           ]
+        },
+        {
+          "wait_for": "Done"
         },
         {
           "press_any": [
@@ -347,6 +357,9 @@
           "press_any": [
             "Reading settings"
           ]
+        },
+        {
+          "wait_for": "Done"
         },
         {
           "press_any": [
@@ -376,6 +389,9 @@
           "press_any": [
             "Reading settings"
           ]
+        },
+        {
+          "wait_for": "Done"
         },
         {
           "press_any": [

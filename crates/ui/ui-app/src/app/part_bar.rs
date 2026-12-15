@@ -415,7 +415,10 @@ impl PartBar {
     /// Whether the row needs another frame: a menu arriving, the field's
     /// caret.
     pub(super) fn needs_frame(&self) -> bool {
-        self.row.needs_frame()
+        // A newly mounted header can first take the bar during layout, after
+        // refresh reserved a separate row. Release that inset on the next
+        // frame even when no animation or input would wake the window.
+        self.row.needs_frame() || (self.row.is_shown() && self.held.is_some())
     }
 
     pub(super) fn draw(&mut self, app: &mut App, scene: &mut Scene, transform: Affine) {
@@ -898,6 +901,10 @@ mod tests {
         let _ = bar.refresh(&mut app, &window);
         lay_out(&mut app);
         bar.rehold(&app);
+        assert!(
+            bar.needs_frame(),
+            "the first layout must settle the new header"
+        );
         assert!(
             bar.refresh(&mut app, &window),
             "the app draws the window's bar: the host's frame stands aside"
