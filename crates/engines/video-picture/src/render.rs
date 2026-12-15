@@ -13,7 +13,7 @@ use video_edit::model::Project;
 #[cfg(all(feature = "gst", feature = "decode"))]
 mod run;
 #[cfg(all(feature = "gst", feature = "decode"))]
-pub use run::{render_still, render_video, warm_up};
+pub use run::{StillRenderer, render_still, render_video, warm_up};
 
 /// The longest timeline an agent's render encodes, in seconds: a render
 /// holds the host's one render slot for its whole run, and two minutes of

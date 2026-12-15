@@ -54,32 +54,113 @@ pub fn render_video(
 /// A placed source cannot be read or gave no picture in time, there is no GPU, or the PNG could
 /// not be encoded.
 pub fn render_still(project: &Project, frame: &AgentFrameSettings) -> Result<Vec<u8>, String> {
-    let missing = crate::export::unreadable_sources(project);
-    if let Some((name, _)) = missing.first() {
-        return Err(format!("{name} cannot be read"));
+    StillRenderer::new(project)?.png(frame)
+}
+
+/// A batch of stills from one immutable cut. Keep the compositor, uploaded images,
+/// title cache and decoder sessions alive across seeks. Output is streamed one
+/// picture at a time so reviewing a long timeline needs no cache of full stills.
+pub struct StillRenderer<'a> {
+    project: &'a Project,
+    gpu: Option<(crate::gpu::HeadlessCompositor, crate::gpu::MediaFrameSource)>,
+}
+
+impl<'a> StillRenderer<'a> {
+    pub fn new(project: &'a Project) -> Result<Self, String> {
+        if let Some((name, _)) = crate::export::unreadable_sources(project).first() {
+            return Err(format!("{name} cannot be read"));
+        }
+        let gpu = crate::gpu::HeadlessCompositor::new()
+            .ok()
+            .map(|compositor| {
+                let sources = crate::gpu::MediaFrameSource::new(project, crate::gpu::Fetch::Exact)
+                    .with_timeout(Duration::from_secs(2))
+                    .strict();
+                (compositor, sources)
+            });
+        Ok(Self { project, gpu })
     }
-    let Ok(mut compositor) = crate::gpu::HeadlessCompositor::new() else {
-        return render_still_cpu(project, frame);
-    };
-    let mut sources = crate::gpu::MediaFrameSource::new(project, crate::gpu::Fetch::Exact)
-        .with_timeout(Duration::from_secs(2))
-        .strict();
-    let asked = tilo_process_services::time::now();
-    let rgba = loop {
-        let rgba = compositor.frame(project, frame.at, frame.width, frame.height, &mut sources);
-        if sources.missing_pictures().is_empty() {
-            break rgba;
+
+    fn picture(&mut self, frame: &AgentFrameSettings) -> Result<thumbnail::RgbaThumb, String> {
+        if !frame.at.is_finite() || frame.at < 0.0 || frame.width == 0 || frame.height == 0 {
+            return Err("a still needs a non-negative time and positive dimensions".into());
         }
-        if tilo_process_services::time::now().saturating_duration_since(asked) >= STILL_PATIENCE {
-            return Err("the footage under that time gave no picture".to_owned());
+        let Some((compositor, sources)) = &mut self.gpu else {
+            return Ok(render_still_cpu(self.project, frame));
+        };
+        let asked = tilo_process_services::time::now();
+        loop {
+            let rgba = compositor.frame(self.project, frame.at, frame.width, frame.height, sources);
+            if sources.missing_pictures().is_empty() {
+                return Ok(thumbnail::RgbaThumb {
+                    rgba,
+                    width: frame.width,
+                    height: frame.height,
+                });
+            }
+            if tilo_process_services::time::now().saturating_duration_since(asked) >= STILL_PATIENCE
+            {
+                return Err(format!("the footage at {} s gave no picture", frame.at));
+            }
         }
-    };
-    ::thumbnail::encode_png(&::thumbnail::RgbaThumb {
-        rgba,
-        width: frame.width,
-        height: frame.height,
-    })
-    .ok_or_else(|| "the still could not be encoded as PNG".to_owned())
+    }
+
+    /// Encode a single frame using the sessions already opened for this cut.
+    pub fn png(&mut self, frame: &AgentFrameSettings) -> Result<Vec<u8>, String> {
+        thumbnail::encode_png(&self.picture(frame)?)
+            .ok_or_else(|| "the still could not be encoded as PNG".to_owned())
+    }
+
+    /// Draw directly at tile resolution, in the order requested. No intermediate
+    /// PNGs or full-size frames. Leave any unused cells transparent.
+    pub fn contact_sheet(
+        &mut self,
+        times: &[f64],
+        columns: u32,
+        size: (u32, u32),
+    ) -> Result<Vec<u8>, String> {
+        let count = u32::try_from(times.len()).map_err(|_| "too many stills")?;
+        let cols = columns.min(count);
+        let (w, h) = size;
+        if cols == 0 || w == 0 || h == 0 {
+            return Err(
+                "a contact sheet needs frames, columns and positive tile dimensions".into(),
+            );
+        }
+        let large = "contact sheet exceeds 32 megapixels";
+        let width = w.checked_mul(cols).ok_or(large)?;
+        let height = h.checked_mul(count.div_ceil(cols)).ok_or(large)?;
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels > 32 * 1024 * 1024 {
+            return Err(large.into());
+        }
+        let mut sheet = thumbnail::RgbaThumb {
+            width,
+            height,
+            rgba: vec![0; pixels as usize * 4],
+        };
+        let stride = width as usize * 4;
+        let row = w as usize * 4;
+        for (index, &at) in times.iter().enumerate() {
+            let tile = self.picture(&AgentFrameSettings {
+                at,
+                width: w,
+                height: h,
+            })?;
+            let x = index % cols as usize * row;
+            let y = index / cols as usize * h as usize;
+            for (src, dst) in tile
+                .rgba
+                .chunks_exact(row)
+                .zip(sheet.rgba.chunks_exact_mut(stride).skip(y))
+            {
+                dst.get_mut(x..x + row)
+                    .ok_or("invalid tile dimensions")?
+                    .copy_from_slice(src);
+            }
+        }
+        thumbnail::encode_png(&sheet).ok_or_else(|| "the contact sheet could not be encoded".into())
+    }
 }
 
 /// Pure-CPU still compositor used when a sandboxed worker has no GPU/Vulkan
@@ -88,7 +169,7 @@ pub fn render_still(project: &Project, frame: &AgentFrameSettings) -> Result<Vec
 /// Mirrors `composite.wgsl` across transforms, crop, rounded corners, elevation
 /// shadow, hairline border, full colour grading, tone curves, stackable effects,
 /// chroma/luma key, shape masks, wipes, titles, and geometric shapes.
-fn render_still_cpu(project: &Project, frame: &AgentFrameSettings) -> Result<Vec<u8>, String> {
+fn render_still_cpu(project: &Project, frame: &AgentFrameSettings) -> thumbnail::RgbaThumb {
     let width = frame.width.max(1);
     let height = frame.height.max(1);
     let mut canvas = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -151,12 +232,11 @@ fn render_still_cpu(project: &Project, frame: &AgentFrameSettings) -> Result<Vec
         );
     }
 
-    ::thumbnail::encode_png(&::thumbnail::RgbaThumb {
+    thumbnail::RgbaThumb {
         rgba: canvas,
         width,
         height,
-    })
-    .ok_or_else(|| "the still could not be encoded as PNG".to_owned())
+    }
 }
 
 #[allow(

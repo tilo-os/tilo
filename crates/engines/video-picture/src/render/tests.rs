@@ -253,3 +253,36 @@ fn content_addressed_sources_resolve_under_the_content_root() {
     let unrooted = video_edit::media::resolve(&content("ab"));
     assert!(!unrooted.is_decodable(), "no root, no bytes");
 }
+
+#[cfg(all(feature = "gst", feature = "decode"))]
+#[test]
+fn sheet_seeks_backwards_and_leaves_unused_corners_transparent() {
+    let mut project = placing("", 1.0);
+    let item = project.media.first_mut().unwrap();
+    item.kind = MediaKind::Shape;
+    item.shape = Some(video_edit::model::ShapeSource {
+        fill: [1.0, 0.0, 0.0, 1.0],
+        ..Default::default()
+    });
+    // First half is empty. The same clip is visited twice, with a gap between seeks.
+    let clip = project.clips.first_mut().unwrap();
+    clip.start = 0.5;
+    let mut renderer = StillRenderer::new(&project).unwrap();
+    let png = renderer
+        .contact_sheet(&[0.7, 0.2, 0.7], 2, (64, 48))
+        .unwrap();
+    let sheet = thumbnail::decode_png(&png).unwrap();
+    assert_eq!((sheet.width, sheet.height), (128, 96));
+    let pixel = |x: usize, y: usize| sheet.rgba.chunks_exact(4).nth(128 * y + x).unwrap();
+    assert!(pixel(32, 24).first().copied().unwrap() > 180);
+    assert!(pixel(96, 24).first().copied().unwrap() < 40);
+    assert_eq!(pixel(32, 24), pixel(32, 72));
+    assert_eq!(pixel(96, 72), [0; 4]);
+    assert!(renderer.contact_sheet(&[], 1, (16, 16)).is_err());
+    assert!(renderer.contact_sheet(&[0.0], 0, (16, 16)).is_err());
+    assert!(
+        renderer
+            .contact_sheet(&[0.0, 0.1], 2, (u32::MAX, 2))
+            .is_err()
+    );
+}
