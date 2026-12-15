@@ -23,7 +23,7 @@ use tilo_workspace_service::workspaces::providers::{
 
 use super::actions::{Asked, refused, unavailable};
 use super::store::ContextGrant;
-use super::{Asker, EngineActions, Initiative, Inner};
+use super::{Asker, EngineActions, Initiative, Inner, catalogue, snapshot};
 use crate::agents::{Turn, assistant, discovery, turn_context};
 
 impl Initiative {
@@ -303,23 +303,11 @@ impl WorkspaceAnswers for Decisions {
     }
 
     fn params(&self, target: &RemoteActionTarget) -> Option<Vec<ActionParam>> {
-        let service = Initiative {
-            inner: self.service.upgrade()?,
-        };
-        let workspace = match target.provider.as_str() {
-            pi::PROVIDER => None,
-            WORKSPACE_GOVERNANCE_PROVIDER => {
-                let name = target
-                    .address
-                    .resource
-                    .strip_prefix(&workspace_governance_resource(""))?;
-                Some(name.split_once('/')?.0)
-            }
-            _ => return None,
-        };
-        service
-            .decision(workspace, target)
-            .map(|action| action.params)
+        self.declaration(target).map(|action| action.params)
+    }
+
+    fn contract(&self, target: &RemoteActionTarget) -> Option<tilo_actions::ActionContract> {
+        self.declaration(target).map(|action| action.contract)
     }
 
     fn offer<'a>(
@@ -357,14 +345,29 @@ impl WorkspaceAnswers for Decisions {
             service
                 .decision(tree, &request.target)
                 .ok_or(ActionCallError::UnknownAction)?;
-            // A nested write cannot borrow the host's identity. Revalidate the
-            // very same transport certificate and keep the resulting run only
-            // for this decision. A denial ends the call.
+            let snapshot = matches!(
+                request.target.address.action.as_str(),
+                pi::SNAPSHOT_OPTIONS | pi::SNAPSHOT_CONTEXT | pi::ASSESS
+            );
+            // A nested operation cannot borrow the host's identity. Revalidate
+            // this same certificate and keep the run only for this decision.
             let certificate = call.certificate.ok_or(ActionCallError::UnknownAction)?;
             let owner = VerifiedOwner {
                 person: owner,
-                through: (self.certify)(call.caller, certificate).map_err(unavailable)?,
+                through: (self.certify)(call.caller, certificate).map_err(|why| {
+                    if snapshot {
+                        ActionCallError::UnknownAction
+                    } else {
+                        unavailable(why)
+                    }
+                })?,
             };
+            if snapshot {
+                let asked = Initiative::asked(id, call.caller)?;
+                return snapshot::answer(&service, &asked, &owner, request)
+                    .await
+                    .map(Answered::Value);
+            }
             service
                 .proposing(id, call.caller, request, Some(&owner))
                 .await
@@ -373,12 +376,37 @@ impl WorkspaceAnswers for Decisions {
     }
 }
 
+impl Decisions {
+    fn declaration(&self, target: &RemoteActionTarget) -> Option<tilo_actions::ActionDescriptor> {
+        let service = Initiative {
+            inner: self.service.upgrade()?,
+        };
+        let workspace = match target.provider.as_str() {
+            pi::PROVIDER => None,
+            WORKSPACE_GOVERNANCE_PROVIDER => {
+                let name = target
+                    .address
+                    .resource
+                    .strip_prefix(&workspace_governance_resource(""))?;
+                Some(name.split_once('/')?.0)
+            }
+            _ => return None,
+        };
+        service.decision(workspace, target)
+    }
+}
+
 impl Initiative {
     // Publish the same owner actions by address for native clients and as
     // workspace/proposals for clients that discover resources through the tree.
     fn decision_rows(&self, workspace: Option<&str>) -> Vec<CatalogueRow> {
-        self.rows_for(Asker::Person)
-            .into_iter()
+        let mut rows = self.rows_for(Asker::Person);
+        // The client binds review, delivery and cancellation to this exact
+        // provider. A generic workspace tree operation must never alias it.
+        if workspace.is_none() {
+            rows.extend(catalogue::snapshot_rows());
+        }
+        rows.into_iter()
             .filter(|row| row.resource.id == pi::PROPOSALS)
             .filter_map(|row| {
                 let Some(workspace) = workspace else {

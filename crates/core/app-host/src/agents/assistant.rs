@@ -8,6 +8,7 @@
 
 pub mod transforms;
 pub use transforms::Transforms;
+pub(in crate::agents) use transforms::snapshot::{assess_snapshot, snapshot_options};
 
 use tilo_workspace_agent::{Agent, WorkspaceAgents};
 

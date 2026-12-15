@@ -282,6 +282,9 @@ impl tilo_actions::remote::ActionProvider for ConnectionActionProvider {
 /// ownership, with the run's grants and confirmations still checked per step.
 pub(super) struct BrokerApi {
     state: Arc<AppBrokerState>,
+    /// Present only for a person's device authenticated by the transport.
+    /// Each read still checks the original caller against the record's grants.
+    person_reads: Option<Arc<dyn tilo_actions::remote::ResourceReads>>,
     /// Protected dispatch ownership, scoped to this run rather than a connection.
     origin: Option<super::InvocationCaller>,
     /// The invocation changes the run had seen when it last observed, so
@@ -297,6 +300,7 @@ impl BrokerApi {
         let seen = std::sync::Mutex::new(state.invocation_changes());
         Self {
             state,
+            person_reads: None,
             origin: None,
             seen,
             running_shortcut: false,
@@ -310,6 +314,16 @@ impl BrokerApi {
         Self {
             origin,
             ..Self::new(state)
+        }
+    }
+
+    pub(super) fn for_certified_person(
+        state: Arc<AppBrokerState>,
+        origin: super::InvocationCaller,
+    ) -> Self {
+        Self {
+            person_reads: state.records(),
+            ..Self::for_run(state, Some(origin))
         }
     }
 
@@ -343,6 +357,10 @@ impl BrokerApi {
 }
 
 impl tilo_actions::remote::ActionProvider for BrokerApi {
+    fn resource_reads(&self) -> Option<Arc<dyn tilo_actions::remote::ResourceReads>> {
+        self.person_reads.clone()
+    }
+
     fn query(
         &self,
         caller: &Caller,

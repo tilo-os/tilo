@@ -347,10 +347,9 @@ impl AppBrokerState {
         // An agent's key acts as its agent, through the one admission of agents' runs
         // ([`Self::certified_agent_run`]): here the person alone, whom the agent never is.
         let origin = self.certified_origin(caller, certificate, false)?;
-        Ok(Arc::new(super::action_provider::BrokerApi::for_run(
-            Arc::clone(self),
-            Some(origin),
-        )))
+        Ok(Arc::new(
+            super::action_provider::BrokerApi::for_certified_person(Arc::clone(self), origin),
+        ))
     }
 
     /// The origin a call of the person whose key `certificate` certifies carries, as the link

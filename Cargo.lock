@@ -15361,6 +15361,7 @@ name = "tilo-app-host"
 version = "0.1.0"
 dependencies = [
  "app-cli",
+ "base64 0.22.1",
  "blake3",
  "ed25519-dalek 3.0.0",
  "feed-rs",
@@ -15416,6 +15417,7 @@ dependencies = [
  "tilo-history",
  "tilo-identity",
  "tilo-identity-client",
+ "tilo-image-codec",
  "tilo-invocation-journal",
  "tilo-invocations",
  "tilo-key-group",

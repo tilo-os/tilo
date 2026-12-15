@@ -23,6 +23,8 @@ mod manual_tests;
 mod proposal_actions;
 mod proposals;
 pub mod screening;
+mod snapshot;
+mod snapshot_context;
 mod store;
 mod tracker;
 

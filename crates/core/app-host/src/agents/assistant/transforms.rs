@@ -8,6 +8,7 @@
 //! assistant the person keeps in the workspace, as a judgement of their programs is.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tilo_person_services::PersonServices;
@@ -21,9 +22,13 @@ use tilo_server_protocol::WorkspaceId;
 
 use super::{assistant_of, person_of};
 use tilo_person_services::model_answers::Spender;
+use tilo_workspace_agent::Agent;
 use tilo_workspace_service::service::ServiceSlot;
 use tilo_workspace_service::workspaces::Workspaces;
 use tilo_workspace_service::workspaces::providers::{Providers, Reach};
+
+#[path = "snapshot.rs"]
+pub(super) mod snapshot;
 
 /// The provider the transforms are answered under.
 pub const PROVIDER: &str = "tilo.agent.transforms";
@@ -54,15 +59,22 @@ impl Transforms {
 /// The transforms running now, counted per agent: each agent the device answers for gets its own
 /// [`transform::MAX_RUNNING`] places, so a burst one agent asks for never holds another agent's
 /// work.
-#[derive(Clone, Default)]
-struct Running {
-    by_agent: Arc<Mutex<HashMap<Actor, usize>>>,
+struct Running<K = Actor> {
+    by_agent: Arc<Mutex<HashMap<K, usize>>>,
 }
 
-impl Running {
+impl<K> Default for Running<K> {
+    fn default() -> Self {
+        Self {
+            by_agent: Arc::default(),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash> Running<K> {
     /// One of `agent`'s places to run a transform in, or `None` when it already runs as many as
     /// it may. The place is given back when the value is dropped.
-    fn begin(&self, agent: &Actor) -> Option<Place> {
+    fn begin(&self, agent: &K) -> Option<Place<K>> {
         let mut by_agent = self.by_agent.lock_recover();
         let running = by_agent.entry(agent.clone()).or_default();
         if *running >= transform::MAX_RUNNING {
@@ -79,12 +91,12 @@ impl Running {
 
 /// One agent's place among its transforms that may run at once: dropped, it gives its place
 /// back.
-struct Place {
-    by_agent: Arc<Mutex<HashMap<Actor, usize>>>,
-    agent: Actor,
+struct Place<K: Eq + Hash> {
+    by_agent: Arc<Mutex<HashMap<K, usize>>>,
+    agent: K,
 }
 
-impl Drop for Place {
+impl<K: Eq + Hash> Drop for Place<K> {
     fn drop(&mut self) {
         let mut by_agent = self.by_agent.lock_recover();
         let Some(running) = by_agent.get_mut(&self.agent) else {
@@ -182,24 +194,19 @@ impl tilo_actions::remote::Admits for Transforms {
                     workspaces: &workspaces,
                     workspace,
                     spender: spender.as_ref().map(|agent| {
-                        crate::agents::spending_day(&workspace.to_string(), agent, &crate::agents::today())
+                        crate::agents::spending_day(
+                            &workspace.to_string(),
+                            agent,
+                            &crate::agents::today(),
+                        )
                     }),
                     cost: AtomicU64::new(0),
                     stop: stop.as_ref(),
                 };
                 let outcome = transform::run_until(&call, &model, &stop);
                 let cost = model.cost.load(Ordering::Relaxed);
-                if cost > 0
-                    && let (Some(agent), Some((spender, _))) = (&spender, &model.spender)
-                    && let Err(error) = runtime.block_on(crate::agents::count_spend(
-                        &workspaces,
-                        &spender.workspace,
-                        agent,
-                        &spender.day,
-                        cost,
-                    ))
-                {
-                    tracing::warn!(%workspace, agent = %agent.id.0, %error, "a transform's cost is not counted on its person's assistant");
+                if let (Some(agent), Some((spender, _))) = (&spender, &model.spender) {
+                    record_cost(&runtime, &workspaces, agent, spender, cost);
                 }
                 done.complete(outcome);
                 // The place is given back now the model call has stopped, however it ended.
@@ -207,6 +214,28 @@ impl tilo_actions::remote::Admits for Transforms {
             })
             .map_err(|error| format!("the transform could not start: {error}"))?;
         Ok(answer)
+    }
+}
+
+/// The gateway has already reconciled the local ledger. Also reflect the
+/// cost on the assistant's workspace record even when validation failed.
+fn record_cost(
+    runtime: &tokio::runtime::Handle,
+    workspaces: &Workspaces,
+    agent: &Agent,
+    spender: &Spender,
+    cost: u64,
+) {
+    if cost > 0
+        && let Err(error) = runtime.block_on(crate::agents::count_spend(
+            workspaces,
+            &spender.workspace,
+            agent,
+            &spender.day,
+            cost,
+        ))
+    {
+        tracing::warn!(workspace = %spender.workspace, agent = %agent.id.0, %error, "a transform's cost is not counted on its person's assistant");
     }
 }
 

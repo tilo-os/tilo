@@ -19,6 +19,7 @@ use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CatalogueQuery, InvokeArgument, InvokeRequest,
     ReceiptStatus, TestProvider,
 };
+use tilo_person_services::model_answers::scripted::{Linking, ScriptedProvider};
 use tilo_workspace_service::workspaces::{
     Workspaces,
     fixtures::{admit, host_dispatch, record_grants},
@@ -28,9 +29,10 @@ use tilo_workspace_service::workspaces::{
 use super::{EngineActions, Initiative};
 use crate::agents::{FixedKeys, ServerAgents, assistant, device_turn_tests, going, invocation_of};
 
+mod snapshot;
 mod suggestions;
 
-fn manual(ws: &Workspaces, broker: Arc<TestProvider>) -> Arc<Initiative> {
+pub(super) fn manual(ws: &Workspaces, broker: Arc<TestProvider>) -> Arc<Initiative> {
     let _ = host_dispatch(ws);
     let cert = ws.device_cert().clone();
     Initiative::manual_on_device(
@@ -44,16 +46,73 @@ fn manual(ws: &Workspaces, broker: Arc<TestProvider>) -> Arc<Initiative> {
     )
 }
 
-fn device_owner(ws: &Workspaces, workspace: &str) -> Caller {
+pub(super) fn device_owner(ws: &Workspaces, workspace: &str) -> Caller {
     let cert = ws.device_cert();
     Caller::authenticated(cert.user_public_key, cert.device_public_key).in_workspace(workspace)
 }
 
-fn ask(resource: &str, action: &str, args: Value) -> InvokeRequest {
+pub(super) fn ask(resource: &str, action: &str, args: Value) -> InvokeRequest {
     let Value::Object(args) = args else {
         panic!("named arguments")
     };
     invocation_of(pi::target(resource, action), InvokeArgument::Json(args))
+}
+
+pub(super) async fn snapshot_model(
+    ws: &Workspaces,
+    workspace: &str,
+) -> (Arc<ScriptedProvider>, String) {
+    let services = tilo_person_services::PersonServices::of(ws);
+    let model = ScriptedProvider::answering([]);
+    services.answer_models_with(model.clone());
+    let provider = services
+        .link_model_for(
+            workspace,
+            &Linking {
+                name: "Fixture provider",
+                protocol: agent_provider_config::ProviderProtocol::OpenAiCompatible,
+                endpoint: "https://model.example.test/v1/private-path?secret=query",
+                key: Some("fixture-credential"),
+                models: &["fixture-model"],
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    services
+        .set_vision_for(workspace, &provider, "fixture-model", true)
+        .unwrap();
+    (model, provider)
+}
+
+pub(super) async fn answer(
+    device: &(dyn ActionProvider + Sync),
+    caller: &Caller,
+    request: InvokeRequest,
+) -> Result<Value, String> {
+    let invocation = request.invocation;
+    let mut receipt = device
+        .invoke(caller, request)
+        .await
+        .unwrap()
+        .map_err(|error| error.own_words())?;
+    tilo_test_env::within("the private operation ends", async {
+        loop {
+            match receipt.status {
+                ReceiptStatus::Completed { output } => return Ok(output.value.unwrap()),
+                ReceiptStatus::Rejected { error } => return Err(error.own_words()),
+                ReceiptStatus::Failed { error } => return Err(error.message),
+                ReceiptStatus::Cancelled { .. } => return Err("cancelled".to_owned()),
+                ReceiptStatus::Accepted => {
+                    if let Some(change) = device.next_change(caller, &invocation) {
+                        change.await.unwrap();
+                    }
+                    receipt = device.observe(caller, &invocation).unwrap().receipt();
+                }
+            }
+        }
+    })
+    .await
 }
 
 async fn offered(provider: &(dyn ActionProvider + Sync), caller: &Caller) -> Vec<String> {
@@ -74,6 +133,27 @@ async fn offered(provider: &(dyn ActionProvider + Sync), caller: &Caller) -> Vec
         .collect()
 }
 
+fn snapshot_contracts(ws: &Workspaces, rows: &[String]) {
+    for (action, protected) in [
+        (pi::SNAPSHOT_OPTIONS, None),
+        (pi::SNAPSHOT_CONTEXT, Some("lookup")),
+        (pi::ASSESS, Some("snapshot")),
+    ] {
+        assert!(rows.iter().any(|row| row == action));
+        let request = ask(pi::PROPOSALS, action, json!({}));
+        let provider = ws.providers().in_workspace(&request.target).unwrap();
+        let contract = provider.contract(&request.target).unwrap();
+        assert!(contract.validate_declaration().is_empty());
+        assert!(contract.person_answers() && !contract.reaches_agents());
+        assert!(contract.answers_a_secret() && ws.secret_answers()(&request));
+        assert!(contract.execution.cancellable() && !contract.retry.may_auto_retry());
+        assert_eq!(
+            ws.secret_parameters()(&request.target).unwrap(),
+            protected.into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_the_local_person_can_decide_and_an_unsupported_schedule_stays_off() {
     let scratch = tempfile::tempdir().unwrap();
@@ -89,6 +169,7 @@ async fn only_the_local_person_can_decide_and_an_unsupported_schedule_stays_off(
     assert!(rows.iter().any(|row| row == pi::ACCEPT));
     assert!(rows.iter().any(|row| row == pi::SET_CONTEXT_SUGGESTIONS));
     assert!(!rows.iter().any(|row| row == pi::PROPOSE));
+    snapshot_contracts(ws, &rows);
     let list = || ask(pi::PROPOSALS, pi::LIST, json!({}));
     let shown = device.invoke(&owner, list()).await.unwrap().unwrap();
     assert!(matches!(shown.status, ReceiptStatus::Completed { .. }));
@@ -109,6 +190,7 @@ async fn only_the_local_person_can_decide_and_an_unsupported_schedule_stays_off(
             .from_another_device(),
         owner.clone().running_shortcut("approver"),
         owner.clone().from_program("agent"),
+        owner.clone().through_app("so.tilo.notes"),
         Caller::own_key(root, [9; 32], "key").in_workspace(&workspace),
         Caller::authenticated([9; 32], [8; 32]).in_workspace(&workspace),
         Caller::authenticated(root, [9; 32])
@@ -116,6 +198,10 @@ async fn only_the_local_person_can_decide_and_an_unsupported_schedule_stays_off(
             .in_workspace(&workspace),
     ] {
         assert!(offered(&**device, &wrong).await.is_empty());
+        for action in [pi::SNAPSHOT_OPTIONS, pi::SNAPSHOT_CONTEXT, pi::ASSESS] {
+            let request = ask(pi::PROPOSALS, action, json!({}));
+            assert!(answer(&**device, &wrong, request).await.is_err());
+        }
         assert_eq!(
             device.invoke(&wrong, list()).await.unwrap(),
             Err(ActionCallError::UnknownAction)
@@ -172,6 +258,9 @@ async fn check_denials(provider: &(dyn ActionProvider + Sync), caller: &Caller) 
     assert!(offered(provider, &stranger).await.is_empty());
     for (who, request) in [
         (&stranger, proposal()),
+        (caller, ask(pi::PROPOSALS, pi::SNAPSHOT_OPTIONS, json!({}))),
+        (caller, ask(pi::PROPOSALS, pi::SNAPSHOT_CONTEXT, json!({}))),
+        (caller, ask(pi::PROPOSALS, pi::ASSESS, json!({}))),
         (
             caller,
             ask(
@@ -420,6 +509,12 @@ async fn proposal_decisions_require_the_transport_verified_owner_device() {
         panic!("one list")
     };
     assert_eq!(value["contextSuggestions"], false);
+    let mut nested = ask(pi::PROPOSALS, pi::SNAPSHOT_OPTIONS, json!({}));
+    nested.on_behalf_of = Some(request.invocation);
+    assert!(matches!(
+        device.answer(good, &nested).await,
+        Err(ActionCallError::UnknownAction)
+    ));
     let enable = ask(
         pi::PROPOSALS,
         pi::SET_CONTEXT_SUGGESTIONS,
@@ -486,6 +581,15 @@ async fn decision_in_the_workspace_tree_is_the_same_owner_decision() {
                 .any(|tag| tag == tilo_actions::DOCUMENT_READ_TAG)
     }));
     assert!(!menu.iter().any(|a| a.address.action == pi::PROPOSE));
+    for action in [pi::SNAPSHOT_OPTIONS, pi::SNAPSHOT_CONTEXT, pi::ASSESS] {
+        let mut alias = enable.clone();
+        alias.target.address.action = action.into();
+        assert!(!menu.iter().any(|a| a.address == alias.target.address));
+        assert!(matches!(
+            device.answer(good, &alias).await,
+            Err(ActionCallError::UnknownAction)
+        ));
+    }
     assert_eq!(device.params(&enable.target).unwrap()[0].name, "enabled");
     let mut crossed = enable.clone();
     crossed.target.address.resource = workspace_governance_child(

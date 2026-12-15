@@ -112,6 +112,65 @@ impl Initiative {
     }
 }
 
+/// Only the provider on the person's certified device offers these. They
+/// never appear as tools in a turn, even in the person's private chat.
+pub(super) fn snapshot_rows() -> impl Iterator<Item = CatalogueRow> {
+    [
+        (
+            pi::SNAPSHOT_OPTIONS,
+            "Review the model",
+            "Show where the assessment would run and whether it can read an image.",
+            Vec::new(),
+            ActionKind::Read,
+        ),
+        (
+            pi::SNAPSHOT_CONTEXT,
+            "Find related evidence",
+            "Find a few relevant observations to review before asking the model.",
+            vec![ActionParam::required(
+                "lookup",
+                ParamType::Secret,
+                "The reviewed route, search words and result limit as JSON.",
+            )],
+            ActionKind::Read,
+        ),
+        (
+            pi::ASSESS,
+            "Assess my work",
+            "Ask the reviewed model what the evidence supports and what would help next.",
+            vec![ActionParam::required(
+                "snapshot",
+                ParamType::Secret,
+                "The reviewed route, request and selected evidence as JSON.",
+            )],
+            ActionKind::Outside,
+        ),
+    ]
+    .into_iter()
+    .map(|(action, label, description, params, kind)| {
+        let mut offered = row(On::Proposals, action, label, description, params, kind);
+        if let Some(desc) = &mut offered.action {
+            desc.contract.tags.extend([
+                tilo_actions::SECRET_ANSWER_TAG.into(),
+                tilo_actions::PERSON_ANSWERS_TAG.into(),
+                tilo_actions::PEOPLE_AUDIENCE_TAG.into(),
+            ]);
+            desc.contract.retry = RetryPolicy::AtMostOnce;
+            desc.contract.execution = ExecutionMode::Background { cancellable: true };
+            if action == pi::SNAPSHOT_OPTIONS {
+                desc.contract.risk = RiskLevel::None;
+            } else {
+                desc.contract.risk = RiskLevel::Sensitive;
+                desc.contract.confirmation = ConfirmationPolicy::Confirm;
+                desc.contract
+                    .tags
+                    .push(tilo_actions::UNTRUSTED_CONTENT_TAG.into());
+            }
+        }
+        offered
+    })
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "declarative initiative action catalogue table"
