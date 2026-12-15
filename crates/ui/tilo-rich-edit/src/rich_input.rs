@@ -274,7 +274,7 @@ impl RichInput {
                 .borrow_mut()
                 .insert(embed.reference.clone(), embed.view.clone());
         }
-        self.line.set_text(&text);
+        self.line.follow_text(&text);
         self.line.set_marks(marks);
         self.shown = rich.clone();
     }
@@ -287,6 +287,11 @@ impl RichInput {
     /// Mark what picks wrote, and report the value when it changed. A person picked from the
     /// workspace's roster reads as their name.
     fn settle(&mut self) {
+        // An incoming value can contain more than this field displays. A
+        // pointer move or selection must never publish that projection as an edit.
+        if self.line.take_dirty().is_none() && self.picked.borrow().is_empty() {
+            return;
+        }
         let picked: Vec<_> = self.picked.borrow_mut().drain(..).collect();
         for (range, reference) in picked {
             let Some(mark) = Mark::of_reference(&reference) else {
@@ -500,6 +505,21 @@ impl Decorator for RichInput {
     ) {
         self.follow();
         self.line.sync(state, path);
+        // A pending paste can finish during sync, with no further input.
+        self.settle();
+    }
+
+    fn perform_action(
+        &mut self,
+        action: &tilo_ui_base::a11y::Action,
+        key_path: &[u64],
+        state: &mut tilo_ui_base::widget::Edits<'_>,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        self.follow();
+        let handled = Widget::perform_action(&mut self.line, action, key_path, state, path);
+        self.settle();
+        handled
     }
 
     fn build_layout(

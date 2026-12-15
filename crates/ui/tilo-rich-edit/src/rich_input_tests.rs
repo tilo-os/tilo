@@ -203,6 +203,49 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_selection_tracks_a_collaborators_edit_before_the_next_keystroke;
+    {
+        let edits = tilo_ui_base::Intents::default();
+        let mut input = field(&edits);
+        type_text(&mut input, "the old sea");
+        let mut incoming = last_value(&edits).unwrap();
+        input.line.inner_mut().set_selection(7, 4);
+        incoming.blocks[0].text.insert_str(0, "Café · ");
+        input.value.state.set(incoming);
+        type_text(&mut input, "blue");
+        let note = last_value(&edits).unwrap();
+        assert_eq!(note.blocks[0].text, "Café · the blue sea");
+    }
+
+    phase assistive_edits_reach_the_binding_before_the_next_event;
+    {
+        let edits = tilo_ui_base::Intents::default();
+        let mut input = field(&edits);
+        let mut doc = automerge::AutoCommit::new();
+        assert!(Widget::perform_action(
+            &mut input,
+            &tilo_ui_base::a11y::Action::SetValue("First line\nSecond line".into()),
+            &[],
+            &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+            &automerge::ROOT,
+        ));
+        let note = last_value(&edits).expect("a Save action can read the edit immediately");
+        assert_eq!(note.blocks[1].text, "Second line");
+        dispatch(&mut input, &tilo_ui_base::synthetic_input::cursor_moved(4.0, 5.0));
+        assert!(edits.take().is_empty());
+    }
+
+    phase moving_over_an_empty_paragraph_does_not_replace_it_with_an_empty_document;
+    {
+        let edits = tilo_ui_base::Intents::default();
+        let mut input = field(&edits);
+        let mut note = RichText::default();
+        note.blocks.push(Block { kind: "paragraph".into(), ..Block::default() });
+        input.value.state.set(note);
+        dispatch(&mut input, &tilo_ui_base::synthetic_input::cursor_moved(4.0, 5.0));
+        assert!(edits.take().is_empty());
+    }
+
     phase a_value_cleared_elsewhere_empties_the_field;
     {
         let _settled = tilo_ui_base::motion::testing::settled();

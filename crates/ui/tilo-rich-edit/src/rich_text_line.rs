@@ -660,16 +660,22 @@ impl RichTextLine {
     }
 
     pub fn set_text(&mut self, s: &str) {
+        self.follow_text(s);
+        self.set_cursor_pos(s.len());
+    }
+
+    /// Follow an incoming edit, keeping the selection the inner field mapped
+    /// through the change. Explicit replacements still put the caret last.
+    pub(super) fn follow_text(&mut self, s: &str) {
         self.paint_dirty = true;
         self.closed = None;
         self.inner.set_text(s);
-        self.inner.set_cursor_pos(s.len());
         self.dirty.styled_layout |= !self.marks.is_empty();
         self.marks.clear();
         self.dirty.marks = false;
         self.pending_marks.clear();
         self.prev_text = s.to_string();
-        self.prev_cursor = s.len();
+        self.prev_cursor = self.inner.cursor_pos();
         self.refresh_attributes();
     }
 
