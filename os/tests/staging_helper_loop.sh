@@ -26,10 +26,13 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # The installer's handoff guard is compiled (crates/os/install-helpers);
 # its fixture example takes the firmware variables and the ESP from the
 # environment, and decodes a Boot#### variable as the installer does.
-cargo build --quiet --locked --manifest-path "$repo/Cargo.toml" -p tilo-install-helpers \
-  --example staging-handoff-fixture \
-  || { echo 'FAIL  cannot build the staging handoff fixture' >&2; exit 1; }
-handoff_helper="${CARGO_TARGET_DIR:-$repo/target}/debug/examples/staging-handoff-fixture"
+if [[ -z ${STAGING_FIXTURE_DIR:-} ]]; then
+  cargo build --quiet --locked --manifest-path "$repo/Cargo.toml" -p tilo-install-helpers \
+    --example staging-handoff-fixture \
+    || { echo 'FAIL  cannot build the staging handoff fixture' >&2; exit 1; }
+  STAGING_FIXTURE_DIR="${CARGO_TARGET_DIR:-$repo/target}/debug/examples"
+fi
+handoff_helper="$STAGING_FIXTURE_DIR/staging-handoff-fixture"
 fixture_manifest="$repo/os/tests/fixtures/internal-bundle-v2.json"
 
 fail() { echo "FAIL  $*" >&2; exit 1; }
@@ -47,8 +50,8 @@ esac
 arch="$(uname -m)"
 
 if [ -z "${IMAGER:-}" ]; then
-  (cd "$repo" && cargo build --locked -p imager --bin imager) || fail 'could not build the imager'
-  IMAGER="$repo/target/debug/imager"
+  (cd "$repo" && cargo build --locked -p imager --features installation --bin imager) || fail 'could not build the imager'
+  IMAGER="${CARGO_TARGET_DIR:-$repo/target}/debug/imager"
 fi
 [ -x "$IMAGER" ] || fail "imager binary not found: $IMAGER"
 
