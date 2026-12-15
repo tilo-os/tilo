@@ -173,7 +173,7 @@ d-4nlkcuks = Pausiert
     .doc = Der Verlauf ist im Fenster dieser Seite pausiert: dort geöffnete Seiten werden nicht zum Verlauf der Person hinzugefügt.
 
 d-dedg3fev = Schritte
-    .doc = Was in der Seite getan wurde, das Neueste zuletzt.
+    .doc = In privaten Fenstern werden keine Schritte gespeichert. In anderen Fenstern bleiben die letzten tausend Schritte bis zum Schließen des Fensters erhalten, der neueste zuletzt.
 
 d-cjwvjr5r = Suchtext
     .doc = Die Wörter, die die Suche des Fensters zuletzt fand: wonach die Weitersuche zum nächsten und zurück zum vorigen Treffer die Seite fragt.
@@ -186,7 +186,7 @@ d-j257iaef = Seitenschritt
     }
 
 d-cpjp36fw = Zeitpunkt
-    .doc = Wann es getan wurde, in Millisekunden seit dem Öffnen der Seite.
+    .doc = Wann die Engine die Aktion protokolliert hat, in Millisekunden seit Beginn der Unix-Zeit.
 
 d-4mcq24cu = Akteur
     .doc = Wer gefragt hat: eine Person, ein Agent, ein Skript.
@@ -918,12 +918,12 @@ d-j2jhcwgf = Seitennetz lesen
 d-j2jhcwgf-since = Seit
 
 d-g723ncyu = Seitenprotokoll lesen
-    .doc = Das Protokoll, wer was in der Seite tat, ab der Stelle, die `since` nennt.
+    .doc = Wer nach der Stelle `since` was auf der Seite getan hat, steht in `data.entries`. Solange `data.more` wahr ist, geht es bei `data.next` weiter.
 
 d-g723ncyu-since = Seit
 
 d-bv6svg6f = Seitenfelder lesen
-    .doc = Jedes Feld des Dokuments mit dem, was es hält, und wer es setzte.
+    .doc = In `data.fields` stehen die Felder des Dokuments mit dem aktuellen Wert und seiner Herkunft. Bei geheimen Werten wird nur die Länge angezeigt.
 
 d-bv6svg6f-frame = Frame
 
@@ -2319,3 +2319,266 @@ d-fzsht5ym = Konto
 d-idhe7iec = Dienst
 
 d-g64fbgxp = Titel
+
+d-wyigc63m = Nummer
+    .doc = Die Nummer dieses Schritts im Protokoll des Fensters.
+
+d-bspv4b56 = Geheim
+
+d-j257iaef-filter-seq = Nummer
+
+d-j257iaef-filter-secret = Geheim
+
+d-ay6n22nk = Zielelement
+    .doc = Das Element, auf das sich die Aktion bezog. Die Beschreibung bleibt auch nach einem Seitenwechsel gültig.
+    .noun = { $count ->
+        [one] Zielelement
+       *[other] Zielelemente
+    }
+
+d-xwsfck2l = Rolle
+
+d-jmu6advp = Name
+
+d-s5aoesil = Vorkommen
+
+d-ay6n22nk-filter-nth = Vorkommen
+
+d-pzdvb6jv = Protokolleintrag
+    .doc = Ein Eintrag aus dem Seitenprotokoll. Auch Hinweise auf Aktionen anderer verwenden dieses Format. Abgelehnte Eingaben und geheime Werte bleiben verborgen.
+    .noun = { $count ->
+        [one] Protokolleintrag
+       *[other] Protokolleinträge
+    }
+
+d-qo3beuzm = Nummer
+
+d-xfpul7zq = Zeitpunkt in Millisekunden
+
+d-mbvo4slk = Akteur
+
+d-ildqhzqu = Gerät
+
+d-fj2lvigb = Gerätename
+
+d-sgkowfw2 = Gerät unbekannt
+
+d-3pikimlk = Art
+
+d-fbomrhqm = Vorgang
+
+d-xobw66hq = Erfolgreich
+
+d-ytmnbkmn = Code
+
+d-oixij4uy = Meldung
+
+d-f4m4a7x5 = Adresse
+
+d-cufdwtrg = Zieladresse
+
+d-6sq3njcy = Navigation
+
+d-mgr2hnwu = Frame
+
+d-bm6ufvqa = Frame-Name
+
+d-a5eqvc3p = Frame-Adresse
+
+d-zqh6w2x4 = Zielelement
+
+d-ogppmydv = Geheim
+
+d-fkxsfv6v = Text
+
+d-lx4mujxl = Werte
+
+d-pzdvb6jv-filter-seq = Nummer
+
+d-pzdvb6jv-filter-time_ms = Zeitpunkt in Millisekunden
+
+d-pzdvb6jv-filter-device_unknown = Gerät unbekannt
+
+d-pzdvb6jv-filter-ok = Erfolgreich
+
+d-pzdvb6jv-filter-target = Zielelement
+
+d-pzdvb6jv-filter-secret = Geheim
+
+d-nr5t3klz = Aktionshinweis
+    .doc = Die Nummer dieser Aktion und die Schritte anderer seit der letzten Antwort an diesen Aufrufer.
+    .noun = { $count ->
+        [one] Aktionshinweis
+       *[other] Aktionshinweise
+    }
+
+d-4irusgpb = Nummer
+
+d-s6stvq6n = Aktionen anderer
+
+d-pcuemwjw = Weitere frühere Aktionen anderer
+
+d-nr5t3klz-filter-seq = Nummer
+
+d-nr5t3klz-filter-others_earlier = Weitere frühere Aktionen anderer
+
+d-6ox5vivc = Wertquelle
+    .doc = Wer das Feld zuletzt ausgefüllt hat und ob sich der Wert seitdem geändert hat.
+    .noun = { $count ->
+        [one] Wertquelle
+       *[other] Wertquellen
+    }
+
+d-ix3iexfm = Art
+
+d-b6pisino = Gesetzt von
+
+d-5zsmqauu = Nummer
+
+d-ymvnfurr = Gerät
+
+d-xnne3yei = Gerätename
+
+d-7j6t4u25 = Gerät unbekannt
+
+d-ttutsa6d = Nachträglich geändert
+
+d-6ox5vivc-filter-seq = Nummer
+
+d-6ox5vivc-filter-device_unknown = Gerät unbekannt
+
+d-6ox5vivc-filter-changed = Nachträglich geändert
+
+d-mbbkne5w = Seitenfeld
+    .doc = Der aktuelle Wert des Felds. Bei einem geheimen Wert wird nur die Länge angezeigt.
+    .noun = { $count ->
+        [one] Seitenfeld
+       *[other] Seitenfelder
+    }
+
+d-nbx2nkrr = Element
+
+d-fyb5vl4f = Rolle
+
+d-4fy6vt5b = Name
+
+d-nypjryjt = Wert
+
+d-al2tnih7 = Wertquelle
+
+d-af3qh4eq = Frame
+
+d-7uqxfyni = Abschnitt
+
+d-ufdla57z = Formular
+
+d-xbs657cw = Frage
+
+d-3dq4fu3i = Antwort
+
+d-dhl3hcgc = Pflichtfeld
+
+d-46k6q65q = Gesperrt
+
+d-zbri57d3 = Ungültig
+
+d-4zah33vf = Problem
+
+d-mbbkne5w-filter-set = Wertquelle
+
+d-mbbkne5w-filter-required = Pflichtfeld
+
+d-mbbkne5w-filter-locked = Gesperrt
+
+d-mbbkne5w-filter-invalid = Ungültig
+
+d-basijmvb = Laufende Aktion
+    .doc = Die Aktion, die bereits begonnen hat und noch nicht im Protokoll steht.
+    .noun = { $count ->
+        [one] Laufende Aktion
+       *[other] Laufende Aktionen
+    }
+
+d-vuumrbl5 = Nummer
+
+d-wvtn6yf7 = Akteur
+
+d-bhkjad7w = Vorgang
+
+d-nrg7lmzw = Gerät
+
+d-wk5ilhm3 = Gerätename
+
+d-i7bwijfi = Gerät unbekannt
+
+d-basijmvb-filter-seq = Nummer
+
+d-basijmvb-filter-device_unknown = Gerät unbekannt
+
+d-7ojuaqir = Feldübersicht
+    .doc = Anzahl der Felder nach Herkunft ihres Werts und Anzahl der nachträglich geänderten Felder.
+    .noun = { $count ->
+        [one] Feldübersicht
+       *[other] Feldübersichten
+    }
+
+d-ena5kj26 = Aktionen
+
+d-tbf22hek = Direkte Eingabe
+
+d-hfpxyooq = Seitenskript
+
+d-yvmo46of = Nachträglich geändert
+
+d-hrb7lr5e = Nicht ausgefüllt
+
+d-7ojuaqir-filter-actions = Aktionen
+
+d-7ojuaqir-filter-input = Direkte Eingabe
+
+d-7ojuaqir-filter-page = Seitenskript
+
+d-7ojuaqir-filter-changed = Nachträglich geändert
+
+d-7ojuaqir-filter-unset = Nicht ausgefüllt
+
+d-ati3uqgu = Seitenübersicht
+    .doc = Ausschnitt aus dem Seitenprotokoll oder die aktuellen Felder der Seite. Das Lesen erzeugt keinen Protokolleintrag.
+    .noun = { $count ->
+        [one] Seitenübersicht
+       *[other] Seitenübersichten
+    }
+
+d-r6gezu24 = Einträge
+
+d-5hdvu3jp = Nächste Nummer
+
+d-s6b3scoi = Weitere vorhanden
+
+d-pryxoc46 = Verworfene Einträge
+
+d-6dsqlyg7 = Laufende Aktion
+
+d-zhh22o5h = Wartende Aktionen
+
+d-v7355m2m = Felder
+
+d-gytw6ohu = Anzahl der Felder
+
+d-ati3uqgu-filter-next = Nächste Nummer
+
+d-ati3uqgu-filter-more = Weitere vorhanden
+
+d-ati3uqgu-filter-dropped = Verworfene Einträge
+
+d-ati3uqgu-filter-running = Laufende Aktion
+
+d-ati3uqgu-filter-waiting = Wartende Aktionen
+
+d-ati3uqgu-filter-counts = Anzahl der Felder
+
+d-vtt735cl = Aktionshinweis
+    .doc = Aktionen und Lesezugriffe liefern die Hinweise für diesen Aufrufer, auch bei Ablehnung.
+
+d-zovl63zf = Seitenübersicht
+    .doc = Nur der Aufrufer erhält das Seitenprotokoll oder die Übersicht der Felder.

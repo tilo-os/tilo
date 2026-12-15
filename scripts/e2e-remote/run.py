@@ -1391,7 +1391,8 @@ class Run:
         sets = {str(f.get("question")): f.get("set") or {} for f in _fields(fields)}
         who_set = {question: said.get("by") for question, said in sets.items()}
         res.facts["who_set"] = who_set
-        fills = [e for e in _entries(record) if e.get("action") == "fill_form" and e.get("ok")]
+        fills = [e for e in _entries(record)
+                 if e.get("operation", e.get("action")) == "fill_form" and e.get("ok") is True]
         actors: dict[str, str] = {}
         res.facts["actors"] = actors
         # Every session of one MCP client is the same agent member, so two agents of one client
@@ -1405,7 +1406,10 @@ class Run:
                 if len(value) > 3 and value not in said_fields:
                     raise Failed(f"the page on B does not hold {value!r}, which the agent on {who} "
                                  f"answered: {said_fields[:1500]}")
-            mine = [e for e in fills if party.mark in json.dumps(e, ensure_ascii=False)]
+            # The activity record retains metadata. Match the live fields to that
+            # record by the operation that set them, without requiring a second
+            # copy of the person's typed answers in the activity list.
+            mine = _form_actions(party, fields, fills)
             if len(mine) != 1:
                 raise Failed(f"B's tab does not record once what the agent on {who} answered "
                              f"({party.mark!r}): {said_record[:1500]}")
@@ -2412,6 +2416,22 @@ def _entries(record) -> list[dict]:
 
 def _fields(review) -> list[dict]:
     return [f for fields in _found(review, "fields") for f in fields if isinstance(f, dict)]
+
+
+def _form_actions(party: Party, review, fills: list[dict]) -> list[dict]:
+    """The one fill that still owns every answer being reviewed for this party."""
+    fields = [f for f in _fields(review) if f.get("question") in party.reviewed]
+    if not fields or {f["question"] for f in fields} != set(party.reviewed):
+        return []
+    if not any(party.mark in (field.get(k) or "") for field in fields for k in ("value", "answer")):
+        return []
+    setters = [field.get("set") or {} for field in fields]
+    if any(s.get("how") != "action" or s.get("changed") for s in setters):
+        return []
+    seq = setters[0].get("seq")
+    if type(seq) is not int or seq < 1 or any(s.get("seq") != seq for s in setters):
+        return []
+    return [entry for entry in fills if entry.get("seq") == seq]
 
 
 def online(text: str, device: str) -> bool:

@@ -178,7 +178,8 @@ type Page (title: title, readers: author here) {
     /// That the account is on its way, or why it did not open, in the person's words: empty once
     /// it is open.
     account_notice: Text = ""
-    /// What was done in the page, newest last. The newest thousand are kept.
+    /// What was done in the page, newest last. Private windows keep no steps here.
+    /// Other windows keep the newest thousand until the window closes.
     steps: Collection<PageStep>
     /// What the page's own script asks, and the menu it showed, as its window last read them.
     /// Engine state, refreshed when the page's window opens it and after every answer, never the
@@ -241,7 +242,9 @@ type Page (title: title, readers: author here) {
 /// One thing done in a page: who asked, what was done, what it acted on and how it ended. A
 /// secret is never written here, and reading the page takes no place in it.
 type PageStep {
-    /// When it was done, in milliseconds since the page opened.
+    /// Its place in this window's record.
+    seq: Int = 0
+    /// When the engine recorded the action, in Unix milliseconds.
     at: Int
     /// Who asked: a person, an agent, a script.
     actor: Option<Actor> = .none
@@ -259,6 +262,7 @@ type PageStep {
     /// The element it acted on, by its role and its name.
     role: Text = ""
     element: Text = ""
+    secret: Option<Bool> = .none
     /// The text it wrote, or the choices it made.
     text: Option<Text> = .none
     values: Option<List<Text>> = .none
@@ -606,6 +610,106 @@ type Ask {
     next: Bool = false
 }
 
+/// An element as the engine identified it when the action ran, even after navigation.
+type PageTarget {
+    role: Text = ""
+    name: Text = ""
+    nth: Int = 0
+}
+
+/// One entry returned by the window to a reader, also used for other actors' recent actions.
+/// The engine omits what it refused and what went into a secret field.
+type PageEntry {
+    seq: Int
+    time_ms: Float
+    actor: Text = ""
+    device: Text = ""
+    device_name: Text = ""
+    device_unknown: Bool = false
+    how: Text = ""
+    operation: Text = ""
+    ok: Bool
+    code: Text = ""
+    message: Text = ""
+    url: Text = ""
+    to_url: Text = ""
+    navigation: Text = ""
+    frame: Text = ""
+    frame_name: Text = ""
+    frame_url: Text = ""
+    target: Option<PageTarget> = .none
+    secret: Option<Bool> = .none
+    text: Option<Text> = .none
+    values: Option<List<Text>> = .none
+}
+
+/// The place of an operating action and what others did since this caller last heard.
+type PageRecord {
+    seq: Option<Int> = .none
+    others: Option<List<PageEntry>> = .none
+    others_earlier: Int = 0
+}
+
+/// The last assignment seen by this document and whether the value has changed since.
+type FieldSetter {
+    how: Text
+    by: Text = ""
+    seq: Option<Int> = .none
+    device: Text = ""
+    device_name: Text = ""
+    device_unknown: Bool = false
+    changed: Bool = false
+}
+
+/// The field as it stands now. The engine reports only the length of a secret.
+type PageField {
+    element: Text
+    role: Text
+    name: Text
+    value: Text
+    set: Option<FieldSetter> = .none
+    frame: Text = ""
+    under: Text = ""
+    form: Text = ""
+    question: Text = ""
+    answer: Text = ""
+    required: Bool = false
+    locked: Bool = false
+    invalid: Bool = false
+    problem: Text = ""
+}
+
+/// The action the engine has begun but has yet to put in the record.
+type RunningAction {
+    seq: Int
+    actor: Text = ""
+    operation: Text
+    device: Text = ""
+    device_name: Text = ""
+    device_unknown: Bool = false
+}
+
+/// Number of current fields for each source, or changed since that assignment.
+type FieldCounts {
+    actions: Int = 0
+    input: Int = 0
+    page: Int = 0
+    changed: Int = 0
+    unset: Int = 0
+}
+
+/// A bounded read of the page's record or its current fields. Neither read is itself a step.
+type PageReview {
+    entries: Option<List<PageEntry>> = .none
+    next: Option<Int> = .none
+    more: Bool = false
+    dropped: Int = 0
+    running: Option<RunningAction> = .none
+    waiting: Int = 0
+    fields: Option<List<PageField>> = .none
+    counts: Option<FieldCounts> = .none
+}
+
 /// What a page answered: whether it did what was asked, what it said, and what it found.
 type Answer (title: message) {
     ok: Bool = false
@@ -628,6 +732,10 @@ type Answer (title: message) {
     frame: Text = ""
     /// A picture of the page, as the PNG the engine painted, base64.
     image: Text = ""
+    /// Operating actions and reads carry this caller's notifications, including on refusal.
+    record: Option<PageRecord> = .none
+    /// The page's record or field review, returned only to the caller.
+    data: Option<PageReview> = .none
 
     search {
         hide url
@@ -874,13 +982,15 @@ action read_page_network(p: Page, since: Option<Int> = .none) -> Answer uses pag
     ask_page(p, request)
 }
 
-/// The record of who did what in the page, after the place `since` names.
+/// Who did what in the page, after `since`. Read `data.entries` and continue from
+/// `data.next` while `data.more` is true.
 action read_page_record(p: Page, since: Option<Int> = .none) -> Answer uses page {
     let request = json.encode(Ask(op: "log", since: since))
     ask_page(p, request)
 }
 
-/// Every field of the document with what it holds and who set it. A secret is listed by length.
+/// Every field of the document in `data.fields`, with what it holds now and who set it.
+/// A secret is listed by length.
 action read_page_fields(p: Page, frame: Option<Text> = .none) -> Answer uses page {
     let request = json.encode(Ask(op: "fields", frame: frame))
     ask_page(p, request)
@@ -3009,6 +3119,29 @@ fn json_number(value: json.Value, key: Text) -> Float {
     }
 }
 
+/// Only the entry the window matched to this invocation belongs to the change. Reads, calls
+/// turned away before running and entries from other actors do not make local steps.
+fn own_entry(value: json.Value, record: Option<PageRecord>) -> Option<PageEntry> {
+    let seq = if let note = record { note.seq ?? 0 } else { 0 }
+    if seq > 0 {
+        if let held = json_field(value, "entry") {
+            match json.decode<PageEntry>(json.encode(held)) {
+                .ok(entry) => {
+                    if entry.seq == seq
+                        and entry.time_ms >= 1.0
+                        and entry.operation != ""
+                        and entry.actor != ""
+                        and entry.actor == json_text(value, "actor") {
+                        return .some(entry)
+                    }
+                }
+                .err(_) => {}
+            }
+        }
+    }
+    .none
+}
+
 /// The page `p` does what `request` (JSON, as the window's page reads it) says, and answers the
 /// page's own report. What was done is written into the page's record; a call that could not be
 /// made answers with its words. Every named page action below is this one, written out.
@@ -3025,24 +3158,60 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
         reset_page_logins(p)
     }
     let raw = page.call(request)
-    if p.steps.len() >= 1000 {
-        if let oldest = p.steps.first() { p.steps.remove(oldest) }
-    }
     let value = match json.parse(raw) {
         .ok(value) => value,
         .err(_) => {
-            p.steps.insert(PageStep(at: 0, operation: op, ok: false, message: raw))
             return Answer(message: raw)
         }
     }
     let ok = json_flag(value, "ok")
+    let record: Option<PageRecord> = if let held = json_field(value, "record") {
+        match json.decode<PageRecord>(json.encode(held)) {
+            .ok(note) => .some(note),
+            .err(why) => {
+                return Answer(code: "invalid_record", message: why)
+            }
+        }
+    } else { .none }
+    let step: Option<PageEntry> = if p.private_window { .none } else { own_entry(value, record) }
+    if let entry = step {
+        // Keep only metadata in the device-local resource. The page's answers, typed text,
+        // selected values, URLs and failure messages can all contain private information.
+        if p.steps.len() >= 1000 {
+            if let oldest = p.steps.first() { p.steps.remove(oldest) }
+        }
+        let target = entry.target ?? PageTarget()
+        p.steps.insert(
+            PageStep(
+                seq: entry.seq,
+                at: entry.time_ms.to_int(),
+                actor: .some(invoker),
+                device: json_text(value, "device"),
+                device_name: json_text(value, "device_name"),
+                operation: entry.operation,
+                ok: entry.ok,
+                code: entry.code,
+                role: target.role,
+                element: target.name,
+                secret: entry.secret,
+            ),
+        )
+    }
     // A find puts the element it found in its findings, not in the reading.
     let found = json_field(value, "data") ?? value
+    let data: Option<PageReview> = if ok and (op == "log" or op == "fields") {
+        match json.decode<PageReview>(json.encode(found)) {
+            .ok(review) => .some(review),
+            .err(why) => {
+                return Answer(code: "invalid_review", message: why, record: record)
+            }
+        }
+    } else { .none }
     // A call the window could not make answers the reason in words under `error`, where a
     // page's own answer says it under `message`: either way the person reads why.
     let message = json_text(value, "message")
     let message = if message == "" { json_text(value, "error") } else { message }
-    let answer = Answer(
+    Answer(
         ok: ok,
         code: json_text(value, "code"),
         message: message,
@@ -3057,18 +3226,9 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
         name: json_text(found, "name"),
         frame: json_text(found, "frame"),
         image: json_text(value, "image"),
+        record: record,
+        data: data,
     )
-    p.steps.insert(
-        PageStep(
-            at: 0,
-            operation: op,
-            ok: ok,
-            code: answer.code,
-            message: answer.message,
-            url: answer.url,
-        ),
-    )
-    answer
 }
 
 /// Whether the value at `key` of a JSON object is true.
@@ -5109,11 +5269,18 @@ fn clamped_zoom(level: Float) -> Float {
     if level < 0.25 { 0.25 } else if level > 5.0 { 5.0 } else { level }
 }
 
-/// What a step says under its action: the element it acted on, or the address it went to.
+/// The person or agent and the field the step acted on, with the source device when known.
 fn step_secondary(s: PageStep) -> Text {
-    if s.element != "" {
+    let detail = if s.element != "" {
         if s.role == "" { s.element } else { "{s.role} {s.element}" }
     } else if s.to_url != "" { s.to_url } else { s.message }
+    if let actor = s.actor {
+        let who = actor.name() ?? if actor.agent() != "" { actor.agent() } else { actor.person() }
+        let device = if s.device_name != "" {
+            s.device_name
+        } else if s.device.len() > 8 { s.device.slice(0, 8) } else { s.device }
+        [who, device, detail].filter(word -> word != "").join(" · ")
+    } else { detail }
 }
 
 /// A first afternoon in the browser, as a person leaves it: a few pages visited, three saved, a
@@ -5162,21 +5329,22 @@ scenario "a first afternoon" {
     let page = b.pages.insert(Page(url: "https://shop.example.org/checkout", title: "Checkout"))
     page.steps.insert(
         PageStep(
-            at: 1200,
-            operation: "read-page",
-            url: "https://shop.example.org/checkout",
-            element: "",
-            role: "",
+            seq: 1,
+            at: 1795434001200,
+            actor: .some(agent("Scout")),
+            operation: "click",
+            element: "Delivery address",
+            role: "button",
         ),
     )
     page.steps.insert(
         PageStep(
-            at: 3400,
-            operation: "fill-page",
-            url: "https://shop.example.org/checkout",
+            seq: 2,
+            at: 1795434003400,
+            actor: .some(agent("Helper")),
+            operation: "fill",
             element: "Full name",
             role: "textbox",
-            text: .some("Ada Lovelace"),
         ),
     )
 }

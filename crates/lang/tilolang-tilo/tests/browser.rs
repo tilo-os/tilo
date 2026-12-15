@@ -12,7 +12,9 @@ pub(crate) mod cases {
     use tilolang_runtime::files::{Entry, FileTarget, FilesHost};
     use tilolang_runtime::host_work::{EngineHost, JobHandlers};
     use tilolang_runtime::page::PageHost;
-    use tilolang_runtime::{InvokeOutcome, ResourceRef, RunOutcome, Runtime, Value, ViewInstance};
+    use tilolang_runtime::{
+        Actor, InvokeOutcome, ResourceRef, RunOutcome, Runtime, Value, ViewInstance,
+    };
 
     const SOURCE: &str = include_str!("../../../../apps/tl/browser/app.tl");
     /// Files' published place to show: its own action, which the Browser calls rather than
@@ -31,6 +33,8 @@ pub(crate) mod cases {
         asked: Rc<RefCell<Vec<Json>>>,
         asks: Rc<RefCell<Json>>,
         next_navigation: Rc<RefCell<Option<Json>>>,
+        next_reply: Rc<RefCell<Option<Json>>>,
+        caller: Rc<RefCell<Option<Actor>>>,
         visitor: Rc<std::cell::Cell<bool>>,
     }
 
@@ -62,6 +66,11 @@ pub(crate) mod cases {
     }
 
     impl PageHost for Page {
+        fn call_for(&self, request: &str, actor: &Actor) -> Result<String, String> {
+            self.caller.replace(Some(actor.clone()));
+            self.call(request)
+        }
+
         fn call(&self, request: &str) -> Result<String, String> {
             let ask: Json = serde_json::from_str(request).unwrap_or(Json::Null);
             let op = ask
@@ -70,6 +79,9 @@ pub(crate) mod cases {
                 .unwrap_or_default()
                 .to_owned();
             self.asked.borrow_mut().push(ask);
+            if let Some(answer) = self.next_reply.take() {
+                return Ok(answer.to_string());
+            }
             if op == "asks" {
                 return Ok(self.asks.borrow().to_string());
             }
@@ -310,6 +322,36 @@ pub(crate) mod cases {
             let mut all = vec![("p", Value::resource(&self.opened))];
             all.extend_from_slice(given);
             self.run(action, &all);
+        }
+
+        /// Send a page action through the compiled package and read its declared answer as
+        /// the action API does. The window supplies the response independently of the request.
+        fn page_answer(
+            &self,
+            caller: &Actor,
+            action: &str,
+            given: &[(&str, Value)],
+            reply: Json,
+        ) -> Json {
+            let mut all = vec![("p", Value::resource(&self.opened))];
+            all.extend_from_slice(given);
+            let args = self.app.args(&self.rt, action, &all);
+            self.page.next_reply.replace(Some(reply));
+            let id = self.app.action(action);
+            let out = self.rt.invoke_action(caller, (id.as_str(), args)).unwrap();
+            let InvokeOutcome::Done(answer) = out else {
+                panic!("{action} did not complete: {out:?}")
+            };
+            assert_eq!(self.page.caller.take().as_ref(), Some(caller));
+            let meta = self.app.meta();
+            let ty = tilolang_runtime::meta::parse_ty("Answer", &meta.app).unwrap();
+            tilolang_tilo::host::argument_json(
+                &|app| Err(format!("foreign type in {app}")),
+                meta,
+                &answer,
+                &ty,
+            )
+            .unwrap()
         }
 
         fn view(&self, name: &str, args: Vec<Value>) -> ViewInstance {
@@ -840,6 +882,269 @@ pub(crate) mod cases {
         b
     }
 
+    #[test]
+    fn two_agents_share_the_record_and_see_the_current_fields_and_their_own_changes() {
+        let b = Browser::new();
+        b.page.visitor.set(true);
+        b.page("opened_page", &[]);
+        b.page.forget();
+        let writer = Actor::from(tilolang_runtime::ids::MemberId::agent("writer", "me"));
+        let helper = Actor::from(tilolang_runtime::ids::MemberId::agent("helper", "me"));
+        let first = String::from_utf8(writer.actor_bytes()).unwrap();
+        let second = String::from_utf8(helper.actor_bytes()).unwrap();
+        let city = json!({
+            "seq": 1.0, "time_ms": 1_780_000_000_000.625, "actor": first, "operation": "fill",
+            "ok": true, "target": {"role": "textbox", "name": "City", "nth": 1},
+            "text": "Vienna", "device": "device-1", "device_name": "Studio"
+        });
+        let terms = json!({
+            "seq": 2, "time_ms": 1_780_000_000_500.0, "actor": second, "operation": "click",
+            "ok": true, "target": {"role": "checkbox", "name": "Terms"}
+        });
+        let filled = b.page_answer(
+            &writer,
+            "fill_page",
+            &[
+                ("element", Value::text("d1e1")),
+                ("text", Value::text("Vienna")),
+            ],
+            json!({"ok":true, "actor":first, "device":"device-1", "device_name":"Studio",
+                "record":{"seq":1.0}, "entry":city}),
+        );
+        assert_eq!(filled["record"]["seq"], 1);
+        let clicked = b.page_answer(
+            &helper,
+            "click_page",
+            &[("element", Value::text("d1e2"))],
+            json!({"ok":true, "actor":second, "record":{"seq":2,"others":[city]}, "entry":terms}),
+        );
+        assert_eq!(clicked["record"]["others"][0]["actor"], first);
+        assert_eq!(clicked["record"]["others"][0]["device_name"], "Studio");
+
+        let changes = b.page_answer(
+            &writer,
+            "read_page_changes",
+            &[],
+            json!({"ok":true, "outline":"+ Terms checked", "record":{"others":[terms]}}),
+        );
+        assert_eq!(changes["outline"], "+ Terms checked");
+        assert_eq!(changes["record"]["others"][0]["actor"], second);
+        let read = b.page_answer(
+            &helper,
+            "read_page_record",
+            &[],
+            json!({"ok":true, "message":"2 actions", "data":{"entries":[city,terms],
+                "next":2.0, "more":false, "dropped":0.0, "waiting":0}}),
+        );
+        let entries = &read["data"]["entries"];
+        assert_eq!(entries[0]["target"]["name"], "City");
+        assert_eq!(entries[0]["actor"], first);
+        assert_eq!(entries[1]["actor"], second);
+        assert_eq!(entries[1]["operation"], "click");
+        assert_eq!(read["data"]["next"], 2);
+        assert_eq!(read["data"]["more"], false);
+        let review = b.page_answer(
+            &helper,
+            "read_page_fields",
+            &[],
+            json!({"ok":true, "data":{"fields":[
+                {"element":"d1e1","name":"City","role":"textbox","value":"Prague",
+                 "set":{"how":"action","by":first,"seq":1,"changed":true,
+                        "device":"device-1","device_name":"Studio"}},
+                {"element":"d1e2","name":"Terms","role":"checkbox","value":"checked",
+                 "set":{"how":"action","by":second,"seq":2}},
+                {"element":"d1e3","name":"Name","role":"textbox","value":"Ada","set":{"how":"input"}}
+            ],"counts":{"actions":1,"changed":1,"input":1}}}),
+        );
+        let fields = &review["data"]["fields"];
+        assert_eq!(fields[0]["value"], "Prague");
+        assert_eq!(fields[0]["set"]["changed"], true);
+        assert_eq!(fields[0]["set"]["by"], first);
+        assert_eq!(fields[0]["set"]["device_name"], "Studio");
+        assert_eq!(fields[1]["set"]["by"], second);
+        assert_eq!(fields[1]["set"]["seq"], 2);
+        assert_eq!(fields[2]["set"]["how"], "input");
+        assert_eq!(review["data"]["counts"]["actions"], 1);
+        assert_eq!(b.page.ops(), ["fill", "click", "changes", "log", "fields"]);
+        check_reviewed_steps(&b, &writer, &helper);
+    }
+
+    fn check_reviewed_steps(b: &Browser, writer: &Actor, helper: &Actor) {
+        let items = b.read(&b.opened, "steps");
+        let steps = b.rt.project(&items);
+        assert_eq!(steps["count"], 2, "no read or notification became a step");
+        let one = &steps["items"][0]["fields"];
+        assert_eq!(one["at"], 1_780_000_000_000_i64);
+        assert_eq!(one["actor"], json!({"actor":writer}));
+        assert_eq!(one["device"], "device-1");
+        assert_eq!(one["element"], "City");
+        assert_eq!(
+            steps["items"][1]["fields"]["actor"],
+            json!({"actor":helper})
+        );
+        assert!(!steps.to_string().contains("Vienna"));
+        assert!(!steps.to_string().contains("Prague"));
+        let Value::List(rows) = items else {
+            panic!("steps are a collection")
+        };
+        for (row, who) in rows.iter().zip([writer, helper]) {
+            let Value::Ref(row) = row else {
+                panic!("a step is a resource")
+            };
+            let history = b.rt.versions(&row.target).unwrap();
+            let made = history.first().expect("the step has an author");
+            assert_eq!(made.who.as_ref(), Some(who));
+            assert!(!serde_json::to_string(&history).unwrap().contains("Vienna"));
+        }
+        let view = b.view("page_activity", vec![Value::resource(&b.opened)]);
+        assert_eq!(
+            row_secondary(&view, "fill"),
+            "writer · Studio · textbox City"
+        );
+        assert_eq!(row_secondary(&view, "click"), "helper · checkbox Terms");
+    }
+
+    #[test]
+    fn a_full_page_of_activity_keeps_its_cursor_and_does_not_move_a_running_action() {
+        let b = Browser::new();
+        let entries: Vec<_> = (8..=207)
+            .map(|seq| {
+                json!({"seq":seq, "time_ms": 1_780_000_000_000_i64 + seq,
+                "operation":"fill", "ok":true, "actor":"agent:me/helper",
+                "target":{"role":"textbox", "name":"Town"}, "text":"Basel"})
+            })
+            .collect();
+        let answer = b.page_answer(
+            &me(),
+            "read_page_record",
+            &[],
+            json!({"ok":true,"data":{"entries":entries, "next":207.0, "more":true,
+                "dropped":7.0, "running":{"seq":209.0,"operation":"submit","device_unknown":true},
+                "waiting":2}}),
+        );
+        let data = &answer["data"];
+        assert_eq!(data["entries"].as_array().unwrap().len(), 200);
+        assert_eq!(data["entries"][199]["text"], "Basel");
+        assert_eq!(data["more"], true);
+        assert_eq!(data["dropped"], 7);
+        assert_eq!(data["running"]["operation"], "submit");
+        assert_eq!(data["running"]["device_unknown"], true);
+        assert_eq!(data["waiting"], 2);
+        let after = b.page_answer(
+            &me(),
+            "read_page_record",
+            &[(
+                "since",
+                Value::some(Value::Int(data["next"].as_i64().unwrap())),
+            )],
+            json!({"ok":true,"data":{"entries":[{"seq":208,"time_ms":1_780_000_000_208_i64,
+                "how":"input","actor":"","ok":true,"secret":true}],
+                "next":208,"more":false}}),
+        );
+        assert_eq!(b.page.last()["since"], 207);
+        assert_eq!(after["data"]["entries"][0]["how"], "input");
+        assert_eq!(after["data"]["entries"][0]["secret"], true);
+        assert_eq!(after["data"]["more"], false);
+        assert_eq!(b.read(&b.opened, "steps"), Value::List(vec![]));
+    }
+
+    #[test]
+    fn activity_uses_only_matched_metadata_and_never_saves_secrets_or_diagnostics() {
+        let b = Browser::new();
+        let spoof = json!({"op":"fill","element":"d1e6","actor":"other","device":"fake",
+            "device_name":"Fake computer","text":"refused text","secret":true});
+        let fields = [("request", Value::text(spoof.to_string()))];
+        let entry = json!({"seq":3,"time_ms":1_780_000_000_001.0,"operation":"fill","actor":"me",
+            "secret":true,"ok":false,"code":"secret_field","message":"private diagnostic",
+            "target":{"role":"textbox","name":"Password"},"url":"https://site.test/?private"});
+        let reply = b.page_answer(
+            &me(),
+            "ask_page",
+            &fields,
+            json!({"ok":false,"actor":"me","record":{"seq":3},"entry":entry,
+                "message":"private diagnostic","code":"secret_field"}),
+        );
+        assert_eq!(reply["code"], "secret_field");
+        let refused = b.page_answer(
+            &me(),
+            "ask_page",
+            &fields,
+            json!({"ok":false,"code":"busy", "message":"not admitted",
+                "record":{"seq":null,"others":[{"seq":2,"time_ms":1_780_000_000_000_i64,
+                    "actor":"agent:me/helper","operation":"click","ok":true}],"others_earlier":1}}),
+        );
+        assert_eq!(refused["code"], "busy");
+        assert_eq!(refused["record"]["others"][0]["actor"], "agent:me/helper");
+        assert_eq!(refused["record"]["others_earlier"], 1);
+        b.page_answer(&me(), "ask_page", &fields, json!({"error":"no page"}));
+        b.page_answer(
+            &me(),
+            "ask_page",
+            &fields,
+            json!({
+                "ok":false,"actor":"me","record":{"seq":4},"entry":entry
+            }),
+        );
+        b.page_answer(
+            &me(),
+            "ask_page",
+            &fields,
+            json!({
+                "ok":false,"actor":"someone else","record":{"seq":3},"entry":entry
+            }),
+        );
+        let steps = b.rt.project(&b.read(&b.opened, "steps"));
+        assert_eq!(steps["count"], 1);
+        let recorded = &steps["items"][0]["fields"];
+        assert_eq!(recorded["actor"], json!({"actor":me()}));
+        assert_eq!(recorded["device"], "");
+        assert_eq!(recorded["device_name"], "");
+        assert_eq!(recorded["secret"], true);
+        assert_eq!(recorded["ok"], false);
+        assert_eq!(recorded["code"], "secret_field");
+        for hidden in [
+            "refused text",
+            "private diagnostic",
+            "https://site.test",
+            "Fake computer",
+        ] {
+            assert!(!steps.to_string().contains(hidden), "{steps}");
+        }
+        assert!(!b.rt.readers_admit(&person("someone else"), &b.opened));
+    }
+
+    #[test]
+    fn private_page_actions_leave_no_steps_or_forms_and_closing_discards_the_page() {
+        let mut b = Browser::new();
+        let ordinary = b.opened.clone();
+        b.opened = returned_ref(b.run("new_private_page", &[("b", Value::resource(&b.root))]));
+        let entry = json!({"seq":1,"time_ms":1_780_000_000_001.0,"operation":"fill","actor":"me",
+            "ok":true,"target":{"role":"textbox","name":"Private question"}});
+        b.page_answer(
+            &me(),
+            "fill_page",
+            &[
+                ("element", Value::text("d1e1")),
+                ("text", Value::text("Private answer")),
+            ],
+            json!({"ok":true,"actor":"me","record":{"seq":1},"entry":entry}),
+        );
+        b.page_answer(&me(), "read_page_fields", &[], json!({"ok":true,"data":{"fields":[
+            {"element":"d1e1","role":"textbox","name":"Private question","value":"Private answer"}
+        ]}}));
+        assert_eq!(b.read(&ordinary, "steps"), Value::List(vec![]));
+        assert_eq!(b.read(&b.opened, "steps"), Value::List(vec![]));
+        assert_eq!(b.read(&b.root, "forms"), Value::List(vec![]));
+        assert!(!b.rt.readers_admit(&person("someone else"), &b.opened));
+        let closed = b.rt.closed_action(&b.opened.ty).unwrap();
+        b.rt.invoke_action(&me(), (closed.as_str(), vec![Value::resource(&b.opened)]))
+            .unwrap();
+        assert_eq!(
+            b.read(&b.root, "pages"),
+            Value::List(vec![Value::resource(&ordinary)])
+        );
+    }
+
     /// Reviewing page activity is explicit. Even a long activity log must leave the
     /// viewport available, without rebuilding the address bar for each step.
     #[test]
@@ -849,8 +1154,16 @@ pub(crate) mod cases {
             "went_to",
             &[("url", Value::text("https://example.org/article"))],
         );
-        for _ in 0..300 {
-            b.page("read_page", &[]);
+        let click = |seq: i64| {
+            b.page.next_reply.replace(Some(json!({
+                "ok":true, "actor":"me", "record":{"seq":seq},
+                "entry":{"seq":seq, "time_ms":1_780_000_000_000_i64 + seq,
+                    "actor":"me", "operation":"click", "ok":true}
+            })));
+            b.page("click_page", &[("element", Value::text("d1e1"))]);
+        };
+        for seq in 1..=1000 {
+            click(seq);
         }
         let mut view =
             b.rt.open_view(
@@ -864,10 +1177,14 @@ pub(crate) mod cases {
         assert!(of_kind(view.tree(), "ui.ListRow").is_empty());
         let before = view.stats();
         let started = std::time::Instant::now();
-        b.page("read_page", &[]);
+        click(1001);
         view.poll_patches().unwrap();
         let took = started.elapsed();
         let after = view.stats();
+        b.page("read_page", &[]);
+        let steps = b.rt.project(&b.read(&b.opened, "steps"));
+        assert_eq!(steps["count"], 1000);
+        assert_eq!(steps["items"][0]["fields"]["seq"], 2);
         assert_eq!(
             after.root_runs,
             before.root_runs,
