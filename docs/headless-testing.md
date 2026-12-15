@@ -20,6 +20,17 @@ Four layers, each useful on its own:
 
 The session binary is `tilo-session` (`crates/desktop/session`); its scenarios are `crates/desktop/session/tests/`.
 
+## Check the shell before starting a desktop
+
+Run `t test shell-questions` while changing approval prompts or the folder
+chooser. It renders the shell in process, feeds it workspace and
+window updates through a test session link, and checks what people can see
+and press. It skips building the separate launcher, daemon and CLI.
+
+For permission changes, follow with `t test ask-banner-shots` to exercise
+the daemon and launcher on desktop and phone layouts in light and dark
+themes. An installed image still needs its own boot and sign-in check.
+
 ## What a session publishes
 
 A session binds its Wayland socket, its service sockets and its files under `$XDG_RUNTIME_DIR/tilo-session/`:

@@ -4653,6 +4653,24 @@ evidence = ["/target/people-bar-shots/**", "/target/people-bar-shots-light/**"]
 timeout_secs = 3600
 default = false
 
+# These tests compose the real shell against a test session link in-process.
+# They never launch an app, so the session's sibling binaries are unnecessary.
+# Keep ask-banner-shots below for the daemon and launcher round trip.
+[[check]]
+name = "shell-questions"
+run = '''
+set -euo pipefail
+bash tools/test-env.sh cargo test --locked -p tilo-session --lib -- \
+  shell::part::tests::a_background_question shell::part::tests::a_question_asked \
+  shell::part::tests::a_program_s_question shell::part::tests::a_chosen_folder \
+  --test-threads=1 | tee /tmp/shell-questions.log
+grep -Eq '^test result: ok[.] [1-9][0-9]* passed' /tmp/shell-questions.log
+'''
+requires = ["arch=any"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+timeout_secs = 1800
+default = false
+
 # Pictures of the question a session-run program asks, standing with the banners
 # (crates/desktop/session/tests/ask_banner.rs): the question's words, its detail and its yes inside
 # one panel, in the light and the dark look, at a laptop's display and at a phone's. The test starts
