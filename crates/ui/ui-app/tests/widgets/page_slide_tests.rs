@@ -61,6 +61,16 @@ fn leaving(d: &Driver) -> bool {
 }
 
 #[test]
+fn opening_directly_on_a_deep_page_needs_no_animation_to_reveal_it() {
+    let mut d = rooted(Column::new());
+    show(&mut d, 4);
+    assert!(!d.root_widget().needs_animation_frame());
+    show(&mut d, 5);
+    assert!(d.root_widget().needs_animation_frame());
+    assert!(leaving(&d));
+}
+
+#[test]
 fn a_page_put_in_anothers_place_arrives_on_the_motion_and_the_old_one_leaves() {
     let start = tilo_process_services::time::now();
     let mut d = with_monotonic_time(start, || rooted(Column::new()));

@@ -71,7 +71,9 @@ impl PageSlide {
             kept_as: KEY.to_owned(),
             page,
             level,
-            depth: DrillDepth::default(),
+            // A restored page can be several levels deep on its first frame.
+            // Only a previous page, recovered in build_layout, gives it a distance to travel.
+            depth: DrillDepth::at(level),
             aimed: None,
             leaving: None,
             rect: Rect::ZERO,
