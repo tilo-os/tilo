@@ -838,20 +838,133 @@ view progress_notice(s: session.Setup) {
 view done_page(s: session.Setup, short: Bool) {
     stack(gap: .section) {
         progress_notice(s)
-        stack(gap: .group) {
-            page_title("Make Tilo yours")
+        let compact = space.compact and not short
+        stack(gap: .related) {
+            if compact {
+                // The same workspace on two screens. Keep the artwork out of the
+                // way when text or a landscape keyboard needs the available height.
+                if space.width >= 14.0 {
+                    let artwork = (space.height * space.rem - 544.0).max(0.0).min(240.0)
+                    row(height: (80.0 + artwork * 0.5) * 1dp, align: .center, distribute: .center) {
+                        ui.Drawing(
+                            [
+                                ui.Shape.rect(
+                                    x: 0.1,
+                                    y: 0.06,
+                                    w: 0.7,
+                                    h: 0.78,
+                                    round: 0.08,
+                                    fill: .some(.muted),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.12,
+                                    y: 0.1,
+                                    w: 0.66,
+                                    h: 0.71,
+                                    round: 0.05,
+                                    fill: .some(.base),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.05,
+                                    y: 0.86,
+                                    w: 0.8,
+                                    h: 0.06,
+                                    round: 0.03,
+                                    fill: .some(.muted),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.18,
+                                    y: 0.21,
+                                    w: 0.22,
+                                    h: 0.47,
+                                    round: 0.05,
+                                    fill: .some(.accent),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.43,
+                                    y: 0.21,
+                                    w: 0.28,
+                                    h: 0.2,
+                                    round: 0.04,
+                                    fill: .some(.success),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.43,
+                                    y: 0.46,
+                                    w: 0.28,
+                                    h: 0.22,
+                                    round: 0.04,
+                                    fill: .some(.track),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.69,
+                                    y: 0.3,
+                                    w: 0.26,
+                                    h: 0.7,
+                                    round: 0.08,
+                                    fill: .some(.base),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.71,
+                                    y: 0.33,
+                                    w: 0.22,
+                                    h: 0.63,
+                                    round: 0.07,
+                                    fill: .some(.muted),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.725,
+                                    y: 0.36,
+                                    w: 0.19,
+                                    h: 0.56,
+                                    round: 0.05,
+                                    fill: .some(.base),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.75,
+                                    y: 0.43,
+                                    w: 0.14,
+                                    h: 0.2,
+                                    round: 0.03,
+                                    fill: .some(.accent),
+                                ),
+                                ui.Shape.rect(
+                                    x: 0.75,
+                                    y: 0.67,
+                                    w: 0.14,
+                                    h: 0.12,
+                                    round: 0.03,
+                                    fill: .some(.success),
+                                ),
+                            ],
+                            meaning: .decoration,
+                            width: .some(152.0 + artwork * 0.25),
+                            height: .some(80.0 + artwork * 0.13),
+                        )
+                    }
+                }
+                ui.Text("Make Tilo yours", role: .large_title, align: .center)
+            } else {
+                page_title("Make Tilo yours")
+            }
             if s.joined {
                 paragraph(
                     if s.joined_label != "" and s.joined_person != "" {
                         "{s.joined_label} is now one of {s.joined_person}’s devices."
                     } else { "Device added" },
                 )
+            } else if compact {
+                ui.Text(
+                    "Use one identity to open your workspaces on every Tilo device.",
+                    secondary: true,
+                    align: .center,
+                )
             } else if not short {
                 paragraph("Use one identity to open your workspaces on every Tilo device.")
             }
         }
         // The migration engine can offer browsers and accounts even when no old disk was found.
-        ui.Section {
+        stack(gap: if compact and space.height > 38.0 { .group } else { .none }) {
             ui.ListRow(
                 if s.old_system != "" {
                     "Bring your things from {s.old_system}"
@@ -1207,19 +1320,25 @@ view footer(s: session.Setup, full_screen: Bool) {
     } else if s.step == "ready" {
         // Keep Return on the direct route to the desktop. Roomier screens can also
         // offer a guided introduction without displacing the setup choices.
-        actions {
-            if not full_screen {
+        if full_screen {
+            row {
+                ui.Button("Continue to desktop", role: .primary, default_focus: true, fill) {
+                    on press: session.finish(s)
+                }
+            }
+        } else {
+            actions {
                 ui.Button("Take a tour") {
                     on press: session.choose(s, option: "tour")
                 }
-            }
-            ui.Button(
-                "Continue to desktop",
-                icon: .arrow_right,
-                role: .primary,
-                default_focus: true,
-            ) {
-                on press: session.finish(s)
+                ui.Button(
+                    "Continue to desktop",
+                    icon: .arrow_right,
+                    role: .primary,
+                    default_focus: true,
+                ) {
+                    on press: session.finish(s)
+                }
             }
         }
     } else if s.step == "recovery-key-copy" {

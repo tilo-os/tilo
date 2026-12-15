@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 use taffy::style_helpers::percent;
 use taffy::{NodeId, Size as TaffySize, Style, TaffyTree};
 use vello::Scene;
-use vello::kurbo::{Affine, Circle, Point, Rect};
+use vello::kurbo::{Affine, Point, Rect};
 use vello::peniko::{
     BlendMode, Blob, Brush, Color, Extend, Fill, Gradient, ImageAlphaType, ImageBrush, ImageData,
     ImageFormat,
@@ -227,30 +227,22 @@ impl Widget for Backdrop {
     }
 }
 
-/// The trusted ground over `rect`: the theme's base surface, and two broad blooms of the text and
-/// the person's own colour from opposite corners, which give it quiet depth without becoming
-/// illustration. A high-contrast theme keeps the plain surface.
+/// Compact setup puts text directly on the trusted ground. Fade the theme colour
+/// into the opaque base so a decorative edge never cuts across the words.
 fn paint_trusted(scene: &mut Scene, transform: Affine, rect: Rect, theme: &Theme) {
     let colors = &theme.tokens.colors;
     scene.fill(Fill::NonZero, transform, colors.surfaces.base, None, &rect);
-    if theme.name.eq_ignore_ascii_case("high contrast") {
+    if theme.colors_are_forced() {
         return;
     }
-    let radius = rect.width().max(rect.height()) * 0.34;
-    scene.fill(
-        Fill::NonZero,
-        transform,
-        colors.text_primary.with_alpha_factor(0.10),
-        None,
-        &Circle::new(Point::new(rect.x0, rect.y0), radius),
+    let tint = colors.intent.you;
+    let wash = Gradient::new_linear(rect.origin(), Point::new(rect.x0, rect.y1)).with_stops(
+        &[
+            (0.0, tint.with_alpha_factor(0.12)),
+            (0.55, tint.with_alpha_factor(0.0)),
+        ][..],
     );
-    scene.fill(
-        Fill::NonZero,
-        transform,
-        colors.intent.you.with_alpha_factor(0.07),
-        None,
-        &Circle::new(Point::new(rect.x1, rect.y1), radius * 0.82),
-    );
+    scene.fill(Fill::NonZero, transform, &wash, None, &rect);
 }
 
 /// The scrim over `rect`: a dim that keeps what lies beneath legible. It is the theme's scrim,
