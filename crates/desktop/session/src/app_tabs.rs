@@ -1326,6 +1326,13 @@ impl Answers<'_> {
             Ask::Closed => {
                 self.withhold(connection, &app, false);
                 if let Some(link) = self.links.remove(&connection) {
+                    #[cfg(target_os = "linux")]
+                    if let Some(apps) = self.apps
+                        && link.app == tilo_app_id::apps::BROWSER
+                        && let Some(instance) = link.instance
+                    {
+                        apps.forget_page(link.launch, instance, connection);
+                    }
                     // A page nothing runs any more is published nowhere, and what its window said
                     // it shows goes with it.
                     for tab in [link.instance, link.page].into_iter().flatten() {
@@ -1447,6 +1454,22 @@ impl Answers<'_> {
                     } else {
                         self.desktop
                             .with_policy(|policy| policy.set_device_item(tab, anchor));
+                        // Only a link the shell itself gave this exact
+                        // instance may retain a device-only record.
+                        #[cfg(target_os = "linux")]
+                        if let Some(link) = self.links.get(&connection)
+                            && let Some(instance) = link.instance
+                            && app == tilo_app_id::apps::BROWSER
+                            && !self.withheld.contains_key(&connection)
+                        {
+                            apps.remember_page(
+                                link.launch,
+                                &workspace,
+                                instance,
+                                connection,
+                                &item,
+                            );
+                        }
                     }
                 } else {
                     refuse(&reply, &app, &name, NO_WINDOW);
@@ -1897,6 +1920,14 @@ impl Answers<'_> {
     /// Protection lasts until the last one takes its request back or closes.
     fn withhold(&mut self, connection: u64, app: &str, protected: bool) {
         if protected {
+            #[cfg(target_os = "linux")]
+            if app == tilo_app_id::apps::BROWSER
+                && let Some(apps) = self.apps
+                && let Some(link) = self.links.get(&connection)
+                && let Some(instance) = link.instance
+            {
+                apps.forget_page(link.launch, instance, connection);
+            }
             self.withheld.insert(connection, app.to_owned());
             self.compositor.protect_app(app, true);
         } else if self.withheld.remove(&connection).is_none() {

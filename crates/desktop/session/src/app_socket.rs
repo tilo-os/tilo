@@ -687,13 +687,14 @@ async fn hand_native(
                 );
                 return;
             };
-            if !launches.recorded(ticket).await {
+            let Some((shell, ticket)) = launches.recorded_ticket(shell.generation(), ticket).await
+            else {
                 tracing::error!(
                     ticket,
                     "a native part's link is vouched for by no launch the daemon recorded"
                 );
                 return;
-            }
+            };
             let connection = match stream.into_std() {
                 Ok(connection) => std::os::fd::OwnedFd::from(connection),
                 Err(error) => {
@@ -740,11 +741,14 @@ async fn accept(
             let handed = match seat::attest(stream, services).await {
                 seat::Attested::App {
                     connection,
-                    app,
+                    mut app,
                     process,
                 } => {
                     let name = format!("launch {}", app.ticket);
-                    if !launches.recorded(app.ticket).await {
+                    let Some((shell, ticket)) = launches
+                        .recorded_ticket(shell.generation(), app.ticket)
+                        .await
+                    else {
                         // Error, not warning: the app ends for this, and its window says it
                         // could not open.
                         tracing::error!(
@@ -752,7 +756,8 @@ async fn accept(
                             "an app's connection is vouched for by no launch the daemon recorded"
                         );
                         return;
-                    }
+                    };
+                    app.ticket = ticket;
                     shell
                         .vouch(connection, Some((app, process)))
                         .await

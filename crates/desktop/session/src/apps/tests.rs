@@ -790,8 +790,21 @@ fn a_refused_launch_a_service_asked_for_leaves_no_tab() {
         .take_waiting()
         .pop()
         .expect("the service's launch waits for the session");
+    // A real daemon with no package launcher refuses the request on its
+    // shell link. The answer has to travel back through that same link.
+    let daemon = crate::daemon_fixture::TestDaemon::start();
+    launches.link(daemon.shell_client());
+    let crate::launches::Decision::Deciding(id) = launches
+        .order(runtime_collab::wire::shell::LaunchAsk::package(
+            "example.Canvas",
+            WORKSPACE,
+        ))
+        .expect("the launch was put to the daemon")
+    else {
+        panic!("the app had no advance decision");
+    };
     apps.state.borrow_mut().deciding.insert(
-        7,
+        id,
         Deciding {
             again: Box::new(|_| Ok(true)),
             app: "example.Canvas".to_owned(),
@@ -799,19 +812,7 @@ fn a_refused_launch_a_service_asked_for_leaves_no_tab() {
             asker: Some(request),
         },
     );
-    let (answered, decided) = std::sync::mpsc::channel();
-    launches
-        .decided
-        .ask(
-            7,
-            async { Err("the device's daemon refused it".to_owned()) },
-            std::sync::Arc::new(move || {
-                let _ = answered.send(());
-            }),
-        )
-        .expect("the session's runtime answers a decision");
-    decided
-        .recv_timeout(ASKED_FOR)
+    over.recv_timeout(ASKED_FOR)
         .expect("the daemon's answer reaches the session");
     apps.start_decided(&launches);
 

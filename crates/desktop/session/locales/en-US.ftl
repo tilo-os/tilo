@@ -933,6 +933,7 @@ session-host-account = Hosting account
 session-yours = Your Tilo
 
 daemon-reconnecting = Reconnecting…
+window-awaiting-readmission = This app lost its connection. Try again shortly. If it stays disconnected, close its windows and reopen it.
 daemon-unreachable = The device's service is not running; reconnecting…
 
 # Deleting a workspace: the question the desktop asks wherever deleting was

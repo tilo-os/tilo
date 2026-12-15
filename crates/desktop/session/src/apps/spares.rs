@@ -116,6 +116,9 @@ struct Spare {
     pid: u32,
     /// The session's end of its link.
     link: OwnedFd,
+    /// A private link to the launcher of an eligible Browser window.
+    /// This endpoint never belongs to the sandboxed window.
+    page_launcher: Option<OwnedFd>,
     /// Its Wayland connection, which the session binds to the app with it.
     connection: tilo_compositor::SpareConnection,
     /// What it keeps of the process's output, which takes the bound app's name and file.
@@ -356,17 +359,19 @@ impl Apps {
                 },
             )
             .map_err(|error| error.to_string())?;
+        let (held, page_launcher) = if app.is_some_and(|app| app.app == tilo_app_id::apps::BROWSER)
+        {
+            let (control, launcher) = runtime_portal::process_link::pair()
+                .map_err(|error| format!("the window's launcher link: {error}"))?;
+            (HeldLink::page_window(theirs, launcher), Some(control))
+        } else {
+            (HeldLink::unrouted(theirs), None)
+        };
         let (started, _) = self
             .state
             .borrow_mut()
             .spawner
-            .start_with(
-                &planned,
-                Some(HeldLink::unrouted(theirs)),
-                &|_| {},
-                workspace,
-                None,
-            )
+            .start_with(&planned, Some(held), &|_| {}, workspace, None)
             .map_err(|error| error.to_string())?;
         connection.started(started.pid);
         tracing::info!(%workspace, pid = started.pid, profile = profile.as_str(), "a window started");
@@ -378,6 +383,7 @@ impl Apps {
             started: std::time::Instant::now(),
             pid: started.pid,
             link,
+            page_launcher,
             connection,
             output: started.output,
         })
@@ -444,6 +450,8 @@ impl Apps {
             tilo_startup_metrics::launch_failed(timed);
             ApiError::Failed(error)
         };
+        self.prepare_window_route(links, app, &workspace.id)
+            .map_err(failed)?;
         // A process bound to an app says it serves its windows as it is bound: no window of it
         // ever waits to hear whether it does.
         let unasked = || -> StartAlone {
@@ -609,6 +617,9 @@ impl Apps {
             launches.started(spare.pid, app, &workspace.id, true);
             if let Some(ticket) = ticket {
                 launches.started_as(ticket, spare.pid);
+                if let Some(control) = spare.page_launcher {
+                    launches.keep_page_launcher(spare.pid, control);
+                }
             }
         }
         let (module, surface) = match package.handed() {

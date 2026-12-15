@@ -20,12 +20,19 @@ use std::sync::Mutex;
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
+use runtime_collab::wire::shell::{LaunchAsk, LaunchKind, LaunchOrder};
 use tilo_app_launch::links::ancestry;
 use tilo_broker_core::services::{
     AuthenticatedApplicationLaunch, LaunchPlace, LaunchableApplication, LauncherServices,
 };
 use tilo_desktop_model::Workspace;
 use tilo_lock::MutexRecover as _;
+
+mod tickets;
+use tickets::{Admission, Decisions, Original};
+
+const LINK_ENDED: &str = "the service that decided this launch disconnected";
+type Answer = Result<LaunchOrder, String>;
 
 /// How long a service, an app or an agent waits for the session's loop to answer a launch it asked
 /// for.
@@ -59,6 +66,9 @@ struct Launch {
     every_workspace: bool,
     /// The tab the shell held for the launch's window ([`Launches::held_for`]).
     tab: Option<u64>,
+    /// The person's original package window, if its launch was unambiguous. Its process
+    /// identity survives the link that admitted it, while its ticket does not.
+    original: Option<Original>,
 }
 
 /// Why a launch the daemon decided ahead of an open is let go: the apps the person can open moved
@@ -73,6 +83,8 @@ pub(crate) const ANSWERED_WITHOUT_PROCESS: &str = "the session started no proces
 /// One instance of a running app the session is connecting: a window's own, or one that shows no
 /// window, and the launch whose process it opens in.
 struct Window {
+    /// A connection already in flight when the shell link ended cannot spend a fresh ticket.
+    generation: Option<u64>,
     app: String,
     workspace: String,
     instance: u64,
@@ -80,8 +92,7 @@ struct Window {
     launch: Option<u32>,
     /// The call shows nothing: the app's code runs for it and no view is handed to it.
     no_view: bool,
-    /// The daemon's ticket of the call that shows nothing, which no process of this session's
-    /// runs: what its connection is vouched for with.
+    /// The session's id of a call with no window and no process of this session's.
     ticket: Option<u64>,
 }
 
@@ -89,6 +100,8 @@ struct Window {
 /// it: only the loop starts processes, so whoever asks hands the launch over here and is told how
 /// it went.
 pub(crate) struct LaunchRequest {
+    /// An order of the device belongs to the link it came on.
+    generation: Option<u64>,
     /// What to start: a package or a host application, at the place it is shown and with what it
     /// opens.
     pub launch: tilo_app_launch::Launch,
@@ -137,26 +150,14 @@ pub struct Launches {
     wake: Mutex<Option<tilo_service::Wake>>,
     /// The link to the device's daemon, which decides every launch this session starts.
     shell: std::sync::OnceLock<runtime_collab::ShellClient>,
-    /// The daemon's ticket of each process this session started for a launch the daemon decided,
-    /// and of each process a window of one came from, by pid: what a connection from it, or from
-    /// a process below it, is vouched for with.
-    tickets: Mutex<BTreeMap<u32, u64>>,
-    /// The launches whose process the daemon has not answered for yet ([`Self::started_as`]):
-    /// a connection vouched for with the ticket waits for that answer ([`Self::recorded`]), as
-    /// the daemon admits it only once the process is bound to the launch.
-    recording: Mutex<BTreeMap<u64, tokio::sync::watch::Receiver<Option<bool>>>>,
-    /// The launches the device's daemon ordered of this session for a caller of its own (an
-    /// app's, an agent's), waiting for the pass that starts them.
-    ordered: Mutex<Vec<runtime_collab::wire::shell::LaunchOrder>>,
-    /// The launches the device's daemon decided ahead of the person's opens ([`Ahead`]).
-    ahead: Mutex<Ahead>,
+    /// Launches, orders and decisions made ahead on the authenticated shell link.
+    decisions: Mutex<Decisions>,
     /// The workspace in front, as the last pass saw it: the one whose apps are decided ahead.
     front: Mutex<String>,
     /// The id of the last decision this session asked the daemon for.
     deciding: std::sync::atomic::AtomicU64,
     /// The daemon's answers to the decisions it was asked for, by id, for the loop to take.
-    pub(crate) decided:
-        crate::off_loop::Pending<u64, Result<runtime_collab::wire::shell::LaunchOrder, String>>,
+    decided: crate::off_loop::Pending<u64, (u64, Answer)>,
 }
 
 /// The launches the device's daemon decided ahead of the person's opens: one per app they can open
@@ -176,8 +177,6 @@ struct Ahead {
     decided: BTreeMap<(String, String), Option<runtime_collab::wire::shell::LaunchOrder>>,
     /// A decision is being asked for: one at a time, off every open's path.
     asking: bool,
-    /// The tab each decision an open took shows, by ticket, until its process is reported.
-    windows: BTreeMap<u64, u64>,
 }
 
 impl Ahead {
@@ -268,7 +267,6 @@ impl Ahead {
         let mut order = self.decided.get(&key)?.clone()?;
         self.decided.remove(&key);
         order.window = Some(window);
-        self.windows.insert(order.ticket, window);
         Some(order)
     }
 }
@@ -294,6 +292,10 @@ impl Launches {
         let _ = self.shell.set(shell);
     }
 
+    pub(crate) fn link_runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.shell.get().map(runtime_collab::ShellClient::runtime)
+    }
+
     /// Whether the device's daemon decides this session's launches: a session with no link to it
     /// (a test of the desktop alone) plans them itself.
     pub(crate) fn decided_by_the_daemon(&self) -> bool {
@@ -306,35 +308,35 @@ impl Launches {
     ///
     /// # Errors
     /// The session has no link to the daemon.
-    pub(crate) fn order(
-        self: &std::sync::Arc<Self>,
-        ask: runtime_collab::wire::shell::LaunchAsk,
-    ) -> Result<Decision, String> {
-        let ahead = self.ahead.lock_recover().take(&ask);
-        if let Some(order) = ahead {
-            return Ok(Decision::Ordered(order));
-        }
-        // A hosted run is no process the daemon could have ordered of this session.
-        if !matches!(ask.kind, runtime_collab::wire::shell::LaunchKind::Hosted) {
-            let mut ordered = self.ordered.lock_recover();
-            if let Some(at) = ordered
-                .iter()
-                .position(|order| order.app == ask.app && order.workspace == ask.workspace)
+    pub(crate) fn order(self: &std::sync::Arc<Self>, ask: LaunchAsk) -> Result<Decision, String> {
+        let generation = self.linked_generation().ok_or(LINK_ENDED)?;
+        {
+            let mut decisions = self.decisions_on(generation).ok_or(LINK_ENDED)?;
+            // An order of the daemon's keeps its caller. An ordinary launch decided ahead
+            // for the person must never stand in for it.
+            if ask.kind != LaunchKind::Hosted
+                && let Some(at) = decisions
+                    .ordered
+                    .iter()
+                    .position(|order| order.app == ask.app && order.workspace == ask.workspace)
             {
-                return Ok(Decision::Ordered(ordered.remove(at)));
+                return Ok(Decision::Ordered(decisions.ordered.remove(at)));
+            }
+            if let Some(order) = decisions.ahead.take(&ask) {
+                return Ok(Decision::Ordered(decisions.keep(order, Some(&ask), true)));
             }
         }
         let shell = self
             .shell
             .get()
-            .cloned()
-            .ok_or("this session has no link to the device's daemon")?;
+            .and_then(|shell| shell.for_generation(generation))
+            .ok_or(LINK_ENDED)?;
         let id = self
             .deciding
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .wrapping_add(1);
         let launches = std::sync::Arc::downgrade(self);
-        let app = ask.app.clone();
+        let asking = launches.clone();
         // The ask and the daemon's answer run on the runtime the shell link is carried on, apart
         // from the session's own work: an open must never wait its turn behind a store read or a
         // listing for the launch it needs decided.
@@ -343,14 +345,23 @@ impl Launches {
             &runtime,
             id,
             async move {
-                let answer = match tokio::time::timeout(DECISION_WAIT, shell.launch(ask)).await {
-                    Ok(answer) => answer.map_err(|error| error.to_string()),
-                    Err(_) => Err("the device's daemon did not decide the launch".to_owned()),
-                };
+                let answer =
+                    match tokio::time::timeout(DECISION_WAIT, shell.launch(ask.clone())).await {
+                        Ok(Ok(order)) => asking
+                            .upgrade()
+                            .and_then(|launches| {
+                                launches
+                                    .decisions_on(generation)
+                                    .map(|mut decisions| decisions.keep(order, Some(&ask), false))
+                            })
+                            .ok_or_else(|| LINK_ENDED.to_owned()),
+                        Ok(Err(error)) => Err(error.to_string()),
+                        Err(_) => Err("the device's daemon did not decide the launch".to_owned()),
+                    };
                 // The open's phases split the daemon's answer reaching the session from the
                 // session's loop taking it up.
-                tilo_startup_metrics::launch_phase(&app, "decided");
-                answer
+                tilo_startup_metrics::launch_phase(&ask.app, "decided");
+                (generation, answer)
             },
             std::sync::Arc::new(move || {
                 if let Some(launches) = launches.upgrade() {
@@ -359,6 +370,22 @@ impl Launches {
             }),
         );
         Ok(Decision::Deciding(id))
+    }
+
+    /// An answer waiting for the loop when its link ended can no longer start a process.
+    pub(crate) fn take_decided(&self) -> Vec<(u64, Answer)> {
+        self.decided
+            .take()
+            .into_iter()
+            .map(|(id, (generation, answer))| {
+                let answer = if self.linked_generation() == Some(generation) {
+                    answer
+                } else {
+                    Err(LINK_ENDED.to_owned())
+                };
+                (id, answer)
+            })
+            .collect()
     }
 
     /// Have the device's daemon decide ahead, one at a time, a launch of each app the person can
@@ -374,7 +401,7 @@ impl Launches {
     /// a later one, and a pass of the loop drawn for it would hold an open's ask behind its
     /// frame. The answer asks for the one after, so the chain needs no pass of its own.
     fn decide_next_ahead(self: &std::sync::Arc<Self>) {
-        let Some(shell) = self.shell.get().cloned() else {
+        let Some(generation) = self.linked_generation() else {
             return;
         };
         let Some(lists) = self
@@ -391,7 +418,10 @@ impl Launches {
         if workspace.is_empty() {
             return;
         }
-        let (stale, next) = self.ahead.lock_recover().next(
+        let Some(mut decisions) = self.decisions_on(generation) else {
+            return;
+        };
+        let (stale, next) = decisions.ahead.next(
             &workspace,
             lists
                 .launchable
@@ -404,10 +434,18 @@ impl Launches {
                     )
                 }),
         );
+        drop(decisions);
         for order in stale {
-            self.let_go(order.ticket, STALE_AHEAD);
+            self.forget_ahead(generation, order);
         }
         let Some(app) = next else {
+            return;
+        };
+        let Some(shell) = self
+            .shell
+            .get()
+            .and_then(|shell| shell.for_generation(generation))
+        else {
             return;
         };
         // Asked on the runtime that carries the link, as an open's own decision is.
@@ -422,10 +460,13 @@ impl Launches {
             let Some(launches) = launches.upgrade() else {
                 return;
             };
+            let Some(mut decisions) = launches.decisions_on(generation) else {
+                return;
+            };
             let stale = match answer {
                 Ok(order) => {
                     tracing::debug!(app = %key.0, ticket = order.ticket, "a launch was decided ahead");
-                    launches.ahead.lock_recover().answered(&key, order)
+                    decisions.ahead.answered(&key, order)
                 }
                 Err(error) => {
                     tilo_failure::ignored!(
@@ -433,15 +474,25 @@ impl Launches {
                          and asked for again once the packages change",
                         tracing::debug!(app = %key.0, %error, "no launch was decided ahead")
                     );
-                    launches.ahead.lock_recover().asking = false;
+                    decisions.ahead.asking = false;
                     None
                 }
             };
+            drop(decisions);
             if let Some(order) = stale {
-                launches.let_go(order.ticket, STALE_AHEAD);
+                launches.forget_ahead(generation, order);
             }
             launches.decide_next_ahead();
         });
+    }
+
+    fn forget_ahead(&self, generation: u64, order: LaunchOrder) {
+        let Some(mut decisions) = self.decisions_on(generation) else {
+            return;
+        };
+        let id = decisions.keep(order, None, false).ticket;
+        drop(decisions);
+        self.let_go(id, STALE_AHEAD);
     }
 
     /// The launch `ticket` the device's daemon ordered runs as `pid`, started now: a connection
@@ -452,19 +503,7 @@ impl Launches {
     /// A process the daemon did not record is ended: nothing would vouch for its connections,
     /// so it could never open, and its end is what its tab says.
     pub(crate) fn started_as(&self, ticket: u64, pid: u32) {
-        // Whether the daemon recorded the process is known before any connection of it is
-        // vouched for: until it answers, a connection waits ([`Self::recorded`]).
-        let (answered, waiting) = tokio::sync::watch::channel(None);
-        self.recording.lock_recover().insert(ticket, waiting);
-        // A launch decided ahead of its open takes the open's tab as its process is reported.
-        let window = self.ahead.lock_recover().windows.remove(&ticket);
-        self.tickets.lock_recover().insert(pid, ticket);
-        let unrecorded = |why: &str| {
-            tracing::error!(ticket, pid, %why, "the daemon did not record a launch's process");
-            let _ = answered.send(Some(false));
-            end_unrecorded(tilo_app_launch::kept::pidfd(pid).as_ref());
-        };
-        let Some(shell) = self.shell.get().cloned() else {
+        let Some(link) = self.shell.get() else {
             // No daemon gave this ticket: nothing vouches for the process, which this session
             // did not start for one.
             tracing::error!(
@@ -472,20 +511,48 @@ impl Launches {
                 pid,
                 "a launch ticket came to a session no daemon links"
             );
-            let _ = answered.send(Some(false));
             return;
         };
-        let runtime = shell.runtime();
+        let generation = link.generation();
+        let (answered, waiting) = tokio::sync::watch::channel(None);
+        let registration = || {
+            let shell = link.for_generation(generation)?;
+            let mut decisions = self.decisions_on(generation)?;
+            let issued = decisions.issued.get_mut(&ticket)?;
+            if !matches!(issued.admission, Admission::Ordered) {
+                return None;
+            }
+            // A spare is already bound to this launch. Keep the original window only for
+            // the person's own package, and only while its acknowledgement is positive.
+            if let Some(ordinary) = issued.ordinary.take()
+                && let Some(launch) = self.started.lock_recover().get_mut(&pid)
+            {
+                ordinary.bind(launch, generation, waiting.clone());
+            }
+            issued.admission = Admission::Recording(waiting);
+            let registered = (shell, issued.number, issued.window);
+            decisions.processes.insert(pid, ticket);
+            drop(decisions);
+            Some(registered)
+        };
+        let Some((shell, number, window)) = registration() else {
+            tracing::error!(ticket, pid, "the launch has no current decision");
+            end_unrecorded(tilo_app_launch::kept::pidfd(pid).as_ref());
+            return;
+        };
         let (Some(pinned), ending) = (
             tilo_app_launch::kept::pidfd(pid),
             tilo_app_launch::kept::pidfd(pid),
         ) else {
-            unrecorded("the process ended before it could be pinned");
+            tracing::error!(ticket, pid, "the process ended before it could be pinned");
+            let _ = answered.send(Some(false));
             return;
         };
-        runtime.spawn(async move {
-            let recorded = match shell.started(ticket, pid, window, pinned).await {
-                Ok(()) => true,
+        let source = link.clone();
+        shell.runtime().spawn(async move {
+            let recorded = match shell.started(number, pid, window, pinned).await {
+                Ok(()) => source.generation() == generation
+                    && source.link_status() == runtime_collab::ShellLink::Linked,
                 Err(error) => {
                     tracing::error!(ticket, pid, %error, "the daemon did not record a launch's process");
                     end_unrecorded(ending.as_ref());
@@ -494,23 +561,6 @@ impl Launches {
             };
             let _ = answered.send(Some(recorded));
         });
-    }
-
-    /// Whether the daemon recorded the process of the launch `ticket` ([`Self::started_as`]),
-    /// waiting until it answered: a connection vouched for with the ticket before then reaches a
-    /// daemon that holds the launch as ordered only. A launch whose process the daemon did not
-    /// record is vouched for by nothing. A ticket this session bound no process to itself (a
-    /// window of a launch, an adopted app) was answered when its ticket was given.
-    pub(crate) async fn recorded(&self, ticket: u64) -> bool {
-        let waiting = self.recording.lock_recover().get(&ticket).cloned();
-        let Some(mut waiting) = waiting else {
-            return true;
-        };
-        let answer = waiting
-            .wait_for(Option::is_some)
-            .await
-            .map(|answer| *answer);
-        matches!(answer, Ok(Some(true)))
     }
 
     /// Start what the device's daemon orders of this session from now on: each order is a launch
@@ -527,7 +577,12 @@ impl Launches {
         runtime.spawn(async move {
             let mut waiting = false;
             loop {
-                let orders = match shell.orders().await {
+                let generation = shell.generation();
+                let Some(link) = shell.for_generation(generation) else {
+                    tokio::time::sleep(ORDERS_AGAIN).await;
+                    continue;
+                };
+                let orders = match link.orders().await {
                     Ok(orders) => orders,
                     Err(runtime_portal::NotAvailable::Refused(why)) => {
                         // A daemon that launches nothing orders nothing.
@@ -549,7 +604,7 @@ impl Launches {
                     return;
                 };
                 for order in orders {
-                    launches.take_order(order);
+                    launches.take_order(generation, order);
                 }
             }
         });
@@ -557,8 +612,13 @@ impl Launches {
 
     /// Hand `order` to the session's loop: it starts the launch the daemon decided, and the
     /// daemon hears of an order it never started.
-    fn take_order(self: &std::sync::Arc<Self>, order: runtime_collab::wire::shell::LaunchOrder) {
+    fn take_order(self: &std::sync::Arc<Self>, generation: u64, order: LaunchOrder) {
         use runtime_collab::wire::shell::{HostEntry, OrderCommand};
+        let Some(mut decisions) = self.decisions_on(generation) else {
+            return;
+        };
+        let order = decisions.keep(order, None, false);
+        drop(decisions);
         let opened = |open: &str| {
             if std::path::Path::new(open).is_absolute() {
                 tilo_app_launch::Open::File(std::path::PathBuf::from(open))
@@ -607,6 +667,7 @@ impl Launches {
         };
         let (ticket, launches) = (order.ticket, std::sync::Arc::downgrade(self));
         let request = LaunchRequest {
+            generation: Some(generation),
             launch,
             workspace: order.workspace.clone(),
             place: LaunchPlace::Focus,
@@ -625,7 +686,11 @@ impl Launches {
                 }
             }),
         };
-        self.ordered.lock_recover().push(order);
+        let Some(mut decisions) = self.decisions_on(generation) else {
+            return;
+        };
+        decisions.ordered.push(order);
+        drop(decisions);
         if let Err(error) = self.hand_over(request) {
             self.left_unstarted(ticket);
             self.never_started(ticket, error);
@@ -634,10 +699,10 @@ impl Launches {
 
     /// Whether the order `ticket` was never taken by a launch, taking it out.
     fn left_unstarted(&self, ticket: u64) -> bool {
-        let mut ordered = self.ordered.lock_recover();
-        let before = ordered.len();
-        ordered.retain(|order| order.ticket != ticket);
-        ordered.len() != before
+        let mut decisions = self.decisions.lock_recover();
+        let before = decisions.ordered.len();
+        decisions.ordered.retain(|order| order.ticket != ticket);
+        decisions.ordered.len() != before
     }
 
     /// Tell the device's daemon its order `ticket` started no process because starting it
@@ -678,19 +743,26 @@ impl Launches {
     /// waiting for its answer: what it keeps on the launch's record is no step of this session's.
     /// An end forgets the launch here too.
     pub(crate) fn tell(&self, ticket: u64, event: runtime_collab::wire::shell::LaunchEvent) {
-        if matches!(event, runtime_collab::wire::shell::LaunchEvent::Ended(_)) {
-            self.tickets
-                .lock_recover()
-                .retain(|_, held| *held != ticket);
-            self.recording.lock_recover().remove(&ticket);
-            self.ahead.lock_recover().windows.remove(&ticket);
-        }
-        let Some(shell) = self.shell.get().cloned() else {
+        let Some(shell) = self
+            .shell
+            .get()
+            .and_then(|shell| shell.for_generation(shell.generation()))
+        else {
             return;
         };
+        let Some(mut decisions) = self.decisions_on(shell.generation()) else {
+            return;
+        };
+        let Some(number) = decisions.issued.get(&ticket).map(|entry| entry.number) else {
+            return;
+        };
+        if matches!(event, runtime_collab::wire::shell::LaunchEvent::Ended(_)) {
+            decisions.forget(ticket);
+        }
+        drop(decisions);
         let runtime = shell.runtime();
         runtime.spawn(async move {
-            if let Err(error) = shell.launch_event(ticket, event).await {
+            if let Err(error) = shell.launch_event(number, event).await {
                 tracing::warn!(ticket, %error, "the daemon did not keep a launch's event");
             }
         });
@@ -706,7 +778,10 @@ impl Launches {
         // The session's own process is no launch's, whatever window it draws: every process it
         // started descends from it.
         if window != std::process::id() {
-            self.tickets.lock_recover().insert(window, ticket);
+            let mut decisions = self.decisions.lock_recover();
+            if decisions.issued.contains_key(&ticket) {
+                decisions.processes.insert(window, ticket);
+            }
         }
         self.tell(
             ticket,
@@ -742,8 +817,15 @@ impl Launches {
         pid: u32,
         hold: Option<launcher::launch_hold::LaunchHold>,
     ) {
-        let Some(shell) = self.shell.get().cloned() else {
+        let Some(shell) = self.shell.get() else {
             release_held(hold);
+            return;
+        };
+        let Some(shell) = shell.for_generation(shell.generation()) else {
+            tracing::warn!(pid, app = %adopt.app, "a launch cannot be adopted while the link is down");
+            if hold.is_some() {
+                end_unrecorded(tilo_app_launch::kept::pidfd(pid).as_ref());
+            }
             return;
         };
         // The adoption is one of the link's calls: it runs on the runtime that carries the link.
@@ -757,13 +839,20 @@ impl Launches {
         let launches = std::sync::Arc::downgrade(self);
         runtime.spawn(async move {
             let app = adopt.app.clone();
-            match shell.adopt(adopt, pinned).await {
-                Ok(ticket) => {
-                    if let Some(launches) = launches.upgrade() {
-                        launches.tickets.lock_recover().insert(pid, ticket);
-                    }
-                    release_held(hold);
-                }
+            let answer = shell
+                .adopt(adopt, pinned)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|ticket| {
+                    let launches = launches.upgrade().ok_or(LINK_ENDED)?;
+                    launches
+                        .decisions_on(shell.generation())
+                        .ok_or(LINK_ENDED)?
+                        .adopted(pid, ticket);
+                    Ok(())
+                });
+            match answer {
+                Ok(()) => release_held(hold),
                 Err(error) => {
                     tracing::warn!(pid, %app, %error, "the daemon did not adopt a launch");
                     if hold.is_some() {
@@ -776,14 +865,14 @@ impl Launches {
         });
     }
 
-    /// The daemon's ticket of the launch `pid` is, or descends from: the nearest process at or
-    /// above it this session started for a launch the daemon decided.
+    /// The session's launch id of the nearest process at or above `pid` that the daemon decided.
+    /// Only [`Self::recorded_ticket`] resolves it to a ticket for a connection.
     pub(crate) fn ticket_of(&self, pid: u32) -> Option<u64> {
         let lineage = ancestry(pid);
-        let tickets = self.tickets.lock_recover();
+        let decisions = self.decisions_on(self.linked_generation()?)?;
         lineage
             .into_iter()
-            .find_map(|process| tickets.get(&process).copied())
+            .find_map(|process| decisions.processes.get(&process).copied())
     }
 
     /// Wake the session's loop with `wake` when a launch is waiting for it: the loop is the only
@@ -796,7 +885,13 @@ impl Launches {
     /// counts to see the daemon's decisions land without a pass of the loop.
     #[cfg(test)]
     pub(crate) fn decided_ahead(&self) -> usize {
-        self.ahead.lock_recover().decided.values().flatten().count()
+        self.decisions
+            .lock_recover()
+            .ahead
+            .decided
+            .values()
+            .flatten()
+            .count()
     }
 
     /// Ask the session's loop to make `launch` in `workspace` at `place`,
@@ -819,6 +914,7 @@ impl Launches {
         let (reply, answered): (SyncSender<Result<(), String>>, _) =
             std::sync::mpsc::sync_channel(1);
         self.hand_over(LaunchRequest {
+            generation: None,
             launch,
             workspace: workspace.to_owned(),
             place,
@@ -852,6 +948,7 @@ impl Launches {
         reply: impl FnOnce(Result<(), String>) + Send + 'static,
     ) -> Result<(), String> {
         self.hand_over(LaunchRequest {
+            generation: None,
             launch,
             workspace: workspace.to_owned(),
             place,
@@ -887,7 +984,10 @@ impl Launches {
 
     /// The launches waiting for this pass, oldest first: taken once, by the loop that starts them.
     pub(crate) fn take_waiting(&self) -> Vec<LaunchRequest> {
-        std::mem::take(&mut *self.waiting.lock_recover())
+        let mut waiting = std::mem::take(&mut *self.waiting.lock_recover());
+        let current = self.linked_generation();
+        waiting.retain(|request| request.generation.is_none() || request.generation == current);
+        waiting
     }
 
     /// Whether a launch waits for the loop: what a pass that starts nothing else still has to
@@ -988,6 +1088,7 @@ impl Launches {
                 windowless,
                 every_workspace: false,
                 tab: None,
+                original: None,
             },
         );
     }
@@ -1019,6 +1120,7 @@ impl Launches {
         let mut windows = self.windows.lock_recover();
         windows.retain(|window| !window.is(app, workspace, instance));
         windows.push(Window {
+            generation: self.linked_generation(),
             app: app.to_owned(),
             workspace: workspace.to_owned(),
             instance,
@@ -1031,11 +1133,12 @@ impl Launches {
     /// Record that the session is about to connect the call `call` of `app` in `workspace`, which
     /// shows nothing: an agent's step or the workspace starts the app's code without a view. The
     /// broker admits the connection as that call, and hands it no view to open. `ticket` is the
-    /// daemon's ticket of the call, which the connection is vouched for with.
+    /// session's id of the decision that vouches for this connection.
     pub fn record_no_view(&self, app: &str, workspace: &str, call: u64, ticket: Option<u64>) {
         let mut windows = self.windows.lock_recover();
         windows.retain(|window| !window.is(app, workspace, call));
         windows.push(Window {
+            generation: self.linked_generation(),
             app: app.to_owned(),
             workspace: workspace.to_owned(),
             instance: call,
@@ -1221,6 +1324,9 @@ impl Launches {
                 .position(|window| window.is(app, workspace, instance))?;
             windows.remove(index)
         };
+        if record.generation != self.linked_generation() {
+            return None;
+        }
         if let Some(launch) = record.launch
             && self.live(launch, app, workspace).is_none()
         {
@@ -1348,6 +1454,7 @@ impl LauncherServices for Launches {
         };
         let (reply, started) = tokio::sync::oneshot::channel();
         self.hand_over(LaunchRequest {
+            generation: None,
             launch,
             workspace: workspace.to_owned(),
             place: LaunchPlace::Aside,
@@ -1386,7 +1493,7 @@ impl LauncherServices for Launches {
         if let Some((_, windowless)) = self.live_launch(pid, app, workspace) {
             return Ok(Some(AuthenticatedApplicationLaunch {
                 continuation_instance: None,
-                // The daemon's ticket of the launch: what the connection is vouched for with.
+                // The socket resolves this launch id on the link that admitted it.
                 launch_ticket: self.ticket_of(pid),
                 windowless,
                 opened_for: None,
@@ -1531,17 +1638,8 @@ mod tests {
                 "a launch the daemon did not decide presents no ticket"
             );
             launches.started_as(41, process);
-            assert_eq!(
-                launches
-                    .authenticated_launch(process, app, workspace, None)
-                    .unwrap()
-                    .expect("the live launch")
-                    .launch_ticket,
-                Some(41),
-                "a launch the daemon decided is vouched for with its ticket"
-            );
             assert!(
-                !tilo_rt::block_on(launches.recorded(41)).unwrap(),
+                tilo_rt::block_on(launches.recorded_ticket(0, 41)).unwrap().is_none(),
                 "a launch no daemon recorded is vouched for by nothing"
             );
         }
@@ -1810,9 +1908,11 @@ mod tests {
         );
         let taken = ahead.take(&open).expect("the open takes the decision");
         assert_eq!((taken.ticket, taken.window), (5, Some(42)));
+        let mut decisions = Decisions::default();
+        let issued = decisions.keep(taken, Some(&open), true);
         assert_eq!(
-            ahead.windows.get(&5),
-            Some(&42),
+            decisions.issued.get(&issued.ticket).unwrap().window,
+            Some(42),
             "its tab is named as it starts"
         );
         assert_eq!(ahead.take(&open), None, "a decision is taken once");

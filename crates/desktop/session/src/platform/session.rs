@@ -3446,6 +3446,11 @@ impl Session {
             // What the apps asked of their own tabs, and of what a capture
             // may show of them, as the shell commands they are.
             self.follow_app_asks();
+            // Read the current items from the mapped windows before
+            // deciding which of them can resume on a new daemon link.
+            if let Some(launch) = &self.shared.launch {
+                launch.follow_recovery();
+            }
             tilo_startup_metrics::launch_present_phase("app asks");
             let carried = self.shared.follow_gestures();
             if let Some(shell) = &self.shell {

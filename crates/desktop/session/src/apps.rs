@@ -33,6 +33,7 @@ mod items;
 mod launch;
 mod native;
 mod reach;
+mod recovery;
 pub(crate) use native::NativeAnswer;
 pub(crate) use reach::{ReachFirst, Reached};
 #[cfg(target_os = "linux")]
@@ -200,6 +201,7 @@ struct State {
     /// The instances this session handed over that the device's daemon says must move to another
     /// process, as its following thread hears them ([`Apps::follow_moves`]).
     moves: Option<std::sync::mpsc::Receiver<runtime_portal::device_processes::Running>>,
+    recovery: recovery::Recovery,
     /// The person's own workspace while no device here holds it yet
     /// ([`crate::Shared::awaited_workspace`]): a launch into it waits.
     awaited_workspace: Option<tilo_desktop_model::WorkspaceId>,
@@ -499,6 +501,7 @@ impl Apps {
                 launches: None,
                 links: None,
                 moves: None,
+                recovery: recovery::Recovery::default(),
                 awaited_workspace: None,
                 deferred: Vec::new(),
                 me: Weak::new(),
@@ -1038,7 +1041,7 @@ impl Apps {
             tools: resources.tools,
             presses: Some(hosted.presses),
         };
-        let handed = HandedInstance {
+        let mut handed = HandedInstance {
             // What the person may do in the app is the device's to decide when the action reaches
             // it, so the instance is handed no policy to decide with.
             app,
@@ -1065,6 +1068,11 @@ impl Apps {
             locale: Self::person_locale(),
             link_home,
         };
+        if let Some(item) = hosted.resume_page {
+            handed.document = None;
+            handed.reveal = Some(tilolang_tilo::naming::resource_id(&handed.app, &item));
+            handed.open = Some(runtime_portal::process_link::OpenRequest::ResumePage { item });
+        }
         #[cfg(feature = "test-support")]
         let host = self.state.borrow().run_host.clone();
         let native_hosted = self.native_hosted();
@@ -1409,7 +1417,7 @@ impl Apps {
     /// Make again each launch the device's daemon decided since the last pass, by the order it
     /// decided. An order no launch took is forgotten by the daemon.
     fn start_decided(&self, launches: &crate::Launches) {
-        for (id, answer) in launches.decided.take() {
+        for (id, answer) in launches.take_decided() {
             let deciding = self.state.borrow_mut().deciding.remove(&id);
             let Some(deciding) = deciding else {
                 if let Ok(order) = answer {

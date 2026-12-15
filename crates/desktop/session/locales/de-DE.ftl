@@ -945,6 +945,7 @@ session-host-account = Hosting-Konto
 session-yours = Dein Tilo
 
 daemon-reconnecting = Verbinde…
+window-awaiting-readmission = Die Verbindung zur App wurde unterbrochen. Versuche es gleich noch einmal. Falls das nicht hilft, schließe ihre Fenster und öffne die App erneut.
 daemon-unreachable = Der Dienst dieses Geräts läuft nicht; verbinde…
 
 # Deleting a workspace: the question the desktop asks wherever deleting was
