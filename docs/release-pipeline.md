@@ -217,6 +217,61 @@ hosts.
 
 App collection or desktop payload publication does not release an OS version.
 
+## How a source change reaches a disk
+
+Tilo builds the OS natively on Linux workers. The x86-64 worker and the ARM64
+worker follow the same [layer definitions](../os/image/layers.toml). Each
+resolves the [pinned Fedora bootc base](../os/base-snapshot.env) for its CPU
+and uses a frozen repository of RPMs for that architecture. A generic release
+has two bootable OCI images. One signed index identifies both by digest.
+
+```text
+For each of x86_64 and aarch64
+
+  base + frozen RPMs
+    ├── packages → kernel → system → trust ──────────────────────┐
+    └── builder → compile ┬── apps and runtimes → payload ──────┤
+                          ├── system components ────────────────┤
+                          │                               image layer
+                          │                                     │
+                          └── desktop programs ────────────→ compose
+                                                                │
+                                                        bootable OCI image
+```
+
+[The compiler](../os/image/compile.sh) runs separately from image assembly.
+The builder provides the toolchain, and the assembler runs Podman to build
+layers. Neither helper image goes on the device. Release compilation uses thin
+link-time optimization. The app packer reads the app portion of the compiled
+tree, so relinking a system program can leave the app package cache intact.
+
+[The layer builder](../os/image/build-layer.sh) records the files each stage
+adds or changes. Packages supply system libraries and utilities. The kernel
+stage installs the selected kernel and hardware files. System adds services
+and configuration. Trust sets the update authority. The image stage installs
+the payload and system components, builds the initial RAM filesystem and boot
+artifacts, and checks the resulting filesystem. Composition adds the desktop
+programs last, after checking the daemon and session for development overrides.
+
+| What changed | What can be reused |
+| --- | --- |
+| A welcome screen or app | The base, packages, kernel and system layers. Repack changed app content and check the resulting image. |
+| Only a desktop program | The image below the desktop programs, if its inputs are unchanged. Compose the new program into the image. |
+| A kernel or board firmware | The architecture's package layer and compiled programs when unchanged. Rebuild from the kernel up. |
+| The CPU architecture | The recipes and architecture-independent assets. Resolve native packages and compile for the new CPU. |
+
+A board can have a separate update series. For example, `lenovo-83ed` reuses
+ARM64 packages and programs and selects board-specific kernel, system, trust
+and image layers. A profile under [hardware profiles](../os/hardware/profiles/)
+describes a device. Check `release_boards` in the layer definitions for
+separate release builds. Device qualification still requires real hardware.
+
+An OCI image describes the system files. Installing it creates partitions
+and filesystems and binds the boot image to the installed filesystem digest.
+The live installer is itself a bootable system. Its target is the OS the
+person will keep. The [Imager guide](imager-release-operations.md) explains
+how the target is selected and how to check the installer host in isolation.
+
 ## Building the OS on one machine
 
 `tools/ci/build-os.sh` builds a commit's OS on one x86_64 or aarch64 machine with podman, such
@@ -234,6 +289,11 @@ tools/ci/publish/os-release.sh at a time:
 - The release image (os/image/build-layer.sh with `TILO_OS_FLAVOUR=release`) is the
   development image's layers (os/image/layers.toml) with those marked `release` built again
   from a thin-LTO compile and with the registry owner's key (os/publication.env).
+- Before the seal, `sign-os-loader-{arch}` (`sign-boot-loader.sh`, and
+  `sign-os-loader-lenovo-83ed` for a board) signs the image's systemd-boot with the same
+  EFI key and adds its `.efi.signed` companion, which `bootctl install` copies to the ESP;
+  the signature has to be inside the image the seal describes, so it cannot be added to an
+  installed disk afterwards.
 - `seal` checks the image inside, installs it, which seals its UKI with
   the composefs digest the install computes, and boots it under KVM to the greeter.
 - `sign-boot` signs every UKI with the EFI key and the target's PCR 11
@@ -242,11 +302,6 @@ tools/ci/publish/os-release.sh at a time:
   it holds the keys. `apply` verifies those signatures against the pinned
   keys, adds them under `/boot`, installs the image once more to prove the seal holds,
   and writes its SPDX SBOM and SLSA provenance.
-- Before the seal, `sign-os-loader-{arch}` (`sign-boot-loader.sh`, and
-  `sign-os-loader-lenovo-83ed` for a board) signs the image's systemd-boot with the same
-  EFI key and adds its `.efi.signed` companion, which `bootctl install` copies to the ESP;
-  the signature has to be inside the image the seal describes, so it cannot be added to an
-  installed disk afterwards.
 - `reproduce` builds the release image again in one step, every action
   from a compile without caches, and must get the same
   digest; a difference fails it with a report of where the images differ.
