@@ -492,8 +492,8 @@ d-omlx7xsp = Tinte von
 
 d-o2c5xprv = Treffer gesagt
     .w-nothing-in-this-chapter = Nichts in diesem Kapitel
-    .w-1-passage = 1 Textstelle
-    .w-passage-of = Textstelle { $value } von { $count }
+    .w-1-match = 1 Treffer
+    .w-match-of = Treffer { $value } von { $count }
 
 d-shnvpmub = Fortschritt von
     .w-finished = Fertig
@@ -657,8 +657,8 @@ d-tntic6tx = Buchseite
     .w-ch = Kap. { $value }
     .w-book-options = Buchoptionen
     .w-selected-passage = Ausgewählte Textstelle
-    .w-previous-passage = Vorherige Passage
-    .w-next-passage = Nächste Passage
+    .w-previous-match = Vorheriger Treffer
+    .w-next-match = Nächster Treffer
     .w-book-details = Buchdetails
     .w-title = Titel
     .w-author = Autor

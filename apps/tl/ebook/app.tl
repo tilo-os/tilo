@@ -950,34 +950,24 @@ fn chapter_lines(b: Book, chapter: Int) -> List<Text> {
     }
 }
 
-/// The blocks of the chapter at `chapter` that hold `words`, counted from its top.
-fn hits_in(b: Book, chapter: Int, words: Text) -> List<Int> {
-    let said = words.trim().lower()
-    if said == "" {
+/// Every occurrence in source coordinates, including repeats within one paragraph.
+fn hits_in(b: Book, chapter: Int, words: Text) -> List<List<Int>> {
+    let query = words.trim()
+    if query == "" {
         []
     } else {
-        hits_from(chapter_lines(b, chapter), said, 0)
+        match b.chapters.at(chapter) {
+            .some(c) => c.body.match_ranges(query),
+            .none => [],
+        }
     }
 }
 
-/// [`hits_in`] from the line at `at`.
-fn hits_from(lines: List<Text>, said: Text, at: Int) -> List<Int> {
-    if let line = lines.at(at) {
-        let here = if line.lower().contains(said) { [at] } else { [] }
-        [here, hits_from(lines, said, at + 1)].flat_map(x -> x)
-    } else { [] }
-}
-
-/// The block the first passage holding `words` stands at, and none.
-fn first_hit(b: Book, chapter: Int, words: Text) -> Int {
-    hits_in(b, chapter, words).at(0) ?? -1
-}
-
-/// How far through the matching passages the reader is.
+/// How far through the matching words the reader is.
 fn matches_said(hit: Int, count: Int) -> Text {
     if count == 0 {
         "Nothing in this chapter"
-    } else if count == 1 { "1 passage" } else { "Passage {hit + 1} of {count}" }
+    } else if count == 1 { "1 match" } else { "Match {hit + 1} of {count}" }
 }
 
 /// The ranges a passage covers, each `block, start, end` in threes, as a selection answers them.
@@ -2302,18 +2292,14 @@ view found_page(f: Found) {
     }
 }
 
-/// The line over the open chapter while the window's search holds words: how many passages of
-/// the chapter have them, and the way from one to the next.
+/// Navigate the window's search results in reading order.
 template view find_line(
-    b: Book,
-    chapter: Int,
-    find: Text,
+    hits: List<List<Int>>,
     hit: State<Int>,
     reveal: State<List<Int>>,
     origin: State<List<Int>>,
     departure: List<Int>,
 ) {
-    let hits = hits_in(b, chapter, find)
     let current = hit.clamp(0, (hits.len() - 1).max(0))
     row(gap: .related, align: .center, padding: .related) {
         text(matches_said(current, hits.len()), role: .caption, secondary: true)
@@ -2321,15 +2307,15 @@ template view find_line(
             let previous = if current == 0 { hits.len() - 1 } else { current - 1 }
             let following = if current + 1 == hits.len() { 0 } else { current + 1 }
             spacer()
-            ui.Button("Previous passage", icon: .arrow_up, icon_only: true, role: .plain) {
+            ui.Button("Previous match", icon: .arrow_up, icon_only: true, role: .plain) {
                 on press: set(origin, departure)
                     .then(set(hit, previous))
-                    .then(set(reveal, [hits.at(previous) ?? -1]))
+                    .then(set(reveal, hits.at(previous) ?? []))
             }
-            ui.Button("Next passage", icon: .arrow_down, icon_only: true, role: .plain) {
+            ui.Button("Next match", icon: .arrow_down, icon_only: true, role: .plain) {
                 on press: set(origin, departure)
                     .then(set(hit, following))
-                    .then(set(reveal, [hits.at(following) ?? -1]))
+                    .then(set(reveal, hits.at(following) ?? []))
             }
         }
     }
@@ -2611,7 +2597,7 @@ view book_page(b: Book) {
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
     let bookmarks = b.marks.filter(m -> m.kind == "bookmark")
-    let location = if reveal.len() == 2 {
+    let location = if reveal.len() >= 2 {
         reveal
     } else if visible.is_empty() { resume_location(b, invoker) } else { visible }
     let block_here = location.at(0) ?? my_block(b, invoker)
@@ -2639,13 +2625,13 @@ view book_page(b: Book) {
         // the words stand counted above it, the first of them shown.
         on search(words: Text): set(
                 origin,
-                if origin.is_empty() and first_hit(b, chapter, words) >= 0 {
+                if origin.is_empty() and not hits_in(b, chapter, words).is_empty() {
                     departure
                 } else { origin },
             )
             .then(set(find, words))
             .then(set(hit, 0))
-            .then(set(reveal, [first_hit(b, chapter, words)]))
+            .then(set(reveal, hits_in(b, chapter, words).at(0) ?? []))
         actions: {
             // Search inside this book: the same search, narrowed to the chapters it holds, so
             // a passage found opens here at it.
@@ -2754,6 +2740,7 @@ view book_page(b: Book) {
         }
         content: {
             if let open = open_chapter {
+                let hits = hits_in(b, chapter, find)
                 let compact = space.width < 38.0
                 let layout_mode = if compact and mode == "two_up" { "paged" } else { mode }
                 let paged = layout_mode != "continuous"
@@ -2761,7 +2748,7 @@ view book_page(b: Book) {
                 let following = (chapter + 1).min(total_chapters - 1)
                 stack(fill, gap: .none, padding: .none) {
                     if find.trim() != "" {
-                        find_line(b, chapter, find, hit, reveal, origin, departure)
+                        find_line(hits, hit, reveal, origin, departure)
                     }
                     ui.Reading(
                         value: open.body,
@@ -2788,6 +2775,7 @@ view book_page(b: Book) {
                         place: place,
                         reveal: reveal.at(0),
                         reveal_character: reveal.at(1),
+                        active_match: hits.at(hit.clamp(0, (hits.len() - 1).max(0))) ?? [],
                         paper: paper_of(lib),
                         ink: ink_of(lib),
                         highlights: chapter_marks

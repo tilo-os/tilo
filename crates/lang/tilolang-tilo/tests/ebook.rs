@@ -1726,84 +1726,47 @@ action open_window(resource: host.Resource) {
         {
             let books = Books::new();
             let book = books.open();
-            let chapter = books.chapter(&book, 0);
-            let Value::Rich(body) = books.rt.read(&chapter, "body").unwrap() else {
-                panic!("a chapter is rich text");
-            };
-            // A word the chapter says, and where the passage holding it stands.
-            let lines = body.written_text();
-            let lines: Vec<&str> = lines.split('\n').collect();
-            let words = "the";
-            let first = lines
-                .iter()
-                .position(|line| line.to_lowercase().contains(words))
-                .expect("the chapter says the words");
-
             let mut window = books.book_window(&book);
-            assert!(
-                of_kind(window.tree(), "ui.Button")
-                    .iter()
-                    .all(|button| prop(button, "label") != "Next passage"),
-                "no find line stands until the window searches:\n{}",
-                dump(window.tree())
-            );
             let shell = of_kind(window.tree(), "ui.NavShell")[0].key.clone();
-            window
-                .fire_with(&shell, "search", Some(&Value::text(words)))
-                .unwrap();
-            window.poll_patches().unwrap();
-            let tree = window.tree().clone();
-            let reading = of_kind(&tree, "ui.Reading")[0];
-            assert_eq!(
-                number_prop(reading, "reveal"),
-                Some(i64::try_from(first).unwrap()),
-                "the first passage holding the words is shown"
-            );
-            let said: Vec<String> = of_kind(&tree, "ui.Text")
-                .iter()
-                .filter_map(|text| text.props.get("value").and_then(Value::as_text))
-                .map(str::to_owned)
-                .collect();
-            let held = lines
-                .iter()
-                .filter(|line| line.to_lowercase().contains(words))
-                .count();
-            let count = if held == 1 {
-                "1 passage".to_owned()
-            } else {
-                format!("Passage 1 of {held}")
-            };
-            assert!(
-                said.contains(&count),
-                "the line counts the passages the chapter holds: {said:?}"
-            );
-
-            // The next passage stands under it.
-            let next = of_kind(&tree, "ui.Button")
-                .iter()
-                .find(|button| prop(button, "label") == "Next passage")
-                .expect("the find line's way on")
-                .key
-                .clone();
-            window.press(&next).unwrap();
-            window.poll_patches().unwrap();
-            let reading = of_kind(window.tree(), "ui.Reading")[0];
-            assert_eq!(
-                number_prop(reading, "reveal"),
-                Some(i64::try_from(first + 1).unwrap()),
-                "the next passage is shown"
-            );
-
-            // Stepping back past the first result wraps to the last matching block.
-            for _ in 0..2 {
-                let previous = of_kind(window.tree(), "ui.Button").into_iter()
-                    .find(|button| prop(button, "label") == "Previous passage").unwrap().key.clone();
-                window.press(&previous).unwrap();
+            let search = |window: &mut ViewInstance, words: &str| {
+                window.fire_with(&shell, "search", Some(&Value::text(words))).unwrap();
                 window.poll_patches().unwrap();
+            };
+            let step = |window: &mut ViewInstance, label: &str| {
+                let key = of_kind(window.tree(), "ui.Button").into_iter()
+                    .find(|button| prop(button, "label") == label).unwrap().key.clone();
+                window.press(&key).unwrap();
+                window.poll_patches().unwrap();
+            };
+            let at = |window: &ViewInstance, block: i64, start: i64| {
+                let page = of_kind(window.tree(), "ui.Reading")[0];
+                assert_eq!(number_prop(page, "reveal"), Some(block));
+                assert_eq!(number_prop(page, "reveal_character"), Some(start));
+                assert_eq!(page.props.get("active_match"), Some(&Value::List(vec![
+                    Value::Int(block), Value::Int(start), Value::Int(start + 3),
+                ])));
+            };
+            search(&mut window, " THE ");
+            at(&window, 0, 0);
+            assert!(of_kind(window.tree(), "ui.Text").into_iter()
+                .any(|node| text_prop(node, "value") == "Match 1 of 46"));
+            step(&mut window, "Next match");
+            at(&window, 1, 0);
+            step(&mut window, "Next match");
+            at(&window, 1, 24);
+            for _ in 0..3 {
+                step(&mut window, "Previous match");
             }
-            let last = lines.iter().rposition(|line| line.to_lowercase().contains(words)).unwrap();
-            let reading = of_kind(window.tree(), "ui.Reading")[0];
-            assert_eq!(number_prop(reading, "reveal"), Some(i64::try_from(last).unwrap()));
+            at(&window, 14, 58);
+            step(&mut window, "Next match");
+            at(&window, 0, 0);
+            for query in ["absent words", ""] {
+                search(&mut window, query);
+                let page = of_kind(window.tree(), "ui.Reading")[0];
+                assert_eq!(page.props.get("active_match"), Some(&Value::List(vec![])));
+                assert!(of_kind(window.tree(), "ui.Button").into_iter()
+                    .all(|button| prop(button, "label") != "Next match"));
+            }
         }
 
         phase an_agents_place_is_kept_as_the_agents;
