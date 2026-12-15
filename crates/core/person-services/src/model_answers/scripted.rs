@@ -119,6 +119,8 @@ pub struct Asked {
     pub key: Option<String>,
     /// What was asked.
     pub request: ModelRequest,
+    /// Whether the host restricted this to the one reviewed delivery.
+    pub protected: bool,
 }
 
 impl std::fmt::Debug for Asked {
@@ -246,6 +248,7 @@ impl ModelProvider for ScriptedProvider {
             model: call.model.id.clone(),
             key: call.key().map(str::to_owned),
             request: call.request.clone(),
+            protected: call.protected,
         });
         let reply = self.replies.lock_recover().pop_front();
         Box::pin(async move {
@@ -341,6 +344,23 @@ impl crate::PersonServices {
             .await?;
         }
         Ok(id)
+    }
+
+    /// Change the model's image capability as its owner can in Settings.
+    pub fn set_vision_for(
+        &self,
+        workspace: &str,
+        provider: &str,
+        model: &str,
+        vision: bool,
+    ) -> Result<(), String> {
+        crate::person_settings::set_model_capabilities(
+            &self.workspace_root(workspace),
+            provider,
+            model,
+            (Some(vision), None),
+        )
+        .map(drop)
     }
 
     /// List `models` as what `workspace`'s provider `provider` offers, in

@@ -47,6 +47,8 @@ use crate::person_settings::{ProviderKeys, key_kept, provider_config};
 pub mod destinations;
 pub use destinations::{AllowedDestination, DestinationPolicy};
 mod kept;
+mod review;
+pub use review::ModelReview;
 #[cfg(feature = "agents")]
 mod live;
 #[cfg(any(test, feature = "test-support"))]
@@ -528,6 +530,8 @@ pub struct ProviderCall<'a> {
     pub request: &'a ModelRequest,
     /// The caller consumes one JSON object, without tools.
     pub json_object: bool,
+    /// The person reviewed the input and destination for one private call.
+    pub protected: bool,
     /// When the answer is due.
     pub deadline: Instant,
     /// Whether the host's operator lets the provider be at an address off
@@ -682,6 +686,7 @@ impl crate::PersonServices {
             kept: Arc::default(),
             kind,
             named: None,
+            reviewed: None,
             workspace: Some(workspace),
             spenders: Vec::new(),
             turn_budget: None,
@@ -702,6 +707,7 @@ impl crate::PersonServices {
             kept: Arc::default(),
             kind,
             named: None,
+            reviewed: None,
             workspace: None,
             spenders: Vec::new(),
             turn_budget: None,
@@ -867,6 +873,7 @@ impl crate::PersonServices {
             model,
             request,
             json_object: false,
+            protected: false,
             deadline,
             // The address is the device's own: a model on its own machine or its network.
             private_addresses: true,
@@ -893,6 +900,8 @@ pub struct ModelAnswerer {
     /// The model its caller names in place of the person's choice for the
     /// kind, as provider/model ([`Self::naming`]).
     named: Option<String>,
+    /// A reviewed call may use only this exact provider configuration.
+    reviewed: Option<blake3::Hash>,
     /// The workspace the work is in, when its caller said.
     workspace: Option<WorkspaceId>,
     /// Whose days the calls spend, and how much the workspace has already
@@ -1165,6 +1174,7 @@ impl ModelAnswerer {
         // An access token the backend turned away is refreshed once and
         // asked with again: it may have been revoked before it ran out.
         if signed_in
+            && self.reviewed.is_none()
             && let Some(workspace) = self.workspace.as_ref().map(ToString::to_string)
             && let Err(error) = &answered
             && error.kind == ErrorKind::Authentication
@@ -1554,6 +1564,7 @@ impl ModelAnswerer {
             model: &resolved.model,
             request,
             json_object: self.json_object && request.tools.is_empty(),
+            protected: self.reviewed.is_some(),
             deadline,
             private_addresses: self.models.private_addresses.load(Ordering::Acquire),
             quiet: self.quiet_now(),
@@ -1596,7 +1607,7 @@ impl ModelAnswerer {
     /// Refuses a call for an agent, or a piece of its work, that has used
     /// its day: the first of the days the call spends whose limit is
     /// reached.
-    fn within_day(&self) -> Result<(), ModelRefusal> {
+    pub fn within_day(&self) -> Result<(), ModelRefusal> {
         self.models
             .spend
             .check_available(&self.spending_root(), &self.spenders)
@@ -1657,6 +1668,20 @@ impl ModelAnswerer {
     }
 
     fn resolve(&self) -> Result<Resolved, ModelRefusal> {
+        let resolved = self.read_choice(self.reviewed.is_some())?;
+        if let Some(reviewed) = self.reviewed
+            && resolved.review(self.kind)?.binding != reviewed
+        {
+            return Err(ModelRefusal::ChoiceUnusable {
+                kind: self.kind,
+                provider: resolved.profile.display_label().to_owned(),
+                model: resolved.model.id.clone(),
+            });
+        }
+        Ok(resolved)
+    }
+
+    fn read_choice(&self, strict: bool) -> Result<Resolved, ModelRefusal> {
         let workspace = self.workspace.as_ref().map(|id| WorkspaceCheck {
             id,
             dir: &self.workspace_dir,
@@ -1664,7 +1689,7 @@ impl ModelAnswerer {
         });
         resolve(
             &self.root,
-            (self.kind, self.named.as_deref()),
+            (self.kind, self.named.as_deref().map(|name| (name, strict))),
             workspace,
             self.models.private_addresses.load(Ordering::Acquire),
             &*self.provider(),
@@ -2187,17 +2212,10 @@ fn named_selection<'a>(
     }
     let on = || config.profiles.iter().filter(|profile| profile.enabled);
     if let Some((provider, model)) = trimmed.split_once('/') {
-        let (provider, model) = (provider.trim(), model.trim());
-        if let Some(profile) = on()
-            .find(|profile| profile.id.eq_ignore_ascii_case(provider))
-            .or_else(|| on().find(|profile| profile.display_label().eq_ignore_ascii_case(provider)))
-            && let Some(found) = profile
-                .models
-                .iter()
-                .find(|offered| model_matches(offered, model))
-        {
-            return Some((profile, found));
+        if let Some(pair) = review::exact_selection(config, provider.trim(), model.trim()) {
+            return Some(pair);
         }
+        let model = model.trim();
         if let Some(found) = on().find_map(|profile| {
             profile
                 .models
@@ -2239,7 +2257,7 @@ const fn beside_in_main_thread(kind: Interaction) -> Option<Interaction> {
 /// person did choose, not told that none is linked.
 fn resolve(
     root: &Path,
-    (kind, named): (Interaction, Option<&str>),
+    (kind, named): (Interaction, Option<(&str, bool)>),
     workspace: Option<WorkspaceCheck<'_>>,
     private_addresses: bool,
     provider: &dyn ModelProvider,
@@ -2250,7 +2268,22 @@ fn resolve(
         return Err(ModelRefusal::NoModelLinked { kind });
     }
     let config = provider_config(root);
-    let named = named.and_then(|named| named_selection(&config, named));
+    let named = match named {
+        Some((name, true)) => {
+            let (provider, model) = name.split_once('/').unwrap_or(("", name));
+            Some(
+                review::exact_selection(&config, provider.trim(), model.trim()).ok_or_else(
+                    || ModelRefusal::ChoiceUnusable {
+                        kind,
+                        provider: provider.to_owned(),
+                        model: model.to_owned(),
+                    },
+                )?,
+            )
+        }
+        Some((name, false)) => named_selection(&config, name),
+        None => None,
+    };
     let (profile, model) = match (named, config.interaction_models.get(kind.id())) {
         (Some(named), _) => named,
         (None, Some(chosen)) => {

@@ -972,6 +972,13 @@ pub fn bind_wire(
 /// Where an answer comes from. The engine asks the workspace's model; tests
 /// stand in for it.
 pub trait TransformModel: Send + Sync {
+    /// Some answers concern private material. A rejected answer or its
+    /// validation error can quote it. Neither may be logged, returned to
+    /// the caller or sent back to the provider for another attempt.
+    fn may_echo_rejections(&self) -> bool {
+        true
+    }
+
     /// One single-shot answer to `instructions` about `input`, for an
     /// interaction of `kind`: the kind is what picks the default model, so a
     /// translation may run on a model on this device while a task does not.
@@ -1031,7 +1038,8 @@ fn first_chars(text: &str, most: usize) -> String {
 }
 
 /// Run `call` against `model`: one attempt, and when the answer does not fit
-/// the requested shape, one repair attempt told why.
+/// the requested shape, one repair attempt told why if
+/// [`TransformModel::may_echo_rejections`] allows that.
 ///
 /// # Errors
 ///
@@ -1106,6 +1114,13 @@ pub fn run_until(
                     value: Some(value),
                     resources: Vec::new(),
                 });
+            }
+            Err(_) if !model.may_echo_rejections() => {
+                return Err(failure(
+                    code::INVALID_OUTPUT,
+                    "the model's answer did not fit the requested shape",
+                    false,
+                ));
             }
             Err(reason) => {
                 tracing::info!(attempt, %reason, "a transform answer did not fit its shape");

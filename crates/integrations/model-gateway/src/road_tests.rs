@@ -237,7 +237,7 @@ async fn asked(
         (
             PlanTiming::start(),
             provider_call::Carry {
-                resend: true,
+                delivery: provider_call::Delivery::RetryUnprocessed,
                 callers_deadline: true,
                 json_object: false,
             },
@@ -348,5 +348,84 @@ async fn a_provider_that_takes_what_is_added_is_asked_once() {
     for request in &seen {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(body["provider"], json!({"sort": "latency"}), "{body}");
+    }
+}
+
+/// Inspect the actual provider POST. A private image and its explanation
+/// stay in the same message. A refusal cannot trigger a second delivery.
+#[tokio::test(flavor = "current_thread")]
+async fn protected_delivery_sends_one_stateless_tool_free_multimodal_request() {
+    let stand_in = test_http::Responder::handle(|_| {
+        Some(
+            test_http::Reply::status(429)
+                .header("Content-Type", "application/json")
+                .body(r#"{"error":{"message":"private_sentinel","param":"private_sentinel"}}"#),
+        )
+    });
+    let client = provider_builder()
+        .no_proxy()
+        .resolve(
+            "openrouter.ai",
+            std::net::SocketAddr::from(([127, 0, 0, 1], stand_in.port())),
+        )
+        .build()
+        .unwrap();
+    let profile = at(&format!("http://openrouter.ai:{}/api/v1", stand_in.port()));
+    let mut request =
+        neutral::Conversation::new("Instruction", "Approved").request(Vec::new(), 256);
+    request
+        .messages
+        .last_mut()
+        .unwrap()
+        .content
+        .push(neutral::Content::Image {
+            media_type: "image/jpeg".into(),
+            base64: "/9j/2Q==".into(),
+        });
+    let call = PlanCall {
+        profile_id: "theirs",
+        model_id: "anthropic/frontier",
+        timeout: tilo_test_env::hang_bound(),
+        stream: true,
+        trace: None,
+    };
+    let error = provider_call::complete_with(
+        &client,
+        &call,
+        (&profile, Some(Zeroizing::new("made-up-key".to_owned()))),
+        &request,
+        &mut |_| true,
+        (
+            PlanTiming::start(),
+            provider_call::Carry {
+                delivery: provider_call::Delivery::Protected,
+                callers_deadline: true,
+                json_object: true,
+            },
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(!error.message.contains("private_sentinel"));
+    let requests = stand_in.drain_requests();
+    assert_eq!(requests.len(), 1);
+    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(body["model"], "anthropic/frontier");
+    assert_eq!(body["max_tokens"], 256);
+    assert_eq!(
+        body["messages"][1],
+        json!({"role":"user", "content":[
+            {"type":"text","text":"Approved"},
+            {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/2Q=="}}
+        ]})
+    );
+    for field in [
+        "tools",
+        "session_id",
+        "provider",
+        "prompt_cache_key",
+        "cache_control",
+    ] {
+        assert!(body.get(field).is_none());
     }
 }

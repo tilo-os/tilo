@@ -110,6 +110,9 @@ pub struct PersonProviders {
     public: reqwest::Client,
     /// Dials any address, where the host's operator allows it.
     any: reqwest::Client,
+    /// Same reach when permitted for a private assessment. A proxy from
+    /// the environment is outside the destination its person reviewed.
+    direct: reqwest::Client,
 }
 
 impl PersonProviders {
@@ -128,6 +131,7 @@ impl PersonProviders {
                 .build()
                 .map_err(unavailable)?,
             any: provider_builder().build().map_err(unavailable)?,
+            direct: provider_builder().no_proxy().build().map_err(unavailable)?,
         })
     }
 
@@ -143,15 +147,38 @@ impl PersonProviders {
         turn: PersonTurn<'_>,
         events: PersonEvents<'_>,
     ) -> Result<neutral::ModelResponse, neutral::ModelError> {
+        self.deliver(turn, events, provider_call::Delivery::RetryUnprocessed)
+            .await
+    }
+
+    /// One reviewed delivery. Avoid conversation and cache hints, resending
+    /// evidence, and logging provider-derived diagnostics.
+    pub async fn complete_protected(
+        &self,
+        turn: PersonTurn<'_>,
+        events: PersonEvents<'_>,
+    ) -> Result<neutral::ModelResponse, neutral::ModelError> {
+        self.deliver(turn, events, provider_call::Delivery::Protected)
+            .await
+    }
+
+    async fn deliver(
+        &self,
+        turn: PersonTurn<'_>,
+        events: PersonEvents<'_>,
+        delivery: provider_call::Delivery,
+    ) -> Result<neutral::ModelResponse, neutral::ModelError> {
         if !turn.private_addresses && !public_endpoint(&turn.profile.endpoint) {
             return Err(neutral::ModelError::new(
                 neutral::ErrorKind::PermissionDenied,
             ));
         }
-        let http = if turn.private_addresses {
-            &self.any
-        } else {
+        let http = if !turn.private_addresses {
             &self.public
+        } else if delivery == provider_call::Delivery::Protected {
+            &self.direct
+        } else {
+            &self.any
         };
         let call = PlanCall {
             profile_id: &turn.profile.id,
@@ -182,7 +209,7 @@ impl PersonProviders {
             (
                 timing,
                 provider_call::Carry {
-                    resend: true,
+                    delivery,
                     callers_deadline: true,
                     json_object: turn.json_object,
                 },

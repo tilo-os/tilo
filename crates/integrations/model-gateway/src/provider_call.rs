@@ -125,6 +125,16 @@ fn unsendable() -> ProviderFailure {
     failure
 }
 
+/// Private evidence is reviewed for one delivery, without conversation
+/// affinity, prompt caching hints, or provider-supplied diagnostics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Delivery {
+    #[default]
+    Once,
+    RetryUnprocessed,
+    Protected,
+}
+
 /// Where one request goes and how.
 pub(super) struct Post<'a> {
     pub(super) client: &'a reqwest::Client,
@@ -134,8 +144,7 @@ pub(super) struct Post<'a> {
     /// The model named, for the log only.
     pub(super) model: &'a str,
     pub(super) budget: Duration,
-    /// Ask again while the provider provably did not take it.
-    pub(super) resend: bool,
+    pub(super) delivery: Delivery,
     /// Where the moments the provider's headers and its first bytes came
     /// are noted, and how long it may show nothing before the call is let
     /// go. None where nobody reads them.
@@ -225,7 +234,7 @@ impl Post<'_> {
                 .map_err(|_| unsendable())?;
             headers.insert(name, value);
         }
-        if !self.resend {
+        if self.delivery != Delivery::RetryUnprocessed {
             return self.once(&headers, body, self.budget).await;
         }
         let started = Instant::now();
@@ -282,7 +291,11 @@ impl Post<'_> {
             "tilo-model-gateway: provider refused model={} status={}{}",
             log_token(self.model),
             status.as_u16(),
-            crate::openai::error_fields(&detail)
+            if self.delivery == Delivery::Protected {
+                String::new()
+            } else {
+                crate::openai::error_fields(&detail)
+            }
         );
         let classified = crate::openai::Failure::from_http(
             status.as_u16(),
@@ -394,8 +407,16 @@ pub(super) async fn turn(
 ) -> Result<neutral::ModelResponse, ProviderFailure> {
     let api = wire::Api::of(post.profile);
     let streams = streaming.is_some() || api.always_streams();
+    let mut protected;
+    let profile = if post.delivery == Delivery::Protected && api == wire::Api::Anthropic {
+        protected = post.profile.clone();
+        protected.omit_params.push("cache_control".to_owned());
+        &protected
+    } else {
+        post.profile
+    };
     let body = wire::body(
-        post.profile,
+        profile,
         post.model,
         request,
         wire::Ask {
@@ -410,14 +431,18 @@ pub(super) async fn turn(
         failure
     })?;
     let body = target.shape(body);
-    // What this provider is asked beside the request, written last so the
-    // profile's omitted fields and the caller's own still decide.
-    let mut asked = body.clone();
-    if let Some(object) = asked.as_object_mut() {
-        road::beside(post.profile, post.model, object);
-    }
     let read = async {
-        let mut response = post.send_beside(&body, &asked).await?;
+        let mut response = if post.delivery == Delivery::Protected {
+            post.send(&body).await?
+        } else {
+            // What this provider is asked beside the request, written last
+            // so the profile's omitted fields and the caller's own still decide.
+            let mut asked = body.clone();
+            if let Some(object) = asked.as_object_mut() {
+                road::beside(post.profile, post.model, object);
+            }
+            post.send_beside(&body, &asked).await?
+        };
         if !streams {
             let mut text = Vec::new();
             while let Some(chunk) = post.chunk(&mut response).await? {
@@ -630,9 +655,7 @@ const EVENT_REASONING_DELTA: &str = "reasoning_delta";
 pub(super) struct Carry {
     /// A structured, tool-free request on the chat completions wire.
     pub(super) json_object: bool,
-    /// Ask again a request the provider provably did not take (it was busy,
-    /// or no connection to it could be made), waiting what it asks.
-    pub(super) resend: bool,
+    pub(super) delivery: Delivery,
     /// Hold the turn to its caller's own deadline alone, not also to what a
     /// person's device waits for a plan.
     pub(super) callers_deadline: bool,
@@ -681,7 +704,7 @@ pub(super) async fn complete_with(
             secret: secret.as_ref().map(|secret| secret.as_str()),
             model: call.model_id,
             budget,
-            resend: carry.resend,
+            delivery: carry.delivery,
             signs: Some(&signs),
         },
         request,
@@ -706,7 +729,11 @@ pub(super) async fn complete_with(
         }
         Err(failure) => {
             timing.status = timing.status.or(failure.status);
-            timing.log(call, Err(&failure.why));
+            if carry.delivery == Delivery::Protected {
+                timing.log(call, Err(&format!("{:?}", failure.model_error.kind)));
+            } else {
+                timing.log(call, Err(&failure.why));
+            }
             Err(failure.model_error)
         }
     }
@@ -732,7 +759,7 @@ pub(super) async fn host_complete(
             secret,
             model,
             budget,
-            resend: false,
+            delivery: Delivery::Once,
             signs: None,
         },
         &request,
@@ -763,7 +790,7 @@ pub(super) async fn streamed(
             secret,
             model: "checked-model",
             budget: tilo_test_env::hang_bound(),
-            resend: false,
+            delivery: Delivery::Once,
             signs: Some(&signs),
         },
         request,

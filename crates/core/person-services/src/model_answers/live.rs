@@ -45,21 +45,21 @@ impl ModelProvider for GatewayProvider {
             if timeout.is_zero() {
                 return Err(ModelError::new(ErrorKind::TimedOut));
             }
-            providers
-                .complete(
-                    PersonTurn {
-                        profile: call.profile,
-                        model: &call.model.id,
-                        key: call.key(),
-                        request: call.request,
-                        json_object: call.json_object,
-                        timeout,
-                        private_addresses: call.private_addresses,
-                        quiet: call.quiet,
-                    },
-                    events,
-                )
-                .await
+            let turn = PersonTurn {
+                profile: call.profile,
+                model: &call.model.id,
+                key: call.key(),
+                request: call.request,
+                json_object: call.json_object,
+                timeout,
+                private_addresses: call.private_addresses,
+                quiet: call.quiet,
+            };
+            if call.protected {
+                providers.complete_protected(turn, events).await
+            } else {
+                providers.complete(turn, events).await
+            }
         })
     }
 

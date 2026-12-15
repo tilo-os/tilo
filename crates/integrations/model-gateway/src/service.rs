@@ -1602,7 +1602,7 @@ async fn unary_with_retries(
                     secret,
                     model,
                     budget,
-                    resend: false,
+                    delivery: provider_call::Delivery::Once,
                     signs: None,
                 },
                 body,

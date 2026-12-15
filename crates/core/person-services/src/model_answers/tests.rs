@@ -1824,3 +1824,49 @@ async fn a_call_outside_a_workspace_is_refused() {
     assert!(scripted.asked().is_empty(), "no model was asked");
     server.shutdown().await;
 }
+
+/// Even if the origin and displayed model did not change, a new private
+/// provider path needs a new review. No usage or credential access occurs.
+#[tokio::test]
+async fn reviewed_model_checks_the_actual_destination_before_using_a_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, model, scripted) = spend_model(dir.path(), &GOOGLE, []).await;
+    let (approved, original) = model.clone().reviewed().unwrap();
+    assert_eq!(
+        original.destination,
+        "https://generativelanguage.googleapis.com"
+    );
+    let mut changed = provider_config(&model.root);
+    let profile = changed.profiles.first_mut().unwrap();
+    profile
+        .endpoint
+        .push_str("/different-tenant?never-display-this");
+    save_provider_config(&model.root, &changed).unwrap();
+    let (_, current) = model.clone().reviewed().unwrap();
+    assert_eq!(current.destination, original.destination);
+    assert_ne!(current.binding, original.binding);
+    assert!(matches!(
+        approved
+            .answer(&asking("private"), soon(), &mut |_| {})
+            .await,
+        Err(ModelRefusal::ChoiceUnusable { .. })
+    ));
+    #[cfg(feature = "agents")]
+    assert_eq!(approved.kept.taken(), 0);
+    assert!(scripted.asked().is_empty());
+
+    let absent = model.clone().naming(Some("gone/gemini-main"));
+    assert_eq!(absent.linked().unwrap().model.id, "gemini-main");
+    assert!(matches!(
+        absent.reviewed(),
+        Err(ModelRefusal::ChoiceUnusable { .. })
+    ));
+
+    let profile = changed.profiles.first_mut().unwrap();
+    profile.device = Some(hex::encode([4; 32]));
+    profile.endpoint = "http://127.0.0.1:8100".into();
+    profile.location = EndpointLocation::Device;
+    save_provider_config(&model.root, &changed).unwrap();
+    assert!(model.reviewed().is_err());
+    assert!(scripted.asked().is_empty());
+}
