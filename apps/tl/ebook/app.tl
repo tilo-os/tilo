@@ -1490,7 +1490,7 @@ view choose_books(lib: Library, g: BookCollection) {
                         title: b.title,
                         secondary: author_of(b),
                         picture: b.cover,
-                        icon: .book_open,
+                        aspect: .portrait,
                     ) {
                         on activate: set_membership(b, g, not included)
                         trailing: {
@@ -1525,7 +1525,7 @@ template view manage_books(
                             title: b.title,
                             secondary: author_of(b),
                             picture: b.cover,
-                            icon: .book_open,
+                            aspect: .portrait,
                         ) {
                             on activate: set(picked, toggle_pick(picked, b.id))
                             trailing: {
@@ -1811,7 +1811,7 @@ view library(lib: Library) {
                                     title: current.title,
                                     secondary: "{author_of(current)} · {progress_of(current, invoker)}",
                                     picture: current.cover,
-                                    icon: .book_open,
+                                    aspect: .portrait,
                                     value: "{pct}%",
                                     disclosure: true,
                                 ) {
@@ -3356,7 +3356,7 @@ view book_row(b: Book) {
         title: b.title,
         secondary: author_of(b),
         picture: b.cover,
-        icon: .file_text,
+        aspect: .portrait,
         value: progress_of(b, invoker),
     )
 }

@@ -1677,7 +1677,11 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.said(&book, "author"), "Ada Ferrer");
             assert_eq!(books.said(&book, "subject"), "Fable");
             assert_eq!(books.said(&book, "language"), "de");
-            // A cover is a picture the person chooses, and taken off again.
+            // The library stays open while a reader changes the cover in the details.
+            let mut shelf = books.window("library", vec![Value::resource(&books.lib)]);
+            let card = of_kind(shelf.tree(), "ui.MediaCard")[0];
+            let jacket = card.props.get("picture").cloned();
+            let portrait = card.props.get("aspect").expect("portrait card").clone();
             let picture = Value::file(books.device.files.keeping(
                 "cover.png",
                 "image/png",
@@ -1688,11 +1692,25 @@ action open_window(resource: host.Resource) {
                 books.args("set_cover", &[("b", Value::resource(&book)), ("picture", picture)]),
             );
             assert_ne!(books.said(&book, "cover"), "", "the picture stands on the book");
+            shelf.poll_patches().unwrap();
+            let artwork = of_kind(shelf.tree(), "ui.MediaCard")[0].props.get("picture").cloned();
+            assert_ne!(artwork, jacket, "the open shelf picked up the new cover");
+            let list = of_kind(shelf.tree(), "ui.Button").into_iter()
+                .find(|button| text_prop(button, "label") == "Show list").unwrap().key.clone();
+            shelf.fire(&list, "press").unwrap();
+            shelf.poll_patches().unwrap();
+            let row = of_kind(shelf.tree(), "ui.ListRow")[0];
+            assert_eq!(row.props.get("aspect"), Some(&portrait));
+            assert_eq!(row.props.get("picture"), artwork.as_ref());
             books.call(
                 "clear_cover",
                 books.args("clear_cover", &[("b", Value::resource(&book))]),
             );
             assert_eq!(books.said(&book, "cover"), "");
+            shelf.poll_patches().unwrap();
+            let row = of_kind(shelf.tree(), "ui.ListRow")[0];
+            assert_eq!(row.props.get("picture"), jacket.as_ref());
+            assert_eq!(row.props.get("aspect"), Some(&portrait));
         }
 
         phase a_note_is_edited_and_a_passage_is_copied;
