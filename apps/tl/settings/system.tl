@@ -209,7 +209,7 @@ view devices_pane() {
             // the computer they are adding, by copying it or by typing it there.
             ui.Section("The new device's code") {
                 ui.Text(
-                    "On the new computer, open Tilo, choose “Use your existing identity”, then type this code. It works once.",
+                    "On the new computer, sign in with your existing Tilo identity and enter this code. It works once. Only approve a computer you recognize.",
                     role: .caption,
                     secondary: true,
                 )

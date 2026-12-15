@@ -217,8 +217,8 @@ installer-preview-migrate-heading = Bring your things over
 
 installer-preview-migrate-intro = One identity opens your workspaces on every device. You can bring files and accounts over now or later.
 
-installer-preview-ticket-label = Single-use ticket
-installer-migrate-ticket-help = On your other device, open Terminal and run tilo device add. Paste the ticket here, then approve this computer on that device.
+installer-preview-ticket-label = One-time code
+installer-migrate-ticket-help = On your other device, open Settings → Devices and access → Add a device. Enter the code here, then approve this computer there.
 installer-migrate-later = Set up later
 
 installer-migrate-sign-in = Sign in
@@ -245,7 +245,7 @@ installer-migrate-signing-in = Signing in…
 
 installer-migrate-signed-in = Signed in.
 
-installer-migrate-ticket-failed = Couldn’t sign in with this ticket. Run tilo device add on a device where you’re signed in and paste the new ticket here.
+installer-migrate-ticket-failed = That code didn’t work. Choose “Add a device” again on your other device for a new code.
 
 installer-migrate-sign-in-failed = Couldn’t sign in.
 
@@ -255,7 +255,7 @@ installer-migrate-open-failed = Couldn’t open Migrations.
 
 installer-migrate-busy = Wait until sign-in finishes.
 
-installer-migrate-ticket-required = Enter the ticket from your device.
+installer-migrate-ticket-required = Enter the code from your other device.
 
 installer-preview-target-heading = Which computer will run Tilo?
 
@@ -1433,14 +1433,14 @@ imager-installer-preview-prepare-usb = Open the USB media writer
 imager-installer-preview-read-preview = Read the setup's choices
 imager-installer-preview-recheck-target-hardware = Check the other computer's description again
 imager-installer-preview-restart-preview = Start the setup again
-imager-installer-preview-set-migrate-ticket = Enter the ticket from tilo device add
+imager-installer-preview-set-migrate-ticket = Enter the code from your other device
 imager-installer-preview-set-preview-confirmation = Confirm the unlock password
 imager-installer-preview-set-preview-device-name = Set this device's name
 imager-installer-preview-set-preview-password = Enter the unlock password
 imager-installer-preview-set-storage-size = Choose the space for Tilo
 imager-installer-preview-set-target-architecture = Choose the architecture the medium starts on
 imager-installer-preview-set-target-identity-field = Name the other computer
-imager-installer-preview-sign-in-for-migration = Make your identity here, or sign in with the ticket
+imager-installer-preview-sign-in-for-migration = Create your identity or sign in with a code
 imager-installer-preview-set-migrate-name = Name your new Tilo identity
 imager-installer-preview-toggle-storage-details = Show or hide the disk's breakdown
 imager-installer-preview-cancel-desktop-download = Cancel the download

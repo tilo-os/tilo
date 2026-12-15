@@ -407,7 +407,7 @@ tilo_test_env::scenario! {
             failure.title()
         );
         assert!(
-            failure.message().contains("tilo device add"),
+            failure.message().contains("Add a device"),
             "the message says how to get a new code: {}",
             failure.message()
         );

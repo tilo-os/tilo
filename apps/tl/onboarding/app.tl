@@ -389,13 +389,13 @@ view existing_page(s: session.Setup) {
     }
 }
 
-/// Add this computer with the code another of the person's devices printed, and the wait while
+/// Add this computer with the code another of the person's devices shows, and the wait while
 /// that device adds it.
 template view nearby_page(s: session.Setup, code: State<Text>) {
     stack(gap: .section) {
         page_title("Add this computer with a code")
         paragraph(
-            "On a device that already has your identity, run tilo device add. It prints a code: type it here.",
+            "On your other device, open Settings → Devices and access → Add a device. Enter the code here, then approve this computer there.",
         )
         if s.error != "" {
             // The banner's title names the cause, which a screen reader speaks first.
@@ -595,8 +595,8 @@ template view backup_page(
                     ui.ListRow(
                         "I already use Tilo on another device",
                         icon: .monitor,
-                        secondary: "Join this computer to your existing person with a code from one of your devices",
-                        description: "Join this computer to your existing person with a code from one of your devices",
+                        secondary: "Use a code from your other device to sign in",
+                        description: "Use a code from your other device to sign in",
                         disclosure: true,
                     ) {
                         on activate: session.choose(s, option: "nearby")
@@ -1054,8 +1054,8 @@ view footer(s: session.Setup, full_screen: Bool) {
                 ui.ListRow(
                     "Use a code from another device",
                     icon: .monitor,
-                    secondary: "Run tilo device add there",
-                    description: "Run tilo device add on a device that already has your identity",
+                    secondary: "Get a code in Settings",
+                    description: "On your other device, open Settings → Devices and access → Add a device",
                     disclosure: true,
                 ) {
                     on activate: session.choose(s, option: "nearby")
