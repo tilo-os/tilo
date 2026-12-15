@@ -244,8 +244,8 @@ fn a_staged_package_is_compared_with_the_checkout_the_hook_names() {
     );
 }
 
-/// A machine without git has no answer to give about a checkout, so neither a check nor its write
-/// passes for one: both stop naming git, and nothing is written.
+/// A machine without git can read no checkout: a named checkout is refused and nothing is written,
+/// while a package in no checkout is checked without a comparison.
 #[test]
 fn a_package_whose_git_is_missing_stops() {
     let scratch = tempfile::tempdir().unwrap();
@@ -273,21 +273,21 @@ fn a_package_whose_git_is_missing_stops() {
         command.output_locked().unwrap()
     };
     let plain = run(false);
-    let said = String::from_utf8_lossy(&plain.stderr);
     assert!(
-        !plain.status.success() && said.contains("git is not installed or cannot run"),
-        "a check with no git stops naming git:\n{said}"
+        plain.status.success(),
+        "a package in no checkout is checked without git:\n{}",
+        String::from_utf8_lossy(&plain.stderr)
     );
     let before = std::fs::read_to_string(staged_dir.join("app.ids")).unwrap();
     let written = run(true);
     let said = String::from_utf8_lossy(&written.stderr);
     assert!(
         !written.status.success(),
-        "an id it cannot compare is not written:\n{said}"
+        "a checkout that cannot be listed is not written:\n{said}"
     );
     assert!(
-        said.contains("git is not installed or cannot run"),
-        "the refusal says git is what failed:\n{said}"
+        said.contains("git is not installed"),
+        "the refusal says git is what is missing:\n{said}"
     );
     assert_eq!(
         std::fs::read_to_string(staged_dir.join("app.ids")).unwrap(),
@@ -441,6 +441,46 @@ fn a_build_of_a_copy_is_refused() {
         std::fs::read_to_string(twin.join("app.ids")).unwrap(),
         before,
         "a refused build writes nothing"
+    );
+}
+
+/// A device has no git, and its session compiles and checks the apps in its own directories: a
+/// package in no checkout is built, and its lock written, without a comparison.
+#[test]
+fn a_build_without_git_writes_a_package_in_no_checkout() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("counter");
+    copy_package(&packages().join("counter"), &app);
+    let lock = app.join("app.ids");
+    let stale: String = std::fs::read_to_string(&lock)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("counter = "))
+        .map(|line| line.to_owned() + "\n")
+        .collect();
+    std::fs::write(&lock, &stale).unwrap();
+    let no_git = scratch.path().join("no-git");
+    std::fs::create_dir(&no_git).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .arg("build")
+        .arg(&app)
+        .arg("--out")
+        .arg(scratch.path().join("out"))
+        .arg("--identity")
+        .arg(scratch.path().join("publisher.json"))
+        .env("PATH", no_git.display().to_string())
+        .output_locked()
+        .unwrap();
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        built.status.success(),
+        "a package in no checkout builds without git:\n{said}"
+    );
+    assert!(
+        std::fs::read_to_string(&lock)
+            .unwrap()
+            .contains("counter = "),
+        "its lock is written:\n{said}"
     );
 }
 

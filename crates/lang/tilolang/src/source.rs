@@ -996,10 +996,9 @@ fn compared_with_tracked(
         if clashes.is_empty() {
             continue;
         }
-        let other = Path::new(&rel)
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map_or_else(|| rel.clone(), |parent| parent.display().to_string());
+        let other = rel
+            .rsplit_once('/')
+            .map_or(rel.as_str(), |(parent, _)| parent);
         let listed = clashes.join(", ");
         // A lock the package holds every live id of is a copy: nothing of its own is left in it.
         let copy = live_clashes > 0 && live_clashes == held.entries().count();
@@ -1042,17 +1041,30 @@ fn checkout_of(dir: &Path, checkout: Option<&Path>) -> Result<Option<PathBuf>, S
     }
 }
 
-/// The top of the checkout `dir` is in, as git names it, or `None` when git's own answer is that
-/// it is in no checkout. Only git's "not a git repository", with no `.git` on disk above, is that
-/// answer: any other failure is the machine's or the checkout's, reported in git's own words, so
-/// a machine without git and a repository git will not read never pass as "no checkout".
-/// `GIT_DIR` and `GIT_WORK_TREE` are left out of the child's environment: they say which
-/// repository a hook runs for, not the working tree whose tracked locks are paths.
+/// The top of the checkout `dir` is in, as git names it, or `None` when the package is in no
+/// checkout. Only git's "not a git repository" or no git at all, with no `.git` on disk above, is
+/// that answer: any other failure is the machine's or the checkout's, reported in git's own words,
+/// so a repository git will not read never passes as one that is not there, and a device without
+/// git still compiles and checks the apps in its own directories.
 ///
 /// # Errors
-/// git cannot be run, or ran and failed for another reason than "no checkout".
+/// git is missing for a package in a checkout, or git ran and failed for another reason.
 fn top(dir: &Path) -> Result<Option<PathBuf>, String> {
-    let out = git(dir, &["rev-parse", "--show-toplevel"], false)?;
+    let in_checkout = dir.ancestors().any(|root| root.join(".git").exists());
+    let out = match command(dir, false, &["rev-parse", "--show-toplevel"]).output() {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return if in_checkout {
+                Err(format!(
+                    "{}: git is not installed, and the package is in a checkout",
+                    dir.display()
+                ))
+            } else {
+                Ok(None)
+            };
+        }
+        Err(e) => return Err(format!("{}: git cannot run: {e}", dir.display())),
+    };
     if out.status.success() {
         return Ok(Some(PathBuf::from(
             String::from_utf8_lossy(&out.stdout).trim(),
@@ -1061,9 +1073,7 @@ fn top(dir: &Path) -> Result<Option<PathBuf>, String> {
     let said = String::from_utf8_lossy(&out.stderr);
     // git says the same of a plain directory and of a repository a broken file leaves unreadable,
     // so the `.git` on disk is what tells the two apart.
-    if said.contains("not a git repository")
-        && !dir.ancestors().any(|root| root.join(".git").exists())
-    {
+    if said.contains("not a git repository") && !in_checkout {
         return Ok(None);
     }
     Err(format!(
@@ -1073,26 +1083,17 @@ fn top(dir: &Path) -> Result<Option<PathBuf>, String> {
     ))
 }
 
-/// `git -C root args`, with this process's `GIT_INDEX_FILE` only when `staged`: a commit hook's
-/// index holds what the commit stages, and any other run is about the working tree.
-///
-/// # Errors
-/// git cannot be run.
-fn git(root: &Path, args: &[&str], staged: bool) -> Result<std::process::Output, String> {
-    command(root, staged, args).output().map_err(|e| {
-        format!(
-            "{}: git is not installed or cannot run: {e}",
-            root.display()
-        )
-    })
-}
-
 /// What `git -C root args` lists, or git's own reason it could not.
 ///
 /// # Errors
 /// git cannot run, or ran and failed.
 fn ls_files(root: &Path, args: &[&str], staged: bool) -> Result<Vec<u8>, String> {
-    let out = git(root, args, staged)?;
+    let out = command(root, staged, args).output().map_err(|e| {
+        format!(
+            "{}: git is not installed or cannot run: {e}",
+            root.display()
+        )
+    })?;
     if out.status.success() {
         return Ok(out.stdout);
     }
@@ -1155,28 +1156,16 @@ fn tracked_locks(root: &Path, dir: &Path, staged: bool) -> Result<Vec<(String, S
 /// # Errors
 /// git cannot list the index or read a lock from it.
 fn staged_locks(root: &Path, dir: &Path) -> Result<Vec<(String, String)>, String> {
-    let out = ls_files(root, &["ls-files", "-s", "-z"], true)?;
-    let mut rels = Vec::new();
-    let mut oids = Vec::new();
-    for entry in out.split(|byte| *byte == 0) {
-        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
-            continue;
-        };
-        let rel = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
-        if !is_lock(&rel) || is_own(dir, root, &rel) {
-            continue;
-        }
-        let Some(oid) = String::from_utf8_lossy(&entry[..tab])
-            .split(' ')
-            .nth(1)
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        rels.push(rel);
-        oids.push(oid);
-    }
-    let texts = blobs(root, &oids)?;
+    let out = ls_files(root, &["ls-files", "-z"], true)?;
+    let rels: Vec<String> = out
+        .split(|byte| *byte == 0)
+        .filter(|rel| !rel.is_empty())
+        .map(String::from_utf8_lossy)
+        .filter(|rel| is_lock(rel) && !is_own(dir, root, rel))
+        .map(std::borrow::Cow::into_owned)
+        .collect();
+    let at: Vec<String> = rels.iter().map(|rel| format!(":{rel}")).collect();
+    let texts = blobs(root, &at)?;
     Ok(rels.into_iter().zip(texts).collect())
 }
 
@@ -1194,9 +1183,7 @@ fn is_lock(rel: &str) -> bool {
 /// path a copy staged out of the checkout sits under. Two packages are never one app, so every
 /// other lock is another app's, however its header reads.
 fn is_own(dir: &Path, root: &Path, rel: &str) -> bool {
-    let Some(parent) = Path::new(rel).parent() else {
-        return false;
-    };
+    let parent = Path::new(rel).parent().unwrap_or_else(|| Path::new(""));
     if parent.as_os_str().is_empty() {
         dir == root
     } else {
@@ -1204,10 +1191,10 @@ fn is_own(dir: &Path, root: &Path, rel: &str) -> bool {
     }
 }
 
-/// The contents of the blobs `oids`, in order, through one `git cat-file --batch`.
+/// The contents of the index entries `at` (`:path`), in order, through one `git cat-file --batch`.
 ///
 /// # Errors
-/// git cannot run, or does not answer one blob per oid.
+/// git cannot run, or does not answer one entry per path.
 fn blobs(root: &Path, oids: &[String]) -> Result<Vec<String>, String> {
     use std::io::{Read as _, Write as _};
     if oids.is_empty() {
