@@ -1257,7 +1257,7 @@ fn height_default() -> u32 {
 
 #[derive(Deserialize)]
 struct ShotMedia {
-    #[serde(rename = "media_id")]
+    #[serde(rename = "media_id", alias = "id")]
     id: String,
     #[serde(default)]
     name: String,
@@ -1345,7 +1345,7 @@ fn text_color() -> [f64; 4] {
 )]
 #[derive(Deserialize)]
 struct ShotTrack {
-    #[serde(rename = "track_id")]
+    #[serde(rename = "track_id", alias = "id")]
     id: String,
     #[serde(default)]
     name: String,
@@ -1375,7 +1375,7 @@ fn one() -> u32 {
 
 #[derive(Deserialize)]
 struct ShotClip {
-    #[serde(rename = "clip_id")]
+    #[serde(rename = "clip_id", alias = "id")]
     id: String,
     track: String,
     media: String,
@@ -1570,7 +1570,7 @@ struct ShotKey {
 
 #[derive(Deserialize)]
 struct ShotEffect {
-    #[serde(rename = "effect_id")]
+    #[serde(rename = "effect_id", alias = "id")]
     id: String,
     form: String,
     #[serde(default = "one_f")]
@@ -1579,7 +1579,7 @@ struct ShotEffect {
 
 #[derive(Deserialize)]
 struct ShotMarker {
-    #[serde(rename = "marker_id")]
+    #[serde(rename = "marker_id", alias = "id")]
     id: String,
     #[serde(default)]
     t: f64,
