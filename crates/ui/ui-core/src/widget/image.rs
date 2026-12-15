@@ -103,11 +103,25 @@ enum Source {
     /// direct paint latches the decoded result (including an error).
     Path(PathBuf),
     Vector(Box<Scene>),
+    /// The portrait a media shelf prints for a work without supplied artwork.
+    Jacket {
+        title: String,
+        author: String,
+    },
     Loading {
         pictures: crate::pictures::Pictures,
         picture: PictureSource,
     },
     Failed,
+}
+
+impl Source {
+    fn initial_size(&self) -> (u32, u32) {
+        match self {
+            Self::Jacket { .. } => (160, 240),
+            _ => (0, 0),
+        }
+    }
 }
 
 /// General-purpose image widget.
@@ -268,9 +282,13 @@ impl Image {
     /// arrives; the placeholder paints until then. A changed picture takes the place of the
     /// old one in place ([`Self::set_picture`]).
     pub fn from_picture(pictures: crate::pictures::Pictures, picture: PictureSource) -> Self {
+        Self::from_source(Source::Loading { pictures, picture })
+    }
+
+    fn from_source(source: Source) -> Self {
         Self {
-            source: Source::Loading { pictures, picture },
-            intrinsic_size: (0, 0),
+            intrinsic_size: source.initial_size(),
+            source,
             fit: ImageFit::Contain,
             rect: Rect::ZERO,
             cached: None,
@@ -289,16 +307,21 @@ impl Image {
         }
     }
 
-    /// Show `picture` instead, through `pictures`: the picture already shown stays until the
-    /// new one's bytes arrive.
+    /// Show a new picture through the window's loader.
     pub fn set_picture(&mut self, pictures: crate::pictures::Pictures, picture: PictureSource) {
-        let same = matches!(&self.source, Source::Loading { picture: held, .. } if held.src == picture.src);
-        if same {
+        self.set_source(Source::Loading { pictures, picture });
+    }
+
+    fn set_source(&mut self, source: Source) {
+        if let (Source::Loading { picture: old, .. }, Source::Loading { picture: new, .. }) =
+            (&self.source, &source)
+            && old.src == new.src
+        {
             return;
         }
-        self.source = Source::Loading { pictures, picture };
+        self.intrinsic_size = source.initial_size();
+        self.source = source;
         self.cached = None;
-        self.intrinsic_size = (0, 0);
     }
 
     /// What the image shows, when it shows a picture by its address.
@@ -574,7 +597,8 @@ impl Image {
                 self.intrinsic_size = (width, height);
                 self.cached = Some(img);
             }
-            Source::Vector(_) | Source::Loading { .. } | Source::Failed => {}
+            Source::Vector(_) | Source::Jacket { .. } | Source::Loading { .. } | Source::Failed => {
+            }
         }
     }
 
@@ -840,7 +864,25 @@ impl Widget for Image {
             unused_mut,
             reason = "a draw binds only the parts it uses"
         )]
-        let (scene, transform, _text_renderer, theme, mut env) = ctx.parts();
+        let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
+        if let Source::Jacket { title, author } = &self.source {
+            if let Some(rect) = self.painted_rect() {
+                super::MediaCardFace::new(super::MediaArt::Placeholder)
+                    .aspect(tilo_ui_base::widget::MediaAspect::Portrait)
+                    .seed(title)
+                    .meta(author)
+                    .paint(
+                        &mut tilo_ui_base::paint::PaintCtx::new(
+                            scene,
+                            transform,
+                            text_renderer,
+                            theme,
+                        ),
+                        rect,
+                    );
+            }
+            return;
+        }
         if self.content_picture {
             let radius = theme.tokens.radii.item;
             self.corner_radius = Some(radius);

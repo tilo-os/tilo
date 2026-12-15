@@ -3,7 +3,7 @@
 use crate::pictures::Pictures;
 use tilo_ui_base::{component::Component, component::Described};
 
-use super::{Image, ImageFit};
+use super::{Image, ImageFit, PictureSource, Source};
 
 tilo_ui_base::choice!(ImageFit, "ImageFit", {
     Contain => "contain",
@@ -26,6 +26,11 @@ pub struct ImageProps {
     pub alt: Option<String>,
     /// How it fills its box: `contain`, `cover`, `fill`, or `actual` for its own size.
     pub fit: Option<ImageFit>,
+    /// When src is empty, print the portrait jacket a media grid gives this title.
+    /// A supplied picture that fails to load still reports the error.
+    pub jacket_title: Option<String>,
+    /// The byline on the generated jacket.
+    pub jacket_author: Option<String>,
     /// The id whose destination takes its pointer and its keys, when the picture is something a
     /// person points and types into — another machine's screen, a stream it runs. Nothing when
     /// the picture is just looked at.
@@ -35,47 +40,71 @@ pub struct ImageProps {
     pub pictures: Option<Pictures>,
 }
 
+impl ImageProps {
+    fn take_source(&mut self) -> Source {
+        if self.src.is_empty()
+            && let Some(title) = self.jacket_title.take()
+        {
+            return Source::Jacket {
+                title,
+                author: self.jacket_author.take().unwrap_or_default(),
+            };
+        }
+        Source::Loading {
+            pictures: self.pictures.take().unwrap_or_else(Pictures::window),
+            picture: PictureSource {
+                src: std::mem::take(&mut self.src),
+            },
+        }
+    }
+
+    fn apply(self, image: &mut Image) {
+        image.set_alt(self.alt);
+        image.set_fit(self.fit.unwrap_or(ImageFit::Contain));
+        image.set_input(self.input);
+    }
+}
+
 impl Described for Image {
     type Props = ImageProps;
 
-    fn from_props(_key: &str, props: ImageProps) -> Self {
-        let ImageProps {
-            src,
-            alt,
-            fit,
-            input,
-            pictures,
-        } = props;
-        let pictures = pictures.unwrap_or_else(crate::pictures::Pictures::window);
-        let mut image =
-            Self::from_picture(pictures, super::PictureSource { src }).placed_in_content();
-        if let Some(alt) = alt {
-            image = image.with_alt(alt);
-        }
-        if let Some(fit) = fit {
-            image = image.with_fit(fit);
-        }
-        if let Some(input) = input {
-            image = image.with_input(input);
-        }
+    fn from_props(_key: &str, mut props: ImageProps) -> Self {
+        let mut image = Self::from_source(props.take_source()).placed_in_content();
+        props.apply(&mut image);
         image
     }
 
-    fn set_props(&mut self, props: ImageProps) -> bool {
-        let ImageProps {
-            src,
-            alt,
-            fit,
-            input,
-            pictures,
-        } = props;
-        let pictures = pictures.unwrap_or_else(crate::pictures::Pictures::window);
-        self.set_picture(pictures, super::PictureSource { src });
-        self.set_alt(alt);
-        if let Some(fit) = fit {
-            self.set_fit(fit);
-        }
-        self.set_input(input);
+    fn set_props(&mut self, mut props: ImageProps) -> bool {
+        self.set_source(props.take_source());
+        props.apply(self);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_ui_base::widget::Widget;
+
+    #[test]
+    fn removing_artwork_restores_the_jacket_without_a_picture_request() {
+        let preview = |src: &str, title: &str| ImageProps {
+            src: src.into(),
+            jacket_title: Some(title.into()),
+            jacket_author: Some("Sofia Ahn".into()),
+            alt: Some(title.into()),
+            ..Default::default()
+        };
+        let mut image = Image::from_props("cover", preview("", "Winter Sea"));
+        let size = image.intrinsic_size();
+        assert!(size.1 > size.0 && size.0 > 0);
+        assert!(image.picture().is_none());
+        assert!(image.set_props(preview("cover.png", "Winter Sea")));
+        assert_eq!(image.picture().unwrap().src, "cover.png");
+        assert!(image.set_props(preview("", "The Winter Sea")));
+        assert!(image.picture().is_none());
+        assert!(!image.needs_redraw());
+        assert_eq!(image.intrinsic_size(), size);
+        assert_eq!(image.alt(), Some("The Winter Sea"));
     }
 }

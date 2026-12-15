@@ -1646,6 +1646,20 @@
           }
         },
         {
+          "name": "jacket_title",
+          "doc": "When src is empty, print the portrait jacket a media grid gives this title. A supplied picture that fails to load still reports the error.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "jacket_author",
+          "doc": "The byline on the generated jacket.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "input",
           "doc": "The id whose destination takes its pointer and its keys, when the picture is something a person points and types into — another machine's screen, a stream it runs. Nothing when the picture is just looked at.",
           "type": {
