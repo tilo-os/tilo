@@ -829,13 +829,7 @@ impl ListRowFace<'_> {
                 let h = slot.height();
                 let w = (h * aspect.ratio()).min(slot.width());
                 let r = Rect::from_center_size(slot.center(), (w, h));
-                crate::widget::media_card::paint_art_tile(
-                    ctx,
-                    r,
-                    art,
-                    self.title,
-                    f64::from(theme.tokens.radii.detail),
-                );
+                crate::widget::media_card::paint_thumbnail(ctx, r, art, self.title, aspect);
             }
             RowLeading::Checkbox { checked, icon } => {
                 let boxed = super::geometry::checkbox_box(slot, icon, m);

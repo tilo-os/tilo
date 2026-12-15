@@ -1912,6 +1912,23 @@
           }
         },
         {
+          "name": "aspect",
+          "doc": "Reserve an artwork column even without a picture. Portrait art keeps the entire cover visible and shares the grid's generated jacket.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "MediaAspect",
+                "cases": [
+                  "square",
+                  "wide",
+                  "portrait",
+                  "circle"
+                ]
+              }
+            }
+          }
+        },
+        {
           "name": "selected",
           "doc": "Whether the row is selected in its list.",
           "type": "bool"

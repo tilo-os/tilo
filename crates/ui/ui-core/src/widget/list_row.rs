@@ -2829,13 +2829,9 @@ impl Widget for ListRow {
             *shown = checked;
             self.dirty = true;
         }
-        if let Some(Leading::Media {
-            source: MediaSource::Url { store, url },
-            loaded,
-            ..
-        }) = &mut self.leading
+        if let Some(Leading::Media { source, loaded, .. }) = &mut self.leading
             && loaded.is_none()
-            && let Some(image) = store.get(url)
+            && let Some(image) = source.picture()
         {
             *loaded = Some(image);
             self.dirty = true;

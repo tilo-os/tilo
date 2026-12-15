@@ -433,18 +433,8 @@ impl<'a> MediaCardFace<'a> {
         let radius = self.art_radius(&m, art);
         let name = self.title.or(self.seed).unwrap_or_default();
         let book = self.aspect == MediaAspect::Portrait && !self.compact;
-        let art = if let (true, MediaArt::Image(image)) = (book, self.art) {
-            // Keep the entire cover visible, including the print near its edges.
-            let scale = (art.width() / f64::from(image.width.max(1)))
-                .min(art.height() / f64::from(image.height.max(1)));
-            let height = f64::from(image.height) * scale;
-            Rect::from_origin_size(
-                (
-                    art.center().x - f64::from(image.width) * scale * 0.5,
-                    art.y1 - height,
-                ),
-                (f64::from(image.width) * scale, height),
-            )
+        let art = if book {
+            binding::fit(art, self.art)
         } else {
             art
         };
@@ -461,7 +451,7 @@ impl<'a> MediaCardFace<'a> {
                 art,
                 radius,
                 name,
-                self.meta[0].unwrap_or_default(),
+                Some(self.meta[0].unwrap_or_default()),
                 self.menu_target(rect, &m)
                     .filter(|_| self.corner_menu(&m, rect.width()))
                     .map_or(check_inset, |target| {
@@ -717,6 +707,31 @@ fn inner_hairline(ctx: &mut PaintCtx<'_>, art: Rect, radius: f64) {
 }
 
 const INNER_HAIRLINE_ALPHA: u8 = 26;
+
+/// A list thumbnail keeps the same art as its grid card at a smaller scale.
+pub(super) fn paint_thumbnail(
+    ctx: &mut PaintCtx<'_>,
+    slot: Rect,
+    kind: MediaArt<'_>,
+    title: &str,
+    aspect: MediaAspect,
+) {
+    let radius = f64::from(ctx.theme.tokens.radii.detail);
+    let (art, radius) = match aspect {
+        MediaAspect::Portrait => {
+            let art = binding::fit(slot, kind);
+            let radius = radius.min(art.width() * 0.1);
+            if matches!(kind, MediaArt::Placeholder) {
+                binding::paint(ctx, art, radius, title, None, 0.0);
+                return;
+            }
+            (art, radius)
+        }
+        MediaAspect::Circle => (slot, slot.width() * 0.5),
+        _ => (slot, radius),
+    };
+    paint_art_tile(ctx, art, kind, title, radius);
+}
 
 /// Paint `kind` as a small tile of art at `radius` (a list row's leading thumbnail): a
 /// picture cover-fitted, an app icon in its quiet tile, or the generated placeholder seeded
@@ -1050,6 +1065,16 @@ pub enum MediaSource {
     Placeholder,
 }
 
+impl MediaSource {
+    /// Inline pictures are available in the first frame, others arrive through the store.
+    pub(super) fn picture(&self) -> Option<peniko::ImageData> {
+        match self {
+            Self::Url { store, url } => crate::pictures::still(store, url),
+            _ => None,
+        }
+    }
+}
+
 fn progress_rect(art: Rect, m: &MediaMetrics, theme: &Theme) -> Rect {
     let height = tilo_ui_controls::widget::ProgressBarFace::height(theme).min(art.height());
     Rect::new(
@@ -1177,11 +1202,8 @@ impl MediaCard {
             creator.image = Some(image);
             changed = true;
         }
-        // A picture that carries its own bytes in its address is here on the card's first
-        // frame, as a `ui.Image` of it is; any other waits for its store.
         if self.loaded.is_none()
-            && let MediaSource::Url { store, url } = &self.source
-            && let Some(image) = store.get(url).or_else(|| crate::pictures::carried(url))
+            && let Some(image) = self.source.picture()
         {
             self.loaded = Some(image);
             changed = true;

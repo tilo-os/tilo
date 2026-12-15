@@ -1,7 +1,7 @@
 //! Printed jackets for portrait cards without publisher artwork.
 //! The art follows the title across devices and the palette follows the theme.
 
-use super::{MediaMetrics, PaintCtx, TextRenderer, TextStyle};
+use super::{MediaArt, MediaMetrics, PaintCtx, TextRenderer, TextStyle};
 use tilo_ui_base::num::{f32_of_f64, f64_of_usize};
 use tilo_ui_base::tokens::colors::{PresenceHue, mix8};
 use vello::kurbo::{BezPath, Circle, Point, Rect, RoundedRect};
@@ -43,12 +43,27 @@ fn typeset(
     (style, lines, leading)
 }
 
+/// Keep the entire cover visible, aligned with the foot of the shelf.
+pub(super) fn fit(slot: Rect, art: MediaArt<'_>) -> Rect {
+    let MediaArt::Image(image) = art else {
+        return slot;
+    };
+    let scale = (slot.width() / f64::from(image.width.max(1)))
+        .min(slot.height() / f64::from(image.height.max(1)));
+    let width = f64::from(image.width) * scale;
+    let height = f64::from(image.height) * scale;
+    Rect::from_origin_size(
+        (slot.center().x - width * 0.5, slot.y1 - height),
+        (width, height),
+    )
+}
+
 pub(super) fn paint(
     ctx: &mut PaintCtx<'_>,
     art: Rect,
     radius: f64,
     title: &str,
-    author: &str,
+    author: Option<&str>,
     menu: f64,
 ) {
     let colors = &ctx.theme.tokens.colors;
@@ -88,6 +103,26 @@ pub(super) fn paint(
         None,
         &Rect::new(art.x0, art.y0, art.x0 + w * 0.09, art.y1),
     );
+    // A thumbnail has room for a monogram. The row carries the title and byline.
+    let Some(author) = author else {
+        let initials = tilo_ui_base::widget::initials_for_name(title);
+        let style = TextStyle::new(f32_of_f64(w * 0.30))
+            .with_family(tilo_ui_base::text_render::FontChoice::Serif)
+            .strong();
+        let (width, height) = ctx.text.measure_style(&initials, None, &style);
+        ctx.text(
+            &initials,
+            &style,
+            ink,
+            Point::new(
+                x - f64::from(width) * 0.5,
+                art.y0 + h * 0.35 - f64::from(height) * 0.5,
+            ),
+            None,
+        );
+        ctx.scene.pop_layer();
+        return;
+    };
     let top = (h * 0.10).max(menu);
     let bottom = h * 0.53;
     let (heading, lines, leading) = typeset(ctx.text, title, w, bottom - top);

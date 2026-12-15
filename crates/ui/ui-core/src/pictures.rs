@@ -88,13 +88,7 @@ impl Pictures {
         if let Some(slot) = crate::live_pictures::slot_of(&picture.src) {
             return crate::live_pictures::get(slot);
         }
-        // A picture that carries its own bytes needs no store to load it: it is decoded here,
-        // before the store is asked, so it shows on the frame it is set and no background load
-        // asks for bytes the address already holds.
-        if let Some(image) = carried(&picture.src) {
-            return Some(image);
-        }
-        self.store.get(&picture.src)
+        still(&self.store, &picture.src)
     }
 
     /// The decoded picture at `picture`'s address when it has already loaded, asking for nothing:
@@ -116,6 +110,12 @@ impl Pictures {
         }
         !picture.is_empty() && self.store.failed(&picture.src)
     }
+}
+
+/// Inline pictures are available in the first frame. Avoid scheduling a second
+/// decode in the store for bytes already present in the address.
+pub(crate) fn still(store: &ImageStore, url: &str) -> Option<PenikoImage> {
+    carried(url).or_else(|| store.get(url))
 }
 
 /// The picture a `data:` address carries, decoded here and kept for the next frame: `None` for any

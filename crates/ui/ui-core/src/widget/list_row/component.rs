@@ -9,7 +9,7 @@ use tilo_ui_base::{
 };
 
 use super::{Leading, ListRow};
-use tilo_ui_base::widget::Tone;
+use tilo_ui_base::widget::{MediaAspect, Tone};
 
 /// A row of a list: what an item is, in one line, with the start of its content under it
 /// and a quiet fact on its trailing edge.
@@ -68,6 +68,9 @@ pub struct ListRowProps {
     /// thumbnail, a document's cover. A row given one leads with the picture; without one it
     /// leads with its kind's glyph.
     pub picture: Option<crate::widget::PictureSource>,
+    /// Reserve an artwork column even without a picture. Portrait art keeps the
+    /// entire cover visible and shares the grid's generated jacket.
+    pub aspect: Option<MediaAspect>,
     /// Whether the row is selected in its list.
     pub selected: bool,
     /// Who the item is: their face among its facts, between when it is due and how far it
@@ -136,6 +139,7 @@ impl ListRowProps {
             tone: self.tone,
             icon: self.icon,
             picture: self.picture.clone(),
+            aspect: self.aspect,
             selected: self.selected,
             avatar: self.avatar.clone(),
             leading: self.leading.clone(),
@@ -207,10 +211,11 @@ fn leading_kind(leading: Option<&Leading>) -> Kind {
 fn props_kind(props: &ListRowProps) -> Kind {
     if props.leading.is_some() {
         Kind::Face
-    } else if props
-        .picture
-        .as_ref()
-        .is_some_and(|picture| !picture.is_empty())
+    } else if props.aspect.is_some()
+        || props
+            .picture
+            .as_ref()
+            .is_some_and(|picture| !picture.is_empty())
     {
         Kind::Picture
     } else if props.checkbox.is_some() {
@@ -253,6 +258,7 @@ impl ListRow {
             tone,
             icon,
             picture,
+            aspect,
             selected,
             avatar,
             leading,
@@ -318,6 +324,7 @@ impl ListRow {
             )),
             Event::None | Event::View(_) => None,
         };
+        let picture = picture.filter(|p| !p.is_empty());
         self.leading = if let Some(face) = leading {
             let (name, identity) = face.name_and_identity();
             let agent = face
@@ -353,15 +360,16 @@ impl ListRow {
                     agent,
                 }),
             }
-        } else if let Some(picture) = picture.filter(|picture| !picture.is_empty()) {
-            // The item's preview leads the row, where its bytes are: the window's pictures load
-            // it, and its place stands as the row arrives.
-            Some(Leading::Media {
-                source: crate::widget::MediaSource::Url {
+        } else if aspect.is_some() || picture.is_some() {
+            let source = picture.map_or(crate::widget::MediaSource::Placeholder, |picture| {
+                crate::widget::MediaSource::Url {
                     store: crate::pictures::Pictures::window().store().clone(),
                     url: picture.src,
-                },
-                aspect: tilo_ui_base::widget::MediaAspect::Square,
+                }
+            });
+            Some(Leading::Media {
+                source,
+                aspect: aspect.unwrap_or_default(),
                 loaded: None,
             })
         } else if let Some(bound) = checkbox {
@@ -445,6 +453,40 @@ mod tests {
             disclosure,
             ..ListRowProps::default()
         }
+    }
+
+    #[test]
+    fn changing_a_cover_in_place_keeps_the_portrait_slot_and_drops_the_old_image() {
+        use tilo_ui_base::widget::{MediaAspect, Widget};
+
+        let book = |src: Option<&str>| ListRowProps {
+            title: "The Winter Sea".to_owned(),
+            aspect: Some(MediaAspect::Portrait),
+            picture: src.map(|src| crate::widget::PictureSource {
+                src: src.to_owned(),
+            }),
+            ..ListRowProps::default()
+        };
+        let mut row = ListRow::from_props("sea", book(None));
+        assert!(row.set_props(book(Some(crate::pictures::FIXTURE_PICTURE))));
+        row.sync(&(), &());
+        assert!(matches!(
+            &row.leading,
+            Some(super::Leading::Media {
+                aspect: MediaAspect::Portrait,
+                loaded: Some(image), ..
+            }) if image.width == 64 && image.height == 64
+        ));
+        assert!(row.set_props(book(None)));
+        row.sync(&(), &());
+        assert!(matches!(
+            &row.leading,
+            Some(super::Leading::Media {
+                aspect: MediaAspect::Portrait,
+                source: crate::widget::MediaSource::Placeholder,
+                loaded: None,
+            })
+        ));
     }
 
     #[test]
