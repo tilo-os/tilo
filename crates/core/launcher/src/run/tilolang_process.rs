@@ -218,8 +218,6 @@ pub fn bwrap_argv(
         "--unshare-all",
         "--die-with-parent",
         "--new-session",
-        "--proc",
-        "/proc",
         "--dev",
         "/dev",
         "--tmpfs",
@@ -228,6 +226,12 @@ pub fn bwrap_argv(
     .iter()
     .map(|arg| (*arg).to_owned())
     .collect();
+    // The app host's systemd unit masks kernel controls in /proc. Linux
+    // refuses a new procfs mount from that view. Ordinary hosts have no
+    // procfs grant and use the descriptors handed to them directly.
+    if sandbox.is_some_and(|(profile, _)| profile.allows_nested_sandbox()) {
+        argv.extend(["--proc", "/proc"].map(str::to_owned));
+    }
     // A page window opened for an app reaches the network the app declares, as the app's own
     // launch does; a host and a spare reach none.
     if let Some((_, true)) = sandbox {
@@ -587,6 +591,7 @@ mod tests {
                 "no network, no ipc"
             );
             assert!(argv.contains(&"--clearenv".to_owned()));
+            assert!(!argv.iter().any(|arg| arg == "--proc" || arg == "/proc"));
             // Its storage goes over as the directory fd the daemon opened, never as a path the
             // host could not reach.
             let storage = pair(&argv, "--bind-fd");
@@ -744,6 +749,7 @@ mod tests {
                 Some((SeccompProfile::TiloWebEngine, true)),
             );
             assert!(app_window.contains(&"--share-net".to_owned()));
+            assert!(app_window.windows(2).any(|pair| pair == ["--proc", "/proc"]));
             assert!(
                 !app_window.contains(&"--net-restricted".to_owned()),
                 "sharing the host network is no restricted network"
