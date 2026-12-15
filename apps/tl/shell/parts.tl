@@ -145,7 +145,11 @@ view ended_card(w: device.Window, e: device.Ended) {
         row(align: .center, distribute: .center, padding: .group) {
             ui.Card {
                 stack(gap: .tight) {
-                    ui.Badge("App ended", tone: .warning)
+                    if e.badge != "" {
+                        ui.Badge(e.badge, tone: .info)
+                    } else {
+                        ui.Badge("App ended", tone: .warning)
+                    }
                     ui.Text(e.what, role: .title)
                     if e.why != "" {
                         ui.Text(e.why, secondary: true)
@@ -159,7 +163,11 @@ view ended_card(w: device.Window, e: device.Ended) {
                         }
                     }
                     row(gap: .tight, align: .center, wrap: true) {
-                        if let label = e.retry {
+                        if e.next_label != "" {
+                            ui.Button(e.next_label) {
+                                on press: session.open_settings(link: e.next_link)
+                            }
+                        } else if let label = e.retry {
                             ui.Button(label) {
                                 on press: session.reopen_closed(window: w.key)
                             }

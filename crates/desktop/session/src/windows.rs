@@ -181,6 +181,9 @@ fn window_reading(
                 said: answer.said,
                 retry: answer.retry,
                 details: answer.details,
+                badge: answer.badge,
+                next_label: answer.next_label,
+                next_link: answer.next_link,
                 missing: false,
             })
             .or_else(|| missing_app(&tab.tile)),

@@ -386,6 +386,50 @@ fn an_app_that_ends_before_its_window_could_open_says_why() {
     );
 }
 
+/// An app this Tilo is too old for waits on Tilo's own update: the launcher names that need by
+/// its own exit code, and the card says so, offers the update, and offers no reopening.
+#[test]
+fn an_app_that_needs_a_newer_tilo_offers_the_update_and_no_reopen() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    installed_probe_package(&mut home);
+    let launcher = tilo_test_env::stand_in(
+        home.home().join("tilo-launcher"),
+        "echo 'Probe needs a newer Tilo (system@99)' >&2\nexit 76\n",
+    )
+    .unwrap();
+    let (mut session, apps, _launches) = session_through(&mut home, &launcher, None);
+    session.step(Duration::from_millis(1)).unwrap();
+    let (workspace, _) = front_workspace(&session);
+    apps.start(
+        &tilo_app_launch::Launch::Package {
+            app: PROBE.to_owned(),
+            open: None,
+        },
+        &apps.workspace_named(&workspace),
+    )
+    .expect("the app is asked for");
+
+    crate::common::wait_for(&mut session, "the launch could not open", |_| {
+        apps.launch_state(PROBE, &workspace)
+            .filter(|state| matches!(state, LaunchState::CouldNotOpen { .. }))
+    });
+    let said = described(&session);
+    assert!(
+        said.contains("Probe needs a newer Tilo"),
+        "the card says why the app waits: {said}"
+    );
+    assert!(
+        said.contains("Update Tilo in Settings"),
+        "the card says the step that helps: {said}"
+    );
+    assert!(
+        said.contains("Update Tilo"),
+        "the card offers Tilo's own update: {said}"
+    );
+    assert!(!said.contains("Reopen"), "no reopening helps: {said}");
+}
+
 /// What the shell's cards say of themselves, for assistive technology: their labels and the
 /// descriptions that carry their messages and the words they quote.
 fn described(session: &Session) -> String {

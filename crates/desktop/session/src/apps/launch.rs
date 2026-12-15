@@ -197,14 +197,14 @@ impl Apps {
                 .is_some_and(|launch| launch.got == Got::Arriving);
             // The card leads with a designed sentence; what the app itself said goes under it,
             // in its own words, where a person can read them.
-            let (why, said, printed) = not_opened_card(&event, could_not_open);
+            let card = not_opened_card(&event, could_not_open);
             self.end_launch(
                 event.id,
                 if could_not_open {
                     // What the app said, where it said anything, is what an agent asking after
                     // this launch reads; the card's own sentence is for the person.
                     Got::CouldNotOpen {
-                        why: said.clone().unwrap_or_else(|| why.clone()),
+                        why: card.said.clone().unwrap_or_else(|| card.why.clone()),
                     }
                 } else {
                     Got::Closed
@@ -239,29 +239,20 @@ impl Apps {
                 tracing::warn!(app = %event.app, end = %event.end, "an app stopped");
             }
             log_what_it_said(&event);
-            self.tell_ended(
-                &event,
-                launch.as_ref(),
-                could_not_open,
-                &why,
-                said.as_deref(),
-                &printed,
-            );
+            self.tell_ended(&event, launch.as_ref(), could_not_open, &card);
         }
     }
 
     /// Tell the person `event` ended: the tab its window was asked for says it could not open,
-    /// with `why`, `said` what the app itself said and `printed` everything the launch printed; or
-    /// the place its last window had says it stopped working. A launch no tab held is answered by
+    /// with the words, what the app itself said and what the launch printed in `card`; or the
+    /// place its last window had says it stopped working. A launch no tab held is answered by
     /// whoever asked for it.
     fn tell_ended(
         &self,
         event: &Event,
         launch: Option<&Launching>,
         could_not_open: bool,
-        why: &str,
-        said: Option<&str>,
-        printed: &str,
+        card: &NotOpened,
     ) {
         // Reopen asks for the app the way it was asked for this time: a host app by its desktop
         // id, a Tilo app by its package id.
@@ -286,7 +277,7 @@ impl Apps {
         // a window that is not coming.
         let held = launch.and_then(|launch| launch.instance);
         if let Some(tab) = held.filter(|_| could_not_open) {
-            self.could_not_open_saying(Some(tab), &asked, Some(&event.title), why, said, printed);
+            self.could_not_open_saying(Some(tab), &asked, Some(&event.title), card);
             return;
         }
         // A Windows program with no window that ends at once never showed: the manager that
@@ -298,7 +289,7 @@ impl Apps {
         }
         let notice = desktop.with_policy(|policy| {
             if could_not_open {
-                let answer = not_opened(policy, &asked, Some(&event.title), why, said, printed);
+                let answer = not_opened(policy, &asked, Some(&event.title), card);
                 policy.not_opened(&asked, &event.title, answer)
             } else {
                 // In the tab its last window was in, where the person left it. A window that
@@ -506,12 +497,33 @@ fn details_said(event: &Event) -> String {
 }
 
 /// What a launch's answer is made of: the designed sentence the card leads with, what the app
-/// itself said, quoted under it, and every line the launch printed, behind Details.
-fn not_opened_card(event: &Event, could_not_open: bool) -> (String, Option<String>, String) {
-    (
-        why_not_opened(event, could_not_open),
-        what_it_said(event, could_not_open),
-        details_said(event),
+/// itself said, quoted under it, every line the launch printed, behind Details, and whether the
+/// launcher named Tilo's own update as what the app waits for.
+pub(super) struct NotOpened {
+    pub(super) why: String,
+    pub(super) said: Option<String>,
+    pub(super) details: String,
+    pub(super) needs_newer: bool,
+}
+
+fn not_opened_card(event: &Event, could_not_open: bool) -> NotOpened {
+    NotOpened {
+        why: why_not_opened(event, could_not_open),
+        said: what_it_said(event, could_not_open),
+        details: details_said(event),
+        needs_newer: could_not_open && waits_for_newer_tilo(event),
+    }
+}
+
+/// Whether the launcher ended the launch because the app asks for a newer Tilo than this computer
+/// runs: the one cause whose next step is Tilo's own update, which the card offers.
+fn waits_for_newer_tilo(event: &Event) -> bool {
+    matches!(
+        event.end,
+        tilo_app_launch::End::Exited {
+            code: launcher::EXIT_NEEDS_NEWER_TILO,
+            ..
+        }
     )
 }
 
@@ -631,6 +643,10 @@ fn why_not_opened(event: &Event, could_not_open: bool) -> String {
             code: launcher::user_namespaces::EXIT_NO_USER_NAMESPACES,
             ..
         } => "answer-why-no-sandbox",
+        tilo_app_launch::End::Exited {
+            code: launcher::EXIT_NEEDS_NEWER_TILO,
+            ..
+        } => "answer-why-needs-newer-tilo",
         _ => "answer-why-not-opened",
     };
     tilo_session_core::desktop::i18n::t(key)

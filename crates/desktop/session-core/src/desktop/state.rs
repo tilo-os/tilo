@@ -175,6 +175,13 @@ pub struct EndedAnswer {
     pub retry: Option<String>,
     /// The technical side, kept behind the card's Details; empty where there is none.
     pub details: String,
+    /// The state the card leads with, drawn as its badge ("Needs a newer Tilo"); empty where the
+    /// card's own state is the app's ending.
+    pub badge: String,
+    /// The step beside Reopen that helps where reopening cannot: its label ("Update Tilo") and
+    /// the page it opens (`settings://updates`). Empty where there is none.
+    pub next_label: String,
+    pub next_link: String,
 }
 
 /// The choice the next desktop pass will act on. Callers that only name a

@@ -3837,6 +3837,43 @@ fn the_readout_is_drawn_at_rest_in_both_themes_at_320_px_and_in_german() {
     set_language(None);
 }
 
+/// The card in place of an app that needs a newer Tilo, at a phone's width and a desktop's, in
+/// both looks: the state it leads with, the app's need, Tilo's update as its step, and no Reopen.
+#[test]
+fn the_newer_tilo_card_is_drawn_at_390_and_1280_in_both_looks() {
+    let _home = tilo_test_env::TestHome::new().expect("a home of its own");
+    for (width, height) in [(390, 844), (1280, 800)] {
+        for (light, look) in [(false, "dark"), (true, "light")] {
+            set_language(Some("en-US"));
+            let name = format!("ended-needs-newer-tilo-{width}-{look}");
+            let mut session = shot_session(width, height, light);
+            let tab = open_window(&mut session, "so.tilo.notes");
+            session.handle().set_ended_answer(
+                tab,
+                Some(tilo_session_core::desktop::state::EndedAnswer {
+                    what: "Notes needs a newer Tilo".to_owned(),
+                    why: "Update Tilo in Settings, then open the app again.".to_owned(),
+                    said: String::new(),
+                    retry: None,
+                    details: "system@99 (this system provides system@1)".to_owned(),
+                    badge: "Needs a newer Tilo".to_owned(),
+                    next_label: "Update Tilo".to_owned(),
+                    next_link: "settings://updates".to_owned(),
+                }),
+            );
+            until(&mut session, |session| {
+                crate::common::on_screen(session, "Needs a newer Tilo").is_some()
+                    && crate::common::on_screen(session, "Notes needs a newer Tilo").is_some()
+                    && crate::common::on_screen(session, "Update Tilo").is_some()
+                    && crate::common::on_screen(session, "Reopen").is_none()
+            });
+            keep(&mut session, &name);
+        }
+    }
+    // Leave the person's language as the device found it: the store outlives this test.
+    set_language(None);
+}
+
 /// A level key's pill stands over the desktop as a layer: a window keeps the room it had while
 /// the pill is up, and nothing is pushed aside between presses.
 #[test]

@@ -922,6 +922,9 @@ fn ended(what: &str, why: &str) -> tilo_session_core::desktop::state::EndedAnswe
         said: "the display refused this app".to_owned(),
         retry: Some("Reopen".to_owned()),
         details: "exit status: 1".to_owned(),
+        badge: String::new(),
+        next_label: String::new(),
+        next_link: String::new(),
     }
 }
 

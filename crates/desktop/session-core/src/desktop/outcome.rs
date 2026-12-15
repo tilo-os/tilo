@@ -33,6 +33,13 @@ pub struct Outcome {
     /// all of it. Never among the words the person is told, apart from [`Self::said`]; its card
     /// keeps it behind "Details". Empty where there is none.
     pub technical_details: String,
+    /// The state the card leads with, drawn as its badge ("Needs a newer Tilo"); empty where the
+    /// card's own state is what happened.
+    pub badge: String,
+    /// The step beside the retry that can help where trying again cannot: its label ("Update
+    /// Tilo") and the page it opens (`settings://updates`). Empty where there is none.
+    pub next_label: String,
+    pub next_link: String,
     /// What the button asked for is under way: it stays, says so under its label, and takes no
     /// second press until the outcome is replaced.
     pub busy: bool,
@@ -48,8 +55,44 @@ impl Outcome {
             retry: None,
             said: String::new(),
             technical_details: String::new(),
+            badge: String::new(),
+            next_label: String::new(),
+            next_link: String::new(),
             busy: false,
         }
+    }
+
+    /// The same outcome, leading with `badge`, the state it is in.
+    #[must_use]
+    pub fn lead_with(mut self, badge: impl Into<String>) -> Self {
+        self.badge = badge.into();
+        self
+    }
+
+    /// The same outcome, whose next step is `label`, opening the page `link` once pressed.
+    #[must_use]
+    pub fn next_step(mut self, label: impl Into<String>, link: impl Into<String>) -> Self {
+        self.next_label = label.into();
+        self.next_link = link.into();
+        self
+    }
+
+    /// The outcome for the app `app` this Tilo is too old for: this computer says so, and Tilo's
+    /// update in Settings is the only step that helps, so no retry is offered. `technical_details`
+    /// is what the launcher answered, kept behind Details.
+    #[must_use]
+    pub fn needs_newer(app: &str, technical_details: impl Into<String>) -> Self {
+        Self::new(crate::desktop::i18n::t_args(
+            "answer-app-needs-newer-tilo",
+            &[("app", app.into())],
+        ))
+        .lead_with(crate::desktop::i18n::t("answer-badge-needs-newer-tilo"))
+        .saying(crate::desktop::i18n::t("answer-why-needs-newer-tilo"))
+        .next_step(
+            crate::desktop::i18n::t("answer-update-tilo"),
+            "settings://updates",
+        )
+        .with_technical_details(technical_details)
     }
 
     /// The same outcome, keeping `technical_details` behind its card's "Details".

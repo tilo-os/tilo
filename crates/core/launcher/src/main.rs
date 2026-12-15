@@ -1095,6 +1095,11 @@ fn report_launch_result(
                 }
             }
             if let Some(code) = status.code() {
+                // The launcher's own causes have codes of their own, and a card must never say
+                // what the launcher did not: an app that ended with one is a plain failure.
+                if code == launcher::EXIT_NEEDS_NEWER_TILO {
+                    return ExitCode::from(1);
+                }
                 exit_code(code)
             } else {
                 ExitCode::from(1)
@@ -1232,12 +1237,8 @@ fn find_current(
         .iter()
         .any(|unmet| unmet.behind() != registry_types::interfaces::Behind::Package)
     {
-        eprintln!(
-            "tilo-launcher: {package} needs a newer Tilo ({describe}). \
-             Tilo is updating now; run it again once the update has applied."
-        );
-        start_system_update();
-        return Err(ExitCode::from(LAUNCH_LATER));
+        eprintln!("tilo-launcher: {package} needs a newer Tilo ({describe}).");
+        return Err(exit_code(launcher::EXIT_NEEDS_NEWER_TILO));
     }
     eprintln!("tilo-launcher: updating {package} to a build for this Tilo ({describe})…");
     drop(found);
@@ -1305,20 +1306,6 @@ fn update_package(package: &str) -> bool {
         .stdin(std::process::Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
-}
-
-/// Start the system's update without waiting for it, as the shell does when an app needs a newer system
-/// (`tilo-deployment-update.service`).
-fn start_system_update() {
-    let _ = std::process::Command::new("systemctl")
-        .args([
-            "start",
-            "--no-block",
-            "--no-ask-password",
-            "tilo-deployment-update.service",
-        ])
-        .stdin(std::process::Stdio::null())
-        .status();
 }
 
 fn exec_installed(package: &str, args: ExecArgs) -> ExitCode {
@@ -1580,6 +1567,20 @@ fn init_tracing() {
 #[cfg(test)]
 mod host_launch_tests {
     use super::*;
+
+    /// An app that ends with the launcher's own newer-Tilo code is a plain failure: only the
+    /// launcher's own answer may put that cause on a card.
+    #[test]
+    fn an_apps_own_exit_of_the_launchers_code_is_a_plain_failure() {
+        let status = std::process::Command::new("sh")
+            .args(["-c", "exit 76"])
+            .status()
+            .expect("a process that exits with the launcher's code");
+        assert_eq!(
+            report_launch_result(Ok(status), Some("so.tilo.notes")),
+            ExitCode::from(1)
+        );
+    }
 
     #[test]
     fn host_launch_dry_run_redacts_one_shot_activation_values() {

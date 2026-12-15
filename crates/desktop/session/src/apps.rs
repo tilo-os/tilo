@@ -82,9 +82,7 @@ fn not_opened(
     policy: &tilo_desktop_policy::DesktopPolicy,
     asked: &str,
     title: Option<&str>,
-    why: &str,
-    said: Option<&str>,
-    details: &str,
+    card: &launch::NotOpened,
 ) -> Outcome {
     // The name its launch was started with is what a person knows it by; the shell's own name
     // for an asked string can be derived from an internal id.
@@ -92,8 +90,14 @@ fn not_opened(
         Some(title) => title.to_owned(),
         None => policy.name_of(asked),
     };
-    let outcome = Outcome::not_built_because(&name, why, details);
-    match said.filter(|said| !said.trim().is_empty()) {
+    // An app that asks for a newer Tilo waits on Tilo's own update: the card says so and offers
+    // that update, never a retry that cannot help.
+    let outcome = if card.needs_newer {
+        Outcome::needs_newer(&name, card.details.clone())
+    } else {
+        Outcome::not_built_because(&name, &card.why, &card.details)
+    };
+    match card.said.as_deref().filter(|said| !said.trim().is_empty()) {
         Some(said) => outcome.with_said(said),
         None => outcome,
     }
@@ -1952,25 +1956,32 @@ impl Apps {
     /// and shows the answer, with the button that asks for the app again. A launch no tab holds is
     /// answered by whoever asked for it.
     fn could_not_open(&self, tab: Option<u64>, asked: &str, title: Option<&str>, why: &str) {
-        self.could_not_open_saying(tab, asked, title, why, None, "");
+        self.could_not_open_saying(
+            tab,
+            asked,
+            title,
+            &launch::NotOpened {
+                why: why.to_owned(),
+                said: None,
+                details: String::new(),
+                needs_newer: false,
+            },
+        );
     }
 
-    /// [`Self::could_not_open`] with `said`, what the app itself said, quoted in view, and
-    /// `details`, all the launch printed, behind the card's Details.
+    /// [`Self::could_not_open`] with what the launch said of itself, as the card draws it.
     fn could_not_open_saying(
         &self,
         tab: Option<u64>,
         asked: &str,
         title: Option<&str>,
-        why: &str,
-        said: Option<&str>,
-        details: &str,
+        card: &launch::NotOpened,
     ) {
         let Some(tab) = tab else {
             return;
         };
         self.answer_in_tabs(|policy| {
-            let outcome = not_opened(policy, asked, title, why, said, details);
+            let outcome = not_opened(policy, asked, title, card);
             policy.failed_at(tab, asked, outcome);
         });
     }

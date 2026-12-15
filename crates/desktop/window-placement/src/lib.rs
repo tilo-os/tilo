@@ -236,6 +236,9 @@ fn ended(answer: &Outcome) -> tilo_session_core::desktop::state::EndedAnswer {
         said: answer.said.clone(),
         retry: answer.retry.clone(),
         details: answer.technical_details.clone(),
+        badge: answer.badge.clone(),
+        next_label: answer.next_label.clone(),
+        next_link: answer.next_link.clone(),
     }
 }
 

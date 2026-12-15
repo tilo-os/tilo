@@ -198,6 +198,16 @@ pub struct Ended {
     /// window opens into its place once the app is installed.
     #[serde(default)]
     pub missing: bool,
+    /// The state the card leads with, drawn as its badge ("Needs a newer Tilo"); empty where the
+    /// card's own state is the app's ending.
+    #[serde(default)]
+    pub badge: String,
+    /// The step beside Reopen that helps where reopening cannot: its label ("Update Tilo") and
+    /// the page it opens (`settings://updates`). Empty where there is none.
+    #[serde(default)]
+    pub next_label: String,
+    #[serde(default)]
+    pub next_link: String,
 }
 
 /// Who opened a window: the member whose hands opened it, person or agent, and the agent's run
