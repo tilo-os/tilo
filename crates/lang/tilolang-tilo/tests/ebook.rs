@@ -1310,6 +1310,51 @@ action open_window(resource: host.Resource) {
             assert_eq!(titles, ["The Tide Glass"], "the shelf shows its book");
         }
 
+        phase a_reader_can_fill_an_empty_collection_and_return_to_their_filtered_shelf;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let group = returned_ref(books.call("new_collection", books.args("new_collection", &[
+                ("lib", Value::resource(&books.lib)), ("name", Value::text("  Winter reading  ")),
+            ])));
+            let mut window = books.window("library", vec![Value::resource(&books.lib)]);
+            let select = |window: &mut ViewInstance, place: &str| {
+                let key = of_kind(window.tree(), "ui.NavList")[0].key.clone();
+                window.fire_with(&key, "select", Some(&Value::text(place))).unwrap();
+                window.poll_patches().unwrap();
+            };
+            let cards = |window: &ViewInstance| of_kind(window.tree(), "ui.MediaCard").len();
+            select(&mut window, "unread");
+            assert_eq!(cards(&window), 1);
+            select(&mut window, "reading");
+            assert_eq!(cards(&window), 0);
+            let folder = of_kind(window.tree(), "ui.NavItem").into_iter()
+                .find(|row| text_prop(row, "label") == "Winter reading").unwrap();
+            let id = text_prop(folder, "key");
+            select(&mut window, &id);
+            assert_eq!(cards(&window), 0);
+            let empty = of_kind(window.tree(), "ui.EmptyState")[0].key.clone();
+            window.fire_with(&empty, "act", None).unwrap();
+            window.poll_patches().unwrap();
+            let toggle = of_kind(window.tree(), "ui.Toggle")[0].key.clone();
+            window.fire_with(&toggle, "check", Some(&Value::Bool(true))).unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(flag_prop(of_kind(window.tree(), "ui.Toggle")[0], "shown"), Some(true));
+            let shell = of_kind(window.tree(), "ui.NavShell")[0].key.clone();
+            window.fire_with(&shell, "back", None).unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(cards(&window), 1);
+            books.call("rename_collection", books.args("rename_collection", &[
+                ("g", Value::resource(&group)), ("name", Value::text("Winter favourites")),
+            ]));
+            window.poll_patches().unwrap();
+            assert!(of_kind(window.tree(), "ui.Text").iter().any(|node| text_prop(node, "value") == "Winter favourites"));
+            books.call("delete_collection", books.args("delete_collection", &[("g", Value::resource(&group))]));
+            window.poll_patches().unwrap();
+            assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "All books");
+            assert_eq!(books.opened_books(), [book]);
+        }
+
         phase a_finished_book_leaves_a_shelf_that_hides_finished_books;
         {
             let books = Books::new();

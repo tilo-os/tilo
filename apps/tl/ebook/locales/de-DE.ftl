@@ -502,7 +502,16 @@ d-vwfvgnvc = Farbschema anlegen~present
 
 d-f2pjguwz = Farbschema löschen~present
 
+d-xcsag6do = Bücher auswählen
+    .w-choose-books = Bücher auswählen
+    .w-changes-to-are-saved-as-you = Änderungen an „{ $name }“ werden sofort gespeichert.
+
 d-yseykhty = Bibliothek
+    .w-library = Bibliothek
+    .w-unread = Ungelesen
+    .w-no-collections-yet = Noch keine Sammlungen
+    .w-collection-options = Sammlungsoptionen
+    .w-choose-books = Bücher auswählen
     .w-mark-unread = Als ungelesen markieren
     .w-reading-progress = Lesefortschritt
     .w-continue-reading = Weiterlesen
@@ -525,8 +534,6 @@ d-yseykhty = Bibliothek
     .w-rename-collection = Sammlung umbenennen…
     .w-delete-collection = Sammlung löschen…
     .w-this-collection-is-empty = Diese Sammlung ist leer
-    .w-open-a-book-s-menu-and = Öffne das Menü eines Buchs und wähle „Sammlungen“, um es hier hinzuzufügen.
-    .w-browse-library = Bibliothek durchsuchen
     .w-remove-from-collection = Aus Sammlung entfernen
     .w-rename-collection-2 = Sammlung umbenennen
     .w-rename = Umbenennen
@@ -534,12 +541,17 @@ d-yseykhty = Bibliothek
     .w-a-collection-with-this-name-already = Eine Sammlung mit diesem Namen gibt es bereits
     .w-show-covers = Cover anzeigen
     .w-show-list = Liste anzeigen
-    .w-no-matching-books = Keine passenden Bücher
+    .w-no-favorites-yet = Noch keine Favoriten
+    .w-no-unread-books = Keine ungelesenen Bücher
+    .w-no-books-in-progress = Keine angefangenen Bücher
+    .w-no-finished-books-yet = Noch keine gelesenen Bücher
+    .w-finished-books-are-hidden = Gelesene Bücher sind ausgeblendet
+    .w-choose-favorite-from-a-book-s = Wähle im Menü eines Buchs „Favorit“, damit es hier erscheint.
     .w-show-all-books = Alle Bücher anzeigen
     .w-read = Lesen
     .w-book-details = Buchdetails
     .w-favorite = Favorit
-    .w-collections = Sammlungen…
+    .w-collections = Sammlungen
     .w-remove-from-library = Aus der Bibliothek entfernen…
     .w-save = Speichern
     .w-cancel = Abbrechen
@@ -549,7 +561,7 @@ d-yseykhty = Bibliothek
     .w-language-as-en-or-de = Sprache, z. B. „de“ oder „en“
     .w-choose-a-cover = Cover auswählen
     .w-remove-cover = Cover entfernen
-    .w-collections-2 = Sammlungen
+    .w-collections-2 = Sammlungen…
     .w-done = Fertig
     .w-new-collection = Neue Sammlung
     .w-add = Hinzufügen
@@ -932,6 +944,14 @@ d-q47uflqz = Name
 d-zekt47vz = Favoritenstatus ändern
     .did = Favoriten geändert
 
+d-gn5krovl = Neue Sammlung
+    .doc = Erstelle eine gemeinsame Sammlung und wähle anschließend Bücher aus.
+    .did = Sammlung erstellt
+    .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
+    .w-a-collection-with-this-name-already = Eine Sammlung mit diesem Namen gibt es bereits
+
+d-gn5krovl-name = Name
+
 d-z5xoivcb = Buch zur Sammlung hinzufügen
     .did = Buch zu einer Sammlung hinzugefügt
     .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
@@ -961,6 +981,8 @@ d-rye3jtgy-g = Sammlung
 
 d-vg7xy6wb = Sammlung löschen
     .did = Sammlung gelöscht
+
+d-4bitqw7j = Neue Sammlung
 
 d-vtptx4ql = Buch zur Sammlung hinzufügen
 d-ydm5cvo3 = Seiten

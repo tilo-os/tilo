@@ -503,6 +503,38 @@
           "theme": true
         }
       ]
+    },
+    {
+      "id": "library-places",
+      "said": "Back from Contents to the library and its reading filters",
+      "ops": [
+        {"press": "Back"},
+        {"wait_for": "Favorites"},
+        {"click": "Favorites"},
+        {"says": "No favorites yet"},
+        {"click": "All books"},
+        {"wait_for": {"shown": "The Tide Glass"}}
+      ]
+    },
+    {
+      "id": "cover-menu",
+      "said": "Right-click a cover to manage the book",
+      "ops": [
+        {"right_click": "The Tide Glass"},
+        {"wait_for": "Favorite"},
+        {"wait_for": "Collections…"}
+      ]
+    },
+    {
+      "id": "favorites",
+      "said": "Favorite the book and find it on the Favorites shelf",
+      "ops": [
+        {"click": "Favorite"},
+        {"must_not": ["Favorite"]},
+        {"click": "Favorites"},
+        {"wait_for": {"shown": "The Tide Glass"}},
+        {"must_not": ["No favorites yet"]}
+      ]
     }
   ]
 }

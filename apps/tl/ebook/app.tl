@@ -206,11 +206,22 @@ action toggle_favorite(b: Book) (icon: .star, did: "changed favorites") {
     } else { b.favorites.add(invoker) }
 }
 
+/// Make a shared collection before choosing its books.
+action new_collection(lib: Library, name: Text) -> BookCollection (
+    icon: .folder_plus,
+    label: "New collection",
+    did: "created a collection",
+) {
+    require name.trim() != "" "A collection needs a name"
+    require not name_taken(lib, "", name) "A collection with this name already exists"
+    return lib.collections.insert(BookCollection(name: name.trim()))
+}
+
 action collect_book(b: Book, name: Text) (icon: .folder, did: "added a book to a collection") {
     require name.trim() != "" "A collection needs a name"
     let lib = root Library
     let g = lib.collections.find(c -> c.name.lower() == name.trim().lower())
-        ?? lib.collections.insert(BookCollection(name: name.trim()))
+        ?? new_collection(lib, name)
     b.groups.add(g.id)
 }
 
@@ -224,13 +235,13 @@ action toggle_collection(b: Book, g: BookCollection) (did: "changed a book’s c
     set_membership(b, g, not b.groups.any(id -> id == g.id))
 }
 
-fn name_taken(lib: Library, g: BookCollection, name: Text) -> Bool {
-    lib.collections.any(c -> c.id != g.id and c.name.lower() == name.trim().lower())
+fn name_taken(lib: Library, except: Text, name: Text) -> Bool {
+    lib.collections.any(c -> c.id != except and c.name.lower() == name.trim().lower())
 }
 
 action rename_collection(g: BookCollection, name: Text) (did: "renamed a collection") {
     require name.trim() != "" "A collection needs a name"
-    require not name_taken(library, g, name) "A collection with this name already exists"
+    require not name_taken(library, g.id, name) "A collection with this name already exists"
     g.name = name.trim()
 }
 
@@ -739,6 +750,8 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
     let shown = lib.books.filter(
         b -> if scope == "" {
             not lib.hide_finished or not finished_by(b, who)
+        } else if scope == "unread" {
+            my_progress(b, who) == .none
         } else if scope == "reading" {
             my_progress(b, who) != .none and not finished_by(b, who)
         } else if scope == "favorites" {
@@ -1405,6 +1418,52 @@ template view shelf_commands(
     }
 }
 
+template view collection_commands(
+    g: BookCollection,
+    renaming: State<Option<BookCollection>>,
+    deleting: State<Option<BookCollection>>,
+    draft: State<Text>,
+) {
+    ui.MenuItem("Rename collection…", icon: .pencil) {
+        on choose: set(draft, g.name).then(set(renaming, g))
+    }
+    ui.MenuItem("Delete collection…", icon: .trash_2, destructive: true) {
+        on choose: set(deleting, g)
+    }
+}
+
+/// A collection is edited in place. Rows keep their positions as membership changes.
+view choose_books(lib: Library, g: BookCollection) {
+    ui.Scroll(fill_height: true) {
+        page {
+            stack(gap: .related) {
+                text("Choose books", role: .title)
+                text("Changes to “{g.name}” are saved as you go.", secondary: true)
+                ui.VirtualList(name: g.name) {
+                    for b in lib.books.sort_by(.title) {
+                        let included = b.groups.any(id -> id == g.id)
+                        ui.ListItem(value: b.id) {
+                            ui.ListRow(
+                                title: b.title,
+                                secondary: author_of(b),
+                                picture: b.cover,
+                                icon: .book_open,
+                            ) {
+                                on activate: set_membership(b, g, not included)
+                                trailing: {
+                                    ui.Toggle(shown: included, accessible_name: b.title) {
+                                        on check(checked): set_membership(b, g, checked)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 view library(lib: Library) {
     state showing: Int = 0
     state listed: Bool = false
@@ -1420,19 +1479,23 @@ view library(lib: Library) {
     state deleting: Option<BookCollection> = .none
     state draft: Text = ""
     on show(b: Book): open(b)
+    on show(g: BookCollection): set(scope, g.id)
     let group = lib.collections.find(g -> g.id == scope)
     // A collection can disappear while another member is looking at it.
     let active_scope = if group != .none
         or scope == "favorites"
+        or scope == "unread"
         or scope == "reading"
         or scope == "finished" {
         scope
     } else { "" }
     let heading = if active_scope == "favorites" {
         "Favorites"
+    } else if active_scope == "unread" {
+        "Unread"
     } else if active_scope == "reading" {
         "Reading"
-    } else if active_scope == "finished" { "Finished" } else { group?.name ?? "All books" }
+    } else if active_scope == "finished" { "Finished" } else { "All books" }
     let books = shelf(lib, invoker, active_scope)
     let resume = if active_scope == "" and books.len() > 1 {
         books
@@ -1442,14 +1505,91 @@ view library(lib: Library) {
             .sort_by(b -> when_read(b, invoker), desc)
             .first()
     } else { .none }
-    ui.NavShell(content_kind: .grid, title: "Books", can_go_back: showing != 0) {
+    let places = not lib.books.is_empty() or not lib.collections.is_empty()
+    let destination = if active_scope == "" { "all" } else { active_scope }
+    let choosing = showing == 3 and group != .none
+    let on_shelf = showing != 1 and showing != 2 and not choosing
+    ui.NavShell(
+        content_kind: .grid,
+        title: if group != .none or not places or showing == 1 or showing == 2 {
+            "Books"
+        } else { heading },
+        count: if places and on_shelf { .some(books.len()) } else { .none },
+        sidebar_title: "Library",
+        sidebar_collapse: .drawer,
+        content_key: "{showing}/{active_scope}/{listed}",
+        can_go_back: not on_shelf,
+    ) {
         on back: set(showing, 0)
         on drop(files: List<File>): drop_books(lib, files)
+        sidebar: {
+            if places and on_shelf {
+                ui.NavList(selected: destination) {
+                    on select(place): set(scope, if place == "all" { "" } else { place })
+                        .then(set(showing, 0))
+                    ui.NavItem("all", "All books", icon: .layers)
+                    ui.NavItem("reading", "Reading", icon: .book_open)
+                    ui.NavItem("unread", "Unread", icon: .bookmark)
+                    ui.NavItem("favorites", "Favorites", icon: .star)
+                    ui.NavItem("finished", "Finished", icon: .circle_check)
+                    ui.NavSection(
+                        "Collections",
+                        add: new_collection(lib),
+                        caption: if lib.collections.is_empty() {
+                            .some("No collections yet")
+                        } else { .none },
+                    ) {
+                        for g in lib.collections.sort_by(.name) {
+                            ui.NavItem(g.id, g.name, icon: .folder, item: g) {
+                                menu: {
+                                    collection_commands(g, renaming, deleting, draft)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         actions: {
-            if showing == 0 {
+            if on_shelf {
                 ui.SearchButton()
                 ui.Button("Add a book", icon: .file_plus, role: .plain, icon_only: true) {
                     on press: file.choose(open_book(lib), accept: ["application/epub+zip"])
+                }
+                if not lib.books.is_empty() {
+                    ui.MenuButton(
+                        "Sort",
+                        icon: .arrow_down_wide_narrow,
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        ui.MenuItem("By title", checked: lib.sort_by == "title") {
+                            on choose: set_shelf_sort(lib, "title")
+                        }
+                        ui.MenuItem("By author", checked: lib.sort_by == "author") {
+                            on choose: set_shelf_sort(lib, "author")
+                        }
+                        ui.MenuItem("Last read", checked: lib.sort_by == "recent") {
+                            on choose: set_shelf_sort(lib, "recent")
+                        }
+                        ui.MenuItem("Added last", checked: lib.sort_by == "added") {
+                            on choose: set_shelf_sort(lib, "added")
+                        }
+                        if active_scope == "" {
+                            ui.MenuSeparator()
+                            ui.MenuItem("Hide finished", checked: lib.hide_finished) {
+                                on choose: set_hide_finished(lib, not lib.hide_finished)
+                            }
+                        }
+                    }
+                    ui.Button(
+                        if listed { "Show covers" } else { "Show list" },
+                        icon: if listed { .layout_grid } else { .list },
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        on press: set(listed, not listed)
+                    }
                 }
                 ui.Button("Find books online", icon: .search, in_menu: true) {
                     on press: set(showing, 2)
@@ -1464,6 +1604,10 @@ view library(lib: Library) {
                 library_settings(lib)
             } else if showing == 2 {
                 found_books(lib, lib.found)
+            } else if choosing {
+                if let g = group {
+                    choose_books(lib, g)
+                }
             } else if lib.books.is_empty() {
                 ui.EmptyState(
                     "No books yet",
@@ -1476,7 +1620,26 @@ view library(lib: Library) {
             } else {
                 ui.Scroll(fill_height: true) {
                     page(full) {
-                        stack(gap: .related) {
+                        stack(gap: .group) {
+                            if let g = group {
+                                row(align: .center, gap: .related) {
+                                    stack(fill) {
+                                        text(g.name, role: .title)
+                                    }
+                                    ui.MenuButton(
+                                        "Collection options",
+                                        icon: .folder,
+                                        icon_only: true,
+                                        role: .plain,
+                                    ) {
+                                        ui.MenuItem("Choose books", icon: .book_open) {
+                                            on choose: set(showing, 3)
+                                        }
+                                        ui.MenuSeparator()
+                                        collection_commands(g, renaming, deleting, draft)
+                                    }
+                                }
+                            }
                             if let current = resume {
                                 let share = shelf_progress(current, invoker) ?? 0.0
                                 let pct = (share * 100.0).to_int()
@@ -1485,7 +1648,7 @@ view library(lib: Library) {
                                         ui.ListRow(
                                             item: current,
                                             title: current.title,
-                                            secondary: author_of(current),
+                                            secondary: "{author_of(current)} · {progress_of(current, invoker)}",
                                             picture: current.cover,
                                             icon: .book_open,
                                             value: "{pct}%",
@@ -1500,116 +1663,40 @@ view library(lib: Library) {
                                     }
                                 }
                             }
-                            row(align: .center, gap: .related, wrap: true) {
-                                ui.MenuButton(heading, role: .plain) {
-                                    ui.MenuItem(
-                                        "All books",
-                                        icon: .book_open,
-                                        checked: active_scope == "",
-                                    ) {
-                                        on choose: set(scope, "")
-                                    }
-                                    ui.MenuItem(
-                                        "Reading",
-                                        icon: .bookmark,
-                                        checked: active_scope == "reading",
-                                    ) {
-                                        on choose: set(scope, "reading")
-                                    }
-                                    ui.MenuItem(
-                                        "Favorites",
-                                        icon: .star,
-                                        checked: active_scope == "favorites",
-                                    ) {
-                                        on choose: set(scope, "favorites")
-                                    }
-                                    ui.MenuItem(
-                                        "Finished",
-                                        icon: .circle_check,
-                                        checked: active_scope == "finished",
-                                    ) {
-                                        on choose: set(scope, "finished")
-                                    }
-                                    if let g = group {
-                                        ui.MenuSeparator()
-                                        ui.MenuItem("Rename collection…", icon: .pencil) {
-                                            on choose: set(draft, g.name).then(set(renaming, g))
-                                        }
-                                        ui.MenuItem(
-                                            "Delete collection…",
-                                            icon: .trash_2,
-                                            destructive: true,
-                                        ) {
-                                            on choose: set(deleting, g)
-                                        }
-                                    }
-                                    if not lib.collections.is_empty() {
-                                        ui.MenuSeparator()
-                                    }
-                                    for g in lib.collections.sort_by(.name) {
-                                        ui.MenuItem(
-                                            g.name,
-                                            icon: .folder,
-                                            checked: active_scope == g.id,
-                                        ) {
-                                            on choose: set(scope, g.id)
-                                        }
-                                    }
-                                }
-                                text("{books.len()}", role: .caption, secondary: true)
-                                spacer()
-                                ui.MenuButton(
-                                    "Sort",
-                                    icon: .arrow_down_wide_narrow,
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    ui.MenuItem("By title", checked: lib.sort_by == "title") {
-                                        on choose: set_shelf_sort(lib, "title")
-                                    }
-                                    ui.MenuItem("By author", checked: lib.sort_by == "author") {
-                                        on choose: set_shelf_sort(lib, "author")
-                                    }
-                                    ui.MenuItem("Last read", checked: lib.sort_by == "recent") {
-                                        on choose: set_shelf_sort(lib, "recent")
-                                    }
-                                    ui.MenuItem("Added last", checked: lib.sort_by == "added") {
-                                        on choose: set_shelf_sort(lib, "added")
-                                    }
-                                    if active_scope == "" {
-                                        ui.MenuSeparator()
-                                        ui.MenuItem("Hide finished", checked: lib.hide_finished) {
-                                            on choose: set_hide_finished(lib, not lib.hide_finished)
-                                        }
-                                    }
-                                }
-                                ui.Button(
-                                    if listed { "Show covers" } else { "Show list" },
-                                    icon: if listed { .layout_grid } else { .list },
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    on press: set(listed, not listed)
-                                }
-                            }
                             if books.is_empty() and group != .none {
                                 ui.EmptyState(
                                     "This collection is empty",
                                     icon: .folder,
-                                    message: "Open a book’s menu and choose Collections to add it here.",
-                                    action: "Browse library",
+                                    action: "Choose books",
                                     inline: true,
                                 ) {
-                                    on act: set(scope, "")
+                                    on act: set(showing, 3)
                                 }
                             } else if books.is_empty() {
                                 ui.EmptyState(
-                                    "No matching books",
-                                    icon: .book_open,
+                                    if active_scope == "favorites" {
+                                        "No favorites yet"
+                                    } else if active_scope == "unread" {
+                                        "No unread books"
+                                    } else if active_scope == "reading" {
+                                        "No books in progress"
+                                    } else if active_scope == "finished" {
+                                        "No finished books yet"
+                                    } else { "Finished books are hidden" },
+                                    icon: if active_scope == "favorites" {
+                                        .star
+                                    } else { .book_open },
+                                    message: if active_scope == "favorites" {
+                                        .some(
+                                            "Choose Favorite from a book’s menu to keep it here.",
+                                        )
+                                    } else { .none },
                                     action: "Show all books",
                                     inline: true,
                                 ) {
-                                    on act: set(scope, "").then(set_hide_finished(lib, false))
+                                    on act: if active_scope == "" {
+                                        set_hide_finished(lib, false)
+                                    } else { set(scope, "") }
                                 }
                             } else if listed {
                                 ui.VirtualList(name: "Books") {
@@ -1710,7 +1797,7 @@ view library(lib: Library) {
         }
     }
     if let g = renaming {
-        let taken = name_taken(lib, g, draft)
+        let taken = name_taken(lib, g.id, draft)
         ui.ModalDialog(
             title: "Rename collection",
             open: true,
@@ -1744,7 +1831,14 @@ view library(lib: Library) {
             body: {
                 text("All books stay in the library.")
             }
-            on act_primary: delete_collection(g).then(set(scope, "")).then(set(deleting, .none))
+            on act_primary: if scope == g.id {
+                delete_collection(g)
+                    .then(set(scope, ""))
+                    .then(set(showing, 0))
+                    .then(set(deleting, .none))
+            } else {
+                delete_collection(g).then(set(deleting, .none))
+            }
             on act_secondary: set(deleting, .none)
             on dismiss: set(deleting, .none)
         }
