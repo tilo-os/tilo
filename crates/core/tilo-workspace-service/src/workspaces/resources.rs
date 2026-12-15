@@ -217,10 +217,13 @@ pub(super) fn kept_record(
 ) -> Option<Vec<u8>> {
     let kind = stored_kind(store, surfaces, app, record)?;
     let mut store = store.lock();
-    if !DeviceReader::default().permits_record(store.index(), &kind, record) {
-        return None;
-    }
-    record_in(&mut store, &kind, record)
+    let bytes = if DeviceReader::default().permits_record(store.index(), &kind, record) {
+        record_in(&mut store, &kind, record)
+    } else {
+        None
+    };
+    drop(store);
+    bytes
 }
 
 /// The content document of the store's record `record` of `kind`, of the store `kept` holds,
@@ -4378,50 +4381,45 @@ impl Workspaces {
         context: &tilo_broker_core::services::ResourceRequestContext,
         mut command: collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
+        use collab_types::store::wire::{Command, Reply};
+
         let workspace = context.workspace_id();
-        if let collab_types::store::wire::Command::Turn {
+        let app = context.app_id();
+        if let Command::Turn {
             address,
             inputs,
             answer,
         } = command
         {
             return self
-                .once_turn(workspace, context.app_id(), address, inputs, answer)
+                .once_turn(workspace, app, address, inputs, answer)
                 .await
-                .map(collab_types::store::wire::Reply::Turn);
+                .map(Reply::Turn);
         }
-        if let collab_types::store::wire::Command::Reach { record } = &command {
-            return Ok(collab_types::store::wire::Reply::Reach(self.record_reach(
-                workspace,
-                context.app_id(),
-                record,
-            )));
+        if let Command::Reach { record } = &command {
+            return Ok(Reply::Reach(self.record_reach(workspace, app, record)));
         }
         let opened = || {
             context
                 .record()
                 .ok_or("this route opened no record to change")
         };
-        if let collab_types::store::wire::Command::RecordChanges { after, from, .. } = &command {
+        if let Command::RecordChanges { after, from, .. } = &command {
             return self
                 .opened_record_changes(
                     workspace,
-                    (context.app_id(), context.kind(), opened()?),
+                    (app, context.kind(), opened()?),
                     self.device_reader(context.reader()),
                     after,
                     *from,
                 )
                 .await;
         }
-        if matches!(command, collab_types::store::wire::Command::Records) {
+        if matches!(command, Command::Records) {
             return self
-                .app_records(
-                    workspace,
-                    context.app_id(),
-                    self.device_reader(context.reader()),
-                )
+                .app_records(workspace, app, self.device_reader(context.reader()))
                 .await
-                .map(collab_types::store::wire::Reply::Ids);
+                .map(Reply::Ids);
         }
         // The write is this device's, not a member copy a plain service does not keep: the
         // same device `record_command` signs as.
@@ -4440,7 +4438,7 @@ impl Workspaces {
             &device,
             writing,
         )?;
-        if let collab_types::store::wire::Command::RecordChange {
+        if let Command::RecordChange {
             changes,
             more,
             commit,
@@ -4451,7 +4449,7 @@ impl Workspaces {
                 .record_change_command(
                     context,
                     workspace,
-                    (context.app_id(), context.kind(), opened()?),
+                    (app, context.kind(), opened()?),
                     (&changes.0, commit.as_ref()),
                     *more,
                     acting.as_ref(),
@@ -4465,24 +4463,21 @@ impl Workspaces {
             .workspace(workspace)
             .await
             .map_err(|error| error.to_string())?;
-        let by_app = app_records::written_by_app(&command, context.app_id());
+        let by_app = app_records::written_by_app(&command, app);
         let (device, command, unserved) = (&device, &command, &unserved);
         // Boxed: a write holds much across its waits for keys, and every app's command awaits it.
         let written = Box::pin(write_with_keys(&state, move |hosted| {
             let (device, command) = (std::sync::Arc::clone(device), command.clone());
             async move {
                 if let Some(viewer) = context.viewer() {
-                    may_write_as_viewer(&hosted, viewer, context.app_id(), unserved)?;
+                    may_write_as_viewer(&hosted, viewer, app, unserved)?;
                 }
-                self.write_resources(hosted, device, context.app_id(), command)
-                    .await
+                self.write_resources(hosted, device, app, command).await
             }
         }))
         .await;
         match written {
-            Err(error) if by_app => Err(self
-                .app_write_refused(workspace, context.app_id(), error)
-                .await),
+            Err(error) if by_app => Err(self.app_write_refused(workspace, app, error).await),
             written => written,
         }
     }

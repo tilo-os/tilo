@@ -219,7 +219,7 @@ mod tests {
         TestGroupKeys, device_cert, hosting_device_with, test_host, test_host_holding,
         test_host_in_the_clear,
     };
-    use super::super::{MemberDevice, Workspaces};
+    use super::super::{MemberDevice, Workspaces, resources::DeviceReader};
     use tilo_peer_state::workspace_documents::DocumentRead;
 
     /// The front `workspace`'s layout stands on, as its document reads now.
@@ -359,7 +359,13 @@ mod tests {
     /// its changes, and whether it is on its way.
     async fn app_read(workspaces: &Workspaces, workspace: &str, id: &str) -> (Vec<u8>, bool) {
         match workspaces
-            .opened_record_changes(workspace, (NOTEBOOK, None, id), Default::default(), &[], 0)
+            .opened_record_changes(
+                workspace,
+                (NOTEBOOK, None, id),
+                DeviceReader::default(),
+                &[],
+                0,
+            )
             .await
             .expect("the read is answered")
         {

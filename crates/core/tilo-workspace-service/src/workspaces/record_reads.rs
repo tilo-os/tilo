@@ -1066,7 +1066,8 @@ impl RecordReads {
         }
         // An app keeps open only the records its manifest lets it reach.
         Self::declared(caller, address)?;
-        match self.route(caller, address).await? {
+        let route = self.route(caller, address).await?;
+        match route {
             Route::Held(_) => Ok(()),
             Route::Served(_) => Err(refused()),
         }

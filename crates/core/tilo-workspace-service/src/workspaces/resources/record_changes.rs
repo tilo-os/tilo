@@ -1873,7 +1873,7 @@ mod tests {
     use tilo_workspace_search::{AppContentIndex, IndexSearch, deciding};
 
     use crate::workspaces::fixtures::{TestHost, hosting_device_with, test_host_holding};
-    use crate::workspaces::{OwnWorkspaceOffer, Workspaces};
+    use crate::workspaces::{OwnWorkspaceOffer, Workspaces, resources::DeviceReader};
     use tilo_broker_core::services::ResourceRequestContext;
 
     const NOTES: &str = "tilo.notes";
@@ -2063,7 +2063,7 @@ mod tests {
             .opened_record_changes(
                 workspace,
                 (NOTES, Some(kind), record),
-                Default::default(),
+                DeviceReader::default(),
                 &[],
                 0,
             )
@@ -2469,7 +2469,7 @@ mod tests {
                 .opened_record_changes(
                     &workspace,
                     (NOTES, Some(NOTE), "long"),
-                    Default::default(),
+                    DeviceReader::default(),
                     &[],
                     at,
                 )
@@ -2523,7 +2523,7 @@ mod tests {
                     .opened_record_changes(
                         &workspace,
                         (NOTES, Some(NOTE), "plan"),
-                        Default::default(),
+                        DeviceReader::default(),
                         &after,
                         from,
                     )
@@ -2588,7 +2588,7 @@ mod tests {
                 .opened_record_changes(
                     &workspace,
                     (NOTES, Some(NOTE), "plan"),
-                    Default::default(),
+                    DeviceReader::default(),
                     &[],
                     u64::MAX
                 )
@@ -4106,7 +4106,6 @@ mod tests {
     /// person cannot read a page kept in this device's memory.
     #[tokio::test(flavor = "current_thread")]
     async fn only_the_local_person_reads_a_private_page_through_the_store() {
-        use collab_types::store::Query;
         use tilo_actions::remote::{ResourceAddress, ResourceCopy, ResourceReads as _};
 
         let dir = tempfile::tempdir().unwrap();
@@ -4175,7 +4174,7 @@ mod tests {
             id: "page".to_owned(),
         };
         assert!(matches!(
-            store_read(workspaces, &workspace, &here, get.clone()).await,
+            store_read(workspaces, &workspace, &here, get).await,
             Reply::Resource(Some(_))
         ));
         for caller in [
@@ -4203,25 +4202,39 @@ mod tests {
                     .iter()
                     .any(|item| item.address == page)
             );
-            assert!(matches!(
-                store_read(workspaces, &workspace, &caller, get.clone()).await,
-                Reply::Resource(None)
-            ));
-            let listed = store_read(workspaces, &workspace, &caller, Command::Records).await;
-            assert!(matches!(listed, Reply::Ids(ids) if !ids.contains(&page.record)));
-            let versions = Command::Versions {
-                kind: PRIVATE.to_owned(),
-                id: "page".to_owned(),
-            };
-            let history = store_read(workspaces, &workspace, &caller, versions).await;
-            assert!(matches!(history, Reply::Versions(versions) if versions.is_empty()));
-            let query = Query::of(PRIVATE, 10);
-            let view = ResourceRequestContext::authenticated(APP, &workspace, here.clone())
-                .of_app_process()
-                .opened_for(Some(caller));
-            let mut live = workspaces.open_resources(&view, query).await.unwrap();
-            assert!(live.recv().await.unwrap().resources.is_empty());
+            check_hidden_store_reads(workspaces, &workspace, &here, caller).await;
         }
+    }
+
+    async fn check_hidden_store_reads(
+        workspaces: &Workspaces,
+        workspace: &str,
+        here: &Caller,
+        caller: Caller,
+    ) {
+        use collab_types::store::Query;
+        let get = Command::Get {
+            kind: PRIVATE.to_owned(),
+            id: "page".to_owned(),
+        };
+        assert!(matches!(
+            store_read(workspaces, workspace, &caller, get).await,
+            Reply::Resource(None)
+        ));
+        let listed = store_read(workspaces, workspace, &caller, Command::Records).await;
+        assert!(matches!(listed, Reply::Ids(ids) if !ids.iter().any(|id| id == "page")));
+        let versions = Command::Versions {
+            kind: PRIVATE.to_owned(),
+            id: "page".to_owned(),
+        };
+        let history = store_read(workspaces, workspace, &caller, versions).await;
+        assert!(matches!(history, Reply::Versions(versions) if versions.is_empty()));
+        let query = Query::of(PRIVATE, 10);
+        let view = ResourceRequestContext::authenticated(APP, workspace, here.clone())
+            .of_app_process()
+            .opened_for(Some(caller));
+        let mut live = workspaces.open_resources(&view, query).await.unwrap();
+        assert!(live.recv().await.unwrap().resources.is_empty());
     }
 
     /// What `workspace` answers a peer that offers it `doc` back, as the device holds it.
@@ -4904,7 +4917,7 @@ mod tests {
             .opened_record_changes(
                 workspace,
                 (app, Some(kind), &record),
-                Default::default(),
+                DeviceReader::default(),
                 &[],
                 0,
             )

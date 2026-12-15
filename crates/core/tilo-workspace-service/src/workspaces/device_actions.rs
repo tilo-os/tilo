@@ -24,6 +24,7 @@
 //! workspace's policy
 //! decide them ([`AppActionServer`](crate::app_serving::AppActionServer)).
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1384,20 +1385,25 @@ impl Answers {
     /// The first observation from a provider, the work log or governance. A provider
     /// that took the invocation can itself answer `None` for this caller. Only when
     /// none of them took it is there an app to ask.
-    fn observed_here(&self, caller: &Caller, id: &InvocationId) -> Option<Option<InvocationState>> {
+    fn observed_here(
+        &self,
+        caller: &Caller,
+        id: &InvocationId,
+    ) -> ControlFlow<Option<InvocationState>> {
         let logged = self.work.logged(caller, id);
         if let Some(answers) = self.work.providers.observe(caller, id) {
-            return Some(answers.or(logged));
+            return ControlFlow::Break(answers.or(logged));
         }
         if logged.is_some() {
-            return Some(logged);
+            return ControlFlow::Break(logged);
         }
-        let workspace = caller.workspace().and_then(WorkspaceId::parse)?;
-        self.work
-            .governance()?
-            .in_workspace(workspace)
-            .observe(caller, id)
-            .map(Some)
+        if let Some(workspace) = caller.workspace().and_then(WorkspaceId::parse)
+            && let Some(governance) = self.work.governance()
+            && let Some(state) = governance.in_workspace(workspace).observe(caller, id)
+        {
+            return ControlFlow::Break(Some(state));
+        }
+        ControlFlow::Continue(())
     }
 
     /// Whether this device's dispatch answers `target`: a provider registered
@@ -1678,7 +1684,7 @@ impl ActionProvider for Answers {
     }
 
     fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
-        self.observed_here(caller, id).flatten()
+        self.observed_here(caller, id).break_value().flatten()
     }
 
     fn observe_pending(
@@ -1686,7 +1692,7 @@ impl ActionProvider for Answers {
         caller: &Caller,
         id: &InvocationId,
     ) -> Pending<Option<InvocationState>> {
-        if let Some(answer) = self.observed_here(caller, id) {
+        if let ControlFlow::Break(answer) = self.observed_here(caller, id) {
             return Pending::ready(answer);
         }
         self.apps().map_or_else(
