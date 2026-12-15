@@ -14,7 +14,7 @@ use crate::ids::{Actor, ModuleHash, RunId};
 use crate::run::{Clock, Journal, JournalEntry};
 use crate::space::Space;
 use crate::store::Txn;
-use crate::value::{ActionRef, ResourceRef, Value};
+use crate::value::{ActionRef, ResourceRef, Value, same_value};
 use crate::view::NodeBuild;
 use crate::view_state::StateKey;
 
@@ -227,6 +227,9 @@ pub enum FrameKind {
 pub struct Frame {
     serial: u32,
     vals: Vec<Value>,
+    /// First positions for repeated membership checks in a large list of IDs.
+    /// The first lookup scans normally. Only a second lookup builds the index.
+    text_positions: HashMap<i32, Option<HashMap<String, usize>>>,
     /// The module whose code runs in this frame: the author of what it creates.
     pub module: ModuleHash,
     pub kind: FrameKind,
@@ -252,6 +255,7 @@ impl Frames {
         self.stack.push(Frame {
             serial: self.next_serial.checked_rem(SERIAL_RANGE).unwrap_or(0),
             vals: Vec::new(),
+            text_positions: HashMap::new(),
             module,
             kind,
             handed: HashSet::new(),
@@ -346,10 +350,50 @@ impl Frames {
     /// A message when the handle was not issued to the running invocation.
     pub fn get_mut(&mut self, h: i32) -> Result<&mut Value, String> {
         let (_, at) = self.slot(h)?;
-        self.top_mut()?
+        let frame = self.top_mut()?;
+        frame.text_positions.remove(&h);
+        frame
             .vals
             .get_mut(at)
             .ok_or_else(|| format!("invalid handle {h}"))
+    }
+
+    /// Find a list item, leaving store-backed collections to their listing.
+    /// Never retain an index outside the issuing frame, or across a mutable borrow.
+    pub(crate) fn list_position(&mut self, h: i32, want: &Value) -> Result<Option<usize>, String> {
+        use std::collections::hash_map::Entry;
+        let (_, at) = self.slot(h)?;
+        let frame = self.top_mut()?;
+        let value = frame
+            .vals
+            .get(at)
+            .ok_or_else(|| format!("invalid handle {h}"))?;
+        let items = match value {
+            Value::List(items) => items,
+            other => return Err(format!("expected a list, got {}", other.kind_name())),
+        };
+        if let Value::Text(key) = want
+            && items.len() >= 64
+        {
+            match frame.text_positions.entry(h) {
+                Entry::Vacant(slot) => {
+                    slot.insert(None);
+                }
+                Entry::Occupied(mut slot) => {
+                    let positions = slot.get_mut().get_or_insert_with(|| {
+                        let mut first = HashMap::new();
+                        for (i, item) in items.iter().enumerate() {
+                            if let Value::Text(text) = item {
+                                first.entry(text.clone()).or_insert(i);
+                            }
+                        }
+                        first
+                    });
+                    return Ok(positions.get(key).copied());
+                }
+            }
+        }
+        Ok(items.iter().position(|item| same_value(item, want)))
     }
 
     /// Keep a value beyond the current invocation.
@@ -518,6 +562,21 @@ mod tests {
             );
             assert!(f.get(0).is_err());
             assert!(f.get(-1).is_err());
+        }
+
+        phase a_list_appended_after_a_lookup_uses_the_new_contents;
+        {
+            let mut f = Frames::default();
+            f.push(module(), FrameKind::Pure);
+            let h = f.alloc(Value::List(vec![Value::text("one"); 100])).unwrap();
+            let two = Value::text("two");
+            assert_eq!(f.list_position(h, &two).unwrap(), None);
+            assert_eq!(f.list_position(h, &two).unwrap(), None);
+            if let Value::List(items) = f.get_mut(h).unwrap() {
+                items.push(two.clone());
+            }
+            assert_eq!(f.list_position(h, &two).unwrap(), Some(100));
+            assert_eq!(f.list_position(h, &Value::text("one")).unwrap(), Some(0));
         }
 
         phase handles_stay_scoped_to_their_frame_when_serials_wrap;

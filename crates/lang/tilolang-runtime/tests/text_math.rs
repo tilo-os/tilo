@@ -70,6 +70,7 @@ action nan(f: Float) -> Bool { return f.is_nan() }\n\
 action total(xs: List<Int>) -> Int { return xs.sum() }\n\
 action total_f(xs: List<Float>) -> Float { return xs.sum() }\n\
 action mean(xs: List<Int>) -> Float { return xs.avg() }\n\
+action places(xs: List<Text>, keys: List<Text>) -> List<Int> { return keys.map(k -> xs.index_of(k) ?? -1) }\n\
 action among(xs: List<Text>, x: Text) -> Bool { return xs.contains(x) }\n\
 action has_num(xs: List<Int>, n: Int) -> Bool { return xs.contains(n) }\n\
 action has_real(xs: List<Float>, f: Float) -> Bool { return xs.contains(f) }\n\
@@ -309,6 +310,21 @@ action flag(b: Bool) -> Text { return b.to_text() }";
             assert_eq!(s.yes("finite", one(f64::INFINITY)), false);
             assert_eq!(s.yes("nan", one(f64::NAN)), true);
             assert_eq!(s.yes("nan", one(1.0)), false);
+        }
+
+        phase finding_the_first_position_of_each_selected_title_on_a_large_shelf;
+        {
+            let s = surface();
+            let mut titles: Vec<_> = (0..10_000).map(|i| t(&format!("book-{i}"))).collect();
+            titles.push(t("book-42"));
+            let mut keys = titles.clone();
+            keys.reverse();
+            keys.push(t("missing"));
+            let found = s.ask("places", vec![Value::List(titles), Value::List(keys)]);
+            let mut expected = vec![Value::Int(42)];
+            expected.extend((0..10_000).rev().map(Value::Int));
+            expected.push(Value::Int(-1));
+            assert_eq!(found, Value::List(expected));
         }
 
         phase a_list_of_numbers_sums_and_averages;
