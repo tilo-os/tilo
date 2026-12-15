@@ -736,10 +736,17 @@ done
 # labels, never the serial transcript, raw journal, file names or key material.
 session_failure() {
   local name=$1
+  local inspect
+  inspect='echo console-ready; '
+  inspect+='test -s "/run/user/$(id -u)/tilo-session/desktop-ready" && echo desktop-started; '
+  inspect+='for part in published waiting; do grep -q identity-ready "$HOME/.config/tilo/settings-$part.json" 2>/dev/null && echo "backup-$part"; done; '
+  inspect+='tail -c 12000 ~/.local/state/tilo/session-logs/latest.log; '
+  inspect+='journalctl -b -n 100 -o cat --no-pager _UID=$(id -u); '
+  inspect+='journalctl -b -n 100 --no-pager -o cat -u greetd -u tilo-runtime -u tilo-device-key-init'
   queried_session=yes
   python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
     --login "$TILO_USER:$TILO_PASS" --timeout 45 --deadline 60 \
-    --run 'echo console-ready; tail -c 12000 ~/.local/state/tilo/session-logs/latest.log; journalctl -b -n 100 -o cat --no-pager _UID=$(id -u); journalctl -b -n 100 --no-pager -o cat -u greetd -u tilo-runtime -u tilo-device-key-init' \
+    --run "$inspect" \
     2>/dev/null | session_failure_labels > "$out/$name.txt" \
     || echo "serial diagnostic unavailable" >> "$out/$name.txt"
   cat "$out/$name.txt" >&2

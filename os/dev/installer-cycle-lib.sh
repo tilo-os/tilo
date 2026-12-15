@@ -26,6 +26,11 @@ session_failure_labels() {
   LC_ALL=C awk '
     { line = tolower($0) }
     line ~ /console-ready/ { print "console ready" }
+    line ~ /^desktop-started/ { print "desktop started" }
+    line ~ /^backup-published/ { print "backup published" }
+    line ~ /^backup-waiting/ { print "backup waiting" }
+    line ~ /setup step was not kept/ { print "setup write failed" }
+    line ~ /tilo-flight-entry-v1 end=/ { print "desktop exited" }
     line ~ /identity did not verify/ { print "identity refused" }
     line ~ /identity needs (its owner|recovery)/ { print "identity recovery" }
     line ~ /no identity store/ { print "store missing" }

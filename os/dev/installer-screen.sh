@@ -59,7 +59,7 @@ wait_screen() {
           printf 'Sign-in returned while waiting for %s\n' "$saved" >&2
           break
         fi
-        if ocr_flat "$out/observe.txt" | grep -Eqi 'Start[[:space:]]+something'; then
+        if ocr_flat "$out/observe.txt" | grep -Eqi 'Start[[:space:]]+something|Strip[[:space:]]*1.*Every[[:space:]]*app'; then
           printf 'Desktop opened before %s\n' "$saved" >&2
           break
         fi
