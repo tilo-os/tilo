@@ -170,7 +170,15 @@ async fn native_carrier_admits_scopes_and_relays_their_sealed_tracks() {
         }
     })
     .unwrap();
-    let client_endpoint = endpoint().await;
+    // The device uses its normal endpoint for every protocol. A
+    // dedicated test endpoint would mask missing per-dial options.
+    let client_endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind_addr((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
     let carrier = native::Iroh::new(client_endpoint.clone(), addr(&relay_endpoint));
 
     assert!(matches!(

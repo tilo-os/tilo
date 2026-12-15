@@ -525,9 +525,16 @@ impl Dial for Iroh {
     ) -> Dialling<'a> {
         Box::pin(async move {
             n0_future::time::timeout(timeout, async {
+                // A desktop also uses this endpoint for storage and
+                // ordinary actions. Keep the live session's idle limit
+                // and pre-admission stream budget on its own dial.
+                let options =
+                    iroh::endpoint::ConnectOptions::new().with_transport_config(transport_config());
                 let connection = self
                     .endpoint
-                    .connect(self.addr.clone(), ALPN)
+                    .connect_with_opts(self.addr.clone(), ALPN, options)
+                    .await
+                    .map_err(|_| AdmissionError::Unavailable)?
                     .await
                     .map_err(|_| AdmissionError::Unavailable)?;
                 let session = Session::new(connection);
