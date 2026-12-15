@@ -789,6 +789,62 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.mark_field(&book, "start"), serde_json::json!(0));
         }
 
+        phase finishing_and_resuming_on_the_last_page_keeps_the_passage;
+        {
+            let books = Books::new();
+            let book = books.open();
+            books.call("show_passage", books.args("show_passage", &[
+                ("b", Value::resource(&book)), ("chapter", Value::Int(2)),
+                ("block", Value::Int(1)), ("character", Value::Int(3)),
+            ]));
+            let mut reader = books.book_window(&book);
+            for (label, finished) in [("Mark finished", true), ("Mark as reading", false)] {
+                let key = of_kind(reader.tree(), "ui.Button").into_iter()
+                    .find(|node| text_prop(node, "label") == label).unwrap().key.clone();
+                reader.press(&key).unwrap();
+                reader.poll_patches().unwrap();
+                assert_eq!(books.progress(&book, "finished"), serde_json::json!(finished), "{label}");
+                assert_eq!(books.progress(&book, "character"), serde_json::json!(3));
+            }
+        }
+
+        phase the_passage_drives_progress_on_the_shelf_and_after_reflow;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let mut reader = books.book_window(&book);
+            let page = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
+            let progress = |view: &ViewInstance| {
+                let bar = of_kind(view.tree(), "ui.ProgressBar")[0];
+                prop(bar, "value").parse::<f64>().unwrap()
+            };
+            // The first page may be the entire chapter. Merely opening it has
+            // not moved past a single word.
+            reader.fire_with(&page, "pages", Some(&Value::Int(1))).unwrap();
+            reader.poll_patches().unwrap();
+            assert!(progress(&reader).abs() < 1e-6);
+            let here = Value::List(vec![Value::Int(7), Value::Int(12), Value::Int(800), Value::Int(1600)]);
+            reader.fire_with(&page, "showing", Some(&here)).unwrap();
+            reader.poll_patches().unwrap();
+            let reached = progress(&reader);
+            assert!(reached > 0.1 && reached < 0.25, "halfway through the first chapter: {reached}");
+            for count in [21, 4, 1] {
+                reader.fire_with(&page, "pages", Some(&Value::Int(count))).unwrap();
+                reader.poll_patches().unwrap();
+                assert!((progress(&reader) - reached).abs() < 1e-6);
+            }
+            books.call("set_reading_mode", books.args("set_reading_mode", &[
+                ("lib", Value::resource(&books.lib)), ("mode", Value::text("continuous")),
+            ]));
+            reader.poll_patches().unwrap();
+            assert!((progress(&reader) - reached).abs() < 1e-6);
+            let reopened = books.book_window(&book);
+            assert!((progress(&reopened) - reached).abs() < 1e-6);
+            let shelf = books.window("library", vec![Value::resource(&books.lib)]);
+            let card = of_kind(shelf.tree(), "ui.MediaCard")[0];
+            assert_eq!(card.props.get("progress"), Some(&Value::Float(reached)));
+        }
+
         phase previewing_a_destination_keeps_the_saved_words_until_the_reader_jumps;
         {
             let books = Books::new();
@@ -816,6 +872,11 @@ action open_window(resource: host.Resource) {
                 key
             };
             let dialog = preview(&mut window, "Page in chapter", 9.0);
+            let destination = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                .find(|node| node.key == dialog).unwrap();
+            let projected = prop(of_kind(destination, "ui.ProgressBar")[0], "value")
+                .parse::<f64>().unwrap();
+            assert!(projected > 0.2 && projected < 0.3, "the preview counts the book, not just this chapter");
             assert_eq!(books.progress(&book, "page"), serde_json::json!(0));
             window.fire(&dialog, "act_secondary").unwrap();
             window.poll_patches().unwrap();

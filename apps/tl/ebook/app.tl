@@ -26,6 +26,8 @@ type Book (untitled: "Untitled book") {
     added: Date
     imported_at: Option<Time> = .none
     chapters: Collection<Chapter>
+    /// Relative lengths in reading order. Shelf cards never open chapter bodies.
+    lengths: List<Int>
     marks: Collection<Mark>
     /// Where each member is in the book: one record per reader, changed as they read and kept
     /// with its history, so what a person read follows them across their devices and no one
@@ -85,6 +87,8 @@ type Progress {
     place: Float
     /// Number of pages in the last measured chapter, zero for continuous reading.
     pages: Int = 0
+    /// Fraction before the anchored passage. A page-only position has no measurement yet.
+    within: Float = -1.0
     /// First visible character within the block. Older positions have only a page.
     character: Int = -1
     last_read: Option<Time> = .none
@@ -367,6 +371,7 @@ primary action open_book(lib: Library, file: File) -> Book uses time (
         .some(picture) => picture.url,
         .none => "",
     }
+    let parts = file.book()
     let book = lib.books.insert(
         Book(
             title: facts.get("title") ?? file.name,
@@ -375,11 +380,12 @@ primary action open_book(lib: Library, file: File) -> Book uses time (
             language: facts.get("language") ?? "en",
             source: file.url,
             cover: cover,
+            lengths: parts.map(part -> part.text.len().max(1)),
             added: today,
             imported_at: .some(now),
         ),
     )
-    for part in file.book() {
+    for part in parts {
         let title = part.text.split("\n").first() ?? ""
         book.chapters.insert(Chapter(title: title, body: part, book: book))
     }
@@ -531,6 +537,7 @@ action record_at(b: Book, chapter: Int, block: Int, page: Int, place: Float) use
         }
         if held.chapter != chapter or held.block != block {
             held.character = -1
+            held.within = -1.0
         }
         held.chapter = chapter
         held.block = block
@@ -595,6 +602,7 @@ action seek_to(b: Book, chapter: Int, page: Int, place: Float) {
     record_at(b, chapter.clamp(0, b.chapters.len() - 1), 0, page.max(0), place.clamp(0.0, 1.0))
     if let held = my_progress(b, invoker) {
         held.character = -1
+        held.within = -1.0
     }
 }
 
@@ -614,6 +622,7 @@ action show_passage(b: Book, chapter: Int, block: Int, character: Int = 0) {
     record_at(b, chapter.clamp(0, b.chapters.len() - 1), block, 0, 0.0)
     if let held = my_progress(b, invoker) {
         held.character = character.max(0)
+        held.within = -1.0
     }
 }
 
@@ -624,6 +633,10 @@ action show_place(b: Book, chapter: Int, block: Int, page: Int, place: Float) {
 
 /// A presented chapter counts as reading even before the first turn.
 action measured_chapter(b: Book, chapter: Int, paged: Bool, count: Int) uses time {
+    // Older imports acquire their weights once, when someone first reads them.
+    if b.lengths.len() != b.chapters.len() {
+        b.lengths = b.chapters.map(c -> c.body.text.len().max(1))
+    }
     let pages = if paged { count } else { 0 }
     if let held = b.progress.find(p -> p.who == invoker) {
         if held.chapter == chapter and held.pages != pages {
@@ -645,12 +658,25 @@ action measured_chapter(b: Book, chapter: Int, paged: Bool, count: Int) uses tim
     }
 }
 
-/// Notes the block the page begins at as the person scrolls the column, so a bookmark lands
-/// where they are.
-action saw_blocks(b: Book, blocks: List<Int>) uses time {
-    if let held = b.progress.find(p -> p.who == invoker) {
-        held.block = blocks.at(0) ?? 0
+/// A location from Reading includes the character offset and the chapter length.
+/// Older windows only reported a block and character.
+fn passage_fraction(location: List<Int>) -> Float {
+    if let start = location.at(2), total = location.at(3) {
+        (start.to_float() / total.max(1).to_float()).clamp(0.0, 1.0)
+    } else { -1.0 }
+}
+
+/// The first frame can show a passage before it reports its page count.
+action saw_blocks(b: Book, blocks: List<Int>, chapter: Int = -1) uses time {
+    let section = if chapter < 0 { my_chapter(b, invoker) } else { chapter }
+    let block = blocks.at(0) ?? 0
+    if my_progress(b, invoker) == .none or my_chapter(b, invoker) != section {
+        record_at(b, section, block, 0, 0.0)
+    }
+    if let held = my_progress(b, invoker) {
+        held.block = block
         held.character = blocks.at(1) ?? -1
+        held.within = passage_fraction(blocks)
         held.at = today
         held.last_read = .some(now)
     }
@@ -873,6 +899,15 @@ action set_finished(b: Book, finished: Bool = true) uses time (
             ),
         )
     }
+}
+
+// The shelf, book menu and last page all toggle this reader's current
+// record, including when a second press follows the first immediately.
+action toggle_finished(b: Book) uses time (
+    icon: .circle_check,
+    did: "changed whether a book is finished",
+) {
+    set_finished(b, not finished_by(b, invoker))
 }
 
 /// Clear only this reader’s place. Bookmarks, notes and highlights stay in the book.
@@ -1370,11 +1405,24 @@ fn progress_of(b: Book, who: Actor) -> Text {
     }
 }
 
-/// Overall progress through `b` from 0.0 to 1.0, combining chapter and page position.
-fn book_progress(b: Book, chapter: Int, page: Int, pages: Int) -> Float {
-    let total = b.chapters.len().max(1).to_float()
-    let within = (page + 1).to_float() / pages.max(1).to_float()
-    ((chapter.to_float() + within) / total).clamp(0.0, 1.0)
+/// A title leaf contributes only its own text. Use equal weights until an
+/// older import has had its first measurement.
+fn book_progress(b: Book, chapter: Int, within: Float) -> Float {
+    let lengths = b.lengths
+    let count = b.chapters.len().max(1)
+    let weight = lengths.at(chapter) ?? 1
+    let share = if lengths.len() == count {
+        (lengths.take(chapter).sum().to_float() + weight.to_float() * within) / lengths.sum().max(1).to_float()
+    } else {
+        (chapter.to_float() + within) / count.to_float()
+    }
+    share.clamp(0.0, 1.0)
+}
+
+fn saved_fraction(p: Progress) -> Float {
+    if p.within >= 0.0 {
+        p.within
+    } else if p.pages > 0 { p.page.to_float() / p.pages.to_float() } else { p.place }
 }
 
 fn shelf_progress(b: Book, who: Actor) -> Option<Float> {
@@ -1382,10 +1430,8 @@ fn shelf_progress(b: Book, who: Actor) -> Option<Float> {
         .none => .none,
         .some(p) => if p.finished {
             .some(1.0)
-        } else if p.pages > 0 {
-            .some(book_progress(b, p.chapter, p.page, p.pages))
         } else {
-            .some((p.chapter.to_float() + p.place) / b.chapters.len().max(1).to_float())
+            .some(book_progress(b, p.chapter, saved_fraction(p)))
         },
     }
 }
@@ -1462,7 +1508,7 @@ template view shelf_commands(
         on choose: toggle_favorite(b)
     }
     ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
-        on choose: set_finished(b, not finished_by(b, invoker))
+        on choose: toggle_finished(b)
     }
     if my_progress(b, invoker) != .none {
         ui.MenuItem("Mark unread", icon: .book_open) {
@@ -1813,7 +1859,7 @@ view library(lib: Library) {
                     }
                     if let current = resume {
                         let share = shelf_progress(current, invoker) ?? 0.0
-                        let pct = (share * 100.0).to_int()
+                        let pct = (share * 100.0).to_int().min(99)
                         stack(max: 36rem, gap: .none) {
                             ui.Section("Continue reading") {
                                 ui.ListRow(
@@ -2578,6 +2624,7 @@ view book_page(b: Book) {
     state reveal: List<Int> = []
     // The other window of this book can move the synced resume point independently.
     state visible: List<Int> = []
+    state visible_chapter: Int = -1
     // Hold one chapter, block and character through a detour, even as the book reflows.
     state origin: List<Int> = []
     state pages: Int = 1
@@ -2625,12 +2672,16 @@ view book_page(b: Book) {
     let marked = bookmark_at(b, chapter, block_here, character) != .none
     let notes = b.marks.filter(m -> m.kind == "note" or m.kind == "comment")
     let total_chapters = b.chapters.len().max(1)
-    let book_share = if mode == "continuous" {
-        (chapter.to_float() + place) / total_chapters.to_float()
-    } else {
-        book_progress(b, chapter, page.max(0), pages)
-    }
-    let book_pct = (book_share * 100.0).to_int().clamp(0, 100)
+    let fraction = if visible_chapter == chapter { passage_fraction(visible) } else { -1.0 }
+    let within = if fraction >= 0.0 {
+        fraction
+    } else if let saved = my_progress(b, invoker) {
+        if saved.chapter == chapter { saved_fraction(saved) } else { 0.0 }
+    } else { 0.0 }
+    let last = chapter == total_chapters - 1 and (mode == "continuous" or page >= pages - 1)
+    let finished = finished_by(b, invoker)
+    let book_share = if last and finished { 1.0 } else { book_progress(b, chapter, within) }
+    let book_pct = if last and finished { 100 } else { (book_share * 100.0).to_int().min(99) }
     ui.NavShell(
         content_kind: .reading,
         title: b.title,
@@ -2671,7 +2722,7 @@ view book_page(b: Book) {
                         .then(set(details, b))
                 }
                 ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
-                    on choose: set_finished(b, not finished_by(b, invoker))
+                    on choose: toggle_finished(b)
                 }
             }
         }
@@ -2834,7 +2885,8 @@ view book_page(b: Book) {
                             .then(set(place, p))
                             .then(set(reveal, []))
                         on showing(seeing: List<Int>): set(visible, seeing)
-                            .then(saw_blocks(b, seeing))
+                            .then(set(visible_chapter, chapter))
+                            .then(saw_blocks(b, seeing, chapter))
                         on selected(at: List<Int>): set(picked, at)
                             .then(set(noting, false))
                             .then(set(note_text, RichText("")))
@@ -2914,25 +2966,42 @@ view book_page(b: Book) {
                                 .then(set(draft_place, place))
                                 .then(set(seeking, true))
                         }
-                        ui.Button(
-                            if paged { "Next" } else { "Next chapter" },
-                            icon: .chevron_right,
-                            icon_only: true,
-                            enabled: paged and page < pages - 1 or chapter < total_chapters - 1,
-                            description: "Already at the end of the book",
-                        ) {
-                            on press: if paged and page < pages - 1 {
-                                seek_to(b, chapter, page + 1, 0.0)
-                                    .then(set(page, page + 1))
-                                    .then(set(reveal, []))
-                            } else {
-                                record_at(b, following, 0, 0, 0.0)
-                                    .then(
-                                        set(chapter, following),
-                                    )
-                                    .then(set(page, 0))
-                                    .then(set(place, 0.0))
-                                    .then(set(reveal, []))
+                        if last {
+                            ui.Button(
+                                if finished { "Mark as reading" } else { "Mark finished" },
+                                icon: .circle_check,
+                                icon_only: compact,
+                                toggled: finished,
+                            ) {
+                                on press: toggle_finished(b)
+                            }
+                        } else {
+                            ui.Button(
+                                if paged { "Next" } else { "Next chapter" },
+                                icon: .chevron_right,
+                                icon_only: true,
+                            ) {
+                                on press: if paged and page < pages - 1 {
+                                    seek_to(b, chapter, page + 1, 0.0)
+                                        .then(
+                                            set(page, page + 1),
+                                        )
+                                        .then(
+                                            set(reveal, []),
+                                        )
+                                } else {
+                                    record_at(b, following, 0, 0, 0.0)
+                                        .then(
+                                            set(chapter, following),
+                                        )
+                                        .then(set(page, 0))
+                                        .then(
+                                            set(place, 0.0),
+                                        )
+                                        .then(
+                                            set(reveal, []),
+                                        )
+                                }
                             }
                         }
                         spacer()
@@ -2957,11 +3026,21 @@ view book_page(b: Book) {
             draft_page.clamp(0, pages.max(1) - 1)
         } else { 0 }
         let target_place = if same and scrolling { draft_place } else { 0.0 }
+        let current = same and if scrolling { target_place == place } else { target_page == page }
+        let preview = if current {
+            book_share
+        } else if not same {
+            book_progress(b, target, 0.0)
+        } else if scrolling {
+            book_progress(b, target, target_place)
+        } else {
+            book_progress(b, target, target_page.to_float() / pages.max(1).to_float())
+        }
+        let percent = if current { book_pct } else { (preview * 100.0).to_int().min(99) }
         ui.ModalDialog(title: "Go to location", open: true, primary: "Go", secondary: "Cancel") {
             on dismiss: set(seeking, false)
             on act_secondary: set(seeking, false)
-            on act_primary: if same
-                and if scrolling { target_place == place } else { target_page == page } {
+            on act_primary: if current {
                 set(seeking, false)
             } else {
                 set(origin, departure)
@@ -2973,7 +3052,19 @@ view book_page(b: Book) {
                     .then(set(seeking, false))
             }
             stack(gap: .related, padding: .related) {
-                text("Chapter {target + 1} of {total_chapters}", role: .caption, secondary: true)
+                row(gap: .related, align: .center) {
+                    text(
+                        "Chapter {target + 1} of {total_chapters}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    spacer()
+                    text(
+                        if same and not current { "≈{percent}%" } else { "{percent}%" },
+                        role: .caption,
+                    )
+                }
+                ui.ProgressBar(value: preview, accessible_name: "Reading progress")
                 if let c = b.chapters.at(target) {
                     text(c.title, role: .heading)
                 }
@@ -3354,7 +3445,7 @@ view chapter_page(c: Chapter) {
                     fill,
                 ) {
                     on moved(p: Float): set(place, p).then(set(reveal, []))
-                    on showing(seeing: List<Int>): set(visible, seeing)
+                    on showing(seeing: List<Int>): set(visible, seeing.take(2))
                 }
                 if c.book != .none or not origin.is_empty() {
                     row(align: .center, gap: .related, padding: .related) {

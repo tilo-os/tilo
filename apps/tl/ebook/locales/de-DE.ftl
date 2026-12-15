@@ -351,6 +351,16 @@ d-o6ubqh53 = Sichtbare Blöcke
 
 d-o6ubqh53-blocks = Blöcke
 
+d-o6ubqh53-chapter = Kapitel
+
+d-jafomspk = Kapitellängen
+    .doc = Relative Längen in Lesereihenfolge.
+
+d-ulmbnlvv = Position im Kapitel
+    .doc = Anteil des Kapitels vor der aktuellen Textstelle.
+
+d-kfdvrrjc-filter-within = Position im Kapitel
+
 d-oyxehe6h = Textgröße setzen
     .doc = Setzt die Größe des Textes der Seite, innerhalb dessen, was sich lesen lässt.
     .did = änderte die Textgröße
@@ -721,7 +731,8 @@ d-tntic6tx = Buchseite
     .w-highlight-colour = Markierungsfarbe
     .w-note-colour = Notizfarbe
     .w-already-at-the-beginning-of-the = Bereits am Anfang des Buches
-    .w-already-at-the-end-of-the = Bereits am Ende des Buches
+    .w-mark-finished = Als gelesen markieren
+    .w-mark-as-reading = Wieder als „Wird gelesen“ markieren
     .w-previous-chapter = Vorheriges Kapitel
     .w-chapter-of = Kapitel { $value } von { $total_chapters }
     .w-next-chapter = Nächstes Kapitel
@@ -1058,6 +1069,9 @@ d-6prk22ew = Zeichen
 d-mkjhccdn = Zuletzt gelesen
 d-kfdvrrjc-filter-character = Zeichen
 d-kfdvrrjc-filter-last_read = Zuletzt gelesen
+d-fkr6oqyy = Lesestatus wechseln
+    .did = änderte den Lesestatus eines Buchs
+
 d-ybps4msq = Als ungelesen markieren
     .did = hat ein Buch als ungelesen markiert
     .doc = Setzt nur die eigene Leseposition zurück.
