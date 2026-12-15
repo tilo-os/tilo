@@ -14,6 +14,7 @@ struct ResponsiveRoot {
     editing: bool,
     trap: bool,
     modal_on_narrow: bool,
+    default_on_narrow: bool,
     native_calls: Option<Rc<std::cell::RefCell<Vec<NativeCall>>>>,
     scroll: Rc<Cell<(f32, f32)>>,
     oscillate: Rc<Cell<bool>>,
@@ -35,6 +36,7 @@ impl ResponsiveRoot {
             editing: false,
             trap: false,
             modal_on_narrow: false,
+            default_on_narrow: false,
             native_calls: None,
             scroll: Rc::new(Cell::new((0.0, 120.0))),
             oscillate: Rc::default(),
@@ -80,6 +82,9 @@ impl Widget for ResponsiveRoot {
                 Box::new(Button::new("other", "Other")),
             ];
             if self.rect.width() < 1100.0 {
+                if self.default_on_narrow {
+                    self.children[1] = Box::new(Button::new("other", "Save").with_default_focus());
+                }
                 self.children.reverse();
             }
             self.children.push(Box::new(
@@ -427,6 +432,22 @@ fn editing_fixture() -> (State, ResponsiveRoot) {
     let mut root = ResponsiveRoot::new(Rc::default());
     root.editing = true;
     (state, root)
+}
+
+#[test]
+fn typing_in_the_initial_dialog_field_survives_a_new_default_action() {
+    let (state, mut root) = editing_fixture();
+    root.trap = true;
+    root.default_on_narrow = true;
+    let mut driver = harness(state, root, 1200);
+    driver.type_text("Keep");
+    driver.resize((920, 400)).unwrap();
+    driver.type_text(" this");
+    let field = driver
+        .focused_access_node()
+        .expect("keyboard remains in the dialog");
+    assert_eq!(field.semantic_key.as_deref(), Some("editor"));
+    assert!(field.value.unwrap().contains("Keep this"));
 }
 
 #[test]

@@ -948,6 +948,9 @@ impl App {
         // A press that names a part holding a control rather than the control (a field's label,
         // pressed for the field it labels) puts the keyboard in the first control under it.
         let id = self.first_focusable_within(id);
+        // A person can explicitly choose the control the dialog initially picked.
+        // Even when focus stays on the same node, that choice survives a rebuild.
+        self.accessibility.focus_trap_entry = None;
         // The control the person's input answers stands where its node lays: a call it makes
         // carries that rect, so their question stands beside it, never over it. A window's own
         // input names its press by the serial its host issued; the session's own surfaces name

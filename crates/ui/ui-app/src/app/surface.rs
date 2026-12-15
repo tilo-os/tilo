@@ -93,6 +93,7 @@ impl App {
             &resources_before,
             false,
         );
+        self.keep_dialog_input(event, handled);
         if let Some(id) = focus_target {
             self.focus_for_input(id, event);
         }
@@ -104,6 +105,25 @@ impl App {
         #[cfg(feature = "model")]
         self.refuse_unanswered_press();
         took || handled
+    }
+
+    // Once the person types into the dialog's initial field it owns the keyboard.
+    // Enabling a default action in response must not redirect the rest of the input.
+    fn keep_dialog_input(&mut self, event: &WindowEvent, handled: bool) {
+        if handled
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput {
+                    event: winit::event::KeyEvent {
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                    ..
+                } | WindowEvent::Ime(winit::event::Ime::Commit(_) | winit::event::Ime::Preedit(..))
+            )
+        {
+            self.accessibility.focus_trap_entry = None;
+        }
     }
 
     /// Restore the real focused native configuration after modal/page
@@ -977,6 +997,7 @@ impl App {
         }
         phases.finish(InputPhase::Publication, publication);
 
+        app.keep_dialog_input(&event, handled);
         if let Some(id) = focus_target {
             app.focus_for_input(id, &event);
             handled = true;
