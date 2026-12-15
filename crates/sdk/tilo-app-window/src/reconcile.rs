@@ -3110,6 +3110,35 @@ mod tests {
         Reconciler::new(Rc::default())
     }
 
+    #[test]
+    fn updating_a_reading_page_keeps_the_press_until_its_section_changes() {
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press};
+        use tilo_ui_controls::testing::{dispatch, lay_out};
+
+        let mut page = node("ui.Reading", "book");
+        page.props.insert("section".into(), Value::Int(0));
+        page.events.insert(
+            "selected".into(),
+            tilo_render_protocol::patch::Event::default(),
+        );
+        let mut window = reconciler();
+        let mut reader = window.build(&page);
+        lay_out(reader.as_mut(), 480.0, 320.0).unwrap();
+        dispatch(reader.as_mut(), &cursor_moved(140.0, 160.0));
+        dispatch(reader.as_mut(), &mouse_press());
+        assert!(reader.wants_pointer_capture());
+
+        let mut marked = page.clone();
+        marked.props.insert("bookmarked".into(), Value::Bool(true));
+        let reader = window.update(reader, &page, &marked);
+        assert!(reader.wants_pointer_capture());
+
+        let mut next = marked.clone();
+        next.props.insert("section".into(), Value::Int(1));
+        let reader = window.update(reader, &marked, &next);
+        assert!(!reader.wants_pointer_capture());
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn switching_a_terminal_in_place_attaches_the_new_shell() {

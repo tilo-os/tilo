@@ -188,9 +188,8 @@ pub struct Reading {
     dirty: bool,
 }
 
-/// A laid-out text, keyed by what it was set from.
+/// A chapter laid out for the current text and typography.
 struct Laid {
-    key: u64,
     width: f32,
     height: f32,
     layout: ChapterLayout,
@@ -362,22 +361,16 @@ impl Reading {
         if width <= 1.0 || height <= 1.0 {
             return;
         }
-        let key = self.key();
         let (w, h) = self.layout_size(width, height);
         if let Some(laid) = &self.laid
-            && laid.key == key
             && (laid.width - w).abs() < 0.5
             && (laid.height - h).abs() < 0.5
         {
             return;
         }
         self.end_preview();
-        // Selection endpoints are source characters. A resizing window or
-        // toolbar can move the lines under a held pointer without changing
-        // those characters. Only discard the anchor for a different layout key.
-        if self.laid.as_ref().is_none_or(|laid| laid.key != key) {
-            self.cancel_press();
-        }
+        // A resize moves the lines under a drag. Its source character
+        // offsets stay valid until set_props receives different text.
         let blocks = self
             .text
             .as_ref()
@@ -438,7 +431,6 @@ impl Reading {
         self.laid = Some(Laid {
             starts,
             frontispiece,
-            key,
             width: w,
             height: h,
             layout,
@@ -556,26 +548,6 @@ impl Reading {
                 .map(|n| Value::Int(i64::try_from(n).unwrap_or(i64::MAX)));
             self.showing.fire(Some(Value::List(position.into())));
         }
-    }
-
-    fn key(&self) -> u64 {
-        use std::hash::{Hash as _, Hasher as _};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        if let Some(text) = &self.text {
-            text.blocks.len().hash(&mut hasher);
-            for block in &text.blocks {
-                block.kind.hash(&mut hasher);
-                block.text.hash(&mut hasher);
-                block.marks.len().hash(&mut hasher);
-                block.attrs.len().hash(&mut hasher);
-            }
-        }
-        self.face.hash(&mut hasher);
-        self.language.hash(&mut hasher);
-        self.mode.hash(&mut hasher);
-        self.style.font_scale.to_bits().hash(&mut hasher);
-        self.style.line_spacing.to_bits().hash(&mut hasher);
-        hasher.finish()
     }
 
     fn advance(&mut self, distance: f64) -> bool {
@@ -1203,14 +1175,20 @@ impl Described for Reading {
             }
             _ => None,
         };
-        if style != self.style
+        // Compare content once on delivery. A frame of a page turn must
+        // never walk the chapter, and a style change can keep the same
+        // number of marks while changing the layout.
+        let text_changed = self.text != value;
+        let typeset = text_changed
+            || style != self.style
             || face.as_deref().is_some_and(|face| face != self.face)
             || mode
                 .as_deref()
                 .is_some_and(|mode| ReadingMode::from_name(mode) != self.mode)
             || language
                 .as_deref()
-                .is_some_and(|l| !l.is_empty() && l != self.language)
+                .is_some_and(|l| !l.is_empty() && l != self.language);
+        if typeset
             || paper
                 .as_deref()
                 .and_then(ui::color::parse_hex)
@@ -1324,7 +1302,11 @@ impl Described for Reading {
         if (place - self.place).abs() > 1e-6 {
             self.dirty = true;
         }
-        if changed.is_some() {
+        // Hand the outgoing layout to the turn above before invalidating it.
+        if typeset {
+            self.laid = None;
+        }
+        if changed.is_some() || text_changed {
             self.reported = None;
             self.cancel_press();
             self.focused = None;
@@ -1354,6 +1336,7 @@ impl tilo_ui_base::widget::capability::ReadingSurface for Reading {
 const SAMPLE_HEIGHT: f32 = 6.0 * ReadingStyle::BODY_CONTENT_PX;
 
 impl Widget for Reading {
+    tilo_ui_base::described!();
     tilo_ui_base::provides!(dyn tilo_ui_base::widget::capability::ReadingSurface);
 
     fn build_layout(
