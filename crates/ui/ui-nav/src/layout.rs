@@ -47,6 +47,7 @@ pub struct NavGeometry {
     pub window_row: Rect,
     pub band: Rect,
     pub(super) toggle_column: Option<Column>,
+    pub(super) toggle_trailing: bool,
     pub(super) back_column: Option<Column>,
     pub(super) inspector_toggle_column: Option<Column>,
     pub(super) history_column: Option<Column>,
@@ -257,7 +258,10 @@ impl NavGeometry {
         let header = self.header(column);
         let mut x = header.x0 + m.row.gutter;
         for (button, home) in [
-            (self.toggle, self.toggle_column),
+            (
+                self.toggle,
+                self.toggle_column.filter(|_| !self.toggle_trailing),
+            ),
             (self.back, self.back_column),
         ] {
             if home == Some(column) && button.width() > 0.0 {
@@ -302,6 +306,10 @@ impl NavGeometry {
             x1 = x1.min(self.window_controls.x0);
         }
         for (button, home) in [
+            (
+                self.toggle,
+                self.toggle_column.filter(|_| self.toggle_trailing),
+            ),
             (self.inspector_toggle, self.inspector_toggle_column),
             (self.history, self.history_column),
         ] {
@@ -752,12 +760,12 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     } else {
         None
     };
-    let back_leads = back_column.is_some() && !sidebar_open;
+    // A content Back leaves the document. Only a push back to the
+    // sidebar itself can stand in for the sidebar toggle.
     // Every screen carries the window's controls: the sidebar's own screen holds the toggle that
     // puts it away, as a screen in front of it holds Back.
     if hh > 0.0
         && !push_back
-        && !back_leads
         && inputs.has_sidebar
         && !inputs.toggle_in_bar
         && g.sidebar != SidebarPlacement::None
@@ -780,7 +788,9 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     } else if let Some(column) = back_column
         && (push_back || g.header(column) != Rect::ZERO)
     {
-        let slot = usize::from(g.toggle_column == Some(column) && g.toggle.width() > 0.0);
+        // A closed sidebar is a view option, while Back leaves the page.
+        // Leave Back at the leading edge and group the panel controls together.
+        g.toggle_trailing = g.toggle_column == Some(column) && !sidebar_open;
         // The page moves; navigation belongs to the window. Back must stay
         // operable even before the incoming screen enters the viewport.
         let row = if push_back {
@@ -791,7 +801,7 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         let drawer_open = g.sidebar == SidebarPlacement::Drawer && sidebar_open;
         g.back = if drawer_open {
             Rect::ZERO
-        } else if slot == 0 {
+        } else if g.toggle_column != Some(column) || g.toggle_trailing {
             m.row.leading_chip(row, 0)
         } else {
             let x = g.toggle.x1 + m.gap;
@@ -866,6 +876,16 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
                 m.row
                     .trailing_chip_from(chip_row, slot, trailing_edge(column, chip_row));
         }
+    }
+    if g.toggle_trailing
+        && let Some(column) = g.toggle_column
+    {
+        let row = g.header(column);
+        let slot = usize::from(g.history_column == Some(column))
+            + usize::from(g.inspector_toggle_column == Some(column));
+        g.toggle =
+            m.row
+                .trailing_chip_from(trailing_row(&g, row), slot, trailing_edge(column, row));
     }
     if g.toggle_column.is_some_and(|c| g.column(c).width() <= 0.0) {
         g.toggle = Rect::ZERO;

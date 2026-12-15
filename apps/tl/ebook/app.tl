@@ -1246,23 +1246,7 @@ view library_settings(lib: Library) {
                 text("Reading settings", role: .title)
                 ui.Section("Text") {
                     stack(gap: .related) {
-                        ui.Slider(
-                            bind: lib.text_size,
-                            label: "Text size",
-                            min: 0.8,
-                            max: 2.0,
-                            step: 0.1,
-                            shows_value: true,
-                        )
-                        ui.Slider(
-                            bind: lib.line_spacing,
-                            label: "Line spacing",
-                            min: 0.95,
-                            max: 1.6,
-                            step: 0.05,
-                            shows_value: true,
-                        )
-                        ui.Toggle(bind: lib.justified, label: "Justified paragraphs")
+                        type_controls(lib)
                         row(gap: .related, align: .center, wrap: true) {
                             text("Page margins", role: .caption, secondary: true)
                             ui.ToggleGroup(
@@ -1493,111 +1477,52 @@ template view find_line(b: Book, chapter: Int, find: Text, hit: State<Int>, reve
     }
 }
 
-/// A book's page: its contents and marks down the side, the open chapter set a page at a time,
-/// the controls a reader needs, and what a selected passage can become.
-/// How the page reads: the text size, the palette, the face, the page's shape and its marks,
-/// in one menu for a window too narrow to hold them.
-view screen_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
-    ui.MenuButton("Reading options", icon: .sliders_horizontal, icon_only: true) {
-        ui.MenuItem("Smaller text", icon: .a_large_small) {
-            on choose: set_text_size(lib, lib.text_size - 0.1)
+/// The same live type controls on the shelf and in the book.
+template view type_controls(lib: Library) {
+    stack(gap: .related) {
+        row {
+            text("Text size")
+            spacer()
+            text("{(lib.text_size * 100.0).to_int()}%", secondary: true)
         }
-        ui.MenuItem("Larger text", icon: .a_arrow_up) {
-            on choose: set_text_size(lib, lib.text_size + 0.1)
+        ui.Slider(
+            value: lib.text_size.clamp(0.8, 2.0),
+            label: "Text size",
+            min: 0.8,
+            max: 2.0,
+            step: 0.1,
+        ) {
+            on change(size): set_text_size(lib, size)
         }
-        for s in lib.schemes.sort_by(.name) {
-            ui.MenuItem(s.name, icon: .palette, checked: lib.scheme == s.name) {
-                on choose: set_scheme(lib, s.name)
-            }
+        row {
+            text("Line spacing")
+            spacer()
+            text("{(lib.line_spacing * 100.0).to_int()}%", secondary: true)
         }
-        for f in shown_fonts(lib) {
-            ui.MenuItem(font_title(f), checked: lib.face == f.family, sample: f.family) {
-                on choose: set_face(lib, f.family)
-            }
+        ui.Slider(
+            value: lib.line_spacing.clamp(0.95, 1.6),
+            label: "Line spacing",
+            min: 0.95,
+            max: 1.6,
+            step: 0.05,
+        ) {
+            on change(spacing): set_line_spacing(lib, spacing)
         }
-        if mode == "continuous" {
-            ui.MenuItem("One page", icon: .file_text) {
-                on choose: set(mode, "paged").then(set_reading_mode(lib, "paged"))
-            }
-        } else if mode == "two_up" {
-            ui.MenuItem("One page", icon: .file_text) {
-                on choose: set(mode, "paged").then(set_reading_mode(lib, "paged"))
-            }
-        } else {
-            ui.MenuItem("Two pages", icon: .columns_2) {
-                on choose: set(mode, "two_up").then(set_reading_mode(lib, "two_up"))
-            }
-        }
-        if mode != "continuous" {
-            ui.MenuItem("Scrolled", icon: .list) {
-                on choose: set(mode, "continuous").then(set_reading_mode(lib, "continuous"))
-            }
-        }
-        ui.MenuItem("Bookmark this page", icon: .bookmark) {
-            on choose: toggle_bookmark(b, chapter, my_block(b, invoker))
-        }
-        ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
-            on choose: set_finished(b, not finished_by(b, invoker))
+        ui.Toggle("Justified paragraphs", shown: lib.justified) {
+            on check(on): set_justified(lib, on)
         }
     }
 }
 
-/// The reading controls a window with the room shows in its row.
-view page_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
-    ui.Button("Smaller text", icon: .a_large_small, icon_only: true) {
-        on press: set_text_size(lib, lib.text_size - 0.1)
-    }
-    ui.Button("Larger text", icon: .a_arrow_up, icon_only: true) {
-        on press: set_text_size(lib, lib.text_size + 0.1)
-    }
-    ui.MenuButton("Theme", icon: .palette, icon_only: true) {
-        for s in lib.schemes.sort_by(.name) {
-            ui.MenuItem(s.name, checked: lib.scheme == s.name) {
-                on choose: set_scheme(lib, s.name)
-            }
-        }
-    }
-    ui.MenuButton("Face", icon: .type, icon_only: true) {
-        for f in shown_fonts(lib) {
-            ui.MenuItem(font_title(f), checked: lib.face == f.family, sample: f.family) {
-                on choose: set_face(lib, f.family)
-            }
-        }
-    }
-    if mode == "continuous" {
-        ui.Button("Pages", icon: .columns_2, icon_only: true) {
-            on press: set(mode, "paged").then(set_reading_mode(lib, "paged"))
-        }
-    } else if mode == "two_up" {
-        ui.Button("One page", icon: .file_text, icon_only: true) {
-            on press: set(mode, "paged").then(set_reading_mode(lib, "paged"))
-        }
-    } else {
-        ui.Button("Two pages", icon: .columns_2, icon_only: true) {
-            on press: set(mode, "two_up").then(set_reading_mode(lib, "two_up"))
-        }
-    }
-    if mode != "continuous" {
-        ui.Button("Scrolled", icon: .list, icon_only: true) {
-            on press: set(mode, "continuous").then(set_reading_mode(lib, "continuous"))
-        }
-    }
-    ui.Button("Bookmark this page", icon: .bookmark, icon_only: true) {
-        on press: toggle_bookmark(b, chapter, my_block(b, invoker))
-    }
-    ui.Button("Finished", icon: .circle_check, icon_only: true, toggled: finished_by(b, invoker)) {
-        on press: set_finished(b, not finished_by(b, invoker))
-    }
-}
-
-/// Quick in-reader typography, layout, margin and theme controls, shown live beside the page.
+/// Typography, layout and colour are the same controls at every window size.
 view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State<Bool>) {
     ui.ModalDialog(title: "Reading settings", open: show_settings, primary: "Done") {
         on act_primary: set(show_settings, false)
         on dismiss: set(show_settings, false)
-        stack(gap: .related) {
+        stack(gap: .group) {
             row(gap: .related, align: .center, wrap: true) {
-                text("Theme", role: .caption, secondary: true)
+                text("Theme")
+                spacer()
                 for s in lib.schemes.sort_by(.name) {
                     ui.Button(s.name, size: .small, toggled: lib.scheme == s.name) {
                         on press: set_scheme(lib, s.name)
@@ -1605,7 +1530,8 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
-                text("Layout", role: .caption, secondary: true)
+                text("Layout")
+                spacer()
                 ui.MenuButton(
                     if mode == "paged" {
                         "One page"
@@ -1624,7 +1550,8 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                 }
             }
             row(gap: .related, align: .center, wrap: true) {
-                text("Margins", role: .caption, secondary: true)
+                text("Margins")
+                spacer()
                 ui.MenuButton(
                     if lib.margin == "narrow" {
                         "Narrow"
@@ -1640,24 +1567,7 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                     }
                 }
             }
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Slider(
-                    bind: lib.text_size,
-                    label: "Text size",
-                    min: 0.8,
-                    max: 2.0,
-                    step: 0.1,
-                    shows_value: true,
-                )
-                ui.Slider(
-                    bind: lib.line_spacing,
-                    label: "Line height",
-                    min: 0.95,
-                    max: 1.6,
-                    step: 0.05,
-                    shows_value: true,
-                )
-            }
+            type_controls(lib)
             row(gap: .related, align: .center, wrap: true) {
                 ui.MenuButton("Font: {font_family_title(lib.face)}", icon: .type, size: .small) {
                     for f in shown_fonts(lib) {
@@ -1670,7 +1580,6 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                         }
                     }
                 }
-                ui.Toggle(bind: lib.justified, label: "Justified")
                 spacer()
                 ui.Button("All settings", icon: .settings, size: .small) {
                     on press: set(show_settings, false).then(open(lib))
@@ -1799,6 +1708,7 @@ view book_page(b: Book) {
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
     let bookmarks = b.marks.filter(m -> m.kind == "bookmark")
+    let marked = bookmarks.any(m -> m.chapter == chapter and m.block == my_block(b, invoker))
     let notes = b.marks.filter(m -> m.kind == "note" or m.kind == "comment")
     let total_chapters = b.chapters.len().max(1)
     let book_share = if mode == "continuous" {
@@ -1807,7 +1717,13 @@ view book_page(b: Book) {
         book_progress(b, chapter, page.max(0), pages)
     }
     let book_pct = (book_share * 100.0).to_int().clamp(0, 100)
-    ui.NavShell(content_kind: .reading, title: b.title, sidebar_title: "Contents") {
+    ui.NavShell(
+        content_kind: .reading,
+        title: b.title,
+        title_short: "Ch {chapter + 1}",
+        sidebar_title: "Contents",
+        sidebar_collapse: .drawer,
+    ) {
         // The window's search is the book's find: the passages of the open chapter that hold
         // the words stand counted above it, the first of them shown.
         on search(words: Text): set(find, words)
@@ -1825,21 +1741,29 @@ view book_page(b: Book) {
             ) {
                 on press: set(show_marks, not show_marks).then(set(show_settings, false))
             }
-            ui.Button(
-                "Reading settings",
-                icon: .sliders_horizontal,
-                icon_only: true,
-                toggled: show_settings,
-            ) {
-                on press: set(show_settings, not show_settings).then(set(show_marks, false))
-            }
-            ui.Button("Book details", icon: .pencil, icon_only: true) {
-                on press: set(details, true)
+            ui.MenuButton("Book options", icon: .book_open, icon_only: true) {
+                ui.MenuItem("Book details", icon: .pencil) {
+                    on choose: set(details, true)
+                }
+                ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
+                    on choose: set_finished(b, not finished_by(b, invoker))
+                }
             }
         }
         sidebar: {
             ui.Scroll(fill_height: true) {
-                stack(gap: .group) {
+                stack(gap: .related, padding: .related) {
+                    stack(gap: .related, padding: .related) {
+                        if b.author != "" {
+                            text(b.author, secondary: true)
+                        }
+                        ui.ProgressBar(value: book_share, accessible_name: "Reading progress")
+                        text(
+                            "Chapter {chapter + 1} of {total_chapters} · {book_pct}%",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
                     ui.NavList(selected: "{chapter}") {
                         for c in b.chapters {
                             ui.NavItem("{b.chapters.index_of(c) ?? 0}", c.title, item: c) {
@@ -1848,6 +1772,7 @@ view book_page(b: Book) {
                                         set(chapter, b.chapters.index_of(c) ?? 0),
                                     )
                                     .then(set(page, 0))
+                                    .then(set(place, 0.0))
                                     .then(set(reveal, -1))
                             }
                         }
@@ -1902,15 +1827,7 @@ view book_page(b: Book) {
                 let paged = layout_mode != "continuous"
                 let previous = (chapter - 1).max(0)
                 let following = (chapter + 1).min(total_chapters - 1)
-                stack(
-                    fill,
-                    gap: if compact { .none } else { .related },
-                    padding: if compact {
-                        .none
-                    } else if lib.margin == "narrow" {
-                        .related
-                    } else if lib.margin == "wide" { .section } else { .group },
-                ) {
+                stack(fill, gap: .none, padding: .none) {
                     if find.trim() != "" {
                         find_line(b, chapter, find, hit, reveal)
                     }
@@ -1923,7 +1840,9 @@ view book_page(b: Book) {
                         language: b.language,
                         mode: layout_mode,
                         section: chapter,
-                        flush: compact,
+                        flush: true,
+                        margin: lib.margin,
+                        bookmarked: marked,
                         immersive: not show_settings
                             and not show_marks
                             and not details
@@ -1974,66 +1893,24 @@ view book_page(b: Book) {
                         on pages(n: Int): set(pages, n)
                         on moved(p: Float): show_place(b, chapter, my_block(b, invoker), page, p)
                             .then(set(place, p))
+                            .then(set(reveal, -1))
                         on showing(seeing: List<Int>): saw_blocks(b, seeing)
                         on selected(at: List<Int>): set(picked, at).then(set(noting, false))
                     }
-                    if not picked.is_empty() {
-                        row(gap: .related, align: .center, wrap: true) {
-                            text(passage_words(b, chapter, picked), role: .caption, secondary: true)
-                            for colour in highlight_colours() {
-                                ui.Button(colour.name, size: .small) {
-                                    on press: highlight(b, chapter, picked, colour.value)
-                                        .then(
-                                            set(pick_color, colour.value),
-                                        )
-                                        .then(
-                                            set(picked, []),
-                                        )
-                                }
-                            }
-                            ui.ColorPicker(bind: pick_color, label: "Highlight colour")
-                            ui.Button("Highlight", icon: .highlighter, size: .small) {
-                                on press: highlight(b, chapter, picked, pick_color)
-                                    .then(set(picked, []))
-                            }
-                            ui.Button("Copy", icon: .copy, size: .small) {
-                                on press: copy_passage(passage_words(b, chapter, picked))
-                            }
-                            ui.Button("Note", icon: .pencil, size: .small) {
-                                on press: set(noting, true)
-                            }
-                            ui.Button("Bookmark", icon: .bookmark, size: .small) {
-                                on press: toggle_bookmark(b, chapter, picked.at(0) ?? 0)
-                                    .then(set(picked, []))
-                            }
-                            ui.Button("Dismiss", icon: .x, size: .small) {
-                                on press: set(picked, [])
-                            }
+                    row(gap: .related, align: .center, padding: .related) {
+                        ui.Button(
+                            "Reading settings",
+                            icon: .sliders_horizontal,
+                            icon_only: true,
+                            toggled: show_settings,
+                        ) {
+                            on press: set(show_settings, true).then(set(show_marks, false))
                         }
-                    }
-                    if noting {
-                        row(gap: .related, align: .center, wrap: true) {
-                            rich_input(bind: note_text, placeholder: "Write a note on the passage")
-                            ui.ColorPicker(bind: pick_color, label: "Note colour")
-                            ui.Button("Save note", icon: .check, role: .primary) {
-                                on press: add_note(b, chapter, picked, pick_color, note_text)
-                                    .then(set(noting, false))
-                                    .then(
-                                        set(note_text, RichText("")),
-                                    )
-                                    .then(set(picked, []))
-                            }
-                        }
-                    }
-                    row(
-                        gap: .related,
-                        align: .center,
-                        padding: if compact { .related } else { .none },
-                    ) {
+                        spacer()
                         ui.Button(
                             if paged { "Previous" } else { "Previous chapter" },
                             icon: .chevron_left,
-                            icon_only: compact,
+                            icon_only: true,
                             enabled: paged and page > 0 or chapter > 0,
                             description: "Already at the beginning of the book",
                         ) {
@@ -2051,9 +1928,6 @@ view book_page(b: Book) {
                                     .then(set(reveal, -1))
                             }
                         }
-                        if compact {
-                            spacer()
-                        }
                         text(
                             if compact and paged {
                                 "{page.max(0) + 1} / {pages} · {book_pct}%"
@@ -2064,13 +1938,10 @@ view book_page(b: Book) {
                             },
                             role: .caption,
                         )
-                        if compact {
-                            spacer()
-                        }
                         ui.Button(
                             if paged { "Next" } else { "Next chapter" },
                             icon: .chevron_right,
-                            icon_only: compact,
+                            icon_only: true,
                             enabled: paged and page < pages - 1 or chapter < total_chapters - 1,
                             description: "Already at the end of the book",
                         ) {
@@ -2086,15 +1957,65 @@ view book_page(b: Book) {
                                     .then(set(reveal, -1))
                             }
                         }
-                        if space.width < 58.0 {
-                            screen_options(b, lib, chapter, mode)
-                        } else {
-                            spacer()
-                            page_options(b, lib, chapter, mode)
+                        spacer()
+                        ui.Button(
+                            "Bookmark this page",
+                            icon: .bookmark,
+                            icon_only: true,
+                            toggled: marked,
+                        ) {
+                            on press: toggle_bookmark(b, chapter, my_block(b, invoker))
                         }
                     }
-                    if not compact {
-                        ui.ProgressBar(value: book_share, label: "Reading progress")
+                }
+            }
+        }
+    }
+    ui.ModalDialog(
+        title: if noting { "Note" } else { "Selected passage" },
+        open: not picked.is_empty(),
+        secondary: "Dismiss",
+    ) {
+        on dismiss: set(picked, []).then(set(noting, false))
+        on act_secondary: set(picked, []).then(set(noting, false))
+        stack(gap: .group) {
+            if not picked.is_empty() {
+                text(passage_words(b, chapter, picked), role: .reading)
+            }
+            if not picked.is_empty() and not noting {
+                row(gap: .related, align: .center, wrap: true) {
+                    for colour in highlight_colours() {
+                        ui.Button(colour.name, size: .small) {
+                            on press: highlight(b, chapter, picked, colour.value)
+                                .then(set(pick_color, colour.value))
+                                .then(set(picked, []))
+                        }
+                    }
+                    ui.ColorPicker(bind: pick_color, label: "Highlight colour")
+                    ui.Button("Highlight", icon: .highlighter, size: .small) {
+                        on press: highlight(b, chapter, picked, pick_color).then(set(picked, []))
+                    }
+                    ui.Button("Copy", icon: .copy, size: .small) {
+                        on press: copy_passage(passage_words(b, chapter, picked))
+                    }
+                    ui.Button("Note", icon: .pencil, size: .small) {
+                        on press: set(noting, true)
+                    }
+                    ui.Button("Bookmark", icon: .bookmark, size: .small) {
+                        on press: toggle_bookmark(b, chapter, picked.at(0) ?? 0)
+                            .then(set(picked, []))
+                    }
+                }
+            }
+            if noting {
+                row(gap: .related, align: .center, wrap: true) {
+                    rich_input(bind: note_text, placeholder: "Write a note on the passage")
+                    ui.ColorPicker(bind: pick_color, label: "Note colour")
+                    ui.Button("Save note", icon: .check, role: .primary) {
+                        on press: add_note(b, chapter, picked, pick_color, note_text)
+                            .then(set(noting, false))
+                            .then(set(note_text, RichText("")))
+                            .then(set(picked, []))
                     }
                 }
             }

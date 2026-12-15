@@ -181,6 +181,26 @@ mod tests {
     };
 
     #[test]
+    fn closing_contents_preserves_both_ways_out_of_the_document() {
+        let mut shell = NavShell::new().on_back(|| true, || {});
+        {
+            let mut inputs = shell.inputs.borrow_mut();
+            inputs.has_sidebar = true;
+            inputs.kind = crate::ContentKind::Reading;
+            inputs.sidebar_collapse = crate::SidebarCollapse::Drawer;
+        }
+        shell.set_sidebar_open(false);
+        for width in [360.0, 1440.0] {
+            shell.geometry = crate::layout::plan_columns(&shell.inputs.borrow(), width, 700.0);
+            let bar = shell.window_toolbar();
+            assert_eq!(bar.sidebar, Some(false));
+            assert!(shell.geometry.toggle.area() > 0.0);
+            assert!(shell.geometry.back.area() > 0.0);
+            assert!(shell.geometry.toggle.intersect(shell.geometry.back).area() <= 0.0);
+        }
+    }
+
+    #[test]
     fn reading_keeps_the_controls_away_until_the_person_asks_for_them() {
         let mut shell = NavShell::new();
         shell.reading.page = Some(Rect::new(0.0, 56.0, 360.0, 536.0));

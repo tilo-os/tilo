@@ -71,6 +71,10 @@ pub struct ReadingProps {
     pub section: Option<i64>,
     /// Extend the paper to the edges of its container, keeping the text inset.
     pub flush: bool,
+    /// Space around a column of type: `narrow`, `medium` (the default), or `wide`.
+    pub margin: Option<String>,
+    /// Mark this page with a ribbon at the outer edge of the paper.
+    pub bookmarked: bool,
     /// Let the window fade its controls while the person reads.
     pub immersive: bool,
     /// The page shown, counted from 0 (a spread, in two pages side by side); a page past the end
@@ -128,6 +132,9 @@ pub struct Reading {
     mode: ReadingMode,
     section: Option<i64>,
     flush: bool,
+    margin: Option<String>,
+    bookmarked: bool,
+    ribbon: tilo_ui_base::motion::Appearing,
     immersive: bool,
     wheel_travel: f64,
     wheel_consumed: bool,
@@ -165,6 +172,7 @@ struct Laid {
     width: f32,
     height: f32,
     layout: ChapterLayout,
+    frontispiece: bool,
 }
 
 /// A spread's colours and its bands, as one call carries them.
@@ -227,14 +235,39 @@ impl Reading {
         if self.paper.is_none() {
             return self.rect;
         }
-        let pad_x = 24.0_f64.min((self.rect.width() / 6.0).max(0.0));
-        let pad_y = 20.0_f64.min((self.rect.height() / 6.0).max(0.0));
-        Rect::new(
-            self.rect.x0 + pad_x,
-            self.rect.y0 + pad_y,
-            (self.rect.x1 - pad_x).max(self.rect.x0 + pad_x),
-            (self.rect.y1 - pad_y).max(self.rect.y0 + pad_y),
-        )
+        // A wide window gives the page room to breathe instead of
+        // stretching a single line all the way across the display.
+        let (gutter, measure) = match self.margin.as_deref() {
+            Some("narrow") => (16.0, 42.0),
+            Some("wide") => (32.0, 30.0),
+            _ => (24.0, 36.0),
+        };
+        let width = self.rect.width();
+        let height = self.rect.height();
+        let column = measure * f64::from(self.style.body_size());
+        let limit = if self.mode == ReadingMode::TwoUp {
+            2.0 * column + 48.0
+        } else {
+            column
+        };
+        let x = (width * 0.06)
+            .clamp(gutter, gutter * 2.5)
+            .min(width.max(0.0) / 6.0)
+            .max((width - limit) / 2.0);
+        let y = (height * 0.055)
+            .clamp(18.0, 56.0)
+            .min(height.max(0.0) / 6.0);
+        self.rect.inflate(-x, -y)
+    }
+
+    /// The title and byline of a short frontispiece sit just above the
+    /// optical centre. Painting and selection use the same origin.
+    fn text_rect(&self, laid: &Laid) -> Rect {
+        let mut rect = self.content_rect();
+        if laid.frontispiece {
+            rect.y0 += (rect.height() - f64::from(laid.layout.total_height)).max(0.0) * 0.4;
+        }
+        rect
     }
 
     /// The size the text is laid out at, for a page box `width` × `height`.
@@ -287,7 +320,7 @@ impl Reading {
             .map(from_rich::blocks_of)
             .unwrap_or_default();
         let face = self.face_choice();
-        let layout = layout_chapter(
+        let mut layout = layout_chapter(
             text,
             &ChapterLayoutRequest {
                 blocks: &blocks,
@@ -301,7 +334,32 @@ impl Reading {
                 font_signature: 0,
             },
         );
+        let frontispiece = self.mode != ReadingMode::TwoUp
+            && matches!(layout.blocks.as_slice(), [title] | [title, _] if title.kind == LayoutKind::Heading)
+            && layout.blocks.iter().all(|block| {
+                matches!(block.kind, LayoutKind::Heading | LayoutKind::Paragraph)
+                    && block.lines.len() <= 3
+                    && block.text.chars().count() <= 120
+            })
+            && layout.page_count() == 1;
+        if frontispiece {
+            for block in &mut layout.blocks {
+                for line in &mut block.lines {
+                    let end = line
+                        .runs
+                        .iter()
+                        .map(|run| run.x + run.width)
+                        .fold(0.0, f32::max);
+                    let left = line.runs.iter().map(|run| run.x).fold(end, f32::min);
+                    let shift = (w - end - left) / 2.0 - block.indent;
+                    for run in &mut line.runs {
+                        run.x += shift;
+                    }
+                }
+            }
+        }
         self.laid = Some(Laid {
+            frontispiece,
             key,
             width: w,
             height: h,
@@ -339,13 +397,23 @@ impl Reading {
         let Some(laid_block) = laid.layout.blocks.iter().find(|b| b.index == block) else {
             return;
         };
+        self.shown_reveal = self.reveal;
+        if self.mode == ReadingMode::Continuous {
+            let extent = self.scroll_extent(laid);
+            let place = if extent > 0.0 {
+                f64::from(laid_block.top) / extent
+            } else {
+                0.0
+            };
+            self.scroll_to(place);
+            return;
+        }
         let page = laid
             .layout
             .pages
             .iter()
             .rposition(|start| *start <= laid_block.top)
             .unwrap_or(0);
-        self.shown_reveal = self.reveal;
         let page = match self.mode {
             ReadingMode::TwoUp => page / 2,
             _ => page,
@@ -371,7 +439,7 @@ impl Reading {
         let Some(laid) = &self.laid else {
             return 0;
         };
-        let start = laid.layout.pages.get(page).copied().unwrap_or(0.0);
+        let start = laid.layout.pages.get(page).copied().unwrap_or(0.0) + self.offset(laid);
         laid.layout
             .blocks
             .iter()
@@ -381,18 +449,11 @@ impl Reading {
 
     /// Tell the app which block the page starts at, when the page changed.
     fn note_page_start(&mut self) {
-        let Some(laid) = &self.laid else {
+        if self.laid.is_none() {
             return;
-        };
+        }
         let page = self.first_page();
-        let start = laid.layout.pages.get(page).copied().unwrap_or(0.0);
-        let block = laid
-            .layout
-            .blocks
-            .iter()
-            .find(|block| block.top + (block.bottom - block.top) > start)
-            .map(|block| block.index)
-            .unwrap_or(0);
+        let block = self.block_of(page);
         let here = Some((page, block));
         if self.focused == here {
             return;
@@ -429,9 +490,10 @@ impl Reading {
     fn advance(&mut self, distance: f64) -> bool {
         let forward = distance > 0.0;
         if self.mode == ReadingMode::Continuous {
-            let extent = self.laid.as_ref().map_or(0.0, |laid| {
-                f64::from(laid.layout.total_height) - self.content_rect().height()
-            });
+            let extent = self
+                .laid
+                .as_ref()
+                .map_or(0.0, |laid| self.scroll_extent(laid));
             if extent > 0.0
                 && (if forward {
                     self.place < 1.0
@@ -560,7 +622,7 @@ impl Reading {
     /// The word under `point`, as a band: presses and drags select whole words.
     fn word_at(&self, point: vello::kurbo::Point) -> Option<Band> {
         let laid = self.laid.as_ref()?;
-        let content = self.content_rect();
+        let content = self.text_rect(laid);
         if !content.contains(point) {
             return None;
         }
@@ -651,14 +713,15 @@ impl Reading {
     }
 
     /// The flow's vertical offset in the page box for the mode and place shown.
+    fn scroll_extent(&self, laid: &Laid) -> f64 {
+        (f64::from(laid.layout.total_height) - self.content_rect().height()).max(0.0)
+    }
+
     fn offset(&self, laid: &Laid) -> f32 {
-        match self.mode {
-            ReadingMode::Continuous => {
-                let head = laid.layout.total_height
-                    - tilo_ui_base::num::f32_of_f64(self.content_rect().height());
-                head.max(0.0) * tilo_ui_base::num::f32_of_f64(self.place).clamp(0.0, 1.0)
-            }
-            _ => 0.0,
+        if self.mode == ReadingMode::Continuous {
+            tilo_ui_base::num::f32_of_f64(self.scroll_extent(laid) * self.place.clamp(0.0, 1.0))
+        } else {
+            0.0
         }
     }
 
@@ -692,6 +755,35 @@ impl Reading {
                 },
             );
             scene.fill(vello::peniko::Fill::NonZero, transform, paper, None, &sheet);
+        }
+        self.ribbon.follow(self.bookmarked, motion);
+        if self.ribbon.is_drawn() {
+            // The ribbon lives entirely in the margin, including on a phone.
+            let column = self.content_rect();
+            let gutter = (self.rect.x1 - column.x1).clamp(0.0, 88.0);
+            let x = column.x1 + gutter * 0.5;
+            let half = (gutter * 0.3).min(10.0);
+            let progress = self.ribbon.progress();
+            let length = (half * 3.8).min(self.rect.height())
+                * if motion.reduced() { 1.0 } else { progress };
+            let y = self.rect.y0;
+            let mut ribbon = vello::kurbo::BezPath::new();
+            ribbon.move_to((x - half, y));
+            ribbon.line_to((x + half, y));
+            ribbon.line_to((x + half, y + length));
+            ribbon.line_to((x, y + length * 0.8));
+            ribbon.line_to((x - half, y + length));
+            ribbon.close_path();
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                colors
+                    .intent
+                    .accent
+                    .with_alpha(tilo_ui_base::num::f32_of_f64(progress)),
+                None,
+                &ribbon,
+            );
         }
         let bands = self.bands(ink);
         let face = self.face_choice();
@@ -801,9 +893,38 @@ impl Reading {
                 &clip,
             );
         }
-        let content = self.content_rect();
+        let content = self.text_rect(laid);
+        if laid.frontispiece && content.height() - f64::from(laid.layout.total_height) > 40.0 {
+            let at = content.y0 + f64::from(laid.layout.total_height) + 24.0;
+            let x = content.center().x;
+            let rule = paint.ink.with_alpha(0.38);
+            for side in [-1.0, 1.0] {
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(1.0),
+                    posed,
+                    rule,
+                    None,
+                    &vello::kurbo::Line::new((x + side * 10.0, at), (x + side * 45.0, at)),
+                );
+            }
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                posed * Affine::translate((x, at)) * Affine::rotate(std::f64::consts::FRAC_PI_4),
+                paint.ink.with_alpha(0.6),
+                None,
+                &Rect::new(-2.5, -2.5, 2.5, 2.5),
+            );
+        }
         match self.mode {
             ReadingMode::TwoUp => {
+                let x = content.center().x;
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(1.0),
+                    transform,
+                    paint.ink.with_alpha(0.13),
+                    None,
+                    &vello::kurbo::Line::new((x, content.y0), (x, content.y1)),
+                );
                 let gap = 24.0;
                 let half = content.width() / 2.0;
                 for (side, page) in [(0.0, start), (half + gap, start + 1)] {
@@ -892,6 +1013,9 @@ impl Described for Reading {
             pages: Event::None,
             section: None,
             flush: false,
+            margin: None,
+            bookmarked: false,
+            ribbon: tilo_ui_base::motion::Appearing::closed(),
             immersive: false,
             wheel_travel: 0.0,
             wheel_consumed: false,
@@ -936,6 +1060,8 @@ impl Described for Reading {
             turned,
             section,
             flush,
+            margin,
+            bookmarked,
             immersive,
             boundary,
             moved,
@@ -996,7 +1122,10 @@ impl Described for Reading {
         self.pages = pages;
         self.turned = turned;
         self.boundary = boundary;
-        self.dirty |= self.flush != flush;
+        self.dirty |= self.flush != flush || self.margin != margin;
+        self.margin = margin;
+        self.dirty |= self.bookmarked != bookmarked;
+        self.bookmarked = bookmarked;
         self.flush = flush;
         self.immersive = immersive;
         self.moved = moved;
@@ -1128,7 +1257,8 @@ impl Widget for Reading {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.pending_turn != 0.0
+        self.ribbon.is_moving()
+            || self.pending_turn != 0.0
             || self
                 .turn
                 .as_ref()
@@ -1383,6 +1513,49 @@ mod tests {
             tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
         ));
         Ok(())
+    }
+
+    #[test]
+    fn a_scrolled_bookmark_returns_to_the_visible_paragraph() {
+        let (mut reading, _) = reader("Opening", None);
+        reading.mode = ReadingMode::Continuous;
+        reading.text.as_mut().unwrap().blocks = (0..40)
+            .map(|i| WireBlock {
+                kind: "paragraph".to_owned(),
+                text: format!("Paragraph {i}"),
+                ..WireBlock::default()
+            })
+            .collect();
+        lay_out(&mut reading, 360.0, 500.0).unwrap();
+        reading.scroll_to(0.5);
+        let bookmark = reading.block_of(0);
+        assert!(bookmark > 0);
+        reading.scroll_to(0.0);
+        reading.reveal = Some(i64::try_from(bookmark).unwrap());
+        lay_out(&mut reading, 360.0, 500.0).unwrap();
+        assert_eq!(reading.block_of(0), bookmark);
+    }
+
+    #[test]
+    fn a_wider_desk_keeps_the_same_lines_and_word_targets() {
+        let (mut reading, _) = reader(&long_text(), None);
+        reading.paper = Some(Color::WHITE);
+        lay_out(&mut reading, 1100.0, 720.0).unwrap();
+        let pages = reading.page_count();
+        let start = reading.content_rect();
+        let first = (0..100)
+            .find_map(|y| {
+                let point = vello::kurbo::Point::new(start.x0 + 5.0, start.y0 + f64::from(y));
+                reading.word_at(point).map(|band| (point, band))
+            })
+            .expect("a word at the start of the first paragraph");
+        lay_out(&mut reading, 1920.0, 720.0).unwrap();
+        assert_eq!(reading.page_count(), pages);
+        assert!(reading.word_at(first.0).is_none());
+        assert_eq!(
+            reading.word_at(first.0 + vello::kurbo::Vec2::new(410.0, 0.0)),
+            Some(first.1)
+        );
     }
 
     #[test]

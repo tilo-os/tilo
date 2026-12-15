@@ -7123,6 +7123,18 @@
           "type": "bool"
         },
         {
+          "name": "margin",
+          "doc": "Space around a column of type: `narrow`, `medium` (the default), or `wide`.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "bookmarked",
+          "doc": "Mark this page with a ribbon at the outer edge of the paper.",
+          "type": "bool"
+        },
+        {
           "name": "immersive",
           "doc": "Let the window fade its controls while the person reads.",
           "type": "bool"

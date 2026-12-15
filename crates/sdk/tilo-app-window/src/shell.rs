@@ -323,7 +323,7 @@ pub fn offers_switch(shell: &UiNode) -> bool {
     })
 }
 
-const HEADER_PROPS: &[&str] = &["title", "count", "content_kind"];
+const HEADER_PROPS: &[&str] = &["title", "title_short", "count", "content_kind"];
 
 /// Whether `nodes` only stand in for content not chosen yet: empty states, or nothing.
 fn placeholder(nodes: &[UiNode]) -> bool {
@@ -1119,6 +1119,7 @@ mod tests {
                 ],
                 &[
                     ("sidebar_title", Value::text("Library")),
+                    ("title_short", Value::text("Ch 1")),
                     ("sidebar_collapse", Value::Enum("drawer".into())),
                     ("content_kind", Value::text("list")),
                 ],
@@ -1126,6 +1127,10 @@ mod tests {
             DETAIL,
         );
         let composed = compose(&page, Some(&library));
+        assert_eq!(
+            composed.props.get("title_short"),
+            Some(&Value::text("Ch 1"))
+        );
         let sidebar: Vec<&str> = part_children(&composed, "sidebar")
             .iter()
             .map(|node| node.key.as_str())
