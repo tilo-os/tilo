@@ -767,6 +767,12 @@ pub enum ToUi {
     /// After a device service restart, identify the retained document and
     /// its verified owner without invoking any of the app's opening actions.
     ResumePage { item: String, invoker: PageInvoker },
+    /// A change of a shell grid shown in this instance's window.
+    Terminal {
+        session: String,
+        #[serde(with = "serde_bytes")]
+        frame: Vec<u8>,
+    },
 }
 
 /// How far the broker admitted this particular request. This is never decoded
@@ -1144,6 +1150,12 @@ pub enum ToApp {
     /// Only a host waiting for this exact item can finish a recovery.
     PageResumed {
         item: String,
+    },
+    /// Input for a shell the instance opened and still shows.
+    Terminal {
+        session: String,
+        #[serde(with = "serde_bytes")]
+        input: Vec<u8>,
     },
 }
 

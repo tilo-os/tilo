@@ -8,8 +8,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use tilo_render_protocol::patch::ToApp;
 use tilo_ui_base::{key_input::Inputs, key_input::Keys};
-use ui::terminal::{Palette, Sessions};
+pub use ui::terminal::hosted::Publisher;
+use ui::terminal::{Palette, Sessions, hosted::Grid};
 
 /// The sessions a window holds, as the handles `ui.Terminal` reads: rebuilt when a session was
 /// registered or released.
@@ -17,11 +19,15 @@ pub struct Handles {
     generation: Option<u64>,
     sessions: Arc<Sessions>,
     inputs: Arc<Inputs>,
+    pub(crate) hosted: bool,
+    remote: HashMap<String, Arc<Grid>>,
 }
 
 impl Default for Handles {
     fn default() -> Self {
         Self {
+            hosted: false,
+            remote: HashMap::new(),
             generation: None,
             sessions: Arc::new(HashMap::new()),
             inputs: Arc::new(HashMap::new()),
@@ -40,9 +46,21 @@ impl Drop for WindowSessions {
 
 impl Handles {
     /// Both building a grid and retargeting one in place resolve a session by id.
-    pub(crate) fn enter(&mut self) -> WindowSessions {
+    pub(crate) fn enter(&mut self, node: &crate::UiNode) -> WindowSessions {
         let previous = WindowSessions(ui::terminal::window_sessions());
-        ui::terminal::set_window_sessions(Some(self.now()));
+        let mut sessions = if self.hosted {
+            Arc::default()
+        } else {
+            self.now()
+        };
+        if let Some(crate::Value::Text(id)) = node.props.get("session")
+            && !id.is_empty()
+            && self.hosted
+        {
+            let grid = self.remote.entry(id.clone()).or_default();
+            Arc::make_mut(&mut sessions).insert(id.clone(), grid.clone());
+        }
+        ui::terminal::set_window_sessions(Some(sessions));
         previous
     }
 
@@ -56,6 +74,26 @@ impl Handles {
     pub fn inputs(&mut self) -> Arc<Inputs> {
         self.refresh();
         Arc::clone(&self.inputs)
+    }
+
+    /// A frame can arrive in the same batch that first describes its grid.
+    pub(crate) fn receive(&mut self, id: String, frame: &[u8]) {
+        if self.hosted {
+            self.remote.entry(id).or_default().receive(frame);
+        }
+    }
+
+    pub(crate) fn send(&mut self, out: &mut Vec<ToApp>) {
+        self.remote.retain(|session, grid| {
+            if Arc::strong_count(grid) == 1 {
+                return false;
+            }
+            out.extend(grid.take_input().into_iter().map(|input| ToApp::Terminal {
+                session: session.clone(),
+                input,
+            }));
+            true
+        });
     }
 
     fn refresh(&mut self) {

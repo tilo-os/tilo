@@ -167,6 +167,34 @@ impl Session for Fake {
     }
 }
 
+#[test]
+fn a_hosted_grid_carries_input_and_reports_once_across_frames() {
+    use crate::terminal::hosted::{Grid, Publisher};
+    let shell = Fake::with_lines(&["~ $"]);
+    let mut host = Publisher::default();
+    let window = Grid::default();
+    window.receive(&host.changed(&shell).unwrap());
+    assert_eq!(window.screen().lines[0].text, "~ $");
+    assert!(host.changed(&shell).is_none());
+    window.resize(91, 27);
+    window.text("echo hi");
+    window.key(Key::Named(Named::Enter), None, Held::default());
+    for bytes in window.take_input() {
+        Publisher::apply(&shell, &bytes);
+    }
+    assert_eq!(shell.state().texts, ["echo hi"]);
+    assert_eq!(shell.state().resizes, [(91, 27)]);
+    assert_eq!(shell.state().keys[0].0, Key::Named(Named::Enter));
+    assert!(window.take_input().is_empty());
+    let event = SessionEvent::Finished("hi".to_owned());
+    shell.bump(event.clone());
+    window.receive(&host.changed(&shell).unwrap());
+    shell.state().revision += 1;
+    window.receive(&host.changed(&shell).unwrap());
+    assert_eq!(window.events(0), (vec![event], 1));
+    assert!(window.events(1).0.is_empty());
+}
+
 fn placed(widget: &mut Terminal) -> (TaffyTree<()>, NodeId) {
     crate::test_support::lay_out_in_column(widget, 400.0, 300.0, &Theme::dark())
 }

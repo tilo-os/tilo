@@ -313,6 +313,7 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Heard(_)
         | ToUi::Notice { .. }
         | ToUi::Actions(_)
+        | ToUi::Terminal { .. }
         | ToUi::Outputs(_)
         | ToUi::Took { .. }
         | ToUi::Undoable { .. }
@@ -1111,6 +1112,13 @@ impl AppWindow {
         changed
     }
 
+    /// Take terminal frames from this window's instance over the patch
+    /// connection, even if a different instance has an engine in this process.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn use_hosted_terminals(&mut self) {
+        self.reconciler.borrow_mut().terminals.hosted = true;
+    }
+
     /// The places a playback plays, as the app last sent them ([`ToUi::Outputs`]), until the host
     /// takes them.
     pub fn take_outputs(&mut self) -> Option<Vec<u8>> {
@@ -1687,6 +1695,15 @@ impl AppWindow {
                 ToUi::Form(form) => self.show_form(form.as_deref()),
                 ToUi::Actions(catalogue) => self.take_actions(&catalogue)?,
                 ToUi::Undoable { undo, redo } => self.undoable = Some((undo, redo)),
+                ToUi::Terminal { session, frame } => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.reconciler
+                        .borrow_mut()
+                        .terminals
+                        .receive(session, &frame);
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = (session, frame);
+                }
                 ToUi::Outputs(outputs) => self.outputs = Some(outputs),
                 ToUi::Took { fired } => {
                     self.took = self.took.max(fired);
@@ -3419,6 +3436,8 @@ impl AppWindow {
             return false;
         }
         self.retire_closed_page_peer();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.reconciler.borrow_mut().terminals.send(&mut self.out);
         // What the person did in the window since the last flush: the keys it took, the events
         // its controls raised. What they lead to changes the window, as what goes out does.
         let input = std::mem::take(&mut self.keys.input);

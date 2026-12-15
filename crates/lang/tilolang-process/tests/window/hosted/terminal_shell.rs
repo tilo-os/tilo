@@ -443,6 +443,28 @@ fn type_line(app: &mut super::Session, line: &str) {
     app.harness().key("Enter");
 }
 
+fn find_command_and_output(app: &mut super::Session) {
+    // The window's search (Ctrl+F) finds in the scrollback in place, as in a document: it acts on
+    // the grid, which finds the line they typed and the line the shell printed.
+    assert_eq!(
+        ui::widget::InPlace::of(app.window.root()),
+        ui::widget::InPlace::Document,
+        "the window's search finds in the grid"
+    );
+    // The shell may already have printed the answer when the window has
+    // only received the frame containing the keystrokes.
+    wait_for(
+        app,
+        "the window shows both the command and its output",
+        |app| {
+            ui::widget::with_findable(app.window.root(), &mut |grid| {
+                grid.find("hi", ui::widget::FindOptions::default()).len()
+            })
+            .is_some_and(|found| found >= 2)
+        },
+    );
+}
+
 #[test]
 fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_closes_it() {
     // Menus open at rest: a row pressed while its menu still animates in takes no press.
@@ -491,24 +513,11 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
     app.harness().relayout();
     app.harness().type_text("echo hi");
     app.harness().key("Enter");
-    wait_for(&mut app, "the shell's answer is in the window", |app| {
+    wait_for(&mut app, "the shell printed its answer", |app| {
         screen(app).lines().any(|line| line.trim() == "hi")
     });
 
-    // The window's search (Ctrl+F) finds in the scrollback in place, as in a document: it acts on
-    // the grid, which finds the line they typed and the line the shell printed.
-    assert_eq!(
-        ui::widget::InPlace::of(app.window.root()),
-        ui::widget::InPlace::Document,
-        "the window's search finds in the grid"
-    );
-    let found = ui::widget::with_findable(app.window.root(), &mut |grid| {
-        grid.find("hi", ui::widget::FindOptions::default()).len()
-    });
-    assert!(
-        found.is_some_and(|found| found >= 2),
-        "the typed and the printed line are found: {found:?}"
-    );
+    find_command_and_output(&mut app);
 
     // A program draws a picture with the Kitty graphics protocol, and the window paints it on the
     // cells it covers.

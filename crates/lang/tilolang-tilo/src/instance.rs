@@ -520,6 +520,7 @@ pub struct Instance {
     call_steps: Vec<(ResourceRef, crate::runtime::CallStep)>,
     /// The tilolang lines the person ran from a view, in order, not yet taken by the host.
     line_runs: Vec<(ResourceRef, String)>,
+    terminal_input: Vec<(String, Vec<u8>)>,
     /// What makes each of the person's presses of an app action a call of its own, once the
     /// host that runs the instance said ([`Self::set_press_calls`]).
     press_calls: Option<Rc<dyn PressCalls>>,
@@ -764,6 +765,7 @@ impl Instance {
             call_inputs: HashMap::new(),
             call_steps: Vec::new(),
             line_runs: Vec::new(),
+            terminal_input: Vec::new(),
             press_calls: None,
             pressed: Vec::new(),
             page_prompts: Vec::new(),
@@ -1352,6 +1354,26 @@ impl Instance {
             out.extend(shown.in_place.clone());
         }
         out
+    }
+
+    /// Whether a grid for this session is part of what this window was sent.
+    #[must_use]
+    pub fn shows_terminal(&self, session: &str) -> bool {
+        fn shows(node: &ui::Node, session: &str) -> bool {
+            (node.kind == "ui.Terminal"
+                && matches!(node.props.get("session"), Some(ui::Value::Text(id)) if id == session))
+                || node.children.iter().any(|child| shows(child, session))
+        }
+        [self.root.as_ref(), self.detail.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|level| level.sent.as_ref())
+            .any(|node| shows(node, session))
+    }
+
+    /// The input the window delivered since the previous turn.
+    pub fn take_terminal_input(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.terminal_input)
     }
 
     /// The root view's tree, as the runtime holds it.
@@ -2882,6 +2904,12 @@ impl Instance {
     /// takes the action it applied, what that returned and what it was run on, when it ran one.
     fn carry_out(&mut self, message: ToApp, ran: &mut Option<Ran>) -> Result<(), Words> {
         match message {
+            ToApp::Terminal { session, input } => {
+                if self.shows_terminal(&session) {
+                    self.terminal_input.push((session, input));
+                }
+                Ok(())
+            }
             ToApp::History { open } => {
                 self.show_history(open);
                 Ok(())

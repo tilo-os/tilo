@@ -9,6 +9,8 @@
 //! place the key table lives (`tilo_terminal::input`), so the toolkit never carries a second
 //! encoding of what a shell decodes.
 
+pub mod hosted;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -17,7 +19,7 @@ use vello::peniko::Color;
 
 /// The colour a cell's text or background takes, in the engine's own vocabulary: the terminal's
 /// palette entry, or a colour the program chose.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CellColor {
     /// The palette's default foreground or background.
     #[default]
@@ -29,7 +31,7 @@ pub enum CellColor {
 }
 
 /// How one cell is drawn: its colours and its SGR attributes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Style {
     pub fg: CellColor,
     pub bg: CellColor,
@@ -46,7 +48,7 @@ pub struct Style {
 }
 
 /// One row of the grid: its text, one character per cell, and each cell's style.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Line {
     pub text: String,
     pub styles: Vec<Style>,
@@ -54,7 +56,7 @@ pub struct Line {
 
 /// The grid a terminal shows: the main buffer with its scrollback, the alternate buffer a
 /// full-screen program draws on, where the cursor is, and the links on screen.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Screen {
     pub lines: Vec<Line>,
     pub alternate: bool,
@@ -65,7 +67,7 @@ pub struct Screen {
 }
 
 /// An image a program placed on the grid (the Kitty protocol), by the hash of its bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Placement {
     pub hash: String,
     pub mime: String,
@@ -78,7 +80,7 @@ pub struct Placement {
 }
 
 /// What the process asked the terminal to do with keys, paste and the mouse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Modes {
     pub cursor_visible: bool,
     pub bracketed_paste: bool,
@@ -152,7 +154,7 @@ impl GridSelection {
 }
 
 /// Something a session reported that the app records or shows, in the order it happened.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SessionEvent {
     /// The program set the window's title (OSC 0/2).
     Title(String),

@@ -193,7 +193,7 @@ pub struct Reconciler {
     /// The terminal sessions the window holds, as the handles it hands its `ui.Terminal` nodes:
     /// made again whenever a session was opened or released.
     #[cfg(not(target_arch = "wasm32"))]
-    terminals: crate::terminal::Handles,
+    pub(crate) terminals: crate::terminal::Handles,
     /// What changed of the tree an update in place reconciles ([`Self::update_changed`]).
     dirt: Option<Dirt>,
     /// What the window's offered actions changed since the retained widgets were converted from
@@ -1371,7 +1371,7 @@ impl Reconciler {
         }
         let built = {
             #[cfg(not(target_arch = "wasm32"))]
-            let _sessions = (description.name == "Terminal").then(|| self.terminals.enter());
+            let _sessions = (description.name == "Terminal").then(|| self.terminals.enter(node));
             let mut source = NodeSource::new(node, description, self);
             // The control says what it does, where it is built (`Registry::build`): the window
             // may move it between its bar, an empty state and a header row, and the person may read
@@ -1474,7 +1474,8 @@ impl Reconciler {
         if !crate::adapter::same_data(old_node, new_node, description) {
             let taken = {
                 #[cfg(not(target_arch = "wasm32"))]
-                let _sessions = (description.name == "Terminal").then(|| self.terminals.enter());
+                let _sessions =
+                    (description.name == "Terminal").then(|| self.terminals.enter(new_node));
                 let mut source = NodeSource::in_place(new_node, description, self);
                 crate::adapter::components().update(&description.name, widget, &mut source)
             };

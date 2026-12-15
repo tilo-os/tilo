@@ -247,6 +247,13 @@ impl<'a> Validator<'a> {
             ToUi::Actions(catalogue) => {
                 self.carried(catalogue.len(), "over the limit of bytes in a catalogue")
             }
+            ToUi::Terminal { session, frame } => {
+                self.key(session)?;
+                if frame.len() > super::MAX_PAGE_BYTES {
+                    return Err(Refused::invalid("terminal frame too large"));
+                }
+                Ok(())
+            }
             ToUi::Heard(bytes) | ToUi::Outputs(bytes) => {
                 self.carried(bytes.len(), "over the limit of bytes in a message")
             }
@@ -816,7 +823,9 @@ impl<'a> Validator<'a> {
                 self.string(name)?;
                 emoji_picture(picture)?;
             }
-            ToApp::RemoveEmoji { name } | ToApp::PageResumed { item: name } => self.key(name)?,
+            ToApp::Terminal { session: name, .. }
+            | ToApp::RemoveEmoji { name }
+            | ToApp::PageResumed { item: name } => self.key(name)?,
             ToApp::Open { .. }
             | ToApp::OpenReference { .. }
             | ToApp::Space { .. }
@@ -900,6 +909,7 @@ impl<'a> Validator<'a> {
                 address, argument, ..
             } => self.invoke(address, argument.as_deref()),
             ToApp::Serving { call, invoker } => self.serving(call, invoker.as_deref()),
+            ToApp::Terminal { input, .. } => self.carried(input.len(), "terminal input too large"),
             ToApp::PageAnswer { answer, .. } => {
                 if answer.len() > super::MAX_PAGE_BYTES {
                     return Err(Refused::invalid("over the limit of bytes in a page answer"));

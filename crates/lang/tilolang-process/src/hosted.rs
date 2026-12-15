@@ -703,6 +703,8 @@ struct HostPlatform {
     vaults: Rc<RefCell<BTreeMap<String, VaultWatch>>>,
     /// The checks the project's host runs for this instance's served invocations.
     checks: Rc<crate::approved_checks::Checks>,
+    #[cfg(feature = "app-launch")]
+    terminals: Rc<RefCell<Terminals>>,
     /// The jobs whose work is the app's own action, as the device records them.
     #[cfg(feature = "app-launch")]
     step_jobs: RefCell<BTreeMap<String, crate::engines::Recorded>>,
@@ -1164,7 +1166,22 @@ impl Platform for HostPlatform {
         }
         crate::engines::register_all();
         self.register_content_engines();
-        tilolang_engine::answer(engine_app, op, input)
+        let answer = tilolang_engine::answer(engine_app, op, input)?;
+        if engine_app == tilo_terminal::ops::APP && op == "open" {
+            let opened: serde_json::Value =
+                serde_json::from_str(&answer).map_err(|error| error.to_string())?;
+            if let Some(id) = opened.get("shell").and_then(serde_json::Value::as_str)
+                && let Some(live) = tilo_terminal::live::get(id)
+            {
+                let session = tilo_terminal::toolkit::LiveSession::new(Arc::clone(&live));
+                live.set_wake(Arc::clone(&self.wake));
+                self.terminals.borrow_mut().opened.insert(
+                    id.to_owned(),
+                    (session, tilo_app_window::terminal::Publisher::default()),
+                );
+            }
+        }
+        Ok(answer)
     }
 
     /// A job, started where its op runs: the device's shared engine host, or this process for
@@ -2254,6 +2271,8 @@ pub struct Hosted {
     /// The checks the project's host runs for the invocations the broker served, shared with the
     /// platform that starts them.
     checks: Rc<crate::approved_checks::Checks>,
+    #[cfg(feature = "app-launch")]
+    terminals: Rc<RefCell<Terminals>>,
 }
 
 /// What invoking one action came to.
@@ -2444,6 +2463,8 @@ struct Opened {
     personal: PersonalDocument,
     /// The checks the project's host runs for the instance's served invocations.
     checks: Rc<crate::approved_checks::Checks>,
+    #[cfg(feature = "app-launch")]
+    terminals: Rc<RefCell<Terminals>>,
 }
 
 /// One invocation the broker delivered: its id, the invocation's own id, the resource and action
@@ -2593,7 +2614,11 @@ fn open_instance(
         (!connection.is_local()).then(|| connection.shared_manager()),
     ));
     let checks_us = opening.elapsed().as_micros();
+    #[cfg(feature = "app-launch")]
+    let terminals = Rc::new(RefCell::new(Terminals::default()));
     let platform = HostPlatform {
+        #[cfg(feature = "app-launch")]
+        terminals: Rc::clone(&terminals),
         bundle: Arc::clone(bundle),
         host: RefCell::new(None),
         installed: spec.installed.clone(),
@@ -2689,6 +2714,8 @@ fn open_instance(
         used,
         personal,
         checks,
+        #[cfg(feature = "app-launch")]
+        terminals,
     }
 }
 
@@ -2800,6 +2827,8 @@ impl Hosted {
             used,
             personal,
             checks,
+            #[cfg(feature = "app-launch")]
+            terminals,
         } = open_instance(
             &spec,
             &bundle,
@@ -2888,6 +2917,8 @@ impl Hosted {
             media_said: MediaSaid::Untold,
             watches,
             checks,
+            #[cfg(feature = "app-launch")]
+            terminals,
         }
     }
 
@@ -3928,9 +3959,7 @@ impl Hosted {
             changed |= self.opened();
         }
         clock.mark("opened");
-        // Where what plays comes out, after this frame's views ran: a person who moved the
-        // session to a speaker or a cast target hears it there from the next frame.
-        changed |= self.say_outputs();
+        changed |= self.send_window_outputs();
         clock.mark("outputs");
         self.turn_steps = clock.steps;
         changed
@@ -4006,6 +4035,14 @@ impl Hosted {
     /// `open-link` with a link, as a shell hands one to the app that claims its scheme. What the
     /// action made opens in the window, as a press of a primary action's does. Whether anything
     /// was opened.
+    /// Deliver output after the turn established what this window shows.
+    fn send_window_outputs(&mut self) -> bool {
+        let changed = self.say_outputs();
+        #[cfg(feature = "app-launch")]
+        let changed = self.terminals.borrow_mut().turn(&mut self.instance) || changed;
+        changed
+    }
+
     /// Tell the window where the app's playback plays, when that changed: the session's
     /// `outputs` Collection, each item with its own id, kind, device, name, volume and whether it
     /// stays in step. An app that plays nothing sends none.
@@ -7857,5 +7894,52 @@ mod resource_scope_tests {
             !tree_holds(&notes, &reading),
             "a tree is never another's because their ids share a word"
         );
+    }
+}
+
+/// Only a session opened by this very instance can be presented or take
+/// input on its connection. Naming another instance's id in a view is
+/// insufficient, even when both instances share their engine process.
+#[cfg(feature = "app-launch")]
+#[derive(Default)]
+struct Terminals {
+    opened: BTreeMap<
+        String,
+        (
+            tilo_terminal::toolkit::LiveSession,
+            tilo_app_window::terminal::Publisher,
+        ),
+    >,
+}
+
+#[cfg(feature = "app-launch")]
+impl Terminals {
+    fn turn(&mut self, instance: &mut Instance) -> bool {
+        use tilo_app_window::terminal::Publisher;
+        self.opened
+            .retain(|id, _| tilo_terminal::live::get(id).is_some());
+        for (id, bytes) in instance.take_terminal_input() {
+            if let Some((session, _)) = self.opened.get(&id)
+                && instance.shows_terminal(&id)
+            {
+                Publisher::apply(session, &bytes);
+            }
+        }
+        let mut changed = false;
+        for (id, (session, publisher)) in &mut self.opened {
+            if instance.shows_terminal(id)
+                && let Some(frame) = publisher.changed(session)
+            {
+                instance.say(ToUi::Terminal {
+                    session: id.clone(),
+                    frame,
+                });
+                changed = true;
+            }
+        }
+        if changed {
+            instance.flush();
+        }
+        changed
     }
 }

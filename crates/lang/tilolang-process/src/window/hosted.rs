@@ -1520,6 +1520,7 @@ impl HostedWindow {
                 };
                 let watch = Watch::start(watched, wake);
                 let mut view = AppWindow::new(transport, Vec::new());
+                view.use_hosted_terminals();
                 if let Some(saves) = self.saves.clone() {
                     view.report_saves_to(Rc::new(move |state| saves.report(state)));
                 }
