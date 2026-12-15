@@ -422,6 +422,8 @@ imports! {
     // `r.cell_written(table:, row:, column:, text:)`: the document with one table cell's words
     // rewritten and nothing else.
     RichCellWritten = "rich_cell_written" ([H, I64, I64, I64, H] -> [H]);
+    // A list of [block, first character, exclusive end] in document order.
+    RichMatchRanges = "rich_match_ranges" ([H, H] -> [H]);
     // `r.replaced(find, with, all:)`: the document with `find` replaced in each paragraph's own
     // words, the marks around them kept.
     RichReplaced = "rich_replaced" ([H, H, H, I32] -> [H]);

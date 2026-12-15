@@ -344,6 +344,7 @@ imports! {
     (RichMarked, "rich_marked", "iiiill", "i"),
     (RichTableEdited, "rich_table_edited", "ilill", "i"),
     (RichCellWritten, "rich_cell_written", "illli", "i"),
+    (RichMatchRanges, "rich_match_ranges", "ii", "i"),
     (RichReplaced, "rich_replaced", "iiii", "i"),
     (RichStyleNames, "rich_style_names", "i", "i"),
     (RichStyleLook, "rich_style_look", "iii", "i"),

@@ -5130,6 +5130,25 @@ impl Checker<'_> {
                     Ty::RichText,
                 )
             }
+            (Ty::RichText, "match_ranges") => {
+                let [words] = args else {
+                    self.err(
+                        "E022",
+                        span,
+                        "`r.match_ranges(words)` takes one search string",
+                    );
+                    return Ex::error();
+                };
+                if let Some(named) = &words.name {
+                    self.err("E022", named.span, "pass the search string by position");
+                }
+                let query = self.expr_as(&words.value, &Ty::Text);
+                Ex::host(
+                    Imp::RichMatchRanges,
+                    vec![r, query],
+                    Ty::List(Box::new(Ty::List(Box::new(Ty::Int)))),
+                )
+            }
             // `r.replaced(find: a, with: b, all: yes)`: the document with `a` replaced by `b`
             // where it stands in each paragraph, the first time or every time, the marks around
             // the words kept: a find-and-replace that leaves comments and formatting in place.

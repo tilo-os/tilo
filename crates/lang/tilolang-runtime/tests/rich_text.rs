@@ -72,6 +72,28 @@ mod cases {
         }
     }
 
+    #[test]
+    fn search_reports_each_occurrence_in_original_characters() {
+        let w = Workspace::on(&ResourceStore::in_memory(), None);
+        let post = w.say_text("İ 🐈 Café CAFÉ\nCafé");
+        let matches = |words: &str| {
+            w.done(
+                "matches_in",
+                vec![Value::resource(&post), Value::text(words)],
+            )
+        };
+        let span = |block, start, end| {
+            Value::List(vec![Value::Int(block), Value::Int(start), Value::Int(end)])
+        };
+        assert_eq!(
+            matches("café"),
+            Value::List(vec![span(0, 4, 8), span(0, 9, 13), span(1, 0, 4)])
+        );
+        assert_eq!(matches("i\u{307}"), Value::List(vec![span(0, 0, 1)]));
+        assert_eq!(matches(""), Value::List(vec![]));
+        assert_eq!(matches("É\nC"), Value::List(vec![]));
+    }
+
     /// The document an HTML text says: its paragraphs and links read, and no script or style of
     /// it part of the text. The pictures it names are the sources they name, kept where they were
     /// named until someone brings them in.

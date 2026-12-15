@@ -37,6 +37,37 @@ pub const PART_IMAGES: i32 = 5;
 /// of a bundle (`#page-…`), a resource (`tilo://open#…`), or one outside (`https://…`).
 pub const PART_LINKS: i32 = 6;
 
+// Document find reports bytes. Reading, selection and RichText edits count characters.
+// Advance through each block once, even when a short word occurs thousands of times.
+fn match_ranges(rich: &RichValue, query: &str) -> Value {
+    let mut hits = Vec::new();
+    if !query.is_empty() {
+        for (index, block) in rich.blocks.iter().enumerate() {
+            let mut byte = 0;
+            let mut character = 0;
+            for (start, end) in
+                tilo_doc::find::ranges(&block.text, query, tilo_doc::find::FindOptions::default())
+            {
+                let Some((before, matched)) =
+                    block.text.get(byte..start).zip(block.text.get(start..end))
+                else {
+                    continue;
+                };
+                let first = character + before.chars().count();
+                character = first + matched.chars().count();
+                byte = end;
+                hits.push(Value::List(
+                    [index, first, character]
+                        .into_iter()
+                        .map(|n| Value::Int(i64::try_from(n).unwrap_or(i64::MAX)))
+                        .collect(),
+                ));
+            }
+        }
+    }
+    Value::List(hits)
+}
+
 impl Core {
     /// `r.part`: one of a text's parts ([`PART_EXCERPT`] … [`PART_MARKDOWN`]).
     fn rich_part(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
@@ -81,6 +112,14 @@ impl Core {
                 self.ret_h(Value::Rich(out))
             }
             Imp::RichPart => self.rich_part(a),
+            Imp::RichMatchRanges => {
+                let query = self.text(a.h(1)?)?;
+                let matches = self.with_val(a.h(0)?, |value| match value {
+                    Value::Rich(rich) => Ok(match_ranges(rich, &query)),
+                    other => trap(format!("expected rich text, got {}", other.kind_name())),
+                })?;
+                self.ret_h(matches)
+            }
             Imp::RichEmpty => ret_i32(i32::from(self.rich_arg(a.h(0)?)?.is_empty())),
             Imp::RichAppended => self.rich_appended(a),
             Imp::RichRelinked => self.rich_relinked(a),

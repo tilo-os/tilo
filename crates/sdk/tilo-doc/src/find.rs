@@ -78,6 +78,15 @@ pub fn ranges(haystack: &str, needle: &str, options: FindOptions) -> Vec<(usize,
 
 fn case_folded_ranges(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
     let folded = needle.to_lowercase();
+    // ASCII folding preserves byte offsets, so the standard substring search can
+    // handle the entire paragraph without allocating a string per candidate.
+    if haystack.is_ascii() {
+        return haystack
+            .to_ascii_lowercase()
+            .match_indices(&folded)
+            .map(|(start, matched)| (start, start + matched.len()))
+            .collect();
+    }
     let boundaries = haystack
         .char_indices()
         .map(|(index, _)| index)
@@ -106,10 +115,7 @@ fn case_folded_ranges(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
         match matched_end {
             Some(end) => {
                 found.push((start, end));
-                start_slot = boundaries
-                    .iter()
-                    .position(|boundary| *boundary == end)
-                    .unwrap_or_else(|| start_slot.saturating_add(1));
+                start_slot = boundaries.partition_point(|boundary| *boundary < end);
             }
             None => start_slot = start_slot.saturating_add(1),
         }

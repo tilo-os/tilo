@@ -875,6 +875,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::rich_from_markdown" = "iiii -> i"
 "IMPORTS::rich_markdown" = "iii -> i"
 "IMPORTS::rich_marked" = "iiiill -> i"
+"IMPORTS::rich_match_ranges" = "ii -> i"
 "IMPORTS::rich_new" = "i -> i"
 "IMPORTS::rich_part" = "ii -> i"
 "IMPORTS::rich_relinked" = "iiii -> i"

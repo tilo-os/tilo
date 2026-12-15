@@ -209,3 +209,8 @@ view post_edit(p: Post) {
         std.history(p)
     }
 }
+
+/// Finds each occurrence in a post's original character coordinates.
+action matches_in(p: Post, words: Text) -> List<List<Int>> {
+    p.body.match_ranges(words)
+}

@@ -62,14 +62,14 @@ use Imp::{
     ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI, RecordAt, RefEq, RefId, RefIs, RefLit,
     RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH, ResGetI, ResSetF, ResSetH, ResSetI,
     ResTextSet, ResourceRef, ReviewRestore, RichAppended, RichCellWritten, RichEmbed, RichEmpty,
-    RichFromDocument, RichFromHtml, RichFromMarkdown, RichMarkdown, RichMarked, RichNew, RichPart,
-    RichRelinked, RichReplaced, RichResolved, RichStyleCopied, RichStyleLook, RichStyleNames,
-    RichStyleRemoved, RichStyleSet, RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy,
-    SetAdd, SetRemove, Sha256, SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile,
-    SheetRanges, SheetRecords, SheetValues, Single, SizeOf, SizeText, SomeB, SomeF, SomeH, SomeI,
-    SortLit, SpaceF, SpaceI, Speakers, SpellLanguages, Spots, StageReading, StateAt, StateGet,
-    StateShown, Steps, StrCmp, StrConcat, StrContains, StrEndsWith, StrEq, StrFind, StrJoin,
-    StrLen, StrLit, StrLower, StrMatches, StrMisspelled, StrReplace, StrSlice, StrSplit,
+    RichFromDocument, RichFromHtml, RichFromMarkdown, RichMarkdown, RichMarked, RichMatchRanges,
+    RichNew, RichPart, RichRelinked, RichReplaced, RichResolved, RichStyleCopied, RichStyleLook,
+    RichStyleNames, RichStyleRemoved, RichStyleSet, RichTableEdited, RichTime, RowKey, RowOpen,
+    RunChanges, SeenBy, SetAdd, SetRemove, Sha256, SheetEdit, SheetEntry, SheetFile, SheetNumbers,
+    SheetOfFile, SheetRanges, SheetRecords, SheetValues, Single, SizeOf, SizeText, SomeB, SomeF,
+    SomeH, SomeI, SortLit, SpaceF, SpaceI, Speakers, SpellLanguages, Spots, StageReading, StateAt,
+    StateGet, StateShown, Steps, StrCmp, StrConcat, StrContains, StrEndsWith, StrEq, StrFind,
+    StrJoin, StrLen, StrLit, StrLower, StrMatches, StrMisspelled, StrReplace, StrSlice, StrSplit,
     StrStartsWith, StrSuggestions, StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode,
     StrUrlEncode, StrWords, Suggest, Take, TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall,
     TimeOfDay, TimeParse, TimeShift, TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext,
@@ -948,10 +948,9 @@ impl Core {
             }
             RichNew | RichPart | RichEmpty | RichAppended | RichTime | RichFromMarkdown
             | RichFromHtml | RichFromDocument | RichMarkdown | RichEmbed | RichRelinked
-            | RichMarked | RichTableEdited | RichCellWritten | RichReplaced | RichStyleNames
-            | RichStyleLook | RichStyleSet | RichStyleCopied | RichStyleRemoved | RichResolved => {
-                self.rich_import(imp, a)
-            }
+            | RichMarked | RichMatchRanges | RichTableEdited | RichCellWritten | RichReplaced
+            | RichStyleNames | RichStyleLook | RichStyleSet | RichStyleCopied
+            | RichStyleRemoved | RichResolved => self.rich_import(imp, a),
             EnumNew | EnumSetI | EnumSetF | EnumSetH | EnumIs | EnumGetI | EnumGetF | EnumGetH
             | ValueEq => self.enum_import(imp, a),
             // Everything that reaches past the values in hand: the workspace's resources, the
