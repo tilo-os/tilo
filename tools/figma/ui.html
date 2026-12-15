@@ -1,0 +1,174 @@
+<!doctype html>
+<html>
+<head>
+<script>
+try { window.localStorage.getItem("x") } catch {
+ const map=new Map()
+ Object.defineProperty(window,"localStorage",{configurable:true,value:{
+ getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k),clear:()=>map.clear(),key:i=>[...map.keys()][i]??null,get length(){return map.size}
+ }})
+}
+</script>
+<style>
+body {margin:0;color:var(--figma-color-text);font:12px/1.45 var(--font-family, sans-serif)}
+#plugin-root {display:flex;flex-direction:column;height:100vh}
+fig-content {flex:1;overflow:auto;padding:12px}
+fig-footer {display:flex;align-items:center;gap:8px;padding:12px}
+#status {flex:1;overflow-wrap:anywhere}
+textarea,select {font:inherit;background:var(--figma-color-bg-secondary);color:inherit;box-sizing:border-box;width:100%;border:1px solid var(--figma-color-border);border-radius:6px;padding:7px}
+textarea {font:11px/1.55 monospace;resize:vertical}
+p {color:var(--figma-color-text-secondary)}
+pre {white-space:pre-wrap;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="plugin-root">
+<fig-content>
+<fig-group name="Tilo source">
+<fig-field><label for="file">View, inspection or render</label><input id="file" type="file" accept=".tl,.json,.png"></fig-field>
+<div id="editor">
+<p>Paste a view or use the Quick Settings example. Conditions show all branches, loops show one item. Actions stay in the source.</p>
+<textarea aria-label="Tilolang source" id="source" rows="7" spellcheck="false"></textarea>
+<fig-field><label for="view">View</label><select id="view"></select></fig-field>
+<fig-field><label for="sample">Preview bindings · JSON</label></fig-field>
+<textarea id="sample" rows="2" spellcheck="false">{"level":0.75,"volume":0.5,"sound.muted":false}</textarea>
+<fig-field><label>Live source review</label><fig-switch id="live"></fig-switch></fig-field>
+</div>
+</fig-group>
+<fig-group name="Appearance">
+<fig-field><label>Width</label><fig-input-number id="width" min="220" max="2400" value="400"></fig-input-number></fig-field>
+<fig-field><label>Dark appearance</label><fig-switch id="dark"></fig-switch></fig-field>
+</fig-group>
+<p id="info"></p>
+<fig-button id="demo">Load Quick Settings</fig-button>
+<div id="reviewed" hidden>
+<pre id="diff"></pre>
+<textarea id="output" readonly rows="7" aria-label="Proposed source"></textarea>
+<fig-button id="save">Download proposed .tl</fig-button>
+</div>
+</fig-content>
+<fig-footer><label role="status" id="status">Ready</label>
+<fig-button id="review">Review edits</fig-button>
+<fig-button id="create" type="submit">Import</fig-button></fig-footer>
+</div>
+<script>
+/*SOURCE*/
+const $=id=>document.getElementById(id),catalog=new Set(__CATALOG__)
+let parsed,asset,pending,filename,revision=0
+function say(s){$('status').textContent=s}
+function reset(){
+ revision++
+ $('reviewed').hidden=true
+ $('editor').hidden=!!asset
+ $('review').hidden=!!asset
+ $('info').textContent=asset?'Reference only. Import source to review edits.':'Edit row direction, adjacent order, literal labels and existing spacing tokens. Select the frame to review.'
+ say('Ready')
+}
+function parse(){
+ reset()
+ const previous=$('view').value
+ $('view').replaceChildren()
+ parsed=null
+ try{
+ parsed=sourceViews($('source').value)
+ parsed.views.forEach((v,i)=>$('view').add(new Option(v.name,String(i))))
+ if(previous&&parsed.views[previous])$('view').value=previous
+ }catch(e){say(e.message)}
+ buttons()
+}
+function buttons(){
+ $('create').disabled=!!pending||(!parsed&&!asset)
+ $('review').disabled=!!pending||!parsed||!!asset
+}
+function demo(){
+ asset=null;filename='levels.tl';$('file').value='';$('source').value=__DEMO__;parse()
+}
+$('demo').onclick=demo
+$('source').oninput=parse
+$('view').onchange=$('sample').oninput=reset
+$('file').onchange=async()=>{
+ const file=$('file').files[0];if(!file)return
+ try{
+ if(file.size>8000000)throw Error('Choose a file under 8 MB.')
+ if(/\.png$/i.test(file.name))asset={image:new Uint8Array(await file.arrayBuffer())}
+ else if(/\.json$/i.test(file.name)){
+ const snapshot=JSON.parse(await file.text())
+ if(!snapshot.root||!Array.isArray(snapshot.viewport))throw Error('Choose a Tilo inspect tree with a viewport.')
+ asset={snapshot}
+ }else{
+ if(file.size>2000000)throw Error('Choose a smaller source file.')
+ $('source').value=await file.text();filename=file.name;asset=null;parse();return
+ }
+ reset();buttons()
+ }catch(e){say(e.message)}
+}
+function fingerprint(text){
+ let a=2166136261,b=5381
+ for(let i=0;i<text.length;i++){a=Math.imul(a^text.charCodeAt(i),16777619);b=Math.imul(b,33)^text.charCodeAt(i)}
+ return [text.length,a,b].join('-')
+}
+function enabled(id){return ['true','1','on'].includes(String($(id).value))||$(id).checked===true}
+$('live').onchange=()=>{if(enabled('live')&&parsed&&!asset)send('review')}
+function send(type){
+ if(pending)return
+ try{
+ const msg={type,width:Number($('width').value),dark:enabled('dark'),...asset}
+ const source=$('source').value
+ let tree
+ if(!asset){
+ const view=parsed.views[$('view').value]
+ tree=parsed.tree(view)
+ msg.fingerprint=fingerprint(view.k+'|'+source)
+ const sample=type==='create'?JSON.parse($('sample').value||'{}'):{}
+ if(!sample||typeof sample!=='object'||Array.isArray(sample))throw Error('Use a JSON object for bindings.')
+ const unknown=new Set()
+ function project(n){
+ if(n.ui&&!catalog.has(n.kind))unknown.add(n.kind)
+ const params={}
+ for(const [key,value] of Object.entries(n.params)){
+ if(!['value','min','max','role','icon','icon_only','0','title','label','text'].includes(key))continue
+ const conditional=value.match(/^if ([\w.]+)\s*\{\s*(\.\w+)\s*\}\s*else\s*\{\s*(\.\w+)\s*\}$/)
+ params[key]=Object.hasOwn(sample,value)?String(sample[value]):conditional?(sample[conditional[1]]?conditional[2]:conditional[3]):value.slice(0,120)
+ }
+ return {kind:n.kind,id:n.id,ui:n.ui,fields:n.fields,params,kids:n.kids.map(project)}
+ }
+ msg.tree=project(tree)
+ if(unknown.size)$('info').textContent='Unrecognized components · '+[...unknown].join(', ')
+ }
+ $('reviewed').hidden=true
+ pending={revision,source,tree};buttons();say('Working…')
+ parent.postMessage({pluginMessage:msg},'*')
+ }catch(e){pending=null;buttons();say(e.message)}
+}
+$('create').onclick=()=>send('create')
+$('review').onclick=()=>send('review')
+window.onmessage=event=>{
+ const msg=event.data?.pluginMessage
+ if(event.source!==parent||!msg)return
+ if(msg.invalidated){
+ if(!pending&&parsed&&!asset&&enabled('live'))send('review')
+ return
+ }
+ if(!pending)return
+ const req=pending;pending=null;buttons()
+ if(req.revision!==revision)return
+ try{
+ if(msg.error)throw Error(msg.error)
+ if(msg.edits){
+ const {changes,result}=reviewSource(req.source,req.tree,msg.edits)
+ if(!changes.length){say('No supported changes');return}
+ $('diff').textContent=changes.map(c=>'Line '+c.line+'   '+c.from+' → '+c.to).join('\n')
+ $('output').value=result;$('reviewed').hidden=false;$('reviewed').scrollIntoView()
+ say(changes.length+' proposed edits')
+ }else say(msg.status)
+ }catch(e){say(e.message)}
+}
+$('save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([$('output').value],{type:'text/plain'}))
+ a.download=filename.replace(/\.tl$/i,'')+'.proposed.tl'
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+demo()
+</script></body></html>
