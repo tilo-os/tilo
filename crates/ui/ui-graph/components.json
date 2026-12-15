@@ -1968,6 +1968,11 @@
           }
         },
         {
+          "name": "mixed",
+          "doc": "Some of the items represented by this choice are selected. Shows a dash and announces a partially checked box until the next choice is made.",
+          "type": "bool"
+        },
+        {
           "name": "motion",
           "doc": "The pace the row's own motion plays at: its mark coming and going, and the row arriving, leaving and changing places in its list.",
           "type": {

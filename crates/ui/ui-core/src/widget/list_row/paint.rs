@@ -218,8 +218,12 @@ impl ListRowFace<'_> {
                     Icon::Check.draw(ctx.scene, ctx.transform, r, theme.text_primary)
                 }
                 RowCheck::Single(false) => {}
-                RowCheck::Multiple(chosen) => {
-                    let mut face = tilo_ui_controls::widget::checkbox::CheckboxFace::new(r, chosen);
+                RowCheck::Multiple(_) | RowCheck::Mixed => {
+                    let mut face = tilo_ui_controls::widget::checkbox::CheckboxFace::new(
+                        r,
+                        check == RowCheck::Multiple(true),
+                    )
+                    .indeterminate(check == RowCheck::Mixed);
                     if let Some(pose) = self.check_pose {
                         face = face.pose(pose);
                     }

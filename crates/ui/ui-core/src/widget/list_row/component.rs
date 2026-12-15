@@ -98,6 +98,9 @@ pub struct ListRowProps {
     /// Whether this row is chosen in a set. The whole row is a single
     /// checkbox with a trailing mark. Change the choice on `activate`.
     pub choice: Option<bool>,
+    /// Some of the items represented by this choice are selected. Shows a dash
+    /// and announces a partially checked box until the next choice is made.
+    pub mixed: bool,
     /// A checkbox in the leading column, bound to whether the item is done.
     #[component(bind)]
     pub checkbox: Option<Bound<bool>>,
@@ -157,6 +160,7 @@ impl ListRowProps {
             trailing: None,
             below: None,
             choice: self.choice,
+            mixed: self.mixed,
             checkbox: self.checkbox.clone(),
             check: self.check.clone(),
             motion: self.motion,
@@ -289,6 +293,7 @@ impl ListRow {
             trailing,
             below,
             choice,
+            mixed,
             checkbox,
             check,
             motion,
@@ -334,7 +339,13 @@ impl ListRow {
                 glyph: avatar.glyph,
             }
         });
-        self.checked = choice.map(super::RowCheck::Multiple);
+        self.checked = choice.map(|chosen| {
+            if mixed {
+                super::RowCheck::Mixed
+            } else {
+                super::RowCheck::Multiple(chosen)
+            }
+        });
         self.selected = selected;
         self.quiet = quiet;
         self.disclosure = disclosure;
@@ -484,6 +495,25 @@ mod tests {
             disclosure,
             ..ListRowProps::default()
         }
+    }
+
+    #[test]
+    fn a_partial_choice_becomes_checked_without_replacing_the_row() {
+        use tilo_ui_base::widget::Widget;
+        let props = |mixed: bool| ListRowProps {
+            title: "Winter reading".into(),
+            choice: Some(!mixed),
+            mixed,
+            ..ListRowProps::default()
+        };
+        let mut row = ListRow::from_props("winter", props(true));
+        let before = row.accessibility().unwrap();
+        assert!(before.state.mixed);
+        assert!(row.set_props(props(false)));
+        let after = row.accessibility().unwrap();
+        assert_eq!(before.role, after.role);
+        assert!(!after.state.mixed);
+        assert_eq!(after.state.checked, Some(true));
     }
 
     #[test]

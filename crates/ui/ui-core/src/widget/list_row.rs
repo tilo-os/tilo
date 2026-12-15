@@ -165,6 +165,7 @@ pub fn badge_column_width(text: &mut TextRenderer, theme: &Theme, badges: &[&str
 enum RowCheck {
     Single(bool),
     Multiple(bool),
+    Mixed,
 }
 
 fn row_fill(theme: &Theme, selected: bool, hovered: bool) -> Option<Color> {
@@ -952,6 +953,7 @@ impl<'a> ListRowFace<'a> {
         };
         value.extend(swatch.as_deref());
         let checked = match (self.checked, self.leading) {
+            (Some(RowCheck::Mixed), _) => Some(false),
             (Some(RowCheck::Single(checked) | RowCheck::Multiple(checked)), _)
             | (None, Some(RowLeading::Checkbox { checked, .. })) => Some(checked),
             _ => None,
@@ -961,11 +963,12 @@ impl<'a> ListRowFace<'a> {
             .focused(self.interaction.focused)
             .selected(self.selected)
             .disabled(self.interaction.disabled);
+        state.mixed = self.checked == Some(RowCheck::Mixed);
         if let Some(checked) = checked {
             state = state.checked(checked);
         }
         let target: String = action_target.into();
-        let role = if matches!(self.checked, Some(RowCheck::Multiple(_))) {
+        let role = if matches!(self.checked, Some(RowCheck::Multiple(_) | RowCheck::Mixed)) {
             Role::Checkbox
         } else {
             Role::ListItem
@@ -1436,8 +1439,10 @@ impl ListRow {
     /// Have a press on the row (or Enter or Space while it has the keyboard) report
     /// `event`: what a component's card does when it opens what it stands for.
     pub fn set_activate(&mut self, event: tilo_ui_base::component::Event) {
-        self.activation
-            .set_item_event(event, matches!(self.checked, Some(RowCheck::Multiple(_))));
+        self.activation.set_item_event(
+            event,
+            matches!(self.checked, Some(RowCheck::Multiple(_) | RowCheck::Mixed)),
+        );
         self.dirty = true;
     }
 
@@ -3228,13 +3233,18 @@ impl Widget for ListRow {
         let checked = match (&self.leading, self.checked) {
             (Some(Leading::Checkbox { checked, .. }), _) => Some(*checked),
             (_, Some(RowCheck::Multiple(chosen))) => Some(chosen),
+            (_, Some(RowCheck::Mixed)) => Some(true),
             _ => None,
         };
         if let Some(checked) = checked {
             let now = tilo_ui_base::motion::frame_now();
             self.check.follow_input(
                 checked,
-                tilo_ui_controls::widget::checkbox::CheckGlyph::Check,
+                if self.checked == Some(RowCheck::Mixed) {
+                    tilo_ui_controls::widget::checkbox::CheckGlyph::Mixed
+                } else {
+                    tilo_ui_controls::widget::checkbox::CheckGlyph::Check
+                },
                 self.feel.over(theme.motion()),
                 now,
             );
@@ -3519,7 +3529,12 @@ impl Widget for ListRow {
                                     .perform_action(action, key_path, state, path)
                             })
                     }
-                    Action::ToggleCheck if matches!(self.checked, Some(RowCheck::Multiple(_))) => {
+                    Action::ToggleCheck
+                        if matches!(
+                            self.checked,
+                            Some(RowCheck::Multiple(_) | RowCheck::Mixed)
+                        ) =>
+                    {
                         self.activation.activate()
                     }
                     Action::ToggleCheck => self.toggle_checkbox(),
