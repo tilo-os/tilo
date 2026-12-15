@@ -8,7 +8,7 @@ what each stage needs while it runs; later stages then remove packages and plugi
 and a package-set change can drop a library something else links. This looks at the finished
 tree, as a device gets it:
 
-  libraries   every ELF under the system paths resolves each library it links (ldd)
+  libraries   every ELF under the system paths resolves each library it links (native loader)
   scripts     every script's interpreter exists
   rpm         installed dependencies match the runtime package policy
   units       every enabled unit exists and `systemd-analyze verify` accepts it
@@ -29,6 +29,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 failures: list[str] = []
@@ -85,6 +86,8 @@ def elf_kind(path: str) -> str | None:
             phoff = int.from_bytes(head[32:40], "little")
             phentsize = int.from_bytes(head[54:56], "little")
             phnum = int.from_bytes(head[56:58], "little")
+            if not phnum:  # Relocatable object files have no program headers.
+                return None
             file.seek(phoff)
             headers = file.read(phentsize * phnum)
     except OSError:
@@ -128,12 +131,19 @@ def present_names() -> set[str]:
 
 
 def missing_libraries(path: str) -> list[str]:
-    result = run(["ldd", path], timeout=60)
+    # Use glibc's trace mode, as ldd does, without starting a shell and
+    # probing candidate loaders for each already classified native ELF.
+    loader = {62: "/lib64/ld-linux-x86-64.so.2", 183: "/lib/ld-linux-aarch64.so.1"}[NATIVE_MACHINE]
+    result = run([loader, path], timeout=60, env=dict(os.environ, LD_TRACE_LOADED_OBJECTS="1", LC_ALL="C"))
+    if result.returncode:
+        raise RuntimeError(f"cannot trace {path}: {result.stderr.strip()}")
     return sorted({line.split()[0] for line in result.stdout.splitlines() if "=> not found" in line})
 
 
 def check_libraries() -> None:
+    start = time.monotonic()
     files = elf_files()
+    print(f"image smoke: tracing {len(files)} ELF files after {time.monotonic() - start:.1f}s of discovery", flush=True)
     if len(files) < 1000:
         bad(f"only {len(files)} ELF files under {', '.join(LIBRARY_ROOTS)}: not an OS image")
         return
@@ -149,6 +159,7 @@ def check_libraries() -> None:
                 missing = [name for name in missing if name not in present]
             if missing:
                 unresolved.append(f"{path}: {' '.join(missing)}")
+    print(f"image smoke: library check took {time.monotonic() - start:.1f}s including discovery", flush=True)
     if unresolved:
         bad(f"{len(unresolved)} of {len(files)} ELF files link libraries the image lacks", unresolved)
     else:

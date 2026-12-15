@@ -116,8 +116,10 @@ cmd_seal() {
     qemu+=(ipxe-roms-qemu)
   fi
   guest_tools "${qemu[@]}"
-  local id
+  local id load_started=$SECONDS
+  echo "Loading the $arch release image into container storage"
   id=$(podman pull -q "oci:$image/oci")
+  echo "TILO_SEAL_TIMING phase=load seconds=$((SECONDS - load_started))"
   [[ $(podman image inspect --format '{{.Digest}}' "$id") == "$(cat "$image/digest")" ]] || die "$image/oci is not the image $image/digest names"
   podman tag "$id" localhost/tilo:release
   [[ $(podman image inspect --format '{{index .Labels "org.tilo.rust-lto"}}' localhost/tilo:release) == thin ]] \

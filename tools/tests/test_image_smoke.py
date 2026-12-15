@@ -16,6 +16,26 @@ spec.loader.exec_module(image_smoke)
 
 
 class RuntimeDependencies(unittest.TestCase):
+    def test_loader_resolves_origin_and_reports_a_removed_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            obj = root / "answer.o"
+            library = root / "libtilo_smoke_answer.so"
+            program = root / "probe"
+
+            def compile_c(source, output, *options):
+                subprocess.run(["cc", "-x", "c", "-", "-o", str(output), *options],
+                               input=source, text=True, check=True)
+
+            compile_c("int answer(void) { return 42; }", obj, "-c", "-fPIC")
+            self.assertIsNone(image_smoke.elf_kind(str(obj)))
+            subprocess.run(["cc", "-shared", str(obj), "-o", str(library)], check=True)
+            compile_c("extern int answer(void); int main(void) { return answer(); }",
+                      program, "-L" + directory, "-ltilo_smoke_answer", "-Wl,-rpath,$ORIGIN")
+            self.assertEqual(image_smoke.missing_libraries(str(program)), [])
+            library.unlink()
+            self.assertEqual(image_smoke.missing_libraries(str(program)), [library.name])
+
     def test_only_known_build_metadata_may_lack_pkg_config(self):
         with tempfile.TemporaryDirectory() as directory:
             metadata = Path(directory, "pkgconfig", "kmod.pc")
