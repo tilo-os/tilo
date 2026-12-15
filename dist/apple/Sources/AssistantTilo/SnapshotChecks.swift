@@ -120,12 +120,13 @@ enum SnapshotChecks {
               }),
               safe(answer.missing, bytes: 1024, required: next.kind == "ask"),
               next.target.isEmpty || validID(next.target),
-              safe(next.draft, bytes: 4096, required: false), next.draft.isEmpty || next.kind == "prepare",
+              safe(next.draft, bytes: 4096, required: next.kind == "prepare"), next.draft.isEmpty || next.kind == "prepare",
               safe(next.summary, bytes: 1024), safe(next.check, bytes: 1024) else { throw SnapshotError.invalidResponse }
         switch next.kind {
         case "read" where observations.contains(next.target): return
         case "prepare" where !answer.goals.isEmpty && (next.target.isEmpty || offered.contains(next.target)): return
-        case "ask", "wait", "done":
+        case "done" where !answer.evidence.isEmpty && next.target.isEmpty: return
+        case "ask", "wait":
             guard next.target.isEmpty else { throw SnapshotError.invalidResponse }
         default: throw SnapshotError.invalidResponse
         }

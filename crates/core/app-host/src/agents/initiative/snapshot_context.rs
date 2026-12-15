@@ -527,17 +527,15 @@ impl Source<'_> {
             .store_read(self.asked.caller, &at, serde_json::to_value(command).ok()?)
             .await
             .ok()?;
-        match serde_json::from_value(reply) {
-            Ok(value) => Some(value),
-            Err(_) => {
+        serde_json::from_value(reply)
+            .inspect_err(|_| {
                 // A decoding error may contain private record contents.
                 tracing::warn!(
                     kind = self.kind,
                     "snapshot source returned an unexpected record reply"
                 );
-                None
-            }
-        }
+            })
+            .ok()
     }
 
     async fn find(&self, wanted: Wanted<'_>, rows: &mut Vec<Candidate>) {
@@ -984,10 +982,11 @@ mod tests {
 
     impl History {
         fn check(&self, caller: &Caller, at: &ResourceAddress) -> Result<(), ActionCallError> {
-            assert_eq!(caller.device_public_key(), self.caller.device_public_key());
-            assert_eq!(caller.user_public_key(), self.caller.user_public_key());
-            assert_eq!(Some(at.workspace.as_str()), self.caller.workspace());
-            if self.denied.load(Ordering::Acquire) {
+            if self.denied.load(Ordering::Acquire)
+                || caller.device_public_key() != self.caller.device_public_key()
+                || caller.user_public_key() != self.caller.user_public_key()
+                || Some(at.workspace.as_str()) != self.caller.workspace()
+            {
                 return Err(ActionCallError::NotPermitted);
             }
             Ok(())

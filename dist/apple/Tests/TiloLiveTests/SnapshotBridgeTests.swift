@@ -216,6 +216,11 @@ final class SnapshotBridgeTests: XCTestCase {
             """)
         let question = try await source.assessSnapshot(draft)
         XCTAssertEqual(question.missing, "Which order?")
+        try await run("""
+            review.state = 'The order has shipped.'; review.missing = '';
+            review.next = {kind: 'done', summary: 'Shipped.', target: '', check: 'Confirm dispatch.'};
+            """)
+        await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(draft) }
         let items = try await source.snapshotContext(route: route, query: "Order", limit: 2)
         try await run("""
             review.evidence = ['h_order']; review.state = 'A crate was added.'; review.missing = '';
@@ -267,14 +272,21 @@ final class SnapshotBridgeTests: XCTestCase {
         ])
         let encoded = try XCTUnwrap(image["jpeg"]?.string)
         let received = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(Data(base64Encoded: encoded))))
-        XCTAssertEqual(received.pixelsWide, 32)
-        XCTAssertEqual(received.pixelsHigh, 16)
-        let left = try XCTUnwrap(received.colorAt(x: 8, y: 8)?.usingColorSpace(.sRGB))
-        let right = try XCTUnwrap(received.colorAt(x: 24, y: 8)?.usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(left.redComponent, 0.8)
-        XCTAssertLessThan(max(left.blueComponent, left.greenComponent), 0.2)
-        XCTAssertGreaterThan(right.blueComponent, 0.8)
-        XCTAssertLessThan(max(right.redComponent, right.greenComponent), 0.2)
+        // Sample the decoded bytes directly. Converting through AppKit's display
+        // colour space can tint a primary even when the JPEG is unchanged.
+        guard received.pixelsWide == 32, received.pixelsHigh == 16,
+              received.bitsPerSample == 8, (3...4).contains(received.samplesPerPixel),
+              received.colorSpace.colorSpaceModel == .rgb else {
+            return XCTFail("Expected the reviewed 32 × 16 RGB crop")
+        }
+        var left = [Int](repeating: 0, count: received.samplesPerPixel)
+        var right = left
+        received.getPixel(&left, atX: 8, y: 8)
+        received.getPixel(&right, atX: 24, y: 8)
+        XCTAssertGreaterThan(left[0], 204)
+        XCTAssertLessThan(max(left[1], left[2]), 51)
+        XCTAssertGreaterThan(right[2], 204)
+        XCTAssertLessThan(max(right[0], right[1]), 51)
         try await run("review.evidence = []")
         await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(crop) }
         try await run("review.evidence = ['detail']; review.goals[0].evidence = []")
@@ -317,6 +329,7 @@ final class SnapshotBridgeTests: XCTestCase {
             "review.evidence = ['h_order']", "review.goals[0].evidence = []", "review.evidence = ['selection','selection']",
             "review.goals[0].evidence = ['other']", "review.next.target = 'other'", "review.next.kind = 'send'",
             "review.next.arguments = {to:'other'}", "review.next.draft = 'not a preparation'",
+            "review.next.kind = 'prepare'", "review.next.kind = 'prepare'; review.next.draft = '   '",
             "review.next.kind = 'prepare'; review.next.draft = 'é'.repeat(2049)", "review.next.summary = 'x\\u202Ey'",
             "review.goals = Array(4).fill(review.goals[0])", "review.usedImage = true"
         ] {

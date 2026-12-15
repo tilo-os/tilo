@@ -357,7 +357,7 @@ async fn a_private_turn_proposes_for_its_owner_and_loses_access_when_stopped() {
     let caller = scope.reply(&turn).caller;
     let actions = offered(&scope.provider, &caller).await;
     assert_eq!(actions, [pi::LIST, pi::PROPOSE]);
-    check_denials(&scope.provider, &caller).await;
+    Box::pin(check_denials(&scope.provider, &caller)).await;
     let submitted = proposal();
     let receipt = scope
         .provider

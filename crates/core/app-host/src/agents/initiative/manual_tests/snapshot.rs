@@ -276,10 +276,11 @@ async fn signed_assessment_delivers_only_the_reviewed_work_once() {
 async fn signed_image_only_assessment_receives_one_reviewed_crop() {
     let paired = Paired::open().await;
     let route = paired.route().await;
+    let row = [[255, 0, 0, 255].repeat(16), [0, 0, 255, 255].repeat(16)].concat();
     let pixels = tilo_image_codec::DecodedImage {
-        rgba: vec![254, 0, 0, 255, 0, 255, 0, 255],
-        width: 2,
-        height: 1,
+        rgba: row.repeat(16),
+        width: 32,
+        height: 16,
     };
     let jpeg = STANDARD.encode(
         tilo_image_codec::encode_now(&pixels, tilo_image_codec::Encoding::Jpeg { quality: 90 })
@@ -287,8 +288,8 @@ async fn signed_image_only_assessment_receives_one_reviewed_crop() {
     );
     let request = json!({
         "route":route, "observedAtMs":100, "request":"", "observations":[],
-        "image":{"id":"crop", "jpeg":jpeg, "width":2, "height":1,
-            "originalWidth":70,"originalHeight":50, "cropWidth":20, "cropHeight":10, "x":42,"y":4}
+        "image":{"id":"crop", "jpeg":jpeg, "width":32, "height":16,
+            "originalWidth":160,"originalHeight":128, "cropWidth":64, "cropHeight":32, "x":42,"y":4}
     });
     let mut result = json!({
         "state":"Two colored regions are visible.", "evidence":["crop"],"goals":[],
@@ -317,6 +318,13 @@ async fn signed_image_only_assessment_receives_one_reviewed_crop() {
     };
     assert_eq!(base64, &jpeg);
     assert_eq!(media_type, "image/jpeg");
+    let delivered = tilo_image_codec::decode_now(&STANDARD.decode(base64).unwrap(), None).unwrap();
+    assert_eq!((delivered.width, delivered.height), (32, 16));
+    let mut samples = delivered.rgba.chunks_exact(4).skip(8 * 32);
+    let left = samples.nth(8).unwrap();
+    let right = samples.nth(15).unwrap();
+    assert!(left[0] > 200 && left[1] < 50 && left[2] < 50);
+    assert!(right[0] < 50 && right[1] < 50 && right[2] > 200);
     assert!(text.contains("\"x\":42") && !text.contains(&jpeg));
     result["evidence"] = json!([]);
     paired
@@ -374,12 +382,14 @@ async fn signed_requests_do_not_authorize_more_evidence_or_model_issued_commands
     mismatched["next"]["target"] = json!("");
     let mut oversized = prepared();
     oversized["next"]["draft"] = json!("é".repeat(2049));
+    let mut empty = prepared();
+    empty["next"]["draft"] = json!("  \n");
     let mut bidi = prepared();
     bidi["state"] = json!("Left\u{202e}Right");
     let mut fabricated = prepared();
     fabricated["usedImage"] = json!(true);
     let failures = [
-        wrong, goal, extra, command, unknown, mismatched, oversized, bidi, fabricated,
+        wrong, goal, extra, command, unknown, mismatched, oversized, empty, bidi, fabricated,
     ];
     for (index, bad) in failures.into_iter().enumerate() {
         paired
@@ -389,6 +399,34 @@ async fn signed_requests_do_not_authorize_more_evidence_or_model_issued_commands
         assert!(!refusal.contains("private-sentinel") && !refusal.contains("Six pieces"));
         assert_eq!(paired.model.asked().len(), index.saturating_add(1));
     }
+    paired.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_is_not_evidence_that_the_work_is_finished() {
+    let paired = Paired::open().await;
+    let mut input = json!({
+        "route":paired.route().await, "observedAtMs":100, "request":"Check the export",
+        "observations":[]
+    });
+    let mut done = json!({
+        "state":"Export finished.", "evidence":[], "goals":[], "missing":"",
+        "next":{"kind":"done","summary":"Export complete.","target":"","check":"The file exists."}
+    });
+    paired
+        .model
+        .then(Reply::text(&json!({"result":done}).to_string()));
+    assert!(paired.assess(&input).await.is_err());
+
+    input["observations"] = json!([{"id":"result","kind":"resource","label":"Export",
+                                   "text":"Completed. File saved.","partial":false}]);
+    done["evidence"] = json!(["result"]);
+    paired
+        .model
+        .then(Reply::text(&json!({"result":done}).to_string()));
+    let answer = paired.assess(&input).await.unwrap();
+    assert_eq!(answer["next"]["kind"], "done");
+    assert_eq!(answer["evidence"], json!(["result"]));
     paired.close().await;
 }
 
