@@ -2877,10 +2877,23 @@ fn a_background_question_paints_and_accepts_a_press_over_an_open_window() {
             serde_json::json!({ "items": items }),
         );
     };
-    publish(serde_json::json!([background_question(&part)]));
+    let purpose = "Encrypt passwords and other secrets for storage on this device";
+    let mut question = background_question(&part);
+    question
+        .asked
+        .as_mut()
+        .expect("pending question")
+        .facts
+        .name = purpose.to_owned();
+    publish(serde_json::json!([question]));
     for _ in 0..6 {
         part.prepare_frame();
     }
+    assert!(part.says(purpose), "the full request stays visible");
+    assert!(
+        part.control_bounds("Allow").is_some(),
+        "the answer fits on a short button"
+    );
     let well = wells.well("p1").expect("the terminal has a well");
     let (x, y, w, h) = part.control_bounds("Don't allow").expect("decline");
     let (x, y) = (x + w / 2.0, y + h / 2.0);

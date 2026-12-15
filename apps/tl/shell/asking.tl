@@ -361,7 +361,12 @@ view question_body(key: Text, here: Bool, a: invocations.Asked, headline: Text) 
         and not a.destructive
     // The yes is named by the record, and a record that names none still says the plain
     // permission: a question never offers an answer whose only name is its own note.
-    let yes = if a.name != "" { a.name } else if a.verb != "" { a.verb } else { std.say("Allow") }
+    let answer = if a.name != "" { a.name } else { a.verb }
+    // A long request already shown in full above the answers gets a short button.
+    // Keep explicit destructive actions and distinct answers on their buttons.
+    let yes = if answer == "" or not a.destructive and answer == headline and answer.len() > 24 {
+        std.say("Allow")
+    } else { answer }
     stack(gap: .related) {
         asker(a)
         if headline != "" {

@@ -373,7 +373,16 @@ pub(super) fn described(
     descriptor: tilo_actions::ActionDescriptor,
     argument: &tilo_actions::remote::InvokeArgument,
 ) -> AskedFacts {
-    if let Some(draft) = super::rendered_draft(&descriptor, argument) {
+    if let Some(mut draft) = super::rendered_draft(&descriptor, argument) {
+        // A vault operation has nothing to review below its purpose. On a mixed
+        // form keep the indication that a secret goes with the public fields.
+        if draft
+            .fields
+            .iter()
+            .all(|field| field.value == tilo_actions::DraftValue::Withheld)
+        {
+            draft.fields.clear();
+        }
         facts.facts = draft
             .summary()
             .into_iter()
@@ -433,7 +442,15 @@ mod tests {
 
     /// What the person is asked of an action of `kind` with `risk`, its contract tagged `tags`.
     fn asked_of(kind: ActionKind, risk: RiskLevel, tags: &[&str]) -> AskedFacts {
-        let descriptor = tilo_actions::ActionDescriptor {
+        described(
+            AskedFacts::default(),
+            example(kind, risk, tags),
+            &tilo_actions::remote::InvokeArgument::None,
+        )
+    }
+
+    fn example(kind: ActionKind, risk: RiskLevel, tags: &[&str]) -> tilo_actions::ActionDescriptor {
+        tilo_actions::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
@@ -455,12 +472,26 @@ mod tests {
             input: tilo_actions::InputSpec::None,
             params: Vec::new(),
             view: None,
-        };
-        described(
-            AskedFacts::default(),
-            descriptor,
-            &tilo_actions::remote::InvokeArgument::None,
-        )
+        }
+    }
+
+    #[test]
+    fn a_secret_only_question_shows_its_purpose_without_placeholder_rows() {
+        use tilo_actions::{ActionParam, ParamType, remote::InvokeArgument};
+        let mut descriptor = example(ActionKind::Outside, RiskLevel::Low, &[]);
+        descriptor.params = vec![
+            ActionParam::required("salt", ParamType::Secret, "Salt"),
+            ActionParam::required("secret", ParamType::Secret, "Credential"),
+        ];
+        let args = InvokeArgument::Json(serde_json::Map::from_iter([
+            ("salt".into(), serde_json::json!("private salt")),
+            ("secret".into(), serde_json::json!("never display")),
+        ]));
+        descriptor.action_label = "Encrypt saved passwords".into();
+        let facts = described(AskedFacts::default(), descriptor, &args);
+        assert_eq!(facts.name, "Encrypt saved passwords");
+        assert!(facts.facts.is_empty());
+        assert!(facts.form.is_empty());
     }
 
     /// Telling another service something takes nothing away: its question is no warning that
