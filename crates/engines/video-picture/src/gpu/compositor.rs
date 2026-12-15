@@ -65,7 +65,7 @@ pub struct VideoCompositor {
     readback: Option<(wgpu::Buffer, u32, u32)>,
     /// Per-project custom WGSL compute pipelines compiled on demand and cached by source hash.
     /// `None` caches a failed compile so an invalid project shader falls back without retrying.
-    custom_shaders: std::collections::HashMap<u64, Option<wgpu::ComputePipeline>>,
+    custom_shaders: std::collections::HashMap<(u64, bool), Option<wgpu::ComputePipeline>>,
 }
 
 impl VideoCompositor {
@@ -362,6 +362,7 @@ impl VideoCompositor {
                 | "shader_editorial_paper"
                 | "shader_calm_wallpaper"
                 | "shader_custom"
+                | "shader_custom_overlay"
         ) {
             return None;
         }
@@ -378,23 +379,35 @@ impl VideoCompositor {
         Some(tex)
     }
 
-    fn ensure_custom_shader(&mut self, device: &wgpu::Device, wgsl: &str) -> Option<u64> {
+    fn ensure_custom_shader(
+        &mut self,
+        device: &wgpu::Device,
+        wgsl: &str,
+        is_overlay: bool,
+    ) -> Option<wgpu::ComputePipeline> {
         if wgsl.trim().is_empty() {
             return None;
         }
-        let hash = fnv1a_hash(wgsl.as_bytes());
-        if self.custom_shaders.contains_key(&hash) {
-            return Some(hash);
+        let key = (fnv1a_hash(wgsl.as_bytes()), is_overlay);
+        if let Some(pipeline) = self.custom_shaders.get(&key) {
+            return pipeline.clone();
         }
         let layout = &self.gpu.as_ref()?.pipeline_layout;
-        let base = include_str!("composite.wgsl");
-        let combined = base
-            .replacen("// __CUSTOM_SHADER_DEFS__", wgsl, 1)
-            .replacen(
-                "// __CUSTOM_SHADER_CALL__",
-                "return clamp(custom_shader(uv, px, t, primary, accent, fa, grain), vec3<f32>(0.0), vec3<f32>(1.0));",
-                1,
-            );
+        let (placeholder, call) = if is_overlay {
+            (
+                "/* overlay */ vec4<f32>(0.0)",
+                "custom_overlay(uv, px, t, base, primary, accent, fa, grain)",
+            )
+        } else {
+            (
+                "/* generator */ primary + vec3<f32>(grain)",
+                "custom_shader(uv, px, t, primary, accent, fa, grain)",
+            )
+        };
+        // Install the call first so project comments cannot shadow the placeholder.
+        let combined = include_str!("composite.wgsl")
+            .replacen(placeholder, call, 1)
+            .replacen("// __CUSTOM_SHADER_DEFS__", wgsl, 1);
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("video-composite-custom"),
@@ -409,30 +422,36 @@ impl VideoCompositor {
             cache: None,
         });
         let validation_err = poll_error_scope(device, guard.pop());
-        if let Some(err) = validation_err {
+        let compiled = if let Some(err) = validation_err {
             tracing::warn!(error = %err, "custom project WGSL shader failed validation; falling back");
-            self.custom_shaders.insert(hash, None);
+            None
         } else {
-            if self.custom_shaders.len() >= 16 {
-                self.custom_shaders.clear();
-            }
-            self.custom_shaders.insert(hash, Some(pipeline));
+            Some(pipeline)
+        };
+        // Bound failed compiles too. Callers retain handles for this frame
+        // so evicting entries cannot change layers already resolved.
+        if self.custom_shaders.len() >= 16 {
+            self.custom_shaders.clear();
         }
-        Some(hash)
+        self.custom_shaders.insert(key, compiled.clone());
+        compiled
     }
 
     fn resolve_custom_shaders(
         &mut self,
         device: &wgpu::Device,
         layers: &[Layer],
-    ) -> Vec<Option<u64>> {
+    ) -> Vec<Option<wgpu::ComputePipeline>> {
         layers
             .iter()
-            .map(|l| {
-                l.shape
-                    .as_ref()
-                    .filter(|s| s.kind == "shader_custom" && !s.shader_wgsl.trim().is_empty())
-                    .and_then(|s| self.ensure_custom_shader(device, &s.shader_wgsl))
+            .map(|layer| {
+                let shape = layer.shape.as_ref()?;
+                let overlay = match shape.kind.as_str() {
+                    "shader_custom_overlay" => true,
+                    "shader_custom" => false,
+                    _ => return None,
+                };
+                self.ensure_custom_shader(device, &shape.shader_wgsl, overlay)
             })
             .collect()
     }
@@ -477,7 +496,7 @@ impl VideoCompositor {
             .collect();
 
         // Ensure any per-project custom WGSL shaders are compiled and cached before borrowing `gpu`.
-        let custom_keys = self.resolve_custom_shaders(device, layers);
+        let custom_pipelines = self.resolve_custom_shaders(device, layers);
 
         // With no layers the frame is letterbox black, but one clearing pass still
         // has to run so the accumulation is not stale.
@@ -549,10 +568,8 @@ impl VideoCompositor {
                 label: Some("video-composite-layer"),
                 timestamp_writes: None,
             });
-            let pipe = custom_keys
+            let pipe = custom_pipelines
                 .get(idx)
-                .and_then(|k| *k)
-                .and_then(|k| self.custom_shaders.get(&k))
                 .and_then(Option::as_ref)
                 .unwrap_or(&gpu.layer_pipeline);
             pass.set_pipeline(pipe);
@@ -686,6 +703,7 @@ fn layer_params(
         Some("shader_editorial_paper") => 5.0_f32,
         Some("shader_calm_wallpaper") => 6.0_f32,
         Some("shader_custom") => 7.0_f32,
+        Some("shader_custom_overlay") => 8.0_f32,
         _ => 0.0_f32,
     };
     if shader_mode > 0.5
@@ -1119,6 +1137,53 @@ mod framing_tests {
         ) -> Option<SourceTexture> {
             None
         }
+    }
+
+    #[test]
+    fn overlay_samples_the_lower_track_and_respects_alpha() {
+        // One program supplies both entry points. The generator paints red
+        // and blue halves. The overlay reflects the blue half over the red
+        // one, with alpha animated by source time.
+        let source = "
+            fn custom_shader(uv: vec2f, px: vec2u, t: f32, primary: vec3f,
+                             accent: vec3f, fa: f32, grain: f32) -> vec3f {
+                return select(vec3f(1,0,0), vec3f(0,0,1), uv.x > 0.5);
+            }
+            fn custom_overlay(uv: vec2f, px: vec2u, t: f32, base: vec3f, primary: vec3f,
+                              accent: vec3f, fa: f32, grain: f32) -> vec4f {
+                return vec4f(sample_backdrop(vec2f(1.0 - uv.x, uv.y)), t * base.r);
+            }";
+        let mut comp = HeadlessCompositor::new().expect("needs a wgpu adapter");
+        let mut project = Project::new("reflection");
+        for (index, kind) in [(1, "shader_custom"), (2, "shader_custom_overlay")] {
+            let id = uuid::Uuid::new_v4();
+            let track = uuid::Uuid::new_v4();
+            project.tracks.push(Track {
+                id: track,
+                kind: TrackKind::Video,
+                index,
+                ..Default::default()
+            });
+            let mut shape = video_edit::model::ShapeSource::new(kind);
+            shape.shader_wgsl = source.into();
+            project.media.push(MediaItem {
+                id,
+                kind: MediaKind::Shape,
+                duration: 2.0,
+                shape: Some(shape),
+                ..Default::default()
+            });
+            project.add_clip(track, id, 0.0).expect("shape clip");
+        }
+        let rgba = comp.frame(&project, 0.5, 64, 32, &mut NoFrames);
+        let [r, g, b, a, ..] = rgba[..] else {
+            panic!("missing frame");
+        };
+        assert!((127..=128).contains(&r) && (127..=128).contains(&b));
+        assert_eq!((g, a), (0, 255));
+        assert_eq!(rgba.last_chunk::<4>(), Some(&[0, 0, 255, 255]));
+        let opaque = comp.frame(&project, 1.0, 64, 32, &mut NoFrames);
+        assert_eq!(opaque.first_chunk::<4>(), Some(&[0, 0, 255, 255]));
     }
 
     #[test]

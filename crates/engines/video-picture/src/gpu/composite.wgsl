@@ -72,7 +72,7 @@ struct Params {
     tone_ext: vec4<f32>,
     // 3D perspective + live procedural shader — x: tilt_x rad (pitch),
     // y: tilt_y rad (yaw), z: shader_mode (0 off, 1 mesh, 2 grid_3d, 3 bauhaus_kinetic,
-    // 4 studio_ember, 5 editorial_paper, 6 calm_wallpaper, 7 custom_wgsl),
+    // 4 studio_ember, 5 editorial_paper, 6 calm_wallpaper, 7 custom_wgsl, 8 custom_overlay),
     // w: clip-local time in seconds.
     persp_3d: vec4<f32>,
     // per effect — x: kind, y: amount
@@ -336,6 +336,16 @@ fn bayer4(px: vec2<u32>) -> f32 {
     return (m + 0.5) / 16.0;
 }
 
+// Read the composite below the current layer in normalized frame coordinates.
+// The sampler is bilinear and clamps to the edge. Never expose an earlier
+// frame's accumulation when this is the bottom layer.
+fn sample_backdrop(uv: vec2<f32>) -> vec3<f32> {
+    if (p.frame.z < 0.5) {
+        return vec3<f32>(0.0);
+    }
+    return textureSampleLevel(prev_tex, samp, uv, 0.0).rgb;
+}
+
 // __CUSTOM_SHADER_DEFS__
 
 // Time-animated procedural studio backdrops evaluated live per frame on the GPU.
@@ -437,9 +447,23 @@ fn eval_procedural_shader(
         return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
     } else {
         // Per-project custom WGSL shader hook (compiled dynamically for `shader_custom`).
-        // __CUSTOM_SHADER_CALL__
-        return clamp(primary + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
+        return clamp(/* generator */ primary + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
     }
+}
+
+// Per-project custom overlay / transition hook (`shader_custom_overlay`):
+// receives `base` (accumulated frame underneath) and returns straight RGBA.
+fn eval_custom_overlay(
+    uv: vec2<f32>,
+    px: vec2<u32>,
+    t: f32,
+    base: vec3<f32>,
+    primary: vec3<f32>,
+    accent: vec3<f32>,
+    fa: f32,
+) -> vec4<f32> {
+    let grain = (hash12(vec2<f32>(f32(px.x), f32(px.y)) + vec2<f32>(t * 17.3, t * 9.7)) - 0.5) * 0.022;
+    return /* overlay */ vec4<f32>(0.0);
 }
 
 // Exact signed distance to a rounded rectangle centred at the origin,
@@ -597,7 +621,19 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     var col: vec3<f32>;
     let clamped_fit = clamp(fit, vec2<f32>(0.0), vec2<f32>(1.0));
     let shader_mode = i32(p.persp_3d.z + 0.5);
-    if (shader_mode > 0) {
+    if (shader_mode == 8) {
+        let ov = eval_custom_overlay(
+            uv,
+            gid.xy,
+            p.persp_3d.w,
+            base,
+            p.palette.rgb,
+            p.border_color.rgb,
+            fa,
+        );
+        col = clamp(ov.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+        cov = cov * clamp(ov.a, 0.0, 1.0);
+    } else if (shader_mode > 0) {
         col = eval_procedural_shader(
             uv,
             gid.xy,

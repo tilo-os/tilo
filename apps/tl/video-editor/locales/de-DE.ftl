@@ -3390,6 +3390,7 @@ d-jwgfwfqk = Form hinzufügen
     .w-editorial-paper = Redaktionspapier
     .w-calm-wallpaper = Ruhiger Hintergrund
     .w-custom-shader = Eigener Shader
+    .w-custom-overlay = Eigene Überlagerung
     .w-pointer-cursor = Mauszeiger
     .w-triangle = Dreieck
 

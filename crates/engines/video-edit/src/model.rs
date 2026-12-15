@@ -978,8 +978,11 @@ pub struct ShapeSource {
     /// Corner radius as a fraction of the shape's shorter side (`0.0` = sharp).
     #[serde(default = "default_shape_radius")]
     pub corner_radius: f64,
-    /// Optional per-project custom WGSL shader source for `kind == "shader_custom"`.
-    /// Must define `fn custom_shader(uv: vec2<f32>, px: vec2<u32>, t: f32, primary: vec3<f32>, accent: vec3<f32>, fa: f32, grain: f32) -> vec3<f32>`.
+    /// Project WGSL. A `shader_custom` generator defines
+    /// `fn custom_shader(uv: vec2<f32>, px: vec2<u32>, t: f32, primary: vec3<f32>, accent: vec3<f32>, fa: f32, grain: f32) -> vec3<f32>`.
+    /// A `shader_custom_overlay` defines `custom_overlay` with an extra `base: vec3<f32>`
+    /// after `t` (the RGB underneath), returning straight RGBA as `vec4<f32>`.
+    /// Both can call `sample_backdrop(uv)` at normalized frame coordinates.
     #[serde(default)]
     pub shader_wgsl: String,
 }

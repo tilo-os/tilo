@@ -88,7 +88,7 @@ type Media (title: name, untitled: "Untitled source") {
     shape_kind: Text = "rect"
     /// Shape stroke width (fraction of frame height).
     stroke_width: Float = 0.0
-    /// Optional per-project custom WGSL shader source for `shape_kind == "shader_custom"`.
+    /// Optional project WGSL for a custom generator or overlay.
     shader_wgsl: Text = ""
 
     search {
@@ -3576,6 +3576,8 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
         std.say("Editorial paper")
     } else if shape_kind == "shader_calm_wallpaper" {
         std.say("Calm wallpaper")
+    } else if shape_kind == "shader_custom_overlay" {
+        std.say("Custom overlay")
     } else if shape_kind == "shader_custom" {
         std.say("Custom shader")
     } else if shape_kind == "cursor" {
@@ -3593,6 +3595,7 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
         or shape_kind == "shader_editorial_paper"
         or shape_kind == "shader_calm_wallpaper"
         or shape_kind == "shader_custom"
+        or shape_kind == "shader_custom_overlay"
     let m = p.media.insert(
         Media(
             name: label,
@@ -3638,7 +3641,7 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
     m
 }
 
-/// Attaches per-project custom WGSL source to a `shader_custom` shape media item.
+/// Attaches project WGSL to a custom generator or overlay.
 action set_shader_wgsl(m: Media, wgsl: Text) (did: "updated custom shader") {
     m.shader_wgsl = wgsl
 }
