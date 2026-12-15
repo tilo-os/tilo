@@ -330,6 +330,9 @@
           "press_any": [
             "Done"
           ]
+        },
+        {
+          "must_not": ["Done"]
         }
       ]
     },
@@ -346,14 +349,27 @@
           "wait_for": "Done"
         },
         {
-          "press_any": [
-            "Paper"
-          ]
+          "window_frames": true
+        },
+        {
+          "hover": "Paper"
+        },
+        {
+          "window_frames": true
+        },
+        {
+          "click": "Paper"
+        },
+        {
+          "count": {"see": "Paper", "is": 2}
         },
         {
           "press_any": [
             "Done"
           ]
+        },
+        {
+          "must_not": ["Done"]
         }
       ]
     },
@@ -370,19 +386,21 @@
           "wait_for": "Done"
         },
         {
-          "press_any": [
-            "One page"
-          ]
+          "click": "One page"
         },
         {
-          "press_any": [
-            "Two pages"
-          ]
+          "click": "Two pages"
+        },
+        {
+          "must_not": ["One page"]
         },
         {
           "press_any": [
             "Done"
           ]
+        },
+        {
+          "must_not": ["Done"]
         }
       ]
     },
@@ -399,19 +417,21 @@
           "wait_for": "Done"
         },
         {
-          "press_any": [
-            "Two pages"
-          ]
+          "click": "Two pages"
         },
         {
-          "press_any": [
-            "Scrolled"
-          ]
+          "click": "Scrolled"
+        },
+        {
+          "must_not": ["Two pages"]
         },
         {
           "press_any": [
             "Done"
           ]
+        },
+        {
+          "must_not": ["Done"]
         },
         {
           "key": "ArrowDown"
@@ -431,19 +451,21 @@
           "wait_for": "Done"
         },
         {
-          "press_any": [
-            "Scrolled"
-          ]
+          "click": "Scrolled"
         },
         {
-          "press_any": [
-            "One page"
-          ]
+          "click": "One page"
+        },
+        {
+          "must_not": ["Scrolled"]
         },
         {
           "press_any": [
             "Done"
           ]
+        },
+        {
+          "must_not": ["Done"]
         }
       ]
     },
