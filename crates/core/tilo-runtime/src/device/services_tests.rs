@@ -4182,6 +4182,25 @@ fn a_secret_argument_is_kept_out_of_every_invocation_record() {
         Some(vec!["key".to_owned()]),
         "a model provider's key is declared secret, and its provider is not"
     );
+    // The desktop can ask for a vault save before the device key service sees it.
+    // Its approval and history must not expose even a prefix of a vault field.
+    for (action, field) in [
+        (tilo_device_identity::login::SEAL_VAULT, "plain"),
+        (tilo_device_identity::login::OPEN_VAULT, "sealed"),
+    ] {
+        let request = ask(
+            tilo_device_identity::login::PROVIDER,
+            tilo_device_identity::login::RESOURCE,
+            action,
+            json!({"salt": "salt-canary", "account": "user-canary", (field): "vault-canary"}),
+        );
+        let declared = secrets(&request.target).expect("the device action is described");
+        let (public, held) =
+            tilo_actions::remote::secret_arguments::without_secrets(&request, &declared);
+        assert_eq!(held.len(), 3);
+        assert!(!serde_json::to_string(&public).unwrap().contains("canary"));
+    }
+
     let vault_keep = RemoteActionTarget {
         provider: "so.tilo.vault".to_owned(),
         address: ActionAddress::new("vault.item", "keep"),

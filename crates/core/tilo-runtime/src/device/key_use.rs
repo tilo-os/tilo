@@ -181,15 +181,17 @@ pub(crate) fn answer(action: &str, args: &Value, key: &SigningKey) -> Result<Val
 /// How the device's own actions list these, for the catalogue.
 pub(crate) fn descriptors() -> Vec<tilo_actions::ActionDescriptor> {
     use super::ticket::descriptor;
+    // The general action broker can ask before the device's own key approval.
+    // Only the purpose belongs in either prompt or the workspace's call history.
     let vault = |name: &'static str, what: &'static str| {
         [
             ActionParam::required(
                 "salt",
-                ParamType::Text,
+                ParamType::Secret,
                 "The person's own salt, 32 bytes in hex.",
             ),
-            ActionParam::required("account", ParamType::Text, "The person's account."),
-            ActionParam::required(name, ParamType::Text, what),
+            ActionParam::required("account", ParamType::Secret, "The person's account."),
+            ActionParam::required(name, ParamType::Secret, what),
         ]
     };
     vec![
