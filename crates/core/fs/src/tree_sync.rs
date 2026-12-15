@@ -302,6 +302,9 @@ pub enum Waiting {
     Unsent,
     /// The folder names files whose details neither this computer nor the workspace holds.
     Lacking,
+    /// A sync of what this computer keeps for the folder failed, so its last changes may not be
+    /// on the disk: it takes no more changes until it starts again, which checks what it kept.
+    Unsaved,
 }
 
 /// Why the workspace did not take a write of this device's to a folder's tree.
@@ -375,7 +378,10 @@ impl Status {
     /// The state these facts say.
     #[must_use]
     pub fn folder_state(&self) -> FolderState {
-        if self.paused {
+        // Changes made here not being kept matters whatever else the folder is doing.
+        if self.stuck.first() == Some(&Waiting::Unsaved) {
+            FolderState::Stuck
+        } else if self.paused {
             FolderState::Paused
         } else if self.waiting_for_workspace {
             FolderState::WaitingForWorkspace
@@ -699,6 +705,7 @@ impl TreeSync {
             status: Arc::clone(&status),
             local_counted: None,
         };
+        sync.wake_on_failed_sync();
         let task = tokio::spawn(sync.run());
         Ok(Self {
             namespace,
@@ -1303,8 +1310,11 @@ impl Sync {
     /// Keep where each record of the tree stood at the workspace when this device last merged
     /// it, beside the documents: a restarted holder asks each record only what changed since,
     /// rather than reading everything the workspace holds of it again.
+    ///
+    /// Not once a sync failed: the journals then keep no merge, and a record kept as standing
+    /// past changes this disk never held would never ask for them again.
     fn keep_records(&mut self) {
-        if !self.records_changed {
+        if !self.records_changed || self.unsaved() {
             return;
         }
         let records: BTreeMap<TreeChunk, Vec<[u8; 32]>> = self
@@ -1413,6 +1423,31 @@ impl Sync {
             why.push(Waiting::Lacking);
         }
         why
+    }
+
+    /// Wake this task when a sync of the folder's content or its journals fails, so the folder
+    /// says so at once rather than with the next change.
+    fn wake_on_failed_sync(&self) {
+        let failures = std::iter::once(self.kept.sync_failed())
+            .chain(self.content.as_ref().map(|content| content.sync_failed()));
+        for mut failed in failures {
+            let wake = Arc::clone(&self.wake);
+            tokio::spawn(async move {
+                if failed.wait_for(|failed| *failed).await.is_ok() {
+                    wake.notify_one();
+                }
+            });
+        }
+    }
+
+    /// Whether a sync of the folder's content or its journals failed: nothing changed here is
+    /// kept from then on, whatever else waits.
+    fn unsaved(&self) -> bool {
+        *self.kept.sync_failed().borrow()
+            || self
+                .content
+                .as_ref()
+                .is_some_and(|content| *content.sync_failed().borrow())
     }
 
     /// Ask the peer for record `chunk` of the tree, and to take part in its channel.
@@ -2142,6 +2177,9 @@ impl Sync {
             .values()
             .find_map(|held| held.refused.final_reason())
             .map(ToString::to_string);
+        if self.unsaved() {
+            status.stuck.insert(0, Waiting::Unsaved);
+        }
         status.host_lacks = self.peer.host_lacks();
         status.state = status.folder_state();
         drop(status);
@@ -2296,30 +2334,22 @@ fn journaled_write(
 type Written = [u64; 2];
 
 /// Make the content writes and the journal frames `writes` wait for durable, as a mount's
-/// barrier does: the content first, then the journals that name it. Each that no sync published
-/// yet is synced here, and its own sync's answer ends the wait: a sync under way that fails, or a
-/// checkpoint that publishes nothing, never leaves the push waiting.
+/// barrier does: the content first, then the journals that name it. Each waits for a sync under
+/// way and then syncs here what that one did not cover; a failed sync errors the wait, so the
+/// push never waits for good.
 async fn durable(
     content: Option<&Arc<crate::ContentStore>>,
     kept: &Arc<KeptDocuments>,
     writes: &[(crate::namespace::ResourceWrite, Written)],
 ) -> std::io::Result<()> {
-    let bytes = writes
-        .iter()
-        .map(|(_, [bytes, _])| *bytes)
-        .max()
-        .unwrap_or(0);
-    let frames = writes
-        .iter()
-        .map(|(_, [_, frames])| *frames)
-        .max()
-        .unwrap_or(0);
+    let bytes = writes.iter().map(|(_, [bytes, _])| *bytes).max();
+    let frames = writes.iter().map(|(_, [_, frames])| *frames).max();
     let (content, kept) = (content.cloned(), Arc::clone(kept));
     tokio::task::spawn_blocking(move || {
-        if let Some(content) = &content {
-            content.files().durable_up_to(bytes)?;
+        if let (Some(content), Some(bytes)) = (content, bytes) {
+            content.sync_up_to(bytes)?;
         }
-        kept.sync_up_to(frames)
+        kept.sync_up_to(frames.unwrap_or(0))
     })
     .await?
 }
@@ -4020,6 +4050,71 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// A folder whose content store failed to sync says so first, whatever else it is doing,
+    /// and nothing written to it after is kept or answered as on the disk.
+    #[tokio::test]
+    async fn a_folder_whose_store_failed_to_sync_says_its_changes_are_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let workspace = Arc::new(Empty(tell));
+        let files = dir.path().join("files");
+        let store = Arc::new(
+            crate::ContentStore::open_with_files(dir.path().join("blobs"), &files)
+                .await
+                .unwrap(),
+        );
+        store.set_sync_writes(false);
+        let sync = TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [1; 32],
+            person: Some([2; 32]),
+            kept_at: dir.path().join("tree"),
+            documents: Arc::clone(&workspace) as Arc<dyn Records>,
+            writer: Box::new(Unanswered(Arc::new(std::sync::atomic::AtomicUsize::new(0)))),
+            peer: workspace,
+            content: Some(Arc::clone(&store)),
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        sync.set_paused(true);
+        store
+            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 8))
+            .unwrap();
+        // The write began a pack, whose name the sync puts on the disk: with the directory moved
+        // away meanwhile, that sync fails.
+        let (packs, aside) = (files.join("packs"), dir.path().join("aside"));
+        std::fs::rename(&packs, &aside).unwrap();
+        assert!(store.sync_pending().is_err(), "the sync fails");
+        std::fs::rename(&aside, &packs).unwrap();
+        let mut changes = sync.status_changes();
+        let told = tokio::time::timeout(
+            tilo_test_env::hang_bound(),
+            changes.wait_for(|status| status.stuck.first() == Some(&Waiting::Unsaved)),
+        )
+        .await
+        .is_ok_and(|told| told.is_ok());
+        assert!(
+            told,
+            "the folder never said its changes are not saved: {:?}",
+            sync.status()
+        );
+        assert_eq!(
+            sync.status().state,
+            FolderState::Stuck,
+            "a paused folder whose changes are not saved says so"
+        );
+        assert!(
+            store
+                .write_new_content_inline(&crate::test_bytes::pseudo(1024, 9))
+                .is_err()
+                && store.sync_pending().is_err(),
+            "a write after the failed sync was answered as saved"
+        );
     }
 
     /// A first tree of thousands of files going out, and counted, lets go of the namespace

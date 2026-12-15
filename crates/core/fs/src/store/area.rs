@@ -415,7 +415,11 @@ pub struct FileArea {
     /// Held while the bytes the log names are synced before it ([`Self::make_durable`]), so
     /// nothing makes a record durable while another still syncs its bytes.
     durability: Mutex<()>,
-    /// The commits to the log, and how many of them are on the disk with the bytes they name.
+    /// Held shared by an fsync outside a barrier until its failure is told
+    /// ([`Generations::fail`]), and alone by a barrier once its own syncs ended: a failure the
+    /// one took from the file the other synced too is told before the barrier answers for it.
+    outside: std::sync::RwLock<()>,
+    /// The commits to the log, and how many of them a sync made durable.
     pub(crate) generations: Generations,
     /// Held across a compaction of the packs, so one runs at a time.
     compacting: Mutex<()>,
@@ -426,11 +430,6 @@ pub struct FileArea {
     /// written: the data half of that barrier. Only a store syncing on a window adds to it;
     /// [`Self::sync_written`] fsyncs them before the index that names them.
     written: Mutex<Vec<AreaKey>>,
-    /// Why a sync of the area failed, once one did ([`Self::fail`]).
-    failed: std::sync::OnceLock<String>,
-    /// Run once by the next barrier between syncing the data and syncing the log.
-    #[cfg(test)]
-    before_log_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Bytes opening hashed to check the log's tail ([`check_tail`]).
     #[cfg(test)]
     tail_hashed: u64,
@@ -627,10 +626,13 @@ pub(crate) mod power {
 }
 
 impl FileArea {
+    /// Sync `file` outside a barrier: a failure fails the area ([`Generations::fail`]), as the
+    /// pages it dropped may hold what a later barrier would answer for.
     fn sync(&self, file: &File) -> io::Result<()> {
-        self.check()?;
+        self.generations.check()?;
         if self.durable {
-            sync_data(file).inspect_err(|error| self.fail(error))
+            let _outside = self.outside.read_recover();
+            sync_data(file).inspect_err(|error| self.generations.fail(error))
         } else {
             Ok(())
         }
@@ -642,19 +644,12 @@ impl FileArea {
     /// area syncs nothing more and answers nothing as on the disk until it is opened again,
     /// which checks what its log names against the disk.
     fn fail(&self, error: &io::Error) {
-        if self.failed.set(error.to_string()).is_ok() {
-            tracing::error!(%error, "a sync of the content area failed: it keeps nothing more until it opens again");
-        }
+        self.generations.fail(error);
     }
 
     /// Whether the area may still sync: not once a sync failed ([`Self::fail`]).
     fn check(&self) -> io::Result<()> {
-        self.failed.get().map_or(Ok(()), |why| {
-            Err(io::Error::other(format!(
-                "a sync of the content area failed ({why}): what it held may not be on the disk, \
-                 and it keeps nothing more until it is opened again"
-            )))
-        })
+        self.generations.check()
     }
 
     fn database(&self) -> io::Result<Arc<Database>> {
@@ -773,13 +768,11 @@ impl FileArea {
             }),
             checkpoints: Mutex::new(()),
             durability: Mutex::new(()),
+            outside: std::sync::RwLock::new(()),
             generations: Generations::default(),
             compacting: Mutex::new(()),
             checkpointed: AtomicU64::new(0),
             written: Mutex::new(Vec::new()),
-            failed: std::sync::OnceLock::new(),
-            #[cfg(test)]
-            before_log_sync: Mutex::new(None),
             #[cfg(test)]
             tail_hashed,
         };
@@ -945,6 +938,8 @@ impl FileArea {
             .removes_inline()
             .iter()
             .any(|key| self.has_inline(key));
+        // A store whose sync failed takes nothing more: no write after is answered as kept.
+        self.generations.check()?;
         let Some(kept) = log.as_mut() else {
             let mut overlay = Overlay::default();
             overlay.record(write, &mut std::iter::empty(), &mut std::iter::empty());
@@ -996,19 +991,6 @@ impl FileArea {
         Ok(())
     }
 
-    /// Make every commit up to `written` durable with the bytes it names: at once when a sync
-    /// published it, otherwise by a sync made here, which waits for any under way and then takes
-    /// what that one left or put back.
-    ///
-    /// # Errors
-    /// The bytes or the log could not be synced.
-    pub(crate) fn durable_up_to(&self, written: u64) -> io::Result<()> {
-        if self.generations.covers(written) {
-            return Ok(());
-        }
-        self.make_durable()
-    }
-
     /// Make every commit so far durable: the bytes the log names, then the log. Commits go on
     /// meanwhile; one that names bytes not yet on the disk is left to the next call.
     ///
@@ -1021,9 +1003,18 @@ impl FileArea {
     /// The bytes or the log could not be synced, and the area keeps nothing more
     /// ([`Self::fail`]); or an earlier sync failed.
     fn make_durable(&self) -> io::Result<()> {
-        let _one = self.durability.lock_recover();
-        self.check()?;
-        let (unsynced, current, (segments, names), (marks, written), dir) = {
+        let _one = match self.durability.try_lock() {
+            Ok(one) => one,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                tracing::trace!("a sync waits for the one under way");
+                self.durability.lock_recover()
+            }
+        };
+        // After a failed sync nothing is answered as on the disk, marked checked or written
+        // into the database: the next start checks the log against the disk.
+        self.generations.check()?;
+        let (unsynced, current, (segments, names), marks, dir) = {
             let mut log = self.log.lock_recover();
             let Some(kept) = log.as_mut() else {
                 return Ok(());
@@ -1040,22 +1031,18 @@ impl FileArea {
                 None
             };
             let segments = kept.take_unsynced_segments();
-            // Every commit counted so far is in what this takes: commits count under this lock.
-            let marks = (kept.take_unmarked(), self.generations.written());
+            let marks = kept.take_unmarked();
             (unsynced, current, segments, marks, kept.dir().to_path_buf())
         };
-        let _syncs = tracing::trace_span!("area.sync_log").entered();
         let synced = self.sync_unsynced(&unsynced).and_then(|()| {
-            #[cfg(test)]
-            {
-                let hook = self.before_log_sync.lock_recover().take();
-                if let Some(hook) = hook {
-                    hook();
-                }
-            }
+            let _syncs = tracing::trace_span!("area.sync_log").entered();
             for (_, segment) in &segments {
                 sync_data(segment)?;
             }
+            // An fsync outside this barrier may have taken the failure of a file this synced:
+            // it is told before anything here is answered for.
+            drop(self.outside.write_recover());
+            self.generations.check()?;
             // Every byte the frames of the segments sealed before this took name is on the disk
             // now: opening need not check them.
             let marked = self
@@ -1075,9 +1062,8 @@ impl FileArea {
         }
         // Nothing it took is synced again: the next sync of the same files could answer
         // success for pages the disk dropped.
-        match &synced {
-            Ok(()) => self.generations.synced(written),
-            Err(error) => self.fail(error),
+        if let Err(error) = &synced {
+            self.generations.fail(error);
         }
         synced
     }
@@ -1098,6 +1084,7 @@ impl FileArea {
     fn checkpoint_holding(&self, _one: MutexGuard<'_, ()>) -> io::Result<()> {
         let _checkpoints = tracing::trace_span!("area.checkpoint").entered();
         let durability = self.durability.lock_recover();
+        self.generations.check()?;
         let left = self.overlay.read_recover().checkpointing.clone();
         let (layer, unsynced) = if let Some(layer) = left {
             (layer, self.take_unsynced())
@@ -1125,11 +1112,13 @@ impl FileArea {
         };
         // Each byte the layer names was noted before its record was committed, so it is in what
         // was just taken, or a barrier this waited for synced it.
-        if let Err(error) = self.check().and_then(|()| self.sync_unsynced(&unsynced)) {
-            self.fail(&error);
+        if let Err(error) = self.sync_unsynced(&unsynced) {
+            self.generations.fail(&error);
             return Err(error);
         }
         drop(durability);
+        drop(self.outside.write_recover());
+        self.generations.check()?;
         if !layer.is_empty() {
             let mut txn = self.database()?.begin_write().map_err(db_error)?;
             txn.set_durability(redb::Durability::Immediate)
@@ -1459,7 +1448,9 @@ impl FileArea {
             // records of other closes into that pack durable, which this sync may not cover.
             let new_pack = self.lock().packs_dir_unsynced;
             if new_pack {
-                tilo_files::native::atomic::sync_directory(&self.packs)?;
+                let _outside = self.outside.read_recover();
+                tilo_files::native::atomic::sync_directory(&self.packs)
+                    .inspect_err(|error| self.generations.fail(error))?;
             }
             Ok::<_, io::Error>(())
         })();
@@ -3286,14 +3277,23 @@ pub(crate) mod tests {
         for version in before {
             adopt_version(&area, version);
         }
-        let closing = Arc::clone(&area);
-        let during = during.to_vec();
-        *area.before_log_sync.lock_recover() = Some(Box::new(move || {
-            for version in &during {
-                adopt_version(&closing, version);
+        // The barrier is held once it synced the data it took and before it syncs the log, and
+        // the rest close meanwhile.
+        let hold = crate::sync_hold::Hold::at("area.sync_log");
+        std::thread::scope(|scope| {
+            let barrier = scope.spawn(|| hold.run(|| area.sync_written()));
+            let seen = hold.next();
+            for version in during {
+                adopt_version(&area, version);
             }
-        }));
-        assert!(area.sync_written().unwrap());
+            hold.release();
+            assert_eq!(
+                seen,
+                Some(crate::sync_hold::Seen::Held),
+                "the barrier is held"
+            );
+            assert!(barrier.join().unwrap().unwrap());
+        });
         let cut = dir.path().join("cut");
         left_by_a_power_cut(&live, &cut);
         every_record_names_bytes_on_disk(&cut);

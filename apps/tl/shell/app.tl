@@ -1068,7 +1068,11 @@ fn folder_line(f: device.Folder) -> Text {
 
 /// Why a folder's changes wait, from the reason the folder gives, in this package's words.
 fn stuck_reason(f: device.Folder, server: Text) -> Text {
-    if f.stuck == "unopened" {
+    if f.stuck == "unsaved" {
+        std.say(
+            "this computer couldn't confirm your latest changes were saved to its disk. Restart it so it can check them and save again",
+        )
+    } else if f.stuck == "unopened" {
         std.say("{server} hasn't said which files it holds yet")
     } else if f.stuck == "unanswered" {
         std.say("{server} hasn't answered for some files yet")

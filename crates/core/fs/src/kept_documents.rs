@@ -68,9 +68,7 @@ pub struct KeptDocuments {
     /// Whether a frame was added since the last [`Self::sync`]: a sync with nothing new to sync
     /// touches no file, so a mount's window costs nothing while nothing is written.
     unsynced: AtomicBool,
-    /// Why a sync of the journals failed, once one did ([`Self::sync`]).
-    failed: std::sync::OnceLock<String>,
-    /// The frames appended, and how many of them are on the disk.
+    /// The frames appended, and how many of them a sync made durable ([`Self::sync`]).
     pub(crate) generations: Generations,
     /// The journals asked for and written, so changes made while one is written go out together
     /// in the next ([`Self::journal`]).
@@ -156,7 +154,6 @@ impl KeptDocuments {
             heads: Mutex::default(),
             keep: Mutex::default(),
             unsynced: AtomicBool::new(true),
-            failed: std::sync::OnceLock::new(),
             generations: Generations::default(),
             group: Mutex::default(),
             grouped: Condvar::new(),
@@ -291,8 +288,11 @@ impl KeptDocuments {
     /// a change its own disk lost.
     ///
     /// # Errors
-    /// The file cannot be written.
+    /// The file cannot be written, or a sync of the journals failed.
     pub fn keep_records(&self, records: &BTreeMap<TreeChunk, Vec<[u8; 32]>>) -> io::Result<()> {
+        // A journal that failed to sync keeps no merge: records standing past it would never
+        // ask for those changes again.
+        self.generations.check()?;
         let mut text = String::new();
         for (chunk, heads) in records {
             text.push_str(&chunk.to_string());
@@ -540,6 +540,8 @@ impl KeptDocuments {
     /// write per journal.
     fn append_intents(&self, kept: &mut Heads, intents: &[Intent]) -> io::Result<()> {
         let _appends = tracing::trace_span!("journal.intents").entered();
+        // Journals whose sync failed take nothing more: no write after is answered as kept.
+        self.generations.check()?;
         let mut by_chunk: BTreeMap<TreeChunk, Vec<u8>> = BTreeMap::new();
         for intent in intents {
             let bytes = by_chunk.entry(intent.chunk).or_default();
@@ -556,8 +558,8 @@ impl KeptDocuments {
         }
         for (chunk, bytes) in by_chunk {
             append_bytes(&self.dir, kept, chunk, &bytes)?;
-            self.generations.wrote();
             self.unsynced.store(true, Ordering::Release);
+            self.generations.wrote();
         }
         Ok(())
     }
@@ -565,6 +567,7 @@ impl KeptDocuments {
     /// Write `frames` to their journals, in order, recording each document's heads as its frame
     /// lands. A frame that fails leaves its heads unrecorded, so the next pass writes it again.
     fn append(&self, kept: &mut Heads, frames: Vec<Frame>) -> io::Result<()> {
+        self.generations.check()?;
         for frame in frames {
             if !frame.changes.is_empty() {
                 let mut body = Vec::with_capacity(frame.changes.len().saturating_add(9));
@@ -574,8 +577,8 @@ impl KeptDocuments {
                 let mut bytes = Vec::with_capacity(body.len().saturating_add(4));
                 push_frame(&mut bytes, &body, true)?;
                 append_bytes(&self.dir, kept, frame.chunk, &bytes)?;
-                self.generations.wrote();
                 self.unsynced.store(true, Ordering::Release);
+                self.generations.wrote();
             }
             kept.journaled.insert(frame.chunk, frame.heads);
             match frame.revision {
@@ -584,19 +587,6 @@ impl KeptDocuments {
             };
         }
         Ok(())
-    }
-
-    /// Make every frame up to `written` durable: at once when a sync published it, otherwise by
-    /// syncing every journal here, whatever a sync under way does.
-    ///
-    /// # Errors
-    /// A journal or the directory could not be synced.
-    pub(crate) fn sync_up_to(&self, written: u64) -> io::Result<()> {
-        if self.generations.covers(written) {
-            return Ok(());
-        }
-        let _syncs = tracing::trace_span!("journal.sync").entered();
-        self.sync_all()
     }
 
     /// Make every journal frame this has appended so far durable, then the directory that names
@@ -610,21 +600,30 @@ impl KeptDocuments {
     /// # Errors
     /// A journal or the directory could not be synced, now or before.
     pub fn sync(&self) -> io::Result<()> {
-        let _syncs = tracing::trace_span!("journal.sync").entered();
-        if let Some(why) = self.failed.get() {
-            return Err(io::Error::other(format!(
-                "a sync of the tree's journals failed ({why}): what they held may not be on the \
-                 disk, and they keep nothing more until they are opened again"
-            )));
-        }
-        if !self.unsynced.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-        self.sync_all().inspect_err(|error| {
-            if self.failed.set(error.to_string()).is_ok() {
-                tracing::error!(%error, "a sync of the tree's journals failed: they keep nothing more until they open again");
+        self.sync_up_to(self.generations.written())
+    }
+
+    /// [`Self::sync`] for the frames up to `written`.
+    pub(crate) fn sync_up_to(&self, written: u64) -> io::Result<()> {
+        // A call while a sync is under way waits for it, and then syncs again unless that one
+        // covered every frame up to `written`.
+        self.generations.wait(written, || {
+            if !self.unsynced.swap(false, Ordering::AcqRel) {
+                return Ok(());
             }
+            let _syncs = tracing::trace_span!("journal.sync").entered();
+            self.sync_all().inspect_err(|error| {
+                self.unsynced.store(true, Ordering::Release);
+                self.generations.fail(error);
+            })
         })
+    }
+
+    /// Whether a sync of these journals failed, each time that changes: from then on they take
+    /// nothing more, and a sync answers nothing as on the disk, until they are opened again.
+    #[must_use]
+    pub fn sync_failed(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.generations.failures()
     }
 
     fn sync_all(&self) -> io::Result<()> {
@@ -632,9 +631,6 @@ impl KeptDocuments {
         // journals every few milliseconds, and opening each journal again to sync it would
         // cost what appending it did. A journal nothing added to here (one a killed process
         // left frames in) is still read from disk and synced.
-        // A frame is counted after it is appended, under the heads lock: every one counted by
-        // now is in a journal this syncs.
-        let written = self.generations.written();
         let held: Vec<(TreeChunk, std::sync::Arc<std::fs::File>)> = {
             let kept = self.heads.lock_recover();
             kept.journals
@@ -653,9 +649,7 @@ impl KeptDocuments {
         self.sync_listed(journals(&self.dir)?, &held)?;
         std::fs::File::open(&self.dir)
             .and_then(|dir| dir.sync_all())
-            .map_err(|error| naming(&self.dir, &error))?;
-        self.generations.synced(written);
-        Ok(())
+            .map_err(|error| naming(&self.dir, &error))
     }
 
     /// Sync the journals the directory listed, save for those in `held` (synced through the
@@ -1171,6 +1165,76 @@ mod tests {
         kept.sync_listed(listed, &[]).expect(
             "a sync whose journals a save set aside names no missing file: the frames are in the \
              set-aside copy",
+        );
+    }
+
+    /// A sync asked for while another is under way returns only once that one ended: a frame
+    /// appended before it was asked may be in what the one under way took, and an `fsync`
+    /// answered before then would answer for a frame a power loss can still take.
+    #[test]
+    fn a_sync_beside_one_under_way_returns_only_once_that_one_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, mut namespace) = open(dir.path());
+        kept.sync().unwrap();
+        namespace
+            .create_file(ROOT_INO, "written.txt", None, 1, 1)
+            .unwrap();
+        kept.journal_locked(&mut namespace).unwrap();
+        crate::sync_hold::a_second_sync_beside_one_held("journal.sync", || kept.sync())
+            .expect("the second sync");
+        assert!(
+            !kept.unsynced.load(Ordering::Acquire),
+            "the frame is synced"
+        );
+    }
+
+    /// What a process that was killed left in its journals is synced by the first sync after
+    /// they open again, with nothing journaled since: the page cache held it, not the disk.
+    #[test]
+    fn the_first_sync_after_opening_syncs_what_a_killed_process_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, mut namespace) = open(dir.path());
+        namespace
+            .create_file(ROOT_INO, "written.txt", None, 1, 1)
+            .unwrap();
+        kept.journal_locked(&mut namespace).unwrap();
+        drop((kept, namespace));
+        let (kept, _namespace) = open(dir.path());
+        assert!(
+            crate::sync_hold::reaches("journal.sync", || kept.sync().unwrap()),
+            "the first sync after opening synced nothing"
+        );
+    }
+
+    /// A sync that fails may have lost what it covered, and a later one that succeeds says
+    /// nothing of that: a frame the failed sync covered is never answered as on the disk, and
+    /// nothing is journaled after it.
+    #[test]
+    fn a_frame_a_failed_sync_covered_is_never_answered_as_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("tree");
+        let (kept, mut namespace) = open(&tree);
+        kept.sync().unwrap();
+        let failed = kept.sync_failed();
+        namespace
+            .create_file(ROOT_INO, "written.txt", None, 1, 1)
+            .unwrap();
+        kept.journal_locked(&mut namespace).unwrap();
+        // The directory goes from under the sync, which then cannot list or sync it.
+        std::fs::rename(&tree, dir.path().join("moved")).unwrap();
+        assert!(kept.sync().is_err(), "the sync fails");
+        std::fs::rename(dir.path().join("moved"), &tree).unwrap();
+        assert!(*failed.borrow(), "the failure is told");
+        assert!(
+            kept.sync().is_err(),
+            "a frame a failed sync covered was answered as on the disk once a later sync succeeded"
+        );
+        namespace
+            .create_file(ROOT_INO, "after.txt", None, 1, 1)
+            .unwrap();
+        assert!(
+            kept.journal_locked(&mut namespace).is_err(),
+            "a change after a failed sync was journaled"
         );
     }
 

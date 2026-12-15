@@ -684,6 +684,9 @@ pub(crate) fn describe(status: &serde_json::Value) -> String {
 /// Why a folder's changes wait, in a person's words.
 fn waiting(why: &Waiting) -> String {
     match why {
+        Waiting::Unsaved => "this computer couldn't confirm your latest changes were saved to \
+                             its disk. Restart it so it can check them and save again"
+            .to_owned(),
         Waiting::Unopened => {
             "the workspace hasn't said which files it holds yet, so nothing changed here goes out"
                 .to_owned()

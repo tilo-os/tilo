@@ -795,3 +795,40 @@ async fn a_closed_file_reads_moves_and_outlives_a_kill_before_its_record_is_writ
         assert!(fs.ns().lookup(folder, gone).is_none(), "{gone}");
     }
 }
+
+/// Once a sync of the content under the mount failed, the mount takes no change: a folder made
+/// then would be answered as made and lost at the restart that checks the store.
+#[cfg(feature = "filesystem")]
+#[tokio::test]
+async fn after_a_failed_sync_the_mount_refuses_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = dir.path().join("files");
+    let store = crate::store::ContentStore::open_with_files(dir.path().join("cache"), &files)
+        .await
+        .unwrap();
+    store.set_sync_writes(false);
+    store
+        .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 1))
+        .unwrap();
+    let store = Arc::new(store);
+    let namespace = Arc::new(Mutex::new(Namespace::new("host").unwrap()));
+    let fs = QuickFS::over(namespace, Arc::new(Hydrator::new(Arc::clone(&store))));
+    let root = crate::namespace::ROOT_INO;
+    fs.mkdir_request(1, root, b"before", 0o755)
+        .expect("a folder made before the failure");
+    // The write began a pack, whose name the sync puts on the disk: with the directory moved
+    // away meanwhile, that sync fails.
+    let (packs, aside) = (files.join("packs"), dir.path().join("aside"));
+    std::fs::rename(&packs, &aside).unwrap();
+    assert!(store.sync_pending().is_err(), "the sync fails");
+    std::fs::rename(&aside, &packs).unwrap();
+    assert_eq!(
+        fs.mkdir_request(1, root, b"after", 0o755).map(drop),
+        Err(EIO),
+        "a folder made after a failed sync was answered as made"
+    );
+    assert!(
+        fs.ns().lookup(root, "after").is_none(),
+        "the folder was made"
+    );
+}

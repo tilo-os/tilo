@@ -169,6 +169,9 @@ mod native_mount_selection_tests {
 }
 
 #[cfg(test)]
+mod sync_hold;
+
+#[cfg(test)]
 mod test_bytes {
     pub(crate) fn pseudo(len: usize, seed: u64) -> Vec<u8> {
         let mut x = seed | 1;

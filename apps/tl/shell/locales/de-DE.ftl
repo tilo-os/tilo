@@ -572,6 +572,7 @@ d-4xei7g27 = Ordnerzeile
     .w-is-in-sync-with = Alle Dateien in { $name } haben { $server } erreicht
 
 d-dywbbsoi = Grund des Wartens
+    .w-this-computer-couldn-t-confirm-your = dieser Computer konnte nicht bestätigen, dass deine letzten Änderungen auf seinem Datenträger gespeichert sind. Starte ihn neu, damit er sie prüfen und erneut speichern kann
     .w-hasn-t-said-which-files-it = { $server } hat noch nicht gesagt, welche Dateien es hat
     .w-hasn-t-answered-for-some-files = { $server } hat für einige Dateien noch nicht geantwortet
     .w-part-of-the-file-list-hasn = ein Teil der Dateiliste ist von { $server } noch nicht angekommen

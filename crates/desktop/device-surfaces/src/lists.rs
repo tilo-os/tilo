@@ -326,7 +326,8 @@ pub struct Folder {
     /// files' contents) or `in-sync`.
     pub state: String,
     /// Why changes made here wait, while they do, as the reason the person needs to hear first:
-    /// `unopened` (the workspace hasn't said which files it holds), `unanswered` (it hasn't
+    /// `unsaved` (this computer couldn't confirm its last changes are on its disk, and keeps no
+    /// more until it restarts), `unopened` (the workspace hasn't said which files it holds), `unanswered` (it hasn't
     /// answered for some of them), `unarrived` (part of its file list hasn't arrived here),
     /// `ordered` (changes wait for others to arrive first), `refused` (the workspace refused some,
     /// for [`Self::refused`]), `unsent` (some are sent again) or `lacking` (files whose details

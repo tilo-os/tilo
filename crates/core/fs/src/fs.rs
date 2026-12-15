@@ -90,6 +90,9 @@ pub type WriteStages = HashMap<u64, Arc<Stage>>;
 /// ([`QuickFS::set_durability_hook`]).
 pub type DurabilityHook = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 
+/// Whether a sync of what keeps the mount's changes failed ([`QuickFS::with_sync_failed`]).
+pub type SyncFailed = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// How long a mount syncing on a window ([`QuickFS::sync_on_window`]) lets its writes wait for
 /// the disk: what a power loss may take of what `close` answered for, never what `fsync` did.
 pub const SYNC_WINDOW: Duration = Duration::from_millis(200);
@@ -658,6 +661,9 @@ pub struct QuickFS {
     durability_hook: std::sync::OnceLock<DurabilityHook>,
     /// Where each change the mount makes is kept on disk before it is answered.
     journal: Option<Journaled>,
+    /// Whether a sync of the journals failed, which then keep nothing more: the mount takes no
+    /// change it could not keep.
+    sync_failed: Option<SyncFailed>,
     /// Whether a changeset is publishing: its changes are announced once, when it is
     /// durable.
     changeset_open: AtomicBool,
@@ -728,6 +734,7 @@ impl QuickFS {
             written: None,
             durability_hook: std::sync::OnceLock::new(),
             journal: None,
+            sync_failed: None,
             changeset_open: AtomicBool::new(false),
             announce_held: AtomicBool::new(false),
 
@@ -854,6 +861,14 @@ impl QuickFS {
             changes: Mutex::new(changes),
             held: AtomicBool::new(false),
         });
+        self
+    }
+
+    /// Refuse every change once `failed` answers that a sync of the journals failed: they keep
+    /// nothing more until the device starts again, so a change answered then would be lost.
+    #[must_use]
+    pub fn with_sync_failed(mut self, failed: SyncFailed) -> Self {
+        self.sync_failed = Some(failed);
         self
     }
 
@@ -2144,6 +2159,13 @@ impl QuickFS {
     /// read-only here.
     fn admit_writer(&self, pid: u32, ino: Option<u64>, verb: &str) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("admit");
+        // A sync of the content or the journals failed: what is written now would be refused or
+        // lost, so the change is refused before it is made.
+        if *self.hydrator.store.sync_failed().borrow()
+            || self.sync_failed.as_ref().is_some_and(|failed| failed())
+        {
+            return Err(EIO);
+        }
         let writing = self.writing(pid);
         self.admit_as(writing.invoker.as_ref(), ino, verb)?;
         Ok(writing.noted())

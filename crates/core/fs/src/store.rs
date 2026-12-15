@@ -372,36 +372,53 @@ impl ContentStore {
     /// killed but not a power loss. The entry files those writes created are fsynced first, so a
     /// barrier that makes the index durable names only bytes that are.
     ///
+    /// A call while a sync is under way waits for it, and then syncs again unless that one
+    /// covered every write made before this was called.
+    ///
     /// # Errors
     /// The store could not be synced, now or before: it keeps nothing more until it is opened
     /// again, so a sync that failed is never answered as kept by one after it.
     pub fn sync_pending(&self) -> std::io::Result<()> {
+        self.sync_up_to(self.files.generations.written())
+    }
+
+    /// [`Self::sync_pending`] for the writes up to `written`.
+    pub(crate) fn sync_up_to(&self, written: u64) -> std::io::Result<()> {
+        self.files.generations.wait(written, || self.sync_written())
+    }
+
+    /// Whether a sync of this store failed, each time that changes: from then on it takes no
+    /// write, and a sync answers nothing as on the disk, until it is opened again, which checks
+    /// what its log names against the disk.
+    #[must_use]
+    pub fn sync_failed(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.files.generations.failures()
+    }
+
+    /// The sync [`Self::sync_pending`] makes, one at a time.
+    ///
+    /// It goes through the area's barrier even with nothing left to sync: a sync that takes no
+    /// number (an eviction's, a deferred group's end) may have taken this caller's writes and
+    /// still be flushing them, and the barrier waits for it.
+    fn sync_written(&self) -> std::io::Result<()> {
         let pending = self
             .pending
             .swap(false, std::sync::atomic::Ordering::AcqRel);
-        if !pending && !self.files.has_unsynced() && !self.files.has_unsynced_data() {
-            return Ok(());
-        }
+        let any = pending || self.files.has_unsynced() || self.files.has_unsynced_data();
         // The bytes a window wrote, then the index that names them: a name this barrier makes
         // durable never points at bytes that are not. `sync_written` makes the index durable
         // itself when it had bytes to sync; otherwise the database still needs its sync.
-        let durable_index = match self.files.sync_written() {
-            Ok(durable) => durable,
-            Err(error) => {
-                self.pending
-                    .store(true, std::sync::atomic::Ordering::Release);
-                return Err(error);
-            }
+        let synced = match self.files.sync_written() {
+            Ok(true) => Ok(()),
+            Ok(false) => self.files.sync_db(),
+            Err(error) => Err(error),
         };
-        if durable_index {
-            self.write_syncs
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(());
-        }
-        match self.files.sync_db() {
+        match synced {
             Ok(()) => {
-                self.write_syncs
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if any {
+                    self.write_syncs
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 Ok(())
             }
             Err(error) => {
@@ -1241,6 +1258,116 @@ mod tests {
             assert!(!store.has(claimed).await);
             assert!(!store.has(Hash::new(b"different")).await);
         }
+    }
+
+    /// A sync asked for while another is under way returns only once that one ended: a write
+    /// made before it was asked may be in what the one under way took, and an `fsync` answered
+    /// before then would answer for bytes a power loss can still take.
+    #[cfg(feature = "filesystem")]
+    #[tokio::test]
+    async fn a_sync_beside_one_under_way_returns_only_once_that_one_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ContentStore::open(dir.path()).await.unwrap();
+        store.set_sync_writes(false);
+        let bytes = crate::test_bytes::pseudo(16 * 1024, 3);
+        store.write_new_content_inline(&bytes).unwrap();
+        assert!(
+            store.files.has_unsynced_data(),
+            "the write left bytes to sync"
+        );
+        crate::sync_hold::a_second_sync_beside_one_held("area.sync_log", || store.sync_pending())
+            .expect("the second sync");
+        assert!(
+            !store.files.has_unsynced() && !store.files.has_unsynced_data(),
+            "the write is synced"
+        );
+    }
+
+    /// An `fsync` beside a sync that takes no number of the writes it makes durable (an
+    /// eviction's, a deferred group's end) returns only once that one ended: it may hold the
+    /// bytes the `fsync` answers for, and nothing is left for the `fsync` to sync itself.
+    #[cfg(feature = "filesystem")]
+    #[tokio::test]
+    async fn an_fsync_beside_a_barrier_of_the_area_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ContentStore::open(dir.path()).await.unwrap();
+        store.set_sync_writes(false);
+        store
+            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 4))
+            .unwrap();
+        assert!(
+            store.files.has_unsynced_data(),
+            "the write left bytes to sync"
+        );
+        crate::sync_hold::a_sync_beside_one_held(
+            "area.sync_log",
+            || store.files.sync_db().unwrap(),
+            || store.sync_pending(),
+        )
+        .expect("the fsync");
+    }
+
+    /// What a process that was killed left unsynced is synced by the first `fsync` after the
+    /// store opens again, with nothing written since: the page cache held it, not the disk.
+    #[cfg(feature = "filesystem")]
+    #[tokio::test]
+    async fn the_first_sync_after_opening_syncs_what_a_killed_process_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ContentStore::open(dir.path()).await.unwrap();
+        store.set_sync_writes(false);
+        store
+            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 5))
+            .unwrap();
+        drop(store);
+        let store = ContentStore::open(dir.path()).await.unwrap();
+        assert!(
+            crate::sync_hold::reaches("area.sync_log", || store.sync_pending().unwrap()),
+            "the first sync after opening synced nothing"
+        );
+    }
+
+    /// A sync that failed may have lost what it covered, and the disk may count those pages
+    /// clean: a later sync that succeeds says nothing of them. So the store takes nothing more,
+    /// no sync after answers anything as on the disk, and it says so to whoever tells a person.
+    #[cfg(feature = "filesystem")]
+    #[tokio::test]
+    async fn after_a_failed_sync_nothing_is_answered_as_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, files) = (dir.path().join("cache"), dir.path().join("files"));
+        let store = ContentStore::open_with_files(&cache, &files).await.unwrap();
+        store.set_sync_writes(false);
+        let failed = store.sync_failed();
+        store
+            .write_new_content_inline(&crate::test_bytes::pseudo(16 * 1024, 6))
+            .unwrap();
+        // The write began a pack, whose name the sync puts on the disk: with the directory moved
+        // away meanwhile, that sync fails.
+        let (packs, aside) = (files.join("packs"), dir.path().join("aside"));
+        std::fs::rename(&packs, &aside).unwrap();
+        assert!(store.sync_pending().is_err(), "the sync fails");
+        std::fs::rename(&aside, &packs).unwrap();
+        assert!(*failed.borrow(), "the failure is told");
+        assert!(
+            store.sync_pending().is_err(),
+            "a write a failed sync covered was answered as on the disk by the next sync"
+        );
+        assert!(
+            store
+                .write_new_content_inline(&crate::test_bytes::pseudo(1024, 7))
+                .is_err(),
+            "a write after a failed sync was taken"
+        );
+        assert!(
+            store.files.sync_db().is_err(),
+            "a barrier of the area after a failed sync answered its writes as on the disk"
+        );
+        drop(store);
+        let store = ContentStore::open_with_files(&cache, &files).await.unwrap();
+        store.sync_pending().expect("a store opened again syncs");
+        assert!(
+            !*store.sync_failed().borrow(),
+            "a store opened again is not failed"
+        );
     }
 
     #[tokio::test]

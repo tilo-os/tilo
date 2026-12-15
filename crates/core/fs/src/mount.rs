@@ -299,6 +299,26 @@ pub(super) async fn run_mount(
         Some(journal) => fs.with_change_journal(journal),
         None => fs,
     };
+    let fs = match &kept {
+        Some(kept) => {
+            // The journals' failures are read without their slot's lock, which a journal's
+            // append and sync hold: a request is never admitted behind a sync of the disk.
+            let kept = Arc::clone(kept);
+            let failures = std::sync::OnceLock::new();
+            fs.with_sync_failed(Arc::new(move || {
+                if failures.get().is_none()
+                    && let Ok(slot) = kept.try_lock()
+                    && let Some(kept) = slot.as_ref()
+                {
+                    let _ = failures.set(kept.sync_failed());
+                }
+                failures
+                    .get()
+                    .is_some_and(|failed: &tokio::sync::watch::Receiver<bool>| *failed.borrow())
+            }))
+        }
+        None => fs,
+    };
     // Content and journal reach the disk on one barrier: content first, then the journals that
     // name it, so a crash never leaves a journaled tree entry whose bytes are missing. A copy of
     // thousands of small files pays one sync per window instead of one per file; `fsync`,

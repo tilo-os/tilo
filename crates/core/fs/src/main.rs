@@ -836,7 +836,9 @@ async fn serve(
         let within = TREE_STOPS_WITHIN.saturating_add(Duration::from_secs(5));
         let _ = tokio::time::timeout(within, attach).await;
     }
-    let _ = store.sync_pending();
+    // The sync waits for the disk, and for any sync under way: off the runtime's threads.
+    let syncing = Arc::clone(&store);
+    let _ = tokio::task::spawn_blocking(move || syncing.sync_pending()).await;
     trace("content synced; the tree flushed");
     // This mount is done with the workspace for good: the device daemon takes its folder from
     // what it shows rather than keeping it waiting for a link that will not come.
