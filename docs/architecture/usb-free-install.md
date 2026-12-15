@@ -172,10 +172,12 @@ omit `profile` (the helper defaults it to an empty map). The staged live
 installer collects and confirms account and startup choices itself.
 
 On hosts that offer the guided migration page, the person can bring data over
-while the old system still runs. They create an identity or sign in with a ticket from
-`tilo device add`. They can then choose either or both of these actions.
+while the old system still runs. On **Your Tilo identity**, choose **New to
+Tilo** to create a workspace, **Sign in** to use an existing identity, or
+**Later** to skip this step. Once signed in, **Files and accounts** offers
+two independent actions.
 
-- **Open migrations** opens `so.tilo.migrate` to copy selected data into a
+- **Copy files** opens `so.tilo.migrate` to copy selected data into a
   workspace. Check the destination and its members before copying.
 - **Connect an account** opens `settings://accounts`, the same page offered
   at first boot. The person chooses a service and grants access in Settings.
@@ -185,12 +187,12 @@ while the old system still runs. They create an identity or sign in with a ticke
 Neither action is required. Opening a page does not confirm a transfer or
 authorize an account. A failed launch leaves the signed-in session available.
 
-For an existing identity, open Tilo on a device that can approve the request.
-Run `tilo device add`, check which computer and program asked, then approve
-the request there. Paste the single-use ticket into the installer's sign-in
-field. Keep the issuing computer online until pairing finishes. If setup
-stops after saving the login, restart Tilo and check the identity before
-requesting another ticket.
+To sign in, open **Settings → Devices and access → Add a device** on a
+signed-in device. Enter the single-use code in the installer, check the
+request on the other device and approve the new computer there. On older
+versions, run `tilo device add` on the signed-in device to get the code.
+Keep that device online until pairing finishes. If setup stops after saving
+the login, restart Tilo and check the identity before requesting another code.
 
 For a **new identity on a headless host**, `tilo login --new-identity --ticket device`
 issues the first ticket while creating the identity. Keep its output out of
