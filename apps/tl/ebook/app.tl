@@ -82,6 +82,8 @@ type Progress {
     block: Int
     page: Int
     place: Float
+    /// Number of pages in the last measured chapter, zero for continuous reading.
+    pages: Int = 0
     /// Whether they finished the book: what the shelf leaves out when it hides finished books.
     finished: Bool = false
     /// When they last read on.
@@ -161,6 +163,8 @@ type Library {
     face: Text = "serif"
     /// Whether paragraphs are justified like a book's rather than set ragged.
     justified: Bool = false
+    animate_turns: Bool = true
+    auto_hide: Bool = true
     /// Page margin width: `narrow`, `medium`, or `wide`.
     margin: Text = "medium"
     /// Default reading layout: `paged`, `two_up`, or `continuous`.
@@ -416,6 +420,9 @@ action cross_chapter(b: Book, chapter: Int, step: Int, paged: Bool) uses time {
 /// where they read and when.
 action record_at(b: Book, chapter: Int, block: Int, page: Int, place: Float) uses time {
     if let held = b.progress.find(p -> p.who == invoker) {
+        if held.chapter != chapter {
+            held.pages = 0
+        }
         held.chapter = chapter
         held.block = block
         held.page = page
@@ -484,6 +491,28 @@ action show_passage(b: Book, chapter: Int, block: Int) {
 /// How far down the column the person scrolled.
 action show_place(b: Book, chapter: Int, block: Int, page: Int, place: Float) {
     record_at(b, chapter, block, page, place.clamp(0.0, 1.0))
+}
+
+/// A presented chapter counts as reading even before the first turn.
+action measured_chapter(b: Book, chapter: Int, paged: Bool, count: Int) uses time {
+    let pages = if paged { count } else { 0 }
+    if let held = b.progress.find(p -> p.who == invoker) {
+        if held.chapter == chapter and held.pages != pages {
+            held.pages = pages
+        }
+    } else {
+        b.progress.insert(
+            Progress(
+                who: invoker,
+                chapter: chapter,
+                block: 0,
+                page: 0,
+                place: 0.0,
+                pages: pages,
+                at: today,
+            ),
+        )
+    }
 }
 
 /// Notes the block the page begins at as the person scrolls the column, so a bookmark lands
@@ -590,6 +619,14 @@ fn reading_scale(lib: Library) -> Float {
 /// Whether the page's paragraphs are justified.
 action set_justified(lib: Library, on: Bool) (did: "changed the paragraph fitting") {
     lib.justified = on
+}
+
+action animate_pages(lib: Library, on: Bool) (did: "changed page turn animation") {
+    lib.animate_turns = on
+}
+
+action hide_controls(lib: Library, on: Bool) (did: "changed how reading controls hide") {
+    lib.auto_hide = on
 }
 
 /// Sets the page margin width: `narrow`, `medium`, or `wide`.
@@ -1156,6 +1193,19 @@ fn book_progress(b: Book, chapter: Int, page: Int, pages: Int) -> Float {
     ((chapter.to_float() + within) / total).clamp(0.0, 1.0)
 }
 
+fn shelf_progress(b: Book, who: Actor) -> Option<Float> {
+    match my_progress(b, who) {
+        .none => .none,
+        .some(p) => if p.finished {
+            .some(1.0)
+        } else if p.pages > 0 {
+            .some(book_progress(b, p.chapter, p.page, p.pages))
+        } else {
+            .some((p.chapter.to_float() + p.place) / b.chapters.len().max(1).to_float())
+        },
+    }
+}
+
 /// Index of the margin choice for segmented controls: 0 = narrow, 1 = medium, 2 = wide.
 fn margin_index(margin: Text) -> Int {
     if margin == "narrow" { 0 } else if margin == "wide" { 2 } else { 1 }
@@ -1270,7 +1320,7 @@ view library(lib: Library) {
                 }
             } else {
                 ui.SearchButton()
-                ui.Button("Add a book", icon: .file_plus, role: .primary) {
+                ui.Button("Add a book", icon: .file_plus, role: .plain, icon_only: true) {
                     on press: file.choose(open_book(lib), accept: ["application/epub+zip"])
                 }
                 ui.Button("Find books online", icon: .search, in_menu: true) {
@@ -1421,6 +1471,7 @@ view library(lib: Library) {
                                             title: b.title,
                                             picture: b.cover,
                                             meta: [author_of(b), progress_of(b, invoker)],
+                                            progress: shelf_progress(b, invoker),
                                             aspect: .portrait,
                                         ) {
                                             menu: {
@@ -1780,6 +1831,12 @@ template view type_controls(lib: Library) {
         ui.Toggle("Justified paragraphs", shown: lib.justified) {
             on check(on): set_justified(lib, on)
         }
+        ui.Toggle("Animate page turns", shown: lib.animate_turns) {
+            on check(on): animate_pages(lib, on)
+        }
+        ui.Toggle("Hide controls while reading", shown: lib.auto_hide) {
+            on check(on): hide_controls(lib, on)
+        }
     }
 }
 
@@ -2120,7 +2177,9 @@ view book_page(b: Book) {
                         flush: true,
                         margin: lib.margin,
                         bookmarked: marked,
-                        immersive: not show_settings
+                        animate_turns: lib.animate_turns,
+                        immersive: lib.auto_hide
+                            and not show_settings
                             and not show_marks
                             and details == .none
                             and picked.is_empty()
@@ -2167,7 +2226,7 @@ view book_page(b: Book) {
                             .then(set(reveal, -1))
                             .then(set(picked, []))
                             .then(set(noting, false))
-                        on pages(n: Int): set(pages, n)
+                        on pages(n: Int): measured_chapter(b, chapter, paged, n).then(set(pages, n))
                         on moved(p: Float): show_place(b, chapter, my_block(b, invoker), page, p)
                             .then(set(place, p))
                             .then(set(reveal, -1))

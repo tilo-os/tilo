@@ -79,14 +79,6 @@
       "said": "Pick another reading face",
       "ops": [
         {
-          "click_any": [
-            {
-              "prefix": "The reader's serif"
-            },
-            "Face"
-          ]
-        },
-        {
           "press_any": [
             "Literata"
           ]

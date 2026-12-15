@@ -2065,6 +2065,13 @@
           }
         },
         {
+          "name": "progress",
+          "doc": "Fraction read or played, from zero to one. Omit for an unstarted item.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
           "name": "aspect",
           "doc": "The shape of its art, `square` unless said.",
           "type": {
@@ -7152,6 +7159,13 @@
           "name": "immersive",
           "doc": "Let the window fade its controls while the person reads.",
           "type": "bool"
+        },
+        {
+          "name": "animate_turns",
+          "doc": "Slide between pages and chapters unless disabled here or by reduced motion.",
+          "type": {
+            "option": "bool"
+          }
         },
         {
           "name": "page",

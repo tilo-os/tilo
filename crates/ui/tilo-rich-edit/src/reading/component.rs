@@ -77,6 +77,8 @@ pub struct ReadingProps {
     pub bookmarked: bool,
     /// Let the window fade its controls while the person reads.
     pub immersive: bool,
+    /// Slide between pages and chapters unless disabled here or by reduced motion.
+    pub animate_turns: Option<bool>,
     /// The page shown, counted from 0 (a spread, in two pages side by side); a page past the end
     /// shows the last. Use -1 to enter a section on its last page and receive its index.
     pub page: Option<i64>,
@@ -136,6 +138,7 @@ pub struct Reading {
     bookmarked: bool,
     ribbon: tilo_ui_base::motion::Appearing,
     immersive: bool,
+    animate_turns: bool,
     wheel_travel: f64,
     wheel_consumed: bool,
     boundary: Event,
@@ -420,17 +423,9 @@ impl Reading {
         };
         let leaving = self.first_page();
         self.page = page.min(self.page_count().saturating_sub(1));
-        self.pending_turn = if self.first_page() >= leaving {
-            1.0
-        } else {
-            -1.0
-        };
-        self.turn = Some(Turn {
-            anim: Presence::closed(),
-            dir: self.pending_turn,
-            from_page: leaving,
-            previous: None,
-        });
+        if self.first_page() != leaving {
+            self.begin_turn(leaving, self.first_page() > leaving, None);
+        }
         self.report_turn();
     }
 
@@ -558,6 +553,19 @@ impl Reading {
         }
     }
 
+    fn begin_turn(&mut self, from_page: usize, forward: bool, previous: Option<Laid>) {
+        if !self.animate_turns {
+            return;
+        }
+        self.pending_turn = if forward { 1.0 } else { -1.0 };
+        self.turn = Some(Turn {
+            anim: Presence::closed(),
+            dir: self.pending_turn,
+            from_page,
+            previous,
+        });
+    }
+
     fn turn_to(&mut self, page: usize) {
         let page = page.min(self.page_count().saturating_sub(1));
         if page == self.page {
@@ -565,17 +573,7 @@ impl Reading {
         }
         let leaving = self.first_page();
         self.page = page;
-        self.pending_turn = if self.first_page() >= leaving {
-            1.0
-        } else {
-            -1.0
-        };
-        self.turn = Some(Turn {
-            anim: Presence::closed(),
-            dir: self.pending_turn,
-            from_page: leaving,
-            previous: None,
-        });
+        self.begin_turn(leaving, self.first_page() > leaving, None);
         self.dirty = true;
         self.note_page_start();
         self.report_turn();
@@ -1078,6 +1076,7 @@ impl Described for Reading {
             bookmarked: false,
             ribbon: tilo_ui_base::motion::Appearing::closed(),
             immersive: false,
+            animate_turns: true,
             wheel_travel: 0.0,
             wheel_consumed: false,
             boundary: Event::None,
@@ -1124,6 +1123,7 @@ impl Described for Reading {
             margin,
             bookmarked,
             immersive,
+            animate_turns,
             boundary,
             moved,
             selected,
@@ -1166,7 +1166,11 @@ impl Described for Reading {
             self.face = face;
         }
         if let Some(mode) = mode {
-            self.mode = ReadingMode::from_name(&mode);
+            let mode = ReadingMode::from_name(&mode);
+            if self.mode != mode {
+                self.reported = None;
+                self.mode = mode;
+            }
         }
         if let Some(language) = language.filter(|l| !l.is_empty()) {
             self.language = language;
@@ -1189,6 +1193,11 @@ impl Described for Reading {
         self.bookmarked = bookmarked;
         self.flush = flush;
         self.immersive = immersive;
+        self.animate_turns = animate_turns.unwrap_or(true);
+        if !self.animate_turns && self.turn.take().is_some() {
+            self.pending_turn = 0.0;
+            self.dirty = true;
+        }
         self.moved = moved;
         self.selected = selected;
         self.showing = showing;
@@ -1207,23 +1216,19 @@ impl Described for Reading {
         if page != self.page || changed.is_some() {
             let leaving = self.first_page();
             let forward = changed.map_or(page >= self.page, |(old, new)| new > old);
-            self.pending_turn = if forward { 1.0 } else { -1.0 };
-            self.turn = Some(Turn {
-                anim: Presence::closed(),
-                dir: self.pending_turn,
-                from_page: leaving,
-                previous: if changed.is_some() {
-                    self.laid.take()
-                } else {
-                    None
-                },
-            });
+            let previous = if changed.is_some() {
+                self.laid.take()
+            } else {
+                None
+            };
+            self.begin_turn(leaving, forward, previous);
             self.dirty = true;
         }
         if (place - self.place).abs() > 1e-6 {
             self.dirty = true;
         }
         if changed.is_some() {
+            self.reported = None;
             self.pressed = None;
             self.drawn.clear();
             self.focused = None;
@@ -1790,6 +1795,26 @@ mod tests {
         );
         assert_eq!(mark_range("two:4:9:#f5d76e"), None, "a block is a number");
         assert_eq!(mark_range("1:0:3"), None, "a colour is named");
+    }
+
+    #[test]
+    fn disabling_turns_mid_animation_keeps_the_page_and_navigation() {
+        let (mut reading, _) = reader(&long_text(), None);
+        lay_out(&mut reading, 480.0, 320.0).expect("the page lays out");
+        let next = tilo_ui_base::synthetic_input::named_key(NamedKey::ArrowRight);
+        assert!(dispatch(&mut reading, &next));
+        let props = ReadingProps {
+            value: reading.text.clone(),
+            page: Some(1),
+            animate_turns: Some(false),
+            ..ReadingProps::default()
+        };
+        reading.set_props(props);
+        assert_eq!(reading.page, 1);
+        assert!(!reading.needs_animation_frame());
+        assert!(dispatch(&mut reading, &next));
+        assert_eq!(reading.page, 2);
+        assert!(!reading.needs_animation_frame());
     }
 
     #[test]

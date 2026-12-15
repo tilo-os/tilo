@@ -350,6 +350,10 @@ impl<'a> MediaCardFace<'a> {
     /// Paint the card into `rect`: the art at the top, the text under it; or, on a compact
     /// card, the art at the leading edge with the title beside it, one line high.
     pub fn paint(&self, ctx: &mut PaintCtx<'_>, rect: Rect) {
+        self.paint_lifted(ctx, rect, 0.0);
+    }
+
+    fn paint_lifted(&self, ctx: &mut PaintCtx<'_>, rect: Rect, lift: f64) {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
@@ -375,7 +379,7 @@ impl<'a> MediaCardFace<'a> {
             );
         }
 
-        let art = self.art_rect(rect);
+        let art = self.art_rect(rect) - vello::kurbo::Vec2::new(0.0, m.lift * lift);
         let radius = self.art_radius(&m, art);
         let name = self.title.or(self.seed).unwrap_or_default();
         let book = self.aspect == MediaAspect::Portrait && !self.compact;
@@ -385,7 +389,10 @@ impl<'a> MediaCardFace<'a> {
                 .min(art.height() / f64::from(image.height.max(1)));
             let height = f64::from(image.height) * scale;
             Rect::from_origin_size(
-                (art.x0, art.y1 - height),
+                (
+                    art.center().x - f64::from(image.width) * scale * 0.5,
+                    art.y1 - height,
+                ),
                 (f64::from(image.width) * scale, height),
             )
         } else {
@@ -765,7 +772,22 @@ fn paint_binding(ctx: &mut PaintCtx<'_>, art: Rect, radius: f64, title: &str, au
         );
         y += leading;
     }
-    for (at, span) in [(0.12, 0.72), (0.66, 0.18), (0.88, 0.72)] {
+    // A small rising sun stamped into the binding below the title.
+    let horizon = art.y0 + h * 0.67;
+    let sun = vello::kurbo::Circle::new((x, horizon), w * 0.074);
+    ctx.scene
+        .fill(Fill::NonZero, ctx.transform, edge, None, &sun);
+    for line in 0..4 {
+        let span = w * (0.33 - f64::from(line) * 0.046);
+        let y = horizon + f64::from(line) * h * 0.015;
+        let water = Rect::from_center_size((x, y), (span, h * 0.015));
+        ctx.scene
+            .fill(Fill::NonZero, ctx.transform, cloth, None, &water);
+        let glint = Rect::from_center_size((x, y), (span, h * 0.005));
+        ctx.scene
+            .fill(Fill::NonZero, ctx.transform, edge, None, &glint);
+    }
+    for (at, span) in [(0.12, 0.72), (0.88, 0.72)] {
         let rule = Rect::from_center_size((x, art.y0 + at * h), (w * span, 1.0));
         ctx.scene
             .fill(Fill::NonZero, ctx.transform, edge, None, &rule);
@@ -1074,6 +1096,7 @@ pub struct MediaCard {
     creator_title_height: f64,
     creator_rect: Rect,
     badges: Vec<OwnedBadge>,
+    lift: tilo_ui_base::motion::Appearing,
     hover_action: Option<HoverAction>,
     /// Where it stands in its grid, when its grid takes a range of them.
     slot: Option<CardSlot>,
@@ -1169,6 +1192,7 @@ impl MediaCard {
     /// stands: the props a view gives the same key again are taken in place, so the person's
     /// selection, press and focus stay with it.
     pub(crate) fn adopt(&mut self, mut other: Self) {
+        std::mem::swap(&mut other.lift, &mut self.lift);
         other.rect = self.rect;
         other.slot.clone_from(&self.slot);
         other.alone = self.alone;
@@ -1204,6 +1228,7 @@ impl MediaCard {
             alone: false,
             bound: None,
             compact: false,
+            lift: tilo_ui_base::motion::Appearing::closed(),
             pressed_action: tilo_ui_controls::pointer_replay::HeldPress::default(),
             selected: false,
             activation: Activation::new(id),
@@ -1596,10 +1621,20 @@ impl Widget for MediaCard {
             return;
         }
         let rect = self.rect;
+        let state = &self.activation.state;
+        self.lift.follow(
+            self.aspect == MediaAspect::Portrait
+                && !self.compact
+                && !state.disabled
+                && !state.pressed
+                && (state.hovered || state.focused),
+            theme.motion(),
+        );
         self.with_face(|face| {
-            face.paint(
+            face.paint_lifted(
                 &mut PaintCtx::new(scene, transform, text_renderer, theme),
                 rect,
+                self.lift.progress(),
             );
         });
         if let Some(target) = self.menu_target() {
@@ -1678,8 +1713,12 @@ impl Widget for MediaCard {
 
     tilo_ui_base::pressable!(rect);
 
+    fn needs_animation_frame(&self) -> bool {
+        self.lift.is_moving()
+    }
+
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.wants_measure
+        self.dirty || self.wants_measure || self.lift.is_moving()
     }
 
     fn mark_drawn(&mut self) {

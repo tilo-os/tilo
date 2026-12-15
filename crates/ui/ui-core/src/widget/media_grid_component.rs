@@ -231,6 +231,8 @@ pub struct MediaCardProps {
     pub icon: Option<Icon>,
     /// One line under the title (an artist, a channel, an author). Give two for two lines.
     pub meta: Vec<String>,
+    /// Fraction read or played, from zero to one. Omit for an unstarted item.
+    pub progress: Option<f64>,
     /// The shape of its art, `square` unless said.
     pub aspect: Option<MediaAspect>,
     /// It stands in a band as a pill rather than as a card: a bar control high, its art at the
@@ -259,6 +261,7 @@ pub(crate) fn card(props: MediaCardProps) -> MediaCard {
         picture,
         icon,
         meta,
+        progress,
         aspect,
         compact,
         selected,
@@ -275,6 +278,11 @@ pub(crate) fn card(props: MediaCardProps) -> MediaCard {
     }
     for line in meta {
         card = card.meta(line);
+    }
+    if let Some(share) = progress.filter(|share| share.is_finite()) {
+        card = card.badge(crate::widget::media_card::OwnedBadge::Progress(
+            share.clamp(0.0, 1.0),
+        ));
     }
     if let Some(aspect) = aspect {
         card = card.aspect(aspect);
