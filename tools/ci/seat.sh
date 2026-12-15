@@ -46,6 +46,10 @@ seat_up() {
     walk_uid=$(id -u "$walk_account")
     install -d -m 0700 -o "$walk_account" -g "$(id -g "$walk_account")" "/run/user/$walk_uid"
     export TILO_SESSION_RUNTIME="/run/user/$walk_uid"
+    # user-runtime-dir@.service.d/50-tilo-shell.conf gives the device daemon
+    # a route to this login's supervisor outside the private runtime directory.
+    getent group tilo-shell >/dev/null 2>&1 || groupadd --system tilo-shell
+    install -d -m 2710 -o "$walk_uid" -g tilo-shell "/run/tilo-ush/$walk_uid"
     # The machine's authorities Settings reads: a system bus of the session's own, with the power
     # services a device's systemd starts on it.
     export TILO_SESSION_SYSTEM_BUS=1

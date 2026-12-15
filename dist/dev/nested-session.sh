@@ -1145,21 +1145,34 @@ start_program tilo-model-gateway || die "model gateway did not start (see $logs/
 # socket activation and sandboxing directives are not reproduced; the
 # supervisor binds the unit's socket itself.
 ush_unit=$repo_root/os/usr/lib/systemd/user/tilo-ush.service
+ush_service=$ush_unit
+ush_listener=${ush_unit%.service}.socket
+# The machine daemon asks the primary login at the device unit's address.
+# Other simulated devices sharing the uid each keep their private listener.
+if [[ ${TILO_NESTED_SESSION_ON_T:-} == 1 && ${TILO_SESSION_MACHINE_DAEMON:-} == 1 && $runtime == "/run/user/$UID" ]]; then
+    ush_service=$repo_root/os/etc/systemd/user/tilo-ush.service.d/50-device.conf
+    ush_listener=$repo_root/os/etc/systemd/user/tilo-ush.socket.d/50-device.conf
+fi
 ush_unit_bin=/usr/libexec/tilo-ush
 unit_word() {
     local word=${1//%t/$runtime}
+    word=${word//%U/$UID}
     [[ $word == "$ush_unit_bin" ]] && word=$bin/tilo-ush
     [[ $word == *=$ush_unit_bin ]] && word=${word%"$ush_unit_bin"}$bin/tilo-ush
     printf '%s\n' "$word"
 }
 ush_command=() ush_env=()
-for word in $(sed -n 's/^ExecStart=//p' "$ush_unit"); do ush_command+=("$(unit_word "$word")"); done
+for word in $(sed -n 's/^ExecStart=//p' "$ush_service"); do ush_command+=("$(unit_word "$word")"); done
 for word in $(sed -n 's/^Environment=//p' "$ush_unit"); do ush_env+=("$(unit_word "$word")"); done
 [[ ${ush_command[0]:-} == "$bin/tilo-ush" ]] || die "$ush_unit does not start $ush_unit_bin"
-ush_socket=$(unit_word "$(sed -n 's/^ListenStream=//p' "${ush_unit%.service}.socket")")
+ush_socket=$(unit_word "$(sed -n 's/^ListenStream=//p' "$ush_listener" | tail -n 1)")
+ush_link=$(unit_word "$(sed -n 's/^Symlinks=//p' "$ush_listener")")
 : > "$logs/ush.log"
 start_ush() {
     rm -f "$ush_socket"
+    if [[ -n $ush_link ]]; then
+        ln -sfn "$ush_socket" "$ush_link"
+    fi
     env "${ush_env[@]}" setsid "${ush_command[@]}" >> "$logs/ush.log" 2>&1 &
     started_group=$!
     wait_for_socket "$ush_socket" "$started_group"
