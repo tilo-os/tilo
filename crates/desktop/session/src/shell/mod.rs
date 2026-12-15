@@ -31,6 +31,7 @@ pub(crate) mod mount;
 pub(crate) mod osd;
 #[cfg(target_os = "linux")]
 pub(crate) mod pad_map;
+mod projection;
 pub(crate) mod rules;
 pub(crate) mod shortcut_guide;
 
@@ -640,7 +641,8 @@ impl Shell {
     /// as an app the session runs itself is kept in a workspace once the device's daemon holds it
     /// ([`tilolang_service::WorkspacePort`]): each part is made again over it, the first seeding
     /// what the workspace holds none of yet, and stands where it stood. The layout the session
-    /// published is written into the new record whole, by the first part that reads it there.
+    /// published is written by the first part that reads it. All displays use one local
+    /// projection of that layout, even when the shell's preferences live in the workspace.
     pub(crate) fn keep_record_in(
         &mut self,
         store: Rc<dyn tilo_service::WorkspaceStore>,
@@ -648,9 +650,8 @@ impl Shell {
         surfaces: &mut Surfaces,
     ) {
         let started = std::time::Instant::now();
-        self.record = tilolang_tilo::resources::ResourceStore::new(Rc::new(
-            tilolang_service::WorkspacePort::new(store, &self.app),
-        ));
+        let workspace = Rc::new(tilolang_service::WorkspacePort::new(store, &self.app));
+        self.record = projection::store(&self.packages, workspace);
         self.record_watch = self.record.watch();
         self.record_state = RecordState::Reading;
         self.link.record_replaced();
