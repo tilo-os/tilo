@@ -1042,16 +1042,16 @@ fn registry() -> &'static Mutex<BTreeMap<String, Arc<Live>>> {
     LIVE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
 /// A counter that rises whenever a session is registered or released: a window rebuilds the set
 /// of handles it hands its views when it changed.
 #[must_use]
 pub fn generation() -> u64 {
-    static GENERATION: AtomicU64 = AtomicU64::new(0);
     GENERATION.load(Ordering::Acquire)
 }
 
 fn bumped_generation() {
-    static GENERATION: AtomicU64 = AtomicU64::new(0);
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -1098,6 +1098,23 @@ pub fn release(id: &str) -> Option<Arc<Live>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_sees_shells_open_and_close_after_its_first_session() {
+        let first = Live::without_process(80, 24);
+        let engine = ui::terminal::engine().unwrap();
+        let before = engine.revision();
+        let second = Live::without_process(80, 24);
+        let opened = engine.revision();
+        assert_ne!(opened, before);
+        assert!(engine.sessions().contains_key(second.id()));
+        release(second.id()).unwrap();
+        assert_ne!(engine.revision(), opened);
+        let sessions = engine.sessions();
+        assert!(!sessions.contains_key(second.id()));
+        assert!(sessions.contains_key(first.id()));
+        release(first.id()).unwrap();
+    }
 
     tilo_test_env::scenario! {
         fn a_session_with_no_process_keeps_its_grid_and_reports_what_it_was_told;

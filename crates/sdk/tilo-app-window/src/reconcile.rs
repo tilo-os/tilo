@@ -1369,15 +1369,9 @@ impl Reconciler {
             tilo_ui_webview::set_window_page(page);
             tilo_ui_webview::set_window_surface(surface);
         }
-        // A terminal is shown with the sessions this window holds, as a page is with its engine:
-        // the node names one by id and the window hands them in while it is built.
-        #[cfg(not(target_arch = "wasm32"))]
-        let outer_terminals = ui::terminal::window_sessions();
-        #[cfg(not(target_arch = "wasm32"))]
-        if description.name == "Terminal" {
-            ui::terminal::set_window_sessions(Some(self.terminals.now()));
-        }
         let built = {
+            #[cfg(not(target_arch = "wasm32"))]
+            let _sessions = (description.name == "Terminal").then(|| self.terminals.enter());
             let mut source = NodeSource::new(node, description, self);
             // The control says what it does, where it is built (`Registry::build`): the window
             // may move it between its bar, an empty state and a header row, and the person may read
@@ -1387,8 +1381,6 @@ impl Reconciler {
         tilo_ui_webview::set_window_engine(outer);
         tilo_ui_webview::set_window_page(outer_page);
         tilo_ui_webview::set_window_surface(outer_surface);
-        #[cfg(not(target_arch = "wasm32"))]
-        ui::terminal::set_window_sessions(outer_terminals);
         let mut element = built.unwrap_or_else(|error| {
             self.note_broken(node, &error);
             self.text_of(node, "", TextRole::Caption)
@@ -1481,6 +1473,8 @@ impl Reconciler {
         }
         if !crate::adapter::same_data(old_node, new_node, description) {
             let taken = {
+                #[cfg(not(target_arch = "wasm32"))]
+                let _sessions = (description.name == "Terminal").then(|| self.terminals.enter());
                 let mut source = NodeSource::in_place(new_node, description, self);
                 crate::adapter::components().update(&description.name, widget, &mut source)
             };
@@ -3113,6 +3107,51 @@ mod tests {
 
     fn reconciler() -> Reconciler {
         Reconciler::new(Rc::default())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn switching_a_terminal_in_place_attaches_the_new_shell() {
+        use std::sync::Arc;
+        use ui::terminal::{Engine, SessionHandle, Sessions};
+        use ui::widget::{Terminal, terminal::Missing};
+
+        struct Shells(Sessions);
+        impl Engine for Shells {
+            fn revision(&self) -> u64 {
+                1
+            }
+            fn sessions(&self) -> Sessions {
+                self.0.clone()
+            }
+        }
+
+        let first: SessionHandle = Arc::new(Missing);
+        let second: SessionHandle = Arc::new(Missing);
+        ui::terminal::set_engine(Arc::new(Shells(Sessions::from([
+            ("first".into(), first.clone()),
+            ("second".into(), second.clone()),
+        ]))));
+        let grid = |session: &str| {
+            let mut grid = node("ui.Terminal", "grid");
+            grid.props.insert("session".into(), Value::text(session));
+            grid
+        };
+        let attached = |element: &Element| {
+            let terminal = element
+                .as_any()
+                .unwrap()
+                .downcast_ref::<Terminal>()
+                .unwrap();
+            terminal.session().clone()
+        };
+        let mut window = reconciler();
+        let old = grid("first");
+        let built = window.build(&old);
+        assert!(Arc::ptr_eq(&attached(&built), &first));
+        let updated = window.update(built, &old, &grid("second"));
+        assert!(Arc::ptr_eq(&attached(&updated), &second));
+        assert!(ui::terminal::window_sessions().is_none());
     }
 
     fn identities(container: &Element) -> Vec<usize> {

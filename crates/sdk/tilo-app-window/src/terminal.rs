@@ -29,7 +29,23 @@ impl Default for Handles {
     }
 }
 
+/// Restore the enclosing window even when a nested component failed to build.
+pub(crate) struct WindowSessions(Option<Arc<Sessions>>);
+
+impl Drop for WindowSessions {
+    fn drop(&mut self) {
+        ui::terminal::set_window_sessions(self.0.take());
+    }
+}
+
 impl Handles {
+    /// Both building a grid and retargeting one in place resolve a session by id.
+    pub(crate) fn enter(&mut self) -> WindowSessions {
+        let previous = WindowSessions(ui::terminal::window_sessions());
+        ui::terminal::set_window_sessions(Some(self.now()));
+        previous
+    }
+
     /// The handles now, made again from the engine when its set of sessions changed.
     pub fn now(&mut self) -> Arc<Sessions> {
         self.refresh();
