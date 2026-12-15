@@ -467,15 +467,43 @@ tilo_test_env::scenario! {
         assert!(widget.ime_content().is_some(), "the input method writes into the shell");
     }
 
+    phase a_new_shell_can_ask_for_focus_once_without_taking_it_back_on_updates;
+    {
+        use crate::terminal::{Sessions, set_window_sessions, window_sessions};
+        use std::sync::Arc;
+        let outer = window_sessions();
+        let mut sessions = Sessions::new();
+        sessions.insert("first".into(), Arc::new(Fake::default()));
+        sessions.insert("next".into(), Arc::new(Fake::default()));
+        set_window_sessions(Some(Arc::new(sessions)));
+        let props = |id: &str, autofocus| TerminalProps {
+            session: id.into(),
+            autofocus,
+            ..Default::default()
+        };
+        let mut grid = Terminal::from_props("grid", props("first", true));
+        assert_eq!(grid.wants_focus().as_deref(), grid.test_id());
+        assert_eq!(grid.take_focus_request().as_deref(), grid.test_id());
+        assert!(grid.set_props(props("first", true)));
+        assert!(grid.take_focus_request().is_none());
+        assert!(grid.set_props(props("next", true)));
+        assert_eq!(grid.take_focus_request().as_deref(), grid.test_id());
+        assert!(grid.set_props(props("first", false)));
+        assert!(grid.take_focus_request().is_none());
+        set_window_sessions(outer);
+    }
+
     phase a_grid_the_window_holds_no_session_for_draws_nothing_and_takes_nothing;
     {
         let mut widget = Terminal::from_props(
             "terminal",
             TerminalProps {
                 session: "absent".to_owned(),
+                autofocus: true,
                 ..Default::default()
             },
         );
+        assert!(widget.take_focus_request().is_none());
         let (_tree, _node) = placed(&mut widget);
         paint(&mut widget);
         assert!(widget.screen().lines.is_empty());

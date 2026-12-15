@@ -1474,6 +1474,7 @@ view session_body(s: Session) {
             }
             ui.Terminal(
                 s.shell,
+                autofocus: true,
                 label: "Terminal, {target_name(s.target, environment.environments)}",
                 copy_on_select: prefs.copy_on_select,
                 bell_flash: prefs.bell_flash,

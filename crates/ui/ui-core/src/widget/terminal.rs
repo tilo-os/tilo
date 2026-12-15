@@ -97,6 +97,7 @@ pub struct Terminal {
     placement_images: Option<tilo_ui_base::image_store::ImageStore>,
     placements: Vec<Placement>,
     focused: bool,
+    focus_wanted: bool,
     test_id: String,
     accessible_name: String,
     copy_on_select: bool,
@@ -148,6 +149,7 @@ impl Terminal {
             placement_images: None,
             placements: Vec::new(),
             focused: false,
+            focus_wanted: false,
             test_id: "terminal".to_owned(),
             accessible_name: "Terminal".to_owned(),
             copy_on_select: false,
@@ -1253,6 +1255,14 @@ impl Widget for Terminal {
 
     fn needs_animation_frame(&self) -> bool {
         self.bell_flashing() || self.glide.is_active() || self.scrollbar.needs_animation_frame()
+    }
+
+    fn take_focus_request(&mut self) -> Option<String> {
+        std::mem::take(&mut self.focus_wanted).then(|| self.test_id.clone())
+    }
+
+    fn wants_focus(&self) -> Option<String> {
+        self.focus_wanted.then(|| self.test_id.clone())
     }
 
     fn is_focusable(&self) -> bool {

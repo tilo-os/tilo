@@ -486,8 +486,11 @@ fn a_terminal_window_runs_a_real_shell_its_refusals_are_offered_again_and_exit_c
     app.harness().click_named(&again).unwrap();
     wait_for(&mut app, "the device's own shell opens", live);
 
-    // What they type runs in that shell, and what it prints is in the window.
-    type_line(&mut app, "echo hi");
+    // Opening Terminal with the keyboard must leave it ready for the first command.
+    // In particular the earlier retry button must not keep the keyboard.
+    app.harness().relayout();
+    app.harness().type_text("echo hi");
+    app.harness().key("Enter");
     wait_for(&mut app, "the shell's answer is in the window", |app| {
         screen(app).lines().any(|line| line.trim() == "hi")
     });

@@ -29,6 +29,8 @@ pub struct TerminalProps {
     pub session: String,
     /// What the grid shows, for assistive technology: "Terminal, Build".
     pub label: Option<String>,
+    /// Take the keyboard when a new shell appears, so the first command needs no click.
+    pub autofocus: bool,
     /// Finishing a selection also copies it to the clipboard, not only to the primary selection.
     pub copy_on_select: bool,
     /// Flash the grid when the program rings the bell.
@@ -70,6 +72,7 @@ impl Described for Terminal {
         let TerminalProps {
             session,
             label,
+            autofocus,
             copy_on_select,
             bell_flash,
             allow_clipboard,
@@ -92,6 +95,7 @@ impl Described for Terminal {
             view.set_keys(keys);
         }
         view.session_id = session;
+        view.focus_wanted = autofocus && !view.session.ended();
         view.update_events(GridEvents {
             title,
             finished,
@@ -114,6 +118,7 @@ impl Described for Terminal {
         let mut changed = false;
         if self.session_id != props.session {
             self.show_session(&props.session);
+            self.focus_wanted = props.autofocus && !self.session.ended();
             changed = true;
         }
         if props.copy_on_select != self.copy_on_select {
