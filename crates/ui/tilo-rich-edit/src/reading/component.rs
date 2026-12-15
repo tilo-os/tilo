@@ -545,7 +545,7 @@ impl Reading {
                 if self.mode == ReadingMode::Continuous {
                     let before = self.place;
                     let handled = self.advance(travel);
-                    self.wheel_consumed = handled && self.place == before;
+                    self.wheel_consumed = handled && self.place.to_bits() == before.to_bits();
                     return handled;
                 }
                 self.wheel_travel += travel;
