@@ -3,6 +3,27 @@ import XCTest
 
 @MainActor
 final class SnapshotContractTests: XCTestCase {
+    func testSignedOutSourcesRefuseAllThreeOperationsBeforeUsingTheRoute() async throws {
+        var content = MemorySource.Content()
+        content.snapshotRoute = SnapshotOptions(route: "here", model: "One", destination: "https://model.example", vision: false)
+        content.relatedActivity = { _, _ in XCTFail("A signed-out search ran"); return [] }
+        content.reviewSnapshot = { _ in XCTFail("A signed-out assessment ran"); throw SnapshotError.invalidRequest }
+        let source: any AssistantSource = MemorySource(content)
+        let request = SnapshotRequest(route: "here", observedAtMs: 0, request: "Check the count", observations: [])
+        do {
+            _ = try await source.snapshotOptions()
+            XCTFail("A signed-out client learned the model destination")
+        } catch SourceProblem.signedOut {}
+        do {
+            _ = try await source.snapshotContext(route: request.route, query: "Order", limit: 1)
+            XCTFail("A signed-out client searched history")
+        } catch SourceProblem.signedOut {}
+        do {
+            _ = try await source.assessSnapshot(request)
+            XCTFail("A signed-out client submitted a snapshot")
+        } catch SourceProblem.signedOut {}
+    }
+
     func testUnsupportedSourcesRefuseAllThreeOperations() async throws {
         var content = MemorySource.Content()
         content.session = .signedIn(Person(id: "ada", name: "Ada", workspace: "Studio"))

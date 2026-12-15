@@ -232,16 +232,24 @@ final class SnapshotBridgeTests: XCTestCase {
     }
 
     func testAnImageOnlyAnswerMustUseAndCiteTheApprovedCrop() async throws {
-        let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 1, bitsPerSample: 8,
+        // Keep each colour wider than a JPEG chroma block and sample well inside it.
+        let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 16, bitsPerSample: 8,
                                                    samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
-                                                   bytesPerRow: 0, bitsPerPixel: 0))
-        pixels.setColor(.red, atX: 0, y: 0)
-        pixels.setColor(.blue, atX: 1, y: 0)
-        let jpeg = try XCTUnwrap(pixels.representation(using: .jpeg, properties: [:])).base64EncodedString()
+                                                   bytesPerRow: 96, bitsPerPixel: 24))
+        let rgb = try XCTUnwrap(pixels.bitmapData)
+        for y in 0..<pixels.pixelsHigh {
+            for x in 0..<pixels.pixelsWide {
+                let offset = y * pixels.bytesPerRow + x * 3
+                rgb[offset] = x < 16 ? 255 : 0
+                rgb[offset + 1] = 0
+                rgb[offset + 2] = x < 16 ? 0 : 255
+            }
+        }
+        let jpeg = try XCTUnwrap(pixels.representation(using: .jpeg, properties: [.compressionFactor: 0.95])).base64EncodedString()
         var crop = request
         crop.observations = []
-        crop.image = SnapshotImage(id: "detail", jpeg: jpeg, width: 2, height: 1, originalWidth: 10, originalHeight: 8,
-                                   x: 3, y: 1, cropWidth: 4, cropHeight: 2)
+        crop.image = SnapshotImage(id: "detail", jpeg: jpeg, width: 32, height: 16, originalWidth: 160, originalHeight: 128,
+                                   x: 48, y: 16, cropWidth: 64, cropHeight: 32)
         try await run("""
             review.state = 'Red is to the left of blue.'; review.evidence = ['detail'];
             review.goals = [{goal: 'Check the order', gap: '', evidence: ['detail']}];
@@ -252,10 +260,21 @@ final class SnapshotBridgeTests: XCTestCase {
         XCTAssertTrue(answer.usedImage)
         let recorded = try await calls()
         let body = try XCTUnwrap(recorded.last?["argument"]?["snapshot"]?.string)
-        XCTAssertEqual(JSON(text: body)?["image"], [
-            "id": "detail", "jpeg": .string(jpeg), "width": 2, "height": 1, "originalWidth": 10, "originalHeight": 8,
-            "x": 3, "y": 1, "cropWidth": 4, "cropHeight": 2
+        let image = try XCTUnwrap(JSON(text: body)?["image"])
+        XCTAssertEqual(image, [
+            "id": "detail", "jpeg": .string(jpeg), "width": 32, "height": 16, "originalWidth": 160, "originalHeight": 128,
+            "x": 48, "y": 16, "cropWidth": 64, "cropHeight": 32
         ])
+        let encoded = try XCTUnwrap(image["jpeg"]?.string)
+        let received = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(Data(base64Encoded: encoded))))
+        XCTAssertEqual(received.pixelsWide, 32)
+        XCTAssertEqual(received.pixelsHigh, 16)
+        let left = try XCTUnwrap(received.colorAt(x: 8, y: 8)?.usingColorSpace(.sRGB))
+        let right = try XCTUnwrap(received.colorAt(x: 24, y: 8)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(left.redComponent, 0.8)
+        XCTAssertLessThan(max(left.blueComponent, left.greenComponent), 0.2)
+        XCTAssertGreaterThan(right.blueComponent, 0.8)
+        XCTAssertLessThan(max(right.redComponent, right.greenComponent), 0.2)
         try await run("review.evidence = []")
         await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(crop) }
         try await run("review.evidence = ['detail']; review.goals[0].evidence = []")
