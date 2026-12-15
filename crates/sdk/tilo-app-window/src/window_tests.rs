@@ -9692,6 +9692,50 @@ mod recovering_pages {
     }
 
     #[test]
+    fn page_recovery_keeps_an_address_draft_only_for_the_same_committed_url() {
+        // Exercise the handover of two already received trees, independent
+        // of how the input formats the address while the field is at rest.
+        fn field(window: &mut AppWindow) -> &mut UiNode {
+            window
+                .root
+                .as_mut()
+                .unwrap()
+                .tree
+                .at_mut(&["address".into()])
+                .unwrap()
+        }
+        let other = "https://page.test/other";
+        for (previous, incoming, secret, expected) in [
+            (URL, URL, false, "unsubmitted"),
+            (URL, other, false, URL),
+            (other, URL, false, URL),
+            (URL, URL, true, URL),
+        ] {
+            let (mut shown, _engine) = disconnected();
+            let (mut app, mut next) = replacement(&shown);
+            send(&mut app, &[resume(ITEM, page_owner())]);
+            send(&mut app, &page(ITEM, URL));
+            next.receive();
+            let old = field(&mut shown);
+            old.props.remove("verbatim");
+            old.props
+                .insert("web_address".into(), Value::text(previous));
+            old.props.insert("secret".into(), Value::Bool(secret));
+            let fresh = field(&mut next);
+            fresh.props.remove("verbatim");
+            fresh.props.insert(
+                "web_address".into(),
+                Value::Opt(Some(Box::new(Value::text(incoming)))),
+            );
+            assert_eq!(next.resume_page(&mut shown), PageRecovery::Resumed);
+            assert_eq!(next.bound_value("address"), Some(Value::text(expected)));
+            assert!(
+                matches!(sent(&mut app).as_slice(), [ToApp::PageResumed { item }] if item == ITEM)
+            );
+        }
+    }
+
+    #[test]
     fn page_recovery_waits_for_the_old_peer_and_discards_its_last_commands() {
         let (mut app, mut shown, engine) = connected();
         let closed = Rc::new(std::cell::Cell::new(false));

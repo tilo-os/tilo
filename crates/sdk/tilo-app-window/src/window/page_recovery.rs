@@ -57,6 +57,19 @@ fn owner(by: &wire::PageInvoker) -> Option<PageActor> {
     PageActor::handle(&by.actor)
 }
 
+/// Both the page URI and the address field can carry a literal or
+/// an optional text value. Compare the exact committed address.
+fn address_text(value: &Value) -> Option<&str> {
+    let value = match value {
+        Value::Opt(Some(inner)) => inner.as_ref(),
+        other => other,
+    };
+    match value {
+        Value::Text(address) if !address.is_empty() => Some(address),
+        _ => None,
+    }
+}
+
 impl Binding {
     pub(super) fn refuse(&mut self) {
         self.document = Document::Unavailable;
@@ -278,14 +291,7 @@ impl AppWindow {
         {
             return None;
         }
-        let address = match page.props.get("uri")? {
-            Value::Opt(Some(value)) => value.as_ref(),
-            value => value,
-        };
-        match address {
-            Value::Text(address) if !address.is_empty() => Some(address),
-            _ => None,
-        }
+        address_text(page.props.get("uri")?)
     }
 
     /// Stage the session's recovery of this same bound window. A normal move
@@ -423,10 +429,12 @@ impl AppWindow {
                 return None;
             };
             let binding = input.binding.as_ref()?;
-            (binding.field.is_none()
-                && !crate::reconcile::flag(input, "secret")
-                && crate::reconcile::flag(input, "verbatim"))
-            .then(|| (input.key.clone(), binding.clone()))
+            let is_address = match input.props.get("web_address") {
+                None | Some(Value::Opt(None)) => crate::reconcile::flag(input, "verbatim"),
+                Some(value) => address_text(value) == Some(address),
+            };
+            (binding.field.is_none() && !crate::reconcile::flag(input, "secret") && is_address)
+                .then(|| (input.key.clone(), binding.clone()))
         };
         let (key, binding) = field(self)?;
         let (previous, was) = field(shown)?;
