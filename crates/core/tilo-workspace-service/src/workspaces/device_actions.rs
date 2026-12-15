@@ -610,7 +610,6 @@ impl DeviceWork {
         request: InvokeRequest,
         facts: tilo_actions::remote::asked::AskedFacts,
     ) -> Result<InvocationReceipt, ActionCallError> {
-        let invocation = request.invocation;
         let workspaces = self.turns.get().and_then(super::WeakWorkspaces::upgrade);
         let Some((workspaces, records)) = workspaces.and_then(|workspaces| {
             let records = workspaces.device_call_records()?;
@@ -622,10 +621,24 @@ impl DeviceWork {
         let Some(workspace) = workspaces.asked_workspace(workspace_id, caller).await else {
             return Err(waits_unkept(super::asking::NO_WORKSPACE_KEEPS_IT));
         };
+        self.keep_question(caller, &request, || {
+            records.write_asked(&workspace, caller, &request, &facts)
+        })
+    }
+
+    /// Publishing the record can wake an answer before this call receives
+    /// its receipt. Reserve the call first and retain that early answer.
+    fn keep_question(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+        publish: impl FnOnce() -> Result<tilo_actions::remote::asked::RecordRef, String>,
+    ) -> Result<InvocationReceipt, ActionCallError> {
+        let invocation = request.invocation;
         let reserved = self
             .log
             .lock_recover()
-            .reserve_keeping(caller, &request, |state| !state.is_terminal())?;
+            .reserve_keeping(caller, request, |state| !state.is_terminal())?;
         if reserved == Reservation::Admitted {
             // Asked again: it answers how it stands.
             return self
@@ -638,7 +651,7 @@ impl DeviceWork {
         self.asking
             .lock_recover()
             .insert(invocation, caller.clone());
-        let kept = records.write_asked(&workspace, caller, &request, &facts);
+        let kept = publish();
         let mut log = self.log.lock_recover();
         let record = match kept {
             Ok(record) => record,
@@ -648,8 +661,8 @@ impl DeviceWork {
                 return Err(waits_unkept(&why));
             }
         };
-        // The record is readable by whoever answers it before the call is noted as waiting, so
-        // an approve can come first: the call it admitted again keeps the state it wrote.
+        // The person can approve or decline as soon as the record is visible.
+        // Neither answer can be replaced by the initial waiting state.
         if log.admitted(caller, &invocation) == Some(None) {
             log.complete(
                 &invocation,
@@ -1038,25 +1051,37 @@ impl tilo_actions::remote::asked::AskedDispatch for DeviceWork {
     }
 
     fn withdrawn(&self, caller: &Caller, invocation: InvocationId, message: &str) {
-        let asked = self.asking.lock_recover().remove(&invocation);
-        let caller = &asked.unwrap_or_else(|| caller.clone());
-        let waits = self
-            .log
-            .lock_recover()
-            .get(caller, &invocation)
-            .is_some_and(waits_asked);
-        if waits {
-            self.note(
-                caller,
-                InvocationState::new(
-                    invocation,
-                    InvocationUpdate::Cancelled {
-                        invocation,
-                        message: Some(message.to_owned()),
-                    },
-                ),
-            );
+        let mut log = self.log.lock_recover();
+        let mut asking = self.asking.lock_recover();
+        let original = asking.get(&invocation);
+        // A published question can be declined before its starting reservation
+        // has a state. Only the exact caller of this pending ask owns that slot.
+        // A restored question can already have the waiting state in the log.
+        let owner = original.unwrap_or(caller);
+        let waits = match log.admitted(owner, &invocation) {
+            Some(None) => original == Some(caller),
+            Some(Some(state)) => {
+                waits_asked(state) && (owner == caller || owner.kept().restored() == *caller)
+            }
+            None => false,
+        };
+        if !waits {
+            return;
         }
+        log.complete(
+            &invocation,
+            InvocationState::new(
+                invocation,
+                InvocationUpdate::Cancelled {
+                    invocation,
+                    message: Some(message.to_owned()),
+                },
+            ),
+        );
+        asking.remove(&invocation);
+        drop(asking);
+        drop(log);
+        self.moved();
     }
 }
 
