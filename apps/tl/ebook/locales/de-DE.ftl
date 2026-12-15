@@ -577,7 +577,9 @@ d-yseykhty = Bibliothek
     .w-title = Titel
     .w-author = Autor
     .w-subject = Thema
-    .w-language-as-en-or-de = Sprache, z. B. „de“ oder „en“
+    .w-language = Sprache
+    .w-en-de-fr = de, en, fr…
+    .w-cover = Cover
     .w-choose-a-cover = Cover auswählen
     .w-remove-cover = Cover entfernen
     .w-collections-2 = Sammlungen…
@@ -663,7 +665,9 @@ d-tntic6tx = Buchseite
     .w-title = Titel
     .w-author = Autor
     .w-subject = Thema
-    .w-language-as-en-or-de = Sprache, als `en` oder `de`
+    .w-language = Sprache
+    .w-en-de-fr = de, en, fr…
+    .w-cover = Cover
     .w-choose-a-cover = Cover wählen
     .w-remove-cover = Cover entfernen
     .w-contents = Inhalt
@@ -871,6 +875,22 @@ d-np45fqzx = Cover setzen
     .did = änderte das Cover eines Buchs
 
 d-np45fqzx-picture = Bild
+
+d-bxv72zcx = Buchdetails speichern
+    .doc = Speichert die bearbeiteten Buchdetails in einem Schritt.
+    .did = bearbeitete Buchdetails
+
+d-bxv72zcx-title = Titel
+
+d-bxv72zcx-author = Autor
+
+d-bxv72zcx-subject = Thema
+
+d-bxv72zcx-language = Sprache
+
+d-bxv72zcx-picture = Bild
+
+d-bxv72zcx-remove = Cover entfernen
 
 d-6lnp7mta = Cover entfernen
     .doc = Nimmt ein Cover von `b`, damit seine Karte die eigene Kunst des Buchs zeichnet.

@@ -497,6 +497,23 @@ action clear_cover(b: Book) (did: "took a book's cover off") {
     b.cover = ""
 }
 
+/// Save only the details the reader edited, together in one change.
+action save_details(
+    b: Book,
+    title: Option<Text>,
+    author: Option<Text>,
+    subject: Option<Text>,
+    language: Option<Text>,
+    picture: Option<File>,
+    remove: Bool,
+) (did: "edited book details") {
+    if let value = title { set_title(b, value) }
+    if let value = author { set_author(b, value) }
+    if let value = subject { set_subject(b, value) }
+    if let value = language { set_language(b, value) }
+    if let file = picture { set_cover(b, file) } else if remove { clear_cover(b) }
+}
+
 /// Keep the next chapter's position only when there is a chapter in that direction.
 action cross_chapter(b: Book, chapter: Int, step: Int, paged: Bool) uses time {
     let target = chapter + step
@@ -1422,6 +1439,7 @@ template view shelf_commands(
     b: Book,
     group: Option<BookCollection>,
     editing: State<Option<Book>>,
+    original: State<List<Text>>,
     edit_title: State<Text>,
     edit_author: State<Text>,
     edit_subject: State<Text>,
@@ -1432,7 +1450,8 @@ template view shelf_commands(
         on choose: open(b)
     }
     ui.MenuItem("Book details", icon: .pencil) {
-        on choose: set(edit_title, b.title)
+        on choose: set(original, book_facts(b))
+            .then(set(edit_title, b.title))
             .then(set(edit_author, b.author))
             .then(set(edit_subject, b.subject))
             .then(set(edit_language, b.language))
@@ -1598,6 +1617,7 @@ view library(lib: Library) {
     state scope: Text = ""
     state renaming: Option<BookCollection> = .none
     state editing: Option<Book> = .none
+    state original: List<Text> = []
     state edit_title: Text = ""
     state edit_author: Text = ""
     state edit_subject: Text = ""
@@ -1852,6 +1872,7 @@ view library(lib: Library) {
                                             b,
                                             group,
                                             editing,
+                                            original,
                                             edit_title,
                                             edit_author,
                                             edit_subject,
@@ -1878,6 +1899,7 @@ view library(lib: Library) {
                                             b,
                                             group,
                                             editing,
+                                            original,
                                             edit_title,
                                             edit_author,
                                             edit_subject,
@@ -1920,7 +1942,7 @@ view library(lib: Library) {
         }
     }
     if let b = editing {
-        book_details(b, editing, edit_title, edit_author, edit_subject, edit_language)
+        book_details(b, editing, original, edit_title, edit_author, edit_subject, edit_language)
     }
     if let b = filing {
         ui.ModalDialog(title: "Collections", open: true, secondary: "Done") {
@@ -2581,6 +2603,7 @@ view book_page(b: Book) {
     state comment_text: RichText = RichText("")
     // What the book's own details are edited to before they are saved.
     state details: Option<Book> = .none
+    state original: List<Text> = []
     state edit_title: Text = ""
     state edit_author: Text = ""
     state edit_subject: Text = ""
@@ -2640,7 +2663,8 @@ view book_page(b: Book) {
             }
             ui.MenuButton("Book options", icon: .book_open, icon_only: true) {
                 ui.MenuItem("Book details", icon: .pencil) {
-                    on choose: set(edit_title, b.title)
+                    on choose: set(original, book_facts(b))
+                        .then(set(edit_title, b.title))
                         .then(set(edit_author, b.author))
                         .then(set(edit_subject, b.subject))
                         .then(set(edit_language, b.language))
@@ -3079,51 +3103,107 @@ view book_page(b: Book) {
         show_marks,
     )
     if let target = details {
-        book_details(target, details, edit_title, edit_author, edit_subject, edit_language)
+        book_details(
+            target,
+            details,
+            original,
+            edit_title,
+            edit_author,
+            edit_subject,
+            edit_language,
+        )
+    }
+}
+
+// Compare with the fields as opened. A change from another window should
+// neither enable Save nor be overwritten when the reader edits another field.
+fn book_facts(b: Book) -> List<Text> {
+    [b.title, b.author, b.subject, b.language]
+}
+
+fn edited_field(draft: Text, initial: Option<Text>) -> Option<Text> {
+    if draft.trim() == (initial ?? "").trim() { .none } else { .some(draft.trim()) }
+}
+
+template view detail_field(label: Text, draft: State<Text>, hint: Text, first: Bool) {
+    row(gap: .related, align: .center) {
+        stack(min: 5rem, max: 5rem) {
+            text(label, role: .label)
+        }
+        ui.TextInput(bind: draft, name: label, placeholder: hint, autofocus: first, fill)
     }
 }
 
 template view book_details(
     b: Book,
     details: State<Option<Book>>,
+    original: List<Text>,
     edit_title: State<Text>,
     edit_author: State<Text>,
     edit_subject: State<Text>,
     edit_language: State<Text>,
 ) {
+    state replacement: Option<File> = .none
+    state removed: Bool = false
+    let preview = match replacement {
+        .some(picture) => picture.url,
+        .none => if removed { "" } else { b.cover },
+    }
+    let title = edited_field(edit_title, original.at(0))
+    let author = edited_field(edit_author, original.at(1))
+    let subject = edited_field(edit_subject, original.at(2))
+    let language = edited_field(edit_language, original.at(3))
+    let changed = title != .none
+        or author != .none
+        or subject != .none
+        or language != .none
+        or preview != b.cover
     ui.ModalDialog(
         title: "Book details",
         open: true,
         primary: "Save",
         secondary: "Cancel",
-        primary_enabled: edit_title.trim() != "" and edit_language.trim() != "",
+        primary_enabled: changed and edit_title.trim() != "" and edit_language.trim() != "",
     ) {
         stack(gap: .related) {
-            if b.cover != "" {
-                ui.Image(src: b.cover, alt: b.title, fit: .contain, max: 10rem)
-            }
-            ui.TextInput(bind: edit_title, placeholder: "Title", autofocus: true)
-            ui.TextInput(bind: edit_author, placeholder: "Author")
-            ui.TextInput(bind: edit_subject, placeholder: "Subject")
-            ui.TextInput(bind: edit_language, placeholder: "Language, as `en` or `de`")
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Choose a cover", icon: .image) {
-                    on press: file.choose(set_cover(b), accept: ["image/*"])
+            row(gap: .related, align: .center) {
+                stack(min: 5rem, max: 5rem) {
+                    if preview != "" {
+                        ui.Image(src: preview, alt: edit_title, fit: .contain, max: 5rem)
+                    } else {
+                        text("Cover", role: .label)
+                    }
                 }
-                if b.cover != "" {
-                    ui.Button("Remove cover", icon: .trash_2) {
-                        on press: clear_cover(b)
+                stack(gap: .related, fill) {
+                    ui.Button("Choose a cover", icon: .image) {
+                        on press: {
+                            let picked = file.choose(accept: ["image/*"])
+                            set(replacement, if picked == .none { replacement } else { picked })
+                                .then(
+                                    set(removed, removed and picked == .none),
+                                )
+                        }
+                    }
+                    if preview != "" {
+                        ui.Button("Remove cover", icon: .trash_2, role: .plain) {
+                            on press: set(replacement, .none).then(set(removed, true))
+                        }
                     }
                 }
             }
+            detail_field("Title", edit_title, "", true)
+            detail_field("Author", edit_author, "", false)
+            detail_field("Subject", edit_subject, "", false)
+            detail_field("Language", edit_language, "en, de, fr…", false)
         }
-        on act_primary: set_title(b, edit_title)
-            .then(set_author(b, edit_author))
-            .then(set_subject(b, edit_subject))
-            .then(set_language(b, edit_language))
+        on act_primary: save_details(b, title, author, subject, language, replacement, removed)
+            .then(set(replacement, .none))
+            .then(set(removed, false))
             .then(set(details, .none))
-        on act_secondary: set(details, .none)
-        on dismiss: set(details, .none)
+        on act_secondary: set(replacement, .none)
+            .then(set(removed, false))
+            .then(set(details, .none))
+        on dismiss: set(replacement, .none).then(set(removed, false)).then(set(details, .none))
     }
 }
 

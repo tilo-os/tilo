@@ -1615,6 +1615,76 @@ action open_window(resource: host.Resource) {
             );
         }
 
+        phase a_cover_is_previewed_until_the_reader_saves_the_form;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let mut window = books.book_window(&book);
+            let original = books.said(&book, "cover");
+            let file = books.device.files.keeping("new.png", "image/png", b"new cover");
+            let url = file.url();
+            let open = |window: &mut ViewInstance| {
+                let key = of_kind(window.tree(), "ui.MenuItem").into_iter()
+                    .find(|node| text_prop(node, "label") == "Book details").unwrap().key.clone();
+                window.fire(&key, "choose").unwrap();
+                window.poll_patches().unwrap();
+                assert_eq!(flag_prop(book_details(window.tree()), "primary_enabled"), Some(false));
+            };
+            let button = |window: &ViewInstance, label: &str| {
+                of_kind(book_details(window.tree()), "ui.Button").into_iter()
+                    .find(|node| text_prop(node, "label") == label).unwrap().key.clone()
+            };
+            let close = |window: &mut ViewInstance, event: &str| {
+                let key = book_details(window.tree()).key.clone();
+                window.fire(&key, event).unwrap();
+                window.poll_patches().unwrap();
+            };
+            let preview = |window: &ViewInstance| {
+                let dialog = book_details(window.tree());
+                assert_eq!(flag_prop(dialog, "primary_enabled"), Some(true));
+                assert_eq!(text_prop(of_kind(dialog, "ui.Image")[0], "src"), url);
+            };
+            open(&mut window);
+            let pick = button(&window, "Choose a cover");
+            books.device.files.pick(vec![file.clone()]);
+            window.press(&pick).unwrap();
+            window.poll_patches().unwrap();
+            preview(&window);
+            assert_eq!(books.said(&book, "cover"), original);
+            books.device.files.pick(vec![]);
+            window.press(&pick).unwrap();
+            window.poll_patches().unwrap();
+            preview(&window);
+            books.device.files.refusing_chooser(Some("No access"));
+            let error = window.press(&pick).unwrap_err();
+            assert!(error.to_string().contains("No access"));
+            books.device.files.refusing_chooser(None);
+            preview(&window);
+            close(&mut window, "act_secondary");
+            assert_eq!(books.said(&book, "cover"), original);
+
+            open(&mut window);
+            books.device.files.pick(vec![file]);
+            window.press(&button(&window, "Choose a cover")).unwrap();
+            window.poll_patches().unwrap();
+            books.call("set_author", books.args("set_author", &[
+                ("b", Value::resource(&book)), ("author", Value::text("Another reader")),
+            ]));
+            window.poll_patches().unwrap();
+            close(&mut window, "act_primary");
+            assert_eq!(books.said(&book, "cover"), url);
+            assert_eq!(books.said(&book, "author"), "Another reader");
+            for event in ["dismiss", "act_primary"] {
+                open(&mut window);
+                window.press(&button(&window, "Remove cover")).unwrap();
+                window.poll_patches().unwrap();
+                assert!(of_kind(book_details(window.tree()), "ui.Image").is_empty());
+                assert_eq!(books.said(&book, "cover"), url);
+                close(&mut window, event);
+                assert_eq!(books.said(&book, "cover"), if event == "dismiss" { &url } else { "" });
+            }
+        }
+
         phase a_books_details_are_edited_through_its_page;
         {
             let books = Books::new();
