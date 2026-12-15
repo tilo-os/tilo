@@ -123,7 +123,7 @@ Inside a guest:
   history restore ID               put one back
 ";
 
-/// Read the supervisor's return ticket only on a served session and
+/// Adopt the supervisor's records connection only on a served session and
 /// never from a descriptor already owned by the terminal or editor.
 fn session_store(opts: &SessionOptions, callback: Option<&str>) -> anyhow::Result<Store> {
     let mut store = Store::discover();
@@ -142,7 +142,7 @@ fn session_store(opts: &SessionOptions, callback: Option<&str>) -> anyhow::Resul
                     .is_none_or(|editor| editor.as_fd().as_raw_fd() != number),
             "invalid shell callback descriptor"
         );
-        store.read_callback(ush::setup::adopt_terminal(fd)?)?;
+        store.setup_records(ush::setup::adopt_terminal(fd)?);
     }
     Ok(store)
 }

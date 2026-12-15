@@ -14,6 +14,8 @@
 //! only ([`tilo_environment::is_record_key`]); the workspace and the owning app are fixed here,
 //! never taken from a request.
 
+pub(crate) mod line;
+
 use std::path::{Path, PathBuf};
 
 use automerge::ChangeHash;
@@ -38,7 +40,7 @@ const DOCUMENT_PREFIX: &str = "environment:";
 const RUN_BYTES: usize = 512 * 1024;
 
 /// Why a record could not be read or changed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum RecordError {
     #[error("{0:?} does not name an environment record")]
     BadKey(String),
@@ -149,9 +151,7 @@ impl Records {
         Ok(format!("{DOCUMENT_PREFIX}{key}"))
     }
 
-    /// Carry out `command` on Terminal's documents in this workspace, through the device's
-    /// daemon. The primary workspace is no workspace the daemon knows, and it says so.
-    fn command(&self, command: &Command) -> Result<Reply, RecordError> {
+    fn ask(&self, command: &Command) -> Result<serde_json::Value, RecordError> {
         // Without a device of the person's there is no daemon to ask.
         if self.documents.as_os_str().is_empty() {
             return Err(RecordError::Unreachable);
@@ -161,7 +161,7 @@ impl Records {
         if let Some(callback) = &self.callback {
             callback.attach(&mut args);
         }
-        let answer = DeviceActions::at(&self.documents)
+        DeviceActions::at(&self.documents)
             .ask(TERMINAL_RECORDS, args)
             .map_err(|refused| {
                 if refused.not_running() {
@@ -170,7 +170,16 @@ impl Records {
                 } else {
                     RecordError::Refused(refused.message)
                 }
-            })?;
+            })
+    }
+
+    /// Carry out `command` on Terminal's documents in this workspace, through the device's
+    /// daemon. The primary workspace is no workspace the daemon knows, and it says so.
+    fn command(&self, command: &Command) -> Result<Reply, RecordError> {
+        let answer = match &self.callback {
+            Some(crate::store::Callback::Setup(line)) => line.ask(command)?,
+            _ => self.ask(command)?,
+        };
         if let Some(person) = answer.get("person").and_then(serde_json::Value::as_str) {
             let _ = self.person.set(person.to_owned());
         }
@@ -1129,6 +1138,24 @@ mod tests {
         crate::store::Store::at(root)
             .with_workspace(files)
             .for_workspace(&crate::workspace::WorkspaceId::parse(Some(id)).unwrap())
+    }
+
+    #[test]
+    fn guest_setup_keeps_its_supervisors_workspace_without_the_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, supervisor) = in_a_workspace(dir.path());
+        let mut setup = workspace_store(dir.path(), &dir.path().join("files"), W1);
+        setup.setup_records(supervisor.serve_setup().unwrap().into());
+        let records = Records::of(&setup);
+        let (key, env) = records.resolve(None, &OneRuntime(Some(image(1)))).unwrap();
+        assert_eq!(env.workspace, W1);
+        assert!(workspace.holds(W1, &records.document_id(&key).unwrap()));
+        assert_eq!(Records::of(&setup).keys().unwrap(), vec![key]);
+        let other = setup.for_workspace(&crate::workspace::WorkspaceId::parse(Some(W2)).unwrap());
+        assert!(matches!(
+            Records::of(&other).keys(),
+            Err(RecordError::Unreachable)
+        ));
     }
 
     tilo_test_env::scenario! {

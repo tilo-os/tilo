@@ -39,7 +39,12 @@ pub const WORKSPACE_ID_ENV: &str = "TILO_USH_WORKSPACE_ID";
 
 /// A return call belongs to one workspace. Keep its proof out of diagnostics.
 #[derive(Clone, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct Callback(pub(crate) String);
+#[serde(untagged)]
+pub(crate) enum Callback {
+    Ticket(String),
+    #[serde(skip)]
+    Setup(crate::records::line::Line),
+}
 
 impl std::fmt::Debug for Callback {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -49,8 +54,8 @@ impl std::fmt::Debug for Callback {
 
 impl Callback {
     pub(crate) fn attach(&self, args: &mut serde_json::Value) {
-        if let Some(object) = args.as_object_mut() {
-            object.insert("callback".into(), self.0.clone().into());
+        if let (Self::Ticket(ticket), Some(object)) = (self, args.as_object_mut()) {
+            object.insert("callback".into(), ticket.clone().into());
         }
     }
 }
@@ -67,21 +72,9 @@ pub struct Store {
 }
 
 impl Store {
-    /// Take the supervisor's proof before starting any guest process.
-    ///
-    /// # Errors
-    /// The inherited pipe did not carry a complete callback.
-    pub fn read_callback(&mut self, fd: std::os::fd::OwnedFd) -> std::io::Result<()> {
-        use std::io::Read as _;
-        let mut bytes = [0; 64];
-        std::fs::File::from(fd).read_exact(&mut bytes)?;
-        if !bytes.iter().all(u8::is_ascii_hexdigit) {
-            return Err(std::io::Error::other("invalid shell callback"));
-        }
-        self.callback = Some(Callback(
-            String::from_utf8(bytes.to_vec()).map_err(std::io::Error::other)?,
-        ));
-        Ok(())
+    /// Adopt the private records connection before starting the guest.
+    pub fn setup_records(&mut self, fd: std::os::fd::OwnedFd) {
+        self.callback = Some(Callback::Setup(crate::records::line::Line::new(fd.into())));
     }
 
     pub fn discover() -> Self {

@@ -1609,15 +1609,13 @@ fn spawn_attached(
             });
         }
     }
-    // Only the trusted setup process reads the callback. It consumes and closes
-    // the pipe before building a guest. Neither argv nor the environment carries it.
-    let callback_pipe = if let Some(callback) = &launch.store.callback {
+    // Keep the ticket here. The child is recorded as the app at spawn.
+    let setup_line = if let Some(crate::store::Callback::Ticket(ticket)) = &launch.store.callback {
         use std::os::unix::process::CommandExt;
-        let (read, mut write) = std::io::pipe()?;
-        if callback.0.len() != 64 {
+        if ticket.len() != 64 || !ticket.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(std::io::Error::other("invalid shell callback"));
         }
-        write.write_all(callback.0.as_bytes())?;
+        let read = Records::of(launch.store).serve_setup()?;
         let read = if read.as_raw_fd() == crate::setup::TERMINAL_FD {
             read.try_clone()?
         } else {
@@ -1625,7 +1623,7 @@ fn spawn_attached(
         };
         let fd = read.as_raw_fd();
         cmd.arg("--callback-fd").arg(fd.to_string());
-        // SAFETY: only this read end, held until spawn, is inherited by setup.
+        // SAFETY: only this setup endpoint, held until spawn, is inherited by setup.
         unsafe {
             cmd.pre_exec(move || {
                 if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
@@ -1669,7 +1667,7 @@ fn spawn_attached(
     };
     let (read, write) = diagnostics_pipe()?;
     let child = spawn_on_pty_with(cmd, slave, Some(write))?;
-    drop(callback_pipe);
+    drop(setup_line);
     drop(moved_editor);
     Ok((child, read))
 }
