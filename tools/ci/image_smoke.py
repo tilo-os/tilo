@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a built OS image must hold before anyone boots it, checked inside the image.
 
-    podman run --rm --network=none -v os/tests/image_smoke.py:/smoke.py:ro IMAGE python3 -I /smoke.py
+    podman run --rm --network=none -v tools/ci/image_smoke.py:/smoke.py:ro IMAGE python3 -I /smoke.py
 
 tools/ci/publish/os-image.sh smoke runs it on the image os-image-ARCH built. The build checks
 what each stage needs while it runs; later stages then remove packages and plugins on purpose,
@@ -10,7 +10,7 @@ tree, as a device gets it:
 
   libraries   every ELF under the system paths resolves each library it links (ldd)
   scripts     every script's interpreter exists
-  rpm         every installed package's dependencies are installed
+  rpm         installed dependencies match the runtime package policy
   units       every enabled unit exists and `systemd-analyze verify` accepts it
   gstreamer   no plugin fails to load, the elements Tilo builds pipelines from exist, and
               Miracast's media path runs: AAC (and H.264 where an encoder is installed) muxed
@@ -201,14 +201,55 @@ REMOVED_ON_PURPOSE = re.compile(
 )
 
 
+# packages.Containerfile removes pkgconf after resolving the compositor libraries.
+# Fedora also puts .pc files in runtime packages. Limit this to the known owners
+# and check their actual contents before accepting a missing build tool.
+PC_OWNER = re.compile(
+    r"(/usr/bin/pkg-config|pkgconfig) is needed by \(installed\) "
+    r"((kmod|fwupd-efi|zlib-ng-compat-devel|xz-devel|libxml2-devel|libffi-devel)-[0-9][^-\s]*-[^-\s]+)"
+)
+
+
+def metadata_only(line: str) -> bool:
+    match = PC_OWNER.fullmatch(line)
+    if not match:
+        return False
+    requirement, package, name = match.groups()
+    if requirement == "pkgconfig" and name != "libffi-devel":
+        return False
+    files = run(["rpm", "-ql", package])
+    scripts = run(["rpm", "-q", "--scripts", "--triggers", package])
+    if files.returncode or scripts.returncode or "pkg-config" in scripts.stdout:
+        return False
+    metadata = False
+    for entry in files.stdout.splitlines():
+        path = Path(entry)
+        if path.parent.name == "pkgconfig" and path.suffix == ".pc" and path.is_file():
+            metadata = True
+        if path.is_file() and os.access(path, os.X_OK) and b"pkg-config" in path.read_bytes():
+            return False
+    return metadata
+
+
 def check_rpm_dependencies() -> None:
     result = run(["rpm", "-Va", "--nofiles", "--noscripts", "--nodigest", "--nosignature"], timeout=600)
     # rpm prints a header per package, then a line per requirement: `X is needed by (installed) P`.
-    unsatisfied = [
+    missing = [
         line.strip()
         for line in result.stdout.splitlines()
-        if line.startswith((" ", "\t")) and line.strip() and not REMOVED_ON_PURPOSE.match(line.strip())
+        if line.startswith((" ", "\t")) and line.strip()
     ]
+    if result.returncode and (not missing or result.stderr.strip()):
+        bad("rpm could not verify dependencies", (result.stderr + result.stdout).splitlines())
+        return
+    unsatisfied = []
+    for line in missing:
+        if REMOVED_ON_PURPOSE.match(line):
+            continue
+        if metadata_only(line):
+            print(f"info  build metadata only: {line}", flush=True)
+        else:
+            unsatisfied.append(line)
     listed = run(["rpm", "-qa"])
     count = len(listed.stdout.split())
     if listed.returncode != 0 or count < 100:
@@ -217,7 +258,7 @@ def check_rpm_dependencies() -> None:
     if unsatisfied:
         bad(f"{len(unsatisfied)} dependencies of the {count} installed packages are not installed", unsatisfied)
     else:
-        ok(f"the {count} installed packages' dependencies are installed")
+        ok(f"the {count} installed packages meet the runtime dependency policy")
 
 
 UNIT_DIRS = {
