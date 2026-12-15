@@ -1855,6 +1855,11 @@ impl AppBrokerState {
             unavailable_only,
             filters,
         );
+        #[cfg(feature = "agents")]
+        if let Some(row) = Self::answer_step(decided, registered, caller, filters, &listed) {
+            rows.push(row);
+            return;
+        }
         self.offer_registered(
             decided,
             (registered, unavailable_only),
@@ -1862,6 +1867,71 @@ impl AppBrokerState {
             listed,
             rows,
         );
+    }
+
+    /// A saved trigger can start its agent without permission to browse the
+    /// roster. Resolve its already known command against the live answers.
+    /// The descriptor used for invocation names only the id the step supplied.
+    /// A listing, search or read still needs the record's own read grant.
+    #[cfg(feature = "agents")]
+    fn answer_step(
+        (workspace, actor, now): (&Workspace, &BrokerActor, u64),
+        registered: &tilo_workspace_service::workspaces::providers::Registered,
+        caller: &Caller,
+        filters: Option<&CatalogueQuery>,
+        listed: &[CatalogueRow],
+    ) -> Option<CatalogueRow> {
+        use tilo_workspace_service::agent_shortcuts::{AGENT_KIND, ANSWER, PROVIDER, agent_of};
+        use tilo_workspace_service::workspaces::providers::Reach;
+
+        caller.shortcut_grant()?;
+        if registered.provider.as_ref() != PROVIDER
+            || registered.app.as_ref() != tilo_workspace_agent::OWNER
+            || registered.served.is_some()
+            || registered.reach != Reach::ThisDevice
+        {
+            return None;
+        }
+        let query = filters?;
+        let target = query.target.as_ref()?;
+        let id = agent_of(&target.resource)?;
+        if target.action != ANSWER
+            || query
+                != &(CatalogueQuery {
+                    app_id: Some(tilo_workspace_agent::OWNER.into()),
+                    target: Some(target.clone()),
+                    max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+                    ..CatalogueQuery::default()
+                })
+            || !listed.iter().any(|row| {
+                row.resource.id == target.resource
+                    && row.resource.kind == AGENT_KIND
+                    && row
+                        .action
+                        .as_ref()
+                        .is_some_and(|action| action.address == *target)
+            })
+        {
+            return None;
+        }
+        let action = registered.answers.invocation(target, None)?;
+        if action.address != *target
+            || action.resource_kind != AGENT_KIND
+            || action.resource_label != id
+            || !Self::offered(
+                workspace,
+                actor,
+                now,
+                tilo_workspace_agent::OWNER,
+                (AGENT_KIND, &target.resource, ANSWER),
+                &action.contract,
+            )
+        {
+            return None;
+        }
+        let mut row = CatalogueRow::for_action(PROVIDER, tilo_workspace_agent::OWNER, action);
+        Self::mark_asks(workspace, actor, now, std::slice::from_mut(&mut row));
+        Some(row)
     }
 
     /// A provider reaching devices answers directly. Other providers answer

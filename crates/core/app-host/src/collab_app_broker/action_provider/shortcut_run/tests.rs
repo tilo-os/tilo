@@ -606,6 +606,139 @@ async fn propagated_ownership_does_not_bypass_the_shortcut_grant() {
     ));
 }
 
+#[cfg(feature = "agents")]
+mod agent_answers {
+    use super::{
+        AppBrokerState, Arc, BrokerApi, ProcessServices, Workspace, WorkspaceId, WorkspaceTree,
+    };
+    use tilo_actions::remote::{ActionProvider as _, Caller, CatalogueQuery, MAX_CATALOGUE_PAGE};
+    use tilo_workspace_service::agent_shortcuts::{PROVIDER, answer_address, triggers};
+    use tilo_workspace_service::workspaces::fixtures::{hosted, hosting_device, test_host};
+
+    const NAME: &str = "Private fieldwork assistant";
+
+    // Only the roster is synthetic. The device's answer provider publishes
+    // its actual catalogue and command descriptors.
+    struct Roster;
+
+    impl tilo_workspace_service::work::AgentEngine for Roster {
+        fn acts_as<'a>(
+            &'a self,
+            _workspace: &'a str,
+            _agent: &'a str,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>
+        {
+            panic!("resolving a command must not start a turn")
+        }
+
+        fn answering(&self) -> Vec<(String, String)> {
+            vec![
+                ("scout".into(), NAME.into()),
+                ("critic".into(), "Reviewer".into()),
+            ]
+        }
+    }
+
+    fn query(agent: &str) -> CatalogueQuery {
+        CatalogueQuery {
+            app_id: Some(tilo_workspace_agent::OWNER.into()),
+            target: Some(answer_address(agent)),
+            max_results: MAX_CATALOGUE_PAGE,
+            ..CatalogueQuery::default()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_saved_shortcut_resolves_only_its_agent_answer() {
+        use crate::agents::triggered::Answers;
+        use crate::collab_broker::FanoutState;
+        use tilo_workspace_service::service::ServiceSlot;
+        use tilo_workspace_service::workspaces::providers::Providers;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_host(dir.path(), &key, &cert).await;
+        let workspace = hosted(server.workspaces()).await;
+        server.workspaces().run_agents(Arc::new(Roster));
+        let slot = ServiceSlot::default();
+        slot.install(server.shared());
+        let providers = Providers::default();
+        Arc::new(Answers::new(slot, Arc::new(FanoutState::new()))).register(&providers);
+        let person = hex::encode(cert.user_public_key);
+        let mut held = Workspace::new(WorkspaceId::parse(&workspace).unwrap(), "Fieldwork");
+        held.policy.set_owner(person.clone());
+        let mut tree = WorkspaceTree::default();
+        tree.workspaces.push(held);
+        let tree = tree.shared();
+        let state = AppBrokerState::test_state_only(
+            Some(tree.authority()),
+            ProcessServices {
+                providers: Some(providers),
+                ..tree.services()
+            },
+        );
+        let api = BrokerApi::for_shortcut_run(state, None);
+        let owner = Caller::local_person(person.as_str()).in_workspace(&workspace);
+        let list = |caller: &Caller, query| {
+            let page = api
+                .query(caller, query)
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten()
+                .unwrap()
+                .unwrap();
+            page.rows
+                .into_iter()
+                .filter(|row| row.provider == PROVIDER)
+                .collect::<Vec<_>>()
+        };
+        for (id, label) in [("scout", NAME), ("critic", "Reviewer")] {
+            let rows = list(&owner, query(id));
+            let [row] = rows.as_slice() else {
+                panic!("expected the live answer for {id}, got {rows:?}")
+            };
+            assert_eq!(row.resource.label, label);
+        }
+        let run = |agent: &str| {
+            let shortcut = triggers(agent, &person, NAME);
+            owner
+                .clone()
+                .running_shortcut(shortcut.id)
+                .within_shortcut(shortcut.grant)
+        };
+        let scout = run("scout");
+        let rows = list(&scout, query("scout"));
+        let [row] = rows.as_slice() else {
+            panic!("expected the one granted command, got {rows:?}")
+        };
+        assert_eq!(
+            row.action.as_ref().unwrap().address,
+            answer_address("scout")
+        );
+        assert!(row.resource.presentation.is_none());
+        assert!(!serde_json::to_string(row).unwrap().contains(NAME));
+
+        let mut read = query("scout");
+        read.target.as_mut().unwrap().action = "read".into();
+        let mut broad = query("scout");
+        broad.target = None;
+        let mut named = query("scout");
+        named.needle = NAME.into();
+        for request in [read, broad, named, query("critic")] {
+            assert!(list(&scout, request).is_empty());
+        }
+        let mut denied = scout.shortcut_grant().unwrap().to_vec();
+        for rule in &mut denied {
+            if rule.kinds == tilo_action_types::KindSet::UNDOABLE {
+                rule.answer = tilo_action_policy::Answer::Deny;
+            }
+        }
+        assert!(list(&scout.within_shortcut(denied), query("scout")).is_empty());
+        assert!(list(&run("retired"), query("retired")).is_empty());
+        server.shutdown().await;
+    }
+}
+
 /// A shortcut that runs the fixture's "denied" shortcut, whose run it cannot
 /// do: the step fails, and every wait after it is a step that will never
 /// finish, which is where a stop reaches a run.
