@@ -457,33 +457,114 @@ fn window_mark(view: &mut ViewInstance) -> UiNode {
         .expect("the window's header is marked")
 }
 
+fn open_browser_page(ada: &Replica, title: &str) -> Value {
+    use tilo_app_id::apps::BROWSER;
+    use tilolang_runtime::origin::OriginWrite;
+
+    let page = ada.call(
+        BROWSER,
+        "new_page",
+        vec![Value::resource(&ada.root(BROWSER))],
+    );
+    ada.host
+        .runtime()
+        .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+            change.write(vec![OriginWrite::Set {
+                target: crate::fixtures::target(&page),
+                fields: vec![("title".into(), Value::text(title))],
+            }])
+        })
+        .unwrap();
+    page
+}
+
+/// The activity list opens the Page directly, while the browser window opens
+/// the document holding it. Both describe the same two actions in one page.
+#[test]
+fn page_activity_and_the_browser_header_name_the_same_page() {
+    use tilo_app_id::apps::BROWSER;
+    use tilolang_runtime::ids::MemberId;
+
+    struct Page;
+    impl tilolang_runtime::page::PageHost for Page {
+        fn call(&self, _: &str) -> Result<String, String> {
+            Err("expected an attributed operation".to_owned())
+        }
+
+        fn call_for(&self, request: &str, actor: &Actor) -> Result<String, String> {
+            let input: serde_json::Value =
+                serde_json::from_str(request).map_err(|err| err.to_string())?;
+            let (seq, operation) = match input.get("op").and_then(serde_json::Value::as_str) {
+                Some("click") => (1, "click"),
+                Some("fill") => (2, "fill"),
+                _ => return Err("unexpected page operation".to_owned()),
+            };
+            let by = String::from_utf8(actor.actor_bytes()).map_err(|err| err.to_string())?;
+            Ok(serde_json::json!({
+                "ok": true, "actor": by, "record": {"seq": seq},
+                "entry": {"seq": seq, "time_ms": 1_780_000_000_000_i64,
+                          "actor": by, "operation": operation, "ok": true}
+            })
+            .to_string())
+        }
+    }
+    let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::BROWSER_SET);
+    let page = open_browser_page(&ada, "Ferry times");
+    let runtime = ada.host.runtime();
+    runtime.set_page(Page);
+    ada.call_as(
+        &Actor::from(MemberId::agent("ivy", "ada")),
+        BROWSER,
+        "click_page",
+        vec![page.clone(), Value::text("d1e1"), Value::none()],
+    );
+    ada.call_as(
+        &Actor::from(MemberId::agent("elm", "ada")),
+        BROWSER,
+        "fill_page",
+        vec![
+            page.clone(),
+            Value::text("d1e2"),
+            Value::text("sample"),
+            Value::none(),
+        ],
+    );
+    let target = crate::fixtures::target(&page);
+    let Value::List(steps) = ada.read(&target, "steps") else {
+        panic!("the page keeps its operations");
+    };
+    assert_eq!(steps.len(), 2);
+    let mut activity = runtime
+        .open_view(
+            ada.host.viewer(),
+            &ada.view_id(BROWSER, "page_activity"),
+            vec![page],
+        )
+        .unwrap();
+    let detail = window_mark(&mut activity);
+    assert!(
+        matches!(detail.props.get("of"), Some(Value::Ref(r)) if r.target.id_string() == target.id_string())
+    );
+    for mark in [window_mark(&mut ada.view(BROWSER)), detail] {
+        assert_eq!(actors(&mark).len(), 2);
+        assert_eq!(mark.props.get("count"), Some(&Value::Int(1)));
+        assert_eq!(said(&mark), "worked in “Ferry times”");
+    }
+}
+
 /// Browser declares bookmarks before pages. Each page also owns several collections.
 /// The header must count what the two agents actually used, regardless of declaration order.
 #[test]
 fn the_browser_header_distinguishes_pages_bookmarks_and_mixed_activity() {
     use tilo_app_id::apps::BROWSER;
     use tilolang_runtime::ids::MemberId;
-    use tilolang_runtime::origin::OriginWrite;
 
     let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::BROWSER_SET);
     // A new change in the same second as one already seen must still count.
     ada.host.set_clock(|| "2026-10-30T09:10:00Z".to_owned());
     let browser = Value::resource(&ada.root(BROWSER));
-    let open = |title| {
-        let page = ada.call(BROWSER, "new_page", vec![browser.clone()]);
-        ada.host
-            .runtime()
-            .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
-                change.write(vec![OriginWrite::Set {
-                    target: crate::fixtures::target(&page),
-                    fields: vec![("title".into(), Value::text(title))],
-                }])
-            })
-            .unwrap();
-        page
-    };
-    let first = open("On the ridge");
-    let second = open("At the shore");
+    let first = open_browser_page(&ada, "On the ridge");
+    let second = open_browser_page(&ada, "At the shore");
     let ivy = Actor::from(MemberId::agent("ivy", "ada"));
     let elm = Actor::from(MemberId::agent("elm", "ada"));
     // A change in a window's browsing state need not be an edit to the website.

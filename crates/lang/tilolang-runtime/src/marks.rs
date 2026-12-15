@@ -556,14 +556,15 @@ impl Core {
             mark.props.insert("more".to_owned(), Value::Bool(true));
         }
         self.fill_mark(&mut mark, &at, &unseen, viewer, acc);
-        // A window of one item says what its newest change did, in the words its history's
-        // newest entry says it with ("Ada rescheduled it"); a window of a document where one
-        // record changed names that record ("Ada changed Design review"); one where more did
-        // counts them, by what one of them is called.
-        if at.item.is_none() {
-            self.name_window_records(&mut mark, &changed);
-        }
-        let (count, added) = self.window_count(&at, &changed, viewer)?;
+        // A view opened on a page directly (such as its activity list) names the
+        // same page as the document window. Count the page once, independently
+        // of how many actions or downloads its collections hold.
+        let pages = self.name_window_records(&mut mark, &changed, at.item.is_some());
+        let (count, added) = if pages {
+            (i64::try_from(changed.len()).unwrap_or(i64::MAX), false)
+        } else {
+            self.window_count(&at, &changed, viewer)?
+        };
         mark.props.insert("count".to_owned(), Value::Int(count));
         if added {
             mark.props.insert("added".to_owned(), Value::Bool(true));
@@ -593,22 +594,30 @@ impl Core {
 
     /// Count the records in the catch-up. The first collection a document declares may
     /// be unrelated to any of them, and a record can have collections of its own.
-    /// Mixed and unknown types use the widget's generic count.
-    fn name_window_records(&self, mark: &mut UiNode, changed: &[Changed]) {
-        mark.props.remove("said");
+    /// Mixed and unknown types use the widget's generic count. Return whether
+    /// the mark counts engine pages, whose interactions describe the page itself.
+    fn name_window_records(&self, mark: &mut UiNode, changed: &[Changed], item: bool) -> bool {
+        // An ordinary item keeps the newest history sentence that fill_mark
+        // supplied. A document instead names the records in its catch-up.
+        if !item {
+            mark.props.remove("said");
+        }
         let Some((first, rest)) = changed.split_first() else {
-            return;
+            return false;
         };
         let ty = &first.at.ty;
         if ty.is_empty() || rest.iter().any(|other| other.at.ty != *ty) {
-            return;
+            return false;
         }
         let Ok((package, info)) = self.type_of_ref(ty) else {
-            return;
+            return false;
         };
         // A change in a device-local window can be an interaction such as a click
         // or scroll. It does not establish that an external document was edited.
         let page = crate::meta::window_page(&package.meta).is_some_and(|page| page.id == info.id);
+        if item && !page {
+            return false;
+        }
         if rest.is_empty() {
             let title = self.item_title(&first.at, first.versions.last());
             let (key, source) = if page {
@@ -627,6 +636,7 @@ impl Core {
                     .insert("kind".to_owned(), Value::text("activity"));
             }
         }
+        page
     }
 
     /// The records of what a window of `at` shows that someone changed since `viewer` last
