@@ -124,10 +124,9 @@ pub struct Launches {
     notes: std::sync::Arc<crate::continuations::Continuations>,
     started: Mutex<BTreeMap<u32, Launch>>,
     windows: Mutex<Vec<Window>>,
-    /// The launch each window's shell-ui connection belongs to, and the tab the window takes, by
-    /// app, while the connection is being made: the shell-ui service reads it for the connection
-    /// from the session's own process.
-    shell_ui: Mutex<Vec<(String, u32, u64)>>,
+    /// Each connection spends its own assignment. The order in which
+    /// windows open and the order in which they answer can differ.
+    shell_ui: Mutex<BTreeMap<uuid::Uuid, (String, u32, u64)>>,
     /// This device's apps, as the session's lists last read them: what a service asking the
     /// launcher is told of every app it could open.
     applications: Mutex<Option<crate::lists::Lists>>,
@@ -1057,18 +1056,23 @@ impl Launches {
     /// Record that the session is about to connect the shell-ui socket for window `instance` of
     /// `app`, which the launch in `launcher` runs: the shell-ui service reads it for a connection
     /// from the session's own process.
-    pub fn window_shell_ui(&self, app: &str, launcher: u32, instance: u64) {
+    #[must_use]
+    pub fn window_shell_ui(&self, app: &str, launcher: u32, instance: u64) -> uuid::Uuid {
+        let assignment = uuid::Uuid::new_v4();
         self.shell_ui
             .lock_recover()
-            .push((app.to_owned(), launcher, instance));
+            .insert(assignment, (app.to_owned(), launcher, instance));
+        assignment
     }
 
     /// The launch a connection from the session's own process for a window of `app` belongs to,
     /// and the tab that window takes: the one it recorded while making the connection.
-    pub fn take_window_shell_ui(&self, app: &str) -> Option<(u32, u64)> {
+    pub fn take_window_shell_ui(&self, app: &str, assignment: uuid::Uuid) -> Option<(u32, u64)> {
         let mut pending = self.shell_ui.lock_recover();
-        let index = pending.iter().position(|(asked, ..)| asked == app)?;
-        let (_, launcher, instance) = pending.remove(index);
+        if pending.get(&assignment)?.0 != app {
+            return None;
+        }
+        let (_, launcher, instance) = pending.remove(&assignment)?;
         drop(pending);
         Some((launcher, instance))
     }
@@ -1155,12 +1159,14 @@ impl Launches {
     /// The first launch `pid` is or descends from that `wanted` takes, while it still runs.
     fn ancestor(&self, pid: u32, wanted: impl Fn(&Launch) -> bool) -> Option<(u32, Launch)> {
         let lineage = ancestry(pid);
-        let (launched, launch) = self
-            .started
-            .lock_recover()
-            .iter()
-            .find(|(launched, launch)| wanted(launch) && lineage.contains(launched))
-            .map(|(launched, launch)| (*launched, launch.clone()))?;
+        // Process ids have no relationship to ancestry. Start at the
+        // process that connected and walk towards its parents in order.
+        let started = self.started.lock_recover();
+        let (launched, launch) = lineage.into_iter().find_map(|candidate| {
+            let launch = started.get(&candidate)?;
+            wanted(launch).then(|| (candidate, launch.clone()))
+        })?;
+        drop(started);
         (start_time(launched) == Some(launch.start)).then_some((launched, launch))
     }
 
@@ -1703,6 +1709,12 @@ mod tests {
                 Some("so.tilo.terminal"),
                 "the app of a program running under it"
             );
+            launches.started(child.id(), "so.tilo.browser", "workspace-page", true);
+            assert_eq!(launches.launch_of(child.id()), Some(child.id()));
+            assert_eq!(
+                launches.app_of_descendant(child.id()).as_deref(),
+                Some("so.tilo.browser")
+            );
 
             child.kill().ok();
             child.wait().ok();
@@ -1719,17 +1731,23 @@ mod tests {
     #[test]
     fn a_window_s_shell_ui_connection_names_its_launch_once() {
         let launches = Launches::default();
-        launches.window_shell_ui("so.tilo.notes", 1234, 99);
+        let first = launches.window_shell_ui("so.tilo.notes", 1234, 99);
+        let second = launches.window_shell_ui("so.tilo.notes", 1235, 101);
+        assert_eq!(launches.take_window_shell_ui("so.tilo.code", second), None);
         assert_eq!(
-            launches.take_window_shell_ui("so.tilo.notes"),
+            launches.take_window_shell_ui("so.tilo.notes", second),
+            Some((1235, 101))
+        );
+        assert_eq!(
+            launches.take_window_shell_ui("so.tilo.notes", first),
             Some((1234, 99))
         );
         assert_eq!(
-            launches.take_window_shell_ui("so.tilo.notes"),
+            launches.take_window_shell_ui("so.tilo.notes", first),
             None,
             "spent by its connection"
         );
-        assert_eq!(launches.take_window_shell_ui("so.tilo.code"), None);
+        assert_eq!(launches.take_window_shell_ui("so.tilo.notes", second), None);
     }
 
     fn order(ticket: u64, app: &str) -> runtime_collab::wire::shell::LaunchOrder {

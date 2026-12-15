@@ -380,13 +380,28 @@ pub fn identity_socket() -> PathBuf {
 /// The first line on a shell-UI connection: the app it speaks for, and whether its launch may know
 /// the network's state.
 pub fn shell_ui_handshake(app_id: &str, network_status_allowed: bool) -> Vec<u8> {
-    let mut frame = serde_json::json!({
+    ui_handshake(app_id, network_status_allowed, None)
+}
+
+/// A connection the shell makes for a specific window. Its one-use
+/// assignment is written before the process receives the socket.
+pub fn window_ui_handshake(app_id: &str, assignment: &str) -> Vec<u8> {
+    ui_handshake(app_id, false, Some(assignment))
+}
+
+fn ui_handshake(app_id: &str, network_status_allowed: bool, assignment: Option<&str>) -> Vec<u8> {
+    let mut opening = serde_json::json!({
         "protocol": SHELL_UI_LAUNCH_PROTOCOL,
         "app_id": app_id,
         "network_status_allowed": network_status_allowed,
-    })
-    .to_string()
-    .into_bytes();
+    });
+    if let (Some(assignment), serde_json::Value::Object(fields)) = (assignment, &mut opening) {
+        fields.insert(
+            "assignment".into(),
+            serde_json::Value::String(assignment.to_owned()),
+        );
+    }
+    let mut frame = opening.to_string().into_bytes();
     frame.push(b'\n');
     frame
 }

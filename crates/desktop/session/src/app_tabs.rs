@@ -172,21 +172,24 @@ impl ServiceLinks {
     /// the tab the window takes, which is how its asks find it.
     fn window_shell_ui(&self, app: &str, launcher: Option<u32>, instance: u64) -> Option<OwnedFd> {
         let launcher = launcher?;
-        self.launches.window_shell_ui(app, launcher, instance);
+        let assignment = self.launches.window_shell_ui(app, launcher, instance);
         let connected = (|| {
             let mut stream = tilo_files::native::socket::connect(&launcher::services::socket_for(
                 SHELL_UI_SERVICE,
             ))?;
             // What the app may know of the network was decided for its launch; the window does not
             // widen it.
-            stream.write_all(&launcher::services::shell_ui_handshake(app, false))?;
+            stream.write_all(&launcher::services::window_ui_handshake(
+                app,
+                &assignment.to_string(),
+            ))?;
             stream.flush()?;
             Ok::<_, std::io::Error>(stream)
         })();
         match connected {
             Ok(stream) => Some(OwnedFd::from(stream)),
             Err(error) => {
-                self.launches.take_window_shell_ui(app);
+                self.launches.take_window_shell_ui(app, assignment);
                 tracing::warn!(%error, %app, "a window could not reach the shell-ui service");
                 None
             }
@@ -2292,6 +2295,8 @@ struct LauncherHandshake {
     /// Absent from a launcher that predates the field: such an app is told nothing of the network.
     #[serde(default)]
     network_status_allowed: bool,
+    #[serde(default)]
+    assignment: Option<uuid::Uuid>,
 }
 
 /// The app's first frame as every shell-ui version reads it: `{"type": "hello", "version": N}` ,
@@ -2372,6 +2377,9 @@ fn admit(
     {
         return false;
     }
+    // Spend the shell's assignment even if the app exits before
+    // introducing itself. A later window cannot inherit its place.
+    let admitted = launched(launches, peer, &handshake.app_id, handshake.assignment);
     // The app's first frame says the version it speaks; nothing else is read from an app at another
     // one.
     let Ok(Some(hello)) = wire_frame::read_line(&mut reader, MAX_FRAME_BYTES) else {
@@ -2383,13 +2391,19 @@ fn admit(
         return false;
     }
     let app = handshake.app_id;
-    let Some((workspace, pid, instance)) = launched(launches, peer, &app) else {
+    let Some((workspace, pid, instance)) = admitted else {
         tracing::info!(%app, "a shell-ui connection names no app this session started");
         return false;
     };
     // The launch the window belongs to: an app runs one process per window tree, and a window that
     // connects from below it names that tree.
-    let launch = launches.launch_of(pid).unwrap_or(pid);
+    // A connection created by the session already names the exact
+    // launcher. Its parent may be another registered service.
+    let launch = if instance.is_some() {
+        pid
+    } else {
+        launches.launch_of(pid).unwrap_or(pid)
+    };
     serve_window(
         Window {
             connection,
@@ -2507,19 +2521,23 @@ fn launched(
     launches: &Launches,
     peer: Option<u32>,
     app: &str,
+    assignment: Option<uuid::Uuid>,
 ) -> Option<(String, u32, Option<u64>)> {
     let (pid, instance) = match peer {
         // The session connects a window it opens in an app's running process itself: what it
         // recorded for that connection names the launch and the tab the window takes.
         Some(pid) if pid == std::process::id() => {
-            let (started, instance) = launches.take_window_shell_ui(app)?;
+            let (started, instance) = launches.take_window_shell_ui(app, assignment?)?;
             (started, Some(instance))
         }
+        _ if assignment.is_some() => return None,
         peer => (peer?, None),
     };
-    launches
-        .workspace_of(pid, app)
-        .map(|workspace| (workspace, pid, instance))
+    let workspace = launches.workspace_of(pid, app)?;
+    if instance.is_some() {
+        launches.started_at(pid, app, &workspace)?;
+    }
+    Some((workspace, pid, instance))
 }
 
 /// Tell an app speaking another shell-ui version which one this session speaks, so the one behind
