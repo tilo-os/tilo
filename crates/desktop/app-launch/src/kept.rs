@@ -597,7 +597,7 @@ pub(crate) fn end_outdated(dir: &Path, keeper: u32, keeper_started: Option<u64>)
         && start_time(app.pid) == Some(app.started_at)
     {
         signal_group(app.pid, libc::SIGTERM);
-        ended_within(&fd, ASKED_TO_END);
+        let _ = ended_within(&fd, ASKED_TO_END);
     }
     let keeper_alive = keeper_started.is_some() && start_time(keeper) == keeper_started;
     if keeper_alive {
@@ -642,7 +642,8 @@ fn signal_group(leader: u32, signal: i32) {
 }
 
 /// Wait at most `within` for the process `fd` holds to end: whether it did.
-pub(crate) fn ended_within(fd: &OwnedFd, within: Duration) -> bool {
+#[must_use]
+pub fn ended_within(fd: &OwnedFd, within: Duration) -> bool {
     let mut fds = [libc::pollfd {
         fd: fd.as_raw_fd(),
         events: libc::POLLIN,

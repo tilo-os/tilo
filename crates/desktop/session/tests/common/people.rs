@@ -1550,6 +1550,7 @@ impl Device {
             child: None,
             daemon: None,
             shell: None,
+            retained_shell: None,
             announced: None,
             session: None,
             seeds: std::cell::Cell::new(false),
@@ -1838,6 +1839,9 @@ pub struct Device {
     daemon: Option<Child>,
     /// The shell the daemon started, once it listens: the session's own process.
     shell: Option<u32>,
+    /// A shell that stays alive across a daemon restart stays in the
+    /// original daemon's process group. The next daemon cannot stop it.
+    retained_shell: Option<std::os::fd::OwnedFd>,
     control: PathBuf,
     /// What the session [`Self::begin`] started last said of its control socket, for
     /// [`Self::ready`]: whether it announced listening, sent once when the stream it prints on
@@ -1903,6 +1907,13 @@ impl Device {
         let Some(mut daemon) = self.daemon.take() else {
             return;
         };
+        if self.retained_shell.is_none()
+            && let Some(shell) = self.shell
+            && let Some(process) = tilo_app_launch::kept::pidfd(shell)
+            && listener_of(&self.control) == Some(shell)
+        {
+            self.retained_shell = Some(process);
+        }
         let pid = i32::try_from(daemon.id()).unwrap_or(0);
         if pid > 0 {
             // SAFETY: a signal to the one process this test started, not its group: the shell it
@@ -2028,6 +2039,20 @@ impl Device {
         }
         if let Some(daemon) = self.daemon.take() {
             end_group(daemon);
+        }
+        // A retained shell is no longer the child of a process we can
+        // wait on. Signal only the process pinned while it served this
+        // device's test socket, even if its numeric pid was reused.
+        if let Some(process) = self.retained_shell.take() {
+            use rustix::process::{Signal, pidfd_send_signal};
+            use tilo_app_launch::kept::ended_within;
+            if !ended_within(&process, Duration::ZERO)
+                && pidfd_send_signal(&process, Signal::TERM).is_ok()
+                && !ended_within(&process, Duration::from_secs(1))
+            {
+                let _ = pidfd_send_signal(&process, Signal::KILL);
+                let _ = ended_within(&process, Duration::from_secs(1));
+            }
         }
         self.shell = None;
     }
