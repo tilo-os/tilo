@@ -375,6 +375,28 @@ class ThePlacementAWalkDerives(unittest.TestCase):
         )
 
 
+class SetupTransitions(unittest.TestCase):
+    def test_an_outgoing_setup_page_is_pressed_only_once(self):
+        pages = ["Later", "Not now", "Continue to desktop"]
+        pressed = []
+
+        class Session:
+            def targets(self, names=(), **kwargs):
+                # The transition still exposes the outgoing page alongside the next one.
+                return [{"name": name, "rect": [0, index * 100, 10, 10]}
+                        for index, name in enumerate(pages)
+                        if len(pressed) - 1 <= index <= len(pressed) and name in names]
+
+            def click_at(self, x, y):
+                name = pages[int(y // 100)]
+                if name in pressed:
+                    raise AssertionError(f"pressed {name} twice")
+                pressed.append(name)
+
+        walk.through_setup(Session())
+        self.assertEqual(pressed, pages)
+
+
 class TheSessionAWalkStartsIn(unittest.TestCase):
     """Every walk's own session starts from the environment app-walk.py gives it, a walk of
     one device included: that one has no device environment, and its start crashed on it."""

@@ -1296,18 +1296,22 @@ SETUP_SHOWS_WITHIN = 20.0
 def through_setup(session: Session) -> None:
     """Go through the setup the person's first sign-in opens, as they would, until the desktop is
     theirs. A session that opens no setup goes straight on."""
+    # The outgoing page can still be drawn for a frame after the click.
+    # Only the following choices can advance setup from here.
+    remaining = SETUP_WAYS
     deadline = time.monotonic() + SETUP_SHOWS_WITHIN
-    while True:
-        listed = targets_of(session, SETUP_WAYS)
-        way = next((way for way in SETUP_WAYS if named_in(listed, way) is not None), None)
+    while remaining:
+        listed = targets_of(session, remaining)
+        way = next((way for way in remaining if named_in(listed, way) is not None), None)
         if way is None:
             if time.monotonic() >= deadline:
-                return
+                if remaining == SETUP_WAYS:
+                    return
+                raise Failed(f"setup did not advance to any of {remaining!r}")
             time.sleep(0.25)
             continue
         press(session, way)
-        if way == SETUP_WAYS[-1]:
-            return
+        remaining = remaining[remaining.index(way) + 1:]
         deadline = time.monotonic() + SETUP_SHOWS_WITHIN
 
 
