@@ -491,19 +491,24 @@ fn provenance_match(row: &Map<String, Value>, metadata: &Map<String, Value>) -> 
         .filter_map(|item| item.get("uri").and_then(Value::as_str))
         .filter_map(source_revision)
         .collect();
-    let firmware = dependencies
-        .last()
-        .and_then(Value::as_object)
-        .map(|last| get(last, "uri").clone());
-    let invocation = get(details, "metadata")
-        .as_object()
-        .map_or(Value::Null, |run| get(run, "invocationId").clone());
+    let mut candidates = dependencies
+        .iter()
+        .filter_map(|item| item.get("uri")?.as_str())
+        .filter(|uri| uri.starts_with("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@"));
+    let firmware = candidates.next().map(Value::from);
+    if candidates.next().is_some() {
+        return None;
+    }
+    // Cosign normalizes the producer's invocationId to invocationID.
+    // A statement naming both leaves the release identity ambiguous.
+    let run = get(details, "metadata").as_object()?;
+    let invocation = match (run.get("invocationID"), run.get("invocationId")) {
+        (Some(id), None) | (None, Some(id)) if is_decimal(id.as_str()?) => id.clone(),
+        _ => return None,
+    };
     let [source] = sources.as_slice() else {
         return None;
     };
-    if !is_decimal(&crate::py::str_of(&invocation)) {
-        return None;
-    }
     let (firmware, firmware_manifest) =
         firmware_binding(metadata, external, firmware, source, generation)?;
     let mut found = Map::new();

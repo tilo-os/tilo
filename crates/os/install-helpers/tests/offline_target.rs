@@ -258,6 +258,42 @@ fn development_transport_of(
 // The preflight a person's installer runs: the signature, the SLSA attestation and
 // the OCI layout must bind the selected target, or nothing is written.
 #[test]
+fn cosign_metadata_and_firmware_are_unambiguous_after_normalization() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = fixture(dir.path());
+    let mut doc = statement(&digest_of(&target.metadata));
+    let check = |doc: &Value| {
+        let signed = json!([{"payload": b64(doc.to_string().as_bytes())}]);
+        checked_provenance(&signed.to_string(), &target.metadata)
+    };
+    let predicate = &mut doc["predicate"];
+    predicate["runDetails"]["metadata"] = json!({"invocationID": "12345"});
+    let dependencies = predicate["buildDefinition"]["resolvedDependencies"]
+        .as_array_mut()
+        .unwrap();
+    let firmware = dependencies[1].clone();
+    dependencies.push(json!({"uri": "urn:tilo:other-input"}));
+    let receipt = check(&doc).unwrap();
+    assert_eq!(receipt["invocation_id"], "12345");
+    assert_eq!(receipt["firmware_candidate"], firmware["uri"]);
+    for metadata in [
+        json!({"invocationID": "12345", "invocationId": "12345"}),
+        json!({"invocationID": 12345}),
+        json!({"invocationId": ""}),
+        json!({}),
+    ] {
+        let mut bad = doc.clone();
+        bad["predicate"]["runDetails"]["metadata"] = metadata;
+        assert!(check(&bad).is_err());
+    }
+    doc["predicate"]["buildDefinition"]["resolvedDependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(firmware);
+    assert!(check(&doc).is_err());
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "the verified target and every refusal it has are one flow"

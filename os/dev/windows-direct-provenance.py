@@ -51,8 +51,10 @@ def raw_document(path):
     return raw, doc
 
 
-def signed_ci_child(image, index_path, child_path):
+def signed_ci_child(image, index_path, child_path, *, architecture="aarch64"):
+    require(architecture in ("aarch64", "x86_64"), "unsupported installer architecture")
     require(type(image) is str
+            and "@" in image
             and image.split("@", 1)[0] in (PUBLIC_REPOSITORY, BOARD_REPOSITORY)
             and image.split("@", 1)[1].startswith("sha256:")
             and SHA.fullmatch(image.split("@", 1)[1]),
@@ -85,10 +87,12 @@ def signed_ci_child(image, index_path, child_path):
         require([row["architecture"] for row in children] == ["aarch64", "x86_64"]
                 and children[0]["digest"] != children[1]["digest"],
                 "CI release index has duplicate or missing platforms")
-        child_digest = children[0]["digest"]
+        child_digest = next(row["digest"] for row in children
+                            if row["architecture"] == architecture)
     else:
         require(media in (IMAGE, DOCKER_IMAGE),
                 "CI image is neither a release index nor Lenovo ARM64 manifest")
+        require(architecture == "aarch64", "Lenovo target requires ARM64")
         kind = "lenovo-83ed"
         children = []
         child_digest = pinned
@@ -99,7 +103,7 @@ def signed_ci_child(image, index_path, child_path):
             and type(child["config"].get("digest")) is str
             and SHA.fullmatch(child["config"]["digest"])
             and type(child.get("layers")) is list and child["layers"],
-            "CI ARM64 child manifest does not match signed index descriptor")
+            f"CI {architecture} child manifest does not match signed index descriptor")
     require(image.split("@", 1)[0] == repository(kind == "lenovo-83ed"),
             "CI image is not in its official repository")
     return pinned, child_digest, children, kind
@@ -490,6 +494,21 @@ def verify_ci_image(image, key, children, kind, command_json=None, key_arg=None)
             **statement}
 
 
+def verified_release_child(index_image, children, child_digest, key, command_json=None, key_arg=None):
+    """Check both signatures and require the same release build on both subjects."""
+    index_provenance = verify_ci_image(
+        index_image, key, children, "generic-index",
+        command_json, key_arg)
+    child_image = PUBLIC_REPOSITORY + "@" + child_digest
+    child_provenance = verify_ci_image(
+        child_image, key, [], "generic-child",
+        command_json, key_arg)
+    require(all(index_provenance[field] == child_provenance[field]
+                for field in ("source_revision", "generation", "invocation_id")),
+            "generic child SLSA differs from signed release index")
+    return child_provenance
+
+
 def dual_ci_medium_check(args, board_checked, board_child_digest,
                         board_source_revision):
     """Require paired CI media and separate generic full-boot proof for board copy."""
@@ -502,16 +521,10 @@ def dual_ci_medium_check(args, board_checked, board_child_digest,
         args.generic_ci_image, args.generic_index_manifest,
         args.generic_child_manifest)
     require(kind == "generic-index", "paired generic image must be signed release index")
-    index_provenance = verify_ci_image(
-        args.generic_ci_image, args.verify_key, children, "generic-index",
-        args.cosign_command_json, args.cosign_key_arg)
     child_image = PUBLIC_REPOSITORY + "@" + child_digest
-    child_provenance = verify_ci_image(
-        child_image, args.verify_key, [], "generic-child",
+    child_provenance = verified_release_child(
+        args.generic_ci_image, children, child_digest, args.verify_key,
         args.cosign_command_json, args.cosign_key_arg)
-    require(all(index_provenance[field] == child_provenance[field]
-                for field in ("source_revision", "generation", "invocation_id")),
-            "generic child SLSA differs from signed release index")
     require(child_provenance["source_revision"] == board_source_revision,
             "generic and Lenovo CI images must come from the same source revision")
     generic_checked = checked_guest_proof(

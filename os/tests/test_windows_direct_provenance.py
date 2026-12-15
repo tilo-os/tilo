@@ -114,6 +114,35 @@ class ProvenanceTests(unittest.TestCase):
         index_digest = write(index_path, index)
         return child_path, child_digest, index_path, index_digest, index
 
+    def test_release_selection_uses_the_requested_platform_and_the_same_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            arm, _, index, _, doc = self.fixture(root)
+            amd = root / "amd.json"
+            manifest = json.loads(arm.read_bytes())
+            manifest["config"]["digest"] = "sha256:" + "8" * 64
+            digest = write(amd, manifest)
+            doc["manifests"][1]["digest"] = digest
+            doc["manifests"].reverse()
+            image = proof.PUBLIC_REPOSITORY + "@" + write(index, doc)
+            _, child, children, kind = proof.signed_ci_child(
+                image, index, amd, architecture="x86_64")
+            self.assertEqual((child, kind), (digest, "generic-index"))
+            with self.assertRaisesRegex(ValueError, "child manifest"):
+                proof.signed_ci_child(image, index, amd)
+            with self.assertRaisesRegex(ValueError, "child manifest"):
+                proof.signed_ci_child(image, index, arm, architecture="x86_64")
+            with self.assertRaisesRegex(ValueError, "requires ARM64"):
+                proof.signed_ci_child(proof.BOARD_REPOSITORY + "@" + digest,
+                                      amd, amd, architecture="x86_64")
+            signed = {"generation": 4, "source_revision": "a" * 40, "invocation_id": "123"}
+            for field, other in (("generation", 5), ("source_revision", "b" * 40),
+                                 ("invocation_id", "124")):
+                with self.subTest(field=field), patch.object(
+                        proof, "verify_ci_image", side_effect=[signed, {**signed, field: other}]):
+                    with self.assertRaisesRegex(ValueError, "differs from signed release index"):
+                        proof.verified_release_child(image, children, digest, root / "key")
+
     def test_signed_target_and_runner(self):
         with self.subTest(phase="v2_signed_target_may_differ_from_booted_installer"):
             with tempfile.TemporaryDirectory() as directory:
