@@ -45,6 +45,12 @@ wait_screen() {
         rm -f -- "$out/$saved-shot.txt"
         return 0
       fi
+      # After a submitted login, a new interactive greeter means the
+      # session ended. Allow the original greeter time to relinquish input.
+      if [[ ${6:-} == stop-at-greeter && $i -ge 8 ]] && "$vm" greeter-ready >/dev/null 2>&1; then
+        printf 'Sign-in returned while waiting for %s\n' "$saved" >&2
+        break
+      fi
       if [ -n "$unlock" ] && [ "$sent" -eq 0 ] && disk_prompt "$out/observe.txt"; then
         printf '%s' "$unlock" | "$vm" type - || return 1
         "$vm" keys ret || return 1

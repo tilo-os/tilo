@@ -136,6 +136,9 @@ copy_evidence() {
     else
       printf 'no installer serial log was written\n' > "$out/installer-serial-tail.txt"
     fi
+  elif [ "${queried_session:-}" = yes ]; then
+    # QEMU mirrors the serial socket, including commands and their answers.
+    printf 'withheld: serial diagnostics ran on this boot\n' > "$out/$label-serial-withheld.txt"
   elif [ -f "$run/serial.log" ]; then
     cp -f "$run/serial.log" "$out/$label-serial.log"
   fi
@@ -729,6 +732,18 @@ for attempt in $(seq 1 60); do
   fi
   sleep 5
 done
+# Query only after a failure, as the installed user. Record fixed diagnostic
+# labels, never the serial transcript, raw journal, file names or key material.
+session_failure() {
+  local name=$1
+  queried_session=yes
+  python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
+    --login "$TILO_USER:$TILO_PASS" --timeout 45 --deadline 60 \
+    --run 'echo console-ready; tail -c 12000 ~/.local/state/tilo/session-logs/latest.log; journalctl -b -n 100 -o cat --no-pager _UID=$(id -u); journalctl -b -n 100 --no-pager -o cat -u greetd -u tilo-runtime -u tilo-device-key-init' \
+    2>/dev/null | session_failure_labels > "$out/$name.txt" \
+    || echo "serial diagnostic unavailable" >> "$out/$name.txt"
+  cat "$out/$name.txt" >&2
+}
 if [ "$oobe_started" -ne 1 ]; then
   # What the installed system showed instead: its screen now, its words, and
   # why the screen could not be read when it could not.
@@ -736,18 +751,7 @@ if [ "$oobe_started" -ne 1 ]; then
     cp -f "$run/07-first-boot-timeout.png" "$out/07-first-boot-timeout.png"
     tesseract "$out/07-first-boot-timeout.png" stdout 2>/dev/null > "$out/07-first-boot-timeout.txt" || true
   fi
-  # The screen alone does not say why. The account has its password from the
-  # installer and is in wheel, which reads the system journal: sign in on the
-  # serial console and keep this boot's warnings, the account's own log, the
-  # desktop's own record of each of its runs (the session wrapper keeps them
-  # beside the person's state), and who the account and its running session
-  # are (a session keeps the groups it started with) beside the device's
-  # identity files, the private key's among them.
-  python3 "$dev_dir/serial-console.py" "$run/serial.sock" \
-    --log "$out/target-console.log" --login "$TILO_USER:$TILO_PASS" \
-    --timeout 60 --deadline 300 \
-    --run 'journalctl -b -o short-monotonic --no-pager -p 4; journalctl -b -o short-monotonic --no-pager _UID=$(id -u); for log in ~/.local/state/tilo/session-logs/*; do echo "== $log"; tail -c 150000 "$log"; done; echo "== id"; id; echo "== groups of the running session"; for pid in $(pgrep -x tilo-session); do grep -E "^(Name|Uid|Gid|Groups):" /proc/$pid/status; done; echo "== identity files"; ls -laZ /var/lib/tilo/user-identity /var/lib/tilo/device /var/lib/tilo/device-private; echo "== the device daemon"; systemctl status tilo-runtime tilo-device-key-init --no-pager -l | head -n 40; journalctl -b -o short-monotonic --no-pager -u tilo-runtime -u tilo-device-key-init | tail -n 150' \
-    > "$out/target-journal.txt" 2> "$out/target-journal-console.txt" || true
+  session_failure first-login-problem
   die "first installed boot did not reach direct OOBE"
 fi
 # Backing up is offered, never forced on someone who already uses Tilo: the
@@ -761,19 +765,23 @@ grep -Eqi 'another[[:space:]]+device' "$out/07-first-boot-oobe.txt" \
 # session before we ever reach the desktop.
 "$vm" stop
 if [ "$software_tpm" -eq 1 ]; then
-  "$vm" boot-target "$display_arg" --tpm
+  "$vm" boot-target "$display_arg" --tpm --serial-socket
 else
-  "$vm" boot-target "$display_arg" --no-tpm
+  "$vm" boot-target "$display_arg" --no-tpm --serial-socket
 fi
 unlock_target_to_greeter "$TILO_PASS" 09-resume-greeter \
   || die "interrupted first boot did not return to the password greeter"
 "$vm" login --passcode-only
 # Recovery here is a failure even though the account login succeeded.
 backup_title='Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity'
-wait_screen 10-oobe-backup-resumed "$backup_title|Bring your identity back to this computer" 120 2 \
-  || die "OOBE did not resume after an interrupted first boot"
-ocr_flat "$out/10-oobe-backup-resumed.txt" | grep -Eqi "$backup_title" \
-  || die "the installed identity entered recovery instead of resuming backup"
+if ! wait_screen 10-oobe-backup-resumed "$backup_title|Bring your identity back to this computer" 120 2 "" stop-at-greeter; then
+  session_failure resume-problem
+  die "OOBE did not resume after an interrupted first boot"
+fi
+if ! ocr_flat "$out/10-oobe-backup-resumed.txt" | grep -Eqi "$backup_title"; then
+  session_failure resume-problem
+  die "the installed identity entered recovery instead of resuming backup"
+fi
 complete_first_login 11
 
 # The default installed workspace focuses its shipped Terminal tile. Prove the

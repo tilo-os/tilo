@@ -20,12 +20,42 @@ scrub_artifact_secrets() {
   fi
 }
 
+# The serial console mixes journal messages with terminal output. Emit only
+# labels we supply, even when a path or a key appears on the same line.
+session_failure_labels() {
+  LC_ALL=C awk '
+    { line = tolower($0) }
+    line ~ /console-ready/ { print "console ready" }
+    line ~ /identity did not verify/ { print "identity refused" }
+    line ~ /identity needs (its owner|recovery)/ { print "identity recovery" }
+    line ~ /no identity store/ { print "store missing" }
+    line ~ /device service isn.t running|connection refused|native[.]sock/ { print "daemon connection" }
+    line ~ /did not answer|timed out|broken pipe/ { print "daemon communication" }
+    line ~ /permission denied|not permitted|not authorized|not allowed/ { print "permission denied" }
+    line ~ /no such file or directory|failed to open/ { print "file unavailable" }
+    line ~ /not accessible|not usable|private regular file/ { print "store inaccessible" }
+    line ~ /do(es)? not match/ { print "mismatch" }
+    line ~ /device-private/ { print "device key path" }
+    line ~ /user-identity/ { print "identity path" }
+    line ~ /secret service|keyring/ { print "keyring" }
+    line ~ /panicked at|core dumped/ { print "crash" }
+    line ~ /authentication failure/ { print "authentication failure" }
+    line ~ /session opened/ { print "session opened" }
+    line ~ /session closed/ { print "session closed" }
+    line ~ /failed to start|main process exited/ { print "service failure" }
+  ' | sort -u
+}
+
 # Prove the upload boundary rejects the backend marker and the recovery-key
 # shape before any VM work begins.
 prove_secret_scrubber() {
   local marker="$out/.artifact-marker.txt" example="$out/.artifact-shape.txt"
   printf '%s\n' '::tilo-recovery-key::artifact-canary' > "$marker"
   printf '%s\n' 'bbbbbbbb-cccccccc-dddddddd-ffffffff-gggggggg-hhhhhhhh-jjjjjjjj-kkkkkkkk' > "$example"
+  local labels
+  labels=$(printf '%s\n' "identity did not verify: $(cat "$marker")" \
+    "path=/home/canary: Permission denied" "account=canary" | session_failure_labels)
+  [[ $labels == $'identity refused\npermission denied' ]] || die "unexpected serial diagnostic labels"
   if scrub_artifact_secrets; then
     die "artifact secret scrubber accepted its canaries"
   fi
