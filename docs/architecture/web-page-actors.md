@@ -29,20 +29,38 @@ an agent, an app, a bot. Browser passes the engine a name for that invoker
 with each page action. The engine keeps nothing else about identity and
 decides nothing by it; who may act is decided before the action reaches it.
 
-An agent that works from another of the person's devices is one actor like
-any other, under its own name. Where it works from is said beside the name,
-never inside it. The desktop's MCP server verifies the certificate of the
-device a connection comes from. The run that connection works in keeps that
-device, and the action system tells Browser the device with every action of
-the run. Browser takes the device from there and from nowhere else: not from
-what the caller says of itself, and not from the engine, which is passed the
-name alone. An actor on the device that runs the page has no device beside
-its name. An agent is the same actor in everything it does, and every session
-of one MCP client is that one agent: two programs of one client act under one
-name, on one device or on two. The device beside the name tells apart the
-ones that work from different devices. Nothing in an entry tells apart two
-sessions on one device; the record's history does, where each change is
-authored by the session that did it.
+The action system supplies the agent identity. Each signed agent has its
+own cursor in each page. Two connections of the same agent use that actor's
+cursor. The shell identifies an admitted program by its verified executable
+and seat. An agent on a peer connection needs the matching workspace
+identity and a current grant. A live view gives it no permission to act.
+
+A verified source device can appear beside the actor. A named agent
+certificate proves the agent identity alone. When the connection supplies
+no attested physical device, the device fields stay empty. Treat an empty
+device name as unspecified. Never use an agent's display name, a supplied
+argument or the signing key of an agent as the name of a computer.
+
+The source and destination make separate decisions. A program connecting
+through a desktop agent socket must be admitted on that desktop. A relay
+using a ticketed login speaks for its enrolled agent. An MCP client label
+cannot choose another grant. The destination checks the signed identity
+against its workspace agent roster on the live connection. A viewer can
+watch a page without any of these grants.
+
+On a newly joined computer, open a local `tilo mcp` session in the
+workspace first. Initialize it and list the workspace. Check **Workspace
+settings → Agents → Review access** on the computer hosting the page.
+Once that workspace lists the enrolled agent, its client can use
+`tilo-runtime --connect --device <device> --workspace <workspace>` to
+request the page there. A device login alone grants no access to the
+host's pages.
+
+On a local program's card, **Stop** ends the selected session.
+**Revoke access** withdraws this desktop's approval of that executable
+and ends the sessions it serves for the program. A connection originating
+elsewhere has its own approval. To remove the agent from the workspace,
+use **Workspace settings → Agents** and confirm its removal.
 
 Typing at the device running the window is direct page input. The engine
 distinguishes that input from an actor's actions. A live viewer has no
@@ -50,15 +68,29 @@ keyboard or pointer control of the page.
 
 ## What the tab guarantees
 
-**Actions take turns.** A page handles one action at a time. An action that
-arrives while another runs waits and runs in the order it came, and each is
-answered as its own. It is not refused, so two agents do not have to invent a
-retry protocol. The wait is bounded in number and in time, and a caller that
-gives up cancels its own request: one still waiting is known to have changed
-nothing.
+**Actions take turns.** Each window runs one page operation at a time.
+The queue is bounded. It orders work without merging edits. If two agents
+successfully fill the same field, the last input wins. Two clicks can both
+take effect. Scrolls start from the position the previous operation left.
+After navigation a stale element reference can be refused. Read the current
+page before deciding whether to act again.
+
+A pending receipt alone gives no proof about what changed. Check the
+original invocation from the same admitted execution and inspect the
+resulting page before considering a retry. A lost response to a click can
+mean that the site already acted on it.
 
 **Each actor reads its own changes.** "What changed since I last looked" is
 kept per actor. One agent's read never takes a change away from another.
+
+**Reading and changing a page are separate permissions.** With reading
+alone an agent can inspect the outline, changes, fields and activity
+through `read_page`, `read_page_changes`, `read_page_fields` and
+`read_page_record`. The window checks the actual operation before it
+reaches the engine. Clicking, entering text, navigating and raw
+`ask_page` calls require more authority. A permission to change a page
+cannot override a refusal to read it. A system question still needs
+its own decision.
 
 **An actor is told what the others did.** The page an agent acts on next may
 not be the page it read. Every answer to a named actor carries what the
@@ -66,49 +98,32 @@ other actors did in the tab since that actor last heard from it, once. An
 agent learns the tab moved under it from the answer it was waiting for
 anyway.
 
-**The tab keeps a record.** Every action that operated the page is set down
-in order: who asked, what they asked for, what it acted on, what it wrote and
-how it ended. An action of an agent that came from another of the person's
-devices also says that device, beside who asked: `device`, the device's
-key, and `device_name`, what its certificate calls it. An element is
-recorded by its role and name, the description that still finds it after
-its document's refs are gone, so the record reads the same on a later page
-and a step can be done again from it. A secret is
-never in the record, and nor is text the page refused. Reading the page
-takes no place in it. The record answers at once whatever the page is doing,
-so a reviewer is never queued behind the agents they are watching.
+**Each engine has a live record.** Use `read_page_record` on the exact
+Page for the sequence, actor, operation, target and outcome. Start with
+`data.entries` and continue from `data.next` while `data.more` is true.
+Use `read_page_fields` for what the document holds now. The field's
+`set.seq` identifies the corresponding action. Reading the record or the
+fields adds no action.
 
-**Page activity belongs to the window.** Browser keeps its page and its
-action list in a device-local resource. Page actions go to the window serving
-that page. Closing it removes the resource and its local history, including
-any private download entries owned by it. A new page starts a fresh action
-list. The person's browsing history and the workspace's saved bookmarks have
-separate lifetimes and readers.
+**Attribution follows the action.** The window keeps the admitted invoker
+with each in-flight request. When the engine answers, the window associates
+that invoker with the returned action sequence. It retains at most 1,000
+associations for that engine. The sequence and engine actor handle must
+agree. An unrecognized handle or a missing association yields
+`device_unknown`. A later run of the same actor cannot relabel an old
+entry.
 
-**The window knows who an actor is for as long as it needs to.** The engine
-knows an actor by its name alone, so the tab's window keeps whom the action
-system admitted under each name, and from which device: for the sixty-four
-actors it admitted last, and for every actor whose page action is running,
-waiting its turn, or answered and not yet written into the record, however
-many were admitted after it. So a crowd that asks for a busy tab, most of it
-turned away and asking again the moment an action answers, costs the actors
-working in it nothing. One name may be several sessions, so an action is set
-down as the invoker of the invocation that ran it, not as whoever was
-admitted under its name last: the engine's answer to a page action names the
-place it set the action down at, and the window knows whom it admitted that
-invocation for. What no answer places, a hold and how it ended, is its
-actor's as the name was admitted last. While an action admitted under that
-name from another place is still to be answered or written, such an entry
-may be either session's, and says `device_unknown` rather than name a device
-that may be the other's. What the engine sets down under a name the window no
-longer remembers is still set down as that actor's, and the entry says
-`device_unknown`: where the actor worked from is not known. Such an entry
-names no device and is not read as an actor on the device that runs the page.
-That is left for how a hold ended that the actor answered, when sixty-four
-others were admitted before the engine said so: the one entry the engine sets
-down under a name while no action of that actor is in the tab. What the actor
-did while the window knew it stays as it was set down, in the record and in
-its history, and its next action is admitted again, with its device.
+**Page activity belongs to the window.** On an ordinary page, Browser
+stores up to 1,000 matching operation summaries in the device-local Page
+resource. It keeps the actor, any verified device, target, time and outcome.
+It leaves typed text, choices, URLs and diagnostic messages out of these
+summaries. Closing the window removes its local Page. Browsing history and
+saved bookmarks have separate readers and lifetimes.
+
+Private pages are for the person at the originating window. They add no
+Page activity summaries. Agents cannot enumerate their titles, read their
+records or use their page actions, even with a known window number and Page
+ID. A generic shared-layout label can still identify Browser.
 
 **What a person types is in the record.** Direct input is no action, and no
 answer carries it: the engine sets it down and says so, and the window
@@ -261,38 +276,20 @@ window its own input lands in, so direct input in the moment after an action
 is read as that action's. Tracking starts when the document is first read or
 operated, so earlier typing carries no attribution.
 
-**The review, for the person.** The person at the window reads the same
-truth on a screen of their own. `review-page` on `browser.page` shows the
-page's review in the page's place: each form with its questions, what each
-holds now, and who set it (an agent by its name, a person typing, the page's
-own script, or no one), with a mark on a field that no longer holds what was
-set, on a required one left empty and on one the page refuses. An agent
-that worked from another of the person's devices is shown with that device,
-"ada on Studio laptop": by the name the device's certificate gives it, and
-by the first eight digits of its key where it gives none. One whose device
-is not known is shown as that, "ada, device not known", never as an agent on
-this device. The record under the forms shows both the same way. A secret is
-said as set or not set. Under the forms stands the tab's record, in order,
-with who did each action; what a person typed stands there as typing, and
-what was written into a secret field as set, not shown. What the window held
-stands there in plain words: what waited for the person and whose action
-reached it, who let it leave, who kept the page as it is, and what was
-dropped, with nobody answering, as one too many or because its page went
-away. The Page menu, a key, the palette and an agent all
-open it through that one action, and `show-page` closes it. The review keeps
-nothing: it is drawn from the forms, fields and record reads, made as the
-tab's unnamed actor, so they take no place in the record and tell no agent
-anything. It reads again when any page action answered, when the page shows
-another document or finished loading, and when the engine says the page
-changed a field or a form of itself or a person typed into one; it reads on
-no timer. Only with an engine that does not tell page events is the page
-read once a second. Fields read from a document the page has left are not
-drawn. Choosing a row is `show-page-field`: the
-page again, with that field in view, a scroll that takes its turn and its
-place in the record like any other action. The review lists the fields of
-up to eight frames the tab's actors read or acted in after the page's own,
-under their frame, with what each holds and who set it; choosing one brings
-it into view in its frame. A frame nobody read or acted in is not listed.
+**Reviewing work in Browser.** Open **Page activity** from the page menu
+to see the operation, caller, available device information, target and
+outcome. **Back to page** returns to the live document. An empty list means
+there are no recorded steps for this window. Check the actual form before
+submitting it. A previous fill can have been replaced by another actor or
+a site script.
+
+An authorized caller can use `read_page_fields` on the same page and
+`show_page_field` to inspect a particular element. Both use that page's
+current document. A caller with several Browser windows can address the
+exact Page ID. The directory may contain pages from multiple windows.
+For an unpinned page action the resolver looks up the live window offering
+that exact action before dispatch. An explicit provider stays pinned.
+An ambiguous offer requires the caller to choose a window.
 
 A reviewer on another device sees the tab as its page. While a device shows
 the window, the Browser hands its session the page as a display list (the
@@ -520,11 +517,24 @@ actions](workspace.md), as follows.
   Ordinary page content and plain text fields are visible. Masking cannot
   identify sensitive words that a site prints as ordinary text.
 - **Leave live view** ends one viewer's participation. They can join again
-  while the offer stands. **Stop sharing** ends the offer and clears the
-  page for everyone. These choices leave separate browsers alone.
+  while the offer stands. **Watch live** again shows the presenter's
+  current page and position. **Stop sharing** ends the offer and clears
+  the live view for everyone. Once the original offer has ended, the
+  presenter must share again and each viewer must choose the new offer.
+  A link interruption alone can show **Reconnecting**. Neither rejoining
+  nor opening a new offer merges a separate page, its history or its
+  unsent form with the presenter. There is no separate Relink command.
 - **Actions** still require the authority to act on the source window.
   A remote agent uses the desktop's MCP server with a verified identity
   and receives only the permissions granted to it.
+
+After a native presenter restarts, a new share can retire an older offer
+from that presenter. The session needs the original window placement, the
+matching signed Viewer grant and a completed local receipt whose publisher
+has released its lock. An active second share stays open. If the evidence
+is missing, the session leaves the grant alone. An old tile can remain in
+the layout with sharing off. A fresh share always requires the viewer to
+choose **Watch live**.
 
 A new tab from a private window, whether opened by the page, from the menu
 or by pressing Ctrl+T, gets a disposable profile. Closing that window clears
@@ -684,10 +694,9 @@ the environment are still refused as that, and a connection that closes
 makes room for one that came another way. A second test holds the
 session's loop still: sixteen connections from other devices are told the
 server opened, the next is refused, and the sixteen are served on the pass
-that follows. The Browser's tests fill a tab's eight waiting turns and
-drive a tab past sixty-four actors, while one of them waits and after one
-of them was forgotten, and read the record, its history, who set each field
-and the review screen. The live session's tests
+that follows. The Browser and window tests check independent
+change cursors, matching record entries, field attribution and private
+window refusals. The live session's tests
 stand thirty-three devices in one workspace's live session through a relay their
 endpoints reach with four streams until they are admitted, and read that
 every one hears every other; with thirty-six, that each hears thirty-two,
@@ -845,10 +854,8 @@ down.
   the further ones are then neither read nor counted. The relay's reading
   does not say how often it was at its bound, and each admission and each
   change of a workspace's membership reads that membership once for every
-  device in the live session. An actor that answers a hold is remembered
-  like any other, not held on to until the engine has said how the hold
-  ended, so that one entry is where a tab crowded by more than sixty-four
-  actors can still say `device_unknown`.
+  device in the live session. An engine event without a matching
+  action sequence can still say `device_unknown`.
 - **Gestures in a frame: what is left.** Hover, drag and a drawn path on an
   element of a frame run in the frame's document, a point over a frame is
   answered with the frame's own element, and a find and a search look in the
