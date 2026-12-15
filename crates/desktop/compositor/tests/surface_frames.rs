@@ -375,8 +375,18 @@ tilo_test_env::scenario! {
             compositor.dispatch(None).expect("dispatch");
         }
         compositor.begin_tick();
-        compositor.render().expect("the frame that shows the draw");
+        compositor.render().expect("take the completed draw");
         compositor.end_tick();
+        // The worker can finish before the display's next refresh. The
+        // frame stays owed and the input is still waiting for its answer.
+        let completed = *compositor.recorded_frames().last().expect("the turn");
+        if !completed.painted {
+            assert!(compositor.owes_frame(), "the finished draw was lost");
+            assert_eq!(completed.input_latency_us, None);
+            compositor.begin_tick();
+            compositor.draw_frame().expect("show the draw at the next refresh");
+            compositor.end_tick();
+        }
         let shown = *compositor.recorded_frames().last().expect("the turn");
         assert!(shown.painted, "the finished draw is shown: {shown:?}");
         assert!(
