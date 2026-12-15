@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::people::{
-    Device, at, setting_section, show, two_devices_of_one_person, wait_shown,
-};
+use crate::common::people::{Device, at, setting_section, two_devices_of_one_person, wait_shown};
 
 /// What `device` says of the person's one keyboard and pointer.
 fn shared(device: &Device) -> Value {
@@ -538,9 +536,22 @@ fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() 
     // Both devices can run the Chat window of the workspace.
     let (site, _ada, laptop, phone) =
         crate::common::people::two_devices_of_one_person_running(&[CHAT]);
+    // A copy can already be listed while the host is admitting this device.
+    // Let the invitation bring the workspace forward and confirm the join
+    // before starting Chat on the execution that will carry the drag.
+    let joined = tilo_session_core::desktop::i18n::t_args(
+        "session-joined-workspace",
+        &[("name", site.name.clone().into())],
+    );
+    for device in [&laptop, &phone] {
+        device.wait_showing(&site.workspace);
+        waited("the workspace confirming admission", &[device], || {
+            device.state()["state"]["notifications"]
+                .as_array()
+                .is_some_and(|notices| notices.iter().any(|notice| notice["title"] == joined))
+        });
+    }
     let beside = Beside::arranged(&laptop, &phone);
-    show(&laptop, &site);
-    show(&phone, &site);
     laptop.open(CHAT);
     laptop.wait_for_window(CHAT);
     let _other = laptop.window("so.tilo.notes", "Stays behind");
