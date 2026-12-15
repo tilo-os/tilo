@@ -1757,7 +1757,19 @@ action open_window(resource: host.Resource) {
                 open(&mut window);
                 window.press(&button(&window, "Remove cover")).unwrap();
                 window.poll_patches().unwrap();
-                assert!(of_kind(book_details(window.tree()), "ui.Image").is_empty());
+                let jacket = of_kind(book_details(window.tree()), "ui.Image")[0];
+                assert_eq!(text_prop(jacket, "src"), "");
+                assert_eq!(text_prop(jacket, "jacket_title"), "The Tide Glass");
+                assert_eq!(text_prop(jacket, "jacket_author"), "Another reader");
+                if event == "dismiss" {
+                    let field = of_kind(book_details(window.tree()), "ui.TextInput")[0].key.clone();
+                    window.edit(&field, &Value::text("  Winter Light  ")).unwrap();
+                    window.poll_patches().unwrap();
+                    let draft = of_kind(book_details(window.tree()), "ui.Image")[0];
+                    assert_eq!(text_prop(draft, "jacket_title"), "Winter Light");
+                    assert_eq!(text_prop(draft, "alt"), "Winter Light · Another reader");
+                    assert_eq!(books.said(&book, "title"), "The Tide Glass");
+                }
                 assert_eq!(books.said(&book, "cover"), url);
                 close(&mut window, event);
                 assert_eq!(books.said(&book, "cover"), if event == "dismiss" { &url } else { "" });

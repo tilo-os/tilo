@@ -1458,7 +1458,11 @@ fn mode_for(index: Int) -> Text {
 
 /// Who wrote a book, as its card says it.
 fn author_of(b: Book) -> Text {
-    if b.author == "" { "Unknown author" } else { b.author }
+    display_author(b.author)
+}
+
+fn display_author(author: Text) -> Text {
+    if author == "" { "Unknown author" } else { author }
 }
 
 /// The face the page is set in, as `ui.Reading` names it.
@@ -3300,14 +3304,22 @@ template view book_details(
     ) {
         stack(gap: .related) {
             row(gap: .related, align: .center) {
+                let cover_title = title ?? b.title
+                let cover_author = display_author(author ?? b.author)
                 stack(min: 5rem, max: 5rem) {
-                    if preview != "" {
-                        ui.Image(src: preview, alt: edit_title, fit: .contain, max: 5rem)
-                    } else {
-                        text("Cover", role: .label)
-                    }
+                    ui.Image(
+                        src: preview,
+                        alt: if preview == "" {
+                            "{cover_title} · {cover_author}"
+                        } else { cover_title },
+                        jacket_title: cover_title,
+                        jacket_author: cover_author,
+                        fit: .contain,
+                        max: 5rem,
+                    )
                 }
                 stack(gap: .related, fill) {
+                    text(passage_preview(cover_title), role: .label)
                     ui.Button("Choose a cover", icon: .image) {
                         on press: {
                             let picked = file.choose(accept: ["image/*"])

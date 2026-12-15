@@ -510,7 +510,7 @@ d-shnvpmub = Fortschritt von
     .w-chapter-of = Kapitel { $ch } von { $total }
     .w-unread = Ungelesen
 
-d-oxaurbg7 = Autor von
+d-cokuvuy5 = Autor anzeigen
     .w-unknown-author = Unbekannter Autor
 
 d-oxd7kaud = Ordner überwachen~present
@@ -590,7 +590,6 @@ d-yseykhty = Bibliothek
     .w-subject = Thema
     .w-language = Sprache
     .w-en-de-fr = de, en, fr…
-    .w-cover = Cover
     .w-choose-a-cover = Cover auswählen
     .w-remove-cover = Cover entfernen
     .w-collections-2 = Sammlungen…
@@ -678,7 +677,6 @@ d-tntic6tx = Buchseite
     .w-subject = Thema
     .w-language = Sprache
     .w-en-de-fr = de, en, fr…
-    .w-cover = Cover
     .w-choose-a-cover = Cover wählen
     .w-remove-cover = Cover entfernen
     .w-contents = Inhalt
