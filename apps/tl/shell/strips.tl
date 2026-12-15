@@ -709,8 +709,17 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Bool, resiz
             }
             tabs: {
                 // The bar's leading area: the window's own find while it is open, taking the
-                // room the tabs have when they are not, else the tabs of its places.
-                strip_bar(a, s, shown, in_front, placed, space.compact)
+                // room the tabs have when they are not, else the tabs of its places, else a
+                // hung window's warning and its answers where the bar has room for them.
+                strip_bar(
+                    a,
+                    s,
+                    shown,
+                    in_front,
+                    placed,
+                    space.compact,
+                    space.width_class == .expanded or space.width_class == .wide,
+                )
             }
             body: {
                 if let p = shown {
@@ -747,8 +756,10 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Bool, resiz
     }
 }
 
-/// The bar's leading area: the window's own find when it is open, taking the room the tabs have
-/// when it is not, else the tabs of the strip's places.
+/// The bar's leading area: a window whose app stopped answering and that stands alone in its
+/// strip says so there, where its tab would stand; else the window's own find when it is open,
+/// taking the room the tabs have when it is not; else the tabs of the strip's places. `roomy` is
+/// whether the window is wide enough for the hang's two answers beside its name and its controls.
 view strip_bar(
     a: Layout,
     s: LayoutStrip,
@@ -756,14 +767,22 @@ view strip_bar(
     in_front: Bool,
     placed: List<LayoutPlace>,
     compact: Bool,
+    roomy: Bool,
 ) {
+    let tabbed = shell.strips_tabs and placed.len() > 1
     if let w = shown_window_of(shown) {
-        if not (w.elsewhere and w.as_page) and (w.bar_field == "find" or w.bar_field == "replace") {
+        if w.not_responding and not tabbed {
+            // The card in the window's place stands under the app's own window, which keeps
+            // drawing what it last drew: the bar a window alone wears is where the person sees
+            // the hang. Its menu carries both answers at every width (`this_window_menu`).
+            hung_bar(w, roomy)
+        } else if not (w.elsewhere and w.as_page)
+            and (w.bar_field == "find" or w.bar_field == "replace") {
             bar_search(w, compact)
-        } else if shell.strips_tabs and placed.len() > 1 {
+        } else if tabbed {
             strip_tabs(a, s, in_front, placed)
         }
-    } else if shell.strips_tabs and placed.len() > 1 {
+    } else if tabbed {
         strip_tabs(a, s, in_front, placed)
     }
 }
@@ -779,11 +798,19 @@ view strip_tabs(a: Layout, s: LayoutStrip, in_front: Bool, placed: List<LayoutPl
         on opened_by(p: session.Place): show_what_the_agent_did(p)
         for p in placed {
             if let w = shown_window(p) {
+                // A window whose app stopped answering says so on its tab: the warning mark every
+                // other surface of the shell uses leads the pill, the dot says it needs the
+                // person, and a reader hears the hang in the tab's own name, whole however short
+                // the pill is.
+                let hang: Option<Text> = if w.not_responding {
+                    .some(std.say("{place_own_title(p)}, not responding"))
+                } else { .none }
                 ui.TabItem(
                     the_place(p.key),
                     title: place_own_title(p),
-                    icon: w.icon,
-                    attention: w.attention,
+                    name: hang,
+                    icon: if w.not_responding { .triangle_alert } else { w.icon },
+                    attention: w.attention or w.not_responding,
                     modified: w.modified,
                     busy: starting(w, p),
                 ) {
@@ -1017,7 +1044,9 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
                     }
                 } else {
                     this_window_menu(w, shown, listed)
-                    if not compact {
+                    // What the app put in the bar is its own, and an app that stopped answering
+                    // runs none of it: the room goes to the hang's badge and its two answers.
+                    if not compact and not w.not_responding {
                         window_bar_actions(w, starting(w, p))
                     }
                 }
@@ -2015,6 +2044,18 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         role: .plain,
         target: if let p = place { menu_resource(p, listed) },
     ) {
+        // The app stopped answering: the two ways out stand here at every width, so they never
+        // depend on the room the bar has beside its mark. A wide bar also shows them as buttons;
+        // this menu is the path that is always reachable.
+        if w.not_responding {
+            ui.MenuItem("Wait", icon: .hourglass) {
+                on choose: session.wait_window(window(w))
+            }
+            ui.MenuItem("Force quit", icon: .power, destructive: true) {
+                on choose: session.force_quit_app(window(w))
+            }
+            ui.MenuSeparator()
+        }
         // A web page has a More button of its own, just below the window controls.
         if w.as_page and not w.elsewhere {
             ui.MenuItem("Search this window", icon: .search) {

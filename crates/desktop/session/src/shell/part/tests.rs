@@ -3494,3 +3494,289 @@ fn the_readout_stands_over_the_windows_where_the_shell_lays_it_out() {
         "a layer over the windows holds the pill at ({x}, {y}) {w}x{h}: {over:?}"
     );
 }
+
+/// A rectangle on the part's output: `(x, y, width, height)`.
+type Bounds = (f64, f64, f64, f64);
+
+/// Every node the part draws labelled `label`, by its role and where it stands on the screen.
+fn labelled(part: &mut ShellPart, label: &str) -> Vec<(ui::accesskit::Role, Bounds)> {
+    let (ox, oy) = part.host.widgets.placement().origin;
+    let host = part.host.widgets.host_mut();
+    let ids: std::collections::HashSet<_> = host.a11y_nodes_named(label).into_iter().collect();
+    host.a11y_nodes()
+        .into_iter()
+        .filter(|(id, _)| ids.contains(id))
+        .filter_map(|(_, node)| {
+            let rect = node.bounds()?;
+            let bounds = (
+                f64::from(ox) + rect.x0,
+                f64::from(oy) + rect.y0,
+                rect.width(),
+                rect.height(),
+            );
+            Some((node.role(), bounds))
+        })
+        .collect()
+}
+
+/// The bar of the window the part shows as `name`. The strips name a window's frame for it, and
+/// the bar it is lifted and aimed at by, both of them groups: the bar is the smaller.
+fn window_bar(part: &mut ShellPart, name: &str) -> Option<Bounds> {
+    labelled(part, name)
+        .into_iter()
+        .filter(|&(role, _)| role == ui::accesskit::Role::Group)
+        .map(|(_, bounds)| bounds)
+        .min_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
+}
+
+/// Where what is labelled `label` stands in the bar of the window `name`, when the bar shows it:
+/// a control only, when `control` asks for one, so neither a group nor a text counts.
+fn in_window_bar(part: &mut ShellPart, name: &str, label: &str, control: bool) -> Option<Bounds> {
+    use ui::accesskit::Role;
+    let (bx, by, bw, bh) = window_bar(part, name)?;
+    labelled(part, label)
+        .into_iter()
+        .filter(|&(role, (x, y, w, h))| {
+            let (across, down) = (x + w / 2.0, y + h / 2.0);
+            (!control || !matches!(role, Role::Group | Role::Label))
+                && (bx..=bx + bw).contains(&across)
+                && (by..=by + bh).contains(&down)
+        })
+        .map(|(_, bounds)| bounds)
+        .min_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
+}
+
+/// Where the menu of the window the part shows as `name` stands: the control in the window's own
+/// bar that opens the window's commands. The bar also says the window's name, as text, when no tab
+/// stands in it; that title is no menu.
+fn window_menu(part: &mut ShellPart, name: &str) -> Option<Bounds> {
+    in_window_bar(part, name, "This window", true)
+}
+
+/// The menu item labelled `label`, as a window's menu offers it: the control's own bounds, which
+/// stand in the menu's overlay rather than in the bar the menu was opened from.
+fn menu_item(part: &mut ShellPart, label: &str) -> Bounds {
+    labelled(part, label)
+        .into_iter()
+        .find(|(role, _)| *role == ui::accesskit::Role::MenuItem)
+        .map(|(_, bounds)| bounds)
+        .unwrap_or_else(|| panic!("the menu offers {label}: {:?}", part.accessible_labels()))
+}
+
+/// Press the middle of `bounds`, as a person's pointer does.
+fn press_at(part: &mut ShellPart, (x, y, w, h): Bounds) {
+    part.pointer_motion(x + w / 2.0, y + h / 2.0);
+    part.prepare_frame();
+    part.pointer_button(0x110, true);
+    part.prepare_frame();
+    part.pointer_button(0x110, false);
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+}
+
+/// [`one_window_layout`] on an output `size` logical pixels big, its one strip taking the row's
+/// whole width as a window alone on a phone does, the terminal the only window there with `more`
+/// of its fields.
+fn showing_the_terminal_on(
+    size: (u32, u32),
+    more: serde_json::Value,
+) -> (ShellPart, Rc<SessionLink>) {
+    let (mut part, link) = super::tests_support::part_on(reading(), size);
+    let mut layout = one_window_layout();
+    layout.strips[0].width = 1000;
+    link.publish_layout(layout);
+    let mut terminal = super::tests_support::window("p1", "Terminal", "so.tilo.terminal", "s1");
+    terminal["focused"] = serde_json::json!(true);
+    if let (Some(fields), serde_json::Value::Object(more)) = (terminal.as_object_mut(), more) {
+        fields.extend(more);
+    }
+    super::tests_support::publish_windows(&link, &serde_json::json!([terminal]));
+    for _ in 0..8 {
+        part.prepare_frame();
+    }
+    (part, link)
+}
+
+/// [`showing_the_terminal_on`] with a second place in the strip, shown as tabs, the terminal in
+/// front with its app stopped answering.
+fn showing_a_hung_tab_on(size: (u32, u32)) -> (ShellPart, Rc<SessionLink>) {
+    let (mut part, link) = super::tests_support::part_on(reading(), size);
+    let mut layout = one_window_layout();
+    layout.strips[0].width = 1000;
+    layout.places.push(LayoutPlaceReading {
+        key: "p2".to_owned(),
+        strip: "s1".to_owned(),
+        title: "Groceries".to_owned(),
+        ..LayoutPlaceReading::default()
+    });
+    link.publish_layout(layout);
+    let mut terminal = super::tests_support::window("p1", "Terminal", "so.tilo.terminal", "s1");
+    terminal["focused"] = serde_json::json!(true);
+    terminal["not_responding"] = serde_json::json!(true);
+    let notes = super::tests_support::window("p2", "Groceries", "so.tilo.notes", "s1");
+    super::tests_support::publish_windows(&link, &serde_json::json!([terminal, notes]));
+    for _ in 0..8 {
+        part.prepare_frame();
+    }
+    (part, link)
+}
+
+/// A window alone in its strip at a phone's width says its app stopped answering, and the two ways
+/// out are in its menu: the bar has no room for the answers beside the name and the controls, and
+/// the card in the window's place stands under the app's own window, which keeps drawing.
+#[test]
+fn a_compact_hung_window_says_so_and_answers_it_from_its_menu() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) =
+        showing_the_terminal_on((320, 568), serde_json::json!({ "not_responding": true }));
+    let labels = part.accessible_labels();
+    let warned = in_window_bar(&mut part, "Terminal", "Not responding", false)
+        .unwrap_or_else(|| panic!("the hang shows in the window's bar at 320 px: {labels:?}"));
+    assert!(
+        warned.0 >= 0.0 && warned.0 + warned.2 <= 320.0,
+        "the hang's mark stands on the 320 px output: {warned:?}"
+    );
+    for answer in ["Wait", "Force quit"] {
+        assert!(
+            in_window_bar(&mut part, "Terminal", answer, true).is_none(),
+            "{answer} is not in a bar with no room for it: {labels:?}"
+        );
+    }
+    // The window's own menu stands on the output, and carries both answers at this width.
+    let menu = window_menu(&mut part, "Terminal")
+        .unwrap_or_else(|| panic!("the window's menu stands in its bar: {labels:?}"));
+    assert!(
+        menu.0 >= 0.0 && menu.0 + menu.2 <= 320.0,
+        "the window's menu stands on the 320 px output: {menu:?}"
+    );
+    press_at(&mut part, menu);
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    for answer in ["Wait", "Force quit"] {
+        let bounds = menu_item(&mut part, answer);
+        assert!(
+            bounds.0 >= 0.0 && bounds.0 + bounds.2 <= 320.0,
+            "{answer} stands on the 320 px output: {bounds:?}"
+        );
+    }
+    let wait = menu_item(&mut part, "Wait");
+    press_at(&mut part, wait);
+    assert!(
+        link.asked
+            .borrow()
+            .iter()
+            .any(|(ask, _)| ask.action == "wait-window"),
+        "the menu's Wait gives the app another period: {:?}",
+        link.asked.borrow()
+    );
+}
+
+/// A window alone in its strip on a wide output says so in its bar, with the two ways out as the
+/// bar's own controls: the badge and both answers stand on one line beside the window's name.
+#[test]
+fn a_wide_hung_window_shows_its_answers_in_its_bar() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) =
+        showing_the_terminal_on((1280, 800), serde_json::json!({ "not_responding": true }));
+    let labels = part.accessible_labels();
+    for label in ["Not responding", "Force quit"] {
+        assert!(
+            in_window_bar(&mut part, "Terminal", label, false).is_some(),
+            "{label} stands in the window's bar: {labels:?}"
+        );
+    }
+    let wait = in_window_bar(&mut part, "Terminal", "Wait", true)
+        .unwrap_or_else(|| panic!("Wait stands in the window's bar: {labels:?}"));
+    press_at(&mut part, wait);
+    assert!(
+        link.asked
+            .borrow()
+            .iter()
+            .any(|(ask, _)| ask.action == "wait-window"),
+        "the bar's Wait gives the app another period: {:?}",
+        link.asked.borrow()
+    );
+    let quit = in_window_bar(&mut part, "Terminal", "Force quit", true)
+        .unwrap_or_else(|| panic!("Force quit stands in the window's bar: {labels:?}"));
+    press_at(&mut part, quit);
+    assert!(
+        link.asked
+            .borrow()
+            .iter()
+            .any(|(ask, _)| ask.action == "force-quit-app"),
+        "the bar's Force quit ends the app: {:?}",
+        link.asked.borrow()
+    );
+    // The answers are the menu's too, so a narrow bar never loses them.
+    let menu = window_menu(&mut part, "Terminal")
+        .unwrap_or_else(|| panic!("the window's menu stands in its bar: {labels:?}"));
+    press_at(&mut part, menu);
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    for answer in ["Wait", "Force quit"] {
+        let bounds = menu_item(&mut part, answer);
+        assert!(
+            bounds.0 >= 0.0 && bounds.1 >= 0.0 && bounds.0 + bounds.2 <= 1280.0,
+            "the window's menu offers {answer} on the output: {bounds:?}"
+        );
+    }
+}
+
+/// A window that answers again loses the hang from its bar: the badge and both answers leave it,
+/// as the session says the app is back.
+#[test]
+fn a_hung_window_that_answers_again_clears_its_bar() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) =
+        showing_the_terminal_on((1280, 800), serde_json::json!({ "not_responding": true }));
+    let labels = part.accessible_labels();
+    assert!(
+        in_window_bar(&mut part, "Terminal", "Not responding", false).is_some(),
+        "the hang stands in the window's bar: {labels:?}"
+    );
+    let mut terminal = super::tests_support::window("p1", "Terminal", "so.tilo.terminal", "s1");
+    terminal["focused"] = serde_json::json!(true);
+    super::tests_support::publish_windows(&link, &serde_json::json!([terminal]));
+    for _ in 0..8 {
+        part.prepare_frame();
+    }
+    let labels = part.accessible_labels();
+    for label in ["Not responding", "Wait", "Force quit"] {
+        assert!(
+            in_window_bar(&mut part, "Terminal", label, false).is_none(),
+            "{label} leaves the bar once the app answers: {labels:?}"
+        );
+    }
+}
+
+/// A window whose app stopped answering while its strip carries tabs says so on its tab, and the
+/// window's menu is where the person answers it.
+#[test]
+fn a_hung_tab_shows_the_warning_mark_and_answers_it_from_its_menu() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, _link) = showing_a_hung_tab_on((1280, 800));
+    let labels = part.accessible_labels();
+    assert!(
+        in_window_bar(&mut part, "Terminal", "Terminal, not responding", false).is_some(),
+        "the hung window's tab names the hang: {labels:?}"
+    );
+    assert!(
+        in_window_bar(&mut part, "Terminal", "Groceries", false).is_some(),
+        "the strip's other tab still stands beside it: {labels:?}"
+    );
+    let menu = window_menu(&mut part, "Terminal")
+        .unwrap_or_else(|| panic!("the window's menu stands in its bar: {labels:?}"));
+    press_at(&mut part, menu);
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+    for answer in ["Wait", "Force quit"] {
+        let _ = menu_item(&mut part, answer);
+    }
+}

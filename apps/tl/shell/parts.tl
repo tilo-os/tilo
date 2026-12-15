@@ -52,6 +52,43 @@ view hung_window(w: device.Window) {
     }
 }
 
+/// The same words in the window's own bar, on one line, where its tabs or its name stand. The
+/// window's menu carries both answers at every width, so what the bar cannot hold is never out of
+/// reach. A bar with room says the hang as the card does, its answers at the size of the bar's own
+/// controls; a bar too narrow for them (`roomy` false: a phone, a tablet, a window sharing its row)
+/// wears the warning mark every other surface of the shell uses, named for a reader as the badge
+/// is.
+view hung_bar(w: device.Window, roomy: Bool) {
+    let words = std.say("Not responding")
+    // The window's edge inset, as the bar's controls keep from its trailing edge.
+    row(gap: .tight, align: .center, padding: .related) {
+        if roomy {
+            ui.Badge(words, tone: .warning)
+            ui.Button(
+                "Wait",
+                role: .bar,
+                size: if shell.bar_size == .small {
+                    .small
+                } else if shell.bar_size == .large { .large } else { .regular },
+            ) {
+                on press: session.wait_window(window(w))
+            }
+            ui.Button(
+                "Force quit",
+                role: .bar,
+                size: if shell.bar_size == .small {
+                    .small
+                } else if shell.bar_size == .large { .large } else { .regular },
+            ) {
+                on press: session.force_quit_app(window(w))
+            }
+        } else {
+            // The glyph says it on its own, so its description is the words a reader hears.
+            ui.Icon(.triangle_alert, tone: .warning, description: words)
+        }
+    }
+}
+
 /// The card a window's own place shows while its app stopped answering: the same words as the
 /// card in the overview and the switcher, standing over the window it is about so the person
 /// answers it where they are working, not only where they look over their windows.

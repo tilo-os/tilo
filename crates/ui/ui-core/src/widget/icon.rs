@@ -262,6 +262,15 @@ impl Widget for IconWidget {
             .map(std::borrow::Cow::Borrowed)
     }
 
+    /// A glyph that stands without words beside it is read by what it means, as it says it on
+    /// hover; one without a meaning of its own is decoration beside its words, and a reader hears
+    /// those.
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        use tilo_ui_base::{a11y::AccessNode, a11y::Role};
+        let meaning = self.tooltip()?;
+        Some(AccessNode::new(Role::Image).with_name(meaning.into_owned()))
+    }
+
     tilo_ui_base::redraw_flag!();
 }
 
@@ -350,7 +359,7 @@ mod tests {
             icon_widget_color_resolution();
         }
 
-        phase an_icon_says_what_it_means_on_hover;
+        phase an_icon_says_what_it_means_on_hover_and_to_a_reader;
         {
             let mut w = IconWidget::new(Icon::WifiOff).describing("Mail: no route to host");
             w.rect = Rect::new(0.0, 0.0, 20.0, 20.0);
@@ -360,8 +369,16 @@ mod tests {
                 Some((w.rect, "Mail: no route to host".to_owned()))
             );
 
+            let read = Widget::accessibility(&w).expect("a glyph with a meaning is read");
+            assert_eq!(read.role, tilo_ui_base::a11y::Role::Image);
+            assert_eq!(read.name.as_deref(), Some("Mail: no route to host"));
+
             let mut plain = IconWidget::new(Icon::WifiOff);
             plain.rect = Rect::new(0.0, 0.0, 20.0, 20.0);
+            assert!(
+                Widget::accessibility(&plain).is_none(),
+                "a glyph beside its words is decoration"
+            );
             assert_eq!(plain.tooltip(), None);
             assert_eq!(
                 plain.tooltip_target_at(vello::kurbo::Point::new(10.0, 10.0)),

@@ -917,6 +917,11 @@ d-fehlcpo5 = Hängendes Fenster
     .w-wait = Warten
     .w-force-quit = Zum Beenden zwingen
 
+d-3njh2tk5 = Leiste eines hängenden Fensters
+    .w-not-responding = Antwortet nicht
+    .w-wait = Warten
+    .w-force-quit = Zum Beenden zwingen
+
 d-uhzjvuan = Personenknopf
     .w-people = Personen
     .w-is-here = { $name } ist hier
@@ -1914,6 +1919,7 @@ d-44soloo3 = Streifen wechseln
 d-p6z3qse6 = Streifenleiste
 
 d-ifgvywgk = Reihen-Tabs
+    .w-not-responding = { $place_own_title }, antwortet nicht
 
 d-2dvbjocr = Streifenleiste
 
@@ -2246,6 +2252,8 @@ d-vrlwh4vn = Dieses Fenster-Menü
     .w-forward-in-this-window = Vor in diesem Fenster
     .w-window-history = Fensterverlauf
     .w-this-window = Dieses Fenster
+    .w-wait = Warten
+    .w-force-quit = Zum Beenden zwingen
     .w-reveal = Zeigen
     .w-it-is-in-front-already = Es ist schon vorn
     .w-exit-full-screen = Vollbild verlassen
