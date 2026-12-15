@@ -167,9 +167,11 @@ fn record_defaults(
         // version of yet keeps none: it is installed first.
         // The Settings the system ships changes the system's settings too.
         if release.pending.is_none() {
-            let settles =
-                super::installed_apps::held_changes_every_setting(release).map_err(refused)?;
-            peer.grant_installed_app(authority, &release.app, settles, key, now)
+            let defaults = super::installed_apps::held_defaults(release).map_err(refused)?;
+            defaults
+                .apply_network(peer, authority, &release.app, key, now)
+                .map_err(refused)?;
+            peer.grant_installed_app(authority, &release.app, defaults.settings, key, now)
                 .map_err(refused)?;
         }
     }

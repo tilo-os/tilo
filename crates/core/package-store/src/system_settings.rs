@@ -153,16 +153,25 @@ pub fn app_publishers_in(data_dir: &Path) -> Result<Vec<[u8; 32]>, StoreError> {
     read_owned(data_dir, SYSTEM_APP_PUBLISHERS_FILE).map(with_dev_device)
 }
 
+/// Publishers pinned by the image for release apps, excluding the implicit
+/// development signer. A locally built package still needs a network decision.
+///
+/// # Errors
+/// As [`read_owned`].
+pub fn release_app_publishers() -> Result<Vec<[u8; 32]>, StoreError> {
+    SystemStore::from_env().map_or_else(
+        || Ok(Vec::new()),
+        |system| read_owned(&system.data_dir, SYSTEM_APP_PUBLISHERS_FILE),
+    )
+}
+
 /// The app publishers this device's system store lists, and in a development state its daemon's
 /// device key: none when it has neither.
 ///
 /// # Errors
 /// As [`read_owned`].
 pub fn system_app_publishers() -> Result<Vec<[u8; 32]>, StoreError> {
-    SystemStore::from_env().map_or_else(
-        || Ok(with_dev_device(Vec::new())),
-        |system| app_publishers_in(&system.data_dir),
-    )
+    release_app_publishers().map(with_dev_device)
 }
 
 /// Whether the package whose signed manifest is `manifest`, signed by `publisher`, changes every

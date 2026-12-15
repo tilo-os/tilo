@@ -25,6 +25,22 @@ fn packed_settings(
     key: &ed25519_dalek::SigningKey,
     dev: bool,
 ) -> (Vec<u8>, tilo_app_package::PackageId) {
+    packed_app(
+        app,
+        key,
+        dev,
+        "mode = \"off\"",
+        "required = [\"settings.system\"]",
+    )
+}
+
+fn packed_app(
+    app: &str,
+    key: &ed25519_dalek::SigningKey,
+    dev: bool,
+    network: &str,
+    capabilities: &str,
+) -> (Vec<u8>, tilo_app_package::PackageId) {
     let dir = tempfile::tempdir().expect("a payload directory");
     std::fs::create_dir_all(dir.path().join("bin")).expect("the payload's bin");
     std::fs::write(dir.path().join("bin/app"), b"").expect("the payload's program");
@@ -45,10 +61,10 @@ seccomp = "tilo-default"
 landlock = "strict"
 
 [sandbox.net]
-mode = "off"
+{network}
 
 [capabilities]
-required = ["settings.system"]
+{capabilities}
 
 [entrypoint]
 bin = "bin/app"
@@ -297,4 +313,91 @@ async fn a_development_build_of_settings_gets_settings_grant_in_a_development_st
         "another device's development build holds nothing over the system's settings"
     );
     drop(env);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_signed_default_apps_receive_their_declared_sites() {
+    use tilo_capabilities::Scope;
+    let state = tempfile::tempdir().unwrap();
+    let system = state.path().join("system");
+    std::fs::create_dir_all(&system).unwrap();
+    let ours = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
+    let other = ed25519_dalek::SigningKey::from_bytes(&[32; 32]);
+    std::fs::write(
+        system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+        hex::encode(ours.verifying_key().to_bytes()),
+    )
+    .unwrap();
+    package_store::system_settings::keep_the_device_stores();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("TILO_APPS_SYSTEM_DIR", &system);
+    let (serving, _, created, _) = fixtures::shared(state.path(), "Library", 63).await;
+    let workspace = created.workspace.as_str();
+    let service = serving.workspaces().clone();
+    let caller = fixtures::caller(service.device_cert()).in_workspace(workspace);
+    let hosted = service.workspace(workspace).await.unwrap();
+    let sites = r#"mode = "allowlist"
+hosts = ["gutendex.com", "www.gutenberg.org", "gutenberg.org"]"#;
+    let install = |app: &str, signer: &ed25519_dalek::SigningKey, net: &str| {
+        let (bytes, id) = packed_app(app, signer, false, net, "required = []");
+        let file = service.keep_app_file(workspace, &bytes).unwrap();
+        fixtures::request(
+            workspace,
+            "install-app",
+            json!({
+                "app": app, "version": "0.1.0", "package": hex::encode(id.0),
+                "publisher": hex::encode(signer.verifying_key().to_bytes()), "file": file,
+            }),
+        )
+    };
+    for request in [
+        install("so.tilo.ebook", &ours, sites),
+        install("so.tilo.mail", &other, sites),
+        install("org.example.viewer", &ours, sites),
+        install("so.tilo.maps", &ours, r#"mode = "host""#),
+    ] {
+        let receipt = service
+            .providers()
+            .invoke(&caller, request)
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(receipt.status, ReceiptStatus::Completed { .. }),
+            "{receipt:?}"
+        );
+    }
+    let caps = hosted
+        .lock()
+        .await
+        .peer()
+        .governance()
+        .member_sandbox()
+        .unwrap();
+    assert_eq!(caps.len(), 3);
+    for host in ["gutendex.com", "www.gutenberg.org", "gutenberg.org"] {
+        assert!(
+            caps.iter()
+                .any(|c| c.names_app("so.tilo.ebook") && c.scope == Scope::NetHost(host.into()))
+        );
+    }
+    let uninstall = fixtures::request(workspace, "uninstall-app", json!({"app":"so.tilo.ebook"}));
+    service
+        .providers()
+        .invoke(&caller, uninstall)
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        hosted
+            .lock()
+            .await
+            .peer()
+            .governance()
+            .member_sandbox()
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -195,25 +195,26 @@ fn carried_surface(bytes: &[u8], package: &str) -> Result<Option<(String, Vec<u8
     Ok(Some((blake3::hash(&file).to_hex().to_string(), file)))
 }
 
-/// Whether `release`, as this device holds its package, is the Settings the system ships
-/// ([`package_store::system_settings`]): `false` for a package this device does not hold, or a
-/// Flatpak.
+mod defaults;
+use defaults::{InstallDefaults, eligible};
+
+/// Defaults from the signed copy this device holds. A pending package or Flatpak has none.
 ///
 /// # Errors
 /// The package asks to change every setting and the system does not list its publisher, or the
 /// package this device holds under the release's root is another publisher's.
-pub(super) fn held_changes_every_setting(release: &AppRelease) -> Result<bool, String> {
+pub(super) fn held_defaults(release: &AppRelease) -> Result<InstallDefaults, String> {
     if release.package.is_empty() || !matches!(release.payload, AppPayload::Tapp) {
-        return Ok(false);
+        return Ok(InstallDefaults::default());
     }
     let Some(root) = package_store::layout::parse_id_hex(&release.package) else {
-        return Ok(false);
+        return Ok(InstallDefaults::default());
     };
     let Some(held) = package_store::Catalog::from_env()
         .ok()
         .and_then(|catalog| catalog.find_package(root).ok().flatten())
     else {
-        return Ok(false);
+        return Ok(InstallDefaults::default());
     };
     if !held
         .publisher_key_hex
@@ -224,15 +225,30 @@ pub(super) fn held_changes_every_setting(release: &AppRelease) -> Result<bool, S
             release.package, held.publisher_key_hex, release.publisher
         ));
     }
-    let manifest = std::fs::read_to_string(&held.manifest_path)
-        .map_err(|error| format!("{}: {error}", held.manifest_path.display()))
-        .and_then(|text| {
-            tilo_app_package::Manifest::from_toml_str(&text).map_err(|error| error.to_string())
-        })?;
+    let text = std::fs::read_to_string(&held.manifest_path)
+        .map_err(|error| format!("{}: {error}", held.manifest_path.display()))?;
+    let manifest =
+        tilo_app_package::Manifest::from_toml_str(&text).map_err(|error| error.to_string())?;
     let mut publisher = [0_u8; 32];
     hex::decode_to_slice(&held.publisher_key_hex, &mut publisher)
         .map_err(|error| format!("the package {}'s publisher: {error}", release.package))?;
-    changes_every_setting_by(&manifest, &publisher)
+    let settings = changes_every_setting_by(&manifest, &publisher)?;
+    let hosts = if eligible(release, &manifest, &publisher) {
+        // A registry row and the installed TOML alone do not prove who signed them.
+        let record = package_store::integrity::read_record(
+            &package_store::integrity::record_dir(&held),
+            &release.app,
+            &release.package,
+        )
+        .map_err(|error| error.to_string())?;
+        if record.root.publisher_identity != publisher || record.manifest_bytes != text.as_bytes() {
+            return Err(format!("{} differs from the signed package", release.app));
+        }
+        manifest.sandbox.net.hosts
+    } else {
+        Vec::new()
+    };
+    Ok(InstallDefaults { settings, hosts })
 }
 
 /// [`package_store::system_settings::changes_every_setting`] of `manifest`, signed by `publisher`,
@@ -250,18 +266,21 @@ fn changes_every_setting_by(
 }
 
 impl Workspaces {
-    /// Whether `release`, which `workspace` is to run, is the Settings the system ships: its
-    /// signed package asks to change every setting and the system lists its publisher as its own.
+    /// Defaults the workspace can give the package signed by a system publisher.
     /// The package file this host keeps decides, checked against the release's root and
     /// publisher; a release with no file, by the package this device holds
-    /// ([`held_changes_every_setting`]).
+    /// ([`held_defaults`]).
     ///
     /// # Errors
     /// The package asks to change every setting and is not the system's, or its file does not
     /// read, verify or match the release.
-    fn changes_every_setting(&self, workspace: &str, release: &AppRelease) -> Result<bool, String> {
+    fn package_defaults(
+        &self,
+        workspace: &str,
+        release: &AppRelease,
+    ) -> Result<InstallDefaults, String> {
         let Some(file) = &release.file else {
-            return held_changes_every_setting(release);
+            return held_defaults(release);
         };
         let bytes = self
             .app_file(workspace, file)
@@ -281,7 +300,13 @@ impl Workspaces {
         let manifest = verified
             .manifest()
             .ok_or_else(|| format!("the package file's signature does not verify: {verified:?}"))?;
-        changes_every_setting_by(manifest, &publisher)
+        let settings = changes_every_setting_by(manifest, &publisher)?;
+        let hosts = if eligible(release, manifest, &publisher) {
+            manifest.sandbox.net.hosts.clone()
+        } else {
+            Vec::new()
+        };
+        Ok(InstallDefaults { settings, hosts })
     }
 
     /// The Settings the system ships changes the system's settings too; a package that asks to
@@ -289,11 +314,16 @@ impl Workspaces {
     /// development build gets nothing, unless it is a development build of the system's Settings
     /// its own device signed, in a development state: then the system Settings' grant, to its own
     /// id.
-    fn settles(&self, workspace: &str, app: &str, release: &AppRelease) -> Result<bool, String> {
+    fn install_defaults(
+        &self,
+        workspace: &str,
+        app: &str,
+        release: &AppRelease,
+    ) -> Result<InstallDefaults, String> {
         if release.dev {
             self.dev_build_changes_every_setting(workspace, app, release)
         } else {
-            self.changes_every_setting(workspace, release)
+            self.package_defaults(workspace, release)
         }
     }
 
@@ -310,16 +340,16 @@ impl Workspaces {
         workspace: &str,
         app: &str,
         release: &AppRelease,
-    ) -> Result<bool, String> {
+    ) -> Result<InstallDefaults, String> {
         let Some(device) = package_store::system_settings::dev_device() else {
-            return Ok(false);
+            return Ok(InstallDefaults::default());
         };
         let signed_here = release.publisher.eq_ignore_ascii_case(&hex::encode(device))
             && app.ends_with(&format!(".dev.{}", hex::encode(&device[..8])));
         if !signed_here || release.file.is_none() {
-            return Ok(false);
+            return Ok(InstallDefaults::default());
         }
-        self.changes_every_setting(workspace, release)
+        self.package_defaults(workspace, release)
     }
 
     /// Follow a change of the apps `hosted` runs its store took in since this last asked: its
@@ -547,9 +577,9 @@ impl Workspaces {
             .is_some_and(|release| release.pending.is_none());
         let dev = release.as_ref().is_some_and(|release| release.dev);
         let uninstalls = release.is_none();
-        let settles = match &release {
-            Some(release) if installs_a_version => self.settles(workspace, &app, release),
-            _ => Ok(false),
+        let defaults = match &release {
+            Some(release) if installs_a_version => self.install_defaults(workspace, &app, release),
+            _ => Ok(InstallDefaults::default()),
         }
         .map_err(|error| refused(&error))?;
         let key = self.inner.host.key.clone();
@@ -559,7 +589,10 @@ impl Workspaces {
                 request_id,
                 digest,
                 |peer| {
-                    if installs_a_version && !dev {
+                    let settles = defaults.settings;
+                    let network_changed =
+                        defaults.apply_network(peer, device, &app, &key, system_time(now))?;
+                    let changed = if installs_a_version && !dev {
                         peer.grant_installed_app(device, &app, settles, &key, system_time(now))
                     } else if installs_a_version {
                         peer.grant_dev_build(device, &app, settles, &key, system_time(now))
@@ -567,7 +600,8 @@ impl Workspaces {
                         peer.uninstall_app_records(device, &app, &key, system_time(now))
                     } else {
                         peer.revoke_app_records(device, &app, &key, system_time(now))
-                    }
+                    }?;
+                    Ok(changed || network_changed)
                 },
                 now,
             )
